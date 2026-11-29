@@ -7,6 +7,8 @@ use App\Models\CallLog;
 use App\Models\DeletionLog;
 use App\Models\MessageTemplate;
 use App\Models\Order;
+use App\Models\OrderActivity;
+use App\Models\OrderItem;
 use App\Models\OrderSource;
 use App\Models\Product;
 use App\Models\User;
@@ -67,7 +69,7 @@ class OrderController extends Controller
             })->all();
     }
 
-    private function row(Order $o, ?array $liveFraud = null, ?array $sourceLabels = null, ?array $fraudCounts = null): array
+    private function row(Order $o, ?array $liveFraud = null, ?array $sourceLabels = null, ?array $fraudCounts = null, ?array $callState = null, ?string $noteText = null): array
     {
         $fraud = $liveFraud ?? ['rate' => $o->fraud_rate, 'verdict' => $o->fraud_verdict, 'note' => $o->fraud_note];
         // The Success cell prints "delivered / orders" for the phone — the
@@ -91,8 +93,12 @@ class OrderController extends Controller
             // the item is shown (order page, invoice, lists) - the same
             // "Product (Variant)" label the stock messages use. Without it
             // the person packing the parcel cannot tell Red from Blue.
-            'items' => $o->items->map(fn ($i) => ['name' => $i->variant_name ? "{$i->name} ({$i->variant_name})" : $i->name,
-                'variant_name' => $i->variant_name, 'qty' => $i->qty, 'price' => (float) $i->price])->values(),
+            'items' => $o->items->map(fn ($i) => ['id' => $i->id, 'name' => $i->variant_name ? "{$i->name} ({$i->variant_name})" : $i->name,
+                'variant_name' => $i->variant_name, 'sku' => $i->sku, 'qty' => $i->qty, 'price' => (float) $i->price,
+                'image' => $i->relationLoaded('product') ? $i->product?->imageUrl() : null,
+                // Stock is detail-page data (the live-fraud call marks a
+                // detail render); the list never pays for pool math.
+                'stock' => $liveFraud !== null && $i->relationLoaded('product') && $i->product ? $i->product->available() : null])->values(),
             'items_text' => $o->items->map(fn ($i) => ($i->variant_name ? "{$i->name} ({$i->variant_name})" : $i->name).($i->qty > 1 ? " ×{$i->qty}" : ''))->implode(', '),
             'total' => (float) $o->grand_total,
             'fraud' => $fraud,
@@ -104,6 +110,14 @@ class OrderController extends Controller
             'status' => $o->status,
             'auto_call' => $o->auto_call_status,
             'pbx_calls' => (int) ($o->pbx_calls_count ?? 0),
+            // Call Center cell state (M8): how many PBX calls this order
+            // has, how many were missed, and whether the customer is
+            // still waiting for a call back after the latest attempt.
+            'call_state' => $callState ?? ['calls' => (int) ($o->pbx_calls_count ?? 0), 'missed' => 0, 'last_outcome' => null, 'pending_callback' => false],
+            // The Note column: the newest staff note when one exists,
+            // else the note the order itself carries.
+            'note' => $noteText ?? $o->shipping_note ?? $o->delivery_note,
+            'updated_ago' => $o->updated_at?->diffForHumans(),
             'processed_by' => $o->processor?->name,
             'is_preorder' => (bool) $o->is_preorder,
         ];
@@ -122,7 +136,7 @@ class OrderController extends Controller
             $counts[$s] = (clone $base)->where('status', $s)->count();
         }
 
-        $query = (clone $base)->with(['items', 'processor'])->latest();
+        $query = (clone $base)->with(['items', 'items.product', 'processor'])->latest();
         $this->applyListFilters($query, $request, $status, $search);
         $page = $query->paginate($perPage)->withQueryString();
 
@@ -151,11 +165,22 @@ class OrderController extends Controller
         }
         $sourceLabels = OrderSource::where('business_id', $biz)->pluck('label', 'code')->all();
 
+        // Call Center: per-order PBX call state for the PBX Calls cell,
+        // plus each order's newest staff note for the Note column - one
+        // grouped query each for the whole page.
+        $pageIds = collect($page->items())->pluck('id')->all();
+        $callStates = CallCenterController::orderCallStates($biz, $pageIds);
+        $noteTexts = OrderActivity::whereIn('order_id', $pageIds)->where('kind', 'note')
+            ->latest('created_at')->get(['order_id', 'text'])
+            ->groupBy('order_id')->map(fn ($g) => $g->first()->text);
+
         return Inertia::render('Orders/Index', [
             'orders' => $page->items(),
-            'rows' => collect($page->items())->map(fn ($o) => $this->row($o, null, $sourceLabels, $fraudCounts[$o->customer_phone] ?? ['orders' => 0, 'delivered' => 0])),
+            'rows' => collect($page->items())->map(fn ($o) => $this->row($o, null, $sourceLabels, $fraudCounts[$o->customer_phone] ?? ['orders' => 0, 'delivered' => 0], $callStates[$o->id] ?? null, $noteTexts[$o->id] ?? null)),
+            'pbx' => ['configured' => CallCenterController::pbxConfigured($this->settings, $biz)],
             'counts' => $counts,
             'filters' => ['status' => $status, 'search' => $search, 'per_page' => $perPage,
+                'call' => (string) $request->query('call', ''),
                 'from' => $request->query('from', ''), 'to' => $request->query('to', ''),
                 'source' => $request->query('source', ''), 'processed_by' => $request->query('processed_by', ''),
                 'product_code' => $request->query('product_code', ''), 'tag' => $request->query('tag', '')],
@@ -204,6 +229,21 @@ class OrderController extends Controller
         }
         if ($tag = trim((string) $request->query('tag', ''))) {
             $query->where('tags', 'like', '%"'.$tag.'"%');
+        }
+        // Call Center chips: Not Called / Tried 1x / Tried 2x /
+        // Tried 3+ / Talked - counted on this order's own PBX call logs.
+        $call = (string) $request->query('call', '');
+        $countSub = '(select count(*) from call_logs where call_logs.order_id = orders.id)';
+        if ($call === 'not_called') {
+            $query->whereRaw("{$countSub} = 0");
+        } elseif ($call === 'tried1') {
+            $query->whereRaw("{$countSub} = 1");
+        } elseif ($call === 'tried2') {
+            $query->whereRaw("{$countSub} = 2");
+        } elseif ($call === 'tried3') {
+            $query->whereRaw("{$countSub} >= 3");
+        } elseif ($call === 'talked') {
+            $query->whereRaw("exists (select 1 from call_logs where call_logs.order_id = orders.id and call_logs.outcome = 'verified')");
         }
     }
 
@@ -469,7 +509,7 @@ class OrderController extends Controller
     public function show(Request $request, Order $order): Response
     {
         $this->own($request, $order);
-        $order->load(['items', 'processor', 'history', 'activities', 'courierMethod', 'pickupStore']);
+        $order->load(['items', 'items.product', 'processor', 'history', 'activities', 'courierMethod', 'pickupStore']);
         $biz = $this->businessId($request);
         // Cache-only network figures: the detail page renders the stored
         // snapshot plus whatever is already cached and queues the live
@@ -496,11 +536,19 @@ class OrderController extends Controller
 
         $perCourier = [];
         foreach (['Steadfast', 'Pathao', 'RedX', 'Carrybee'] as $c) {
-            $delivered = Order::where('business_id', $biz)->where('customer_phone', $order->customer_phone)
-                ->where('delivery_method', 'like', "{$c}%")->where('status', 'Delivered')->count();
-            $returned = Order::where('business_id', $biz)->where('customer_phone', $order->customer_phone)
-                ->where('delivery_method', 'like', "{$c}%")->where('status', 'Returned')->count();
-            $perCourier[$c] = ($delivered + $returned) > 0 ? (int) round($delivered / ($delivered + $returned) * 100) : null;
+            $cbase = Order::where('business_id', $biz)->where('customer_phone', $order->customer_phone)
+                ->where('delivery_method', 'like', "{$c}%");
+            $delivered = (clone $cbase)->where('status', 'Delivered')->count();
+            $returned = (clone $cbase)->where('status', 'Returned')->count();
+            $cancelled = (clone $cbase)->where('status', 'Cancelled')->count();
+            // The detail page's courier cards print the counts beside
+            // the rate (Total / Success / Cancelled), not the rate alone.
+            $perCourier[$c] = [
+                'rate' => ($delivered + $returned) > 0 ? (int) round($delivered / ($delivered + $returned) * 100) : null,
+                'total' => (clone $cbase)->count(),
+                'success' => $delivered,
+                'cancelled' => $cancelled,
+            ];
         }
 
         return Inertia::render('Orders/Show', [
@@ -529,6 +577,9 @@ class OrderController extends Controller
                 'cancellation_reason' => $order->cancellation_reason,
                 'payment_method' => $order->payment_method,
                 'ip' => $order->ip,
+                'device' => $order->device,
+                'created_ago' => $order->created_at?->diffForHumans(),
+                'updated_ago' => $order->updated_at?->diffForHumans(),
                 'attachments' => $order->attachments ?? [],
                 'approved_at' => DhakaTime::fmt($order->approved_at, 'd M Y, h:i A'),
                 'courier_method_id' => $order->courier_method_id,
@@ -553,6 +604,7 @@ class OrderController extends Controller
             ],
             'customer' => [
                 'orders' => $rate['orders'], 'delivered' => $rate['delivered'], 'returned' => $rate['returned'],
+                'cancelled' => Order::where('business_id', $biz)->where('customer_phone', $order->customer_phone)->where('status', 'Cancelled')->count(),
                 'rate' => $rate['rate'], 'verdict' => $rate['verdict'], 'note' => $rate['note'],
                 'per_courier' => $perCourier,
                 'network' => $rate['network'] ?? [],
@@ -599,6 +651,8 @@ class OrderController extends Controller
             'tags' => ['nullable', 'array'],
             'note' => ['nullable', 'string', 'max:500'],
             'advance_payment' => ['nullable', 'numeric', 'min:0'],
+            'discount' => ['nullable', 'numeric', 'min:0'],
+            'delivery_charge' => ['nullable', 'numeric', 'min:0'],
         ]);
 
         if (($data['processing_status'] ?? null) === 'Cancel') {
@@ -631,6 +685,28 @@ class OrderController extends Controller
             }
             $order->advance = (float) $order->advance + (float) $data['advance_payment'];
             $order->logActivity('action', 'Advance payment recorded: ৳'.number_format((float) $data['advance_payment'])." by {$request->user()->name}", $request->user());
+        }
+
+        // Order-total edits from the detail page (the Discount and
+        // Delivery Charge boxes): the grand total always follows the
+        // one formula - subtotal - discount + delivery charge - and
+        // can never go negative. Runs before the save below.
+        $totalsTouched = false;
+        if (isset($data['discount']) && $data['discount'] !== null && (float) $data['discount'] !== (float) $order->discount) {
+            $order->discount = (float) $data['discount'];
+            $totalsTouched = true;
+        }
+        if (isset($data['delivery_charge']) && $data['delivery_charge'] !== null && (float) $data['delivery_charge'] !== (float) $order->delivery_charge) {
+            $order->delivery_charge = (float) $data['delivery_charge'];
+            $totalsTouched = true;
+        }
+        if ($totalsTouched) {
+            $grand = (float) $order->subtotal - (float) $order->discount + (float) $order->delivery_charge;
+            if ($grand < 0) {
+                return back()->with('error', __('The discount cannot be more than the order total.'));
+            }
+            $order->grand_total = $grand;
+            $order->logActivity('action', "Order totals edited by {$request->user()->name}: discount ৳{$order->discount}, delivery charge ৳{$order->delivery_charge}", $request->user());
         }
         $order->save();
         if (! empty($data['advance_payment'])) {
@@ -696,6 +772,78 @@ class OrderController extends Controller
         $order->logActivity('action', "Product added: {$product->name} ×{$data['qty']} by {$request->user()->name}", $request->user());
 
         return back()->with('success', __('Product added to the order'));
+    }
+
+    /** The one totals formula, shared by the item line editors. */
+    private function recomputeTotals(Order $order): void
+    {
+        $order->subtotal = $order->items()->get()->sum(fn ($i) => (float) $i->price * $i->qty);
+        $order->grand_total = (float) $order->subtotal - (float) $order->discount + (float) $order->delivery_charge;
+        $order->save();
+    }
+
+    /**
+     * Edit one item line's qty / price from the detail page. On a
+     * Processing order the reservation is rebuilt around the change
+     * with the same exactly-once release + reserve pair addItem uses,
+     * so reserved stock can never drift from the lines.
+     */
+    public function updateItem(Request $request, Order $order, OrderItem $item): RedirectResponse
+    {
+        $this->own($request, $order);
+        abort_unless($item->order_id === $order->id, 404);
+        if (! in_array($order->status, ['Pending', 'Processing'], true)) {
+            return back()->withErrors(['items' => 'Products can only be changed while the order is Pending or Processing']);
+        }
+        $data = $request->validate([
+            'qty' => ['required', 'integer', 'min:1', 'max:999'],
+            'price' => ['required', 'numeric', 'min:0'],
+        ]);
+        $delta = (int) $data['qty'] - (int) $item->qty;
+        if ($order->status === 'Processing' && $delta > 0 && $item->product_id) {
+            $short = $this->orders->shortagesForAdditionalItems($order, [
+                ['product_id' => $item->product_id, 'qty' => $delta],
+            ]);
+            if ($short) {
+                return back()->withErrors(['items' => 'Not enough stock - '.implode('; ', $short)]);
+            }
+        }
+        if ($order->status === 'Processing' && $delta !== 0) {
+            $this->orders->releaseHeldReservations($order, 'Released for item edit', $request->user());
+            $item->update(['qty' => (int) $data['qty'], 'price' => (float) $data['price']]);
+            $this->orders->ensureReserved($order->fresh(['items']), $request->user(), "Reserved after item edit on {$order->invoice_no}");
+        } else {
+            $item->update(['qty' => (int) $data['qty'], 'price' => (float) $data['price']]);
+        }
+        $this->recomputeTotals($order->fresh());
+        $order->logActivity('action', "Item updated: {$item->name} ×{$data['qty']} by {$request->user()->name}", $request->user());
+
+        return back()->with('success', __('Item updated'));
+    }
+
+    /** Remove one item line from the detail page (never the last one). */
+    public function destroyItem(Request $request, Order $order, OrderItem $item): RedirectResponse
+    {
+        $this->own($request, $order);
+        abort_unless($item->order_id === $order->id, 404);
+        if (! in_array($order->status, ['Pending', 'Processing'], true)) {
+            return back()->withErrors(['items' => 'Products can only be removed while the order is Pending or Processing']);
+        }
+        if ($order->items()->count() <= 1) {
+            return back()->withErrors(['items' => 'An order must keep at least one product']);
+        }
+        $name = $item->name;
+        if ($order->status === 'Processing') {
+            $this->orders->releaseHeldReservations($order, 'Released for item removal', $request->user());
+            $item->delete();
+            $this->orders->ensureReserved($order->fresh(['items']), $request->user(), "Reserved after item removal on {$order->invoice_no}");
+        } else {
+            $item->delete();
+        }
+        $this->recomputeTotals($order->fresh());
+        $order->logActivity('action', "Item removed: {$name} by {$request->user()->name}", $request->user());
+
+        return back()->with('success', __('Item removed'));
     }
 
     public function approve(Request $request, Order $order): RedirectResponse

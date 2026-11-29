@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ChatMessage;
+use App\Models\CallLog;
 use App\Models\Conversation;
 use App\Models\AppNotification;
 use App\Models\Order;
@@ -118,6 +119,27 @@ class SidebarCountsService
                     SellerPaymentClaim::whereIn('status', [SellerPaymentClaim::PENDING_PAYMENT, SellerPaymentClaim::PENDING_REVIEW]),
                     $seen['sellers_pending'] ?? null,
                 )->count()
+                : 0,
+            // Call Center: phones whose latest call went unanswered and
+            // are still waiting for a call back (same rule as the
+            // Missed Calls page). Computed from the newest 500 logs -
+            // a badge count, not a report.
+            'callcenter_missed' => $biz && Schema::hasTable('call_logs')
+                ? (function () use ($biz) {
+                    $seenPhones = [];
+                    $pending = 0;
+                    foreach (CallLog::where('business_id', $biz)->latest('created_at')->limit(500)->get(['phone', 'outcome']) as $l) {
+                        if (isset($seenPhones[$l->phone])) {
+                            continue;
+                        }
+                        $seenPhones[$l->phone] = true;
+                        if (in_array($l->outcome, \App\Http\Controllers\CallCenterController::MISSED, true)) {
+                            $pending++;
+                        }
+                    }
+
+                    return $pending;
+                })()
                 : 0,
         ];
     }

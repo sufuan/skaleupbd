@@ -111,16 +111,9 @@ class RouteRegistry
         'push.unsubscribe' => ['account', null, 'edit'],
         'account.status' => ['account', null, 'view'],
         // Placeholder shells for the deferred modules (Task & Follow-up,
-        // Call Center, Ads). Round 3 fix batch: each shell is declared
-        // under its own module key with the view tick, so a staff
-        // member without that tick gets the gate's 403 like every
-        // other module page; ticked users (and owners) still see the
-        // shell. Support has no module key - it is shell chrome for
-        // every signed-in user and stays account-level.
-        'module.task' => ['shop', 'tasks', 'view'],
-        'module.call-center' => ['shop', 'callcenter', 'view'],
-        'module.ads' => ['shop', 'ads', 'view'],
-        'module.support' => ['account', null, 'view'],
+        // Call Center, Ads, Support). The route itself whitelists the
+        // slugs; any signed-in user may open a shell, as today.
+        'module' => ['account', null, 'view'],
 
         // ------------------------------------------------ platform
         'platform.dashboard' => ['platform', null, 'view'],
@@ -253,12 +246,25 @@ class RouteRegistry
         'orders.packingSlip' => ['shop', 'orders', 'view'],
         'orders.update' => ['shop', 'orders', 'edit'],
         'orders.items.add' => ['shop', 'orders', 'edit'],
+        'orders.items.update' => ['shop', 'orders', 'edit'],
+        'orders.items.destroy' => ['shop', 'orders', 'delete'],
         'orders.approve' => ['shop', 'orders', 'edit'],
         'orders.sms' => ['shop', 'orders', 'edit'],
         'orders.block' => ['shop', 'orders', 'edit'],
         'orders.refundAdvance' => ['shop', 'orders', 'edit'],
         'orders.destroy' => ['shop', 'orders', 'delete'],
         'orders.invoice' => ['shop', 'orders', 'view'],
+        // ------------------------------------------------ shop: call center (M8)
+        'callcenter.dashboard' => ['shop', 'callcenter', 'view'],
+        'callcenter.auto' => ['shop', 'callcenter', 'view'],
+        'callcenter.missed' => ['shop', 'callcenter', 'view'],
+        'callcenter.history' => ['shop', 'callcenter', 'view'],
+        'callcenter.aiReview' => ['shop', 'callcenter', 'view'],
+        'callcenter.team' => ['shop', 'callcenter', 'view'],
+        'callcenter.setup' => ['shop', 'callcenter', 'view'],
+        'callcenter.setup.save' => ['shop', 'callcenter', 'edit'],
+        'callcenter.rules' => ['shop', 'callcenter', 'edit'],
+        'callcenter.log' => ['shop', 'callcenter', 'edit'],
 
         // ------------------------------------------------ shop: delivery
         'delivery.ready' => ['shop', 'delivery', 'view'],
@@ -395,11 +401,7 @@ class RouteRegistry
         // ------------------------------------------------ shop: inventory
         'inventory.dashboard' => ['shop', 'inventory', 'view'],
         'inventory.products' => ['shop', 'inventory', 'view'],
-        // The create FORM page carries the edit tick (Round 3 fix
-        // batch): declared as view it rendered the full form for
-        // view-only staff, who then hit a silent refusal on submit
-        // (the store endpoint below was always edit-gated).
-        'inventory.products.create' => ['shop', 'inventory', 'edit'],
+        'inventory.products.create' => ['shop', 'inventory', 'view'],
         'inventory.products.store' => ['shop', 'inventory', 'edit'],
         'inventory.products.import' => ['shop', 'inventory', 'edit'],
         'inventory.products.export' => ['shop', 'inventory', 'export'],
@@ -677,7 +679,15 @@ class RouteRegistry
                 ['label' => 'Suppliers', 'href' => '/suppliers'],
             ]],
             ['label' => 'Task & Follow-up', 'icon' => 'check', 'href' => '/module/task', 'key' => 'tasks', 'children' => ['Task Board', 'Agent Cockpit', 'Follow-up Management', 'My Follow-ups', 'Follow-up Performance']],
-            ['label' => 'Call Center', 'icon' => 'phone', 'href' => '/module/call-center', 'key' => 'callcenter', 'children' => ['Call Dashboard', 'Call Reports', 'Contacts']],
+            ['label' => 'Call Center', 'icon' => 'phone', 'href' => '/call-center/dashboard', 'key' => 'callcenter', 'children' => [
+                ['label' => 'Call Dashboard', 'href' => '/call-center/dashboard'],
+                ['label' => 'Auto Call Center', 'href' => '/call-center/auto'],
+                ['label' => 'Missed Calls', 'href' => '/call-center/missed', 'badgeKey' => 'callcenter_missed'],
+                ['label' => 'Call History', 'href' => '/call-center/history'],
+                ['label' => 'AI Call Review', 'href' => '/call-center/ai-review'],
+                ['label' => 'Team Report', 'href' => '/call-center/team'],
+                ['label' => 'PBX Setup', 'href' => '/call-center/setup'],
+            ]],
             ['label' => 'Work Inbox', 'icon' => 'inbox', 'href' => '/work-inbox/control', 'key' => 'workinbox', 'children' => [
                 ['label' => 'Work Control', 'href' => '/work-inbox/control', 'badgeKey' => 'work_control'],
                 ['label' => 'Settings', 'href' => '/work-inbox/settings'],

@@ -170,12 +170,26 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::delete('/settings/courier-rules/{rule}', [\App\Http\Controllers\CourierSettingsController::class, 'destroyRule'])->name('settings.courierRules.destroy');
     Route::patch('/orders/{order}', [OrderController::class, 'update'])->name('orders.update');
     Route::post('/orders/{order}/items', [OrderController::class, 'addItem'])->name('orders.items.add');
+    Route::patch('/orders/{order}/items/{item}', [OrderController::class, 'updateItem'])->name('orders.items.update');
+    Route::delete('/orders/{order}/items/{item}', [OrderController::class, 'destroyItem'])->name('orders.items.destroy');
     Route::post('/orders/{order}/approve', [OrderController::class, 'approve'])->name('orders.approve');
     Route::post('/orders/{order}/sms', [OrderController::class, 'sendSms'])->name('orders.sms');
     Route::post('/orders/{order}/block', [OrderController::class, 'block'])->name('orders.block');
     Route::post('/orders/{order}/refund-advance', [OrderController::class, 'refundAdvance'])->name('orders.refundAdvance');
     Route::delete('/orders/{order}', [OrderController::class, 'destroy'])->name('orders.destroy');
     Route::get('/orders/{order}/invoice', [OrderController::class, 'invoice'])->name('orders.invoice');
+
+    // M8 Call Center
+    Route::get('/call-center/dashboard', [\App\Http\Controllers\CallCenterController::class, 'dashboard'])->name('callcenter.dashboard');
+    Route::get('/call-center/auto', [\App\Http\Controllers\CallCenterController::class, 'auto'])->name('callcenter.auto');
+    Route::get('/call-center/missed', [\App\Http\Controllers\CallCenterController::class, 'missed'])->name('callcenter.missed');
+    Route::get('/call-center/history', [\App\Http\Controllers\CallCenterController::class, 'history'])->name('callcenter.history');
+    Route::get('/call-center/ai-review', [\App\Http\Controllers\CallCenterController::class, 'aiReview'])->name('callcenter.aiReview');
+    Route::get('/call-center/team', [\App\Http\Controllers\CallCenterController::class, 'team'])->name('callcenter.team');
+    Route::get('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'setup'])->name('callcenter.setup');
+    Route::post('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'saveSetup'])->name('callcenter.setup.save');
+    Route::post('/call-center/rules', [\App\Http\Controllers\CallCenterController::class, 'saveRules'])->name('callcenter.rules');
+    Route::post('/call-center/log', [\App\Http\Controllers\CallCenterController::class, 'log'])->name('callcenter.log');
 
     // Finance (M14)
     Route::get('/finance', [\App\Http\Controllers\FinanceController::class, 'dashboard'])->name('finance.dashboard');
@@ -492,23 +506,16 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/push/subscribe', [\App\Http\Controllers\PushSubscriptionController::class, 'subscribe'])->name('push.subscribe');
     Route::post('/push/unsubscribe', [\App\Http\Controllers\PushSubscriptionController::class, 'unsubscribe'])->name('push.unsubscribe');
 
-    // Placeholder shells for the deferred modules. One named route
-    // per slug (Round 3 fix batch): the RouteRegistry gates by route
-    // name, so a single shared name left every shell open to any
-    // signed-in user - a staff member with NO ticks could open the
-    // Call Center, Task and Ads shells. Each shell now carries its
-    // own module key + view tick in the registry; Support has no
-    // module key (shell chrome for every signed-in user) and stays
-    // account-level.
-    $moduleShell = function (string $slug) {
+    // Placeholder shells for the deferred modules. Only the slugs
+    // the menu actually links to render a shell — an arbitrary slug
+    // is a plain 404 (gap G-A).
+    Route::get('/module/{slug}', function (string $slug) {
+        abort_unless(in_array($slug, ['task', 'call-center', 'ads', 'support'], true), 404);
+
         return Inertia::render('Module/Placeholder', [
             'title' => ucwords(str_replace('-', ' ', $slug)),
         ]);
-    };
-    Route::get('/module/task', fn () => $moduleShell('task'))->name('module.task');
-    Route::get('/module/call-center', fn () => $moduleShell('call-center'))->name('module.call-center');
-    Route::get('/module/ads', fn () => $moduleShell('ads'))->name('module.ads');
-    Route::get('/module/support', fn () => $moduleShell('support'))->name('module.support');
+    })->name('module');
 });
 
 Route::middleware('auth')->group(function () {

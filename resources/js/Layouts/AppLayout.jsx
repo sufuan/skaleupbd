@@ -315,6 +315,7 @@ export default function AppLayout({ children }) {
         purchases_toreceive: liveCounts?.purchases_toreceive ?? props.sidebarCounts?.purchases_toreceive ?? 0,
         work_control: liveCounts?.work_control ?? props.sidebarCounts?.work_control ?? 0,
         sellers_pending: liveCounts?.sellers_pending ?? props.sidebarCounts?.sellers_pending ?? 0,
+        callcenter_missed: liveCounts?.callcenter_missed ?? props.sidebarCounts?.callcenter_missed ?? 0,
     };
     const unread = counts.notifications_unread;
 
