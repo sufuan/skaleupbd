@@ -1,4 +1,5 @@
 import ConfirmHost from '@/Components/ConfirmHost';
+import PhoneHost from '@/Components/PhoneHost';
 import LanguageSwitcher from '@/Components/LanguageSwitcher';
 import PushControl from '@/Components/PushControl';
 import { t } from '@/lib/i18n';
@@ -618,6 +619,7 @@ export default function AppLayout({ children }) {
             {searchOpen && <SearchModal close={() => setSearchOpen(false)} index={searchIndex} />}
             {askOpen && <AskDrawer close={() => setAskOpen(false)} />}
             <ConfirmHost />
+            <PhoneHost />
             {toast && <div className="toast">{t(toast)}</div>}
             {toastErr && <div className="toast err">{t(toastErr)}</div>}
         </div>

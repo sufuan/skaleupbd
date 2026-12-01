@@ -16,7 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // calls Auth::logoutOtherDevices) ends every other session on
         // its next request, while the session that changed it stays in.
         $middleware->authenticateSessions();
-        $middleware->validateCsrfTokens(except: ['api/external/*', 'api/webhooks/*']);
+        $middleware->validateCsrfTokens(except: ['api/external/*', 'api/webhooks/*', 'api/pbx/*']);
         // sf_err carries a plain-language shop error message that the
         // storefront layout reads from document.cookie — it must not
         // be encrypted (it holds no sensitive data).
@@ -36,6 +36,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'totp' => \App\Http\Middleware\EnsureTotpVerified::class,
             'api.key' => \App\Http\Middleware\AuthenticateApiKey::class,
+            'pbx.secret' => \App\Http\Middleware\VerifyPbxSecret::class,
         ]);
 
         // M18: tenant host resolution must run after the session starts

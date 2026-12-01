@@ -901,6 +901,41 @@ label.fl{display:block;font-size:12.5px;font-weight:600;color:#55496e;margin:0 0
 .ccp-out:disabled{opacity:.55;cursor:wait}
 .ccp-end{width:100%;margin-top:12px;background:#411550;color:#fff;border:none;border-radius:9px;padding:10px;font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit}
 .ccp-end:disabled{opacity:.55}
+.ccp-row{display:flex;gap:8px;margin-top:10px}
+.ccp-mini{flex:1;border:1px solid #E5E7EB;background:#fff;border-radius:9px;padding:9px 6px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;color:#374151}
+.ccp-mini.on{background:#F4EDF7;border-color:#D8C6E8;color:#411550}
+.ccp-mini.red{background:#B42318;border-color:#B42318;color:#fff}
+.ccp-keys{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+.ccp-keys button{border:1px solid #E5E7EB;background:#F8F7FB;border-radius:8px;padding:7px 0;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;color:#374151}
+.ccp-note{margin-top:12px;background:#F8F7FB;border:1px solid #ECE8F0;border-radius:9px;padding:10px 12px;font-size:13px;color:#374151;text-align:center}
+
+/* ===== Browser phone (Call Center engine): dial pad, incoming popup, live bar ===== */
+.phn-fab{position:fixed;right:18px;bottom:18px;z-index:80;width:54px;height:54px;border-radius:50%;background:#411550;color:#fff;border:none;box-shadow:0 10px 26px rgba(30,10,40,.35);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.phn-fab.off{opacity:.45}
+.phn-pad{position:fixed;right:18px;bottom:84px;z-index:80;width:300px;max-width:calc(100vw - 36px);background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(30,10,40,.35);padding:16px}
+.phn-pad h4{font-size:14px;font-weight:700;color:#42174F;margin:0 0 10px}
+.phn-num{width:100%;border:1px solid #ECE8F0;background:#F8F7FB;border-radius:9px;padding:10px 12px;font-size:17px;font-weight:600;letter-spacing:.04em;font-family:inherit;color:var(--ink);margin-bottom:10px}
+.phn-keys{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:12px}
+.phn-keys button{border:1px solid #E5E7EB;background:#fff;border-radius:9px;padding:9px 0;font-size:15px;font-weight:600;cursor:pointer;font-family:inherit;color:#374151}
+.phn-call{width:100%;background:#16A34A;color:#fff;border:none;border-radius:9px;padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit}
+.phn-call:disabled{opacity:.5;cursor:not-allowed}
+.phn-pop{position:fixed;right:18px;bottom:18px;z-index:95;width:350px;max-width:calc(100vw - 36px);background:#fff;border-radius:16px;box-shadow:0 24px 60px rgba(30,10,40,.4);padding:18px;border-top:4px solid #16A34A}
+.phn-pop h4{font-size:12px;font-weight:700;letter-spacing:.05em;color:#16A34A;margin:0 0 8px;text-transform:uppercase}
+.phn-pop .who{font-size:16px;font-weight:700;color:#1F2937}
+.phn-pop .num{font-size:13px;color:#64748B;margin-bottom:8px}
+.phn-pop .stats{display:flex;gap:12px;font-size:12.5px;color:#374151;background:#F8F7FB;border:1px solid #ECE8F0;border-radius:9px;padding:8px 10px;margin-bottom:8px;flex-wrap:wrap}
+.phn-pop .ord{font-size:12.5px;color:#374151;padding:5px 0;border-bottom:1px solid #F3F4F6;display:flex;justify-content:space-between;gap:10px}
+.phn-pop .row{display:flex;gap:8px;margin-top:12px}
+.phn-pop .ans{flex:1;background:#16A34A;color:#fff;border:none;border-radius:9px;padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit}
+.phn-pop .rej{flex:1;background:#B42318;color:#fff;border:none;border-radius:9px;padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit}
+.phn-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:85;background:#2A0E38;color:#fff;border-radius:999px;padding:9px 10px 9px 18px;display:flex;align-items:center;gap:14px;box-shadow:0 16px 40px rgba(30,10,40,.4);max-width:calc(100vw - 24px)}
+.phn-bar .who{min-width:0}
+.phn-bar .who b{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;textOverflow:ellipsis}
+.phn-bar .who span{font-size:11.5px;color:#CBB8DC}
+.phn-bar .tm{font-variant-numeric:tabular-nums;font-weight:700;font-size:14px}
+.phn-bar button{border:none;border-radius:999px;width:38px;height:38px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;background:rgba(255,255,255,.14);color:#fff;flex-shrink:0}
+.phn-bar button.on{background:#fff;color:#411550}
+.phn-bar button.end{background:#B42318}
 
 /* ===== Order Detail — the prototype's page, copied from orders.html ===== */
 .ord-detail .page-head{display:flex;align-items:flex-start;gap:14px;margin-bottom:16px;flex-wrap:wrap}

@@ -11,7 +11,7 @@ const PACKAGES = [
     { name: 'Scale', price: 2100 },
 ];
 
-export default function Setup({ pbx, staff, steps }) {
+export default function Setup({ pbx, staff, steps, call_balance, engine_ready }) {
     const form = useForm({
         number: pbx.number || '',
         staff_id: pbx.staff_id || '',
@@ -44,6 +44,9 @@ export default function Setup({ pbx, staff, steps }) {
                             <span>{s.label}</span>
                         </div>
                     ))}
+                    <p className="sm" style={{ marginTop: 10, color: engine_ready ? '#15803D' : '#B42318', fontWeight: 600 }}>
+                        {engine_ready ? t('Calling engine: connected') : t('Calling engine: not connected yet')}
+                    </p>
                 </div>
 
                 <form onSubmit={save} className="ccx-card">
@@ -97,6 +100,7 @@ export default function Setup({ pbx, staff, steps }) {
                         ))}
                         <p className="sm mut" style={{ marginTop: 12 }}>
                             {t('Outgoing')} ৳0.40/min + VAT. {t('Incoming calls do not use balance.')} {t('Balance')}: {fmt(pbx.balance)}.
+                            {call_balance && <> {t('Hold')}: {fmt(call_balance.hold)} · {t('Available')}: {fmt(call_balance.available)}.</>}
                         </p>
                     </div>
                 </div>

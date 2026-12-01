@@ -5,12 +5,23 @@ namespace App\Http\Controllers;
 use App\Models\CallLog;
 use App\Models\Order;
 use App\Models\User;
+use App\Services\Pbx\AutoCallService;
+use App\Services\Pbx\BridgeClient;
+use App\Services\Pbx\BridgeError;
+use App\Services\Pbx\CallBalance;
+use App\Services\Pbx\CallService;
+use App\Services\Pbx\PbxPhone;
+use App\Services\Pbx\PbxRefused;
+use App\Services\Pbx\PbxSettings;
+use App\Services\Pbx\SeatService;
 use App\Services\SettingsService;
 use App\Support\DhakaTime;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Call Center module (M8 UI layer).
@@ -34,7 +45,15 @@ class CallCenterController extends Controller
         'failed' => 'Failed',
     ];
 
-    public function __construct(private readonly SettingsService $settings) {}
+    public function __construct(
+        private readonly SettingsService $settings,
+        private readonly CallService $calls,
+        private readonly SeatService $seats,
+        private readonly BridgeClient $bridge,
+        private readonly CallBalance $balance,
+        private readonly PbxSettings $pbxSettings,
+        private readonly AutoCallService $autoCalls,
+    ) {}
 
     private function biz(Request $request): int
     {
@@ -71,7 +90,7 @@ class CallCenterController extends Controller
      */
     public static function pendingCallbacks(int $biz, ?int $limit = null): array
     {
-        $logs = CallLog::where('business_id', $biz)->latest('created_at')->limit(500)->get();
+        $logs = CallLog::where('business_id', $biz)->finished()->latest('created_at')->limit(500)->get();
         $byPhone = [];
         foreach ($logs as $l) {
             $byPhone[$l->phone][] = $l;
@@ -107,7 +126,7 @@ class CallCenterController extends Controller
         if ($orderIds === []) {
             return [];
         }
-        $logs = CallLog::where('business_id', $biz)->whereIn('order_id', $orderIds)
+        $logs = CallLog::where('business_id', $biz)->finished()->whereIn('order_id', $orderIds)
             ->latest('created_at')->get();
         $states = [];
         foreach ($logs as $l) {
@@ -131,13 +150,13 @@ class CallCenterController extends Controller
     public function dashboard(Request $request): Response
     {
         $biz = $this->biz($request);
-        $week = CallLog::where('business_id', $biz)->where('created_at', '>=', now()->startOfWeek());
+        $week = CallLog::where('business_id', $biz)->finished()->where('created_at', '>=', now()->startOfWeek());
         $total = (clone $week)->count();
         $talked = (clone $week)->where('outcome', 'verified')->count();
         $missed = (clone $week)->whereIn('outcome', self::MISSED)->count();
 
         $byHour = [];
-        $todayLogs = CallLog::where('business_id', $biz)->whereDate('created_at', today())->get();
+        $todayLogs = CallLog::where('business_id', $biz)->finished()->whereDate('created_at', today())->get();
         foreach ($todayLogs as $l) {
             $h = (int) $l->created_at->format('G');
             $byHour[$h] = ($byHour[$h] ?? 0) + 1;
@@ -157,6 +176,7 @@ class CallCenterController extends Controller
 
         return Inertia::render('CallCenter/Dashboard', [
             'pbx' => $config,
+            'call_balance' => $this->callBalance($biz),
             'stats' => [
                 'calls_week' => $total,
                 'answer_rate' => $total > 0 ? (int) round($talked / $total * 100) : 0,
@@ -176,7 +196,7 @@ class CallCenterController extends Controller
     public function history(Request $request): Response
     {
         $biz = $this->biz($request);
-        $page = CallLog::where('business_id', $biz)->latest('created_at')->paginate(20)->withQueryString();
+        $page = CallLog::where('business_id', $biz)->finished()->latest('created_at')->paginate(20)->withQueryString();
         $orders = Order::where('business_id', $biz)
             ->whereIn('id', collect($page->items())->pluck('order_id')->filter()->unique())->get()->keyBy('id');
 
@@ -192,6 +212,9 @@ class CallCenterController extends Controller
                 'order_id' => $l->order_id,
                 'time' => DhakaTime::fmt($l->created_at, 'd M, h:i A'),
                 'duration' => (int) $l->minutes,
+                'duration_sec' => (int) $l->duration_sec,
+                'direction' => $l->direction,
+                'has_recording' => (bool) $l->recording_path,
                 'outcome' => $l->outcome,
                 'outcome_label' => self::OUTCOME_LABELS[$l->outcome] ?? $l->outcome,
             ]),
@@ -217,11 +240,14 @@ class CallCenterController extends Controller
     public function auto(Request $request): Response
     {
         $biz = $this->biz($request);
-        $today = CallLog::where('business_id', $biz)->whereDate('created_at', today());
+        $today = CallLog::where('business_id', $biz)->finished()->whereDate('created_at', today());
         $config = $this->pbxConfig($biz);
 
         return Inertia::render('CallCenter/AutoCall', [
             'pbx' => $config,
+            'call_balance' => $this->callBalance($biz),
+            'auto_enabled' => $this->pbxSettings->autoEnabled($biz),
+            'engine_ready' => $this->pbxSettings->bridgeConfigured(),
             'board' => [
                 'total' => (clone $today)->count(),
                 'success' => (clone $today)->where('outcome', 'verified')->count(),
@@ -238,7 +264,7 @@ class CallCenterController extends Controller
                 'announcement' => (string) $this->settings->bizGet($biz, "autocall.{$biz}.announcement", 'autocall.announcement', ''),
                 'voice_source' => (string) $this->settings->bizGet($biz, "autocall.{$biz}.voice_source", 'autocall.voice_source', 'text'),
             ],
-            'runs' => CallLog::where('business_id', $biz)->latest('created_at')->limit(15)->get()
+            'runs' => CallLog::where('business_id', $biz)->finished()->latest('created_at')->limit(15)->get()
                 ->map(fn ($l) => ['phone' => $l->phone, 'staff' => $l->staff_name, 'outcome' => $l->outcome,
                     'outcome_label' => self::OUTCOME_LABELS[$l->outcome] ?? $l->outcome,
                     'minutes' => (int) $l->minutes, 'time' => DhakaTime::fmt($l->created_at, 'h:i A')]),
@@ -281,7 +307,7 @@ class CallCenterController extends Controller
     public function team(Request $request): Response
     {
         $biz = $this->biz($request);
-        $logs = CallLog::where('business_id', $biz)->where('created_at', '>=', now()->subDays(30))->get();
+        $logs = CallLog::where('business_id', $biz)->finished()->where('created_at', '>=', now()->subDays(30))->get();
         $byStaff = [];
         foreach ($logs as $l) {
             $name = $l->staff_name ?: 'Unknown';
@@ -317,6 +343,8 @@ class CallCenterController extends Controller
 
         return Inertia::render('CallCenter/Setup', [
             'pbx' => $config,
+            'call_balance' => $this->callBalance($biz),
+            'engine_ready' => $this->pbxSettings->bridgeConfigured(),
             'staff' => $staff,
             'steps' => [
                 'number' => $config['configured'],
@@ -342,6 +370,19 @@ class CallCenterController extends Controller
         $this->settings->setLogged("pbx.{$biz}.number", trim((string) ($data['number'] ?? '')), $actor);
         $this->settings->setLogged("pbx.{$biz}.staff_id", $data['staff_id'] ?? null, $actor);
         $this->settings->setLogged("pbx.{$biz}.ring_mode", $data['ring_mode'], $actor);
+
+        // Keep the browser-phone seat in step with the saved calling staff:
+        // a new holder rotates the seat credentials, clearing the staff
+        // removes the seat. A sync failure never blocks the save.
+        try {
+            if (! empty($data['staff_id'])) {
+                $this->seats->ensure($biz, (int) $data['staff_id']);
+            } else {
+                $this->seats->remove($biz);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Seat sync after PBX setup save failed: '.$e->getMessage());
+        }
 
         return back()->with('success', __('PBX setup saved'));
     }
@@ -402,5 +443,162 @@ class CallCenterController extends Controller
         }
 
         return back()->with('success', __('Call saved'));
+    }
+
+    // ------------------------------------------------- engine (live calls)
+
+    /** Total / Hold / Available for the balance cards, from the ONE balance. */
+    private function callBalance(int $biz): array
+    {
+        return [
+            'total' => $this->balance->balance($biz),
+            'hold' => $this->balance->held($biz),
+            'available' => $this->balance->available($biz),
+        ];
+    }
+
+    private function scopedLog(Request $request, int $id): CallLog
+    {
+        return CallLog::where('business_id', $this->biz($request))->findOrFail($id);
+    }
+
+    /** Everything the seat holder's browser phone needs (only theirs gets it). */
+    public function phoneConfig(Request $request): JsonResponse
+    {
+        $biz = $this->biz($request);
+        $user = $request->user();
+        $isSeat = $this->pbxSettings->seatUserId($biz) === (int) $user->id;
+        $ready = $this->pbxSettings->bridgeConfigured();
+
+        return response()->json([
+            'enabled' => $isSeat && $ready,
+            'is_seat' => $isSeat,
+            'engine_ready' => $ready,
+            'number' => $this->pbxConfig($biz)['number'],
+            'config' => $isSeat ? $this->seats->phoneConfig($biz, $user) : null,
+        ]);
+    }
+
+    /** Step 1 of a browser call: the app decides, holds the money, issues the token. */
+    public function startCall(Request $request): JsonResponse
+    {
+        $biz = $this->biz($request);
+        $data = $request->validate([
+            'phone' => ['nullable', 'string', 'max:30'],
+            'order_id' => ['nullable', 'integer'],
+        ]);
+        try {
+            $start = $this->calls->startHuman($request->user(), $biz, $data['phone'] ?? null, $data['order_id'] ?? null);
+        } catch (PbxRefused $e) {
+            return response()->json(['ok' => false, 'reason' => $e->reason, 'message' => $e->getMessage()], $e->status);
+        }
+
+        return response()->json(['ok' => true] + $start);
+    }
+
+    public function callStatus(Request $request, int $id): JsonResponse
+    {
+        return response()->json($this->calls->statusPayload($this->scopedLog($request, $id)));
+    }
+
+    public function hangup(Request $request, int $id): JsonResponse
+    {
+        $log = $this->scopedLog($request, $id);
+        if ($log->state !== 'done') {
+            if ($log->asterisk_id) {
+                $this->bridge->hangup($log->asterisk_id); // the bridge's end event finalises the row
+            } else {
+                $this->calls->finalize($log, false, 0, 'cancelled');
+            }
+        }
+
+        return response()->json($this->calls->statusPayload($log->fresh()));
+    }
+
+    /** The incoming-call popup: this shop's own history with the caller's number. */
+    public function incomingLookup(Request $request): JsonResponse
+    {
+        $biz = $this->biz($request);
+        $phone = PbxPhone::norm($request->query('phone'));
+        if ($phone === null) {
+            return response()->json(['match' => false]);
+        }
+        $orders = Order::where('business_id', $biz)->where('customer_phone', $phone)->latest()->get();
+        if ($orders->isEmpty()) {
+            return response()->json(['match' => false, 'phone' => $phone]);
+        }
+        $delivered = $orders->where('status', 'Delivered')->count();
+        $cancelled = $orders->whereIn('status', ['Cancelled', 'Returned'])->count();
+        $decided = $delivered + $cancelled;
+
+        return response()->json([
+            'match' => true,
+            'phone' => $phone,
+            'name' => $orders->first()->customer_name,
+            'stats' => [
+                'orders' => $orders->count(),
+                'delivered' => $delivered,
+                'cancelled' => $cancelled,
+                'success_rate' => $decided > 0 ? (int) round($delivered / $decided * 100) : null,
+            ],
+            'orders' => $orders->take(5)->map(fn ($o) => [
+                'id' => $o->id, 'invoice' => $o->invoice_no, 'status' => $o->status,
+                'total' => (float) $o->grand_total, 'date' => DhakaTime::fmt($o->created_at, 'd M, h:i A'),
+            ])->values(),
+        ]);
+    }
+
+    /** Play a call recording: proxied from the VPS bridge, never a public URL. */
+    public function recording(Request $request, int $id): StreamedResponse
+    {
+        $log = $this->scopedLog($request, $id);
+        abort_unless($log->recording_path, 404);
+        try {
+            $res = $this->bridge->recording($log->recording_path, $request->header('Range'));
+        } catch (BridgeError) {
+            abort(502, 'The recording could not be loaded.');
+        }
+        $psr = $res->toPsrResponse();
+        $headers = ['Content-Type' => 'audio/wav', 'Accept-Ranges' => 'bytes'];
+        foreach (['Content-Length', 'Content-Range'] as $h) {
+            if ($psr->hasHeader($h)) {
+                $headers[$h] = $psr->getHeaderLine($h);
+            }
+        }
+
+        return response()->stream(function () use ($psr) {
+            $body = $psr->getBody();
+            while (! $body->eof()) {
+                echo $body->read(16384);
+                flush();
+            }
+        }, $psr->getStatusCode(), $headers);
+    }
+
+    /** Switch automatic confirmation calls on or off for the shop. */
+    public function autoToggle(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $actor = $request->user();
+        $enabled = $request->boolean('enabled');
+        $this->settings->setLogged("autocall.{$biz}.enabled", $enabled, $actor);
+        if ($enabled && ! $this->settings->bizGet($biz, "autocall.{$biz}.enabled_at", 'autocall.enabled_at', null)) {
+            $this->settings->setLogged("autocall.{$biz}.enabled_at", now()->toDateTimeString(), $actor);
+        }
+
+        return back()->with('success', $enabled ? __('Auto calling is on') : __('Auto calling is off'));
+    }
+
+    /** "Start Auto Call" for the selected waiting orders. */
+    public function autoStart(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $ids = array_map('intval', (array) $request->input('order_ids', []));
+        if (! $this->pbxSettings->bridgeConfigured()) {
+            return back()->with('success', __('Auto call is not ready yet: the calling engine is not configured.'));
+        }
+        $r = $this->autoCalls->start($biz, $ids, $request->user());
+
+        return back()->with('success', __('Auto call: :queued queued, :dialed calling now', $r));
     }
 }

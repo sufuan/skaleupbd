@@ -1,0 +1,16 @@
+[Unit]
+Description=Scalenow Bd call bridge (app <-> Asterisk)
+After=network.target asterisk.service
+Wants=asterisk.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/scalenow-bridge
+ExecStart=/usr/bin/python3 /opt/scalenow-bridge/scalenow_bridge.py
+Restart=always
+RestartSec=3
+Environment=SCALENOW_BRIDGE_CONFIG=/etc/scalenow-bridge/config.json
+
+[Install]
+WantedBy=multi-user.target

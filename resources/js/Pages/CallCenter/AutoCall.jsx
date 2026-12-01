@@ -11,13 +11,25 @@ const ACTIONS = [
     { k: 'none', label: 'No action' },
 ];
 
-export default function AutoCall({ pbx, board, rate, balance, rules, runs, waitingOrders }) {
+export default function AutoCall({ pbx, board, rate, balance, rules, runs, waitingOrders, call_balance, auto_enabled, engine_ready }) {
     const [tab, setTab] = useState('batch');
     const [query, setQuery] = useState('');
     const [statusF, setStatusF] = useState('All');
     const [selected, setSelected] = useState([]);
     const [r, setR] = useState(rules);
     const [saving, setSaving] = useState(false);
+    const [autoOn, setAutoOn] = useState(!!auto_enabled);
+    const balTotal = call_balance ? Number(call_balance.total) : Number(balance);
+    const balHold = call_balance ? Number(call_balance.hold) : 0;
+    const balAvail = call_balance ? Number(call_balance.available) : Number(balance);
+    const toggleAuto = () => {
+        const next = !autoOn;
+        setAutoOn(next);
+        router.post('/call-center/auto/toggle', { enabled: next }, { preserveScroll: true });
+    };
+    const startSelected = () => {
+        router.post('/call-center/auto/start', { order_ids: selected }, { preserveScroll: true });
+    };
 
     const filtered = (waitingOrders || []).filter((o) =>
         (statusF === 'All' || o.status === statusF)
@@ -54,10 +66,19 @@ export default function AutoCall({ pbx, board, rate, balance, rules, runs, waiti
                     <h3 style={{ fontSize: 18, marginBottom: 8 }}>{t('Auto Call Center')}</h3>
                     <p style={{ fontSize: 13.5, color: '#64748B' }}>
                         {t('Mode')}: <b style={{ color: 'var(--ink)' }}>{t('Central Auto Call Center')}</b>
-                        {'  ·  '}{t('Balance')}: <b style={{ color: 'var(--ink)' }}>{Number(balance).toFixed(2)} TK</b>
-                        {'  ·  '}{t('Available')}: <b style={{ color: 'var(--ink)' }}>{Number(balance).toFixed(2)} TK</b>
+                        {'  ·  '}{t('Balance')}: <b style={{ color: 'var(--ink)' }}>{balTotal.toFixed(2)} TK</b>
+                        {'  ·  '}{t('Hold')}: <b style={{ color: 'var(--ink)' }}>{balHold.toFixed(2)} TK</b>
+                        {'  ·  '}{t('Available')}: <b style={{ color: 'var(--ink)' }}>{balAvail.toFixed(2)} TK</b>
                         {'  ·  '}{t('Rate')}: <b style={{ color: 'var(--ink)' }}>{Number(rate).toFixed(2)} TK/min</b>
                     </p>
+                    <div className="ccx-rule-row" style={{ marginTop: 6 }}>
+                        <span style={{ flex: 1 }}>
+                            <b style={{ fontSize: 14 }}>{t('Auto calling')}</b>
+                            <span className="sm mut" style={{ display: 'block' }}>{autoOn ? t('New orders are called automatically to confirm them.') : t('Off - new orders are not called automatically.')}</span>
+                        </span>
+                        <button type="button" className={`ccx-toggle ${autoOn ? 'on' : ''}`} onClick={toggleAuto} aria-label={t('Auto calling')} />
+                    </div>
+                    {!engine_ready && <p className="sm" style={{ color: '#B42318', marginTop: 8 }}>{t('The calling engine is not connected yet.')}</p>}
                 </div>
 
                 {tab === 'batch' && (
@@ -78,10 +99,11 @@ export default function AutoCall({ pbx, board, rate, balance, rules, runs, waiti
                             </div>
                             <p className="sm mut" style={{ marginBottom: 12 }}>{t('Tag only keeps the Web Order status unchanged. To approve an order, choose Confirm Web Order. Actions run only for the pressed key.')}</p>
                             <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}>
-                                <button className="btn pri" disabled title={pbx.configured ? t('The calling engine connects in the next phase') : t('Set up PBX first')}>{t('Start Auto Call')}</button>
+                                <button className="btn pri" disabled={!engine_ready || selected.length === 0} title={!pbx.configured ? t('Set up PBX first') : !engine_ready ? t('The calling engine is not connected yet') : ''} onClick={startSelected}>{t('Start Auto Call')}</button>
                                 <span className="sm mut">{selected.length > 0 ? `${selected.length} ${t('orders selected')}` : t('No orders selected')}</span>
                                 {!pbx.configured && <span className="sm" style={{ color: '#B42318' }}>{t('PBX Call is not configured yet.')} <Link href="/call-center/setup" className="mini-link">{t('Configure from Settings')} →</Link></span>}
-                                {pbx.configured && <span className="sm mut">{t('Auto calling starts from here once the calling engine is connected.')}</span>}
+                                {pbx.configured && !engine_ready && <span className="sm mut">{t('The calling engine is not connected yet.')}</span>}
+                                {pbx.configured && engine_ready && <span className="sm mut">{t('Select orders, then Start Auto Call rings them one by one.')}</span>}
                                 <span style={{ marginLeft: 'auto' }}>
                                     <button className="btn" disabled={saving} onClick={saveRules}>{saving ? t('Saving...') : t('Save Rules')}</button>
                                 </span>

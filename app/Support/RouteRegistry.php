@@ -265,6 +265,14 @@ class RouteRegistry
         'callcenter.setup.save' => ['shop', 'callcenter', 'edit'],
         'callcenter.rules' => ['shop', 'callcenter', 'edit'],
         'callcenter.log' => ['shop', 'callcenter', 'edit'],
+        'callcenter.phoneConfig' => ['shop', 'callcenter', 'view'],
+        'callcenter.call.start' => ['shop', 'callcenter', 'edit'],
+        'callcenter.call.status' => ['shop', 'callcenter', 'view'],
+        'callcenter.call.hangup' => ['shop', 'callcenter', 'edit'],
+        'callcenter.incoming' => ['shop', 'callcenter', 'view'],
+        'callcenter.recording' => ['shop', 'callcenter', 'view'],
+        'callcenter.auto.toggle' => ['shop', 'callcenter', 'edit'],
+        'callcenter.auto.start' => ['shop', 'callcenter', 'edit'],
 
         // ------------------------------------------------ shop: delivery
         'delivery.ready' => ['shop', 'delivery', 'view'],

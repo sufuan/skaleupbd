@@ -5,7 +5,7 @@ import { useState } from 'react';
 import CallPanel from '@/Components/CallPanel';
 import { fmt } from '../Orders/ui';
 
-export default function Dashboard({ pbx, stats, hours, attention, oldest_waiting }) {
+export default function Dashboard({ pbx, stats, hours, attention, oldest_waiting, call_balance }) {
     const [callTarget, setCallTarget] = useState(null);
     const maxBar = Math.max(1, ...hours.map((h) => h.count));
     const talkHours = Math.floor((Number(stats.balance) || 0) * 2.5 / 60);
@@ -38,7 +38,7 @@ export default function Dashboard({ pbx, stats, hours, attention, oldest_waiting
                     <div className="ccx-stat"><span>{t('Answer rate')}</span><b>{stats.answer_rate}%</b></div>
                     <div className="ccx-stat"><span>{t('Missed')}</span><b>{stats.missed}</b></div>
                     <div className="ccx-stat"><span>{t('Avg AI score')}</span><b>—</b></div>
-                    <div className="ccx-stat"><span>{t('Call balance')}</span><b>{fmt(stats.balance)}</b></div>
+                    <div className="ccx-stat"><span>{t('Call balance')}</span><b>{fmt(stats.balance)}</b>{call_balance && <span style={{ display: 'block', fontSize: 11.5, color: '#64748B', marginTop: 2 }}>{t('Hold')} {fmt(call_balance.hold)} · {t('Available')} {fmt(call_balance.available)}</span>}</div>
                 </div>
 
                 <div className="ccx-grid2">
@@ -83,6 +83,7 @@ export default function Dashboard({ pbx, stats, hours, attention, oldest_waiting
                             <span>
                                 <b>{t('Call balance')} {fmt(stats.balance)}</b>
                                 <span>{t('About')} {talkHours} {t('hours of outgoing talk time')}</span>
+                                {call_balance && <span style={{ display: 'block' }}>{t('Hold')} {fmt(call_balance.hold)} · {t('Available')} {fmt(call_balance.available)}</span>}
                             </span>
                             <Link className="btn" href="/call-center/setup">{t('Top up')}</Link>
                         </div>

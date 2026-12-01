@@ -18,6 +18,7 @@ Schedule::command('growth:reconcile')->daily();
 Schedule::command('integrations:sweep-webhooks')->everyMinute()->withoutOverlapping();
 Schedule::command('integrations:sweep-woo-inbound')->everyMinute()->withoutOverlapping();
 Schedule::command('integrations:reconcile-woo')->everyFifteenMinutes()->withoutOverlapping();
+Schedule::command('pbx:maintain')->everyMinute()->withoutOverlapping();
 
 Artisan::command('growth:rollup', function () {
     $svc = app(\App\Services\InsightService::class);
@@ -69,6 +70,28 @@ Artisan::command('pricing:expire-cycles', function () {
     $stats = app(\App\Services\TokenService::class)->expireCycles();
     $this->comment('Pricing cycles: '.json_encode($stats));
 })->purpose('Expire M19 monthly point buckets and yearly wallets whose time has run out');
+
+Artisan::command('pbx:maintain', function () {
+    $reaped = 0;
+    $tick = ['queued' => 0, 'dialed' => 0];
+    $synced = 0;
+    try {
+        $reaped = app(\App\Services\Pbx\CallService::class)->reapStuck();
+    } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::error('PBX reaper failed: '.$e->getMessage());
+    }
+    try {
+        $tick = app(\App\Services\Pbx\AutoCallService::class)->tick();
+    } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::error('PBX auto call tick failed: '.$e->getMessage());
+    }
+    try {
+        $synced = app(\App\Services\Pbx\SeatService::class)->syncPending();
+    } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::error('PBX seat sync failed: '.$e->getMessage());
+    }
+    $this->comment("PBX maintain: {$reaped} stuck call(s) closed, {$tick['queued']} queued, {$tick['dialed']} dialled, {$synced} seat(s) synced");
+})->purpose('Call Center engine upkeep: close stuck calls, run auto calls, sync browser-phone seats');
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());

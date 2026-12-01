@@ -190,6 +190,14 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'saveSetup'])->name('callcenter.setup.save');
     Route::post('/call-center/rules', [\App\Http\Controllers\CallCenterController::class, 'saveRules'])->name('callcenter.rules');
     Route::post('/call-center/log', [\App\Http\Controllers\CallCenterController::class, 'log'])->name('callcenter.log');
+    Route::get('/call-center/phone-config', [\App\Http\Controllers\CallCenterController::class, 'phoneConfig'])->name('callcenter.phoneConfig');
+    Route::post('/call-center/call/start', [\App\Http\Controllers\CallCenterController::class, 'startCall'])->name('callcenter.call.start');
+    Route::get('/call-center/call/{id}/status', [\App\Http\Controllers\CallCenterController::class, 'callStatus'])->name('callcenter.call.status');
+    Route::post('/call-center/call/{id}/hangup', [\App\Http\Controllers\CallCenterController::class, 'hangup'])->name('callcenter.call.hangup');
+    Route::get('/call-center/incoming', [\App\Http\Controllers\CallCenterController::class, 'incomingLookup'])->name('callcenter.incoming');
+    Route::get('/call-center/call/{id}/recording', [\App\Http\Controllers\CallCenterController::class, 'recording'])->name('callcenter.recording');
+    Route::post('/call-center/auto/toggle', [\App\Http\Controllers\CallCenterController::class, 'autoToggle'])->name('callcenter.auto.toggle');
+    Route::post('/call-center/auto/start', [\App\Http\Controllers\CallCenterController::class, 'autoStart'])->name('callcenter.auto.start');
 
     // Finance (M14)
     Route::get('/finance', [\App\Http\Controllers\FinanceController::class, 'dashboard'])->name('finance.dashboard');
@@ -548,6 +556,12 @@ Route::post('/api/webhooks/redx/dm/{method}', [WebhookController::class, 'redx']
 Route::post('/api/webhooks/ecourier/dm/{method}', [WebhookController::class, 'ecourier'])->name('api.webhooks.ecourier');
 Route::post('/api/webhooks/sms/amarsms', [\App\Http\Controllers\SmsWebhookController::class, 'amarsms'])->middleware('throttle:60,1')->name('api.webhooks.sms.amarsms');
 Route::post('/api/webhooks/sms/nishchit', [\App\Http\Controllers\SmsWebhookController::class, 'nishchit'])->name('api.webhooks.sms.nishchit');
+// Call Center engine: the VPS bridge talks to exactly these three
+// endpoints, guarded by the shared-secret middleware (fail closed:
+// while no bridge secret is configured, every one answers 401).
+Route::post('/api/pbx/events', [\App\Http\Controllers\PbxApiController::class, 'events'])->middleware(['pbx.secret', 'throttle:300,1'])->name('api.pbx.events');
+Route::post('/api/pbx/authorize', [\App\Http\Controllers\PbxApiController::class, 'authorize'])->middleware(['pbx.secret', 'throttle:300,1'])->name('api.pbx.authorize');
+Route::post('/api/pbx/incoming', [\App\Http\Controllers\PbxApiController::class, 'incoming'])->middleware(['pbx.secret', 'throttle:300,1'])->name('api.pbx.incoming');
 
 require __DIR__.'/auth.php';
 
