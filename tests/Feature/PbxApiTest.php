@@ -165,4 +165,29 @@ class PbxApiTest extends TestCase
         $this->assertSame('verified', $order->fresh()->auto_call_status);
         $this->assertSame(1, (int) $product->fresh()->reserved_qty);
     }
+
+    public function test_incoming_event_creates_the_call_row_exactly_once(): void
+    {
+        // The bridge matched this caller from its synced directory
+        // (or could not reach the app to ask) and reported the call
+        // as an "incoming" EVENT - live push or outbox pull, the row
+        // is created here, and a re-delivery creates nothing twice.
+        app(\App\Services\Pbx\SeatService::class)->ensure($this->biz->id, $this->owner->id);
+        CallLog::create(['business_id' => $this->biz->id, 'phone' => '01700000007', 'staff_name' => 'A', 'direction' => 'out', 'source' => 'human', 'outcome' => 'verified', 'minutes' => 1, 'state' => 'done', 'created_at' => now()]);
+
+        $this->pbx('/api/pbx/events', ['type' => 'incoming', 'asterisk_id' => 't-ev-in1', 'phone' => '01700000007'])
+            ->assertOk()->assertJsonPath('match', true)->assertJsonPath('ring', true)
+            ->assertJsonPath('seat_endpoint', 'seat-'.$this->biz->id);
+        $this->assertSame(1, CallLog::where('asterisk_id', 't-ev-in1')->where('direction', 'in')->count());
+
+        $this->pbx('/api/pbx/events', ['type' => 'incoming', 'asterisk_id' => 't-ev-in1', 'phone' => '01700000007'])
+            ->assertOk();
+        $this->assertSame(1, CallLog::where('asterisk_id', 't-ev-in1')->where('direction', 'in')->count());
+
+        // An unknown caller is logged once as unmatched, never as a call.
+        $this->pbx('/api/pbx/events', ['type' => 'incoming', 'asterisk_id' => 't-ev-in2', 'phone' => '01911111111'])
+            ->assertOk()->assertJsonPath('match', false);
+        $this->assertTrue(PbxUnmatchedCall::where('asterisk_id', 't-ev-in2')->exists());
+        $this->assertSame(0, CallLog::where('asterisk_id', 't-ev-in2')->count());
+    }
 }

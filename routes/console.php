@@ -90,7 +90,19 @@ Artisan::command('pbx:maintain', function () {
     } catch (\Throwable $e) {
         \Illuminate\Support\Facades\Log::error('PBX seat sync failed: '.$e->getMessage());
     }
-    $this->comment("PBX maintain: {$reaped} stuck call(s) closed, {$tick['queued']} queued, {$tick['dialed']} dialled, {$synced} seat(s) synced");
+    $pulled = 0;
+    $dirEntries = 0;
+    try {
+        $pulled = app(\App\Services\Pbx\PbxSync::class)->pullEvents();
+    } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::error('PBX event pull failed: '.$e->getMessage());
+    }
+    try {
+        $dirEntries = app(\App\Services\Pbx\PbxSync::class)->pushDirectory();
+    } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::error('PBX directory sync failed: '.$e->getMessage());
+    }
+    $this->comment("PBX maintain: {$reaped} stuck call(s) closed, {$tick['queued']} queued, {$tick['dialed']} dialled, {$synced} seat(s) synced, {$pulled} event(s) pulled, {$dirEntries} directory entries");
 })->purpose('Call Center engine upkeep: close stuck calls, run auto calls, sync browser-phone seats');
 
 Artisan::command('inspire', function () {

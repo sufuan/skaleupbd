@@ -86,6 +86,40 @@ the phone button (bottom right) must turn solid (registered). Make the
 test calls from DEPLOY's test plan in the goal notes: browser → mobile,
 mobile → platform number, auto call with key 1 and key 2.
 
+## 5b. Resilience model (2026-12-02) — read before debugging "calls die in one second"
+
+The shared host's firewall intermittently resets HTTPS connections
+FROM the VPS to the app (the bridge's journal shows
+`APP /api/pbx/... UNREACHABLE ... Connection reset by peer` while
+the site itself is fine for everyone else). The engine no longer
+depends on that direction mid-call:
+
+- Seat calls: `CallService::startHuman` returns a signed token
+  (PbxToken: base64url claims + HMAC-SHA256 with the bridge secret).
+  The bridge verifies it locally (`verify_seat_token`) and burns it
+  in its own one-time ledger (`tokens.json`). The old
+  `/api/pbx/authorize` question remains only as a fallback.
+- Events: the bridge appends every event to a durable outbox
+  (`/var/lib/scalenow-bridge/events.jsonl`) BEFORE pushing it live;
+  the app also pulls `GET /v1/events?since=` every minute
+  (PbxSync, inside `pbx:maintain`) and processes through the same
+  claim-first handler, so a cut push delays a record by at most a
+  minute and never loses it. Outbox cursor: app setting
+  `pbx.events_cursor`.
+- Auto calls: `key1_action` / `key2_action` travel in the
+  `/v1/auto-call` payload; if the app cannot answer the DTMF event
+  push, the bridge acts on them locally and the app applies the
+  order-side effects when the dtmf event is pulled.
+- Incoming calls: the app pushes a phone → shop directory
+  (`POST /v1/directory`, persisted as `directory.json`) on the same
+  maintain run; if `/api/pbx/incoming` is unreachable the bridge
+  matches locally and reports an `incoming` event, which creates
+  the app's row whenever it is processed.
+
+Debug order when a call fails: bridge journal first (look for
+`SEAT authorised locally` vs `APP ... UNREACHABLE`), then the
+outbox tail, then the app log for `PBX pulled event refused`.
+
 ## 6. Rollback
 
 - App: clear `pbx.bridge_url` — every engine path fails closed, pages

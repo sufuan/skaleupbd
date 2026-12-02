@@ -196,6 +196,13 @@ class AutoCallService
                 'ring_timeout' => 30,
                 'announcement' => $this->announcement($order, $biz, (int) $log->id),
                 'transfer_endpoint' => PbxSeat::where('business_id', $biz)->value('endpoint'),
+                // The key actions travel with the call itself: when
+                // the bridge cannot reach the app at the moment a key
+                // is pressed (host firewall, 2026-12-02), it acts on
+                // these locally and the app applies the order-side
+                // effects when the dtmf event is pulled afterwards.
+                'key1_action' => (string) $this->s->shop($biz, 'key1_action', 'confirm'),
+                'key2_action' => (string) $this->s->shop($biz, 'key2_action', 'tag'),
             ]);
             if (! empty($res['asterisk_id'])) {
                 $log->forceFill(['asterisk_id' => (string) $res['asterisk_id']])->save();

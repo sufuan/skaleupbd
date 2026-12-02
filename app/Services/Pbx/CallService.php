@@ -23,7 +23,7 @@ class CallService
     /** Recording files may only live under this root, in a folder named after the shop. */
     public const RECORDING_PATTERN = '#^/var/lib/asterisk/recordings/(\d+)/[0-9-]+/[A-Za-z0-9._-]+\.wav$#';
 
-    public const EVENT_TYPES = ['ringing', 'answered', 'ended', 'dtmf', 'recording_ready', 'disk_usage'];
+    public const EVENT_TYPES = ['ringing', 'answered', 'ended', 'dtmf', 'recording_ready', 'disk_usage', 'incoming'];
 
     public const LABELS = [
         'verified' => 'Talked',
@@ -40,6 +40,7 @@ class CallService
         private readonly SeatService $seats,
         private readonly IncomingMatcher $matcher,
         private readonly PbxTasks $tasks,
+        private readonly PbxToken $tokens,
     ) {
     }
 
@@ -106,7 +107,6 @@ class CallService
             throw new PbxRefused('balance', 'Your call balance is too low to place a call. Please top up and try again.');
         }
 
-        $token = Str::random(40);
         $attempt = 1 + CallLog::finished()->where('business_id', $biz)->where('phone', $phone)
             ->where('source', 'human')->where('direction', 'out')->count();
 
@@ -124,7 +124,7 @@ class CallService
             'state' => 'dialing',
             'attempt_no' => $attempt,
             'started_at' => now(),
-            'token_hash' => hash('sha256', $token),
+            'token_hash' => null,
             'created_at' => now(),
         ]);
 
@@ -134,6 +134,27 @@ class CallService
             $log->delete();
             throw $e;
         }
+
+        // The authorisation travels WITH the call as a signed token
+        // (PbxToken): the bridge verifies the signature itself, so a
+        // call no longer dies when the host firewall cuts the VPS's
+        // live question to the app mid-call (2026-12-02). The hash is
+        // still stored so the older /api/pbx/authorize check, if the
+        // bridge ever falls back to it, keeps working unchanged.
+        if ($this->s->bridgeSecret() !== '') {
+            $token = $this->tokens->issue([
+                'kind' => 'seat',
+                'call_log_id' => (int) $log->id,
+                'business_id' => $biz,
+                'endpoint' => PbxSeat::endpointFor($biz),
+                'dest' => $phone,
+                'max_sec' => min($allowed, $this->s->maxCallSec()),
+                'caller_id' => $this->s->trunkNumber(),
+            ]);
+        } else {
+            $token = Str::random(40);
+        }
+        $log->forceFill(['token_hash' => hash('sha256', $token)])->save();
 
         return [
             'call_log_id' => (int) $log->id,
@@ -315,6 +336,22 @@ class CallService
         $aid = (string) ($e['asterisk_id'] ?? '');
         if ($aid === '') {
             throw new PbxRefused('bad_event', 'asterisk_id is required.');
+        }
+
+        // An incoming call has no row until this event creates it:
+        // the bridge matched the caller against the synced directory
+        // on its own (or could not reach the app to ask), so the row
+        // is created here, whenever the event arrives - live push or
+        // the per-minute outbox pull. lookupIncoming is idempotent
+        // by asterisk_id, and the claim keeps re-deliveries free.
+        if ($type === 'incoming') {
+            if (! PbxEvent::claim($aid, 'incoming', 0)) {
+                return PbxEvent::recall($aid, 'incoming') ?? ['ok' => true, 'duplicate' => true];
+            }
+            $response = $this->lookupIncoming($aid, isset($e['phone']) ? (string) $e['phone'] : null);
+            PbxEvent::remember($aid, 'incoming', $response);
+
+            return $response;
         }
 
         $log = $this->resolve($aid, isset($e['call_log_id']) ? (int) $e['call_log_id'] : null);

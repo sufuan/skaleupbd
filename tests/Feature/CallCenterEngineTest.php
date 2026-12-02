@@ -124,4 +124,26 @@ class CallCenterEngineTest extends TestCase
         $this->actingAs($this->owner)->get('/call-center/history')->assertOk();
         $this->actingAs($this->owner)->get('/call-center/auto')->assertOk();
     }
+
+    public function test_start_issues_a_signed_token_that_verifies_locally(): void
+    {
+        // The bridge verifies this token on its own (HMAC, shared
+        // secret) - the whole point of the 2026-12-02 resilience fix:
+        // no live question to the app in the middle of a call.
+        $start = app(\App\Services\Pbx\CallService::class)->startHuman($this->owner, $this->biz->id, '01712345678', null);
+
+        $claims = app(\App\Services\Pbx\PbxToken::class)->verify($start['token']);
+        $this->assertNotNull($claims);
+        $this->assertSame('seat', $claims['kind']);
+        $this->assertSame($start['call_log_id'], (int) $claims['call_log_id']);
+        $this->assertSame($this->biz->id, (int) $claims['business_id']);
+        $this->assertSame('seat-'.$this->biz->id, $claims['endpoint']);
+        $this->assertSame('01712345678', $claims['dest']);
+        $this->assertSame('09639224864', $claims['caller_id']);
+        $this->assertGreaterThan(0, (int) $claims['max_sec']);
+
+        // Tampering with either half breaks the signature.
+        $this->assertNull(app(\App\Services\Pbx\PbxToken::class)->verify($start['token'].'x'));
+        $this->assertNull(app(\App\Services\Pbx\PbxToken::class)->verify('not-a-token'));
+    }
 }

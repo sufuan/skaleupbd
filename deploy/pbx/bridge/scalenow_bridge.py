@@ -6,11 +6,18 @@ joins the Laravel app to Asterisk.
 Two faces:
   * an HTTPS API the app calls (BridgeClient): auto-call origination,
     hangup, seat endpoint management, announcement upload, health,
-    recording download;
-  * an ARI (Asterisk) client that runs the actual calls: browser-seat
-    calls are authorised by the app before they may touch the trunk,
-    incoming calls are matched by the app, auto calls play the
-    announcement and report DTMF back.
+    recording download, the event outbox pull and the incoming-call
+    directory sync;
+  * an ARI (Asterisk) client that runs the actual calls.
+
+Resilience model (2026-12-02): the shared host's firewall
+intermittently cuts HTTPS connections FROM this VPS to the app, so
+nothing a live call needs may depend on asking the app mid-call.
+Seat calls carry a signed authorisation token the bridge verifies
+itself; auto calls carry their key actions with them; incoming
+calls are matched against a directory the app keeps synced here.
+Every event is written to a durable outbox FIRST and also pushed
+live; the app pulls whatever the push could not deliver.
 
 Every money fact stays in the app. This service only moves audio and
 reports what happened on the line, exactly once per event (the app
@@ -20,6 +27,9 @@ Config: /etc/scalenow-bridge/config.json (see config.example.json).
 Logs: stdout (journald under systemd) - verbose on purpose.
 """
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -53,6 +63,9 @@ REC_DIR = CFG.get("recordings_dir", "/var/lib/asterisk/recordings")
 SPOOL_REC = CFG.get("spool_recordings", "/var/spool/asterisk/recording")
 SEATS_FILE = CFG.get("seats_file", "/etc/asterisk/pjsip_seats.conf")
 SEATS_STATE = CFG.get("seats_state", "/var/lib/scalenow-bridge/seats.json")
+OUTBOX_FILE = CFG.get("outbox_file", "/var/lib/scalenow-bridge/events.jsonl")
+TOKENS_FILE = CFG.get("tokens_file", "/var/lib/scalenow-bridge/tokens.json")
+DIRECTORY_FILE = CFG.get("directory_file", "/var/lib/scalenow-bridge/directory.json")
 ANN_DIR = os.path.join(SOUNDS_DIR)
 TTS_DIR = os.path.join(SOUNDS_DIR, "tts")
 DISK_WARN_PCT = int(CFG.get("disk_warn_pct", 70))
@@ -67,6 +80,224 @@ log_lock = threading.Lock()
 def log(*parts):
     with log_lock:
         print(time.strftime("%Y-%m-%d %H:%M:%S"), *parts, flush=True)
+
+
+# ------------------------------------------------- resilience pieces
+# The classes in this block (Outbox, verify_seat_token, TokenLedger,
+# normalize_bd, Directory) were delivered as paste-in sections and are
+# covered by their own self-test; the wiring around them is ours.
+# Standard library only.
+
+class Outbox:
+    """Append-only JSONL outbox. Every event gets a monotonic integer id that survives restarts."""
+
+    def __init__(self, path, keep=20000):
+        self.path = path
+        self.meta = path + ".meta"
+        self.keep = keep
+        self.lock = threading.Lock()
+        self.last_id = self._recover()
+
+    def _recover(self):
+        last = 0
+        try:
+            with open(self.meta, "r", encoding="utf-8") as f:
+                last = int((f.read() or "0").strip() or 0)
+        except (FileNotFoundError, ValueError):
+            pass
+        try:
+            with open(self.path, "rb") as f:
+                data = f.read()
+            for line in reversed(data.splitlines()):
+                try:
+                    last = max(last, int(json.loads(line)["id"]))
+                    break
+                except (ValueError, KeyError, TypeError):
+                    continue
+            if data and not data.endswith(b"\n"):
+                # A crash left a torn last line: close it so the next record starts clean.
+                with open(self.path, "ab") as f:
+                    f.write(b"\n")
+        except FileNotFoundError:
+            pass
+        return last
+
+    def append(self, payload):
+        """Durably record the event FIRST. Returns its id."""
+        with self.lock:
+            self.last_id += 1
+            rec = {"id": self.last_id, "payload": payload}
+            line = json.dumps(rec, separators=(",", ":"), ensure_ascii=False) + "\n"
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(line)
+                f.flush()
+                os.fsync(f.fileno())
+            return rec["id"]
+
+    def read_since(self, since, limit=500):
+        """Body of GET /v1/events. 'last_id' is the id of the last event returned (or `since` when none)."""
+        since = max(0, int(since))
+        events, more = [], False
+        with self.lock:
+            try:
+                with open(self.path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            rec = json.loads(line)
+                            rid = int(rec["id"])
+                        except (ValueError, KeyError, TypeError):
+                            continue  # torn or damaged line
+                        if rid <= since:
+                            continue
+                        if len(events) >= limit:
+                            more = True
+                            break
+                        events.append({"id": rid, "payload": rec["payload"]})
+            except FileNotFoundError:
+                pass
+        return {"events": events, "last_id": events[-1]["id"] if events else since, "more": more}
+
+    def compact(self):
+        """Keep the newest `keep` events (call from the watchdog about once an hour)."""
+        with self.lock:
+            try:
+                with open(self.path, "r", encoding="utf-8") as f:
+                    lines = f.readlines()
+            except FileNotFoundError:
+                return 0
+            if len(lines) <= self.keep:
+                return 0
+            tail = lines[-self.keep:]
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.writelines(tail)
+                f.flush()
+                os.fsync(f.fileno())
+            with open(self.meta, "w", encoding="utf-8") as f:
+                f.write(str(self.last_id))
+            os.replace(tmp, self.path)
+            return len(lines) - len(tail)
+
+
+def _b64u_decode(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def normalize_bd(raw):
+    """01XXXXXXXXX, +8801XXXXXXXXX and 8801XXXXXXXXX all become 01XXXXXXXXX. None if not a BD mobile."""
+    d = re.sub(r"\D", "", str(raw or ""))
+    if d.startswith("880"):
+        d = "0" + d[3:]
+    return d if re.fullmatch(r"01\d{9}", d) else None
+
+
+def verify_seat_token(token, secret, *, call_log_id, endpoint, exten, now=None, skew=30):
+    """
+    Verify the app's signed token: base64url(claims_json) + "." + base64url(HMAC-SHA256(claims_json, secret)).
+    The signature is checked over the EXACT bytes that were signed, never over a re-serialised copy.
+    Returns (True, claims) or (False, reason).
+    """
+    now = time.time() if now is None else now
+    try:
+        if not token or not secret:
+            return False, "missing"
+        parts = str(token).split(".")
+        if len(parts) != 2:
+            return False, "malformed"
+        claims_bytes, sig = _b64u_decode(parts[0]), _b64u_decode(parts[1])
+        expected = hmac.new(secret.encode("utf-8"), claims_bytes, hashlib.sha256).digest()
+        if not hmac.compare_digest(expected, sig):
+            return False, "bad_signature"
+        c = json.loads(claims_bytes.decode("utf-8"))
+        if c.get("kind") != "seat":
+            return False, "wrong_kind"
+        if now > float(c.get("exp", 0)) + skew:
+            return False, "expired"
+        if int(c.get("call_log_id", -1)) != int(call_log_id):
+            return False, "call_mismatch"
+        if str(c.get("endpoint")) != str(endpoint):
+            return False, "endpoint_mismatch"
+        if normalize_bd(c.get("dest")) is None or normalize_bd(c.get("dest")) != normalize_bd(exten):
+            return False, "dest_mismatch"
+        return True, c
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return False, "malformed"
+
+
+class TokenLedger:
+    """A verified token works once. The app cannot burn it any more, so the bridge does."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.used = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                self.used = {str(k): float(v) for k, v in json.load(f).items()}
+        except (FileNotFoundError, ValueError, TypeError):
+            pass
+
+    def consume(self, call_log_id, exp, now=None):
+        """True the first time, False on a replay."""
+        now = time.time() if now is None else now
+        key = str(int(call_log_id))
+        with self.lock:
+            self.used = {k: v for k, v in self.used.items() if v > now}
+            if key in self.used:
+                return False
+            self.used[key] = float(exp) + 60
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.used, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+            return True
+
+
+class Directory:
+    """phone -> {"business_id", "seat_endpoint"} for incoming calls when the app is unreachable."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.entries = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                self.entries = self._clean(json.load(f))
+        except (FileNotFoundError, ValueError, TypeError):
+            pass
+
+    @staticmethod
+    def _clean(entries):
+        out = {}
+        for phone, e in (entries or {}).items():
+            p = normalize_bd(phone)
+            if p and isinstance(e, dict) and e.get("seat_endpoint") and e.get("business_id") is not None:
+                out[p] = {"business_id": int(e["business_id"]), "seat_endpoint": str(e["seat_endpoint"])}
+        return out
+
+    def replace(self, entries):
+        clean = self._clean(entries)
+        with self.lock:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(clean, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
+            self.entries = clean
+        return len(clean)
+
+    def lookup(self, raw_phone):
+        p = normalize_bd(raw_phone)
+        with self.lock:
+            return (p, self.entries.get(p)) if p else (None, None)
+
+
+outbox = Outbox(OUTBOX_FILE)
+token_ledger = TokenLedger(TOKENS_FILE)
+directory = Directory(DIRECTORY_FILE)
 
 
 # ---------------------------------------------------------------- app side
@@ -88,6 +319,15 @@ def app_post(path, payload, timeout=20):
 
 
 def app_event(payload):
+    """Record the event in the durable outbox FIRST, then push it live.
+
+    The push is a fast path, never the only path: when the host
+    firewall is cutting this server's calls to the app, the push
+    fails, the event stays in the outbox, and the app's per-minute
+    pull (GET /v1/events) delivers it instead. Callers that need the
+    app's answer (DTMF) still get the push result exactly as before.
+    """
+    outbox.append(payload)
     return app_post("/api/pbx/events", payload)
 
 
@@ -173,6 +413,9 @@ class Call:
         self.dtmf_wait = False
         self.playback_action = None     # callable run when a playback finishes
         self.cause = "normal"
+        self.call_log_id = None         # the app's row, when known
+        self.key1_action = None         # auto calls: what key 1 means
+        self.key2_action = None         # auto calls: what key 2 means
 
 
 calls = {}          # main_id -> Call
@@ -249,6 +492,10 @@ def report_end(call, cause=None):
     payload = {"type": "ended", "asterisk_id": call.main_id,
                "answered": bool(call.answered), "duration_sec": dur,
                "cause": CAUSE_MAP.get(cause, call.cause if call.cause else "normal")}
+    if call.call_log_id:
+        # Lets the app bind the row even when no authorisation call
+        # ever reached it (locally verified seat calls).
+        payload["call_log_id"] = call.call_log_id
     log("EVENT ended", call.main_id, payload)
     app_event(payload)
     threading.Thread(target=finish_recording, args=(call,), daemon=True).start()
@@ -265,10 +512,28 @@ def on_seat_start(channel):
     call_log_id = ari_variable(cid, "SC_CALL_ID")
     token = ari_variable(cid, "SC_TOKEN")
     log("SEAT start", cid, endpoint, "->", dest, "call_log", call_log_id)
-    status, body = app_post("/api/pbx/authorize", {
-        "endpoint": endpoint, "asterisk_id": cid, "dest": dest,
-        "token": token, "call_log_id": int(call_log_id) if call_log_id.isdigit() else None,
-    })
+    body = None
+    if call_log_id.isdigit():
+        # First try: the app's signed authorisation, verified here.
+        # The app already held the funds and checked the seat before
+        # issuing it, so a valid token IS the permission - no live
+        # question to the app, and a firewall cut cannot kill the
+        # call one second in (the 2026-12-02 failure).
+        ok, claims = verify_seat_token(token, SECRET, call_log_id=int(call_log_id),
+                                       endpoint=endpoint, exten=dest)
+        if ok and token_ledger.consume(int(call_log_id), claims.get("exp", 0)):
+            body = {"allow": True, "business_id": claims.get("business_id"),
+                    "max_sec": claims.get("max_sec"), "caller_id": claims.get("caller_id")}
+            log("SEAT authorised locally", cid, "call_log", call_log_id)
+        elif ok:
+            log("SEAT token replay refused locally", cid, "call_log", call_log_id)
+    if body is None:
+        # Fallback (older app versions, or a token this bridge could
+        # not verify): ask the app, exactly as the first build did.
+        status, body = app_post("/api/pbx/authorize", {
+            "endpoint": endpoint, "asterisk_id": cid, "dest": dest,
+            "token": token, "call_log_id": int(call_log_id) if call_log_id.isdigit() else None,
+        })
     if not body.get("allow"):
         log("SEAT refused", cid, body.get("reason"))
         app_event({"type": "ended", "asterisk_id": cid, "answered": False,
@@ -278,6 +543,7 @@ def on_seat_start(channel):
         return
     call = Call("seat", cid)
     call.biz = body.get("business_id")
+    call.call_log_id = int(call_log_id) if call_log_id.isdigit() else None
     call.max_sec = int(body.get("max_sec") or 1800)
     register(call)
     ari_answer(cid)
@@ -291,7 +557,10 @@ def on_seat_start(channel):
         return
     call.leg_id = leg["id"]
     register(call)
-    app_event({"type": "ringing", "asterisk_id": cid})
+    ev = {"type": "ringing", "asterisk_id": cid}
+    if call.call_log_id:
+        ev["call_log_id"] = call.call_log_id
+    app_event(ev)
 
 
 def on_leg_up(call, channel_id):
@@ -311,17 +580,40 @@ def on_leg_up(call, channel_id):
         ari_hangup(channel_id)
         return
     start_recording(call, channel_id)
-    app_event({"type": "answered", "asterisk_id": call.main_id})
+    ev = {"type": "answered", "asterisk_id": call.main_id}
+    if call.call_log_id:
+        ev["call_log_id"] = call.call_log_id
+    app_event(ev)
     log("ANSWERED", call.main_id)
 
 
 # ---------------------------------------------------------------- incoming
+
+def local_incoming(cid, caller):
+    """The app could not be asked: answer from the synced directory.
+
+    The "incoming" event is recorded first, so the app creates the
+    call's row when it next pulls (or when the push inside app_event
+    lands), and the caller's shop is rung from the directory entry
+    the app keeps fresh on this server. The returned dict has the
+    same shape as the app's own answer.
+    """
+    phone, entry = directory.lookup(caller)
+    app_event({"type": "incoming", "asterisk_id": cid, "phone": phone or caller})
+    if entry:
+        log("INCOMING matched locally", cid, phone, "->", entry["seat_endpoint"])
+        return {"ring": True, "seat_endpoint": entry["seat_endpoint"], "ring_sec": 30}
+    log("INCOMING unmatched locally", cid, caller)
+    return {"play": "scalenow/ac-unmatched"}
+
 
 def on_incoming_start(channel):
     cid = channel["id"]
     caller = (channel.get("caller") or {}).get("number", "")
     log("INCOMING", cid, "from", caller)
     status, body = app_post("/api/pbx/incoming", {"asterisk_id": cid, "phone": caller})
+    if not status:
+        body = local_incoming(cid, caller)
     call = Call("incoming", cid)
     register(call)
     seat_endpoint = body.get("seat_endpoint")
@@ -381,10 +673,15 @@ def originate_auto(payload):
                        timeout=int(payload.get("ring_timeout", 30)))
     call = Call("auto", ch["id"])
     call.biz = int(payload["business_id"])
+    call.call_log_id = int(payload["call_log_id"])
     call.leg_id = ch["id"]  # the auto channel IS the customer channel
     call.max_sec = int(payload.get("max_sec", 120))
     call.announcement = payload.get("announcement") or {}
     call.transfer_endpoint = payload.get("transfer_endpoint")
+    # The key actions travel with the call, so a key press can be
+    # acted on even when the app cannot be reached at that moment.
+    call.key1_action = payload.get("key1_action")
+    call.key2_action = payload.get("key2_action")
     with calls_lock:
         calls[call.main_id] = call
         auto_pending[call.main_id] = call
@@ -399,7 +696,10 @@ def on_auto_up(call):
     call.answered = True
     call.answered_at = time.time()
     call.deadline = time.time() + (call.max_sec or 120)
-    app_event({"type": "answered", "asterisk_id": call.main_id})
+    ev = {"type": "answered", "asterisk_id": call.main_id}
+    if call.call_log_id:
+        ev["call_log_id"] = call.call_log_id
+    app_event(ev)
     start_recording(call, call.main_id)
     ann = getattr(call, "announcement", {}) or {}
     if ann.get("mode") == "file":
@@ -427,35 +727,76 @@ def dtmf_timeout(call):
         ari_hangup(call.main_id)
 
 
+def play_then_end(call, sound):
+    """Play a closing announcement; when it finishes, end the call."""
+    try:
+        pb = ari_play(call.main_id, "sound:" + sound)
+        playbacks[pb["id"]] = call
+        call.playback_action = lambda: (report_end(call), ari_hangup(call.main_id))
+        return
+    except Exception as e:
+        log("DTMF play failed", call.main_id, e)
+    report_end(call)
+    ari_hangup(call.main_id)
+
+
+def transfer_to_seat(call, endpoint):
+    """Ring the shop's browser phone and join it to this call."""
+    try:
+        leg = ari_originate(f"PJSIP/{endpoint}", "inleg", timeout=30)
+        call.leg_id = leg["id"]
+        register(call)
+        # the customer channel becomes the main side of the bridge
+        with calls_lock:
+            leg_owner[leg["id"]] = call.main_id
+        return True
+    except Exception as e:
+        log("DTMF transfer failed", call.main_id, e)
+        return False
+
+
 def on_dtmf(call, digit):
     if call.kind != "auto" or not call.dtmf_wait:
         return
     call.dtmf_wait = False
-    status, body = app_event({"type": "dtmf", "asterisk_id": call.main_id, "digit": digit})
+    ev = {"type": "dtmf", "asterisk_id": call.main_id, "digit": digit}
+    if call.call_log_id:
+        ev["call_log_id"] = call.call_log_id
+    status, body = app_event(ev)
     log("DTMF", call.main_id, digit, "->", body)
-    if body.get("transfer_endpoint"):
-        try:
-            leg = ari_originate(f"PJSIP/{body['transfer_endpoint']}", "inleg", timeout=30)
-            call.leg_id = leg["id"]
-            register(call)
-            # the customer channel becomes the main side of the bridge
-            with calls_lock:
-                leg_owner[leg["id"]] = call.main_id
-        except Exception as e:
-            log("DTMF transfer failed", call.main_id, e)
+    if status:
+        # The app answered: its word is final (it also applied the
+        # order-side effects just now). Its transfer endpoint comes
+        # back under "transfer"; older replies used the long name.
+        xfer = body.get("transfer_endpoint") or body.get("transfer")
+        if xfer:
+            if not transfer_to_seat(call, xfer):
+                report_end(call)
+                ari_hangup(call.main_id)
+            return
+        if body.get("play"):
+            play_then_end(call, body["play"])
+            return
+        report_end(call)
+        ari_hangup(call.main_id)
+        return
+    # The app could not be reached at the moment of the key press.
+    # Act on the actions that travelled with the call; the dtmf
+    # event is already in the outbox, so the app applies the
+    # order-side effects when it pulls it (approve / tag / task).
+    action = call.key1_action if digit == "1" else call.key2_action if digit == "2" else None
+    log("DTMF local action", call.main_id, digit, "->", action)
+    if action == "confirm":
+        play_then_end(call, "scalenow/ac-thanks-confirm")
+    elif action == "transfer" and call.transfer_endpoint:
+        if not transfer_to_seat(call, call.transfer_endpoint):
             report_end(call)
             ari_hangup(call.main_id)
-        return
-    if body.get("play"):
-        try:
-            pb = ari_play(call.main_id, "sound:" + body["play"])
-            playbacks[pb["id"]] = call
-            call.playback_action = lambda: (report_end(call), ari_hangup(call.main_id))
-            return
-        except Exception as e:
-            log("DTMF play failed", call.main_id, e)
-    report_end(call)
-    ari_hangup(call.main_id)
+    elif action in ("tag", "none"):
+        play_then_end(call, "scalenow/ac-thanks-tag")
+    else:
+        report_end(call)
+        ari_hangup(call.main_id)
 
 
 # ---------------------------------------------------------------- ARI events
@@ -547,9 +888,18 @@ def ari_loop():
 
 def watchdog():
     last_disk_day = None
+    last_compact = 0.0
     while True:
         time.sleep(2)
         now = time.time()
+        if now - last_compact > 3600:
+            last_compact = now
+            try:
+                dropped = outbox.compact()
+                if dropped:
+                    log("OUTBOX compacted, dropped", dropped, "old events")
+            except Exception as e:
+                log("outbox compact failed", e)
         with calls_lock:
             snapshot = list(calls.values())
         for call in snapshot:
@@ -705,6 +1055,14 @@ class Handler(BaseHTTPRequestHandler):
             usage = shutil.disk_usage(REC_DIR if os.path.exists(REC_DIR) else "/")
             return self._json(200, {"ok": True, "ari": ari_connected,
                                     "disk": {"pct": int(usage.used * 100 / usage.total)}})
+        if u.path == "/v1/events":
+            # The app's dependable pull of everything the live push
+            # could not deliver (see the outbox note at app_event).
+            try:
+                since = int(parse_qs(u.query).get("since", ["0"])[0])
+            except ValueError:
+                since = 0
+            return self._json(200, {"ok": True, **outbox.read_since(since)})
         if u.path == "/v1/recording":
             return self._recording(parse_qs(u.query).get("path", [""])[0])
         return self._json(404, {"ok": False})
@@ -755,6 +1113,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/v1/auto-call":
                 return self._json(200, {"ok": True, "asterisk_id": originate_auto(payload)})
+            if u.path == "/v1/directory":
+                n = directory.replace(payload.get("entries") or {})
+                log("DIRECTORY synced:", n, "entries")
+                return self._json(200, {"ok": True, "entries": n})
             if u.path == "/v1/hangup":
                 target = payload.get("asterisk_id", "")
                 call = find_call(target)
@@ -805,6 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     os.makedirs(TTS_DIR, exist_ok=True)
     os.makedirs(REC_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(OUTBOX_FILE), exist_ok=True)
     threading.Thread(target=ari_loop, daemon=True).start()
     threading.Thread(target=watchdog, daemon=True).start()
     port = int(CFG.get("port", 8443))

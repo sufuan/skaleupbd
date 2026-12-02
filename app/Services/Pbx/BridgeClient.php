@@ -93,6 +93,44 @@ class BridgeClient
         }
     }
 
+    /**
+     * Pull the events the bridge has stored in its outbox since the
+     * given id. This is the dependable direction (app -> bridge):
+     * events are also pushed live by the bridge when it can reach
+     * the app, and the pull is the backstop that makes delivery
+     * certain even while the host firewall is cutting the bridge's
+     * own calls to the app. Processing is claim-first idempotent,
+     * so an event seen twice costs nothing.
+     *
+     * @return array{events: array<int, array{id:int, payload:array}>, last_id: int}
+     */
+    public function events(int $since): array
+    {
+        try {
+            return $this->ok($this->http(20)->get('/v1/events', ['since' => $since]), 'the event pull');
+        } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            throw new BridgeError('Calling engine unreachable: '.$e->getMessage());
+        }
+    }
+
+    /**
+     * Push the incoming-call directory: phone -> shop, so the bridge
+     * can ring the right shop's browser phone even when it cannot
+     * reach the app at the moment a call comes in.
+     *
+     * @param array<string, array{business_id:int, seat_endpoint:string}> $entries
+     */
+    public function pushDirectory(array $entries): bool
+    {
+        try {
+            $this->ok($this->http(20)->post('/v1/directory', ['entries' => $entries]), 'the directory sync');
+
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     /** Streamed recording (Range supported). */
     public function recording(string $path, ?string $range): Response
     {
