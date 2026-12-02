@@ -5,7 +5,7 @@ import SendCourierModal from '@/Components/SendCourierModal';
 import { fmt, StatusPill } from '@/Pages/Orders/ui';
 import { t } from '@/lib/i18n';
 
-export default function ReadyToShip({ orders, methods, search }) {
+export default function ReadyToShip({ orders, methods, unconnectedCouriers = [], search }) {
     const [q, setQ] = useState(search || '');
     const [picked, setPicked] = useState([]);
     const [sendOrder, setSendOrder] = useState(null);
@@ -78,7 +78,7 @@ export default function ReadyToShip({ orders, methods, search }) {
             </div>
 
             {sendOrder && (
-                <SendCourierModal order={sendOrder} methods={methods.map((m) => ({ ...m, charge: sendOrder.zone === 'Inside Dhaka' ? m.charge_inside : m.charge_outside }))}
+                <SendCourierModal order={sendOrder} unconnected={unconnectedCouriers} methods={methods.map((m) => ({ ...m, charge: sendOrder.zone === 'Inside Dhaka' ? m.charge_inside : m.charge_outside }))}
                     suggestedId={sendOrder.suggested_method_id} suggestedReason={sendOrder.suggested_reason}
                     onClose={() => setSendOrder(null)} />
             )}

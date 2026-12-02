@@ -715,6 +715,8 @@ label.fl{display:block;font-size:12.5px;font-weight:600;color:#55496e;margin:0 0
 .cc-card{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;border:1.5px solid var(--line);border-radius:12px;padding:13px 15px;background:#fff;cursor:pointer;width:100%}
 .cc-card:hover{border-color:var(--acc)}
 .cc-card.sel{border-color:var(--acc);background:#f6f1fb;box-shadow:0 0 0 1px var(--acc)}
+.cc-card.off{cursor:default;opacity:.8}
+.cc-card.off:hover{border-color:var(--line)}
 .cc-name{font-weight:700;font-size:15px;display:flex;align-items:center}
 .slip-page{max-width:640px;margin:0 auto;padding:26px 18px 50px}
 .slip-sheet{background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:26px}

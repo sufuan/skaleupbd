@@ -5,16 +5,22 @@ import Spinner from '@/Components/Spinner';
 
 /**
  * The Send to Courier modal (§10.7b) - shared by Ready to Ship and the
- * Order Detail page. Lists only the couriers configured in Settings,
+ * Order Detail page. Lists the couriers configured in Settings,
  * pre-selects the Suggested one with its reason, asks for a CN number
  * for manual couriers, and books only when Send is pressed.
+ * Implemented couriers the shop has not connected yet stay visible as
+ * "Not connected" cards with a Connect link - showing only connected
+ * ones read as "the others are not supported" (owner, 2026-12-02).
+ * After a successful booking the modal offers the packing slip right
+ * here, instead of closing silently.
  */
-export default function SendCourierModal({ order, methods, suggestedId = null, suggestedReason = null, onClose }) {
+export default function SendCourierModal({ order, methods, unconnected = [], suggestedId = null, suggestedReason = null, onClose }) {
     const suggested = methods.find((m) => m.id === suggestedId) || methods.find((m) => m.suggested);
     const [methodId, setMethodId] = useState(suggested?.id ?? methods[0]?.id ?? null);
     const [cn, setCn] = useState('');
     const [storeId, setStoreId] = useState(null);
     const [sending, setSending] = useState(false);
+    const [sent, setSent] = useState(false);
     const selected = methods.find((m) => m.id === methodId) || null;
     const reason = selected && suggested && selected.id === suggested.id
         ? (suggestedReason || selected.suggested_reason)
@@ -30,9 +36,30 @@ export default function SendCourierModal({ order, methods, suggestedId = null, s
         }, {
             preserveScroll: true,
             onFinish: () => setSending(false),
-            onSuccess: () => onClose && onClose(),
+            onSuccess: (page) => {
+                if (page.props.flash?.success) {
+                    setSent(true);
+                } else if (onClose) {
+                    onClose();
+                }
+            },
         });
     };
+
+    const unconnectedCards = unconnected.length > 0 && (
+        <>
+            <p className="sm mut" style={{ marginTop: 16, marginBottom: 0 }}>{t('More couriers you can connect')}</p>
+            <div className="cc-grid">
+                {unconnected.map((c) => (
+                    <div key={c.type} className="cc-card off">
+                        <span className="cc-name">{c.label}</span>
+                        <span className="sm mut">{t('Not connected yet')}</span>
+                        <Link href="/settings?group=api" className="btn" style={{ marginTop: 6 }}>{t('Connect')}</Link>
+                    </div>
+                ))}
+            </div>
+        </>
+    );
 
     return (
         <div className="overlay" onClick={onClose}>
@@ -40,12 +67,21 @@ export default function SendCourierModal({ order, methods, suggestedId = null, s
                 <h3 style={{ marginTop: 0 }}>{t('Send to Courier')}</h3>
                 <div className="card-sub">{order.invoice} · {order.customer_name} · {t('COD')} ৳{Number(order.cod ?? 0).toLocaleString()}</div>
 
-                {methods.length === 0 ? (
+                {sent ? (
+                    <div style={{ padding: '14px 0 4px' }}>
+                        <p className="b" style={{ color: 'var(--ok, #15803d)' }}>{t('Sent to courier')}</p>
+                        <p className="sm mut">{t('Print the packing slip and stick it on the parcel.')}</p>
+                        <div className="frow" style={{ gap: 8, marginTop: 14, justifyContent: 'flex-end' }}>
+                            <button type="button" className="btn" onClick={onClose}>{t('Done')}</button>
+                            <a href={`/orders/${order.id}/packing-slip`} target="_blank" rel="noreferrer" className="btn pri">{t('Print Packing Slip')}</a>
+                        </div>
+                    </div>
+                ) : methods.length === 0 ? (
                     <div style={{ padding: '12px 0' }}>
-                        <p className="b">{t('No courier configured yet')}</p>
-                        <p className="sm mut">{t('Add your courier account in Settings first - then it will show here.')}</p>
-                        <div className="frow" style={{ gap: 8, marginTop: 12 }}>
-                            <Link href="/settings?group=api" className="btn pri">{t('Go to Settings')}</Link>
+                        <p className="b">{t('No courier connected yet')}</p>
+                        <p className="sm mut">{t('Connect a courier account below - then it will show here for booking.')}</p>
+                        {unconnectedCards}
+                        <div className="frow" style={{ gap: 8, marginTop: 12, justifyContent: 'flex-end' }}>
                             <button type="button" className="btn" onClick={onClose}>{t('Close')}</button>
                         </div>
                     </div>
@@ -86,6 +122,8 @@ export default function SendCourierModal({ order, methods, suggestedId = null, s
                         {selected && selected.type === 'PATHAO' && !selected.has_store_id && (!selected.stores || selected.stores.length === 0) && (
                             <p className="sm mut" style={{ marginTop: 10 }}>{t('No pickup store synced yet - sync stores in Settings → Courier, or the booking will use the store saved on the connection.')}</p>
                         )}
+
+                        {unconnectedCards}
 
                         <div className="frow" style={{ gap: 8, marginTop: 18, justifyContent: 'flex-end' }}>
                             <button type="button" className="btn" onClick={onClose}>{t('Cancel')}</button>

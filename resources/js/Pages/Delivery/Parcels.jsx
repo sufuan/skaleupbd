@@ -149,7 +149,8 @@ export default function Parcels({ parcels, counts, status, analysis, entries, fi
                                                     <span style={{ whiteSpace: 'nowrap' }}>{I.phone}</span></td>
                                                 <td>{callCell(p)}</td>
                                                 <td><b>{Number(p.cod).toLocaleString('en-IN')}</b></td>
-                                                <td>{p.courier || '-'}<br /><span className="muted-sm">{p.tracking_id || p.consignment_id || ''}</span></td>
+                                                <td>{p.courier || '-'}<br /><span className="muted-sm">{p.tracking_id || p.consignment_id || ''}</span>
+                                                    {(p.tracking_id || p.consignment_id) && <><br /><a href={`/orders/${p.id}/packing-slip`} target="_blank" rel="noreferrer" className="muted-sm" style={{ color: 'var(--acc-ink)', textDecoration: 'underline' }}>{t('Print Slip')}</a></>}</td>
                                                 <td><span className="pill green">{t('Courier age')} {p.age_days}d</span>
                                                     {p.courier_status && <div className="muted-sm" style={{ marginTop: 4 }}>{t('Courier status')}: {t(p.courier_status)}</div>}</td>
                                                 <td>-</td>

@@ -101,7 +101,7 @@ function ItemCard({ item, orderId, editable }) {
     );
 }
 
-export default function Show({ order, customer, couriers, courierMethods = [], sources, products, processingStatuses, cancelReasons, pendingCount, changeStatusOptions = null, deliverableByHand = false }) {
+export default function Show({ order, customer, couriers, courierMethods = [], unconnectedCouriers = [], sources, products, processingStatuses, cancelReasons, pendingCount, changeStatusOptions = null, deliverableByHand = false }) {
     const [approveOpen, setApproveOpen] = useState(false);
     const [sendOpen, setSendOpen] = useState(false);
     const [changeMethodId, setChangeMethodId] = useState('');
@@ -550,7 +550,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], s
 
             {sendOpen && (
                 <SendCourierModal order={{ id: order.id, invoice: order.invoice, customer_name: order.customer_name, cod: order.due }}
-                    methods={courierMethods} onClose={() => setSendOpen(false)} />
+                    methods={courierMethods} unconnected={unconnectedCouriers} onClose={() => setSendOpen(false)} />
             )}
             {approveOpen && (
                 <div className="overlay" onClick={() => setApproveOpen(false)}>

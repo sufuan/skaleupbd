@@ -32,6 +32,7 @@ import hashlib
 import hmac
 import json
 import os
+import pwd
 import re
 import select
 import shutil
@@ -409,6 +410,7 @@ class Call:
         self.max_sec = None
         self.deadline = None
         self.rec_name = None
+        self.snoop_id = None
         self.reported_end = False
         self.dtmf_wait = False
         self.playback_action = None     # callable run when a playback finishes
@@ -455,7 +457,29 @@ def start_recording(call, channel_id):
         return
     call.rec_name = rec_name_for(call.biz, call.main_id)
     try:
-        ari_record(channel_id, call.rec_name)
+        # Asterisk will not create the biz/date folders inside its
+        # recording spool: a name with slashes fails with HTTP 500
+        # unless they already exist (found live 2026-12-02). And the
+        # folders must belong to the asterisk user: this bridge runs
+        # as root, so folders it creates would otherwise leave
+        # Asterisk with "Permission denied" on the recording file.
+        spool_dir = os.path.join(SPOOL_REC, os.path.dirname(call.rec_name))
+        os.makedirs(spool_dir, exist_ok=True)
+        try:
+            pw = pwd.getpwnam("asterisk")
+            os.chown(os.path.join(SPOOL_REC, call.rec_name.split("/")[0]), pw.pw_uid, pw.pw_gid)
+            os.chown(spool_dir, pw.pw_uid, pw.pw_gid)
+        except Exception:
+            pass
+        # Record a SNOOP channel on the leg, never the leg itself:
+        # Asterisk refuses to record a channel that is in a bridge,
+        # and refuses to bridge a channel that is recording (both
+        # proven live 2026-12-02). A snoop follows its channel
+        # anywhere and can always be recorded.
+        snoop = ari("POST", f"/channels/{channel_id}/snoop",
+                    params={"spy": "both", "app": "scalenow", "appArgs": "snoop"})
+        call.snoop_id = snoop["id"]
+        ari_record(call.snoop_id, call.rec_name)
         log("REC start", call.rec_name)
     except Exception as e:
         log("REC start failed", call.main_id, e)
@@ -816,8 +840,27 @@ def handle_event(ev):
             call = auto_pending.pop(cid, None)
             if call:
                 register(call)
+                if not call.answered:
+                    threading.Thread(target=on_auto_up, args=(call,), daemon=True).start()
         elif flow in ("leg", "inleg"):
-            pass  # handled on ChannelStateChanged Up
+            # An ARI-originated leg enters Stasis only when it
+            # ANSWERS, so this event IS the answer. The leg's
+            # ChannelStateChanged(Up) fires before the channel joins
+            # the app and is never delivered here - relying on it
+            # meant answered calls were never bridged, recorded or
+            # charged (found live 2026-12-02: the owner answered and
+            # talked, the bridge still showed answered=False).
+            call = find_call(cid)
+            if call and cid == call.leg_id:
+                if call.kind == "auto" and call.answered and not call.bridge_id:
+                    # A DTMF transfer leg answered: join it to the customer.
+                    try:
+                        call.bridge_id = ari_bridge([call.main_id, cid])
+                        log("AUTO transfer bridged", call.main_id)
+                    except Exception as e:
+                        log("AUTO transfer bridge failed", call.main_id, e)
+                elif not call.answered:
+                    threading.Thread(target=on_leg_up, args=(call, cid), daemon=True).start()
         return
     if etype == "ChannelStateChanged" and channel.get("state") == "Up":
         call = find_call(cid)
@@ -868,13 +911,28 @@ ari_connected = False
 def ari_loop():
     global ari_connected
     while True:
+        ws = None
         try:
             ws = websocket.create_connection(ARI_WS, timeout=30)
             ari_connected = True
             log("ARI connected")
-            ws.settimeout(900)
+            ws.settimeout(120)
             while True:
-                raw = ws.recv()
+                try:
+                    raw = ws.recv()
+                except websocket.WebSocketTimeoutException:
+                    # Asterisk sends no keepalives, so silence is
+                    # normal - it must NOT trigger a reconnect (the
+                    # old code reconnected on a 900s timeout and
+                    # leaked the old socket: Asterisk kept delivering
+                    # events to the dead connection, and hangups and
+                    # even whole calls vanished into it, 2026-12-02).
+                    # Just confirm ARI still answers over HTTP.
+                    try:
+                        ari("GET", "/asterisk/info")
+                    except Exception:
+                        break  # really gone: close and reconnect below
+                    continue
                 if not raw:
                     break
                 handle_event(json.loads(raw))
@@ -882,9 +940,66 @@ def ari_loop():
             ari_connected = False
             log("ARI loop error:", e, "- reconnecting in 3s")
             time.sleep(3)
+        finally:
+            # Exactly ONE events connection may exist. A leaked
+            # second one silently eats events (see above).
+            if ws is not None:
+                try:
+                    ws.close()
+                except Exception:
+                    pass
 
 
 # ---------------------------------------------------------------- watchdog
+
+def reconcile_calls():
+    """Never trust event delivery alone. If Asterisk says a call's
+    channel is gone, the call is over: report it and tear down the
+    other side. This is the guarantee that a hangup lands within
+    seconds even when an ARI event was lost on the wire (the
+    leaked-websocket incident of 2026-12-02, where a seat's BYE was
+    processed by Asterisk but the bridge never heard of it and the
+    customer's phone stayed connected)."""
+    with calls_lock:
+        snapshot = [c for c in calls.values() if not c.reported_end]
+    if not snapshot:
+        return
+    try:
+        live = {ch["id"]: ch.get("state") for ch in ari("GET", "/channels")}
+    except Exception:
+        return  # a bad read must never tear calls down
+    for call in snapshot:
+        if time.time() - call.started < 5:
+            continue  # too young: its other leg may still be appearing
+        # Answer detection, independent of event delivery: a leg
+        # sitting in state Up IS an answered call (see the StasisStart
+        # note - the Up event itself is not reliably delivered for
+        # ARI-originated channels).
+        if not call.answered and call.leg_id and live.get(call.leg_id) == "Up":
+            if call.kind == "auto" and call.leg_id == call.main_id:
+                threading.Thread(target=on_auto_up, args=(call,), daemon=True).start()
+            elif call.kind != "auto":
+                threading.Thread(target=on_leg_up, args=(call, call.leg_id), daemon=True).start()
+            continue
+        main_alive = call.main_id in live
+        leg_alive = (call.leg_id in live) if call.leg_id else None
+        if call.kind == "auto":
+            if not main_alive:
+                log("RECONCILE auto channel gone", call.main_id)
+                report_end(call)
+            continue
+        if not main_alive and leg_alive:
+            log("RECONCILE main gone, killing the leg", call.main_id, call.leg_id)
+            report_end(call)
+            ari_hangup(call.leg_id)
+        elif not main_alive and not leg_alive:
+            log("RECONCILE both channels gone", call.main_id)
+            report_end(call)
+        elif call.leg_id and not leg_alive and main_alive:
+            log("RECONCILE leg gone, closing the main channel", call.main_id, call.leg_id)
+            report_end(call)
+            ari_hangup(call.main_id)
+
 
 def watchdog():
     last_disk_day = None
@@ -900,6 +1015,10 @@ def watchdog():
                     log("OUTBOX compacted, dropped", dropped, "old events")
             except Exception as e:
                 log("outbox compact failed", e)
+        try:
+            reconcile_calls()
+        except Exception as e:
+            log("reconcile failed", e)
         with calls_lock:
             snapshot = list(calls.values())
         for call in snapshot:

@@ -1,12 +1,12 @@
 import { Head, Link } from '@inertiajs/react';
 import { fmt } from './ui';
 import { t } from '@/lib/i18n';
+import Barcode128 from '@/Components/Barcode128';
 
-/** Print pattern of the invoice page (§5.3): courier, CN with a barcode
- *  strip, COD amount, customer block and the parcel's items. */
+/** Print pattern of the invoice page (§5.3): courier, CN with a real
+ *  Code 128 barcode, COD amount, customer block and the parcel's items. */
 export default function PackingSlip({ order, shop }) {
     const code = String(order.consignment_id || order.tracking_id || order.invoice);
-    const bars = code.split('').map((ch, i) => 6 + ((ch.charCodeAt(0) * (i + 3)) % 26));
 
     return (
         <div className="slip-page">
@@ -14,7 +14,7 @@ export default function PackingSlip({ order, shop }) {
             <div className="no-print flex" style={{ marginBottom: 16 }}>
                 <Link href="/delivery/ready" className="btn">← {t('Back')}</Link>
                 <span className="spacer" />
-                <button className="btn pri" onClick={() => window.print()}>{t('Print Packing Slip')}</button>
+                <button className="btn pri" onClick={() => window.print()}>{t('Print / Save as PDF')}</button>
             </div>
             <div className="slip-sheet">
                 <div className="inv-head">
@@ -31,8 +31,8 @@ export default function PackingSlip({ order, shop }) {
 
                 <div className="sm mut">{t('Courier')}</div>
                 <div className="b" style={{ fontSize: 18 }}>{order.courier || '-'}</div>
-                <div className="slip-bars" aria-hidden="true">
-                    {bars.map((h, i) => <i key={i} style={{ height: h + 14 }} />)}
+                <div style={{ marginTop: 8 }}>
+                    <Barcode128 value={code} />
                 </div>
                 <div className="slip-cn">{code}</div>
 

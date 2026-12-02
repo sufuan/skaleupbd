@@ -111,6 +111,7 @@ class DeliveryController extends Controller
         return Inertia::render('Delivery/ReadyToShip', [
             'orders' => $rows,
             'methods' => $this->methodOptions($biz),
+            'unconnectedCouriers' => \App\Models\CourierMethod::unconnectedImplemented($biz),
             'search' => $search,
         ]);
     }

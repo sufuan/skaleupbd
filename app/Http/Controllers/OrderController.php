@@ -622,6 +622,7 @@ class OrderController extends Controller
                     'suggested_reason' => $suggestion && $suggestion['method']->id === $m->id ? $suggestion['reason'] : null,
                     'stores' => $m->pickupStores->map(fn ($st) => ['id' => $st->id, 'store_id' => $st->store_id, 'name' => $st->name, 'is_default' => $st->is_default])->all()];
             })->all(),
+            'unconnectedCouriers' => \App\Models\CourierMethod::unconnectedImplemented($biz),
             'sources' => OrderSource::where('business_id', $biz)->where('is_visible', true)->orderBy('sort')->get(['code', 'label']),
             'products' => $this->catalogue($biz),
             'processingStatuses' => Order::PROCESSING_STATUSES,

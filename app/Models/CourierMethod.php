@@ -105,6 +105,32 @@ class CourierMethod extends Model
         return $this->name ?: (self::LABELS[$this->courier_type] ?? $this->courier_type);
     }
 
+    /**
+     * Implemented API couriers this shop has NOT connected (no active
+     * method row). The booking modal lists them as "Not connected"
+     * cards with a Connect link - until now only connected couriers
+     * appeared anywhere in the booking flow, which read as "the
+     * others are not supported" (owner finding, 2026-12-02).
+     *
+     * @return array<int, array{type: string, label: string}>
+     */
+    public static function unconnectedImplemented(int $biz): array
+    {
+        $connected = self::where('business_id', $biz)->where('is_active', true)
+            ->pluck('courier_type')->all();
+        $out = [];
+        foreach (self::TYPES as $type) {
+            if ($type === 'BAHOK' || $type === 'OTHERS') {
+                continue; // no API connection exists for these
+            }
+            if (! in_array($type, $connected, true)) {
+                $out[] = ['type' => $type, 'label' => self::LABELS[$type]];
+            }
+        }
+
+        return $out;
+    }
+
     /** The one inside-Dhaka test every charge and zone label reads. */
     public static function isInsideDhaka(?string $district): bool
     {
