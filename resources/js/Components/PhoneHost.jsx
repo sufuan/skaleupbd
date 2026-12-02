@@ -35,9 +35,15 @@ export default function PhoneHost() {
 
     useEffect(() => subscribePhone(setSt), []);
     useEffect(() => { ensurePhone(); }, []);
-    useEffect(() => { setPhoneAudio(audioRef.current); }, []);
+    // Callback ref, not a one-shot effect: the not-ready branch and the
+    // ready branch render DIFFERENT audio elements, and the old code
+    // registered only the first one - after the swap, remote audio was
+    // played into a detached element and the browser stayed silent on
+    // every call (owner's two-phone test, 2026-12-03). A callback ref
+    // re-registers whichever element is actually mounted.
+    const setAudioRef = (el) => { audioRef.current = el; setPhoneAudio(el); };
 
-    if (!st.ready) return <audio ref={audioRef} autoPlay style={{ display: 'none' }} />;
+    if (!st.ready) return <audio ref={setAudioRef} autoPlay style={{ display: 'none' }} />;
 
     const inCall = ['dialing', 'ringing', 'in_call'].includes(st.phase);
     const incoming = st.direction === 'in' && st.phase === 'ringing';
@@ -52,7 +58,7 @@ export default function PhoneHost() {
 
     return (
         <>
-            <audio ref={audioRef} autoPlay style={{ display: 'none' }} />
+            <audio ref={setAudioRef} autoPlay style={{ display: 'none' }} />
 
             {!inCall && st.phase !== 'ended' && (
                 <>

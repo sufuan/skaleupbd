@@ -64,7 +64,16 @@ function attachRemote(sess) {
     if (!pc) return;
     const play = (stream) => { try { audioEl.srcObject = stream; audioEl.play().catch(() => {}); } catch { /* autoplay policies */ } };
     pc.addEventListener('addstream', (e) => play(e.stream));
-    pc.addEventListener('track', (e) => { if (e.streams && e.streams[0]) play(e.streams[0]); });
+    pc.addEventListener('track', (e) => {
+        if (e.streams && e.streams[0]) play(e.streams[0]);
+        else if (e.track) play(new MediaStream([e.track]));
+    });
+    // The listeners may be attached after the remote track already
+    // arrived (element re-registered mid-call) - play what is there.
+    try {
+        const tracks = pc.getReceivers().map((r) => r.track).filter((tr) => tr && tr.readyState === 'live');
+        if (tracks.length) play(new MediaStream(tracks));
+    } catch { /* older engines */ }
 }
 
 /** Fetch the seat config once and register the UA. Safe to call repeatedly. */
