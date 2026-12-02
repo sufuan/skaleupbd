@@ -53,6 +53,7 @@ class CallCenterController extends Controller
         private readonly CallBalance $balance,
         private readonly PbxSettings $pbxSettings,
         private readonly AutoCallService $autoCalls,
+        private readonly \App\Services\Pbx\PbxSync $sync,
     ) {}
 
     private function biz(Request $request): int
@@ -487,6 +488,17 @@ class CallCenterController extends Controller
             'phone' => ['nullable', 'string', 'max:30'],
             'order_id' => ['nullable', 'integer'],
         ]);
+        // Settle anything the bridge has already reported before the
+        // busy check runs: a call the seller hung up a moment ago
+        // must never refuse this dial as "already on a call" just
+        // because its end event is still waiting for the per-minute
+        // pull (owner hit exactly this, 2026-12-02).
+        try {
+            $this->sync->pullEvents();
+        } catch (\Throwable) {
+            // The bridge being unreachable must not block dialling;
+            // startHuman's own checks still apply.
+        }
         try {
             $start = $this->calls->startHuman($request->user(), $biz, $data['phone'] ?? null, $data['order_id'] ?? null);
         } catch (PbxRefused $e) {
@@ -505,11 +517,7 @@ class CallCenterController extends Controller
     {
         $log = $this->scopedLog($request, $id);
         if ($log->state !== 'done') {
-            if ($log->asterisk_id) {
-                $this->bridge->hangup($log->asterisk_id); // the bridge's end event finalises the row
-            } else {
-                $this->calls->finalize($log, false, 0, 'cancelled');
-            }
+            $log = $this->calls->endByUser($log);
         }
 
         return response()->json($this->calls->statusPayload($log->fresh()));

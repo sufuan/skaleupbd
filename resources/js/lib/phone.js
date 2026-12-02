@@ -145,14 +145,15 @@ function bindSession(sess, direction) {
         session = null;
         stopPoll();
         setState({ phase: 'ended' });
-        // A session that dies before it ever reached the PBX (browser
-        // media/transport failure) produces no bridge event, so nothing
-        // would ever close its CallLog row: the hold would sit and the
-        // next dial would be refused as "already on a call" until the
-        // server reaper noticed (owner hit exactly this, 2026-12-02).
-        // Close it from here - the endpoint finalises rows that never
-        // bound an Asterisk channel and is a no-op for finished rows.
-        if (!state.answeredAt && state.callLogId) {
+        // Tell the app EVERY time a session ends, answered or not
+        // (owner hit this, 2026-12-02): a session that dies before it
+        // reaches the PBX produces no bridge event, and an answered
+        // call whose other side hung up clears only when the bridge's
+        // end event lands - with the push cut, that left the seat
+        // "already on a call" for minutes. The endpoint parks the row
+        // as ending (seat free at once, no-op for finished rows) and
+        // the bridge's end event still settles the money exactly.
+        if (state.callLogId) {
             api(`/call-center/call/${state.callLogId}/hangup`, { method: 'POST' })
                 .then(() => refreshResult())
                 .catch(() => refreshResult());

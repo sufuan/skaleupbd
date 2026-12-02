@@ -556,9 +556,55 @@ class CallService
      * Safety net: a call whose end event never arrived must not hold money or a line forever.
      * Runs every minute from the scheduler.
      */
+    /**
+     * The seller's browser says this call is over (they pressed End,
+     * or the session ended at their side). The seat must be free to
+     * dial again IMMEDIATELY: the row leaves the busy set now, while
+     * the money still waits for the bridge's end event, which carries
+     * Asterisk's exact duration and settles exactly once through
+     * finalize(). Rows that never reached Asterisk have no event
+     * coming, so they close on the spot. If the event somehow never
+     * arrives either, reapStuck()'s ending sweep closes the row.
+     */
+    public function endByUser(CallLog $log): CallLog
+    {
+        if ($log->state === 'done') {
+            return $log;
+        }
+
+        if (! $log->asterisk_id) {
+            return $this->finalize($log, false, 0, 'cancelled');
+        }
+
+        $this->bridge->hangup($log->asterisk_id); // kill any channel still up
+        // ended_at doubles as the hangup marker (call_logs has no
+        // updated_at); finalize() re-stamps it when the event lands.
+        $log->forceFill(['state' => 'ending', 'ended_at' => now()])->save();
+
+        return $log->fresh();
+    }
+
     public function reapStuck(): int
     {
         $n = 0;
+
+        // 'ending' rows: the seller already hung up and redialled
+        // freely; only the bridge's end event is missing. Give it a
+        // generous window (the per-minute pull normally lands it in
+        // seconds), then close the row with the best local truth:
+        // answered at answered_at, over at the hangup's ended_at.
+        $ending = CallLog::where('state', 'ending')
+            ->where('ended_at', '<', now()->subSeconds(120))->get();
+        foreach ($ending as $log) {
+            $answered = $log->answered_at !== null;
+            $sec = $answered && $log->ended_at
+                ? min($this->s->maxCallSec(), max(0, (int) $log->answered_at->diffInSeconds($log->ended_at)))
+                : 0;
+            Log::warning('PBX reaper closing an ending call whose end event never arrived', ['call_log_id' => $log->id]);
+            $this->finalize($log, $answered, $sec, 'normal');
+            $n++;
+        }
+
         $stuck = CallLog::active()->get()->filter(function (CallLog $l) {
             $age = $l->started_at ? (int) $l->started_at->diffInSeconds(now()) : PHP_INT_MAX;
 
