@@ -81,6 +81,16 @@ class CallService
             }
         }
 
+        // A browser session that died before it ever reached the PBX
+        // leaves an open row with no Asterisk channel; left alone it
+        // refuses the seat's next dial as "already on a call" until
+        // the reaper's 180s pass (owner hit this repeatedly,
+        // 2026-12-02). Close this seat's own stale ghosts first.
+        CallLog::active()->where('business_id', $biz)->where('source', 'human')
+            ->where('staff_id', $user->id)->whereNull('asterisk_id')
+            ->where('started_at', '<', now()->subSeconds(60))->get()
+            ->each(fn (CallLog $ghost) => $this->finalize($ghost, false, 0, 'failed'));
+
         if (CallLog::active()->where('business_id', $biz)->where('source', 'human')->where('staff_id', $user->id)->exists()) {
             throw new PbxRefused('busy', 'You are already on a call.');
         }

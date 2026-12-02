@@ -656,6 +656,13 @@ class Handler(BaseHTTPRequestHandler):
             up = ctx.wrap_socket(
                 socket.create_connection(("127.0.0.1", 8089), timeout=10),
                 server_hostname="pbx.scalenowbd.com")
+            # create_connection LEAVES its 10s timeout on the socket:
+            # every phone connection then died after ~10 idle seconds
+            # (registrations cycled, INVITEs vanished mid-dial - the
+            # 2026-12-02 "phone never connects" saga). Both tunnel ends
+            # must block forever; the pumps end when a peer closes.
+            up.settimeout(None)
+            self.connection.settimeout(None)
             lines = [f"{self.command} {self.path} HTTP/1.1"]
             for k, v in self.headers.items():
                 lines.append(f"{k}: {v}")

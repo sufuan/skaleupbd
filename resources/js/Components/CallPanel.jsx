@@ -102,8 +102,15 @@ export default function CallPanel({ target, onClose }) {
         </div>
     );
 
+    // A stray tap on the dimmed backdrop must never kill a live call
+    // (owner, 2026-12-02: one wrong tap made the panel and the call
+    // vanish, and the next dial was refused as "already on a call").
+    // While a session is live the backdrop is inert; the End call and
+    // Cancel buttons remain the way out.
+    const liveActive = mode === 'live' && ['dialing', 'ringing', 'in_call'].includes(st.phase);
+
     return (
-        <div className="ccp-overlay" onClick={close}>
+        <div className="ccp-overlay" onClick={liveActive ? undefined : close}>
             <div className="ccp-panel" onClick={(e) => e.stopPropagation()}>
                 {head}
 
