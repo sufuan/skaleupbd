@@ -102,12 +102,45 @@ export function ensurePhone() {
     return initPromise;
 }
 
+let micStream = null;
+function dropMic() {
+    if (micStream) { try { micStream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ } micStream = null; }
+}
+
+/**
+ * Get the microphone FIRST, before any call state exists. JsSIP asks
+ * for it internally while creating a session, and when that request
+ * hangs or is refused the session sits on "Dialing" forever and no
+ * INVITE is ever sent - with nothing on screen to explain it (the
+ * owner's phone, 2026-12-02: registered fine, dials produced no
+ * INVITE at the PBX at all). A preflight with a hard timeout turns
+ * that silent stall into a clear message, and the acquired stream is
+ * handed to JsSIP so it never asks twice.
+ */
+async function grabMic() {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot use a microphone.');
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Microphone did not respond.')), 6000));
+    micStream = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }), timeout]);
+    return micStream;
+}
+
 function bindSession(sess, direction) {
     session = sess;
-    sess.on('progress', () => { if (session === sess) setState({ phase: 'ringing' }); });
-    sess.on('confirmed', () => { if (session === sess) setState({ phase: 'in_call', answeredAt: Date.now() }); });
+    // INVITE watchdog (outgoing): a healthy session reaches the PBX in
+    // a second or two. If nothing has come back in 10s the INVITE
+    // never left the browser - kill the session so finish() closes
+    // the row and frees the seat instead of hanging on "Dialing".
+    let watchdog = null;
+    if (direction === 'out') {
+        watchdog = setTimeout(() => { if (session === sess && !state.answeredAt) { try { sess.terminate(); } catch { /* ignore */ } } }, 10000);
+    }
+    const clearWatch = () => { if (watchdog) { clearTimeout(watchdog); watchdog = null; } };
+    sess.on('progress', () => { clearWatch(); if (session === sess) setState({ phase: 'ringing' }); });
+    sess.on('confirmed', () => { clearWatch(); if (session === sess) setState({ phase: 'in_call', answeredAt: Date.now() }); });
     sess.on('peerconnection', () => attachRemote(sess));
     const finish = () => {
+        clearWatch();
+        dropMic();
         if (session !== sess) return;
         session = null;
         stopPoll();
@@ -146,17 +179,36 @@ export async function dialWithApp({ phone, orderId = null, name = '' }) {
     if (!ready || !ua) return { ok: false, message: 'The browser phone is not ready.' };
     if (!state.registered) return { ok: false, message: 'The phone is still connecting. Please wait a few seconds and try again.' };
     if (session) return { ok: false, message: 'Another call is already running.' };
+    try {
+        await grabMic();
+    } catch {
+        return { ok: false, message: 'The microphone is not available. Please allow microphone access for this site, then try again.' };
+    }
     const { ok, body } = await api('/call-center/call/start', {
         method: 'POST',
         body: JSON.stringify({ phone, order_id: orderId }),
     });
-    if (!ok || !body?.ok) return { ok: false, message: body?.message || 'The call could not be started.' };
+    if (!ok || !body?.ok) { dropMic(); return { ok: false, message: body?.message || 'The call could not be started.' }; }
     setState({ direction: 'out', phone: body.dest, name, callLogId: body.call_log_id, phase: 'dialing', error: '', lastResult: null, answeredAt: null });
-    const sess = ua.call(`sip:${body.dest}@${config.sip_domain}`, {
+    let sess;
+    try {
+        sess = ua.call(`sip:${body.dest}@${config.sip_domain}`, {
         mediaConstraints: { audio: true, video: false },
+        mediaStream: micStream,
         extraHeaders: [`X-Sc-Call-Id: ${body.call_log_id}`, `X-Sc-Token: ${body.token}`],
-        pcConfig: config.stun ? { iceServers: [{ urls: config.stun }] } : undefined,
-    });
+        // No STUN: JsSIP holds the INVITE until ICE gathering ends,
+        // and an unreachable STUN server (blocked UDP) stalls that
+        // indefinitely - the call never leaves the browser. Host
+        // candidates alone gather instantly; the PBX is ICE-lite on
+        // a public address and latches onto the real media source.
+        pcConfig: { iceServers: [] },
+        });
+    } catch {
+        dropMic();
+        api(`/call-center/call/${body.call_log_id}/hangup`, { method: 'POST' }).catch(() => {});
+        setState({ phase: 'idle', callLogId: null });
+        return { ok: false, message: 'The call could not be placed. Please try again.' };
+    }
     bindSession(sess, 'out');
     startPoll(body.call_log_id);
     return { ok: true, callLogId: body.call_log_id };
@@ -183,9 +235,10 @@ async function refreshResult() {
     if (ok) setState({ lastResult: body });
 }
 
-export function answerIncoming() {
+export async function answerIncoming() {
     if (session && state.direction === 'in') {
-        session.answer({ mediaConstraints: { audio: true, video: false } });
+        try { await grabMic(); } catch { try { session.terminate(); } catch { /* ignore */ } return; }
+        session.answer({ mediaConstraints: { audio: true, video: false }, mediaStream: micStream });
         setState({ phase: 'in_call', answeredAt: Date.now() });
     }
 }
