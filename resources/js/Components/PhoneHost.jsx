@@ -113,7 +113,7 @@ export default function PhoneHost() {
 
             {st.phase === 'ended' && hostCall && (
                 <div className="phn-bar">
-                    <span className="who"><b>{t('Call ended')}</b><span>{st.lastResult ? `${st.lastResult.outcome_label}${st.lastResult.charge > 0 ? ` · ৳${Number(st.lastResult.charge).toFixed(2)}` : ''}` : ''}</span></span>
+                    <span className="who"><b>{t('Call ended')}</b><span>{st.lastResult?.outcome_label ? `${st.lastResult.outcome_label}${st.lastResult.charge > 0 ? ` · ৳${Number(st.lastResult.charge).toFixed(2)}` : ''}` : t('Ended')}</span></span>
                     <button type="button" onClick={() => { setHostCall(false); clearPhoneCall(); }}>✕</button>
                 </div>
             )}

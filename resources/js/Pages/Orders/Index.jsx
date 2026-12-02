@@ -29,6 +29,18 @@ const I = {
 
 const OUTCOME_SHORT = { wrong_number: 'Wrong number', failed: 'Call failed' };
 
+/** orders.auto_call_status -> [label, pill colour]. 'off' renders as
+ * plain "Off" text, not a hyphen (owner 2026-12-02: a hyphen reads as
+ * "no call option"). */
+const AUTO_CALL_STATES = {
+    queued: ['Queued', 'amber'],
+    calling: ['Calling', 'amber'],
+    verified: ['Confirmed', 'green'],
+    tagged: ['Tagged', 'blue'],
+    no_answer: ['No Answer', 'amber'],
+    failed: ['Failed', 'red'],
+};
+
 /**
  * The PBX Calls cell - the states from the prototype, driven by the
  * shop's real PBX configuration and this order's real call logs:
@@ -165,8 +177,8 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                                             <Link className="mini-link" href={`/orders/${o.id}`}>ID: {o.invoice}</Link>
                                             <span className="ord-m-total">{fmt(o.total)}</span></td>
                                         <td>{o.auto_call && o.auto_call !== 'off'
-                                            ? <span className={`pill ${o.auto_call === 'answered' ? 'green' : 'amber'}`}>{t(o.auto_call === 'answered' ? 'Answered' : 'No Answer')}</span>
-                                            : <span style={{ color: '#64748B' }}>-</span>}</td>
+                                            ? <span className={`pill ${(AUTO_CALL_STATES[o.auto_call] || ['Called', 'amber'])[1]}`}>{t((AUTO_CALL_STATES[o.auto_call] || ['Called'])[0])}</span>
+                                            : <span style={{ color: '#64748B' }}>{t('Off')}</span>}</td>
                                         <td>
                                             <b>{o.phone}</b>
                                             <span className="icon-btns">

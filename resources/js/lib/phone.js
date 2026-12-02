@@ -112,7 +112,20 @@ function bindSession(sess, direction) {
         session = null;
         stopPoll();
         setState({ phase: 'ended' });
-        refreshResult();
+        // A session that dies before it ever reached the PBX (browser
+        // media/transport failure) produces no bridge event, so nothing
+        // would ever close its CallLog row: the hold would sit and the
+        // next dial would be refused as "already on a call" until the
+        // server reaper noticed (owner hit exactly this, 2026-12-02).
+        // Close it from here - the endpoint finalises rows that never
+        // bound an Asterisk channel and is a no-op for finished rows.
+        if (!state.answeredAt && state.callLogId) {
+            api(`/call-center/call/${state.callLogId}/hangup`, { method: 'POST' })
+                .then(() => refreshResult())
+                .catch(() => refreshResult());
+        } else {
+            refreshResult();
+        }
     };
     sess.on('ended', finish);
     sess.on('failed', finish);
@@ -131,6 +144,7 @@ function bindIncoming(sess) {
 export async function dialWithApp({ phone, orderId = null, name = '' }) {
     const ready = await ensurePhone();
     if (!ready || !ua) return { ok: false, message: 'The browser phone is not ready.' };
+    if (!state.registered) return { ok: false, message: 'The phone is still connecting. Please wait a few seconds and try again.' };
     if (session) return { ok: false, message: 'Another call is already running.' };
     const { ok, body } = await api('/call-center/call/start', {
         method: 'POST',

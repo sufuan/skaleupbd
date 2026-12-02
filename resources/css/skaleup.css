@@ -829,24 +829,11 @@ label.fl{display:block;font-size:12.5px;font-weight:600;color:#55496e;margin:0 0
 .ord-list .ord-tbl tr:hover td:last-child{background:#F7F2F8}
 .ord-list .ord-m-total{display:none}
 @media (max-width:640px){
-  /* phone: only the key columns stay - Created At (with total),
-     Customer, PBX Calls, Actions - fitted to the card like Ready to
-     Ship; the rest remain on the order detail page and on desktop.
-     Column order: 1 select, 2 Created At, 3 Auto Call, 4 Customer,
-     5 Note, 6 PBX Calls, 7 Order Items, 8 Success Rate, 9 Site,
-     10 Actions. */
-  .ord-list table.ord-tbl{width:100%}
-  .ord-list .ord-tbl col:nth-child(2){width:92px !important}
-  .ord-list .ord-tbl col:nth-child(4){width:auto !important}
-  .ord-list .ord-tbl col:nth-child(6){width:98px !important}
-  .ord-list .ord-tbl col:nth-child(10){width:84px !important}
-  .ord-list .ord-tbl col:nth-child(1),.ord-list .ord-tbl col:nth-child(3),.ord-list .ord-tbl col:nth-child(5),
-  .ord-list .ord-tbl col:nth-child(7),.ord-list .ord-tbl col:nth-child(8),.ord-list .ord-tbl col:nth-child(9){width:0 !important}
-  .ord-list .ord-tbl th:nth-child(1),.ord-list .ord-tbl th:nth-child(3),.ord-list .ord-tbl th:nth-child(5),
-  .ord-list .ord-tbl th:nth-child(7),.ord-list .ord-tbl th:nth-child(8),.ord-list .ord-tbl th:nth-child(9),
-  .ord-list .ord-tbl td:nth-child(1),.ord-list .ord-tbl td:nth-child(3),.ord-list .ord-tbl td:nth-child(5),
-  .ord-list .ord-tbl td:nth-child(7),.ord-list .ord-tbl td:nth-child(8),.ord-list .ord-tbl td:nth-child(9){display:none}
-  .ord-list .ord-tbl th,.ord-list .ord-tbl td{padding:10px 4px}
+  /* phone: EVERY column stays (owner rule 2026-12-02 - hiding the
+     Auto Call column read as "the column is missing"). The table
+     keeps its desktop min-width and scrolls sideways inside
+     .tbl-wrap; Actions stays sticky on the right. */
+  .ord-list .ord-tbl th,.ord-list .ord-tbl td{padding:10px 6px}
   .ord-list .ord-m-total{display:block;font-weight:700;font-size:12.5px;margin-top:2px}
   .ord-list .ord-tbl .pill{font-size:11px;padding:2px 7px}
   .ord-list .ord-tbl td:last-child .mini-btn{display:none}
@@ -1693,16 +1680,7 @@ textarea.ccx-fld{height:auto;padding:9px 12px}
 .pur .fld .inp,.pur .fld select.inp,.pur .fld textarea.inp{width:100%}
 @media (max-width:760px){.pur .stat-grid,.pur .stat-grid.c3{grid-template-columns:repeat(2,1fr)}}
 
-/* === Order table on phones: final word (fixed layout + colgroup made hidden
-   columns collapse onto each other; auto layout + explicit show/hide wins) === */
-@media (max-width: 640px) {
-  .ord-tbl { table-layout: auto !important; min-width: 0 !important; width: 100% !important; }
-  .ord-tbl colgroup { display: none !important; }
-  .ord-tbl thead th, .ord-tbl tbody td { display: none !important; }
-  .ord-tbl thead th:nth-child(1), .ord-tbl tbody td:nth-child(1),
-  .ord-tbl thead th:nth-child(2), .ord-tbl tbody td:nth-child(2),
-  .ord-tbl thead th:nth-child(4), .ord-tbl tbody td:nth-child(4),
-  .ord-tbl thead th:nth-child(10), .ord-tbl tbody td:nth-child(10) { display: table-cell !important; }
-  .ord-tbl tbody td:nth-child(2) { white-space: nowrap; }
-  .ord-tbl tbody td:nth-child(4) { min-width: 130px; }
-}
+/* === Order table on phones: every column stays (owner rule 2026-12-02 -
+   the old show-only-4-columns block below read as "columns are missing").
+   The base fixed layout + colgroup + min-width apply, and .tbl-wrap
+   scrolls the table sideways; Actions stays sticky on the right. === */
