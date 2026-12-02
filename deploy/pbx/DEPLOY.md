@@ -7,14 +7,14 @@ the deploy and never travel through chat or git.
 ## 0. What talks to what
 
 - Seller browser → `wss://pbx.scalenowbd.com:8089/ws` (Asterisk WebRTC) — the seat phone.
-- App (cPanel) → `https://pbx.scalenowbd.com:8443/v1/*` (bridge API, `X-Pbx-Secret`).
+- App (cPanel) → `https://pbx.scalenowbd.com/v1/*` (bridge API, `X-Pbx-Secret`).
 - Bridge (VPS) → `https://scalenowbd.com/api/pbx/*` (app API, same secret).
 - Bridge → Asterisk ARI on `127.0.0.1:8088` (local only).
 - Recordings: `/var/lib/asterisk/recordings/<biz>/<date>/<asterisk_id>.wav`, never deleted by the system.
 
 ## 1. App settings (platform admin → Settings, or tinker on the server)
 
-- `pbx.bridge_url` = `https://pbx.scalenowbd.com:8443`
+- `pbx.bridge_url` = `https://pbx.scalenowbd.com`
 - `pbx.bridge_secret` = generate 48 random chars; save the SAME value into the bridge config (step 5). Stored encrypted by the app.
 - `pbx.wss_url` = `wss://pbx.scalenowbd.com:8089/ws` (this is the default; set only if different)
 - `autocall.rate` = 1.00 (the per-minute rate sellers are charged; platform setting)
@@ -25,7 +25,7 @@ the deploy and never travel through chat or git.
 apt-get update && apt-get install -y python3-pip ffmpeg certbot
 pip3 install -r /opt/scalenow-bridge/requirements.txt
 ufw allow 8089/tcp   # WebRTC signalling
-ufw allow 8443/tcp   # bridge API for the app
+ufw allow 443/tcp     # bridge API for the app (the cPanel host blocks outbound 8443)
 ```
 
 ## 3. Bridge files
@@ -74,8 +74,8 @@ cert for its API). Add both copies to the renewal deploy hook.
 
 ```bash
 systemctl daemon-reload && systemctl enable --now scalenow-bridge
-journalctl -u scalenow-bridge -f    # expect: "ARI connected", "bridge API listening on :8443"
-curl -s -H "X-Pbx-Secret: <secret>" https://pbx.scalenowbd.com:8443/v1/health
+journalctl -u scalenow-bridge -f    # expect: "ARI connected", "bridge API listening on :443"
+curl -s -H "X-Pbx-Secret: <secret>" https://pbx.scalenowbd.com/v1/health
 asterisk -rx 'pjsip show registrations'   # trunk still Registered
 ```
 

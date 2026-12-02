@@ -78,7 +78,7 @@ export function ensurePhone() {
             const socket = new JsSIP.WebSocketInterface(config.wss_url);
             ua = new JsSIP.UA({
                 sockets: [socket],
-                uri: `sip:${config.username}@${config.domain}`,
+                uri: `sip:${config.username}@${config.sip_domain}`,
                 password: config.password,
                 display_name: config.display_name || config.username,
                 register: true,
@@ -138,7 +138,7 @@ export async function dialWithApp({ phone, orderId = null, name = '' }) {
     });
     if (!ok || !body?.ok) return { ok: false, message: body?.message || 'The call could not be started.' };
     setState({ direction: 'out', phone: body.dest, name, callLogId: body.call_log_id, phase: 'dialing', error: '', lastResult: null, answeredAt: null });
-    const sess = ua.call(`sip:${body.dest}@${config.domain}`, {
+    const sess = ua.call(`sip:${body.dest}@${config.sip_domain}`, {
         mediaConstraints: { audio: true, video: false },
         extraHeaders: [`X-Sc-Call-Id: ${body.call_log_id}`, `X-Sc-Token: ${body.token}`],
         pcConfig: config.stun ? { iceServers: [{ urls: config.stun }] } : undefined,

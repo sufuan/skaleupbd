@@ -23,7 +23,9 @@ Logs: stdout (journald under systemd) - verbose on purpose.
 import json
 import os
 import re
+import select
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
@@ -529,7 +531,7 @@ def ari_loop():
             ws = websocket.create_connection(ARI_WS, timeout=30)
             ari_connected = True
             log("ARI connected")
-            ws.settimeout(300)
+            ws.settimeout(900)
             while True:
                 raw = ws.recv()
                 if not raw:
@@ -638,8 +640,58 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return self.rfile.read(n) if n else b""
 
+    def _proxy_ws(self):
+        """Serve the browser phone's WebSocket on this TLS port (443).
+
+        Many networks (office firewalls, some ISPs, sandboxed browsers)
+        refuse outbound port 8089, so the phone connects to
+        wss://pbx.scalenowbd.com/ws on 443 instead and we pump the bytes
+        to Asterisk's own WSS listener on 127.0.0.1:8089. SIP digest
+        auth still happens end to end with Asterisk; this is a raw
+        tunnel, it never sees the seat password in clear form.
+        """
+        self.close_connection = True
+        try:
+            ctx = ssl._create_unverified_context()
+            up = ctx.wrap_socket(
+                socket.create_connection(("127.0.0.1", 8089), timeout=10),
+                server_hostname="pbx.scalenowbd.com")
+            lines = [f"{self.command} {self.path} HTTP/1.1"]
+            for k, v in self.headers.items():
+                lines.append(f"{k}: {v}")
+            up.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+            down = self.connection
+
+            # Blocking sockets + one pump thread per direction: select()
+            # on non-blocking TLS sockets dies on SSLWantRead and killed
+            # every registration within seconds (seen in the journal as
+            # "_ssl.c:2571" on every attempt). Blocking recv lets the
+            # TLS layer reassemble records properly.
+            def pump(src, dst):
+                try:
+                    while True:
+                        data = src.recv(65536)
+                        if not data:
+                            break
+                        dst.sendall(data)
+                except Exception:
+                    pass
+                finally:
+                    for s in (src, dst):
+                        try:
+                            s.shutdown(socket.SHUT_RDWR)
+                        except Exception:
+                            pass
+
+            threading.Thread(target=pump, args=(down, up), daemon=True).start()
+            pump(up, down)
+        except Exception as e:
+            log("WS proxy closed:", e)
+
     def do_GET(self):
         u = urlparse(self.path)
+        if u.path == "/ws" and "websocket" in (self.headers.get("Upgrade") or "").lower():
+            return self._proxy_ws()
         if not self._secret_ok():
             return self._json(401, {"ok": False, "reason": "unauthorized"})
         if u.path == "/v1/health":

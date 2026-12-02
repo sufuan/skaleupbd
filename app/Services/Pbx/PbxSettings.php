@@ -69,7 +69,7 @@ class PbxSettings
 
     public function wssUrl(): string
     {
-        return (string) $this->platform('pbx.wss_url', 'wss://pbx.scalenowbd.com:8089/ws');
+        return (string) $this->platform('pbx.wss_url', 'wss://pbx.scalenowbd.com/ws');
     }
 
     public function sipDomain(): string
