@@ -1,7 +1,7 @@
 import { t } from '@/lib/i18n';
 import { router } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
-import { clearPhoneCall, dialWithApp, getPhoneState, hangupPhone, sendDtmfPhone, subscribePhone, toggleMutePhone } from '@/lib/phone';
+import { clearPhoneCall, dialWithApp, getPhoneState, hangupPhone, micInfoText, sendDtmfPhone, subscribePhone, toggleMutePhone } from '@/lib/phone';
 
 /**
  * The PBX call panel: opens when staff press Call / Call back on an order.
@@ -130,6 +130,7 @@ export default function CallPanel({ target, onClose }) {
                             {st.phase === 'ringing' && t('Ringing...')}
                             {st.phase === 'in_call' && <>{t('In call')} · <span style={{ color: '#16A34A', fontWeight: 600 }}>{t('Signal GOOD')}</span></>}
                         </div>
+                        {st.micInfo && <div className="ccp-sub" style={{ fontSize: 11 }}>{micInfoText(st.micInfo)}</div>}
                         <div className="ccp-row">
                             <button type="button" className={`ccp-mini ${st.muted ? 'on' : ''}`} onClick={toggleMutePhone}>{st.muted ? t('Unmute') : t('Mute')}</button>
                             <button type="button" className={`ccp-mini ${keysOpen ? 'on' : ''}`} onClick={() => setKeysOpen(!keysOpen)}>{t('Keypad')}</button>

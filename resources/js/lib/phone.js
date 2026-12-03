@@ -28,8 +28,33 @@ async function api(path, options = {}) {
 const idle = () => ({
     ready: false, registered: false, phase: 'idle', direction: null,
     phone: '', name: '', callLogId: null, answeredAt: null, muted: false,
-    incomingInfo: null, error: '', lastResult: null,
+    incomingInfo: null, error: '', lastResult: null, micInfo: null,
 });
+
+/**
+ * Ask for the browser's audio processing EXPLICITLY at every mic
+ * acquisition (owner's echo check, 2026-12-03). getUserMedia
+ * constraints are requests, not guarantees - some Android browsers
+ * hand back a raw track with echo cancellation OFF, especially on
+ * speakerphone - so grabMic() also reads the track's real settings
+ * back into state (micInfo) and the call surfaces show them live.
+ */
+const AUDIO_CONSTRAINTS = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+export function micInfoText(info) {
+    if (!info) return '';
+    const v = (b) => (b === null || b === undefined ? 'unknown' : b ? 'On' : 'Off');
+    return `Echo cancellation: ${v(info.echo)} · Noise suppression: ${v(info.noise)} · Auto gain: ${v(info.gain)}`;
+}
+
+function reportMicSettings(stream) {
+    try {
+        const track = stream.getAudioTracks()[0];
+        const s = track?.getSettings ? track.getSettings() : {};
+        const bool = (v) => (typeof v === 'boolean' ? v : null);
+        setState({ micInfo: { echo: bool(s.echoCancellation), noise: bool(s.noiseSuppression), gain: bool(s.autoGainControl) } });
+    } catch { /* diagnostics only */ }
+}
 
 let state = idle();
 let ua = null;
@@ -129,7 +154,8 @@ function dropMic() {
 async function grabMic() {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot use a microphone.');
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Microphone did not respond.')), 6000));
-    micStream = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }), timeout]);
+    micStream = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: AUDIO_CONSTRAINTS }), timeout]);
+    reportMicSettings(micStream);
     return micStream;
 }
 
@@ -203,7 +229,7 @@ export async function dialWithApp({ phone, orderId = null, name = '' }) {
     let sess;
     try {
         sess = ua.call(`sip:${body.dest}@${config.sip_domain}`, {
-        mediaConstraints: { audio: true, video: false },
+        mediaConstraints: { audio: AUDIO_CONSTRAINTS, video: false },
         mediaStream: micStream,
         extraHeaders: [`X-Sc-Call-Id: ${body.call_log_id}`, `X-Sc-Token: ${body.token}`],
         // No STUN: JsSIP holds the INVITE until ICE gathering ends,
@@ -248,7 +274,7 @@ async function refreshResult() {
 export async function answerIncoming() {
     if (session && state.direction === 'in') {
         try { await grabMic(); } catch { try { session.terminate(); } catch { /* ignore */ } return; }
-        session.answer({ mediaConstraints: { audio: true, video: false }, mediaStream: micStream });
+        session.answer({ mediaConstraints: { audio: AUDIO_CONSTRAINTS, video: false }, mediaStream: micStream });
         setState({ phase: 'in_call', answeredAt: Date.now() });
     }
 }
