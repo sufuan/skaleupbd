@@ -6,11 +6,16 @@
 // and auto-matches by SKU (same logic as custom-site product upsert in stage 2).
 // Sets connection status to 'active' once complete (it was already set by connectAndRegister,
 // but this confirms the product import finished).
+//
+// 2026-12-07 (owner order): a product with no SKU match is no longer left
+// "unmatched" — WooProductProvisioner creates it in the shop's Inventory
+// (name, price, stock from the site) and the row is stored matched.
 
 namespace App\Jobs\Integrations;
 
 use App\Models\IntegrationConnection;
 use App\Services\Integrations\WooCommerceClient;
+use App\Services\Integrations\WooProductProvisioner;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
@@ -27,7 +32,7 @@ class ImportWooProductsJob implements ShouldQueue
     {
     }
 
-    public function handle(WooCommerceClient $client): void
+    public function handle(WooCommerceClient $client, WooProductProvisioner $provisioner): void
     {
         $conn = IntegrationConnection::find($this->connectionId);
 
@@ -50,13 +55,13 @@ class ImportWooProductsJob implements ShouldQueue
         $now = now();
 
         foreach ($products as $wooProduct) {
-            $this->upsertProduct($conn, $wooProduct, $now);
+            $this->upsertProduct($conn, $wooProduct, $now, $provisioner);
 
             // Handle variable products: fetch and upsert each variation.
             if (($wooProduct['type'] ?? '') === 'variable') {
                 $variations = $client->getVariations($conn->site_url, $ck, $cs, (int) ($wooProduct['id'] ?? 0));
                 foreach ($variations as $variation) {
-                    $this->upsertVariation($conn, $wooProduct, $variation, $now);
+                    $this->upsertVariation($conn, $wooProduct, $variation, $now, $provisioner);
                 }
             }
         }
@@ -67,7 +72,7 @@ class ImportWooProductsJob implements ShouldQueue
         }
     }
 
-    private function upsertProduct(IntegrationConnection $conn, array $p, \Carbon\Carbon $now): void
+    private function upsertProduct(IntegrationConnection $conn, array $p, \Carbon\Carbon $now, WooProductProvisioner $provisioner): void
     {
         $externalId = (string) ($p['id'] ?? '');
         $sku        = (string) ($p['sku'] ?? '');
@@ -76,15 +81,36 @@ class ImportWooProductsJob implements ShouldQueue
             return;
         }
 
-        $productId = $sku ? $this->matchBySku((int) $conn->business_id, $sku) : null;
-        $state     = $productId ? 'matched' : 'unmatched';
-        $hash      = sha1(json_encode([$sku, $p['name'] ?? null]));
+        $hash = sha1(json_encode([$sku, $p['name'] ?? null]));
 
         $existing = DB::table('external_products')
             ->where('connection_id', $conn->id)
             ->where('external_id', $externalId)
             ->where('external_variation_id', '')
             ->first(['id', 'state', 'product_id', 'hash']);
+
+        if ($existing && $existing->product_id) {
+            // Already linked (manual match or an earlier auto-create) — the
+            // link wins; only refresh the SKU/hash snapshot as before.
+            if ($existing->state !== 'matched') {
+                DB::table('external_products')->where('id', $existing->id)->update([
+                    'sku'        => $sku ?: null,
+                    'state'      => 'matched',
+                    'hash'       => $hash,
+                    'updated_at' => $now,
+                ]);
+            }
+
+            return;
+        }
+
+        // SKU match first; if the shop has no such product, create it in
+        // Inventory from the site's data so the product simply arrives.
+        $productId = $sku ? $this->matchBySku((int) $conn->business_id, $sku) : null;
+        if (! $productId) {
+            $productId = $provisioner->provisionProduct($conn, $p);
+        }
+        $state = $productId ? 'matched' : 'unmatched';
 
         if (! $existing) {
             DB::table('external_products')->insert([
@@ -98,8 +124,7 @@ class ImportWooProductsJob implements ShouldQueue
                 'created_at'            => $now,
                 'updated_at'            => $now,
             ]);
-        } elseif ($existing->state !== 'matched') {
-            // Don't overwrite a manual match.
+        } else {
             DB::table('external_products')->where('id', $existing->id)->update([
                 'sku'        => $sku ?: null,
                 'product_id' => $productId,
@@ -110,7 +135,7 @@ class ImportWooProductsJob implements ShouldQueue
         }
     }
 
-    private function upsertVariation(IntegrationConnection $conn, array $parent, array $v, \Carbon\Carbon $now): void
+    private function upsertVariation(IntegrationConnection $conn, array $parent, array $v, \Carbon\Carbon $now, WooProductProvisioner $provisioner): void
     {
         $externalId  = (string) ($parent['id'] ?? '');
         $variationId = (string) ($v['id'] ?? '');
@@ -120,15 +145,37 @@ class ImportWooProductsJob implements ShouldQueue
             return;
         }
 
-        $productId = $sku ? $this->matchBySku((int) $conn->business_id, $sku) : null;
-        $state     = $productId ? 'matched' : 'unmatched';
-        $hash      = sha1(json_encode([$sku]));
+        $hash = sha1(json_encode([$sku]));
 
         $existing = DB::table('external_products')
             ->where('connection_id', $conn->id)
             ->where('external_id', $externalId)
             ->where('external_variation_id', $variationId)
-            ->first(['id', 'state']);
+            ->first(['id', 'state', 'product_id', 'variant_id']);
+
+        if ($existing && $existing->variant_id) {
+            return; // already linked — never overwrite an existing link
+        }
+
+        // The parent's local product: its mapping row was written just above.
+        $parentProductId = DB::table('external_products')
+            ->where('connection_id', $conn->id)
+            ->where('external_id', $externalId)
+            ->where('external_variation_id', '')
+            ->value('product_id');
+
+        if (! $parentProductId) {
+            $parentProductId = $provisioner->provisionProduct($conn, $parent);
+        }
+
+        $link = null;
+        if ($parentProductId) {
+            $link = $provisioner->provisionVariation($conn, (int) $parentProductId, $parent, $v);
+        }
+
+        $productId = $link['product_id'] ?? null;
+        $variantId = $link['variant_id'] ?? null;
+        $state     = $variantId ? 'matched' : 'unmatched';
 
         if (! $existing) {
             DB::table('external_products')->insert([
@@ -137,15 +184,17 @@ class ImportWooProductsJob implements ShouldQueue
                 'external_variation_id' => $variationId,
                 'sku'                   => $sku ?: null,
                 'product_id'            => $productId,
+                'variant_id'            => $variantId,
                 'state'                 => $state,
                 'hash'                  => $hash,
                 'created_at'            => $now,
                 'updated_at'            => $now,
             ]);
-        } elseif ($existing->state !== 'matched') {
+        } else {
             DB::table('external_products')->where('id', $existing->id)->update([
                 'sku'        => $sku ?: null,
                 'product_id' => $productId,
+                'variant_id' => $variantId,
                 'state'      => $state,
                 'hash'       => $hash,
                 'updated_at' => $now,

@@ -17,6 +17,7 @@ use App\Models\IntegrationEvent;
 use App\Services\Integrations\IntegrationHost;
 use App\Services\Integrations\WooCommerceConnectService;
 use App\Services\Integrations\WooCommerceOrderImporter;
+use App\Services\Integrations\WooProductProvisioner;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
@@ -36,7 +37,10 @@ class ProcessWooWebhookJob implements ShouldQueue
     public function handle(
         IntegrationHost        $host,
         WooCommerceOrderImporter $importer,
+        ?WooProductProvisioner $provisioner = null,
     ): void {
+        $provisioner ??= app(WooProductProvisioner::class);
+
         $event = IntegrationEvent::find($this->eventId);
 
         if (! $event || $event->status !== 'received') {
@@ -73,7 +77,7 @@ class ProcessWooWebhookJob implements ShouldQueue
         try {
             match ($event->topic) {
                 'order.created', 'order.updated' => $this->handleOrder($conn, $event, $payload, $importer),
-                'product.created', 'product.updated' => $this->handleProduct($conn, $event, $payload),
+                'product.created', 'product.updated' => $this->handleProduct($conn, $event, $payload, $provisioner),
                 default => $this->markSkipped($event, 'Unknown topic: ' . $event->topic),
             };
         } catch (\Throwable $e) {
@@ -127,7 +131,7 @@ class ProcessWooWebhookJob implements ShouldQueue
 
     // ------------------------------------------------------------------ product handler
 
-    private function handleProduct(IntegrationConnection $conn, IntegrationEvent $event, array $payload): void
+    private function handleProduct(IntegrationConnection $conn, IntegrationEvent $event, array $payload, WooProductProvisioner $provisioner): void
     {
         $wooProductId = (int) ($payload['id'] ?? 0);
         $sku          = (string) ($payload['sku'] ?? '');
@@ -142,18 +146,24 @@ class ProcessWooWebhookJob implements ShouldQueue
         $hash = sha1(json_encode([$sku, $payload['name'] ?? null]));
         $now  = now();
 
-        // Simple product upsert.
+        // Simple product upsert. A product the shop does not have yet is
+        // created in Inventory automatically (owner order 2026-12-07) —
+        // never left as an unmatched row for the seller to fix by hand.
         $ext = DB::table('external_products')
             ->where('connection_id', $conn->id)
             ->where('external_id', (string) $wooProductId)
             ->where('external_variation_id', '')
-            ->first(['id', 'state', 'hash']);
+            ->first(['id', 'state', 'product_id', 'hash']);
 
         if (! $ext) {
             $productId = $sku ? DB::table('products')
                 ->where('business_id', $conn->business_id)
                 ->where('sku', $sku)
                 ->value('id') : null;
+
+            if (! $productId) {
+                $productId = $provisioner->provisionProduct($conn, $payload);
+            }
 
             DB::table('external_products')->insert([
                 'connection_id'         => $conn->id,
@@ -167,11 +177,21 @@ class ProcessWooWebhookJob implements ShouldQueue
                 'updated_at'            => $now,
             ]);
         } elseif ($ext->hash !== $hash && $ext->state !== 'matched') {
-            DB::table('external_products')->where('id', $ext->id)->update([
+            $update = [
                 'sku'        => $sku ?: null,
                 'hash'       => $hash,
                 'updated_at' => $now,
-            ]);
+            ];
+
+            if (! $ext->product_id) {
+                $productId = $provisioner->provisionProduct($conn, $payload);
+                if ($productId) {
+                    $update['product_id'] = $productId;
+                    $update['state']      = 'matched';
+                }
+            }
+
+            DB::table('external_products')->where('id', $ext->id)->update($update);
         }
 
         $event->update([
