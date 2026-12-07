@@ -473,6 +473,8 @@ class RouteRegistry
         'billing' => ['shop', 'billing', 'view'],
         'billing.claims.store' => ['shop', 'billing', 'edit'],
         'billing.claims.submit' => ['shop', 'billing', 'edit'],
+        'billing.pay' => ['shop', 'billing', 'view'],
+        'billing.pay.complete' => ['shop', 'billing', 'edit'],
 
         // ------------------------------------------------ shop: storefront
         'storefront.overview' => ['shop', 'storefront', 'view'],

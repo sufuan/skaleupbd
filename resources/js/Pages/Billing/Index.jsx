@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
@@ -57,6 +57,8 @@ function PendingClaimCard({ claim, paymentInstructions, platformPayment }) {
         <div style={{ background: '#FFF8E6', border: '1px solid #F0D48A', color: '#5F4700', borderRadius: 10, padding: '14px 16px', marginBottom: 14 }}>
             <div style={{ fontSize: 15.5, fontWeight: 700, marginBottom: 6 }}>{t('Your pending payment')}</div>
             <ClaimBreakdown claim={claim} />
+            <Link href={`/billing/pay/${claim.id}`} style={{ display: 'inline-block', marginTop: 14, background: '#E2136E', color: '#fff', fontWeight: 700, fontSize: 16, padding: '12px 28px', borderRadius: 10, textDecoration: 'none' }}>{t('Pay Now with bKash')}</Link>
+            <div style={{ fontSize: 12.5, marginTop: 8 }}>{t('Pay online now - or pay by hand to the numbers below and submit the details manually.')}</div>
             {platformPayment && platformPayment.length > 0 && (
                 <div style={{ background: '#fff', border: '1px solid #F0D48A', borderRadius: 8, padding: '10px 12px', marginTop: 12 }}>
                     <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>{t('Pay to these numbers (Personal)')}</div>
@@ -68,8 +70,9 @@ function PendingClaimCard({ claim, paymentInstructions, platformPayment }) {
             {paymentInstructions
                 ? <div style={{ fontSize: 14, whiteSpace: 'pre-wrap', background: '#fff', border: '1px solid #F0D48A', borderRadius: 8, padding: '10px 12px', marginTop: 12 }}>{paymentInstructions}</div>
                 : null}
-            <form onSubmit={submit} className="claim-form" style={{ marginTop: 14, maxWidth: 420 }}>
-                <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 6 }}>{t('Already paid? Tell us the details')}</div>
+            <details style={{ marginTop: 14 }}>
+                <summary style={{ fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>{t('Already paid by hand? Submit the details manually')}</summary>
+            <form onSubmit={submit} className="claim-form" style={{ marginTop: 8, maxWidth: 420 }}>
                 <label className="lbl">{t('Payment method')}</label>
                 <select className="fld" value={form.data.method} onChange={(e) => form.setData('method', e.target.value)}>
                     <option value="bKash">bKash</option>
@@ -83,6 +86,7 @@ function PendingClaimCard({ claim, paymentInstructions, platformPayment }) {
                 {form.errors.trx_id && <div style={{ color: '#B91C1C', fontSize: 12.5 }}>{form.errors.trx_id}</div>}
                 <button className="btn pri" disabled={form.processing || !form.data.sender_number.trim() || !form.data.trx_id.trim()} style={{ marginTop: 12 }}>{t('Submit payment details')}</button>
             </form>
+            </details>
         </div>
     );
 }
@@ -100,6 +104,9 @@ export default function Index({ balance, pointsPerOrder, threshold, blocked, low
     }, [preselectedPackId, openClaim]);
 
     const buy = (packId) => router.post('/billing/claims', { pack_id: packId }, { preserveScroll: true });
+    const [cartPack, setCartPack] = useState(null);
+    const cartFee = cartPack && !firstPurchase ? Number(onboardingFee) || 0 : 0;
+    const cartTotal = cartPack ? Number(cartPack.price_bdt) + cartFee : 0;
 
     return (
         <AppLayout>
@@ -188,7 +195,7 @@ export default function Index({ balance, pointsPerOrder, threshold, blocked, low
                                         <div style={{ fontWeight: 700 }}>{tk(p.price_bdt)}</div>
                                         {!firstPurchase && Number(onboardingFee) > 0 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('Total to pay:')} <b>{tk(Number(p.price_bdt) + Number(onboardingFee))}</b> ({t('incl. one-time onboarding fee')} {tk(onboardingFee)})</div>}
                                     </div>
-                                    {!openClaim && <button className="btn pri" onClick={() => buy(p.id)}>{t('Buy')}</button>}
+                                    {!openClaim && <button className="btn pri" onClick={() => setCartPack(p)}>{t('Buy')}</button>}
                                 </div>
                             ))}
                             {packs.length === 0 && <div style={{ fontSize: 13.5, color: 'var(--muted)' }}>{t('No packs are on sale right now.')}</div>}
@@ -248,6 +255,25 @@ export default function Index({ balance, pointsPerOrder, threshold, blocked, low
                     )}
                 </div>
             </div>
+            {cartPack && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(24,10,32,0.55)', zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => setCartPack(null)}>
+                    <div style={{ background: '#fff', borderRadius: 14, maxWidth: 440, width: '100%', padding: '20px 22px', color: 'var(--ink)' }} onClick={(e) => e.stopPropagation()}>
+                        <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 4 }}>{t('Your cart')}</div>
+                        <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 14 }}>{t('Check everything, then pay.')}</div>
+                        <div style={{ display: 'grid', gap: 6, fontSize: 14.5 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 20 }}><span>{cartPack.name} ({num(cartPack.credits)} {t('points')})</span><b>{tk(cartPack.price_bdt)}</b></div>
+                            {cartFee > 0 && (
+                                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 20 }}><span>{t('Onboarding fee (one-time)')}</span><b>{tk(cartFee)}</b></div>
+                            )}
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 20, borderTop: '1px solid #E7DEF0', paddingTop: 8, marginTop: 4, fontSize: 16.5 }}>
+                                <span style={{ fontWeight: 800 }}>{t('Total to pay')}</span><b>{tk(cartTotal)}</b>
+                            </div>
+                        </div>
+                        <button className="btn pri" style={{ width: '100%', marginTop: 18, padding: '13px 0', fontSize: 16, fontWeight: 700 }} onClick={() => { const id = cartPack.id; setCartPack(null); buy(id); }}>{t('Proceed to Pay')}</button>
+                        <button className="btn" style={{ width: '100%', marginTop: 8 }} onClick={() => setCartPack(null)}>{t('Cancel')}</button>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }

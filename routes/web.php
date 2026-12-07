@@ -423,6 +423,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/billing', [\App\Http\Controllers\BillingController::class, 'index'])->name('billing');
     Route::post('/billing/claims', [\App\Http\Controllers\BillingController::class, 'storeClaim'])->name('billing.claims.store');
     Route::post('/billing/claims/{claim}/submit', [\App\Http\Controllers\BillingController::class, 'submitClaim'])->name('billing.claims.submit');
+    Route::get('/billing/pay/{claim}', [\App\Http\Controllers\BillingController::class, 'payPage'])->name('billing.pay');
+    Route::post('/billing/pay/{claim}/complete', [\App\Http\Controllers\BillingController::class, 'payComplete'])->name('billing.pay.complete');
 
     // M18 Storefront — seller section (merged redesign: wizard, My Pages,
     // Store Settings, Connect Website; menu state is server-computed).

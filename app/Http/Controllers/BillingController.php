@@ -142,6 +142,49 @@ class BillingController extends Controller
         return back()->with('success', __('Payment request created - pay the total below and submit your payment details.'));
     }
 
+    /**
+     * Production-style payment simulation (owner order 2026-12-07):
+     * until a real gateway is connected, "Pay Now" walks the seller
+     * through a bKash-merchant-style checkout for the claim total.
+     * Completing it submits the claim exactly like the manual form
+     * (method bKash, the entered wallet number, a generated TrxID),
+     * so the claim lands in the admin approval queue unchanged.
+     */
+    public function payPage(Request $request, SellerPaymentClaim $claim): Response|RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $user->business_id, 403);
+        abort_unless((int) $claim->business_id === (int) $user->business_id, 404);
+        if ($claim->status !== SellerPaymentClaim::PENDING_PAYMENT) {
+            return redirect('/billing')->with('error', __('This payment is no longer waiting for payment.'));
+        }
+
+        return Inertia::render('Billing/PaySimulation', [
+            'claim' => $this->claimView($claim),
+            'shopName' => $user->business?->name,
+        ]);
+    }
+
+    public function payComplete(Request $request, SellerPaymentClaim $claim): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $user->business_id, 403);
+        abort_unless((int) $claim->business_id === (int) $user->business_id, 404);
+        $data = $request->validate([
+            'wallet_number' => ['required', 'regex:/^01[3-9]\d{8}$/'],
+        ], [
+            'wallet_number.regex' => __('Enter a valid Bangladeshi mobile number (01XXXXXXXXX).'),
+        ]);
+        $trxId = 'SIM'.strtoupper(\Illuminate\Support\Str::random(7));
+        try {
+            $this->claims->submitPayment($claim, 'bKash', $data['wallet_number'], $trxId);
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return redirect('/billing')->with('success', __('Payment successful - your points will appear as soon as the admin confirms. TrxID: '.$trxId));
+    }
+
     /** Submit the offline payment details for the open claim. */
     public function submitClaim(Request $request, SellerPaymentClaim $claim): RedirectResponse
     {

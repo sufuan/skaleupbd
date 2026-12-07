@@ -34,6 +34,7 @@ class TokenGate
                 || $name === 'push.subscribe' || $name === 'push.unsubscribe' // the user's own browser notification preference, not a shop mutation
                 || $name === 'registration.verify.store' || $name === 'registration.verify.resend'
                 || $name === 'billing.claims.store' || $name === 'billing.claims.submit'
+                || $name === 'billing.pay.complete' // the payment simulation submits the claim — same class as claims.submit
                 || $name === 'storefront.onboarding.save' // wizard draft steps: an unpaid seller must be able to walk onboarding; publish stays refused by the service (Rule 2)
                 || $name === 'storefront.otp.send' || $name === 'storefront.otp.verify' // phone verification, same class as registration verify
                 || $name === 'storefront.wizard.publish' // reaches the service so the Rule 2 refusal (not the generic block) surfaces; changes nothing while unpaid
