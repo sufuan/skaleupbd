@@ -114,7 +114,10 @@ final class WooReconciliationJob implements ShouldQueue
         WooCommerceConnectService $connectService,
     ): void {
         try {
-            $wooWebhookIds = (array) ($conn->woo_webhook_ids ?? []);
+            // Stored as a JSON string (see WooCommerceConnectService) —
+            // decode it the same way; a bare (array) cast of the string
+            // turned the ids into [0] and re-registered every run.
+            $wooWebhookIds = json_decode((string) ($conn->woo_webhook_ids ?? '[]'), true) ?? [];
 
             if (empty($wooWebhookIds)) {
                 // No webhooks on record — register fresh.
@@ -201,7 +204,7 @@ final class WooReconciliationJob implements ShouldQueue
                 // Check if already in our system via external_orders table.
                 $exists = DB::table('external_orders')
                     ->where('connection_id', $conn->id)
-                    ->where('external_id', (string) $wooId)
+                    ->where('external_order_id', (string) $wooId)
                     ->exists();
 
                 if (! $exists) {
