@@ -813,6 +813,24 @@ HTML;
 
     // ------------------------------------------------------------- door 2: connect website
 
+    /**
+     * Store setup wizard entry (owner order 2026-12-07): the only page a
+     * new seller can reach until setup is done — build a hosted store,
+     * connect WordPress automatically, or connect a Laravel/own website.
+     * A seller who already finished setup goes straight to the dashboard.
+     */
+    public function setup(Request $request)
+    {
+        $biz = (int) ($request->user()?->business_id ?? 0);
+        if ($biz && $this->svc->storeSetupComplete($biz)) {
+            return redirect('/dashboard');
+        }
+
+        return Inertia::render('Storefront/Setup', [
+            'shopName' => (string) (\App\Models\Business::find($biz)?->name ?? ''),
+        ]);
+    }
+
     public function connect(Request $request): Response
     {
         $sf = $this->sf($request);

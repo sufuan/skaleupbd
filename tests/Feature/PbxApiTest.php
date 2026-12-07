@@ -46,6 +46,11 @@ class PbxApiTest extends TestCase
     private function shop(string $name): array
     {
         $biz = Business::create(['name' => $name.' Shop', 'public_id' => strtolower($name).'-'.uniqid(), 'status' => 'approved']);
+        // An operating shop: store setup was finished long ago.
+        \Illuminate\Support\Facades\DB::table('storefronts')->insert([
+            'business_id' => $biz->id, 'subdomain' => strtolower($name).'-'.uniqid(), 'status' => 'published',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
         $owner = User::create([
             'name' => $name.' Owner', 'email' => strtolower($name).'-'.uniqid().'@example.com',
             'password' => bcrypt('password123'), 'role' => 'admin',

@@ -40,6 +40,11 @@ class Round2FollowUpTest extends TestCase
     private function shopWithPoints(): array
     {
         $biz = Business::create(['name' => 'FollowUp Shop', 'public_id' => 'followup-' . uniqid(), 'status' => 'approved']);
+        // An operating shop: store setup was finished long ago.
+        \Illuminate\Support\Facades\DB::table('storefronts')->insert([
+            'business_id' => $biz->id, 'subdomain' => 'followup-' . uniqid(), 'status' => 'published',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
         $owner = User::create([
             'name' => 'FollowUp Owner', 'email' => 'followup-' . uniqid() . '@example.com',
             'password' => bcrypt('password123'), 'role' => 'admin',

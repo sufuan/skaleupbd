@@ -453,6 +453,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     // Store Settings (accordion) + Door 2 Connect Website
     Route::get('/storefront/settings', [\App\Http\Controllers\StorefrontController::class, 'settingsPage'])->name('storefront.settings');
     Route::post('/storefront/settings', [\App\Http\Controllers\StorefrontController::class, 'saveSettings'])->name('storefront.settings.save');
+    Route::get('/storefront/setup', [\App\Http\Controllers\StorefrontController::class, 'setup'])->name('storefront.setup');
     Route::get('/storefront/connect', [\App\Http\Controllers\StorefrontController::class, 'connect'])->name('storefront.connect');
     Route::post('/storefront/connect/key', [\App\Http\Controllers\StorefrontController::class, 'connectKey'])->name('storefront.connect.key');
     Route::post('/storefront/connect/webhook', [\App\Http\Controllers\StorefrontController::class, 'connectWebhook'])->name('storefront.connect.webhook');
@@ -472,6 +473,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'show'])->name('integrations.woo.show');
     Route::get('/storefront/integrations/woo/events', [\App\Http\Controllers\Integrations\WooConnectController::class, 'events'])->name('integrations.woo.events');
     Route::post('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'store'])->name('integrations.woo.store');
+    Route::post('/storefront/integrations/woo/auth-start', [\App\Http\Controllers\Integrations\WooConnectController::class, 'authStart'])->name('integrations.woo.auth-start');
     Route::delete('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'destroy'])->name('integrations.woo.destroy');
     Route::get('/storefront/integrations/woo/status-map', [\App\Http\Controllers\Integrations\WooStatusMapController::class, 'show'])->name('integrations.woo.status-map.show');
     Route::put('/storefront/integrations/woo/status-map', [\App\Http\Controllers\Integrations\WooStatusMapController::class, 'update'])->name('integrations.woo.status-map.update');
@@ -546,6 +548,7 @@ Route::post('/api/external/v1/stock/check', [\App\Http\Controllers\Integrations\
 // raw event; HMAC is verified inside the controller. The URL shape is
 // the one WooCommerceConnectService registers on the seller's site.
 Route::post('/api/webhooks/woo/{token}/{type}/{event}', [\App\Http\Controllers\Integrations\WooWebhookController::class, 'receive'])->name('api.webhooks.woocommerce');
+Route::post('/api/webhooks/woo-auth', [\App\Http\Controllers\Integrations\WooAuthCallbackController::class, 'receive'])->name('api.webhooks.woo-auth');
 Route::get('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'verify'])->name('api.webhooks.meta.verify');
 Route::post('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'receive'])->name('api.webhooks.meta');
 Route::post('/api/webhooks/steadfast/dm/{method}', [WebhookController::class, 'steadfast'])->name('api.webhooks.steadfast');

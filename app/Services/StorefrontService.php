@@ -970,6 +970,44 @@ class StorefrontService
      * frontend renders exactly this and never decides visibility.
      * @return array{hasStore: bool, mode: string, suspended: bool, hasPaid: bool, phoneVerified: bool, menu: string[], subdomain: ?string}
      */
+    /**
+     * Store setup gate (owner order 2026-12-07): a seller has finished
+     * setup when ANY sales door exists — a hosted store was built
+     * (subdomain chosen or a page made), a WooCommerce connection is
+     * live or on its way (pending/active/paused), or a connection key
+     * was made for their own website (Laravel / custom site path).
+     * Until then the dashboard stays locked behind the setup wizard.
+     */
+    public function storeSetupComplete(int $businessId): bool
+    {
+        $sf = Storefront::where('business_id', $businessId)->first();
+        if ($sf !== null && $sf->hasStore()) {
+            return true;
+        }
+        if (\App\Models\IntegrationConnection::query()
+            ->where('business_id', $businessId)
+            ->where('platform', 'woo')
+            ->whereIn('status', ['pending', 'active', 'paused'])
+            ->exists()) {
+            return true;
+        }
+        if (\App\Models\ApiKey::where('business_id', $businessId)->exists()) {
+            return true;
+        }
+
+        // Established-shop safety net: a business with ANY trading
+        // activity (orders, products, a connected channel, inbox
+        // conversations or call history) is never a "new" seller,
+        // whatever its storefront state — the lock is only for
+        // accounts that have not set anything up yet.
+        return \App\Models\Order::where('business_id', $businessId)->exists()
+            || \App\Models\Product::where('business_id', $businessId)->exists()
+            || \App\Models\ChannelConnection::where('business_id', $businessId)->exists()
+            || \App\Models\Conversation::where('business_id', $businessId)->exists()
+            || \App\Models\CallLog::where('business_id', $businessId)->exists()
+            || \App\Models\CourierMethod::where('business_id', $businessId)->exists();
+    }
+
     public function menuState(int $businessId): array
     {
         $sf = Storefront::where('business_id', $businessId)->first();

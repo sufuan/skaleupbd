@@ -30,6 +30,7 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\CheckInGate::class,
             \App\Http\Middleware\TokenGate::class,
             \App\Http\Middleware\SellerApprovalGate::class,
+            \App\Http\Middleware\StoreSetupGate::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
         ]);
 

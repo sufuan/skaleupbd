@@ -12,7 +12,9 @@ import ConnectionHealthCard from './partials/ConnectionHealthCard';
 
 export default function Connect({ endpoint, businessPublicId, apiKey, freshKey, apiOrders, wooState, healthConnections, topUpUrl }) {
     const [copied, setCopied] = useState('');
-    const [tab, setTab] = useState(wooState?.configured ? 'woo' : 'custom');
+    const returnedFromWoo = typeof window !== 'undefined'
+        && new URLSearchParams(window.location.search).get('woo') === 'returned';
+    const [tab, setTab] = useState(returnedFromWoo || wooState?.configured ? 'woo' : 'custom');
     const apiBase = endpoint;
 
     const copy = async (label, text) => {

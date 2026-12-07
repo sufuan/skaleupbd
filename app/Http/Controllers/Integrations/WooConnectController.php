@@ -77,6 +77,54 @@ class WooConnectController extends Controller
         return $this->json(['ok' => true, 'connection' => $this->state($biz)]);
     }
 
+    // ------------------------------------------------------------------ POST auth-start (one-click connect)
+
+    /**
+     * POST /storefront/integrations/woo/auth-start
+     * Body: { "site_url": "https://..." }
+     * The seller types ONLY their store address. We send them to their
+     * own WooCommerce site's approval screen (the wc-auth endpoint);
+     * WooCommerce then posts the generated key pair to our signed
+     * callback (WooAuthCallbackController) — no copy-pasting keys.
+     * Returns { ok, redirect } and the browser navigates there.
+     */
+    public function authStart(Request $request): JsonResponse
+    {
+        $biz = $this->host->currentBusinessId($request);
+
+        $data = $request->validate([
+            'site_url' => ['required', 'string', 'max:500'],
+        ]);
+
+        try {
+            \App\Services\Integrations\SafeHttp::validateShape($data['site_url']);
+        } catch (\App\Services\Integrations\UnsafeUrlException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        $site = rtrim(trim($data['site_url']), '/');
+        $sig  = hash_hmac('sha256', $biz.'|'.$site, (string) config('app.key'));
+
+        $callback = url('/api/webhooks/woo-auth').'?'.http_build_query([
+            'b'   => $biz,
+            's'   => $site,
+            'sig' => $sig,
+        ]);
+        $redirect = $site.'/wc-auth/v1/authorize?'.http_build_query([
+            'app_name'     => 'Scalenow Bd',
+            'scope'        => 'read_write',
+            'user_id'      => (string) $biz,
+            'return_url'   => url('/storefront/connect').'?woo=returned',
+            'callback_url' => $callback,
+        ]);
+
+        $this->host->audit($biz, $request->user()?->getKey(), 'integration.woo.auth_started', [
+            'site_url' => $site,
+        ]);
+
+        return $this->json(['ok' => true, 'redirect' => $redirect]);
+    }
+
     // ------------------------------------------------------------------ DELETE disconnect
 
     /**

@@ -103,6 +103,16 @@ export default function WooConnectSection({ t }) {
         }, 3000);
     };
 
+    // One-click connect (2026-12-07): the seller types only the store
+    // address; WooCommerce's own approval screen sends us the keys.
+    const autoConnect = async () => {
+        if (!form.site_url) return;
+        const r = await run(() => call('POST', '/auth-start', { site_url: form.site_url }));
+        if (r && r.json.redirect) {
+            window.location.href = r.json.redirect;
+        }
+    };
+
     const disconnect = async () => {
         if (!window.confirm(t('Remove the WooCommerce connection? We will delete the webhooks on your store.'))) return;
         await run(() => call('DELETE', ''));
@@ -200,6 +210,19 @@ export default function WooConnectSection({ t }) {
                             onChange={(e) => setForm((f) => ({ ...f, site_url: e.target.value }))}
                         />
                     </div>
+                    <button
+                        className="btn pri"
+                        disabled={busy || !form.site_url}
+                        onClick={autoConnect}
+                    >
+                        {t('Connect automatically')}
+                    </button>
+                    <p style={{ fontSize: 13, color: 'var(--muted)', margin: '8px 0 4px' }}>
+                        {t('We will take you to your own website. Log in there and press Approve - your store connects itself. No keys to copy.')}
+                    </p>
+                    <details style={{ marginTop: 12 }}>
+                        <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 600 }}>{t('Or enter keys by hand')}</summary>
+                        <div style={{ marginTop: 12 }}>
                     <div style={{ marginBottom: 10 }}>
                         <label className="lbl" htmlFor="woo-ck">{t('Consumer key')}</label>
                         <input
@@ -234,6 +257,8 @@ export default function WooConnectSection({ t }) {
                     >
                         {t('Connect store')}
                     </button>
+                        </div>
+                    </details>
                 </div>
             )}
 

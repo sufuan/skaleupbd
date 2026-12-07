@@ -94,7 +94,28 @@ class HandleInertiaRequests extends Middleware
             // shell renders exactly this and never offers a page the
             // PermissionGate would deny.
             'nav' => ($request->user() && Schema::hasColumn('users', 'role_id'))
-                ? \App\Support\RouteRegistry::menuFor($request->user(), $viewState['business_id'] ?? null)
+                ? (function () use ($request, $viewState) {
+                    $nav = \App\Support\RouteRegistry::menuFor($request->user(), $viewState['business_id'] ?? null);
+                    // Store setup gate (2026-12-07): until a new seller
+                    // finishes setup, the sidebar shows ONLY the setup
+                    // entry — every other menu is locked away.
+                    $u = $request->user();
+                    if ($u && ! $u->is_platform_admin && $u->business_id && ! $viewState
+                        && Schema::hasTable('storefronts')
+                        && ! app(\App\Services\StorefrontService::class)->storeSetupComplete((int) $u->business_id)) {
+                        return [
+                            'sections' => [['sec' => null, 'items' => [
+                                ['label' => 'Store Setup', 'icon' => 'store', 'href' => '/storefront/setup'],
+                            ]]],
+                            'topbar' => ['new_order' => false, 'order_list' => false, 'send_message' => false],
+                        ];
+                    }
+
+                    return $nav;
+                })()
+                : null,
+            'storeSetup' => ($request->user() && $request->user()->business_id && ! $request->user()->is_platform_admin && Schema::hasTable('storefronts'))
+                ? ['complete' => app(\App\Services\StorefrontService::class)->storeSetupComplete((int) $request->user()->business_id)]
                 : null,
             // M18 merge: the Storefront sub-menu is computed server-side
             // from store state; the shell renders exactly this. In view

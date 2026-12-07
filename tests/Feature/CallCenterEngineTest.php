@@ -31,6 +31,12 @@ class CallCenterEngineTest extends TestCase
     {
         parent::setUp();
         $this->biz = Business::create(['name' => 'Engine Shop', 'public_id' => 'engine-'.uniqid(), 'status' => 'approved']);
+        // An operating shop: it finished store setup long ago (the
+        // store-setup gate must not lock it out of the call center).
+        \Illuminate\Support\Facades\DB::table('storefronts')->insert([
+            'business_id' => $this->biz->id, 'subdomain' => 'engine-'.uniqid(), 'status' => 'published',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
         $this->owner = User::create([
             'name' => 'Engine Owner', 'email' => 'engine-'.uniqid().'@example.com',
             'password' => bcrypt('password123'), 'role' => 'admin',
