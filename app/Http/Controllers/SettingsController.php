@@ -190,7 +190,8 @@ class SettingsController extends Controller
                 ])->all(),
                 'pricing' => [
                     'points_per_order' => app(\App\Services\TokenService::class)->pointsPerOrder(),
-                    'onboarding_fee_bdt' => app(\App\Services\TokenService::class)->onboardingFee(),
+                    'onboarding_fee_bdt' => (float) app(\App\Services\SettingsService::class)->get('pricing.onboarding_fee_bdt', 1000),
+                    'onboarding_fee_enabled' => (bool) app(\App\Services\SettingsService::class)->get('pricing.onboarding_fee_enabled', true),
                     'low_balance_threshold' => app(\App\Services\TokenService::class)->lowThreshold(),
                     'payment_instructions' => app(\App\Services\TokenService::class)->paymentInstructions(),
                     'enforcement_enabled' => app(\App\Services\TokenService::class)->enforcementOn(),
@@ -1070,12 +1071,14 @@ class SettingsController extends Controller
         $data = $request->validate([
             'points_per_order' => ['required', 'integer', 'min:1', 'max:100'],
             'onboarding_fee_bdt' => ['required', 'numeric', 'min:0'],
+            'onboarding_fee_enabled' => ['required', 'boolean'],
             'low_balance_threshold' => ['required', 'integer', 'min:0', 'max:100000'],
             'payment_instructions' => ['nullable', 'string', 'max:1000'],
             'enforcement_enabled' => ['required', 'boolean'],
         ]);
         $this->setLogged($request, 'pricing.points_per_order', (int) $data['points_per_order']);
         $this->setLogged($request, 'pricing.onboarding_fee_bdt', (float) $data['onboarding_fee_bdt']);
+        $this->setLogged($request, 'pricing.onboarding_fee_enabled', (bool) $data['onboarding_fee_enabled']);
         $this->setLogged($request, 'pricing.low_balance_threshold', (int) $data['low_balance_threshold']);
         $this->setLogged($request, 'pricing.payment_instructions', (string) ($data['payment_instructions'] ?? ''));
         $this->setLogged($request, 'pricing.enforcement_enabled', (bool) $data['enforcement_enabled']);

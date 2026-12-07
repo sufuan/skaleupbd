@@ -1069,6 +1069,7 @@ function PricingSettingsForm({ pricing }) {
     const form = useForm({
         points_per_order: pricing.points_per_order ?? 1,
         onboarding_fee_bdt: pricing.onboarding_fee_bdt ?? 1000,
+        onboarding_fee_enabled: pricing.onboarding_fee_enabled ?? true,
         low_balance_threshold: pricing.low_balance_threshold ?? 20,
         payment_instructions: pricing.payment_instructions ?? '',
         enforcement_enabled: pricing.enforcement_enabled ?? true,
@@ -1077,12 +1078,13 @@ function PricingSettingsForm({ pricing }) {
         form.setData({
             points_per_order: pricing.points_per_order ?? 1,
             onboarding_fee_bdt: pricing.onboarding_fee_bdt ?? 1000,
+            onboarding_fee_enabled: pricing.onboarding_fee_enabled ?? true,
             low_balance_threshold: pricing.low_balance_threshold ?? 20,
             payment_instructions: pricing.payment_instructions ?? '',
             enforcement_enabled: pricing.enforcement_enabled ?? true,
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [pricing.points_per_order, pricing.onboarding_fee_bdt, pricing.low_balance_threshold, pricing.payment_instructions, pricing.enforcement_enabled]);
+    }, [pricing.points_per_order, pricing.onboarding_fee_bdt, pricing.onboarding_fee_enabled, pricing.low_balance_threshold, pricing.payment_instructions, pricing.enforcement_enabled]);
     const save = (e) => { e.preventDefault(); form.post('/settings/pricing', { preserveScroll: true }); };
     return (
         <div className="card">
@@ -1091,6 +1093,10 @@ function PricingSettingsForm({ pricing }) {
             <form onSubmit={save}>
                 <div className="frow"><label className="fl">{t('Points per order')}</label><input className="inp" type="number" min="1" max="100" value={form.data.points_per_order} onChange={(e) => form.setData('points_per_order', e.target.value)} required /></div>
                 <div className="frow"><label className="fl">{t('Onboarding fee (৳, one-time)')}</label><input className="inp" type="number" min="0" value={form.data.onboarding_fee_bdt} onChange={(e) => form.setData('onboarding_fee_bdt', e.target.value)} required /></div>
+                <div className="conn-row">
+                    <div style={{ flex: 1 }}><div className="b">{t('Onboarding fee on')}</div><div className="sm mut">{t('When on, this fee is added to a new seller\'s first pack purchase and shown in the total on the pricing page and at checkout. When off, no fee is charged and it is not shown anywhere.')}</div></div>
+                    <button type="button" className={`switch ${form.data.onboarding_fee_enabled ? 'on' : ''}`} aria-label={t('Onboarding fee on')} onClick={() => form.setData('onboarding_fee_enabled', !form.data.onboarding_fee_enabled)} />
+                </div>
                 <div className="frow"><label className="fl">{t('Low-balance warning at (points)')}</label><input className="inp" type="number" min="0" value={form.data.low_balance_threshold} onChange={(e) => form.setData('low_balance_threshold', e.target.value)} required /></div>
                 <div className="frow"><label className="fl">{t('How to pay (shown to sellers)')}</label><textarea className="inp" rows={3} value={form.data.payment_instructions} onChange={(e) => form.setData('payment_instructions', e.target.value)} placeholder={t('e.g. Send money to bKash 01XXXXXXXXX, then tell us the transaction ID')} /></div>
                 <div className="conn-row">

@@ -184,7 +184,10 @@ export default function Index({ balance, pointsPerOrder, threshold, blocked, low
                                         <div style={{ fontWeight: 700, fontSize: 14 }}>{p.name}</div>
                                         <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>{num(p.credits)} {t('points')} · {tk(p.rate)} / {t('order')} · {p.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}</div>
                                     </div>
-                                    <div style={{ marginLeft: 'auto', fontWeight: 700 }}>{tk(p.price_bdt)}</div>
+                                    <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
+                                        <div style={{ fontWeight: 700 }}>{tk(p.price_bdt)}</div>
+                                        {!firstPurchase && Number(onboardingFee) > 0 && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('Total to pay:')} <b>{tk(Number(p.price_bdt) + Number(onboardingFee))}</b> ({t('incl. one-time onboarding fee')} {tk(onboardingFee)})</div>}
+                                    </div>
                                     {!openClaim && <button className="btn pri" onClick={() => buy(p.id)}>{t('Buy')}</button>}
                                 </div>
                             ))}

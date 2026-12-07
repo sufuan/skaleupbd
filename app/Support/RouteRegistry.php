@@ -793,21 +793,39 @@ class RouteRegistry
     /** The platform shell's menu (ধাপ ৩ prep map section 3.3). */
     private static function platformMenu(User $user): array
     {
+        $sections = [
+            ['sec' => null, 'items' => [
+                ['label' => 'Platform Home', 'icon' => 'grid', 'href' => '/dashboard'],
+            ]],
+            ['sec' => 'Platform', 'items' => [
+                ['label' => 'Sellers', 'icon' => 'users', 'href' => '/admin', 'children' => [
+                    ['label' => 'Seller Dashboard', 'href' => '/admin'],
+                    ['label' => 'All Sellers', 'href' => '/admin/sellers'],
+                    ['label' => 'Seller Verification', 'href' => '/admin/claims', 'badgeKey' => 'sellers_pending'],
+                ]],
+                ['label' => 'All Storefronts', 'icon' => 'store', 'href' => '/admin/storefronts'],
+                ['label' => 'Settings', 'icon' => 'gear', 'href' => '/settings', 'settings' => true, 'children' => self::settingsChildren($user, 'platform')],
+            ]],
+        ];
+
+        // Owner order 2026-12-07: the platform admin must see ALL
+        // menus, not only the small platform set above — append the
+        // full shop menu (a platform admin passes every shop module
+        // tick in allowsShop). The shop Dashboard and Settings items
+        // are skipped here: the platform sections above already
+        // carry a home entry and the platform Settings.
+        foreach (self::shopSections($user, null, 'platform') as $section) {
+            $items = array_values(array_filter(
+                $section['items'],
+                fn ($i) => ($i['label'] ?? '') !== 'Dashboard' && empty($i['settings'])
+            ));
+            if ($items !== []) {
+                $sections[] = ['sec' => $section['sec'], 'items' => $items];
+            }
+        }
+
         return [
-            'sections' => [
-                ['sec' => null, 'items' => [
-                    ['label' => 'Platform Home', 'icon' => 'grid', 'href' => '/dashboard'],
-                ]],
-                ['sec' => 'Platform', 'items' => [
-                    ['label' => 'Sellers', 'icon' => 'users', 'href' => '/admin', 'children' => [
-                        ['label' => 'Seller Dashboard', 'href' => '/admin'],
-                        ['label' => 'All Sellers', 'href' => '/admin/sellers'],
-                        ['label' => 'Seller Verification', 'href' => '/admin/claims', 'badgeKey' => 'sellers_pending'],
-                    ]],
-                    ['label' => 'All Storefronts', 'icon' => 'store', 'href' => '/admin/storefronts'],
-                    ['label' => 'Settings', 'icon' => 'gear', 'href' => '/settings', 'settings' => true, 'children' => self::settingsChildren($user, 'platform')],
-                ]],
-            ],
+            'sections' => $sections,
             'topbar' => ['new_order' => false, 'order_list' => false, 'send_message' => false],
         ];
     }

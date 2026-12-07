@@ -38,6 +38,13 @@ class TokenService
 
     public function onboardingFee(): float
     {
+        // Owner order 2026-12-07: the fee has an admin on/off switch
+        // (Settings → Pricing). When off, the fee is 0 everywhere —
+        // never charged and never shown on pricing/register/billing.
+        if (! (bool) $this->settings->get('pricing.onboarding_fee_enabled', true)) {
+            return 0.0;
+        }
+
         return max(0, (float) $this->settings->get('pricing.onboarding_fee_bdt', 1000));
     }
 
