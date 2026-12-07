@@ -13,10 +13,12 @@
 
 namespace App\Services\Integrations;
 
+use App\Jobs\Integrations\EnsureWooShippingZoneJob;
 use App\Jobs\Integrations\RegisterWooWebhooksJob;
 use App\Jobs\Integrations\ImportWooProductsJob;
 use App\Models\IntegrationConnection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class WooCommerceConnectService
@@ -31,8 +33,13 @@ class WooCommerceConnectService
 
     // Default WooCommerce status → our status.
     // null means: skip this WooCommerce status (do not import the order).
+    // Owner order 2026-12-07: a WooCommerce order must land as Pending like
+    // every other order — the seller approves it (Pending → Processing)
+    // before it can appear in Delivery / Ready to Ship. WooCommerce's own
+    // "processing" only means the shop received it; it must NOT skip our
+    // approval step and go straight to delivery.
     public const DEFAULT_STATUS_MAP = [
-        'processing' => 'Processing',
+        'processing' => 'Pending',
         'on-hold'    => 'Pending',
     ];
 
@@ -90,7 +97,72 @@ class WooCommerceConnectService
         // Queue the test + webhook registration job.
         dispatch(new RegisterWooWebhooksJob($conn->id));
 
+        // One-time, at connect: make sure the store can actually take
+        // orders (a shipping method exists) — see ensureShippingZone().
+        dispatch(new EnsureWooShippingZoneJob($conn->id));
+
         return $conn->fresh();
+    }
+
+    /**
+     * Owner's simple rule (2026-12-07): a WooCommerce store with NO
+     * shipping method cannot take orders at all ("this order requires
+     * a shipping option"), and sellers should never hit that wall.
+     * So, once at connect: if the store already has any shipping
+     * method in any zone, do nothing. If it has none, create ONE zone
+     * for Bangladesh with ONE flat rate — and the rate is NOT a new
+     * setting: it is the seller's existing outside-Dhaka default
+     * delivery charge (business.default_delivery_cost_outside), the
+     * same single place every delivery charge in the app comes from.
+     * Best-effort only: any failure is logged and never breaks the
+     * connection. Returns 'exists' | 'created' | 'failed'.
+     */
+    public function ensureShippingZone(IntegrationConnection $conn): string
+    {
+        $creds = $conn->credentials_enc;
+        $ck    = (string) ($creds['ck'] ?? '');
+        $cs    = (string) ($creds['cs'] ?? '');
+
+        try {
+            foreach ($this->client->listShippingZones($conn->site_url, $ck, $cs) as $zone) {
+                $zoneId = (int) ($zone['id'] ?? 0);
+                if ($zoneId <= 0) {
+                    continue; // id 0 is Woo's catch-all pseudo-zone
+                }
+                if ($this->client->listShippingZoneMethods($conn->site_url, $ck, $cs, $zoneId) !== []) {
+                    return 'exists';
+                }
+            }
+
+            $settings = app(\App\Services\SettingsService::class);
+            $cost = (string) (float) $settings->bizGet(
+                (int) $conn->business_id,
+                "business.{$conn->business_id}.default_delivery_cost_outside",
+                'business.default_delivery_cost_outside',
+                120
+            );
+
+            $zoneId = $this->client->createShippingZone($conn->site_url, $ck, $cs, 'Bangladesh');
+            if (! $zoneId) {
+                Log::warning('integration.woo.shipping_zone.failed', ['connection_id' => $conn->id, 'step' => 'create_zone']);
+
+                return 'failed';
+            }
+            if (! $this->client->setShippingZoneLocations($conn->site_url, $ck, $cs, $zoneId, [['code' => 'BD', 'type' => 'country']])
+                || ! $this->client->createShippingZoneMethod($conn->site_url, $ck, $cs, $zoneId, $cost)) {
+                Log::warning('integration.woo.shipping_zone.failed', ['connection_id' => $conn->id, 'step' => 'configure_zone', 'zone_id' => $zoneId]);
+
+                return 'failed';
+            }
+
+            Log::info('integration.woo.shipping_zone.created', ['connection_id' => $conn->id, 'zone_id' => $zoneId, 'cost' => $cost]);
+
+            return 'created';
+        } catch (\Throwable $e) {
+            Log::warning('integration.woo.shipping_zone.failed', ['connection_id' => $conn->id, 'error' => $e->getMessage()]);
+
+            return 'failed';
+        }
     }
 
     // ------------------------------------------------------------------ webhook registration (called from job)

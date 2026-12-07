@@ -19,7 +19,6 @@ class DriverFactory
             'CARRYBEE' => new CarrybeeDriver(),
             'ECOURIER' => new ECourierDriver(),
             'PAPERFLY' => new PaperflyDriver(),
-            'BAHOK' => new BahokDriver(),
             default => new ManualDriver(),
         };
     }

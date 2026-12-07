@@ -54,9 +54,9 @@ class CourierDiscoveryTest extends TestCase
         $types = $this->types(CourierMethod::unconnectedImplemented($biz->id));
 
         $this->assertSame(
-            ['PATHAO', 'STEADFAST', 'REDX', 'CARRYBEE', 'PAPERFLY', 'ECOURIER'],
+            ['PATHAO', 'STEADFAST', 'CARRYBEE', 'PAPERFLY'],
             $types,
-            'a fresh shop (only the default manual method) must see all six API couriers as connectable'
+            'a fresh shop (only the default manual method) must see the four implemented API couriers as connectable (owner order 2026-12-08: only implemented couriers are listed)'
         );
     }
 
@@ -77,7 +77,9 @@ class CourierDiscoveryTest extends TestCase
 
         $this->assertNotContains('PATHAO', $types, 'an active connection is connected');
         $this->assertContains('STEADFAST', $types, 'an inactive connection still counts as not connected');
-        $this->assertContains('REDX', $types);
+        $this->assertNotContains('REDX', $types, 'RedX is not in the implemented list (owner order 2026-12-08)');
+        $this->assertNotContains('ECOURIER', $types, 'eCourier is not in the implemented list (owner order 2026-12-08)');
+        $this->assertNotContains('BAHOK', $types, 'Bahok is not implemented (owner order 2026-12-08)');
         $this->assertContains('CARRYBEE', $types);
     }
 
@@ -103,7 +105,7 @@ class CourierDiscoveryTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Delivery/ReadyToShip')
-                ->has('unconnectedCouriers', 6)
+                ->has('unconnectedCouriers', 4)
                 ->where('unconnectedCouriers.0.type', 'PATHAO')
                 ->where('unconnectedCouriers.1.label', 'Steadfast')
             );

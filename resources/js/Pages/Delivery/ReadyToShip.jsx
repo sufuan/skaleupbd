@@ -57,7 +57,7 @@ export default function ReadyToShip({ orders, methods, unconnectedCouriers = [],
                                         </td>
                                         <td><div className="b">{o.customer_name}</div><div className="sm mut">{o.customer_phone}</div></td>
                                         <td>{t(o.zone)}<div className="sm mut">{o.district || '-'}</div></td>
-                                        <td><span className="b">{o.items_count}</span><div className="sm mut">{o.items_label}</div></td>
+                                        <td><Link href={`/orders/${o.id}`} style={{ color: 'inherit', textDecoration: 'none' }}><span className="b">{o.items_count}</span><div className="sm mut">{o.items_label}</div></Link></td>
                                         <td className="b">{fmt(o.cod)}</td>
                                         <td>{o.booking_status === 'failed'
                                             ? <><span className="pill" style={{ background: '#FCE7F3', color: '#BE123C' }}>{t('Booking Failed')}</span>{o.last_error && <div className="sm" style={{ color: 'var(--bad)', marginTop: 4 }}>{o.last_error}</div>}</>

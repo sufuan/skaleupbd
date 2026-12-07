@@ -39,7 +39,6 @@ export const FIELD_DEFS = {
         ['pickup_store', 'Pickup Store Name'],
         ['webhook_secret', 'Webhook Secret', 'secret'],
     ],
-    BAHOK: [],
     OTHERS: [],
 };
 
@@ -51,11 +50,10 @@ const GUIDE = {
     CARRYBEE: 'How to get these: register free at merchant.carrybee.com/register, then open the API section in your merchant panel - the Client ID, Secret and Context are already generated there for your business, ready to copy. There is no fee for API access.',
     ECOURIER: 'How to get these: register at ecourier.com.bd and wait for eCourier to activate your account, then copy the API-KEY, API-SECRET and USER-ID from the panel\'s API credentials section - or ask eCourier support. The fraud check needs eCourier support to switch it on.',
     PAPERFLY: 'How to get these: sign in to the Paperfly merchant panel (go.paperfly.com.bd) and open Developer Guide - your API Key is printed inside the Order Creation code sample there. Tracking signs in with your panel username + password, so keep those here too. There is no sandbox: every booking is a real parcel.',
-    BAHOK: 'Bahok has no public API - book in the Bahok app and record the CN number when sending, like a manual courier.',
     OTHERS: 'A manual courier needs no credentials - staff book in the courier\'s own app or branch and write the CN number when sending.',
 };
 
-const TYPE_LABELS = { PATHAO: 'Pathao', STEADFAST: 'Steadfast', REDX: 'RedX', CARRYBEE: 'Carrybee', PAPERFLY: 'Paperfly', ECOURIER: 'eCourier', BAHOK: 'Bahok', OTHERS: 'Manual (Other)' };
+const TYPE_LABELS = { PATHAO: 'Pathao', STEADFAST: 'Steadfast', CARRYBEE: 'Carrybee', PAPERFLY: 'Paperfly', OTHERS: 'Manual (Other)' };
 
 /** Couriers with a test server their driver can be pointed at from Settings. */
 const SANDBOX_TYPES = ['PATHAO', 'CARRYBEE', 'REDX'];

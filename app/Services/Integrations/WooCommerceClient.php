@@ -202,6 +202,56 @@ class WooCommerceClient
             ->put($url);
     }
 
+    // ------------------------------------------------------------------ shipping zones
+
+    /** All shipping zones on the store (id 0 is Woo's catch-all pseudo-zone). */
+    public function listShippingZones(string $siteUrl, string $ck, string $cs): array
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/shipping/zones';
+        $response = $this->get($url, $ck, $cs);
+
+        return $response->successful() ? ($response->json() ?? []) : [];
+    }
+
+    /** Shipping methods configured inside one zone. */
+    public function listShippingZoneMethods(string $siteUrl, string $ck, string $cs, int $zoneId): array
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/shipping/zones/' . $zoneId . '/methods';
+        $response = $this->get($url, $ck, $cs);
+
+        return $response->successful() ? ($response->json() ?? []) : [];
+    }
+
+    /** Create a shipping zone; returns its id or null on failure. */
+    public function createShippingZone(string $siteUrl, string $ck, string $cs, string $name): ?int
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/shipping/zones';
+        $response = $this->postJson($url, $ck, $cs, json_encode(['name' => $name]));
+
+        return $response->successful() ? (int) ($response->json('id') ?? 0) ?: null : null;
+    }
+
+    /** Replace a zone's locations (e.g. one country: code BD, type country). */
+    public function setShippingZoneLocations(string $siteUrl, string $ck, string $cs, int $zoneId, array $locations): bool
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/shipping/zones/' . $zoneId . '/locations';
+        $response = $this->postJson($url, $ck, $cs, json_encode($locations));
+
+        return $response->successful();
+    }
+
+    /** Add a flat-rate method with the given cost to a zone. */
+    public function createShippingZoneMethod(string $siteUrl, string $ck, string $cs, int $zoneId, string $cost): bool
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/shipping/zones/' . $zoneId . '/methods';
+        $response = $this->postJson($url, $ck, $cs, json_encode([
+            'method_id' => 'flat_rate',
+            'settings'  => ['title' => 'Flat Rate', 'cost' => $cost],
+        ]));
+
+        return $response->successful();
+    }
+
     private function delete(string $url, string $ck, string $cs): Response
     {
         return Http::withBasicAuth($ck, $cs)
