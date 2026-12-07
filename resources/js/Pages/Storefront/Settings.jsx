@@ -67,7 +67,7 @@ export default function Settings({ sf, identity: identityIn, contact: contactIn,
                         <input className="fld" style={{ width: 110, marginTop: 0 }} value={identity.data.theme_color} onChange={(e) => identity.setData('theme_color', e.target.value)} maxLength={7} />
                     </div>
                     <div style={{ fontSize: 13.5, color: 'var(--muted)', marginTop: 12 }}>
-                        {t('Store type:')} <b>{state && state.mode === 'connect' ? t('Your own website (connected)') : t('Store here on SkaleUp')}</b>
+                        {t('Store type:')} <b>{state && state.mode === 'connect' ? t('Your own website (connected)') : t('Store here on Scalenow Bd')}</b>
                     </div>
                     <button className="btn pri" style={{ marginTop: 14 }} disabled={identity.processing} onClick={() => save(identity)}>{t('Save')}</button>
                 </div>

@@ -810,21 +810,12 @@ class RouteRegistry
             ]],
         ];
 
-        // Owner order 2026-12-07: the platform admin must see ALL
-        // menus, not only the small platform set above — append the
-        // full shop menu (a platform admin passes every shop module
-        // tick in allowsShop). The shop Dashboard and Settings items
-        // are skipped here: the platform sections above already
-        // carry a home entry and the platform Settings.
-        foreach (self::shopSections($user, null, 'platform') as $section) {
-            $items = array_values(array_filter(
-                $section['items'],
-                fn ($i) => ($i['label'] ?? '') !== 'Dashboard' && empty($i['settings'])
-            ));
-            if ($items !== []) {
-                $sections[] = ['sec' => $section['sec'], 'items' => $items];
-            }
-        }
+        // Owner order 2026-12-07 (final): the two panels stay fully
+        // separate — a platform admin login shows ONLY the platform
+        // menu above, never the shop menus. The admin reaches a shop's
+        // own panel through Sellers -> view-as-seller. (This supersedes
+        // the same-day append of the full shop menu, which mixed the
+        // two panels in one sidebar.)
 
         return [
             'sections' => $sections,

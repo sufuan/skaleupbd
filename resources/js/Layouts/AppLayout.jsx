@@ -55,7 +55,7 @@ const mod = (slug) => `/module/${slug}`;
 // ticks. Quick Search derives its index from those same sections,
 // so a page the user cannot open is never offered here either.
 function buildSearchIndex(sections) {
-    return (sections || []).flatMap((g) => g.items.flatMap((item) => [
+    return (sections || []).flatMap((g) => g.items.filter((item) => !item.locked).flatMap((item) => [
         { label: item.label, href: item.href, group: g.sec || 'Scalenow Bd' },
         ...(item.children || []).map((c) => item.settings
             ? { label: c.label, href: c.href || `/settings?group=${c.g}`, group: 'Settings' }
@@ -134,6 +134,16 @@ function NavGroup({ item, current, winHref }) {
             return next;
         });
     };
+    // Store setup lock: the menu stays VISIBLE but disabled until the
+    // seller finishes store setup (owner spec 2026-12-07).
+    if (item.locked) {
+        return (
+            <div className="nav-item locked" aria-disabled="true" title={t('Locked - finish your store setup first')}>
+                <I d={P[item.icon]} />{t(item.label)}
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" style={{ marginLeft: 'auto' }}><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+            </div>
+        );
+    }
     // No children - or an EMPTY children list, which is truthy in JS:
     // a plain link to the group's own page, never a toggle that opens
     // onto nothing.
@@ -266,7 +276,7 @@ function AskDrawer({ close }) {
             <div className="ask-drawer">
                 <div className="ask-head">
                     <span className="notif-ic">✦</span>
-                    <div style={{ flex: 1 }}><div className="b">{t('Ask SkaleUp')}</div><div className="sm mut">{t('Quick help, straight from your own settings')}</div></div>
+                    <div style={{ flex: 1 }}><div className="b">{t('Ask Scalenow Bd')}</div><div className="sm mut">{t('Quick help, straight from your own settings')}</div></div>
                     <button className="icon-btn" onClick={close} aria-label="Close"><I d={P.x} size={18} /></button>
                 </div>
                 <div className="ask-body">
@@ -567,7 +577,7 @@ export default function AppLayout({ children }) {
                     <div className="tb-right">
                         <LanguageSwitcher />
                         <PushControl />
-                        <button className="ask-btn" onClick={() => setAskOpen(true)}>✦ {t('Ask SkaleUp')}</button>
+                        <button className="ask-btn" onClick={() => setAskOpen(true)}>✦ {t('Ask Scalenow Bd')}</button>
                         <Link href={mod('support')} className="icon-btn" aria-label={t('Support')}><I d={P.bulb} size={17} /></Link>
                         <span style={{ position: 'relative' }}>
                             <button type="button" className="icon-btn" aria-label={t('Notifications')} onClick={() => { setNotifOpen(!notifOpen); setUserMenuOpen(false); }}>

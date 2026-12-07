@@ -1000,12 +1000,15 @@ class StorefrontService
         // conversations or call history) is never a "new" seller,
         // whatever its storefront state — the lock is only for
         // accounts that have not set anything up yet.
+        // NOTE: CourierMethod is deliberately NOT counted here —
+        // BusinessProvisioner auto-seeds a default "Manual (Other)"
+        // method for EVERY new shop, so its presence proves nothing
+        // (that seed silently unlocked every new seller, 2026-12-07).
         return \App\Models\Order::where('business_id', $businessId)->exists()
             || \App\Models\Product::where('business_id', $businessId)->exists()
             || \App\Models\ChannelConnection::where('business_id', $businessId)->exists()
             || \App\Models\Conversation::where('business_id', $businessId)->exists()
-            || \App\Models\CallLog::where('business_id', $businessId)->exists()
-            || \App\Models\CourierMethod::where('business_id', $businessId)->exists();
+            || \App\Models\CallLog::where('business_id', $businessId)->exists();
     }
 
     public function menuState(int $businessId): array

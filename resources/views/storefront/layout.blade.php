@@ -58,7 +58,7 @@ window.sfTrack=function(ev,params,eventID){
   <div class="sf-wrap">
     <div class="sf-fname">{{ $brand['name'] }}</div>
     @if($brand['footer'])<p>{{ $brand['footer'] }}</p>@endif
-    <p><a href="/report">Report this page</a> · Powered by SkaleUp</p>
+    <p><a href="/report">Report this page</a> · Powered by Scalenow Bd</p>
   </div>
 </footer>
 @yield('scripts')

@@ -96,17 +96,32 @@ class HandleInertiaRequests extends Middleware
             'nav' => ($request->user() && Schema::hasColumn('users', 'role_id'))
                 ? (function () use ($request, $viewState) {
                     $nav = \App\Support\RouteRegistry::menuFor($request->user(), $viewState['business_id'] ?? null);
-                    // Store setup gate (2026-12-07): until a new seller
-                    // finishes setup, the sidebar shows ONLY the setup
-                    // entry — every other menu is locked away.
+                    // Store setup gate (2026-12-07, owner spec): until a
+                    // new seller finishes setup, the sidebar still SHOWS
+                    // every menu — but each one is DISABLED (locked);
+                    // only the Store Setup entry on top is usable. The
+                    // StoreSetupGate middleware enforces the same lock
+                    // server-side (every other route redirects to setup).
                     $u = $request->user();
                     if ($u && ! $u->is_platform_admin && $u->business_id && ! $viewState
                         && Schema::hasTable('storefronts')
                         && ! app(\App\Services\StorefrontService::class)->storeSetupComplete((int) $u->business_id)) {
+                        $locked = collect($nav['sections'] ?? [])->map(function ($sec) {
+                            $sec['items'] = collect($sec['items'] ?? [])->map(function ($item) {
+                                $item['locked'] = true;
+                                $item['children'] = [];
+
+                                return $item;
+                            })->all();
+
+                            return $sec;
+                        })->all();
+                        array_unshift($locked, ['sec' => null, 'items' => [
+                            ['label' => 'Store Setup', 'icon' => 'store', 'href' => '/storefront/setup'],
+                        ]]);
+
                         return [
-                            'sections' => [['sec' => null, 'items' => [
-                                ['label' => 'Store Setup', 'icon' => 'store', 'href' => '/storefront/setup'],
-                            ]]],
+                            'sections' => $locked,
                             'topbar' => ['new_order' => false, 'order_list' => false, 'send_message' => false],
                         ];
                     }

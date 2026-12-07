@@ -85,6 +85,17 @@ class CourierDiscoveryTest extends TestCase
     {
         $biz = $this->registerShop('disc-ready@example.com', 'Discovery Ready Shop');
         $biz->forceFill(['status' => 'approved', 'approved_at' => now()])->save();
+        // An operating shop: it finished store setup (hosted store),
+        // so the StoreSetupGate lets it reach the delivery pages. A
+        // fresh shop's auto-seeded manual courier method alone no
+        // longer counts as setup (owner spec 2026-12-07).
+        \Illuminate\Support\Facades\DB::table('storefronts')->insert([
+            'business_id' => $biz->id,
+            'subdomain'   => 'disc-ready',
+            'status'      => 'draft',
+            'created_at'  => now(),
+            'updated_at'  => now(),
+        ]);
         $owner = \App\Models\User::where('business_id', $biz->id)->firstOrFail();
 
         $this->actingAs($owner)

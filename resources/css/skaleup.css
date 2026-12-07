@@ -31,6 +31,8 @@ button{font:inherit;cursor:pointer;background:none;border:none;color:inherit}
 .nav-item{display:flex;align-items:center;gap:10px;padding:8px 14px;margin:1px 8px;border-radius:9px;font-size:14px;color:#3d3157;cursor:pointer;user-select:none}
 .nav-item:hover{background:var(--chip)}
 .nav-item.act{background:var(--chip);color:var(--acc);font-weight:600}
+.nav-item.locked{opacity:.45;cursor:not-allowed}
+.nav-item.locked:hover{background:transparent}
 .nav-item .chev{margin-left:auto;color:#b3a6cc;font-size:15px;transition:transform .15s}
 .nav-item.open .chev{transform:rotate(90deg)}
 .nav-item svg{flex-shrink:0}

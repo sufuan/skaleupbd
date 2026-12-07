@@ -154,7 +154,7 @@ export default function Index({ balance, pointsPerOrder, threshold, blocked, low
                         {pack && pack.validity_type === 'monthly' && pack.cycle_end ? `${t('Points reset on')} ${pack.cycle_end}` : ''}
                         {pack && pack.validity_type === 'yearly_wallet' && pack.wallet_expires_at ? `${t('Wallet valid until')} ${pack.wallet_expires_at}` : ''}
                         {!pack && Number(balance) <= 0 ? t('Buy a pack below to start taking orders') : ''}
-                        {!pack && Number(balance) > 0 ? t('Points added by the SkaleUp team') : ''}
+                        {!pack && Number(balance) > 0 ? t('Points added by the Scalenow Bd team') : ''}
                     </div>
                 </div>
                 <div className="card">

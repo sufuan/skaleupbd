@@ -181,7 +181,7 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatfor
             {platformPaymentGateway && (
                 <div style={{ marginTop: paymentGateway ? 12 : 0 }}>
                     <PaymentGatewayForm
-                        title={t('Payment Gateway - platform (SkaleUp)')}
+                        title={t('Payment Gateway - platform (Scalenow Bd)')}
                         subtitle={t('The platform\'s own merchant accounts. Sellers pay US for points packs with these numbers - they appear on every seller\'s Billing page. Sellers never see or change these.')}
                         data={platformPaymentGateway}
                         action="/settings/payment-gateway/platform"
@@ -471,7 +471,7 @@ function MarketingSmsForm({ ms }) {
             setCheck({ ok: false, error: t('Check failed - try again') });
         }
     };
-    const test = useForm({ phone: '', message: 'SkaleUp test SMS' });
+    const test = useForm({ phone: '', message: 'Scalenow Bd test SMS' });
     return (
         <>
             <form className="card" style={{ marginTop: 16 }} onSubmit={(e) => { e.preventDefault(); form.post('/settings/marketing-sms', { preserveScroll: true, onSuccess: () => form.reset('api_key', 'webhook_secret') }); }}>

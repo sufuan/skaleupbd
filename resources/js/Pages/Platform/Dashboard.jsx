@@ -29,7 +29,7 @@ export default function SellerDashboard({ stats, recentPayments, topSellers, exp
             </div>
 
             <div className="plat-kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: 12, margin: '14px 0' }}>
-                <Kpi label={t('TOTAL SELLERS')} value={stats.sellers} sub={t('Shops using SkaleUp')} />
+                <Kpi label={t('TOTAL SELLERS')} value={stats.sellers} sub={t('Shops using Scalenow Bd')} />
                 <Kpi label={t('ACTIVE SELLERS')} value={stats.active} sub={`${stats.expired} ${t('expired')}`} />
                 <Kpi label={t('PACKAGE INCOME')} value={tk(stats.income_total)} sub={t('All time, from sellers')} />
                 <Kpi label={t('INCOME THIS MONTH')} value={tk(stats.income_month)} sub={t('Package payments')} />
