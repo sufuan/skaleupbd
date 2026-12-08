@@ -118,6 +118,30 @@ class WooCommerceClient
     }
 
     /**
+     * Fetch orders created after a timestamp (ISO 8601), in EVERY status,
+     * oldest first. Backs the one-time history import the seller picks in
+     * the connect wizard (24 hours / 7 days / 30 days of old orders).
+     *
+     * @return list<array>  raw WooCommerce order objects
+     */
+    public function getOrdersCreatedAfter(string $siteUrl, string $ck, string $cs, string $createdAfter, int $page = 1, int $perPage = 100): array
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/orders'
+            . '?after=' . urlencode($createdAfter)
+            . '&status=any'
+            . '&per_page=' . $perPage
+            . '&page=' . $page
+            . '&orderby=date&order=asc';
+
+        $response = $this->get($url, $ck, $cs);
+        if (! $response->successful()) {
+            return [];
+        }
+
+        return $response->json() ?? [];
+    }
+
+    /**
      * Fetch a single WooCommerce order by ID.
      */
     public function getOrder(string $siteUrl, string $ck, string $cs, int $wooOrderId): ?array

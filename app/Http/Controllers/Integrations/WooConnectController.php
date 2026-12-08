@@ -125,6 +125,55 @@ class WooConnectController extends Controller
         return $this->json(['ok' => true, 'redirect' => $redirect]);
     }
 
+    // ------------------------------------------------------------------ POST import-history (connect wizard)
+
+    /**
+     * POST /storefront/integrations/woo/import-history
+     * Body: { "days": 0|1|7|30 }
+     * The connect wizard's answer: how many days of old orders to bring
+     * into the dashboard. The import job is dispatched immediately (the
+     * seller sees the orders within minutes). days = 0 means "only new
+     * orders" and is remembered as 'skipped', so the wizard asks once.
+     */
+    public function importHistory(Request $request): JsonResponse
+    {
+        $biz = $this->host->currentBusinessId($request);
+
+        $data = $request->validate([
+            'days' => ['required', 'integer', 'in:0,1,7,30'],
+        ]);
+
+        $conn = $this->connection($biz);
+        if (! $conn) {
+            return $this->json(['ok' => false, 'message' => 'Connect your store first.'], 422);
+        }
+
+        $days = (int) $data['days'];
+
+        if ($days === 0) {
+            $conn->update([
+                'woo_history_days'   => 0,
+                'woo_history_status' => 'skipped',
+                'woo_history_count'  => 0,
+                'woo_history_at'     => now(),
+            ]);
+        } else {
+            $conn->update([
+                'woo_history_days'   => $days,
+                'woo_history_status' => 'queued',
+                'woo_history_count'  => 0,
+            ]);
+            \App\Jobs\Integrations\ImportWooHistoryJob::dispatch($conn->id, $days);
+        }
+
+        $this->host->audit($biz, $request->user()?->getKey(), 'integration.woo.history_import', [
+            'connection_id' => $conn->id,
+            'days'          => $days,
+        ]);
+
+        return $this->json(['ok' => true, 'connection' => $this->state($biz)]);
+    }
+
     // ------------------------------------------------------------------ DELETE disconnect
 
     /**
@@ -211,6 +260,12 @@ class WooConnectController extends Controller
             'last_error'    => $conn->last_error,
             'pending_in'    => $pendingIn,
             'top_up_url'    => (string) config('integrations.top_up_url'),
+            // Connect-wizard history import: status stays null until the
+            // seller answers, which is the Connect page's cue to ask.
+            'history_days'   => $conn->woo_history_days !== null ? (int) $conn->woo_history_days : null,
+            'history_status' => $conn->woo_history_status,
+            'history_count'  => (int) ($conn->woo_history_count ?? 0),
+            'history_at'     => $conn->woo_history_at?->toIso8601String(),
         ];
     }
 

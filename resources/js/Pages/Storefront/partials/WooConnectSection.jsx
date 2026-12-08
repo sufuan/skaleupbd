@@ -51,6 +51,8 @@ export default function WooConnectSection({ t }) {
     const [message, setMessage] = useState(null);
     const [events, setEvents] = useState(null);
     const [hasPoints, setHasPoints] = useState(null);
+    const [historyOpen, setHistoryOpen] = useState(false);
+    const historyPrompted = useRef(false);
     const poll = useRef(null);
 
     const load = useCallback(async () => {
@@ -75,6 +77,24 @@ export default function WooConnectSection({ t }) {
         loadEvents();
         return () => clearInterval(poll.current);
     }, [load, loadEvents]);
+
+    // Connect wizard (2026-12-09): a fresh connection has never been
+    // asked how many days of old orders to bring in (history_status is
+    // null) — ask once, the moment the connected state first shows.
+    useEffect(() => {
+        if (data?.configured && (data.history_status === null || data.history_status === undefined) && !historyPrompted.current) {
+            historyPrompted.current = true;
+            setHistoryOpen(true);
+        }
+    }, [data]);
+
+    // While the old-order import is queued or running, keep refreshing
+    // the state until it lands on done / failed / skipped.
+    useEffect(() => {
+        if (data?.history_status !== 'queued' && data?.history_status !== 'running') return undefined;
+        const iv = setInterval(() => { load(); }, 8000);
+        return () => clearInterval(iv);
+    }, [data?.history_status, load]);
 
     const run = async (fn) => {
         setBusy(true);
@@ -117,6 +137,19 @@ export default function WooConnectSection({ t }) {
         if (!window.confirm(t('Remove the WooCommerce connection? We will delete the webhooks on your store.'))) return;
         await run(() => call('DELETE', ''));
     };
+
+    // The wizard's answer: 1 / 7 / 30 days of old orders, or 0 for
+    // "only new orders". The import job starts immediately server-side.
+    const chooseHistory = async (days) => {
+        const r = await run(() => call('POST', '/import-history', { days }));
+        if (r) setHistoryOpen(false);
+    };
+
+    const historyPeriodLabel = (days) => ({
+        1: t('Last 24 hours'),
+        7: t('Last 7 days'),
+        30: t('Last 30 days'),
+    })[days] || '';
 
     const topicLabel = (topic) => ({
         'order.created': t('Order created'),
@@ -273,6 +306,31 @@ export default function WooConnectSection({ t }) {
                 </div>
             )}
 
+            {/* Old-order history import: progress + result + re-run */}
+            {cfg && status !== 'disabled' && data.history_status !== null && data.history_status !== undefined && (
+                <div style={{ marginTop: 16 }}>
+                    {(data.history_status === 'queued' || data.history_status === 'running') && (
+                        <p style={{ margin: 0, fontStyle: 'italic' }}>
+                            {t('Bringing in your old orders... this takes about 2-3 minutes.')}
+                        </p>
+                    )}
+                    {data.history_status === 'done' && (
+                        <p style={{ margin: '0 0 8px' }}>
+                            {t('Old orders brought in')}: <strong>{data.history_count}</strong>
+                            {data.history_days ? ` (${historyPeriodLabel(data.history_days)})` : ''}
+                        </p>
+                    )}
+                    {data.history_status === 'failed' && (
+                        <p style={{ margin: '0 0 8px' }}>{t('The old-order import did not finish.')}</p>
+                    )}
+                    {(data.history_status === 'done' || data.history_status === 'failed' || data.history_status === 'skipped') && (
+                        <button className="btn" disabled={busy} onClick={() => setHistoryOpen(true)}>
+                            {t('Import old orders')}
+                        </button>
+                    )}
+                </div>
+            )}
+
             {/* Event inbox */}
             {cfg && (
                 <div style={{ marginTop: 16 }}>
@@ -321,6 +379,32 @@ export default function WooConnectSection({ t }) {
                             </table>
                         </div>
                     )}
+                </div>
+            )}
+
+            {/* Connect wizard: how many days of old orders? */}
+            {historyOpen && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}>
+                    <div className="card" style={{ maxWidth: 520, width: '100%', margin: 0 }}>
+                        <h3 style={{ margin: 0 }}>{t('Your store is connected')}</h3>
+                        <p style={{ marginTop: 8 }}>
+                            {t('How many days of old orders should we bring into your dashboard? They arrive as records with their real dates and totals, so your accounts match your store. Old orders do not use points and do not change your stock.')}
+                        </p>
+                        <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
+                            <button className="btn pri" disabled={busy} onClick={() => chooseHistory(1)}>
+                                {t('Last 24 hours')}
+                            </button>
+                            <button className="btn pri" disabled={busy} onClick={() => chooseHistory(7)}>
+                                {t('Last 7 days')}
+                            </button>
+                            <button className="btn pri" disabled={busy} onClick={() => chooseHistory(30)}>
+                                {t('Last 30 days')}
+                            </button>
+                            <button className="btn" disabled={busy} onClick={() => chooseHistory(0)}>
+                                {t('Only new orders')}
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
         </div>

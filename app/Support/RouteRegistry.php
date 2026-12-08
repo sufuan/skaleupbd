@@ -525,6 +525,7 @@ class RouteRegistry
         'integrations.woo.events' => ['shop', 'storefront', 'view'],
         'integrations.woo.store' => ['shop', 'storefront', 'edit', ['ownerOnly']],
         'integrations.woo.auth-start' => ['shop', 'storefront', 'edit', ['ownerOnly']],
+        'integrations.woo.import-history' => ['shop', 'storefront', 'edit', ['ownerOnly']],
         'integrations.woo.destroy' => ['shop', 'storefront', 'delete', ['ownerOnly']],
         'integrations.woo.status-map.show' => ['shop', 'storefront', 'view'],
         'integrations.woo.status-map.update' => ['shop', 'storefront', 'edit'],

@@ -22,6 +22,7 @@ class IntegrationConnection extends Model
         // them), so no array casts here.
         'woo_status_map', 'woo_webhook_ids', 'woo_push_map',
         'woo_orders_cursor', 'woo_products_cursor', 'woo_reconciled_at', 'last_synced_at',
+        'woo_history_days', 'woo_history_status', 'woo_history_count', 'woo_history_at',
     ];
 
     // Never serialised to the browser. Controllers build their responses from an explicit whitelist anyway.
@@ -36,6 +37,9 @@ class IntegrationConnection extends Model
             'last_success_at' => 'datetime',
             'woo_reconciled_at' => 'datetime',
             'last_synced_at' => 'datetime',
+            'woo_history_days' => 'integer',
+            'woo_history_count' => 'integer',
+            'woo_history_at' => 'datetime',
             'failure_count' => 'integer',
         ];
     }

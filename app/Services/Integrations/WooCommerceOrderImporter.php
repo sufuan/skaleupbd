@@ -14,18 +14,42 @@
 //   - Phone numbers are normalised by OrderService (PhoneNormalizer) on the create path.
 //   - Points are deducted by the token gate inside OrderService::create (unchanged).
 //   - external_orders row is upserted with the WooCommerce order ID.
+//
+// importHistoricalOrder() is the deliberate exception (owner order
+// 2026-12-09): old FINISHED orders the seller chose to bring in at
+// connect time land as pure records — real Woo dates and totals, so the
+// books reconcile — written directly, with NO point deduction, NO stock
+// movement, NO notification and NO fraud check. Still-open orders never
+// come through here; ImportWooHistoryJob sends those to importOrder().
 
 namespace App\Services\Integrations;
 
 use App\Models\IntegrationConnection;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Services\OrderService;
+use App\Services\PhoneNormalizer;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 class WooCommerceOrderImporter
 {
+    /**
+     * Woo statuses that are finished — the order will never move again —
+     * mapped to the status the historical record carries here. Any other
+     * Woo status is not historical: importHistoricalOrder() returns null.
+     */
+    public const HISTORICAL_STATUS_MAP = [
+        'completed' => 'Delivered',
+        'cancelled' => 'Cancelled',
+        'refunded'  => 'Cancelled',
+        'failed'    => 'Cancelled',
+        'pending'   => 'Pending',
+    ];
+
     public function __construct(
         private readonly IntegrationHost $host,
         private readonly OrderService $orders,
@@ -126,6 +150,168 @@ class WooCommerceOrderImporter
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+
+        return $order->id;
+    }
+
+    // ------------------------------------------------------------------ historical import
+
+    /**
+     * Import one FINISHED WooCommerce order as a historical record.
+     *
+     * The order row is written directly (never through OrderService::create):
+     * these orders were placed, paid for and settled on the seller's own
+     * site before the connection existed, so charging points for them or
+     * moving stock for them would corrupt the very books the seller is
+     * trying to reconcile. The row carries the Woo order's own creation
+     * date and its authoritative total, and is registered in
+     * external_orders exactly like a live import, so webhooks and the
+     * reconciliation sweep never bring it in a second time.
+     *
+     * @return int|null  our order id, or null when the status is not a
+     *                   finished one (or the payload has no order id)
+     */
+    public function importHistoricalOrder(IntegrationConnection $conn, array $wooOrder): ?int
+    {
+        $wooId = (int) ($wooOrder['id'] ?? 0);
+        $wooStatus = (string) ($wooOrder['status'] ?? '');
+
+        if ($wooId === 0) {
+            return null;
+        }
+
+        $ourStatus = self::HISTORICAL_STATUS_MAP[$wooStatus] ?? null;
+        if (! $ourStatus) {
+            return null; // still open — the live import path owns it
+        }
+
+        // --- Already here? Hand back the known id, like importOrder().
+        $existing = DB::table('external_orders')
+            ->where('connection_id', $conn->id)
+            ->where('external_order_id', (string) $wooId)
+            ->first(['order_id']);
+
+        if ($existing) {
+            return (int) $existing->order_id;
+        }
+
+        $businessId = (int) $conn->business_id;
+        $items = $this->buildItems($conn, $wooOrder);
+
+        // --- Customer fields: the same extraction as importOrder().
+        $billing = $wooOrder['billing'] ?? [];
+        $customerName = trim(($billing['first_name'] ?? '').' '.($billing['last_name'] ?? ''));
+        $customerPhone = (string) ($billing['phone'] ?? '');
+        $address = trim(implode(', ', array_filter([
+            $billing['address_1'] ?? '',
+            $billing['address_2'] ?? '',
+            $billing['city'] ?? '',
+        ])));
+        $district = '';
+        foreach ([$billing['state'] ?? null, $billing['city'] ?? null] as $candidate) {
+            if (trim((string) $candidate) !== '') {
+                $district = trim((string) $candidate);
+                break;
+            }
+        }
+
+        $phone = PhoneNormalizer::normalize($customerPhone);
+        $customer = $this->orders->customerFor($businessId, $phone, [
+            'name' => $customerName ?: null,
+            'address' => $address ?: null,
+            'district' => $district ?: null,
+        ]);
+
+        // --- The Woo order's own moment, kept as the record's date so
+        // daily/monthly reports place it in the period it belongs to.
+        $createdAt = ! empty($wooOrder['date_created_gmt'])
+            ? Carbon::parse((string) $wooOrder['date_created_gmt'], 'UTC')
+            : now();
+
+        $subtotal = collect($items)->sum(fn ($i) => (float) $i['price'] * (int) $i['qty']);
+        $grandTotal = (float) ($wooOrder['total'] ?? 0);
+
+        // Line costs mirror OrderService::create's shape: the matched
+        // product's recorded cost, else 0. No stock is read or moved.
+        $costs = Product::where('business_id', $businessId)
+            ->whereIn('id', collect($items)->pluck('product_id')->filter()->unique()->all())
+            ->pluck('cost', 'id');
+
+        $order = DB::transaction(function () use (
+            $conn, $businessId, $items, $customer, $customerName, $phone, $address, $district,
+            $wooOrder, $wooId, $wooStatus, $ourStatus, $createdAt, $subtotal, $grandTotal, $costs
+        ) {
+            $order = Order::create([
+                'business_id' => $businessId,
+                'invoice_no' => $this->orders->nextInvoice($businessId),
+                'success_token' => Str::random(48),
+                'customer_id' => $customer->id,
+                'customer_name' => $customerName ?: $customer->name ?: 'WooCommerce customer',
+                'customer_phone' => $phone,
+                'customer_email' => null,
+                'customer_address' => $address ?: null,
+                'district' => $district ?: null,
+                'area' => null,
+                'source' => 'WEB',
+                'site' => $conn->site_url,
+                'status' => $ourStatus,
+                // A delivered historical order entered the pipeline and
+                // completed on the Woo store; stamp both moments with
+                // the order's own date, like OrderService::create stamps
+                // approved_at for pipeline statuses.
+                'approved_at' => $ourStatus === 'Delivered' ? $createdAt : null,
+                'delivered_at' => $ourStatus === 'Delivered'
+                    ? (! empty($wooOrder['date_completed_gmt'])
+                        ? Carbon::parse((string) $wooOrder['date_completed_gmt'], 'UTC')
+                        : $createdAt)
+                    : null,
+                'delivery_note' => (string) ($wooOrder['customer_note'] ?? '') ?: null,
+                'tags' => [],
+                'payment_method' => ($wooOrder['payment_method'] ?? '') === 'cod'
+                    ? 'COD'
+                    : ((string) ($wooOrder['payment_method_title'] ?? '') ?: 'COD'),
+                'subtotal' => $subtotal,
+                'discount' => (float) ($wooOrder['discount_total'] ?? 0),
+                'delivery_charge' => (float) ($wooOrder['shipping_total'] ?? 0),
+                // A delivered order's money was collected on the Woo
+                // side; record it as fully advanced so due reads zero.
+                'advance' => $ourStatus === 'Delivered' ? $grandTotal : 0,
+                'grand_total' => $grandTotal,
+                'external_ref' => 'woo:'.$wooId,
+                'idempotency_key' => 'woo:'.$conn->id.':'.$wooId,
+                'attachments' => [],
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+
+            foreach ($items as $i) {
+                $order->items()->create([
+                    'product_id' => $i['product_id'],
+                    'name' => $i['name'],
+                    'sku' => $i['sku'],
+                    'variant_id' => $i['variant_id'] ?? null,
+                    'variant_name' => $i['variant_name'] ?? null,
+                    'qty' => $i['qty'],
+                    'price' => $i['price'],
+                    'cost' => $i['product_id'] ? (float) ($costs[$i['product_id']] ?? 0) : 0,
+                ]);
+            }
+
+            // Same registration as importOrder(): last_pushed_status is
+            // seeded with the arriving Woo status so the write-back path
+            // treats any later push of that status as an echo (no-op).
+            DB::table('external_orders')->insertOrIgnore([
+                'connection_id' => $conn->id,
+                'external_order_id' => (string) $wooId,
+                'order_id' => $order->id,
+                'last_pushed_status' => $wooStatus,
+                'last_pushed_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            return $order;
+        });
 
         return $order->id;
     }

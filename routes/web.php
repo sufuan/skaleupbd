@@ -479,6 +479,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/storefront/integrations/woo/events', [\App\Http\Controllers\Integrations\WooConnectController::class, 'events'])->name('integrations.woo.events');
     Route::post('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'store'])->name('integrations.woo.store');
     Route::post('/storefront/integrations/woo/auth-start', [\App\Http\Controllers\Integrations\WooConnectController::class, 'authStart'])->name('integrations.woo.auth-start');
+    Route::post('/storefront/integrations/woo/import-history', [\App\Http\Controllers\Integrations\WooConnectController::class, 'importHistory'])->name('integrations.woo.import-history');
     Route::delete('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'destroy'])->name('integrations.woo.destroy');
     Route::get('/storefront/integrations/woo/status-map', [\App\Http\Controllers\Integrations\WooStatusMapController::class, 'show'])->name('integrations.woo.status-map.show');
     Route::put('/storefront/integrations/woo/status-map', [\App\Http\Controllers\Integrations\WooStatusMapController::class, 'update'])->name('integrations.woo.status-map.update');
