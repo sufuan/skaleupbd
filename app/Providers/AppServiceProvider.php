@@ -25,6 +25,12 @@ class AppServiceProvider extends ServiceProvider
     {
         Vite::prefetch(concurrency: 3);
 
+        // Production generates https URLs only (pairs with the
+        // ForceHttps middleware redirecting plain-http requests).
+        if (app()->environment('production')) {
+            \Illuminate\Support\Facades\URL::forceScheme('https');
+        }
+
         // External API (api/external/*): 60 requests per minute per API
         // key. The bucket is keyed by a hash of the presented key, never
         // the key itself; keyless calls fall back to a per-IP bucket.
