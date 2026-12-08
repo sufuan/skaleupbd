@@ -8,6 +8,8 @@
  * runs exactly as for any other user.
  *
  * Which accounts are filled depends on the host:
+ * - sim.scalenowbd.com: the sim platform admin plus the POS Test Shop
+ *   seller created for testing on the pilot install (2026-12-08).
  * - Local / test hosts: the seeded LOCAL TEST accounts (see below). These
  *   exist only on a developer machine and are not real credentials.
  * - scalenowbd.com (live, site still under development): the Dashboard
@@ -34,12 +36,23 @@
 
     var isLive = window.location.hostname === 'scalenowbd.com' ||
         window.location.hostname === 'www.scalenowbd.com';
+    var isSim = window.location.hostname === 'sim.scalenowbd.com';
 
     var accounts;
     if (isLive) {
         accounts = [
             { label: 'Admin Login', email: 'admin@admin.com', password: LIVE_ADMIN_PASSWORD },
             { label: 'Seller Login', email: 'crud.seller@scalenowbd.com', password: 'CrudSeller2026!' }
+        ];
+    } else if (isSim) {
+        // SIM is the pilot/test install: the Seller button fills the
+        // POS Test Shop seller created for testing (2026-12-08). The
+        // old target (admin@skaleup.test) exists only on a local dev
+        // machine, never on sim - that mismatch is what broke the
+        // button there.
+        accounts = [
+            { label: 'Admin Login', email: 'platform@skaleup.test', password: 'password' },
+            { label: 'Seller Login', email: 'postest@scalenowbd.com', password: 'PosTest123!' }
         ];
     } else {
         accounts = [
