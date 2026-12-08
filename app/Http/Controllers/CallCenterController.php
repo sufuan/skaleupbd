@@ -343,6 +343,7 @@ class CallCenterController extends Controller
             ->map(fn ($u) => ['id' => $u->id, 'name' => $u->name]);
 
         return Inertia::render('CallCenter/Setup', [
+            'shared_number' => $this->pbxSettings->bridgeConfigured() ? $this->pbxSettings->trunkNumber() : '',
             'pbx' => $config,
             'call_balance' => $this->callBalance($biz),
             'engine_ready' => $this->pbxSettings->bridgeConfigured(),
@@ -354,6 +355,45 @@ class CallCenterController extends Controller
                 'test' => CallLog::where('business_id', $biz)->exists(),
             ],
         ]);
+    }
+
+    /**
+     * One-click self-serve connect (owner order 2026-12-08): the
+     * seller connects the Call Center from the store setup page (or
+     * the PBX Setup page) with ONE click - the shared platform number
+     * is filled in for them, they become the calling staff, and their
+     * browser-phone seat is created. Nothing to type, nothing to
+     * configure. The pack-feature gate on the callcenter.* routes
+     * means only sellers whose pack includes the Call Center can do
+     * this at all.
+     */
+    public function connect(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $actor = $request->user();
+        $owner = User::where('business_id', $biz)->where('is_owner', true)->first()
+            ?? (isset($actor->business_id) && (int) $actor->business_id === $biz ? $actor : null);
+        abort_unless($owner !== null, 422);
+
+        $number = $this->pbxSettings->trunkNumber();
+        $this->settings->setLogged("pbx.{$biz}.number", $number, $actor);
+        $this->settings->setLogged("pbx.{$biz}.staff_id", $owner->id, $actor);
+        if (trim((string) $this->settings->bizGet($biz, "pbx.{$biz}.ring_mode", 'pbx.ring_mode', '')) === '') {
+            $this->settings->setLogged("pbx.{$biz}.ring_mode", 'one_by_one', $actor);
+        }
+        try {
+            $this->seats->ensure($biz, (int) $owner->id);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Seat sync after one-click connect failed: '.$e->getMessage());
+        }
+
+        // A seller still inside the store setup gate goes back to the
+        // setup page (the Call Center pages unlock with the store);
+        // an operating seller lands on the PBX Setup page.
+        $complete = app(\App\Services\StorefrontService::class)->storeSetupComplete($biz);
+
+        return redirect()->route($complete ? 'callcenter.setup' : 'storefront.setup')
+            ->with('success', __('Call Center connected'));
     }
 
     public function saveSetup(Request $request): RedirectResponse

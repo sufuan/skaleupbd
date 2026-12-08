@@ -983,14 +983,17 @@ function OrderTogglesForm({ m2 }) {
 
 const pkgTk = (n) => `৳${Number(n || 0).toLocaleString('en-IN')}`;
 
+/** Pack feature catalog - mirrors PointPack::FEATURE_CATALOG on the server. */
+const PACK_FEATURES = [{ key: 'call_center', label: 'PBX Call Center' }];
+
 function PackagesSettings({ data }) {
     const packs = data?.packs || [];
     const pricing0 = data?.pricing || {};
     const [editing, setEditing] = useState(null);
-    const addForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly' });
-    const editForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', active: true });
+    const addForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', features: [] });
+    const editForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', active: true, features: [] });
     const add = (e) => { e.preventDefault(); addForm.post('/settings/packages', { preserveScroll: true, onSuccess: () => addForm.reset() }); };
-    const openEdit = (p) => { setEditing(p); editForm.setData({ name: p.name, price_bdt: p.price_bdt, credits: p.credits, validity_type: p.validity_type, active: p.active }); };
+    const openEdit = (p) => { setEditing(p); editForm.setData({ name: p.name, price_bdt: p.price_bdt, credits: p.credits, validity_type: p.validity_type, active: p.active, features: p.features || [] }); };
     const saveEdit = (e) => { e.preventDefault(); editForm.patch(`/settings/packages/${editing.id}`, { preserveScroll: true, onSuccess: () => setEditing(null) }); };
     const remove = async (p) => { if (await confirmDialog(`${t('Delete pack')} ${p.name}?`)) router.delete(`/settings/packages/${p.id}`, { preserveScroll: true }); };
     const fields = (form) => (
@@ -1007,12 +1010,20 @@ function PackagesSettings({ data }) {
             {Number(form.data.credits) > 0 && Number(form.data.price_bdt) >= 0 && form.data.price_bdt !== '' && (
                 <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>{t('Per-order rate')}: {pkgTk((Number(form.data.price_bdt) / Number(form.data.credits)).toFixed(2))} / {t('order')}</div>
             )}
+            <div className="frow"><label className="fl">{t('Included features')}</label>
+                {PACK_FEATURES.map((f) => (
+                    <label key={f.key} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13.5, marginTop: 4 }}>
+                        <input type="checkbox" checked={(form.data.features || []).includes(f.key)} onChange={(e) => form.setData('features', e.target.checked ? [...(form.data.features || []), f.key] : (form.data.features || []).filter((x) => x !== f.key))} /> {t(f.label)}
+                    </label>
+                ))}
+                <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{t('A feature shows for a seller only when their current pack includes it. Changing a pack here applies to new purchases - sellers who already bought keep the features from their purchase.')}</div>
+            </div>
         </>
     );
 
     return (
         <div>
-            <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 14 }}>{t('Sellers buy points with these packs. One point is spent when an order enters - the packs differ only in points and price; every feature is in every pack.')}</div>
+            <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 14 }}>{t('Sellers buy points with these packs. One point is spent when an order enters. Packs differ in points, price and included features - a feature like the PBX Call Center shows only for sellers whose pack includes it.')}</div>
             <div className="plat-pkgs" style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 12, marginBottom: 14 }}>
                 {packs.map((p) => (
                     <div key={p.id} className="card" style={{ display: 'flex', flexDirection: 'column' }}>
@@ -1023,6 +1034,7 @@ function PackagesSettings({ data }) {
                         <div style={{ fontSize: 26, fontWeight: 700, margin: '8px 0 2px' }}>{pkgTk(p.price_bdt)}</div>
                         <div style={{ fontSize: 13.5 }}>{Number(p.credits).toLocaleString('en-IN')} {t('points')} · {pkgTk(p.rate)} / {t('order')}</div>
                         <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 2 }}>{p.validity_type === 'monthly' ? t('Monthly - points reset every 30 days') : t('Yearly wallet - points carry for 12 months')}</div>
+                        {(p.feature_labels || []).length > 0 && <div style={{ fontSize: 12.5, color: '#1E7B34', fontWeight: 600, marginTop: 2 }}>{t('Includes')} {p.feature_labels.join(', ')}</div>}
                         <div style={{ marginTop: 'auto', display: 'flex', gap: 8, alignItems: 'center', paddingTop: 10 }}>
                             <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>{p.sellers} {t('sellers')}</span>
                             <button className="btn" style={{ marginLeft: 'auto' }} onClick={() => openEdit(p)}>{t('Edit')}</button>

@@ -186,6 +186,7 @@ class SettingsController extends Controller
                 'packs' => \App\Models\PointPack::orderBy('sort')->orderBy('id')->get()->map(fn ($p) => [
                     'id' => $p->id, 'name' => $p->name, 'price_bdt' => (float) $p->price_bdt, 'credits' => (int) $p->credits,
                     'validity_type' => $p->validity_type, 'rate' => round($p->rate(), 2), 'active' => (bool) $p->is_active,
+                    'features' => array_values($p->features ?? []), 'feature_labels' => $p->featureLabels(),
                     'sellers' => \App\Models\BusinessWallet::where('pack_id', $p->id)->count(),
                 ])->all(),
                 'pricing' => [
@@ -1026,6 +1027,8 @@ class SettingsController extends Controller
             'credits' => ['required', 'integer', 'min:1', 'max:100000000'],
             'validity_type' => ['required', \Illuminate\Validation\Rule::in(['monthly', 'yearly_wallet'])],
             'active' => ['sometimes', 'boolean'],
+            'features' => ['sometimes', 'array'],
+            'features.*' => [\Illuminate\Validation\Rule::in(array_keys(\App\Models\PointPack::FEATURE_CATALOG))],
         ]);
     }
 
@@ -1034,7 +1037,7 @@ class SettingsController extends Controller
         $data = $this->packData($request);
         \App\Models\PointPack::create([
             'name' => $data['name'], 'price_bdt' => $data['price_bdt'], 'credits' => $data['credits'],
-            'validity_type' => $data['validity_type'],
+            'validity_type' => $data['validity_type'], 'features' => array_values($data['features'] ?? []),
             'is_active' => true, 'sort' => (int) (\App\Models\PointPack::max('sort') ?? 0) + 1,
         ]);
 
@@ -1046,7 +1049,7 @@ class SettingsController extends Controller
         $data = $this->packData($request);
         $package->update([
             'name' => $data['name'], 'price_bdt' => $data['price_bdt'], 'credits' => $data['credits'],
-            'validity_type' => $data['validity_type'],
+            'validity_type' => $data['validity_type'], 'features' => array_values($data['features'] ?? []),
             'is_active' => (bool) ($data['active'] ?? $package->is_active),
         ]);
 

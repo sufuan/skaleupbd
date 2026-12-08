@@ -229,8 +229,8 @@ class RouteRegistry
         'orders.autopick' => ['shop', 'orders', 'view'],
         'orders.autopick.next' => ['shop', 'orders', 'view'],
         'orders.autopick.toggle' => ['shop', 'orders', 'edit'],
-        'orders.autocall' => ['shop', 'orders', 'view'],
-        'orders.autocall.log' => ['shop', 'orders', 'edit'],
+        'orders.autocall' => ['shop', 'callcenter', 'view'],
+        'orders.autocall.log' => ['shop', 'callcenter', 'edit'],
         'orders.blocklist' => ['shop', 'orders', 'view'],
         'orders.blocklist.store' => ['shop', 'orders', 'edit'],
         'orders.blocklist.cleanup' => ['shop', 'orders', 'edit'],
@@ -264,6 +264,7 @@ class RouteRegistry
         'callcenter.team' => ['shop', 'callcenter', 'view'],
         'callcenter.setup' => ['shop', 'callcenter', 'view'],
         'callcenter.setup.save' => ['shop', 'callcenter', 'edit'],
+        'callcenter.connect' => ['shop', 'callcenter', 'edit'],
         'callcenter.rules' => ['shop', 'callcenter', 'edit'],
         'callcenter.log' => ['shop', 'callcenter', 'edit'],
         'callcenter.phoneConfig' => ['shop', 'callcenter', 'view'],
@@ -612,6 +613,15 @@ class RouteRegistry
         if (! $user->business_id) {
             return false; // gap G-E: no shop, no shop surface
         }
+        // Pack-feature gate (owner order 2026-12-08): the Call Center
+        // module exists for a shop only when the shop's current pack
+        // includes it. This one check gates the menu item (via
+        // canViewModule) and every callcenter.* route at once, for
+        // owners and staff alike.
+        if (($declaration['key'] ?? null) === 'callcenter'
+            && ! app(\App\Services\PlanFeatureService::class)->businessHas((int) $user->business_id, 'call_center')) {
+            return false;
+        }
         if (self::isOwnerLevel($user)) {
             return true;
         }
@@ -810,15 +820,15 @@ class RouteRegistry
             ]],
         ];
 
-        // Owner order 2026-12-07 (final): the two panels stay fully
-        // separate — a platform admin login shows ONLY the platform
-        // menu above, never the shop menus. The admin reaches a shop's
-        // own panel through Sellers -> view-as-seller. (This supersedes
-        // the same-day append of the full shop menu, which mixed the
-        // two panels in one sidebar.)
+        // Owner order 2026-12-08 (supersedes the 2026-12-07 panel
+        // separation for the admin's own sidebar): an admin login
+        // shows EVERYTHING — the platform sections above PLUS the
+        // full shop menu below. A seller login still shows ONLY the
+        // shop menu (see menuFor): the two logins keep their own
+        // panels, and the admin's panel is the complete one.
 
         return [
-            'sections' => $sections,
+            'sections' => array_merge($sections, self::shopSections($user, null, 'shop')),
             'topbar' => ['new_order' => false, 'order_list' => false, 'send_message' => false],
         ];
     }
@@ -834,12 +844,28 @@ class RouteRegistry
         $payrollOn = $payrollBiz && Schema::hasTable('settings')
             && (bool) app(\App\Services\SettingsService::class)->get('hr.'.$payrollBiz.'.payroll_enabled', false);
 
+        // Pack-feature gate for call-center children that ride under
+        // other modules (owner order 2026-12-08): when a real shop is
+        // in scope and its pack has no Call Center, the Auto Call
+        // Center (under Orders) and Call Center Report (under
+        // Reports) children are stripped. No shop in scope (the
+        // platform admin's own full menu) keeps everything.
+        $scopedBiz = $context === 'view' ? $payrollBiz : $user->business_id;
+        $stripCallChildren = $scopedBiz !== null
+            && ! app(\App\Services\PlanFeatureService::class)->businessHas((int) $scopedBiz, 'call_center');
+
         $sections = [];
         foreach (self::MENU as $section) {
             $items = [];
             foreach ($section['items'] as $item) {
                 if (isset($item['key']) && ! self::canViewModule($user, $item['key'])) {
                     continue;
+                }
+                if ($stripCallChildren && ! empty($item['children'])) {
+                    $item['children'] = array_values(array_filter(
+                        $item['children'],
+                        fn ($c) => ! in_array($c['href'] ?? '', ['/orders/autocall', '/reports/call'], true)
+                    ));
                 }
                 if ($item['label'] === 'HRM' && $payrollOn) {
                     $item['children'][] = ['label' => 'Payroll', 'href' => '/hrm/payroll'];

@@ -1,6 +1,6 @@
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
-import { Head, useForm } from '@inertiajs/react';
+import { Head, router, useForm } from '@inertiajs/react';
 import { fmt } from '../Orders/ui';
 
 const PACKAGES = [
@@ -11,7 +11,7 @@ const PACKAGES = [
     { name: 'Scale', price: 2100 },
 ];
 
-export default function Setup({ pbx, staff, steps, call_balance, engine_ready }) {
+export default function Setup({ pbx, staff, steps, call_balance, engine_ready, shared_number }) {
     const form = useForm({
         number: pbx.number || '',
         staff_id: pbx.staff_id || '',
@@ -48,6 +48,14 @@ export default function Setup({ pbx, staff, steps, call_balance, engine_ready })
                         {engine_ready ? t('Calling engine: connected') : t('Calling engine: not connected yet')}
                     </p>
                 </div>
+
+                {!pbx.configured && shared_number && (
+                    <div className="ccx-card" style={{ border: '2px solid #411550' }}>
+                        <h3>{t('Connect in one click')}</h3>
+                        <p className="sm mut" style={{ margin: '0 0 12px' }}>{t('Use the shared Scalenow Bd number')} <b>{shared_number}</b> - {t('you become the calling staff and your browser phone is created for you. Nothing to type.')}</p>
+                        <button type="button" className="btn pri" onClick={() => router.post('/call-center/connect')}>{t('Connect Call Center')}</button>
+                    </div>
+                )}
 
                 <form onSubmit={save} className="ccx-card">
                     <h3>{t('Connect your PBX number')}</h3>

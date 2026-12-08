@@ -90,6 +90,7 @@ function PackCard({ p, best, bestValue, loggedIn, fee = 0 }) {
             <div className="pp-pack-line"><b>{num(p.credits)}</b> {t('points')}</div>
             <div className="pp-pack-line">{t('Covers about')} <b>{num(p.orders)}</b> {t('orders')}</div>
             <div className="pp-pack-line">{tk(p.per_order)} {t('per order')}</div>
+            {(p.feature_labels || []).map((f) => <div key={f} className="pp-pack-line" style={{ color: '#1E7B34', fontWeight: 600 }}>{t('Includes')} {f}</div>)}
             <div className="pp-pack-note">{p.validity_type === 'monthly'
                 ? t('Points reset every 30 days - unused points do not carry over.')
                 : t('A wallet: points carry for the full 12 months.')}</div>
@@ -146,7 +147,7 @@ export default function Pricing({ monthly, wallets, pointsPerOrder, onboardingFe
             <section className="pp-hero">
                 <div className="pp-wrap">
                     <h1>{t('Simple pricing:')} <span>{t('pay per order')}</span></h1>
-                    <p>{t('Buy a pack of points. Every feature is in every pack - packs differ only in points and price. No hidden charges, no per-user fees.')}{Number(onboardingFee) > 0 && <> {t('A one-time onboarding fee of')} {tk(onboardingFee)} {t('applies to your first purchase only.')}</>}</p>
+                    <p>{t('Buy a pack of points. Packs differ in points, price and the features they include. No hidden charges, no per-user fees.')}{Number(onboardingFee) > 0 && <> {t('A one-time onboarding fee of')} {tk(onboardingFee)} {t('applies to your first purchase only.')}</>}</p>
                 </div>
             </section>
 

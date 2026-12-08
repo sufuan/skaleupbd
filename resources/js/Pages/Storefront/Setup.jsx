@@ -14,7 +14,7 @@ function xsrf() {
     return m ? decodeURIComponent(m[1]) : '';
 }
 
-export default function Setup({ shopName }) {
+export default function Setup({ shopName, callCenter }) {
     const [door, setDoor] = useState(null);
     const [siteUrl, setSiteUrl] = useState('');
     const [busy, setBusy] = useState(false);
@@ -82,6 +82,33 @@ export default function Setup({ shopName }) {
                             {t('Connect my website')}
                         </button>
                     </div>
+                </div>
+
+                <div className="card" style={{ marginTop: 16 }}>
+                    <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 6 }}>{t('Call Center')}</div>
+                    {callCenter?.connected ? (
+                        <p style={{ fontSize: 14, color: '#15803D', fontWeight: 600, margin: 0 }}>
+                            {t('Your Call Center is connected')} - {callCenter.number}. {t('It unlocks with the rest of your dashboard once your store is set up.')}
+                        </p>
+                    ) : callCenter?.included ? (
+                        <>
+                            <p style={{ fontSize: 14, color: 'var(--muted)', margin: '0 0 14px' }}>
+                                {t('Your pack includes the PBX Call Center. Connect it now in one click - the shared Scalenow Bd number')} ({callCenter.number}) {t('is set up for you, and calls come to your browser.')}
+                            </p>
+                            <button className="btn pri" onClick={() => router.post('/call-center/connect')}>
+                                {t('Connect Call Center')}
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <p style={{ fontSize: 14, color: 'var(--muted)', margin: '0 0 14px' }}>
+                                {t('The PBX Call Center comes with Growth packs and above. Upgrade your pack to switch on browser calling and auto order-confirmation calls.')}
+                            </p>
+                            <button className="btn" onClick={() => router.visit('/billing')}>
+                                {t('Upgrade Package')}
+                            </button>
+                        </>
+                    )}
                 </div>
 
                 {door === 'connect' && (

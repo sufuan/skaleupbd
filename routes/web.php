@@ -188,6 +188,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/call-center/team', [\App\Http\Controllers\CallCenterController::class, 'team'])->name('callcenter.team');
     Route::get('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'setup'])->name('callcenter.setup');
     Route::post('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'saveSetup'])->name('callcenter.setup.save');
+    Route::post('/call-center/connect', [\App\Http\Controllers\CallCenterController::class, 'connect'])->name('callcenter.connect');
     Route::post('/call-center/rules', [\App\Http\Controllers\CallCenterController::class, 'saveRules'])->name('callcenter.rules');
     Route::post('/call-center/log', [\App\Http\Controllers\CallCenterController::class, 'log'])->name('callcenter.log');
     Route::get('/call-center/phone-config', [\App\Http\Controllers\CallCenterController::class, 'phoneConfig'])->name('callcenter.phoneConfig');

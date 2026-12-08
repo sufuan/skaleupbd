@@ -43,6 +43,9 @@ class CallCenterEngineTest extends TestCase
             'business_id' => $this->biz->id, 'is_owner' => true,
         ]);
         $pack = PointPack::where('is_active', true)->orderBy('price_bdt')->firstOrFail();
+        // Pack-feature gate (2026-12-08): the call center only exists
+        // on packs that include it - this shop runs on such a pack.
+        $pack->update(['features' => ['call_center']]);
         app(TokenService::class)->purchase($this->biz->id, $pack->id, null, 'test', 'engine test', $this->owner->id);
 
         $settings = app(SettingsService::class);

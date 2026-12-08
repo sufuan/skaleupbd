@@ -828,6 +828,14 @@ HTML;
 
         return Inertia::render('Storefront/Setup', [
             'shopName' => (string) (\App\Models\Business::find($biz)?->name ?? ''),
+            // Call Center connect card (owner order 2026-12-08): the
+            // option appears right here in setup; whether the seller
+            // can use it depends on their pack.
+            'callCenter' => [
+                'included' => $biz && app(\App\Services\PlanFeatureService::class)->businessHas($biz, 'call_center'),
+                'connected' => $biz && \App\Http\Controllers\CallCenterController::pbxConfigured(app(\App\Services\SettingsService::class), $biz),
+                'number' => app(\App\Services\Pbx\PbxSettings::class)->trunkNumber(),
+            ],
         ]);
     }
 

@@ -89,6 +89,8 @@ class BillingController extends Controller
             'pendingApproval' => Business::find($biz)?->status === 'pending',
             'pack' => $wallet->pack_id ? [
                 'name' => $wallet->packName(),
+                'feature_labels' => collect(app(\App\Services\PlanFeatureService::class)->featuresForBusiness($biz))
+                    ->map(fn ($f) => \App\Models\PointPack::FEATURE_CATALOG[$f] ?? $f)->all(),
                 'validity_type' => $wallet->pack_snapshot['validity_type'] ?? null,
                 'cycle_start' => DhakaTime::fmt($wallet->cycle_start, 'd M Y'),
                 'cycle_end' => DhakaTime::fmt($wallet->cycle_end, 'd M Y'),
@@ -98,7 +100,7 @@ class BillingController extends Controller
                 ->map(fn ($p) => [
                     'id' => $p->id, 'name' => $p->name, 'price_bdt' => (float) $p->price_bdt,
                     'credits' => (int) $p->credits, 'validity_type' => $p->validity_type,
-                    'rate' => round($p->rate(), 2),
+                    'rate' => round($p->rate(), 2), 'feature_labels' => $p->featureLabels(),
                 ])->all(),
             'onboardingFee' => $this->tokens->onboardingFee(),
             'firstPurchase' => $wallet->first_purchase_at !== null,

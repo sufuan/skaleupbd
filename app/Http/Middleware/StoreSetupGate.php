@@ -39,6 +39,10 @@ class StoreSetupGate
         'notifications.read',
         'notifications.readAll',
         'storefront.setup',
+        // One-click Call Center connect from the setup page itself
+        // (owner order 2026-12-08): a new seller whose pack includes
+        // it can connect before the store exists.
+        'callcenter.connect',
     ];
 
     /** Route-name prefixes that stay open while setup is unfinished. */

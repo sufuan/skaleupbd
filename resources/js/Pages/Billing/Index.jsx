@@ -156,6 +156,12 @@ export default function Index({ balance, pointsPerOrder, threshold, blocked, low
                         {!pack && Number(balance) <= 0 ? t('Buy a pack below to start taking orders') : ''}
                         {!pack && Number(balance) > 0 ? t('Points added by the Scalenow Bd team') : ''}
                     </div>
+                    {pack && (pack.feature_labels || []).length > 0 && (
+                        <div style={{ fontSize: 12.5, color: '#1E7B34', fontWeight: 600, marginTop: 4 }}>{t('Includes')} {pack.feature_labels.join(', ')}</div>
+                    )}
+                    <button type="button" className="btn pri" style={{ marginTop: 10 }} onClick={() => document.getElementById('billing-packs')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+                        {pack ? t('Upgrade Package') : t('Choose a Pack')}
+                    </button>
                 </div>
                 <div className="card">
                     <div style={{ fontSize: 11, letterSpacing: '.06em', color: 'var(--muted)' }}>{t('PER ORDER')}</div>
@@ -166,7 +172,7 @@ export default function Index({ balance, pointsPerOrder, threshold, blocked, low
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'start' }} className="bill-2col">
                 <div>
-                    <div className="card">
+                    <div className="card" id="billing-packs">
                         <h4 style={{ fontSize: 15, marginBottom: 4 }}>{openClaim ? t('Packs') : t('Choose a pack')}</h4>
                         <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 10 }}>{t('Pay by bKash / Nagad, submit the payment details, and we credit your points as soon as we confirm.')}</div>
                         <div style={{ fontSize: 13, color: '#7A5200', background: '#FFF6E0', border: '1px solid #F0D48A', borderRadius: 8, padding: '8px 10px', marginBottom: 10 }}>{t('A monthly pack replaces your current points balance when it is approved - leftover points do not carry over.')}</div>
@@ -190,6 +196,7 @@ export default function Index({ balance, pointsPerOrder, threshold, blocked, low
                                     <div>
                                         <div style={{ fontWeight: 700, fontSize: 14 }}>{p.name}</div>
                                         <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>{num(p.credits)} {t('points')} · {tk(p.rate)} / {t('order')} · {p.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}</div>
+                                        {(p.feature_labels || []).length > 0 && <div style={{ fontSize: 12.5, color: '#1E7B34', fontWeight: 600 }}>{t('Includes')} {p.feature_labels.join(', ')}</div>}
                                     </div>
                                     <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
                                         <div style={{ fontWeight: 700 }}>{tk(p.price_bdt)}</div>

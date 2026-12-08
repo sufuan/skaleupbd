@@ -206,6 +206,7 @@ class TokenService
             $wallet->pack_snapshot = [
                 'name' => $pack->name, 'price_bdt' => (float) $pack->price_bdt,
                 'credits' => (int) $pack->credits, 'validity_type' => $pack->validity_type,
+                'features' => array_values($pack->features ?? []),
             ];
             $wallet->status = 'active';
             $wallet->save();

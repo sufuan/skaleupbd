@@ -23,6 +23,7 @@ class PricingController extends Controller
             'credits' => (int) $p->credits, 'validity_type' => $p->validity_type,
             'orders' => (int) floor($p->credits / max(1, $ppo)),
             'per_order' => round($p->rate() * $ppo, 2),
+            'feature_labels' => $p->featureLabels(),
         ];
         $packs = PointPack::where('is_active', true)->orderBy('sort')->orderBy('id')->get();
 

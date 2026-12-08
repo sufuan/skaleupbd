@@ -122,15 +122,18 @@ class StoreSetupGateTest extends TestCase
         }
     }
 
-    public function test_platform_admin_nav_has_no_shop_menus(): void
+    public function test_platform_admin_nav_has_platform_and_shop_menus(): void
     {
+        // Owner order 2026-12-08: an admin login shows everything —
+        // the platform menu AND the full shop menu.
         $admin = User::factory()->create(['is_platform_admin' => true, 'business_id' => null]);
         $response = $this->actingAs($admin)->get('/dashboard')->assertOk();
         $labels = array_column($this->navItems($response), 'label');
 
         $this->assertContains('Sellers', $labels);
-        $this->assertNotContains('Orders', $labels);
-        $this->assertNotContains('Inventory', $labels);
+        $this->assertContains('All Storefronts', $labels);
+        $this->assertContains('Orders', $labels);
+        $this->assertContains('Inventory', $labels);
     }
 
     public function test_unlocked_seller_nav_has_no_platform_menus(): void
