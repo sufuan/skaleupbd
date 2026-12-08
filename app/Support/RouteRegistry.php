@@ -221,6 +221,8 @@ class RouteRegistry
         'settings.staff.update' => ['shop', 'settings', 'edit', ['ownerOnly']],
 
         // ------------------------------------------------ shop: orders
+        'pos.index' => ['shop', 'orders', 'view'],
+        'pos.store' => ['shop', 'orders', 'edit'],
         'orders.index' => ['shop', 'orders', 'view'],
         'orders.create' => ['shop', 'orders', 'edit'],
         'orders.store' => ['shop', 'orders', 'edit'],
@@ -677,6 +679,7 @@ class RouteRegistry
                 ['label' => 'Preorders', 'href' => '/orders/preorders'],
                 ['label' => 'Orders Dashboard', 'href' => '/orders/dashboard'],
             ]],
+            ['label' => 'POS', 'icon' => 'cart', 'href' => '/pos', 'key' => 'orders'],
             ['label' => 'Delivery', 'icon' => 'truck', 'href' => '/delivery/ready', 'key' => 'delivery', 'children' => [
                 ['label' => 'Ready to Ship', 'href' => '/delivery/ready', 'badgeKey' => 'delivery_ready'],
                 ['label' => 'Courier Management', 'href' => '/delivery/parcels'],

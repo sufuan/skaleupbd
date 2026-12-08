@@ -120,6 +120,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/orders/autopick', [OrderToolsController::class, 'autopick'])->name('orders.autopick');
     Route::get('/orders/autopick/{status}/next', [OrderToolsController::class, 'autopickNext'])->name('orders.autopick.next');
     Route::post('/orders/autopick/toggle', [OrderToolsController::class, 'autopickToggle'])->name('orders.autopick.toggle');
+    Route::get('/pos', [\App\Http\Controllers\PosController::class, 'index'])->name('pos.index');
+    Route::post('/pos', [\App\Http\Controllers\PosController::class, 'store'])->name('pos.store');
     Route::get('/orders/autocall', [OrderToolsController::class, 'autocall'])->name('orders.autocall');
     Route::post('/orders/autocall/log', [OrderToolsController::class, 'autocallLog'])->name('orders.autocall.log');
     Route::get('/orders/block-list', [OrderToolsController::class, 'blocklist'])->name('orders.blocklist');

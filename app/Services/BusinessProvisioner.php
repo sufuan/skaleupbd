@@ -71,7 +71,7 @@ class BusinessProvisioner
     public function ensureSeeds(Business $biz): void
     {
         $sources = [
-            ['FB', 'Facebook'], ['WEB', 'Website'], ['DIRECT', 'Direct'], ['UNKNOWN', 'Unknown'],
+            ['FB', 'Facebook'], ['WEB', 'Website'], ['DIRECT', 'Direct'], ['POS', 'POS (Counter Sale)'], ['UNKNOWN', 'Unknown'],
             ['INSTAGRAM', 'Instagram'], ['TIKTOK', 'TikTok'], ['WHATSAPP', 'WhatsApp'], ['EXCHANGE', 'Exchange'],
             ['MESSENGER', 'Messenger'], ['CUSTOM_SOURCE', 'Custom Source'], ['CUSTOM_SOURCE_2', 'Custom Source 2'],
             ['INCOMPLETE_ORDER', 'Incomplete Order'], ['UPSALE', 'Upsale'],

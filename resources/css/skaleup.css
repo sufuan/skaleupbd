@@ -1688,3 +1688,4 @@ textarea.ccx-fld{height:auto;padding:9px 12px}
    the old show-only-4-columns block below read as "columns are missing").
    The base fixed layout + colgroup + min-width apply, and .tbl-wrap
    scrolls the table sideways; Actions stays sticky on the right. === */
+@media (max-width:900px){.pos-grid{grid-template-columns:1fr !important}}
