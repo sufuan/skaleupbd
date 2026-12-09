@@ -14,11 +14,14 @@ namespace Tests\Feature;
 
 use App\Jobs\Integrations\WooReconciliationJob;
 use App\Models\IntegrationConnection;
+use App\Models\Order;
 use App\Services\Integrations\IntegrationHost;
 use App\Services\Integrations\WooCommerceClient;
 use App\Services\Integrations\WooCommerceConnectService;
 use App\Services\Integrations\WooCommerceOrderImporter;
 use App\Services\Integrations\WooCommerceStockPushService;
+use App\Services\TokenService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Mockery;
@@ -101,5 +104,57 @@ class WooReconciliationTest extends TestCase
         (new WooReconciliationJob($conn->id))->handle($host, $client, $connectService, $importer, $stockPush);
 
         $this->assertNotNull($conn->fresh()->woo_reconciled_at);
+    }
+
+    public function test_reconciliation_import_wears_the_woo_creation_date(): void
+    {
+        app(TokenService::class)->manualCredit(1, 10, 'test grant', null);
+        $conn = $this->makeConnection();
+
+        $host = Mockery::mock(IntegrationHost::class);
+        $host->shouldReceive('pointsAvailable')->andReturn(true);
+
+        // A processing order the customer placed two days ago; the
+        // sweep only reaches it now. It must land wearing its own Woo
+        // date (owner order 2026-12-09), not today's arrival date.
+        $wooMoment = Carbon::parse(now()->subDays(2)->format('Y-m-d H:i:s'));
+
+        $client = Mockery::mock(WooCommerceClient::class);
+        $client->shouldReceive('listWebhooks')->andReturn([
+            ['id' => 21, 'status' => 'active'], ['id' => 22, 'status' => 'active'],
+            ['id' => 23, 'status' => 'active'], ['id' => 24, 'status' => 'active'],
+        ]);
+        $client->shouldReceive('getOrdersModifiedAfter')->andReturn([[
+            'id' => 31, 'status' => 'processing',
+            'date_created_gmt' => $wooMoment->format('Y-m-d\TH:i:s'),
+            'date_modified_gmt' => now()->format('Y-m-d\TH:i:s'),
+            'billing' => [
+                'first_name' => 'Sweep', 'last_name' => 'Buyer',
+                'phone' => '01744444444',
+                'address_1' => 'House 7, Road 1', 'city' => 'Dhaka', 'state' => '',
+            ],
+            'line_items' => [
+                ['product_id' => 11, 'variation_id' => 0, 'name' => 'Baseball Cap', 'sku' => '', 'quantity' => 1, 'subtotal' => '350'],
+            ],
+            'discount_total' => '0',
+            'shipping_total' => '60',
+        ]]);
+        $client->shouldNotReceive('createWebhook');
+        $client->shouldNotReceive('deleteWebhook');
+
+        $connectService = Mockery::mock(WooCommerceConnectService::class);
+        $stockPush = app(WooCommerceStockPushService::class);
+
+        // The REAL importer this time — the date rule lives in it.
+        (new WooReconciliationJob($conn->id))->handle($host, $client, $connectService, app(WooCommerceOrderImporter::class), $stockPush);
+
+        $order = Order::where('external_ref', 'woo:31')->first();
+        $this->assertNotNull($order, 'the sweep should have imported the missing order');
+        $this->assertTrue(
+            $order->created_at->equalTo($wooMoment),
+            'expected the swept order to wear '.$wooMoment->toDateTimeString().', got '.$order->created_at->toDateTimeString()
+        );
+        $this->assertSame('Pending', $order->status);
+        $this->assertSame(9, app(TokenService::class)->balance(1), 'the sweep charges exactly one point on entry, like every live import');
     }
 }

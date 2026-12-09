@@ -14,6 +14,12 @@
 //   - Phone numbers are normalised by OrderService (PhoneNormalizer) on the create path.
 //   - Points are deducted by the token gate inside OrderService::create (unchanged).
 //   - external_orders row is upserted with the WooCommerce order ID.
+//   - The order's own created_at is the moment the customer placed it
+//     on the Woo store (date_created_gmt) on EVERY path — webhook,
+//     reconciliation and history alike (owner order 2026-12-09): the
+//     books carry the order's real date, not the arrival date. Only
+//     the order row syncs; the point ledger, activity log and stock
+//     movements keep their real entry time.
 //
 // importHistoricalOrder() is the deliberate exception (owner order
 // 2026-12-09): old orders the seller chose to bring in at connect time
@@ -144,6 +150,22 @@ class WooCommerceOrderImporter
             'items' => $items,
         ], null, 'WooCommerce');
 
+        // --- Wear the Woo order's own date (owner order 2026-12-09).
+        // OrderService::create stamps created_at = now; for an instant
+        // webhook that is seconds out, but a reconciliation-swept or
+        // otherwise delayed order would show its ARRIVAL date instead
+        // of the day the customer actually ordered. Rewrite only the
+        // order row's own timestamps to the Woo moment — the same
+        // values importHistoricalOrder() writes — quietly, so no
+        // observer or write-back path fires a second time. Everything
+        // create() booked along the way (point ledger, activity log,
+        // stock movements, approved_at) keeps its real entry time.
+        $wooMoment = $this->wooCreatedAt($wooOrder);
+        $order->forceFill([
+            'created_at' => $wooMoment,
+            'updated_at' => $wooMoment,
+        ])->saveQuietly();
+
         // --- Record in external_orders. Loop prevention: last_pushed_status
         // always holds a WooCommerce status string (that is what
         // WooCommerceWriteBackService::push stores and isEcho compares
@@ -233,9 +255,7 @@ class WooCommerceOrderImporter
 
         // --- The Woo order's own moment, kept as the record's date so
         // daily/monthly reports place it in the period it belongs to.
-        $createdAt = ! empty($wooOrder['date_created_gmt'])
-            ? Carbon::parse((string) $wooOrder['date_created_gmt'], 'UTC')
-            : now();
+        $createdAt = $this->wooCreatedAt($wooOrder);
 
         $subtotal = collect($items)->sum(fn ($i) => (float) $i['price'] * (int) $i['qty']);
         $grandTotal = (float) ($wooOrder['total'] ?? 0);
@@ -323,6 +343,44 @@ class WooCommerceOrderImporter
         });
 
         return $order->id;
+    }
+
+    // ------------------------------------------------------------------ the order's date
+
+    /**
+     * The moment the customer placed the order on the Woo store, as an
+     * absolute UTC moment — the value every import path stamps as the
+     * order's created_at (owner order 2026-12-09: our books carry the
+     * order's real date, not the moment it arrived here).
+     *
+     * The source is date_created_gmt ONLY: Woo sends it as a naive
+     * ISO string that is GMT by definition, so it is parsed AS UTC
+     * (the app's storage timezone — display code converts to
+     * Asia/Dhaka at render). The store-local date_created string is
+     * never used: parsing it naively would shift the moment by the
+     * store's UTC offset. An offset/Z suffix, if a payload carries
+     * one, is honoured by the parser over the UTC argument.
+     *
+     * Guard rails: a missing or unparseable value falls back to now,
+     * and a moment more than 5 minutes in the future (a mis-set store
+     * clock) is clamped to now, so an imported order can never be
+     * future-dated into a later day's dashboard figures.
+     */
+    private function wooCreatedAt(array $wooOrder): Carbon
+    {
+        $now = now();
+
+        if (empty($wooOrder['date_created_gmt'])) {
+            return $now;
+        }
+
+        try {
+            $moment = Carbon::parse((string) $wooOrder['date_created_gmt'], 'UTC');
+        } catch (\Throwable) {
+            return $now;
+        }
+
+        return $moment->greaterThan($now->copy()->addMinutes(5)) ? $now : $moment;
     }
 
     // ------------------------------------------------------------------ product matching
