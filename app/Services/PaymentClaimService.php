@@ -149,6 +149,54 @@ class PaymentClaimService
         });
     }
 
+    /**
+     * Owner's one-click rule (2026-12-09): approving a seller's
+     * account for the FIRST time also settles the pack they picked at
+     * registration — no separate claim approval. There is no payment
+     * gateway yet, so the admin's account approval is the payment
+     * confirmation: the open first-purchase claim is approved and the
+     * pack's points land in the same action. Later purchases
+     * (upgrades) are NOT touched here — they keep the claim path:
+     * seller submits payment, admin approves the claim.
+     *
+     * Returns the settled claim, or null when there is nothing to
+     * settle (no open claim, or the shop already completed a purchase
+     * before — first_purchase_at is the same marker createClaim
+     * charges the onboarding fee by).
+     */
+    public function settleFirstClaimOnApproval(Business $business, ?int $adminId): ?SellerPaymentClaim
+    {
+        return DB::transaction(function () use ($business, $adminId) {
+            $wallet = $this->tokens->ensureWallet((int) $business->id);
+            if ($wallet->first_purchase_at !== null) {
+                return null;
+            }
+            $claim = SellerPaymentClaim::where('business_id', $business->id)
+                ->whereIn('status', [SellerPaymentClaim::PENDING_PAYMENT, SellerPaymentClaim::PENDING_REVIEW])
+                ->oldest('id')->lockForUpdate()->first();
+            if (! $claim) {
+                return null;
+            }
+
+            $this->tokens->purchase(
+                (int) $claim->business_id,
+                (int) $claim->pack_id,
+                (float) $claim->amount_bdt,
+                $claim->method ?: 'Manual',
+                "Payment claim #{$claim->id} approved with seller account approval",
+                $adminId,
+            );
+
+            $claim->update([
+                'status' => SellerPaymentClaim::APPROVED,
+                'decided_by' => $adminId,
+                'decided_at' => now(),
+            ]);
+
+            return $claim;
+        });
+    }
+
     /** Reject an open claim with a note the seller will see. No credit. */
     public function reject(SellerPaymentClaim $claim, ?int $adminId, string $note): SellerPaymentClaim
     {

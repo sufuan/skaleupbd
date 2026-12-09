@@ -60,6 +60,7 @@ class PlatformController extends Controller
     /** Approve a pending (or rejected) seller shop: full access opens. */
     public function approveSeller(Request $request, Business $business): RedirectResponse
     {
+        $firstApproval = $business->status !== 'approved';
         $business->update([
             'status' => 'approved',
             'approved_by' => $request->user()->id,
@@ -70,6 +71,25 @@ class PlatformController extends Controller
         // who decided and when stays on record even if the shop is
         // rejected and approved again later.
         \App\Models\SellerDecisionLog::record($business->id, $request->user()->id, 'approved');
+
+        // Owner's one-click rule (2026-12-09): the FIRST account
+        // approval also settles the registration pack claim, so the
+        // pack's points land in the same click - no second approval.
+        // Upgrades keep the separate claim approval path.
+        if ($firstApproval) {
+            try {
+                $settled = app(\App\Services\PaymentClaimService::class)
+                    ->settleFirstClaimOnApproval($business, $request->user()->id);
+                if ($settled) {
+                    return back()->with('success', __('Seller approved - :points points from the :pack pack have been added to their account.', [
+                        'points' => number_format((int) $settled->pack_credits),
+                        'pack' => $settled->pack_name,
+                    ]));
+                }
+            } catch (\DomainException $e) {
+                return back()->with('error', __('Seller approved, but the pack points could not be added: ').$e->getMessage());
+            }
+        }
 
         return back()->with('success', __('Seller approved. Their full dashboard is now open.'));
     }
