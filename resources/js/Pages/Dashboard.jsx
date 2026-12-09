@@ -141,7 +141,7 @@ function MyDashboard({ my, onBasis, onHourlyToday }) {
                                 ))}
                             </div>
                             <div style={{ display: 'flex', fontSize: 9.5, color: 'var(--mut2)', marginTop: 5 }}>
-                                {my.web_series.map((d) => <span key={d.date} style={{ flex: 1, textAlign: 'center' }}>{d.date}</span>)}
+                                {my.web_series.map((d, i) => <span key={d.date} style={{ flex: 1, textAlign: 'center' }}>{i % Math.max(1, Math.ceil(my.web_series.length / 10)) === 0 ? d.date : ''}</span>)}
                             </div>
                         </>
                     )}
@@ -252,13 +252,13 @@ function MyDashboard({ my, onBasis, onHourlyToday }) {
             <div className="dash-2col">
                 <div className="card">
                     <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}><h3>{t('Hourly Combined')}</h3></div>
-                    <div className="card-sub" style={{ margin: '2px 0 10px' }}>{hDay === 'day' ? my.day : my.prev_iso}{hDay === 'day' && my.is_today ? ` · ${t('Today so far')} (${String(my.until_hour).padStart(2, '0')}:00)` : ''}</div>
+                    <div className="card-sub" style={{ margin: '2px 0 10px' }}>{hDay === 'day' ? `${my.from} – ${my.to}` : `${my.prev_from} – ${my.prev_to}`}{hDay === 'day' && my.until_hour < 23 ? ` · ${t('Today so far')} (${String(my.until_hour).padStart(2, '0')}:00)` : ''}</div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                         <select className="ctl-btn" value={hMode} onChange={(e) => setHMode(e.target.value)}>
                             <option value="combined">{t('Combined')}</option><option value="web">{t('Web Orders')}</option><option value="inc">{t('Incomplete Orders')}</option>
                         </select>
                         <span className="seg">
-                            <button type="button" className={hDay === 'day' ? 'on' : ''} onClick={() => { setHDay('day'); onHourlyToday(); }}>{my.is_today ? t('Today') : my.day_short}</button>
+                            <button type="button" className={hDay === 'day' ? 'on' : ''} onClick={() => { setHDay('day'); onHourlyToday(); }}>{my.is_today ? t('Today') : my.range_short}</button>
                             <button type="button" className={hDay === 'prev' ? 'on' : ''} onClick={() => setHDay('prev')}>{my.is_today ? t('Yesterday') : my.prev_short}</button>
                         </span>
                     </div>
@@ -341,7 +341,7 @@ function Overview({ ov, dayLabel }) {
     return (
         <>
             <div className="kpi-grid">
-                <OvKpi label="Orders Received" value={String(ov.received)} sub={t('Last 30 days')} />
+                <OvKpi label="Orders Received" value={String(ov.received)} sub={dayLabel} />
                 <OvKpi label="Approved Orders" value={String(ov.approved)} sub={t('Processing + Shipped + Delivered')} />
                 <OvKpi label="Processing" value={String(ov.processing)} />
                 <OvKpi label="Shipped" value={String(ov.shipped)} />
@@ -351,18 +351,18 @@ function Overview({ ov, dayLabel }) {
                 <OvKpi label="Revenue" value={fmt(ov.revenue)} sub={<Delta k={{ pct: ov.revenue_pct, prev: ov.revenue_prev }} money />} />
                 <OvKpi label="Profit" value={fmt(ov.profit)} sub={t('Estimated')} />
                 <OvKpi label="Ad Spend" value={fmt(ov.ad_spend)} sub={t('No ad accounts connected')} />
-                <OvKpi label="Courier Cost" value={fmt(ov.courier_cost)} sub={t('Last 30 days')} />
+                <OvKpi label="Courier Cost" value={fmt(ov.courier_cost)} sub={dayLabel} />
                 <OvKpi label="Pending COD" value={fmt(ov.pending_cod)} sub={t('COD receivable')} />
             </div>
             <div className="dash-2col">
                 <div className="card">
                     <h3>{t('Order Funnel')}</h3>
-                    <div className="card-sub">{t('Last 30 days')} · {t('Web orders only')}</div>
+                    <div className="card-sub">{dayLabel} · {t('Web orders only')}</div>
                     <div style={{ marginTop: 10 }}>{funnel.map((f) => barRow(f, fMax))}</div>
                 </div>
                 <div className="card">
                     <h3>{t('Order Counts')}</h3>
-                    <div className="card-sub">{t('Last 30 days')}</div>
+                    <div className="card-sub">{dayLabel}</div>
                     <div style={{ marginTop: 10 }}>{counts.map((f) => barRow(f, cMax))}</div>
                 </div>
             </div>
@@ -426,13 +426,13 @@ function OperationsView({ ops }) {
     );
 }
 
-function ProductsView({ prod }) {
+function ProductsView({ prod, rangeLabel }) {
     const max = Math.max(1, ...prod.top.map((p) => p.qty));
     return (
         <div className="dash-2col">
             <div className="card">
                 <h3>{t('Top Selling Products')}</h3>
-                <div className="card-sub">{t('Last 30 days')}</div>
+                <div className="card-sub">{rangeLabel}</div>
                 <div style={{ marginTop: 10 }}>
                     {prod.top.map((p) => (
                         <div className="bar-row" key={p.name}>
@@ -493,13 +493,13 @@ function MarketingView({ mkt }) {
     );
 }
 
-function TeamView({ team }) {
+function TeamView({ team, rangeLabel }) {
     const c = team.customers;
     return (
         <div className="dash-2col">
             <div className="card">
                 <h3>{t('Agent Performance')}</h3>
-                <div className="card-sub">{t('Last 30 days')}</div>
+                <div className="card-sub">{rangeLabel}</div>
                 <div className="tbl-wrap" style={{ marginTop: 10 }}>
                     <table className="tbl">
                         <thead><tr><th>#</th><th>{t('Agent')}</th><th>{t('Processed')}</th><th>{t('Processing')}</th><th>{t('Revenue')}</th></tr></thead>
@@ -595,67 +595,104 @@ export default function Dashboard({ my, ov, dc, ops, prod, mkt, team, act, billi
         return () => clearInterval(id);
     }, []);
     const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
-    // The date field is a draft: typing never navigates. Chrome pads a single
-    // typed digit to a full date ("2" in the day segment reads as -02) and
-    // fires `change` for every typed digit, so a keystroke must never drive
-    // navigation - the old onChange handler did, which is why typing "22"
-    // landed on the 2nd and the second digit was lost. A date is committed
-    // only when the user finishes it: a calendar pick or a fill (no keystroke
-    // behind the change), the Enter key, or leaving the field with a complete,
-    // valid date while not heading for a button. The draft is also what the
-    // field shows while a reload runs, so a click reflects immediately.
-    const [draftDay, setDraftDay] = useState(my.day);
-    const draftRef = useRef(my.day);
-    const committedRef = useRef(my.day);
-    const typedRef = useRef(false);
-    useEffect(() => { draftRef.current = my.day; committedRef.current = my.day; setDraftDay(my.day); }, [my.day]);
-    const setDraft = (v) => { draftRef.current = v; setDraftDay(v); };
+    // The date fields are drafts: typing never navigates. Chrome pads a
+    // single typed digit to a full date ("2" in the day segment reads as
+    // -02) and fires `change` for every typed digit, so a keystroke must
+    // never drive navigation. A date is committed only when the user
+    // finishes it: a calendar pick or a fill (no keystroke behind the
+    // change), the Enter key, or leaving the field with a complete,
+    // valid date while not heading for a button. The drafts are also
+    // what the fields show while a reload runs, so a pick reflects
+    // immediately. The dashboard anchor is a RANGE (from/to); committing
+    // either field navigates with the pair.
+    const [draftFrom, setDraftFrom] = useState(my.from);
+    const [draftTo, setDraftTo] = useState(my.to);
+    const fromRef = useRef(my.from);
+    const toRef = useRef(my.to);
+    const committedFrom = useRef(my.from);
+    const committedTo = useRef(my.to);
+    const typedFrom = useRef(false);
+    const typedTo = useRef(false);
+    useEffect(() => {
+        fromRef.current = my.from; toRef.current = my.to;
+        committedFrom.current = my.from; committedTo.current = my.to;
+        setDraftFrom(my.from); setDraftTo(my.to);
+    }, [my.from, my.to]);
     const isCompleteValidDay = (v) => {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return false;
         const [y, m, d] = v.split('-').map(Number);
         const dt = new Date(Date.UTC(y, m - 1, d));
         return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d && v <= todayIso;
     };
-    const navDay = (iso) => {
-        setDraft(iso);
-        committedRef.current = iso;
-        typedRef.current = false;
+    const navRange = (f, t) => {
+        fromRef.current = f; toRef.current = t;
+        committedFrom.current = f; committedTo.current = t;
+        typedFrom.current = false; typedTo.current = false;
+        setDraftFrom(f); setDraftTo(t);
         router.get('/dashboard', {
-            day: iso,
+            from: f, to: t,
             ...(my.basis !== 'approved' ? { basis: my.basis } : {}),
         }, { preserveScroll: true });
     };
-    // Today is always computed fresh from the clock - never from the input.
-    const goToday = () => navDay(todayIso);
-    // The Hourly "Today" button only says Today while viewing today: discard
-    // any uncommitted typed date and stay on today (no server trip needed).
-    const hourlyToday = () => { if (my.is_today) setDraft(todayIso); };
-    const commitDraft = () => {
-        const v = draftRef.current;
-        if (isCompleteValidDay(v) && v !== committedRef.current) navDay(v);
+    const resetDrafts = () => {
+        fromRef.current = committedFrom.current; toRef.current = committedTo.current;
+        setDraftFrom(committedFrom.current); setDraftTo(committedTo.current);
     };
-    const onDateInput = (e) => {
-        setDraft(e.target.value);
-        // No keystroke behind this change: a calendar pick or a fill.
-        if (!typedRef.current) commitDraft();
+    const commitRange = () => {
+        let f = fromRef.current;
+        let t = toRef.current;
+        if (!isCompleteValidDay(f) || !isCompleteValidDay(t)) { resetDrafts(); return; }
+        if (f > t) [f, t] = [t, f];
+        if (f !== committedFrom.current || t !== committedTo.current) navRange(f, t);
+        else resetDrafts();
     };
-    const onDateKeyDown = (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); commitDraft(); return; }
-        if (e.key !== 'Tab' && e.key !== 'Escape') typedRef.current = true;
+    const fieldHandlers = (which) => {
+        const setDraft = which === 'from' ? setDraftFrom : setDraftTo;
+        const ref = which === 'from' ? fromRef : toRef;
+        const typed = which === 'from' ? typedFrom : typedTo;
+        return {
+            onChange: (e) => {
+                ref.current = e.target.value;
+                setDraft(e.target.value);
+                // No keystroke behind this change: a calendar pick or a fill.
+                if (!typed.current) commitRange();
+            },
+            onKeyDown: (e) => {
+                if (e.key === 'Enter') { e.preventDefault(); commitRange(); return; }
+                if (e.key !== 'Tab' && e.key !== 'Escape') typed.current = true;
+            },
+            onFocus: () => { typed.current = false; },
+            onBlur: (e) => {
+                const ae = e.relatedTarget;
+                if (ae && ae.tagName === 'BUTTON') { resetDrafts(); return; }
+                commitRange();
+            },
+        };
     };
-    const onDateBlur = (e) => {
-        const v = draftRef.current;
-        const ae = e.relatedTarget;
-        if (isCompleteValidDay(v) && v !== committedRef.current && !(ae && ae.tagName === 'BUTTON')) {
-            // Left the field with a finished date: commit it. (Heading for a
-            // button instead: that button's own action wins, so drop the draft.)
-            navDay(v);
-        } else if (v !== committedRef.current) {
-            setDraft(committedRef.current);
-        }
+    const fromHandlers = fieldHandlers('from');
+    const toHandlers = fieldHandlers('to');
+    const addDaysIso = (iso, n) => {
+        const dt = new Date(`${iso}T00:00:00Z`);
+        dt.setUTCDate(dt.getUTCDate() + n);
+        return dt.toISOString().slice(0, 10);
     };
+    // The ‹ › buttons shift the whole range by its own length.
+    const shiftRange = (dir) => {
+        const len = my.days;
+        let f = addDaysIso(committedFrom.current, dir * len);
+        let t = addDaysIso(committedTo.current, dir * len);
+        if (t > todayIso) { t = todayIso; f = addDaysIso(todayIso, -(len - 1)); }
+        if (f !== committedFrom.current || t !== committedTo.current) navRange(f, t);
+    };
+    // Today is always computed fresh from the clock - never from the inputs.
+    const goToday = () => navRange(todayIso, todayIso);
+    const goLastDays = (n) => navRange(addDaysIso(todayIso, -(n - 1)), todayIso);
+    const isTodayRange = my.from === todayIso && my.to === todayIso;
+    // The Hourly "current period" button discards any uncommitted typed
+    // dates (no server trip needed).
+    const hourlyToday = () => resetDrafts();
     const navBasis = (b) => router.get('/dashboard', {
-        ...(!my.is_today ? { day: my.day } : {}),
+        ...(!isTodayRange ? { from: my.from, to: my.to } : {}),
         ...(b !== 'approved' ? { basis: b } : {}),
     }, { preserveScroll: true });
     return (
@@ -676,26 +713,28 @@ export default function Dashboard({ my, ov, dc, ops, prod, mkt, team, act, billi
                     </div>
                     <div className="dash-tools">
                         <div className="dhaka-box"><div className="dhaka-lbl">{t('DHAKA TIME')}</div><div className="dhaka-clock">{clock}</div></div>
-                        <button type="button" className="ctl-btn" title={t('Previous day')} onClick={() => navDay(my.prev_iso)}>‹</button>
-                        <input type="date" className="ctl-btn date-pick" aria-label={t('Pick a date')} value={draftDay} max={todayIso}
-                            onChange={onDateInput} onKeyDown={onDateKeyDown} onFocus={() => { typedRef.current = false; }} onBlur={onDateBlur} />
-                        {draftDay !== todayIso && (
-                            <button type="button" className="ctl-btn" onClick={goToday}>
-                                <span style={{ marginRight: 5, display: 'inline-flex', verticalAlign: -3 }}><CalSvg size={14} /></span>{t('Today')}
-                            </button>
-                        )}
+                        <button type="button" className="ctl-btn" title={t('Previous period')} onClick={() => shiftRange(-1)}>‹</button>
+                        <input type="date" className="ctl-btn date-pick" aria-label={t('From date')} value={draftFrom} max={todayIso} {...fromHandlers} />
+                        <span style={{ color: 'var(--mut2)', fontWeight: 700 }}>–</span>
+                        <input type="date" className="ctl-btn date-pick" aria-label={t('To date')} value={draftTo} max={todayIso} {...toHandlers} />
+                        <button type="button" className="ctl-btn" title={t('Next period')} disabled={my.to >= todayIso} onClick={() => shiftRange(1)}>›</button>
+                        <button type="button" className="ctl-btn" onClick={goToday}>
+                            <span style={{ marginRight: 5, display: 'inline-flex', verticalAlign: -3 }}><CalSvg size={14} /></span>{t('Today')}
+                        </button>
+                        <button type="button" className="ctl-btn" onClick={() => goLastDays(7)}>{t('Last 7 days')}</button>
+                        <button type="button" className="ctl-btn" onClick={() => goLastDays(30)}>{t('Last 30 days')}</button>
                         <button type="button" className="ctl-btn" title={t('Refresh')} disabled={refreshing} aria-busy={refreshing} onClick={() => router.reload({ onStart: () => setRefreshing(true), onFinish: () => setRefreshing(false) })}>
                             <svg className={refreshing ? 'spin' : ''} width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>
                         </button>
                     </div>
                 </div>
                 {view === 'My Dashboard' && <MyDashboard my={my} onBasis={navBasis} onHourlyToday={hourlyToday} />}
-                {view === 'Overview' && <Overview ov={ov} dayLabel={my.is_today ? t('Today') : my.day_short} />}
+                {view === 'Overview' && <Overview ov={ov} dayLabel={my.is_today ? t('Today') : my.range_label} />}
                 {view === 'Decision' && <DecisionView dc={dc} />}
                 {view === 'Operations' && <OperationsView ops={ops} />}
-                {view === 'Products' && <ProductsView prod={prod} />}
+                {view === 'Products' && <ProductsView prod={prod} rangeLabel={my.is_today ? t('Today') : my.range_label} />}
                 {view === 'Marketing' && <MarketingView mkt={mkt} />}
-                {view === 'Customers & Team' && <TeamView team={team} />}
+                {view === 'Customers & Team' && <TeamView team={team} rangeLabel={my.is_today ? t('Today') : my.range_label} />}
                 {view === 'Activity' && <ActivityView act={act} my={my} />}
             </div>
         </AppLayout>

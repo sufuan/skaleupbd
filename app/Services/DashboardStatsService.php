@@ -46,6 +46,56 @@ class DashboardStatsService
         return $q->whereBetween($col, DhakaTime::dayBoundsUtc($dhakaDate));
     }
 
+    /** UTC bounds covering the whole Dhaka date range $fromStr..$toStr. */
+    private function rangeBounds(string $fromStr, string $toStr): array
+    {
+        return [DhakaTime::dayBoundsUtc($fromStr)[0], DhakaTime::dayBoundsUtc($toStr)[1]];
+    }
+
+    private function inRange($q, string $col, string $fromStr, string $toStr)
+    {
+        return $q->whereBetween($col, $this->rangeBounds($fromStr, $toStr));
+    }
+
+    /**
+     * The equal-length window immediately before $fromStr..$toStr —
+     * the "Previous" every range figure is compared against.
+     *
+     * @return array{0: string, 1: string} [prevFrom, prevTo] as Y-m-d
+     */
+    private function prevRange(string $fromStr, string $toStr): array
+    {
+        $from = Carbon::parse($fromStr, 'Asia/Dhaka');
+        $to = Carbon::parse($toStr, 'Asia/Dhaka');
+        $len = (int) $from->diffInDays($to) + 1;
+        $prevTo = $from->copy()->subDay();
+        $prevFrom = $prevTo->copy()->subDays($len - 1);
+
+        return [$prevFrom->toDateString(), $prevTo->toDateString()];
+    }
+
+    /** "1 Dec" for one day, "25 Nov – 1 Dec" for a range (short form). */
+    private function rangeShort(string $fromStr, string $toStr): string
+    {
+        $from = Carbon::parse($fromStr, 'Asia/Dhaka');
+        if ($fromStr === $toStr) {
+            return $from->format('j M');
+        }
+
+        return $from->format('j M').' – '.Carbon::parse($toStr, 'Asia/Dhaka')->format('j M');
+    }
+
+    /** "1 Dec 2026" for one day, "25 Nov – 1 Dec 2026" for a range. */
+    private function rangeLabel(string $fromStr, string $toStr): string
+    {
+        $from = Carbon::parse($fromStr, 'Asia/Dhaka');
+        if ($fromStr === $toStr) {
+            return $from->format('j M Y');
+        }
+
+        return $from->format('j M').' – '.Carbon::parse($toStr, 'Asia/Dhaka')->format('j M Y');
+    }
+
     /** @return array{0: float, 1: float} [revenue, profit] of a loaded order collection. */
     private function money($orders): array
     {
@@ -63,23 +113,32 @@ class DashboardStatsService
 
     // ---------------------------------------------------------------- My Dashboard
 
-    public function myDashboard(int $biz, string $dayStr, string $basis): array
+    public function myDashboard(int $biz, string $dayStr, string $basis, ?string $toStr = null): array
     {
+        // The dashboard anchor is a Dhaka date RANGE (owner order
+        // 2026-12-09: "ডেট রেঞ্জ হবে" — a range, not a single date).
+        // $dayStr is the range start; $toStr its end (default: the same
+        // day, which is exactly the old single-day behaviour and keeps
+        // older callers working).
         $col = self::BASES[$basis] ?? 'approved_at';
-        $day = Carbon::parse($dayStr, 'Asia/Dhaka');
-        $prevDay = $day->copy()->subDay();
+        $fromStr = $dayStr;
+        $toStr = $toStr ?? $dayStr;
+        $from = Carbon::parse($fromStr, 'Asia/Dhaka');
+        $to = Carbon::parse($toStr, 'Asia/Dhaka');
+        $len = (int) $from->diffInDays($to) + 1;
+        [$prevFromStr, $prevToStr] = $this->prevRange($fromStr, $toStr);
         $todayStr = DhakaTime::today();
         $todayD = Carbon::parse($todayStr, 'Asia/Dhaka');
 
-        $cohort = fn (Carbon $d) => $this->onDay($this->base($biz), $col, $d->toDateString())->with('items')->get();
-        $kpiFor = function (Carbon $d) use ($cohort) {
-            $orders = $cohort($d);
+        $cohort = fn (string $f, string $t) => $this->inRange($this->base($biz), $col, $f, $t)->with('items')->get();
+        $kpiFor = function ($orders) {
             [$rev, $profit] = $this->money($orders);
 
             return ['orders' => $orders->count(), 'revenue' => $rev, 'profit' => $profit];
         };
-        $cur = $kpiFor($day);
-        $old = $kpiFor($prevDay);
+        $curOrders = $cohort($fromStr, $toStr);
+        $cur = $kpiFor($curOrders);
+        $old = $kpiFor($cohort($prevFromStr, $prevToStr));
         $kpis = [];
         foreach (['orders', 'revenue', 'profit'] as $k) {
             $kpis[$k] = ['value' => $cur[$k], 'prev' => $old[$k], 'pct' => $this->pct((float) $cur[$k], (float) $old[$k])];
@@ -94,7 +153,7 @@ class DashboardStatsService
         // total higher than the platform's number for the same shop.
         // The count stays the count of orders received.
         $bookedValue = fn ($g) => (float) $g->where('status', '!=', 'Cancelled')->sum('grand_total');
-        $srcRows = $cohort($day)->groupBy('source')
+        $srcRows = $curOrders->groupBy('source')
             ->map(fn ($g, $code) => ['label' => $sourceLabels[$code] ?? $code, 'count' => $g->count(), 'value' => $bookedValue($g)])
             ->sortByDesc('count')->values();
         $channelOf = fn (string $code) => match (true) {
@@ -103,12 +162,13 @@ class DashboardStatsService
             $code === 'DIRECT' => 'Direct',
             default => 'Other',
         };
-        $chanRows = $cohort($day)->groupBy(fn ($o) => $channelOf($o->source))
+        $chanRows = $curOrders->groupBy(fn ($o) => $channelOf($o->source))
             ->map(fn ($g, $name) => ['label' => $name, 'count' => $g->count(), 'value' => $bookedValue($g)])
             ->sortByDesc('count')->values();
 
-        // Inflow charts stay created-based by definition.
-        $webSeries = collect(range(6, 0))->map(fn ($i) => $day->copy()->subDays($i))->map(fn ($d) => [
+        // Inflow charts stay created-based by definition: one bar per
+        // day across the selected range.
+        $webSeries = collect(range(0, $len - 1))->map(fn ($i) => $from->copy()->addDays($i))->map(fn ($d) => [
             'date' => $d->format('M j'),
             'web' => $this->onDay($this->base($biz)->where('source', 'WEB'), 'created_at', $d->toDateString())->count(),
             'inc' => $this->onDay($this->base($biz)->where('source', 'INCOMPLETE_ORDER'), 'created_at', $d->toDateString())->count(),
@@ -124,15 +184,15 @@ class DashboardStatsService
             'sent' => $this->onDay($this->base($biz)->whereNotNull('shipped_at'), 'created_at', $d->toDateString())->count(),
         ])->all();
 
-        $hourlyFor = function (Carbon $d) use ($biz) {
-            $rows = $this->onDay($this->base($biz), 'created_at', $d->toDateString())->get(['created_at', 'source', 'status']);
-            $mk = fn (callable $f) => collect(range(0, 23))
-                ->map(fn ($h) => $rows->filter(fn ($o) => (int) $o->created_at->copy()->setTimezone('Asia/Dhaka')->format('G') === $h && $f($o))->count())->all();
+        $hourlyFor = function (string $f, string $t) use ($biz) {
+            $rows = $this->inRange($this->base($biz), 'created_at', $f, $t)->get(['created_at', 'source', 'status']);
+            $mk = fn (callable $fn) => collect(range(0, 23))
+                ->map(fn ($h) => $rows->filter(fn ($o) => (int) $o->created_at->copy()->setTimezone('Asia/Dhaka')->format('G') === $h && $fn($o))->count())->all();
 
             return ['combined' => $mk(fn () => true), 'web' => $mk(fn ($o) => $o->source === 'WEB'), 'inc' => $mk(fn ($o) => $o->source === 'INCOMPLETE_ORDER')];
         };
 
-        $cohortIds = $cohort($day)->pluck('id');
+        $cohortIds = $curOrders->pluck('id');
         $topRows = OrderItem::query()
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
             ->whereIn('orders.id', $cohortIds)
@@ -148,13 +208,24 @@ class DashboardStatsService
         ])->all();
 
         return [
-            'day' => $dayStr,
-            'is_today' => $dayStr === $todayStr,
-            'day_label' => $day->format('j M Y'),
-            'day_short' => $day->format('j M'),
-            'prev_short' => $prevDay->format('j M'),
-            'prev_iso' => $prevDay->format('Y-m-d'),
-            'until_hour' => $dayStr === $todayStr ? (int) now('Asia/Dhaka')->format('G') : 23,
+            // Range anchor (from/to are the source of truth; the day*
+            // keys below keep their old names for the page's labels,
+            // now describing the range / previous range).
+            'from' => $fromStr,
+            'to' => $toStr,
+            'days' => $len,
+            'range_label' => $this->rangeLabel($fromStr, $toStr),
+            'range_short' => $this->rangeShort($fromStr, $toStr),
+            'prev_from' => $prevFromStr,
+            'prev_to' => $prevToStr,
+            'prev_label' => $this->rangeLabel($prevFromStr, $prevToStr),
+            'day' => $toStr,
+            'is_today' => $fromStr === $todayStr && $toStr === $todayStr,
+            'day_label' => $this->rangeLabel($fromStr, $toStr),
+            'day_short' => $this->rangeShort($fromStr, $toStr),
+            'prev_short' => $this->rangeShort($prevFromStr, $prevToStr),
+            'prev_iso' => $prevToStr,
+            'until_hour' => $toStr === $todayStr ? (int) now('Asia/Dhaka')->format('G') : 23,
             'basis' => $basis,
             'kpis' => $kpis,
             'pending_web' => $this->base($biz)->where('status', 'Pending')->where('source', 'WEB')->count(),
@@ -167,34 +238,33 @@ class DashboardStatsService
             'sources' => $srcRows,
             'channels' => $chanRows,
             'counts30' => $counts30,
-            'hourly_day' => $hourlyFor($day),
-            'hourly_prev' => $hourlyFor($prevDay),
+            'hourly_day' => $hourlyFor($fromStr, $toStr),
+            'hourly_prev' => $hourlyFor($prevFromStr, $prevToStr),
             'top_products' => $topProducts,
         ];
     }
 
     // ---------------------------------------------------------------- Overview
 
-    /** Last-30-Dhaka-days window ending on $endStr (created_at cohort). */
-    public function overview(int $biz, string $endStr): array
+    /** The selected Dhaka date range (created_at cohort), compared with the equal-length window before it. */
+    public function overview(int $biz, string $fromStr, string $toStr): array
     {
-        $end = Carbon::parse($endStr, 'Asia/Dhaka');
-        $win = fn (Carbon $from, Carbon $to) => $this->base($biz)
-            ->whereBetween('created_at', [DhakaTime::dayBoundsUtc($from->toDateString())[0], DhakaTime::dayBoundsUtc($to->toDateString())[1]]);
+        $win = fn (string $f, string $t) => $this->inRange($this->base($biz), 'created_at', $f, $t);
 
-        $orders = $win($end->copy()->subDays(29), $end)->with('items')->get();
-        $prevOrders = $win($end->copy()->subDays(59), $end->copy()->subDays(30))->with('items')->get();
+        $orders = $win($fromStr, $toStr)->with('items')->get();
+        [$prevFromStr, $prevToStr] = $this->prevRange($fromStr, $toStr);
+        $prevOrders = $win($prevFromStr, $prevToStr)->with('items')->get();
         $byStatus = fn (string $s) => $orders->where('status', $s)->count();
         [$rev, $profit] = $this->money($orders);
         [$prevRev] = $this->money($prevOrders);
         $total = $orders->count();
         $cancelled = $byStatus('Cancelled');
 
-        // Courier Cost sits among this tab's 30-day figures, so it is the
-        // same 30-day created cohort: the rate-card charges of the orders
+        // Courier Cost sits among this tab's range figures, so it is
+        // the same created cohort: the rate-card charges of the orders
         // delivered inside the window. (It used to read Finance figures
-        // for the single end day, so the card silently showed one day's
-        // cost next to 30-day revenue and profit.)
+        // for a single day, so the card silently showed one day's cost
+        // next to a whole window's revenue and profit.)
         $courierCost = round((float) $orders->where('status', 'Delivered')
             ->sum(fn (Order $o) => app(SettlementService::class)->committedCharge($o)), 2);
         $pendingCod = (float) app(SettlementService::class)->ledger($biz)['total']['still'];
@@ -284,11 +354,9 @@ class DashboardStatsService
 
     // ---------------------------------------------------------------- Products
 
-    public function products(int $biz, string $endStr): array
+    public function products(int $biz, string $fromStr, string $toStr): array
     {
-        $end = Carbon::parse($endStr, 'Asia/Dhaka');
-        [$fromUtc] = DhakaTime::dayBoundsUtc($end->copy()->subDays(29)->toDateString());
-        [, $toUtc] = DhakaTime::dayBoundsUtc($endStr);
+        [$fromUtc, $toUtc] = $this->rangeBounds($fromStr, $toStr);
 
         $soldWin = OrderItem::query()->join('orders', 'orders.id', '=', 'order_items.order_id')
             ->where('orders.business_id', $biz)->where('orders.status', '!=', 'Cancelled')
@@ -326,18 +394,38 @@ class DashboardStatsService
 
     // ---------------------------------------------------------------- Marketing
 
-    public function marketing(int $biz, string $dayStr): array
+    public function marketing(int $biz, string $fromStr, string $toStr): array
     {
-        $day = Carbon::parse($dayStr, 'Asia/Dhaka');
-        $profitDays = collect(range(4, 0))->map(function ($i) use ($biz, $day) {
-            $d = $day->copy()->subDays($i);
-            $orders = $this->onDay($this->base($biz), 'created_at', $d->toDateString())->with('items')->get();
-            [, $profit] = $this->money($orders);
+        $from = Carbon::parse($fromStr, 'Asia/Dhaka');
+        $to = Carbon::parse($toStr, 'Asia/Dhaka');
+        $len = (int) $from->diffInDays($to) + 1;
 
-            return ['label' => $d->format('M j'), 'profit' => $profit];
-        })->all();
+        // Profit bars: one per day for ranges up to two weeks; longer
+        // ranges bucket by week (label = the week's first day) so the
+        // chart stays readable.
+        if ($len <= 14) {
+            $profitDays = collect(range(0, $len - 1))->map(function ($i) use ($biz, $from) {
+                $d = $from->copy()->addDays($i);
+                $orders = $this->onDay($this->base($biz), 'created_at', $d->toDateString())->with('items')->get();
+                [, $profit] = $this->money($orders);
 
-        $rows = $this->onDay($this->base($biz), 'created_at', $dayStr)->get(['created_at']);
+                return ['label' => $d->format('M j'), 'profit' => $profit];
+            })->all();
+        } else {
+            $profitDays = collect(range(0, (int) ceil($len / 7) - 1))->map(function ($w) use ($biz, $from, $to) {
+                $start = $from->copy()->addDays($w * 7);
+                $end = $start->copy()->addDays(6);
+                if ($end->gt($to)) {
+                    $end = $to->copy();
+                }
+                $orders = $this->inRange($this->base($biz), 'created_at', $start->toDateString(), $end->toDateString())->with('items')->get();
+                [, $profit] = $this->money($orders);
+
+                return ['label' => $start->format('M j'), 'profit' => $profit];
+            })->all();
+        }
+
+        $rows = $this->inRange($this->base($biz), 'created_at', $fromStr, $toStr)->get(['created_at']);
         $hours = collect(range(0, 23))
             ->map(fn ($h) => $rows->filter(fn ($o) => (int) $o->created_at->copy()->setTimezone('Asia/Dhaka')->format('G') === $h)->count())->all();
 
@@ -346,17 +434,15 @@ class DashboardStatsService
             'ad_spend' => 0.0,
             'ad_revenue' => 0.0,
             'heatmap_hours' => $hours,
-            'heatmap_weekday' => $day->format('l'),
+            'heatmap_weekday' => $len === 1 ? $from->format('l') : $this->rangeShort($fromStr, $toStr),
         ];
     }
 
     // ---------------------------------------------------------------- Customers & Team
 
-    public function team(int $biz, string $endStr): array
+    public function team(int $biz, string $fromStr, string $toStr): array
     {
-        $end = Carbon::parse($endStr, 'Asia/Dhaka');
-        [$fromUtc] = DhakaTime::dayBoundsUtc($end->copy()->subDays(29)->toDateString());
-        [, $toUtc] = DhakaTime::dayBoundsUtc($endStr);
+        [$fromUtc, $toUtc] = $this->rangeBounds($fromStr, $toStr);
 
         // The Reports module's precedent: processed orders by processed_by,
         // windowed on updated_at.
@@ -405,7 +491,7 @@ class DashboardStatsService
 
     // ---------------------------------------------------------------- Activity
 
-    public function activity(int $biz, string $dayStr): array
+    public function activity(int $biz, string $fromStr, string $toStr): array
     {
         $feed = OrderActivity::query()
             ->join('orders', 'orders.id', '=', 'order_activities.order_id')
@@ -420,12 +506,12 @@ class DashboardStatsService
 
         return [
             'feed' => $feed,
-            'web_day' => $this->onDay($this->base($biz)->where('source', 'WEB'), 'created_at', $dayStr)->count(),
-            'inc_day' => $this->onDay($this->base($biz)->where('source', 'INCOMPLETE_ORDER'), 'created_at', $dayStr)->count(),
-            'created_day' => $this->onDay($this->base($biz), 'created_at', $dayStr)->count(),
-            // Same definition as Overview/counts30: orders created on
-            // the day that were handed to a courier (shipped_at set).
-            'sent_day' => $this->onDay($this->base($biz)->whereNotNull('shipped_at'), 'created_at', $dayStr)->count(),
+            'web_day' => $this->inRange($this->base($biz)->where('source', 'WEB'), 'created_at', $fromStr, $toStr)->count(),
+            'inc_day' => $this->inRange($this->base($biz)->where('source', 'INCOMPLETE_ORDER'), 'created_at', $fromStr, $toStr)->count(),
+            'created_day' => $this->inRange($this->base($biz), 'created_at', $fromStr, $toStr)->count(),
+            // Same definition as Overview/counts30: orders created in
+            // the period that were handed to a courier (shipped_at set).
+            'sent_day' => $this->inRange($this->base($biz)->whereNotNull('shipped_at'), 'created_at', $fromStr, $toStr)->count(),
         ];
     }
 }

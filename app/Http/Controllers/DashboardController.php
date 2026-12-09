@@ -16,13 +16,15 @@ class DashboardController extends Controller
 
     /**
      * Every number comes from DashboardStatsService (one definition each).
-     * The selected Dhaka day (?day=) anchors every date-sensitive block:
-     * the My Dashboard day cohort, the 30-day windows of Overview /
-     * Products / Agent Performance (ending on that day), the Marketing
-     * heatmap day and the Activity day column. Decision and Operations are
-     * current-state views (open work right now) and ignore the day.
-     * The counting basis (?basis= approved|created|courier) applies to the
-     * My Dashboard KPI row, Orders by Source and Top Selling Products.
+     * The selected Dhaka date RANGE (?from=&to=) anchors every
+     * date-sensitive block: the My Dashboard cohort, Overview, Products,
+     * Marketing, Agent Performance and the Activity counts all read the
+     * same range, and each "Previous" figure is the equal-length window
+     * right before it. Decision and Operations are current-state views
+     * (open work right now) and ignore the range. A lone ?day= still
+     * works and means that single day. The counting basis
+     * (?basis= approved|created|courier) applies to the My Dashboard
+     * KPI row, Orders by Source and Top Selling Products.
      */
     public function index(Request $request): Response
     {
@@ -37,8 +39,32 @@ class DashboardController extends Controller
         }
 
         $biz = \App\Support\ShopContext::id($request);
-        $dayStr = $request->query('day');
-        $dayStr = is_string($dayStr) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dayStr) ? $dayStr : DhakaTime::today();
+        $validDay = fn ($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : null;
+        $today = DhakaTime::today();
+        $fromStr = $validDay($request->query('from'));
+        $toStr = $validDay($request->query('to'));
+        if ($fromStr === null && $toStr === null) {
+            // Compat: a lone ?day= (old bookmarks) is a one-day range.
+            $fromStr = $toStr = $validDay($request->query('day')) ?? $today;
+        }
+        $fromStr ??= $toStr;
+        $toStr ??= $fromStr;
+        if ($fromStr > $toStr) {
+            [$fromStr, $toStr] = [$toStr, $fromStr];
+        }
+        if ($toStr > $today) {
+            $toStr = $today;
+        }
+        if ($fromStr > $toStr) {
+            $fromStr = $toStr;
+        }
+        // At most a quarter on one screen: a longer ask pulls the
+        // start forward instead of failing.
+        $fromC = Carbon::parse($fromStr, 'Asia/Dhaka');
+        $toC = Carbon::parse($toStr, 'Asia/Dhaka');
+        if ($fromC->diffInDays($toC) > 91) {
+            $fromStr = $toC->copy()->subDays(91)->toDateString();
+        }
         $basis = array_key_exists((string) $request->query('basis'), DashboardStatsService::BASES)
             ? (string) $request->query('basis') : 'approved';
 
@@ -61,14 +87,14 @@ class DashboardController extends Controller
                     'wallet_expires_at' => DhakaTime::fmt($wallet?->wallet_expires_at, 'd M Y'),
                 ];
             })(),
-            'my' => $this->stats->myDashboard($biz, $dayStr, $basis),
-            'ov' => $this->stats->overview($biz, $dayStr),
+            'my' => $this->stats->myDashboard($biz, $fromStr, $basis, $toStr),
+            'ov' => $this->stats->overview($biz, $fromStr, $toStr),
             'dc' => $this->stats->decision($biz),
             'ops' => $this->stats->operations($biz),
-            'prod' => $this->stats->products($biz, $dayStr),
-            'mkt' => $this->stats->marketing($biz, $dayStr),
-            'team' => $this->stats->team($biz, $dayStr),
-            'act' => $this->stats->activity($biz, $dayStr),
+            'prod' => $this->stats->products($biz, $fromStr, $toStr),
+            'mkt' => $this->stats->marketing($biz, $fromStr, $toStr),
+            'team' => $this->stats->team($biz, $fromStr, $toStr),
+            'act' => $this->stats->activity($biz, $fromStr, $toStr),
         ]);
     }
 

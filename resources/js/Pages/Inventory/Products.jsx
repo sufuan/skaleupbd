@@ -119,6 +119,38 @@ export default function Products({ products, summary, inactive, combos, wraps, v
         clearTimeout(flushTimers.current[p.id]);
         flushTimers.current[p.id] = setTimeout(() => flushAdjust(p), 500);
     };
+    // Click-to-type stock entry (owner order 2026-12-09): clicking the
+    // stock number turns it into a field where the seller types the
+    // exact quantity (5000 in one go) instead of clicking + thousands
+    // of times. The typed value is the TARGET stock: the pending delta
+    // is replaced with whatever lands the server figure exactly on it
+    // (any unflushed stepper clicks are subsumed), and the same adjust
+    // endpoint carries it - so the Stock Ledger and the below-zero /
+    // into-reserved floor rules apply exactly as for the stepper.
+    const [editStockId, setEditStockId] = useState(null);
+    const [editStockVal, setEditStockVal] = useState('');
+    const editCancelRef = useRef(false);
+    const beginEditStock = (p) => {
+        editCancelRef.current = false;
+        setEditStockId(p.id);
+        setEditStockVal(String(p.stock_qty + (pendingRef.current[p.id] || 0)));
+    };
+    const commitEditStock = (p) => {
+        // Escape cancels: the input unmounts on the state change and
+        // its blur would otherwise land here with a stale closure and
+        // commit the very edit the seller just cancelled.
+        if (editCancelRef.current) { editCancelRef.current = false; return; }
+        if (editStockId !== p.id) return;
+        setEditStockId(null);
+        const target = Math.floor(Number(editStockVal));
+        if (editStockVal === '' || Number.isNaN(target)) return;
+        const want = Math.max(0, target) - p.stock_qty;
+        if (want === (pendingRef.current[p.id] || 0)) return;
+        pendingRef.current[p.id] = want;
+        setPending((s) => ({ ...s, [p.id]: want }));
+        clearTimeout(flushTimers.current[p.id]);
+        flushTimers.current[p.id] = setTimeout(() => flushAdjust(p), 400);
+    };
     const nameOf = (id) => (allRows.find((r) => r.id === id)?.name) || (combos.find((r) => r.id === id)?.name) || (wraps.find((r) => r.id === id)?.name) || ('#' + id);
 
     const table = (rows, emptyText) => (
@@ -166,7 +198,22 @@ export default function Products({ products, summary, inactive, combos, wraps, v
                                     <div className="flex items-center gap-2">
                                         <div className="flex items-center rounded-full bg-slate-100 p-0.5 shadow-sm">
                                             <button type="button" aria-label={t('Decrease Stock')} className="inline-flex items-center justify-center h-6 w-6 rounded-full hover:bg-white text-sm" onClick={() => adjust(p, -1)}>−</button>
-                                            <span className="min-w-[2rem] text-center font-medium">{p.stock_qty + (pending[p.id] || 0)}</span>
+                                            {editStockId === p.id ? (
+                                                <input type="number" min="0" autoFocus aria-label={t('Stock Qty')}
+                                                    className="w-16 rounded-full border border-primary bg-white px-1 text-center font-medium outline-none"
+                                                    value={editStockVal}
+                                                    onChange={(e) => setEditStockVal(e.target.value)}
+                                                    onFocus={(e) => e.target.select()}
+                                                    onBlur={() => commitEditStock(p)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter') { e.preventDefault(); commitEditStock(p); }
+                                                        if (e.key === 'Escape') { editCancelRef.current = true; setEditStockId(null); }
+                                                    }} />
+                                            ) : (
+                                                <button type="button" title={t('Click to type the stock quantity')}
+                                                    className="min-w-[2rem] rounded-full px-1 text-center font-medium hover:bg-white"
+                                                    onClick={() => beginEditStock(p)}>{p.stock_qty + (pending[p.id] || 0)}</button>
+                                            )}
                                             <button type="button" aria-label={t('Increase Stock')} className="inline-flex items-center justify-center h-6 w-6 rounded-full hover:bg-white text-sm" onClick={() => adjust(p, 1)}>+</button>
                                         </div>
                                         <button type="button" className="text-xs text-primary font-medium" onClick={() => setAdjustFor(p)}>{t('Adjust')}</button>

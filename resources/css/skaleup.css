@@ -1825,3 +1825,10 @@ textarea.ccx-fld{height:auto;padding:9px 12px}
     box-shadow: 1px 0 0 var(--line);
   }
 }
+
+/* DASHBOARD RANGE PILL PASS (2026-12-09): the dashboard date control
+   is a range now, so the pill label ("25 Nov – 1 Dec") is longer than
+   the old single-day label. Keep the pill on one line and let the KPI
+   header wrap cleanly instead of crushing the pill mid-text. */
+.dash-pg .today-pill { white-space: nowrap; flex-shrink: 0; }
+.dash-pg .kpi-top { flex-wrap: wrap; }
