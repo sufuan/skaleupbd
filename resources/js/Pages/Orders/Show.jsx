@@ -200,6 +200,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                     <Link href="/orders" className="odx-back" title={t('Back to List')}>{I.back}</Link>
                     <StatusPill status={order.status} />
                     <span className="odx-src">{order.source_label || order.source}</span>
+                    {order.woo_status && <span className="odx-chip">{t('WooCommerce')} <b>{order.woo_status}</b></span>}
                     <span className="odx-chip">{t('Created')} <b>{order.created_ago || ''}</b></span>
                     <span className="odx-chip">{t('Updated')} <b>{order.updated_ago || ''}</b></span>
                     <Link href="/settings" className="odx-gear">{I.gear} {t('Settings')}</Link>

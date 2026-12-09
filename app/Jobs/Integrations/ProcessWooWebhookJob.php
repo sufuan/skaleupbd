@@ -110,8 +110,10 @@ class ProcessWooWebhookJob implements ShouldQueue
             }
         }
 
-        $statusMap = json_decode((string) ($conn->woo_status_map ?? ''), true)
-            ?? WooCommerceConnectService::DEFAULT_STATUS_MAP;
+        // The map the connection runs with: platform defaults merged
+        // under its stored map, so defaults added after the connection
+        // was saved (call-confirmed / shipping) still apply to it.
+        $statusMap = WooCommerceConnectService::effectiveStatusMap($conn->woo_status_map);
 
         $orderId = $importer->importOrder($conn, $payload, $statusMap);
 

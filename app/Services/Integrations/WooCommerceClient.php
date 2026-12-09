@@ -104,7 +104,11 @@ class WooCommerceClient
     {
         $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/orders'
             . '?modified_after=' . urlencode($modifiedAfter)
-            . '&status=processing,on-hold'
+            // ANY status (the owner's no-filter rule): the sweep tracks
+            // every order the store has, known status or not, so new
+            // orders are imported and status changes on known orders
+            // are seen and synced.
+            . '&status=any'
             . '&per_page=' . $perPage
             . '&page=' . $page
             . '&orderby=modified&order=asc';

@@ -37,6 +37,7 @@ use App\Models\IntegrationConnection;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\User;
 use App\Services\OrderService;
 use App\Services\PhoneNormalizer;
 use Carbon\Carbon;
@@ -47,22 +48,63 @@ use Illuminate\Support\Str;
 class WooCommerceOrderImporter
 {
     /**
-     * Woo statuses the history import accepts, mapped to the status the
-     * record carries here. Finished statuses land as their final state;
-     * still-open ones (processing / on-hold / pending) land as Pending —
-     * the platform-wide Woo landing rule — and the seller approves them
-     * from there. Any other Woo status is not imported by the history
-     * path: importHistoricalOrder() returns null.
+     * The platform's KNOWN WooCommerce statuses, mapped to the workflow
+     * status an order in that status lands as — shared by every import
+     * path (live webhook, reconciliation sweep, history import).
+     * Finished statuses land as their final state; still-open ones
+     * (processing / on-hold / pending — and the custom 'call-confirmed',
+     * a phone-confirmed order the store has not shipped yet) land as
+     * Pending, the platform-wide Woo landing rule, and the seller
+     * approves them from there; the custom 'shipping' (parcel already
+     * with the courier) lands as Shipped.
+     *
+     * This table decides WHERE an order lands, never WHETHER it lands
+     * (owner's standing no-filter rule, 2026-12-09): a status in
+     * neither this table nor the connection's own map — any plugin's
+     * invention, 'autosave', anything — still imports and lands as
+     * Pending, with the raw status string recorded on the order's
+     * external_orders row (last_seen_status).
      */
-    public const HISTORICAL_STATUS_MAP = [
-        'completed'  => 'Delivered',
-        'cancelled'  => 'Cancelled',
-        'refunded'   => 'Cancelled',
-        'failed'     => 'Cancelled',
-        'pending'    => 'Pending',
-        'processing' => 'Pending',
-        'on-hold'    => 'Pending',
+    public const STATUS_MAP = [
+        'pending'        => 'Pending',
+        'processing'     => 'Pending',
+        'on-hold'        => 'Pending',
+        'call-confirmed' => 'Pending',
+        'shipping'       => 'Shipped',
+        'completed'      => 'Delivered',
+        'cancelled'      => 'Cancelled',
+        'refunded'       => 'Cancelled',
+        'failed'         => 'Cancelled',
     ];
+
+    /** The history import's name for the shared known-status table. */
+    public const HISTORICAL_STATUS_MAP = self::STATUS_MAP;
+
+    /**
+     * The workflow status a KNOWN Woo status maps to, or null when the
+     * status is known to neither map. A connection's own stored entry
+     * wins when it names a status; a stored null/empty value is "no
+     * opinion", never an instruction to skip the order.
+     */
+    private function knownStatusTarget(string $wooStatus, array $statusMap): ?string
+    {
+        $stored = $statusMap[$wooStatus] ?? null;
+        if (is_string($stored) && $stored !== '') {
+            return $stored;
+        }
+
+        return self::STATUS_MAP[$wooStatus] ?? null;
+    }
+
+    /**
+     * The workflow status an incoming Woo status lands as on the live
+     * path: its known mapping, or Pending for anything unknown — under
+     * the no-filter rule an order is never skipped for its status.
+     */
+    private function statusTarget(string $wooStatus, array $statusMap): string
+    {
+        return $this->knownStatusTarget($wooStatus, $statusMap) ?? 'Pending';
+    }
 
     public function __construct(
         private readonly IntegrationHost $host,
@@ -73,33 +115,37 @@ class WooCommerceOrderImporter
     /**
      * Import (or update) one WooCommerce order into our system.
      *
-     * @param  array  $statusMap  ['processing' => 'Processing', 'on-hold' => 'Pending', ...]
-     * @return int|null  our order id, or null when skipped
+     * @param  array  $statusMap  the connection's effective status map
+     * @return int|null  our order id, or null only when the payload
+     *                   carries no order id — an order is NEVER skipped
+     *                   because of its status (owner's standing rule)
      */
     public function importOrder(IntegrationConnection $conn, array $wooOrder, array $statusMap): ?int
     {
         $wooId = (int) ($wooOrder['id'] ?? 0);
-        $wooStatus = (string) ($wooOrder['status'] ?? '');
+        $wooStatus = $this->wooStatus($wooOrder);
 
         if ($wooId === 0) {
             return null;
         }
 
-        // --- Status filter: only import statuses in the map
-        $ourStatus = $statusMap[$wooStatus] ?? null;
-        if (! $ourStatus) {
-            return null; // e.g. woo "completed" is not imported
-        }
+        // --- Where the order lands: its known mapping, or Pending for
+        // a status nobody has seen before. There is no status filter.
+        $ourStatus = $this->statusTarget($wooStatus, $statusMap);
 
         // --- Check for existing order
         $existing = DB::table('external_orders')
             ->where('connection_id', $conn->id)
             ->where('external_order_id', (string) $wooId)
-            ->first(['order_id']);
+            ->first(['id', 'order_id']);
 
         if ($existing) {
-            // Order already in our system: the write-back path owns status
-            // sync from here; just hand back the known id.
+            // Order already in our system: refresh the raw Woo status
+            // we last saw and apply any mapped workflow move the update
+            // carries (see syncExistingOrderStatus), then hand back the
+            // known id.
+            $this->syncExistingOrderStatus($conn, $existing, $wooStatus, $statusMap);
+
             return (int) $existing->order_id;
         }
 
@@ -171,17 +217,103 @@ class WooCommerceOrderImporter
         // WooCommerceWriteBackService::push stores and isEcho compares
         // against), so seed it with the Woo status this order arrived in:
         // pushing that same status back is then correctly a no-op.
+        // last_seen_status is the separate, inbound bookkeeping: the raw
+        // Woo status this order currently carries on the store, refreshed
+        // by every update (see syncExistingOrderStatus).
         DB::table('external_orders')->insertOrIgnore([
             'connection_id' => $conn->id,
             'external_order_id' => (string) $wooId,
             'order_id' => $order->id,
             'last_pushed_status' => $wooStatus,
             'last_pushed_at' => now(),
+            'last_seen_status' => $wooStatus,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
 
         return $order->id;
+    }
+
+    /**
+     * Sync an update (order.updated webhook, or the reconciliation
+     * sweep re-presenting a known order) onto an order we already hold.
+     *
+     * Two things happen, in order:
+     *  1. The raw Woo status is ALWAYS refreshed on the external_orders
+     *     row — the store's current word on the order, whatever it is,
+     *     so the panel can show it and the books can be compared
+     *     against the store's totals.
+     *  2. When the new Woo status has a KNOWN mapping, the mapped
+     *     workflow move is applied through OrderService::changeStatus —
+     *     the exact routine a manual move uses, so stock finalises
+     *     identically (a move to Shipped consumes the reservation and
+     *     writes the ship_out ledger rows). The shop owner is the
+     *     actor, the same convention AutoApproveService uses for
+     *     system-driven moves.
+     *
+     * The guards keep a store update from ever damaging local truth:
+     *  - an UNKNOWN status (no known mapping) touches only the raw
+     *    status — the local workflow status is left exactly as it is;
+     *  - a target of Pending is never applied: it would pull an order
+     *    BACK out of Processing, and the seller's approval is ours to
+     *    give, not the store's to revoke;
+     *  - an order already Delivered, Cancelled or Returned is final
+     *    here and never moves again on a store update;
+     *  - moves run only forward through the pipeline (Shipped from
+     *    Pending/Processing, Delivered from Pending/Processing/Shipped,
+     *    Cancelled from Pending/Processing/Shipped).
+     * Status updates never touch points: the single deduction happened
+     * when the order first entered, and changeStatus does not charge.
+     */
+    private function syncExistingOrderStatus(IntegrationConnection $conn, object $existing, string $wooStatus, array $statusMap): void
+    {
+        DB::table('external_orders')->where('id', $existing->id)->update([
+            'last_seen_status' => $wooStatus,
+            'updated_at' => now(),
+        ]);
+
+        $target = $this->knownStatusTarget($wooStatus, $statusMap);
+        if ($target === null || $target === 'Pending') {
+            return;
+        }
+
+        $order = Order::where('business_id', (int) $conn->business_id)->find((int) $existing->order_id);
+        if (! $order || $order->status === $target) {
+            return;
+        }
+
+        if (in_array($order->status, ['Delivered', 'Cancelled', 'Returned'], true)) {
+            return;
+        }
+
+        $allowedFrom = [
+            'Shipped'   => ['Pending', 'Processing'],
+            'Delivered' => ['Pending', 'Processing', 'Shipped'],
+            'Cancelled' => ['Pending', 'Processing', 'Shipped'],
+        ];
+        if (! in_array($order->status, $allowedFrom[$target] ?? [], true)) {
+            return;
+        }
+
+        $owner = User::shopOwner((int) $conn->business_id);
+        if (! $owner) {
+            return;
+        }
+
+        $this->orders->changeStatus($order, $target, $owner, 'WooCommerce status: '.$wooStatus);
+    }
+
+    /**
+     * The Woo status slug of a payload. REST and webhook payloads carry
+     * the bare slug ('shipping'); a payload that leaks the internal
+     * WordPress post-status name ('wc-shipping') is normalised to the
+     * same slug, so both spellings hit the same map entry.
+     */
+    private function wooStatus(array $wooOrder): string
+    {
+        $status = (string) ($wooOrder['status'] ?? '');
+
+        return str_starts_with($status, 'wc-') ? substr($status, 3) : $status;
     }
 
     // ------------------------------------------------------------------ historical import
@@ -198,31 +330,37 @@ class WooCommerceOrderImporter
      * external_orders exactly like a live import, so webhooks and the
      * reconciliation sweep never bring it in a second time.
      *
-     * @return int|null  our order id, or null when the status is not one
-     *                   the history import takes (or the payload has no
-     *                   order id)
+     * @return int|null  our order id, or null only when the payload has
+     *                   no order id — like the live path, the history
+     *                   import takes EVERY status (the no-filter rule):
+     *                   a known status lands at its mapping, anything
+     *                   else lands as a Pending record.
      */
     public function importHistoricalOrder(IntegrationConnection $conn, array $wooOrder): ?int
     {
         $wooId = (int) ($wooOrder['id'] ?? 0);
-        $wooStatus = (string) ($wooOrder['status'] ?? '');
+        $wooStatus = $this->wooStatus($wooOrder);
 
         if ($wooId === 0) {
             return null;
         }
 
-        $ourStatus = self::HISTORICAL_STATUS_MAP[$wooStatus] ?? null;
-        if (! $ourStatus) {
-            return null; // not a status the history import takes
-        }
+        $ourStatus = $this->knownStatusTarget($wooStatus, []) ?? 'Pending';
 
-        // --- Already here? Hand back the known id, like importOrder().
+        // --- Already here? Refresh the raw status (the store's current
+        // word, as on the live path) and hand back the known id, like
+        // importOrder().
         $existing = DB::table('external_orders')
             ->where('connection_id', $conn->id)
             ->where('external_order_id', (string) $wooId)
-            ->first(['order_id']);
+            ->first(['id', 'order_id']);
 
         if ($existing) {
+            DB::table('external_orders')->where('id', $existing->id)->update([
+                'last_seen_status' => $wooStatus,
+                'updated_at' => now(),
+            ]);
+
             return (int) $existing->order_id;
         }
 
@@ -284,11 +422,12 @@ class WooCommerceOrderImporter
                 'source' => 'WEB',
                 'site' => $conn->site_url,
                 'status' => $ourStatus,
-                // A delivered historical order entered the pipeline and
-                // completed on the Woo store; stamp both moments with
-                // the order's own date, like OrderService::create stamps
-                // approved_at for pipeline statuses.
-                'approved_at' => $ourStatus === 'Delivered' ? $createdAt : null,
+                // A delivered (or already-shipping) historical order
+                // entered the pipeline on the Woo store; stamp the
+                // approval moment with the order's own date, like
+                // OrderService::create stamps approved_at for pipeline
+                // statuses.
+                'approved_at' => in_array($ourStatus, ['Delivered', 'Shipped'], true) ? $createdAt : null,
                 'delivered_at' => $ourStatus === 'Delivered'
                     ? (! empty($wooOrder['date_completed_gmt'])
                         ? Carbon::parse((string) $wooOrder['date_completed_gmt'], 'UTC')
@@ -328,13 +467,16 @@ class WooCommerceOrderImporter
 
             // Same registration as importOrder(): last_pushed_status is
             // seeded with the arriving Woo status so the write-back path
-            // treats any later push of that status as an echo (no-op).
+            // treats any later push of that status as an echo (no-op),
+            // and last_seen_status records the raw status the record
+            // arrived in.
             DB::table('external_orders')->insertOrIgnore([
                 'connection_id' => $conn->id,
                 'external_order_id' => (string) $wooId,
                 'order_id' => $order->id,
                 'last_pushed_status' => $wooStatus,
                 'last_pushed_at' => now(),
+                'last_seen_status' => $wooStatus,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);

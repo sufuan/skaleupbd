@@ -521,6 +521,19 @@ class OrderController extends Controller
 
         $suggestion = app(\App\Services\SuggestCourierService::class)->suggest($order);
 
+        // The raw WooCommerce status the store currently reports for
+        // this order (external_orders.last_seen_status), shown on the
+        // detail page only when it says something the local status does
+        // not — e.g. a custom store status like "call-confirmed" behind
+        // our Pending. A plain 'pending' behind our Pending adds
+        // nothing and stays hidden.
+        $wooStatus = \Illuminate\Support\Facades\DB::table('external_orders')
+            ->where('order_id', $order->id)
+            ->value('last_seen_status');
+        $wooStatus = ($wooStatus && strtolower((string) $wooStatus) !== strtolower($order->status))
+            ? (string) $wooStatus
+            : null;
+
         // Delivery Method presentation for the Process Order panel
         // (Round 2 follow-up 7b): the value its select can truthfully
         // hold from the shop's own name list, plus the recorded
@@ -582,6 +595,7 @@ class OrderController extends Controller
                 'updated_ago' => $order->updated_at?->diffForHumans(),
                 'attachments' => $order->attachments ?? [],
                 'approved_at' => DhakaTime::fmt($order->approved_at, 'd M Y, h:i A'),
+                'woo_status' => $wooStatus,
                 'courier_method_id' => $order->courier_method_id,
                 'courier_label' => $order->courierMethod?->label(),
                 'courier_status' => $order->courier_status,

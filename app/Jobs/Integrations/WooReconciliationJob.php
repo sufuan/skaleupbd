@@ -25,8 +25,10 @@ use Illuminate\Support\Facades\Log;
  *
  * What it does for each active WooCommerce connection:
  *  1. Re-registers any webhooks WooCommerce auto-disabled (after 5 failures).
- *  2. Fetches orders modified since `woo_orders_cursor` and imports any that
- *     are missing from our system (covers the gap from a suspension).
+ *  2. Fetches orders of ANY status modified since `woo_orders_cursor`,
+ *     imports any that are missing from our system (covers the gap from
+ *     a suspension) and syncs the raw status — plus any mapped workflow
+ *     move — of the ones we already hold.
  *  3. After points restoration, calls OutboundWebhookService::resumeForBusiness().
  *  4. Pushes any changed stock quantities (zero-points: skipped).
  *  5. Advances the cursor after a successful pass.
@@ -182,8 +184,10 @@ final class WooReconciliationJob implements ShouldQueue
             $cursor = $conn->woo_orders_cursor
                 ?? now()->subHours(24)->toIso8601String();
 
-            // Statuses we care about (processing,on-hold) are baked into
-            // the client's modified-after query, matching the old params.
+            // The client's modified-after query asks for orders of ANY
+            // status (the owner's no-filter rule): missing orders are
+            // imported, and known orders are re-presented so their raw
+            // status — and any mapped workflow move — stays in sync.
             [$ck, $cs] = $this->credentials($conn);
             $orders = $client->getOrdersModifiedAfter((string) $conn->site_url, $ck, $cs, $cursor, 1, 50);
 
@@ -191,9 +195,14 @@ final class WooReconciliationJob implements ShouldQueue
                 return;
             }
 
+            // The map the connection runs with: platform defaults
+            // merged under its stored map, so defaults added after the
+            // connection was saved still apply to it.
+            $statusMap = WooCommerceConnectService::effectiveStatusMap($conn->woo_status_map);
+
             $latestModified = $cursor;
             $imported       = 0;
-            $skipped        = 0;
+            $synced         = 0;
 
             foreach ($orders as $wooOrder) {
                 $wooId = (int) ($wooOrder['id'] ?? 0);
@@ -207,21 +216,20 @@ final class WooReconciliationJob implements ShouldQueue
                     ->where('external_order_id', (string) $wooId)
                     ->exists();
 
-                if (! $exists) {
-                    try {
-                        $statusMap = json_decode((string) ($conn->woo_status_map ?? ''), true)
-                            ?? WooCommerceConnectService::DEFAULT_STATUS_MAP;
-                        $importer->importOrder($conn, $wooOrder, $statusMap);
-                        $imported++;
-                    } catch (\Throwable $e) {
-                        Log::error('WooReconciliation: order import error.', [
-                            'connection_id' => $this->connectionId,
-                            'woo_order_id'  => $wooId,
-                            'error'         => $e->getMessage(),
-                        ]);
-                    }
-                } else {
-                    $skipped++;
+                try {
+                    // Missing orders are created; known orders are
+                    // re-presented so the importer can apply the one
+                    // inbound status move an update may make (Woo
+                    // 'shipping' → our Shipped). Anything else about a
+                    // known order is a no-op inside importOrder.
+                    $importer->importOrder($conn, $wooOrder, $statusMap);
+                    $exists ? $synced++ : $imported++;
+                } catch (\Throwable $e) {
+                    Log::error('WooReconciliation: order import error.', [
+                        'connection_id' => $this->connectionId,
+                        'woo_order_id'  => $wooId,
+                        'error'         => $e->getMessage(),
+                    ]);
                 }
 
                 // Track latest modified timestamp.
@@ -237,7 +245,7 @@ final class WooReconciliationJob implements ShouldQueue
             Log::info('WooReconciliation: orders done.', [
                 'connection_id' => $this->connectionId,
                 'imported'      => $imported,
-                'skipped'       => $skipped,
+                'synced'        => $synced,
                 'cursor'        => $latestModified,
             ]);
         } catch (\Throwable $e) {

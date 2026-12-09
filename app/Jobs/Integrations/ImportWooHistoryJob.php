@@ -81,20 +81,18 @@ final class ImportWooHistoryJob implements ShouldQueue
                         continue;
                     }
 
-                    $wooStatus = (string) ($wooOrder['status'] ?? '');
-
                     try {
-                        // Every status the wizard brings in goes through
-                        // the historical path: no points are ever charged
-                        // for an old order, and each record keeps its real
-                        // Woo date. Open statuses land as Pending there.
-                        if (isset(WooCommerceOrderImporter::HISTORICAL_STATUS_MAP[$wooStatus])) {
-                            if ($importer->importHistoricalOrder($conn, $wooOrder)) {
-                                $imported++;
-                            }
+                        // EVERY order the store returns goes through the
+                        // historical path (the owner's no-filter rule):
+                        // no points are ever charged for an old order,
+                        // and each record keeps its real Woo date. Known
+                        // statuses land at their mapping; any other
+                        // status — a plugin's custom status, 'autosave',
+                        // anything — lands as a Pending record, so the
+                        // imported count can match the store's totals.
+                        if ($importer->importHistoricalOrder($conn, $wooOrder)) {
+                            $imported++;
                         }
-                        // Any other status (checkout-draft, trash, ...)
-                        // is not an order the seller needs: skip it.
                     } catch (\Throwable $e) {
                         Log::error('WooHistoryImport: order import error.', [
                             'connection_id' => $this->connectionId,

@@ -61,7 +61,7 @@ class WooReconciliationTest extends TestCase
         return $conn->fresh();
     }
 
-    public function test_reconciliation_imports_only_the_missing_order(): void
+    public function test_reconciliation_imports_the_missing_order_and_represents_the_known_one(): void
     {
         $conn = $this->makeConnection();
 
@@ -88,11 +88,21 @@ class WooReconciliationTest extends TestCase
         $client->shouldNotReceive('createWebhook');
         $client->shouldNotReceive('deleteWebhook');
 
+        // importOrder is invoked for BOTH orders now: the missing one is
+        // created, the known one is re-presented so the importer can
+        // apply an inbound status move (Woo 'shipping' → our Shipped).
+        // That only the missing one is actually CREATED is proven with
+        // the real importer in WooCustomStatusMapTest.
+        $seen = [];
         $importer = Mockery::mock(WooCommerceOrderImporter::class);
         $importer->shouldReceive('importOrder')
-            ->once()
+            ->twice()
             ->with(Mockery::type(IntegrationConnection::class),
-                   Mockery::on(fn ($o) => (int) ($o['id'] ?? 0) === 30),
+                   Mockery::on(function ($o) use (&$seen) {
+                       $seen[] = (int) ($o['id'] ?? 0);
+
+                       return true;
+                   }),
                    Mockery::type('array'));
 
         // Final class — use the real service; with no mapped products in
@@ -103,6 +113,8 @@ class WooReconciliationTest extends TestCase
 
         (new WooReconciliationJob($conn->id))->handle($host, $client, $connectService, $importer, $stockPush);
 
+        sort($seen);
+        $this->assertSame([29, 30], $seen);
         $this->assertNotNull($conn->fresh()->woo_reconciled_at);
     }
 

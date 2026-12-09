@@ -31,17 +31,67 @@ class WooCommerceConnectService
         'product.updated',
     ];
 
-    // Default WooCommerce status → our status.
-    // null means: skip this WooCommerce status (do not import the order).
+    // Default WooCommerce status → our status, stored on each new
+    // connection. This map decides WHERE an order lands — never
+    // WHETHER it lands.
     // Owner order 2026-12-07: a WooCommerce order must land as Pending like
     // every other order — the seller approves it (Pending → Processing)
     // before it can appear in Delivery / Ready to Ship. WooCommerce's own
     // "processing" only means the shop received it; it must NOT skip our
     // approval step and go straight to delivery.
+    // Owner order 2026-12-09 (the standing rule, replacing every earlier
+    // status filter): WooCommerce order status is NOT our concern. No
+    // status is ever skipped, on any import path — a live diagnosis
+    // found 44 of one store's last 100 orders sat in two custom statuses
+    // ('call-confirmed', 'shipping') and never arrived here at all, and
+    // the store's totals must be able to match ours exactly. The known
+    // statuses below land at their sensible workflow equivalents (this
+    // is the same table as WooCommerceOrderImporter::STATUS_MAP — a
+    // test pins the two together); the two custom statuses mean:
+    //   'call-confirmed' — the customer confirmed by phone and the store
+    //     has not shipped yet: an open order, Pending like the rest.
+    //   'shipping' — the parcel is already with the courier: Shipped.
+    // ANY status in neither map — a plugin's invention, a future
+    // WooCommerce status, 'autosave', anything — still imports and
+    // lands as Pending (the importer's fallback), with the raw status
+    // string kept on the order's external_orders row.
     public const DEFAULT_STATUS_MAP = [
-        'processing' => 'Pending',
-        'on-hold'    => 'Pending',
+        'pending'        => 'Pending',
+        'processing'     => 'Pending',
+        'on-hold'        => 'Pending',
+        'call-confirmed' => 'Pending',
+        'shipping'       => 'Shipped',
+        'completed'      => 'Delivered',
+        'cancelled'      => 'Cancelled',
+        'refunded'       => 'Cancelled',
+        'failed'         => 'Cancelled',
     ];
+
+    /**
+     * The status map a connection actually runs with: the platform
+     * defaults UNDER the connection's stored map. A stored map saved
+     * before a platform default existed (e.g. one holding only
+     * processing / on-hold) used to REPLACE the defaults wholesale, so
+     * new default statuses never reached older connections — the exact
+     * gap that kept 'shipping' / 'call-confirmed' orders out. Merging
+     * lets a stored entry that names a workflow status still win,
+     * while new defaults fill the gaps. (A stored null no longer
+     * disables a status: the importer reads it as "no opinion" and
+     * falls through to the known table / Pending — under the standing
+     * no-filter rule a stored map can never drop an order.) Falls back
+     * to the plain defaults when the stored value is empty or not a
+     * JSON object.
+     */
+    public static function effectiveStatusMap(?string $storedJson): array
+    {
+        $stored = ($storedJson !== null && trim($storedJson) !== '')
+            ? json_decode($storedJson, true)
+            : null;
+
+        return is_array($stored)
+            ? array_merge(self::DEFAULT_STATUS_MAP, $stored)
+            : self::DEFAULT_STATUS_MAP;
+    }
 
     public function __construct(
         private readonly WooCommerceClient $client,
@@ -267,13 +317,7 @@ class WooCommerceConnectService
 
     public function statusMap(IntegrationConnection $conn): array
     {
-        $raw = $conn->woo_status_map;
-        if (! $raw) {
-            return self::DEFAULT_STATUS_MAP;
-        }
-        $decoded = json_decode($raw, true);
-
-        return is_array($decoded) ? $decoded : self::DEFAULT_STATUS_MAP;
+        return self::effectiveStatusMap($conn->woo_status_map);
     }
 
     private function markFailed(IntegrationConnection $conn, string $error): void
