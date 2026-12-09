@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
@@ -15,12 +15,17 @@ export default function Index({ products = [], paymentMethods = [], today = { co
     const [cart, setCart] = useState([]);
     const [query, setQuery] = useState('');
     const [variantOf, setVariantOf] = useState(null);
+    const [scan, setScan] = useState('');
+    const [scanMsg, setScanMsg] = useState(null);
+    const scanRef = useRef(null);
+    const audioRef = useRef(null);
+    const msgTimer = useRef(null);
     const form = useForm({ items: [], discount: 0, payment_method: 'Cash', customer_name: '', customer_phone: '' });
 
     const shown = useMemo(() => {
         const q = query.trim().toLowerCase();
         if (!q) return products;
-        return products.filter((p) => p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q));
+        return products.filter((p) => p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q));
     }, [products, query]);
 
     const addLine = (p, v) => {
@@ -45,6 +50,80 @@ export default function Index({ products = [], paymentMethods = [], today = { co
         if (p.variants && p.variants.length > 0) { setVariantOf(p); return; }
         addLine(p, null);
     };
+
+    // ---- Barcode scanning (owner order 2026-12-09) ----
+    // A USB scanner types the code and presses Enter, so the whole
+    // system is: one always-ready input + Enter. Match order: the
+    // product's Barcode field, then a variant's SKU, then the
+    // product's own SKU - so a packet barcode, a printed variant
+    // label and a printed SKU label all work at the same counter.
+    const beep = (kind) => {
+        try {
+            audioRef.current = audioRef.current || new (window.AudioContext || window.webkitAudioContext)();
+            const ctx = audioRef.current;
+            if (ctx.state === 'suspended') ctx.resume();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            gain.gain.value = 0.12;
+            osc.frequency.value = kind === 'success' ? 880 : kind === 'warn' ? 520 : 180;
+            osc.type = kind === 'failed' ? 'sawtooth' : 'sine';
+            osc.connect(gain); gain.connect(ctx.destination);
+            osc.start(); osc.stop(ctx.currentTime + (kind === 'failed' ? 0.25 : 0.12));
+        } catch (e) { /* sound is a bonus - the message line still speaks */ }
+    };
+
+    const flash = (kind, text) => {
+        setScanMsg({ kind, text });
+        if (msgTimer.current) clearTimeout(msgTimer.current);
+        msgTimer.current = setTimeout(() => setScanMsg(null), 4000);
+    };
+
+    const resolveScan = (raw) => {
+        const code = (raw || '').trim().toLowerCase();
+        if (!code) return false;
+        let hit = null;
+        for (const p of products) {
+            if ((p.barcode || '').trim().toLowerCase() === code) { hit = { p, v: null }; break; }
+        }
+        if (!hit) {
+            for (const p of products) {
+                const v = (p.variants || []).find((x) => (x.sku || '').trim().toLowerCase() === code);
+                if (v) { hit = { p, v }; break; }
+            }
+        }
+        if (!hit) {
+            for (const p of products) {
+                if ((p.sku || '').trim().toLowerCase() === code) { hit = { p, v: null }; break; }
+            }
+        }
+        if (!hit) {
+            beep('failed');
+            flash('error', `${t('No product found for code')}: ${raw.trim()}`);
+            return true;
+        }
+        const { p, v } = hit;
+        if (!v && p.variants && p.variants.length > 0) {
+            setVariantOf(p);
+            flash('info', `${p.name} - ${t('choose size / colour')}`);
+            return true;
+        }
+        const max = v ? v.available : p.available;
+        const key = v ? `${p.id}-${v.id}` : `${p.id}`;
+        const line = cart.find((l) => l.key === key);
+        if (max <= 0 || (line && line.qty >= max)) {
+            beep('warn');
+            flash('warn', `${t('Out of stock')}: ${p.name}${v ? ` - ${v.name}` : ''}`);
+            return true;
+        }
+        addLine(p, v);
+        beep('success');
+        flash('ok', `${t('Added')}: ${p.name}${v ? ` - ${v.name}` : ''}`);
+        return true;
+    };
+
+    // Keep the scan box ready: on load, and again whenever the
+    // variant chooser closes, so the next scan lands without a click.
+    useEffect(() => { if (!variantOf) scanRef.current?.focus(); }, [variantOf]);
 
     const setQty = (key, qty) => setCart((c) => c
         .map((l) => (l.key === key ? { ...l, qty: Math.max(0, Math.min(qty, l.max)) } : l))
@@ -92,12 +171,30 @@ export default function Index({ products = [], paymentMethods = [], today = { co
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,380px)', gap: 16, alignItems: 'start' }} className="pos-grid">
                     <div>
+                        <div style={{ border: '2px solid #411550', background: '#F6F1FA', borderRadius: 14, padding: 12, marginBottom: 12 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#411550" strokeWidth="2" strokeLinecap="round"><path d="M4 7V5a2 2 0 0 1 2-2h2" /><path d="M16 3h2a2 2 0 0 1 2 2v2" /><path d="M20 17v2a2 2 0 0 1-2 2h-2" /><path d="M8 21H6a2 2 0 0 1-2-2v-2" /><line x1="7" y1="8" x2="7" y2="16" /><line x1="10.5" y1="8" x2="10.5" y2="16" /><line x1="14" y1="8" x2="14" y2="16" /><line x1="17" y1="8" x2="17" y2="16" /></svg>
+                                <input
+                                    ref={scanRef}
+                                    className="fld"
+                                    style={{ flex: 1, fontSize: 19, padding: '13px 14px', background: '#fff' }}
+                                    placeholder={t('Scan barcode here...')}
+                                    value={scan}
+                                    onChange={(e) => setScan(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); resolveScan(scan); setScan(''); } }}
+                                />
+                            </div>
+                            <div style={{ marginTop: 8, fontSize: 15, fontWeight: 600, minHeight: 22, color: scanMsg ? (scanMsg.kind === 'ok' ? '#15803D' : scanMsg.kind === 'error' ? '#B42318' : scanMsg.kind === 'warn' ? '#B54708' : '#411550') : 'var(--muted)' }}>
+                                {scanMsg ? scanMsg.text : t('Scanner ready - scan a product barcode, or type the code and press Enter.')}
+                            </div>
+                        </div>
                         <input
                             className="fld"
                             style={{ width: '100%', fontSize: 18, padding: '14px 16px', marginBottom: 14 }}
                             placeholder={t('Search product by name or code...')}
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (resolveScan(query)) setQuery(''); } }}
                         />
                         {shown.length === 0 && (
                             <div style={{ ...card, padding: 22, fontSize: 16, color: 'var(--muted)' }}>

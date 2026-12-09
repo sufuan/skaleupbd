@@ -90,6 +90,11 @@ export default function ProductFields({ data, setData, categories = [], brands =
                         </div>
                         <input className={INPUT} name="sku" placeholder={t('e.g. SKU-1002')} value={data.sku} onChange={(e) => setData('sku', e.target.value)} />
                     </div>
+                    <div className="space-y-2">
+                        <label className={LABEL}>{t('Barcode')}</label>
+                        <input className={INPUT} name="barcode" placeholder={t('e.g. 8940001234567')} value={data.barcode || ''} onChange={(e) => setData('barcode', e.target.value)} />
+                        <p className="text-xs text-muted-foreground">{t('The barcode printed on the product packet. At the POS counter, scanning it adds the product to the bill. Leave blank if there is none - the Product Code above can also be scanned.')}</p>
+                    </div>
                 </Section>
 
                 {setMode && (

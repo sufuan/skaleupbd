@@ -486,7 +486,7 @@ function EditModal({ product, categories, brands, close, allProducts = [], initi
     // would arrive empty), so forceFormData must go through POST.
     const { data, setData, post, processing, errors } = useForm({
         _method: 'PATCH',
-        name: product.name, sku: product.sku, price: product.price, cost: product.cost || '',
+        name: product.name, sku: product.sku, barcode: product.barcode || '', price: product.price, cost: product.cost || '',
         original_price: product.original_price || '', offer_price: product.offer_price || '', offer_starts_at: product.offer_starts_at || '', offer_ends_at: product.offer_ends_at || '', aliases: product.aliases || '', max_discount_pct: product.max_discount_pct ?? '', stock_qty: product.stock_qty, alert_qty: product.alert_qty,
         manage_stock: product.manage_stock, featured: product.featured, is_active: product.is_active,
         type: product.type, category_id: product.category_id || '', brand_id: product.brand_id || '',

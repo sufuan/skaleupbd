@@ -64,6 +64,7 @@ class InventoryController extends Controller
             'id' => $p->id,
             'name' => $p->name,
             'sku' => $p->sku,
+            'barcode' => $p->barcode,
             'price' => $p->price,
             'cost' => $p->cost,
             'original_price' => $p->original_price,
@@ -256,12 +257,13 @@ class InventoryController extends Controller
         ]);
     }
 
-    private function productData(Request $request): array
+    private function productData(Request $request, ?Product $ignore = null): array
     {
         $biz = $this->biz($request);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'sku' => ['nullable', 'string', 'max:120'],
+            'barcode' => ['nullable', 'string', 'max:120'],
             'price' => ['required', 'numeric', 'min:0'],
             'cost' => ['nullable', 'numeric', 'min:0'],
             'original_price' => ['nullable', 'numeric', 'min:0'],
@@ -322,6 +324,22 @@ class InventoryController extends Controller
             $data['image'] = null;
         }
         unset($data['image_url']);
+
+        // Barcode (POS scanning): trimmed, blank means none. One code
+        // can only point at ONE product in a shop - a duplicate would
+        // make a counter scan ambiguous, so it is refused here.
+        $data['barcode'] = isset($data['barcode']) ? (trim((string) $data['barcode']) ?: null) : null;
+        if ($data['barcode'] !== null) {
+            $dupe = Product::where('business_id', $biz)
+                ->where('barcode', $data['barcode'])
+                ->when($ignore, fn ($q) => $q->where('id', '!=', $ignore->id))
+                ->exists();
+            if ($dupe) {
+                throw ValidationException::withMessages([
+                    'barcode' => [__('Another product in your shop already uses this barcode.')],
+                ]);
+            }
+        }
 
         return $data;
     }
@@ -941,7 +959,7 @@ class InventoryController extends Controller
         $this->validateComponents($request, (int) $product->business_id,
             $request->boolean('components_present') && ($request->input('type') ?? $product->type) === 'combo');
         $oldImage = $product->image;
-        $data = $this->productData($request);
+        $data = $this->productData($request, $product);
         unset($data['stock_qty']); // stock changes go through Adjust, never the edit form
         $product->update($data);
         // A replaced or removed photo leaves no orphan behind (F5).
@@ -1006,6 +1024,7 @@ class InventoryController extends Controller
             $n++;
         }
         $copy->sku = $sku;
+        $copy->barcode = null; // one barcode points at one product only
         $copy->stock_qty = 0;
         $copy->reserved_qty = 0;
         $copy->save();
