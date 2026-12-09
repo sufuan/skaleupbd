@@ -132,6 +132,15 @@ class HandleInertiaRequests extends Middleware
             'storeSetup' => ($request->user() && $request->user()->business_id && ! $request->user()->is_platform_admin && Schema::hasTable('storefronts'))
                 ? ['complete' => app(\App\Services\StorefrontService::class)->storeSetupComplete((int) $request->user()->business_id)]
                 : null,
+            // Topbar points chip: the shop's live wallet balance — the
+            // same figure the Billing page shows — so a seller sees a
+            // low balance before it blocks an order, without opening
+            // Billing. Sellers only: platform admins hold no wallet
+            // (in view-as the admin is acting for the platform side of
+            // the glass, so the chip stays hidden there too).
+            'pointsBalance' => ($request->user() && ! $request->user()->is_platform_admin && $contextBiz && Schema::hasTable('business_wallets'))
+                ? app(\App\Services\TokenService::class)->balance((int) $contextBiz)
+                : null,
             // M18 merge: the Storefront sub-menu is computed server-side
             // from store state; the shell renders exactly this. In view
             // mode it is the VIEWED shop's store state (ধাপ ৩).

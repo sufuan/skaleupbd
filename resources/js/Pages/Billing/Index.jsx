@@ -58,7 +58,9 @@ function PendingClaimCard({ claim, paymentInstructions, platformPayment }) {
             <div style={{ fontSize: 15.5, fontWeight: 700, marginBottom: 6 }}>{t('Your pending payment')}</div>
             <ClaimBreakdown claim={claim} />
             <Link href={`/billing/pay/${claim.id}`} style={{ display: 'inline-block', marginTop: 14, background: '#E2136E', color: '#fff', fontWeight: 700, fontSize: 16, padding: '12px 28px', borderRadius: 10, textDecoration: 'none' }}>{t('Pay Now with bKash')}</Link>
-            <div style={{ fontSize: 12.5, marginTop: 8 }}>{t('Pay online now - or pay by hand to the numbers below and submit the details manually.')}</div>
+            <div style={{ fontSize: 12.5, marginTop: 8 }}>{(platformPayment && platformPayment.length > 0) || paymentInstructions
+                ? t('Pay online now - or pay by hand to the numbers below and submit the details manually.')
+                : t('Pay online now with the button above.')}</div>
             {platformPayment && platformPayment.length > 0 && (
                 <div style={{ background: '#fff', border: '1px solid #F0D48A', borderRadius: 8, padding: '10px 12px', marginTop: 12 }}>
                     <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>{t('Pay to these numbers (Personal)')}</div>

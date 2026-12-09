@@ -45,7 +45,7 @@ export default function Connect({ endpoint, businessPublicId, apiKey, freshKey, 
                 {tab === 'woo' && (
                     <>
                         {wooConn && <ConnectionHealthCard connectionId={wooConn.id} topUpUrl={topUpUrl || '/billing'} t={t} />}
-                        <WooConnectSection t={t} />
+                        <WooConnectSection t={t} onHistoryImported={() => router.reload({ only: ['apiOrders'], preserveScroll: true })} />
                         {wooState?.configured && (
                             <div className="card" style={{ marginTop: 16 }}>
                                 <WooStatusMapSection t={t} />

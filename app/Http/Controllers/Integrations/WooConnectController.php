@@ -250,11 +250,23 @@ class WooConnectController extends Controller
             ->whereIn('status', ['received', 'failed'])
             ->count();
 
+        // The newest order this store actually sent us — by webhook or
+        // by the connect-time history import. Both paths register the
+        // order in external_orders, so the newest linked order's own
+        // date is the truthful "last order received"; last_event_at on
+        // its own only ever moves on webhook deliveries and kept saying
+        // "None yet" after a history import had brought orders in.
+        $lastOrderAt = DB::table('external_orders')
+            ->join('orders', 'orders.id', '=', 'external_orders.order_id')
+            ->where('external_orders.connection_id', $conn->id)
+            ->max('orders.created_at');
+
         return [
             'configured'    => true,
             'status'        => $paused ? 'paused' : $conn->status,
             'site_url'      => $conn->site_url,
             'last_event_at' => $conn->last_event_at?->toIso8601String(),
+            'last_order_at' => $lastOrderAt ? \Carbon\Carbon::parse($lastOrderAt, 'UTC')->toIso8601String() : null,
             'last_success_at'=> $conn->last_success_at?->toIso8601String(),
             'failure_count' => $conn->failure_count,
             'last_error'    => $conn->last_error,

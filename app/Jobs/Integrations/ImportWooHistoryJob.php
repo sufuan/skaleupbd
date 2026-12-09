@@ -8,16 +8,16 @@ declare(strict_types=1);
 // they choose how many days of old orders to bring in — 24 hours,
 // 7 days or 30 days — and this job runs immediately, so the orders are
 // in the dashboard within minutes, not on the 15-minute reconciliation
-// cycle. Finished orders land as historical records through
+// cycle. EVERY order lands as a historical record through
 // WooCommerceOrderImporter::importHistoricalOrder (no points, no
-// stock); still-open orders (processing / on-hold) go through the
-// normal live importer, exactly as if they had just arrived.
+// stock, real Woo dates); still-open orders (processing / on-hold)
+// land as Pending there, and the seller approves them from the
+// dashboard — approval is where stock reservation happens.
 
 namespace App\Jobs\Integrations;
 
 use App\Models\IntegrationConnection;
 use App\Services\Integrations\WooCommerceClient;
-use App\Services\Integrations\WooCommerceConnectService;
 use App\Services\Integrations\WooCommerceOrderImporter;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -55,8 +55,6 @@ final class ImportWooHistoryJob implements ShouldQueue
 
             [$ck, $cs] = $this->credentials($conn);
             $after = now()->subDays($this->days)->toIso8601String();
-            $statusMap = json_decode((string) ($conn->woo_status_map ?? ''), true)
-                ?? WooCommerceConnectService::DEFAULT_STATUS_MAP;
 
             $imported = 0;
 
@@ -86,14 +84,11 @@ final class ImportWooHistoryJob implements ShouldQueue
                     $wooStatus = (string) ($wooOrder['status'] ?? '');
 
                     try {
-                        if (in_array($wooStatus, ['processing', 'on-hold'], true)) {
-                            // Still open: a live order in every sense —
-                            // the normal importer (points, stock, the
-                            // works), exactly as if it arrived today.
-                            if ($importer->importOrder($conn, $wooOrder, $statusMap)) {
-                                $imported++;
-                            }
-                        } elseif (isset(WooCommerceOrderImporter::HISTORICAL_STATUS_MAP[$wooStatus])) {
+                        // Every status the wizard brings in goes through
+                        // the historical path: no points are ever charged
+                        // for an old order, and each record keeps its real
+                        // Woo date. Open statuses land as Pending there.
+                        if (isset(WooCommerceOrderImporter::HISTORICAL_STATUS_MAP[$wooStatus])) {
                             if ($importer->importHistoricalOrder($conn, $wooOrder)) {
                                 $imported++;
                             }

@@ -62,4 +62,34 @@ class DeliveryMethodList
         }
         $this->put($biz, $list);
     }
+
+    /** The names one connection implies on its own (its label, plus the
+     *  two zone names for an API courier) — the same rule derived()
+     *  applies to the whole set. */
+    public function namesFor(CourierMethod $m): array
+    {
+        if ($m->bookingMode() === 'manual') {
+            return [$m->label()];
+        }
+
+        return [$m->label().' - Inside Dhaka', $m->label().' - Outside Dhaka'];
+    }
+
+    /** Forget one connection's names: a deleted, renamed or switched-off
+     *  courier must stop appearing in the order forms' dropdown. Only a
+     *  stored list can hold stale names (with none stored, derived()
+     *  already reflects the live connections), so a shop that never
+     *  customised its list needs no write here. */
+    public function removeForMethod(int $biz, CourierMethod $m): void
+    {
+        $saved = $this->settings->get($this->key($biz));
+        if (! is_array($saved)) {
+            return;
+        }
+        $drop = $this->namesFor($m);
+        $list = array_values(array_filter($saved, fn ($name) => ! in_array($name, $drop, true)));
+        if ($list !== array_values($saved)) {
+            $this->put($biz, $list);
+        }
+    }
 }

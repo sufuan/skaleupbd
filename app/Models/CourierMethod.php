@@ -134,7 +134,17 @@ class CourierMethod extends Model
     /** The one inside-Dhaka test every charge and zone label reads. */
     public static function isInsideDhaka(?string $district): bool
     {
-        return strtolower(trim((string) $district)) === 'dhaka';
+        $d = strtolower(trim((string) $district));
+        if ($d === '') {
+            return false;
+        }
+        if (str_contains($d, 'dhaka')) {
+            return true;
+        }
+        // WooCommerce sends the ISO state code instead of the district
+        // name (its Bangladesh state list maps BD-13 to Dhaka), and the
+        // order's district column keeps that string — "BD-13" is Dhaka.
+        return preg_replace('/[^a-z0-9]/', '', $d) === 'bd13';
     }
 
     public function chargeFor(?string $district): float

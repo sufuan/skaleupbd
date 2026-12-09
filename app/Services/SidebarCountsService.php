@@ -2,13 +2,13 @@
 
 namespace App\Services;
 
+use App\Models\Business;
 use App\Models\ChatMessage;
 use App\Models\CallLog;
 use App\Models\Conversation;
 use App\Models\AppNotification;
 use App\Models\Order;
 use App\Models\Purchase;
-use App\Models\SellerPaymentClaim;
 use App\Models\SidebarSeen;
 use App\Models\User;
 use App\Models\WorkTask;
@@ -25,6 +25,10 @@ use Illuminate\Support\Facades\Schema;
  *   purchases_toreceive  → Purchase → Purchases       (watermarked)
  *   work_control         → Work Inbox → Work Control  (watermarked)
  *   sellers_pending      → Sellers → Seller Verification, platform only (watermarked)
+ *                          (counts businesses awaiting approval — the same
+ *                          figure the Sellers page banner shows; it used to
+ *                          count pending payment claims, so the badge stayed
+ *                          lit after the last seller was approved)
  *   notifications_unread → topbar bell                (real read state)
  *
  * A watermarked count = matching rows that arrived after the user's
@@ -114,9 +118,9 @@ class SidebarCountsService
             'work_control' => $biz && Schema::hasTable('work_tasks')
                 ? $this->afterWatermark(WorkTask::where('business_id', $biz)->whereIn('status', WorkTask::OPEN_STATUSES), $seen['work_control'] ?? null)->count()
                 : 0,
-            'sellers_pending' => $user?->is_platform_admin && Schema::hasTable('seller_payment_claims')
+            'sellers_pending' => $user?->is_platform_admin && Schema::hasTable('businesses')
                 ? $this->afterWatermark(
-                    SellerPaymentClaim::whereIn('status', [SellerPaymentClaim::PENDING_PAYMENT, SellerPaymentClaim::PENDING_REVIEW]),
+                    Business::where('status', 'pending'),
                     $seen['sellers_pending'] ?? null,
                 )->count()
                 : 0,
@@ -151,7 +155,7 @@ class SidebarCountsService
             'orders_list', 'delivery_ready' => Schema::hasTable('orders') ? (int) Order::max('id') : 0,
             'purchases_toreceive' => Schema::hasTable('purchases') ? (int) Purchase::max('id') : 0,
             'work_control' => Schema::hasTable('work_tasks') ? (int) WorkTask::max('id') : 0,
-            'sellers_pending' => Schema::hasTable('seller_payment_claims') ? (int) SellerPaymentClaim::max('id') : 0,
+            'sellers_pending' => Schema::hasTable('businesses') ? (int) Business::max('id') : 0,
             default => 0,
         };
 

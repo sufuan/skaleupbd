@@ -6,8 +6,9 @@ import Spinner from '@/Components/Spinner';
 /**
  * The Send to Courier modal (§10.7b) - shared by Ready to Ship and the
  * Order Detail page. Lists the couriers configured in Settings,
- * pre-selects the Suggested one with its reason, asks for a CN number
- * for manual couriers, and books only when Send is pressed.
+ * pre-selects the courier already chosen on the order (falling back to
+ * the Suggested one, with its reason), asks for a CN number for manual
+ * couriers, and books only when Send is pressed.
  * Implemented couriers the shop has not connected yet stay visible as
  * "Not connected" cards with a Connect link - showing only connected
  * ones read as "the others are not supported" (owner, 2026-12-02).
@@ -16,7 +17,17 @@ import Spinner from '@/Components/Spinner';
  */
 export default function SendCourierModal({ order, methods, unconnected = [], suggestedId = null, suggestedReason = null, onClose }) {
     const suggested = methods.find((m) => m.id === suggestedId) || methods.find((m) => m.suggested);
-    const [methodId, setMethodId] = useState(suggested?.id ?? methods[0]?.id ?? null);
+    // The courier already chosen on the order (its delivery method is
+    // the method label, with " - Inside/Outside Dhaka" appended for API
+    // couriers) wins the pre-selection — the shop's default/suggested
+    // courier is only the fallback when the order names none. Longest
+    // label wins so "Manual (Other)" beats a shorter "Manual" prefix.
+    const chosen = order?.delivery_method
+        ? methods
+            .filter((m) => order.delivery_method === m.label || order.delivery_method.startsWith(`${m.label} - `))
+            .sort((a, b) => b.label.length - a.label.length)[0] ?? null
+        : null;
+    const [methodId, setMethodId] = useState(chosen?.id ?? suggested?.id ?? methods[0]?.id ?? null);
     const [cn, setCn] = useState('');
     const [storeId, setStoreId] = useState(null);
     const [sending, setSending] = useState(false);
@@ -102,11 +113,14 @@ export default function SendCourierModal({ order, methods, unconnected = [], sug
                         </div>
 
                         {selected?.booking_mode === 'manual' && (
-                            <div className="frow mt16">
-                                <label className="fl">{t('CN Number')}</label>
-                                <input className="inp" value={cn} onChange={(e) => setCn(e.target.value)}
-                                    placeholder={t('Write the CN number from the courier')} />
-                            </div>
+                            <>
+                                <div className="frow mt16">
+                                    <label className="fl">{t('CN Number')}</label>
+                                    <input className="inp" value={cn} onChange={(e) => setCn(e.target.value)}
+                                        placeholder={t('Write the CN number from the courier')} />
+                                </div>
+                                <p className="sm mut" style={{ marginTop: 6 }}>{t('Enter the courier CN / tracking number to continue.')}</p>
+                            </>
                         )}
 
                         {selected && selected.stores && selected.stores.length > 0 && (

@@ -139,9 +139,33 @@ class CourierSettingsController extends Controller
         ]);
         $method->update(['webhook_url' => url('/api/webhooks/' . strtolower($method->courier_type) . '/dm/' . $method->id)]);
         $this->logCourierChange($request, $method, null);
+        // Saving an API courier proves the credentials against the
+        // courier itself before the connection may call itself
+        // Connected: a failed check saves the row switched off, with
+        // the reason flashed back. Manual couriers have no API to
+        // check against and are exempt.
+        $failure = $this->credentialCheckFailure($method);
+        if ($failure !== null) {
+            $method->update(['is_active' => false]);
+        }
         $this->syncMethodList($request);
 
-        return back()->with('success', __('Courier saved'));
+        return $failure !== null
+            ? back()->with('error', $failure)
+            : back()->with('success', __('Courier saved'));
+    }
+
+    /** The driver's own verdict on a courier's saved credentials: the
+     *  failure message to show the seller, or null when the courier
+     *  checks out (or is manual, where no check exists). */
+    private function credentialCheckFailure(CourierMethod $method): ?string
+    {
+        if ($method->bookingMode() !== 'api') {
+            return null;
+        }
+        $result = DriverFactory::for($method)->testConnection($method);
+
+        return $result['ok'] ? null : __('Could not connect - check the API key and secret.');
     }
 
     public function update(Request $request, CourierMethod $courier)
@@ -180,6 +204,7 @@ class CourierSettingsController extends Controller
             }
         }
         $oldSnapshot = $this->courierSnapshot($courier);
+        $before = clone $courier;
         $courier->update([
             'name' => $data['name'],
             'charge_inside_dhaka' => $data['charge_inside_dhaka'] ?? 0,
@@ -187,7 +212,29 @@ class CourierSettingsController extends Controller
             'default_shipping_note' => $data['default_shipping_note'] ?? null,
             'credentials' => $creds,
         ]);
+        // A renamed courier's old names leave the order forms' list;
+        // syncMethodList below adds the new ones.
+        if ($before->label() !== $courier->label()) {
+            app(\App\Services\DeliveryMethodList::class)->removeForMethod($courier->business_id, $before);
+        }
         $this->logCourierChange($request, $courier, $oldSnapshot);
+        // The same save-time proof as a fresh connection: credentials
+        // the courier rejects switch the connection off instead of
+        // leaving it falsely Connected.
+        $failure = $this->credentialCheckFailure($courier);
+        if ($failure !== null) {
+            $courier->update(['is_active' => false]);
+            $this->syncMethodList($request);
+
+            return back()->with('error', $failure);
+        }
+        // A save that carried fresh credentials and passes the check
+        // turns the connection back on (an earlier failed check may
+        // have left it off); a charges-only edit never reactivates a
+        // courier the seller deliberately switched off.
+        if (! $courier->is_active && collect($data['credentials'] ?? [])->contains(fn ($v) => filled($v))) {
+            $courier->update(['is_active' => true]);
+        }
         $this->syncMethodList($request);
 
         return back()->with('success', __('Courier saved'));
@@ -196,6 +243,11 @@ class CourierSettingsController extends Controller
     public function toggle(Request $request, CourierMethod $courier)
     {
         abort_unless($courier->business_id === $this->businessId($request), 404);
+        if ($courier->is_active) {
+            // Switching off removes the courier from the order forms'
+            // list too; switching back on re-adds it via the sync.
+            app(\App\Services\DeliveryMethodList::class)->removeForMethod($courier->business_id, $courier);
+        }
         $courier->update(['is_active' => ! $courier->is_active]);
         $this->syncMethodList($request);
 
@@ -239,6 +291,9 @@ class CourierSettingsController extends Controller
         if ($inFlight) {
             return back()->with('error', __('This courier still has booked or in-transit parcels - it cannot be removed until they are delivered, returned or cancelled'));
         }
+        // The deleted courier's names leave the order forms' dropdown
+        // with it (the sync alone only ever adds names).
+        app(\App\Services\DeliveryMethodList::class)->removeForMethod($courier->business_id, $courier);
         $courier->delete();
         $this->syncMethodList($request);
 

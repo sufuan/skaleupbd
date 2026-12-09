@@ -5,9 +5,10 @@
 // days of old WooCommerce orders to bring in (24 hours / 7 days /
 // 30 days / none) and the import runs immediately. Covers the wizard
 // endpoint (validation, "only new orders", dispatch) and the job
-// itself: finished orders land as records with their real Woo dates
-// and totals — no points charged, no stock moved — while still-open
-// orders go through the normal live importer.
+// itself: EVERY imported old order lands as a record with its real
+// Woo date and total — no points charged, no stock moved. Still-open
+// orders (processing / on-hold) land as Pending the same way; the
+// seller approves them from the dashboard afterwards.
 
 namespace Tests\Feature;
 
@@ -22,6 +23,7 @@ use App\Services\TokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Inertia\Testing\AssertableInertia as Assert;
 use Mockery;
 use Tests\TestCase;
 
@@ -104,7 +106,7 @@ class WooHistoryImportTest extends TestCase
 
     // ------------------------------------------------------------------ the job
 
-    public function test_job_imports_finished_orders_as_records_and_open_orders_live(): void
+    public function test_job_imports_every_order_as_a_record_and_charges_no_points(): void
     {
         app(TokenService::class)->manualCredit(1, 10, 'test grant', null);
         $conn = $this->makeConnection();
@@ -162,12 +164,19 @@ class WooHistoryImportTest extends TestCase
         $this->assertEquals(760.0, (float) $delivered->grand_total);
         $this->assertEquals(760.0, (float) $delivered->advance);
 
-        // Points: exactly one deduction happened — the live (processing)
-        // import's. The historical record charged nothing.
-        $this->assertSame(9, app(TokenService::class)->balance(1));
+        // The still-open order landed the same way: a Pending record
+        // wearing its own Woo date, waiting for the seller's approval.
+        $pending = Order::where('external_ref', 'woo:9002')->first();
+        $this->assertNotNull($pending);
+        $this->assertSame('Pending', $pending->status);
+        $this->assertSame('2026-11-28 09:00:00', $pending->created_at->format('Y-m-d H:i:s'));
 
-        // Stock: the completed order moved nothing, and the open order
-        // landed Pending (the default map), which reserves nothing.
+        // Points: NO imported old order ever deducts — the wallet is
+        // exactly where the grant left it.
+        $this->assertSame(10, app(TokenService::class)->balance(1));
+
+        // Stock: neither record moved anything; a Pending record
+        // reserves nothing (reservation happens at approval).
         $freshProduct = $product->fresh();
         $this->assertSame(10, (int) $freshProduct->stock_qty);
         $this->assertSame(0, (int) $freshProduct->reserved_qty);
@@ -189,6 +198,55 @@ class WooHistoryImportTest extends TestCase
         (new ImportWooHistoryJob($conn->id, 30))->handle(app(WooCommerceOrderImporter::class), $clientAgain);
 
         $this->assertSame($orderCount, Order::count());
-        $this->assertSame(9, app(TokenService::class)->balance(1));
+        $this->assertSame(10, app(TokenService::class)->balance(1));
+    }
+
+    // ------------------------------------------------------------------ state payload (A2)
+
+    public function test_state_reports_the_last_order_the_history_import_brought_in(): void
+    {
+        $conn = $this->makeConnection();
+
+        $completed = [
+            'id' => 9010, 'status' => 'completed',
+            'date_created_gmt' => '2026-11-25T10:15:00',
+            'date_completed_gmt' => '2026-11-26T12:00:00',
+            'payment_method' => 'cod', 'payment_method_title' => 'Cash on delivery',
+            'customer_note' => '',
+            'billing' => [
+                'first_name' => 'Hist', 'last_name' => 'Buyer', 'phone' => '01722222222',
+                'address_1' => 'House 9, Road 3', 'city' => 'Dhaka', 'state' => '',
+            ],
+            'line_items' => [
+                ['product_id' => 777, 'variation_id' => 0, 'name' => 'Cotton Panjabi', 'sku' => '', 'quantity' => 1, 'subtotal' => '1250'],
+            ],
+            'discount_total' => '0', 'shipping_total' => '60', 'total' => '1310',
+        ];
+
+        $client = Mockery::mock(WooCommerceClient::class);
+        $client->shouldReceive('getOrdersCreatedAfter')->andReturn([$completed], []);
+
+        (new ImportWooHistoryJob($conn->id, 30))->handle(app(WooCommerceOrderImporter::class), $client);
+
+        $imported = Order::where('external_ref', 'woo:9010')->first();
+        $this->assertNotNull($imported);
+
+        // The Connect health card's "Last order received" comes from the
+        // state payload: it must name the imported order's own Woo date,
+        // not stay at "None yet" just because no webhook ever fired.
+        $this->actingAs($this->seller())
+            ->getJson('/storefront/integrations/woo')
+            ->assertOk()
+            ->assertJsonPath('last_order_at', '2026-11-25T10:15:00+00:00');
+
+        // And the page's "Latest orders from your website" table (an
+        // Inertia prop on a fresh page load) lists the imported order.
+        $this->actingAs($this->seller())
+            ->get('/storefront/connect')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Storefront/Connect')
+                ->where('apiOrders.0.invoice', $imported->invoice_no)
+                ->where('apiOrders.0.total', 1310));
     }
 }

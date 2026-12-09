@@ -575,6 +575,11 @@ export default function AppLayout({ children }) {
                     {topbar.order_list && <Link href="/orders" className="tb-item tb-hide-sm"><I d={P.file} size={15} /> {t('Order List')}</Link>}
                     {topbar.send_message && <Link href="/messages/inbox" className="tb-item tb-hide-sm"><I d={P.send} size={15} /> {t('Send Message')}</Link>}
                     <div className="tb-right">
+                        {props.pointsBalance !== null && props.pointsBalance !== undefined && (
+                            <Link href="/billing" className="tb-item" title={t('Points & Billing')} style={{ background: 'var(--chip)', borderRadius: 20, fontWeight: 600, whiteSpace: 'nowrap', padding: '6px 12px' }}>
+                                {Number(props.pointsBalance).toLocaleString('en-IN')} {t('points')}
+                            </Link>
+                        )}
                         <LanguageSwitcher />
                         <PushControl />
                         <button className="ask-btn" onClick={() => setAskOpen(true)}>✦ {t('Ask Scalenow Bd')}</button>

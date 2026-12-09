@@ -44,7 +44,7 @@ function when(iso) {
     return iso ? new Date(iso).toLocaleString() : null;
 }
 
-export default function WooConnectSection({ t }) {
+export default function WooConnectSection({ t, onHistoryImported }) {
     const [data, setData] = useState(null);
     const [form, setForm] = useState({ site_url: '', consumer_key: '', consumer_secret: '' });
     const [busy, setBusy] = useState(false);
@@ -95,6 +95,21 @@ export default function WooConnectSection({ t }) {
         const iv = setInterval(() => { load(); }, 8000);
         return () => clearInterval(iv);
     }, [data?.history_status, load]);
+
+    // When the import lands, tell the page once: page-level props fed
+    // by the same orders (the "Latest orders from your website" table)
+    // can then refresh themselves instead of showing the pre-import
+    // snapshot until a manual reload.
+    const historyDoneNotified = useRef(false);
+    useEffect(() => {
+        if (data?.history_status === 'queued' || data?.history_status === 'running') {
+            historyDoneNotified.current = false;
+        }
+        if (data?.history_status === 'done' && !historyDoneNotified.current) {
+            historyDoneNotified.current = true;
+            if (onHistoryImported) onHistoryImported();
+        }
+    }, [data?.history_status, onHistoryImported]);
 
     const run = async (fn) => {
         setBusy(true);
@@ -213,7 +228,7 @@ export default function WooConnectSection({ t }) {
                         </div>
                         <div>
                             <div className="lbl">{t('Last order received')}</div>
-                            <div style={{ fontWeight: 700, fontSize: 20 }}>{when(data.last_event_at) || t('None yet')}</div>
+                            <div style={{ fontWeight: 700, fontSize: 20 }}>{when(data.last_order_at) || when(data.last_event_at) || t('None yet')}</div>
                         </div>
                         <div>
                             <div className="lbl">{t('Last success')}</div>

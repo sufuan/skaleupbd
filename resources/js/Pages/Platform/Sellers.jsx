@@ -30,7 +30,9 @@ export default function Sellers({ sellers, q, pendingApprovals }) {
             <div style={{ fontSize: 13, color: 'var(--muted)', margin: '6px 0 12px' }}>{t('These are the shops that buy the Scalenow Bd service - our customers.')}</div>
             {pendingApprovals > 0 && (
                 <div style={{ background: '#FFF7E6', border: '1px solid #F0D9A8', borderRadius: 10, padding: '10px 14px', fontSize: 14, marginBottom: 12 }}>
-                    <b>{pendingApprovals}</b> {t('seller(s) are waiting for approval. Open a seller and use Approve or Reject.')}
+                    <b>{pendingApprovals}</b> {pendingApprovals === 1
+                        ? t('seller is waiting for approval. Open the seller and use Approve or Reject.')
+                        : t('sellers are waiting for approval. Open a seller and use Approve or Reject.')}
                 </div>
             )}
 

@@ -5,7 +5,7 @@ import { StatusPill } from '@/Pages/Orders/ui';
 import { t } from '@/lib/i18n';
 
 const TABS = [['parcels', 'All Parcels'], ['returns', 'Return Management'], ['analysis', 'Return Analysis'], ['entry', 'Courier Entry'], ['settings', 'Courier Settings']];
-const STATUS_PILLS = ['In Transit', 'Assigned for Delivery', 'Cancelled', 'Pending Entry', 'Return Pending', 'Returned', 'Damage & Lost'];
+const STATUS_PILLS = ['In Transit', 'Assigned for Delivery', 'Delivered', 'Cancelled', 'Pending Entry', 'Return Pending', 'Returned', 'Damage & Lost'];
 const CALL_SLOTS = ['10AM', '1PM', '4PM', '7PM'];
 const CALL_STATUSES = ['Not called', 'CONNECTED', 'NO ANSWER', 'BUSY', 'SWITCHED OFF', 'WRONG NUMBER'];
 const RETURN_TAGS = ['Returned with Delivery Charge', 'Customer Fraud', 'Courier Fraud', 'Parcel Check & Return Without Delivery Charge'];

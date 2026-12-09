@@ -16,11 +16,14 @@
 //   - external_orders row is upserted with the WooCommerce order ID.
 //
 // importHistoricalOrder() is the deliberate exception (owner order
-// 2026-12-09): old FINISHED orders the seller chose to bring in at
-// connect time land as pure records — real Woo dates and totals, so the
-// books reconcile — written directly, with NO point deduction, NO stock
-// movement, NO notification and NO fraud check. Still-open orders never
-// come through here; ImportWooHistoryJob sends those to importOrder().
+// 2026-12-09): old orders the seller chose to bring in at connect time
+// land as pure records — real Woo dates and totals, so the books
+// reconcile — written directly, with NO point deduction, NO stock
+// movement, NO notification and NO fraud check. That applies to EVERY
+// imported old order, finished or still open: an open one (processing /
+// on-hold) lands as Pending here, and only when the seller later
+// approves it does the normal pipeline (stock reservation) take over.
+// ImportWooHistoryJob routes all statuses through it.
 
 namespace App\Services\Integrations;
 
@@ -38,16 +41,21 @@ use Illuminate\Support\Str;
 class WooCommerceOrderImporter
 {
     /**
-     * Woo statuses that are finished — the order will never move again —
-     * mapped to the status the historical record carries here. Any other
-     * Woo status is not historical: importHistoricalOrder() returns null.
+     * Woo statuses the history import accepts, mapped to the status the
+     * record carries here. Finished statuses land as their final state;
+     * still-open ones (processing / on-hold / pending) land as Pending —
+     * the platform-wide Woo landing rule — and the seller approves them
+     * from there. Any other Woo status is not imported by the history
+     * path: importHistoricalOrder() returns null.
      */
     public const HISTORICAL_STATUS_MAP = [
-        'completed' => 'Delivered',
-        'cancelled' => 'Cancelled',
-        'refunded'  => 'Cancelled',
-        'failed'    => 'Cancelled',
-        'pending'   => 'Pending',
+        'completed'  => 'Delivered',
+        'cancelled'  => 'Cancelled',
+        'refunded'   => 'Cancelled',
+        'failed'     => 'Cancelled',
+        'pending'    => 'Pending',
+        'processing' => 'Pending',
+        'on-hold'    => 'Pending',
     ];
 
     public function __construct(
@@ -157,7 +165,7 @@ class WooCommerceOrderImporter
     // ------------------------------------------------------------------ historical import
 
     /**
-     * Import one FINISHED WooCommerce order as a historical record.
+     * Import one old WooCommerce order as a historical record.
      *
      * The order row is written directly (never through OrderService::create):
      * these orders were placed, paid for and settled on the seller's own
@@ -168,8 +176,9 @@ class WooCommerceOrderImporter
      * external_orders exactly like a live import, so webhooks and the
      * reconciliation sweep never bring it in a second time.
      *
-     * @return int|null  our order id, or null when the status is not a
-     *                   finished one (or the payload has no order id)
+     * @return int|null  our order id, or null when the status is not one
+     *                   the history import takes (or the payload has no
+     *                   order id)
      */
     public function importHistoricalOrder(IntegrationConnection $conn, array $wooOrder): ?int
     {
@@ -182,7 +191,7 @@ class WooCommerceOrderImporter
 
         $ourStatus = self::HISTORICAL_STATUS_MAP[$wooStatus] ?? null;
         if (! $ourStatus) {
-            return null; // still open — the live import path owns it
+            return null; // not a status the history import takes
         }
 
         // --- Already here? Hand back the known id, like importOrder().

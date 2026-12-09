@@ -99,6 +99,7 @@ class DeliveryController extends Controller
                 'items_count' => (int) $o->items->sum('qty'),
                 'items_label' => $o->items->map(fn ($i) => $i->name . ' × ' . $i->qty)->implode(', '),
                 'cod' => $o->codAmount(), 'status' => $o->status,
+                'delivery_method' => $o->delivery_method,
                 'waiting' => $waiting,
                 'booking_status' => $o->booking_status,
                 'last_error' => $o->bookingLogs()->where('booking_status', 'failed')->latest()->value('error'),
@@ -202,6 +203,7 @@ class DeliveryController extends Controller
         $counts = [
             'In Transit' => (clone $base)->where('status', 'Shipped')->where(fn ($q) => $q->whereNull('courier_status')->orWhereNotIn('courier_status', ['Assigned for Delivery']))->count(),
             'Assigned for Delivery' => (clone $base)->where('status', 'Shipped')->where('courier_status', 'Assigned for Delivery')->count(),
+            'Delivered' => (clone $base)->where('status', 'Delivered')->count(),
             'Cancelled' => (clone $base)->where('status', 'Cancelled')->count(),
             'Pending Entry' => (clone $base)->where('status', 'Shipped')->whereNull('tracking_id')->count(),
             'Return Pending' => (clone $base)->where('status', 'Shipped')->whereNotNull('return_tag')->count(),
@@ -214,6 +216,7 @@ class DeliveryController extends Controller
         match ($status) {
             'In Transit' => $query->where('status', 'Shipped')->where(fn ($q) => $q->whereNull('courier_status')->orWhereNotIn('courier_status', ['Assigned for Delivery'])),
             'Assigned for Delivery' => $query->where('status', 'Shipped')->where('courier_status', 'Assigned for Delivery'),
+            'Delivered' => $query->where('status', 'Delivered'),
             'Cancelled' => $query->where('status', 'Cancelled'),
             'Pending Entry' => $query->where('status', 'Shipped')->whereNull('tracking_id'),
             'Return Pending' => $query->where('status', 'Shipped')->whereNotNull('return_tag'),
@@ -238,7 +241,11 @@ class DeliveryController extends Controller
                 ->when(strlen($digits) >= 3, fn ($w) => $w->orWhere('customer_phone', 'like', "%{$digits}%")));
         }
         if ($filters['courier'] !== '') {
-            $query->whereHas('courierMethod', fn ($q) => $q->where('courier_type', $filters['courier']));
+            // The filter names one of the shop's courier methods (its
+            // id): two manual couriers share the OTHERS type, so keying
+            // on courier_type collapsed them into a single
+            // "Manual (Other)" option that could not tell them apart.
+            $query->where('courier_method_id', (int) $filters['courier']);
         }
         $parcels = $query->latest('shipped_at')->get()->map(fn (Order $o) => [
             'id' => $o->id, 'invoice' => $o->invoice, 'customer_name' => $o->customer_name, 'customer_phone' => $o->customer_phone,
@@ -277,8 +284,10 @@ class DeliveryController extends Controller
                 'at' => DhakaTime::fmt($l->created_at, 'd M, h:i A'),
             ])->all();
 
-        $couriers = $methods->pluck('courier_type')->unique()
-            ->map(fn ($ty) => ['value' => $ty, 'label' => \App\Models\CourierMethod::LABELS[$ty] ?? $ty])->values()->all();
+        // One filter option per courier method the shop actually has,
+        // under its own name (the same methods the order forms list).
+        $couriers = $methods
+            ->map(fn (CourierMethod $m) => ['value' => (string) $m->id, 'label' => $m->label()])->values()->all();
         $incharges = (clone $base)->whereNotNull('in_charge')->where('in_charge', '!=', '')->distinct()->pluck('in_charge')->values()->all();
 
         return Inertia::render('Delivery/Parcels', [

@@ -549,7 +549,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
             </div>
 
             {sendOpen && (
-                <SendCourierModal order={{ id: order.id, invoice: order.invoice, customer_name: order.customer_name, cod: order.due }}
+                <SendCourierModal order={{ id: order.id, invoice: order.invoice, customer_name: order.customer_name, cod: order.due, delivery_method: order.delivery_method }}
                     methods={courierMethods} unconnected={unconnectedCouriers} onClose={() => setSendOpen(false)} />
             )}
             {approveOpen && (
@@ -557,7 +557,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                     <div className="modal" onClick={(e) => e.stopPropagation()}>
                         <h3>{t('Approve this order?')}</h3>
                         <p className="sm" style={{ marginTop: 8 }}>
-                            {order.invoice} {t('will move to Ready to Ship (Delivery). Stock for')} {order.items.length} {t('product(s)')} ({order.items.reduce((a, i) => a + i.qty, 0)} {t('pcs in total')}) {t('will be reserved, and packing can begin.')}
+                            {order.invoice} {t('will move to Processing, and stock for')} {order.items.length} {t('product(s)')} ({order.items.reduce((a, i) => a + i.qty, 0)} {t('pcs in total')}) {t('will be reserved for it.')}
                         </p>
                         {risky && <p className="sm" style={{ color: 'var(--bad)', fontWeight: 700, marginTop: 8 }}>{t('Red alert: the courier network flags this customer as risky. Consider taking advance payment first.')}</p>}
                         <div className="kv mt16"><span>{t('Customer')}</span><b>{order.name}</b></div>
