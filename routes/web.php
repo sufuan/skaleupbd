@@ -115,6 +115,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
     Route::get('/orders/create', [OrderController::class, 'create'])->name('orders.create');
     Route::post('/orders', [OrderController::class, 'store'])->name('orders.store');
+    Route::post('/orders/bulk-status', [OrderController::class, 'bulkStatus'])->name('orders.bulkStatus');
     Route::get('/orders/export', [OrderController::class, 'export'])->name('orders.export');
     Route::get('/orders/next', [OrderController::class, 'next'])->name('orders.next');
     Route::get('/orders/autopick', [OrderToolsController::class, 'autopick'])->name('orders.autopick');

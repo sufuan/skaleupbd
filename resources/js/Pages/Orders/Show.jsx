@@ -113,11 +113,23 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
     let formOpts = {};
     try { formOpts = JSON.parse(localStorage.getItem('skaleup_order_form_options') || '{}'); } catch (e) { formOpts = {}; }
     const courierOrder = formOpts.courier_order || ['Pathao', 'Steadfast', 'RedX', 'CarryBee'];
-    const perCourierSorted = Object.entries(customer.per_courier || {}).sort((a, b) => {
-        const ia = courierOrder.findIndex((c) => c.toLowerCase() === a[0].toLowerCase());
-        const ib = courierOrder.findIndex((c) => c.toLowerCase() === b[0].toLowerCase());
-        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-    });
+    const perCourierSorted = Object.entries(customer.per_courier || {})
+        // A courier this shop has never delivered with (total 0 - e.g.
+        // every WooCommerce-imported order, which carries no delivery
+        // method) would render as a dead "Not checked" card and make
+        // the fraud section look broken; only couriers with this
+        // customer's own history get a card.
+        .filter(([, v]) => (v.total ?? 0) > 0)
+        .sort((a, b) => {
+            const ia = courierOrder.findIndex((c) => c.toLowerCase() === a[0].toLowerCase());
+            const ib = courierOrder.findIndex((c) => c.toLowerCase() === b[0].toLowerCase());
+            return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        });
+    // The courier-network fraud check can only answer when the shop
+    // has an API courier connected with its own account; with none
+    // connected the section below says so plainly instead of leaving
+    // a silent gap where the network figures would sit.
+    const hasNetworkCourier = (courierMethods || []).some((m) => ['STEADFAST', 'PATHAO', 'ECOURIER'].includes(m.type));
     // The page adapts to the viewer's staff ticks - a view-only staff
     // member is never offered a button the server would 403.
     const ticks = usePage().props.auth?.permission_ticks || {};
@@ -240,6 +252,13 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                                     <span key={i} className="sm" style={{ marginRight: 12 }}>{n.courier} <b>{n.rate !== null && n.rate !== undefined ? `${Math.round(n.rate)}%` : (n.label || t('Not checked'))}</b></span>
                                 ))}
                                 <div className="sm mut" style={{ marginTop: 4 }}>{t("The network figure is the headline - it comes from the couriers' own records for this phone.")}</div>
+                            </div>
+                        )}
+                        {!(customer.network?.length > 0) && !hasNetworkCourier && (
+                            <div className="odx-card" style={{ padding: '12px 18px' }}>
+                                <span className="sm b">{t('Courier network check')}: </span>
+                                <span className="sm">{t('Off - no courier account is connected for this shop, so there is no network success rate for this customer yet.')}</span>
+                                <div style={{ marginTop: 6 }}><Link className="mini-link" href="/settings">{t('Connect Steadfast or Pathao')}</Link></div>
                             </div>
                         )}
 

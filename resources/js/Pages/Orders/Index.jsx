@@ -106,7 +106,12 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
     const [showFilter, setShowFilter] = useState(false);
     const [adv, setAdv] = useState({ from: filters.from || '', to: filters.to || '', source: filters.source || '', product_code: filters.product_code || '' });
     const [selected, setSelected] = useState([]);
+    const [bulkStatus, setBulkStatus] = useState('Processing');
     const [callTarget, setCallTarget] = useState(null);
+    const applyBulk = () => {
+        if (bulkStatus === 'Cancelled' && !window.confirm(t('Cancel all selected orders?'))) return;
+        router.post('/orders/bulk-status', { ids: selected, status: bulkStatus }, { preserveScroll: true, onSuccess: () => setSelected([]) });
+    };
     const advCount = Object.values(adv).filter((v) => v !== '').length;
     const base = { status: filters.status, search: filters.search, per_page: filters.per_page, call: filters.call || '', from: filters.from || '', to: filters.to || '', source: filters.source || '', product_code: filters.product_code || '' };
     const go = (patch) => router.get('/orders', { ...base, ...patch }, { preserveState: true, replace: true });
@@ -150,7 +155,15 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                         ))}
                     </span>
                     <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
-                        {selected.length > 0 && <span style={{ fontSize: 13, color: '#64748B' }}>{selected.length} {t('selected')} <button className="mini-link" onClick={() => setSelected([])}>{t('Clear')}</button></span>}
+                        {selected.length > 0 && <span style={{ fontSize: 13, color: '#64748B', display: 'inline-flex', gap: 8, alignItems: 'center' }}>{selected.length} {t('selected')} <button className="mini-link" onClick={() => setSelected([])}>{t('Clear')}</button>
+                            <select value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)} aria-label={t('Move selected orders to')} style={{ padding: '7px 10px', border: '1px solid var(--field-line)', borderRadius: 8, fontSize: 13, background: 'var(--hatch-widget-surface, #fff)', color: 'inherit' }}>
+                                <option value="Processing">{t('Confirm (Processing)')}</option>
+                                <option value="Shipped">{t('Shipped')}</option>
+                                <option value="Delivered">{t('Delivered')}</option>
+                                <option value="Returned">{t('Returned')}</option>
+                                <option value="Cancelled">{t('Cancelled')}</option>
+                            </select>
+                            <button className="btn pri" onClick={applyBulk}>{t('Apply')}</button></span>}
                         <a className="btn" href={exportHref}>{t('Export CSV')}</a>
                         <Link className="btn pri" href="/orders/create">{t('New')}</Link>
                     </span>

@@ -49,7 +49,7 @@ class TokenGate
                 // CREATION (orders.store, chat drafts, storefront,
                 // API) and every other mutation stay blocked.
                 || in_array($name, [
-                    'orders.approve', 'orders.update', 'orders.superedit.save', 'orders.refundAdvance',
+                    'orders.approve', 'orders.bulkStatus', 'orders.update', 'orders.superedit.save', 'orders.refundAdvance',
                     'delivery.send', 'delivery.sendBulk', 'delivery.retry', 'delivery.changeCourier',
                     'delivery.cancelBooking', 'delivery.parcel.update', 'delivery.scan.apply', 'delivery.forceCheck',
                 ], true);

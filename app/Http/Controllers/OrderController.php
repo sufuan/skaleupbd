@@ -885,6 +885,79 @@ class OrderController extends Controller
         return back()->with('success', __('Order :invoice approved', ['invoice' => $order->invoice_no]));
     }
 
+    // Bulk status change from the orders list (owner order 2026-12-09):
+    // tick several orders, pick a target status, move them all in one
+    // go instead of opening each order one by one. Every order moves
+    // through the same services the single-order buttons use - Confirm
+    // is approve() itself, stock reservation and all - and a move the
+    // single flow would refuse (backwards, or out of a settled state)
+    // is skipped, never forced. The flash reports both counts.
+    public function bulkStatus(Request $request): RedirectResponse
+    {
+        $biz = $this->businessId($request);
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:100'],
+            'ids.*' => ['integer'],
+            'status' => ['required', 'in:Processing,Shipped,Delivered,Returned,Cancelled'],
+        ]);
+        $to = $data['status'];
+        $orders = Order::where('business_id', $biz)->whereIn('id', $data['ids'])->get();
+
+        $moved = 0;
+        $skipped = 0;
+        $firstError = null;
+        foreach ($orders as $order) {
+            $from = $order->status;
+            if ($from === $to) {
+                $skipped++;
+                continue;
+            }
+            try {
+                if ($to === 'Processing') {
+                    // Confirm is the Approve button: only a Pending or
+                    // Incomplete order can be confirmed.
+                    if (! in_array($from, ['Pending', 'Incomplete'], true)) {
+                        $skipped++;
+                        continue;
+                    }
+                    $this->orders->approve($order, $request->user());
+                } else {
+                    $allowedFrom = [
+                        'Shipped' => ['Processing'],
+                        'Delivered' => ['Processing', 'Shipped'],
+                        'Returned' => ['Shipped', 'Delivered'],
+                        'Cancelled' => ['Pending', 'Processing', 'Shipped'],
+                    ][$to];
+                    if (! in_array($from, $allowedFrom, true)) {
+                        $skipped++;
+                        continue;
+                    }
+                    $this->orders->changeStatus($order, $to, $request->user(), $to === 'Cancelled' ? 'Customer Request' : 'Bulk status change');
+                }
+                $moved++;
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                $skipped++;
+                $firstError ??= collect($e->errors())->flatten()->first();
+            }
+        }
+        // Ids that are not this shop's orders count as skipped too.
+        $skipped += count($data['ids']) - $orders->count();
+
+        if ($moved === 0) {
+            return back()->with('error', $firstError ?? __('None of the selected orders could be moved to :status.', ['status' => $to]));
+        }
+
+        $message = __(':moved orders moved to :status', ['moved' => $moved, 'status' => $to]);
+        if ($skipped > 0) {
+            $message .= ' · '.__(':skipped skipped', ['skipped' => $skipped]);
+            if ($firstError) {
+                $message .= ' ('.$firstError.')';
+            }
+        }
+
+        return back()->with('success', $message);
+    }
+
     public function sendSms(Request $request, Order $order): RedirectResponse
     {
         $this->own($request, $order);

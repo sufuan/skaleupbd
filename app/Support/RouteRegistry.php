@@ -226,6 +226,7 @@ class RouteRegistry
         'orders.index' => ['shop', 'orders', 'view'],
         'orders.create' => ['shop', 'orders', 'edit'],
         'orders.store' => ['shop', 'orders', 'edit'],
+        'orders.bulkStatus' => ['shop', 'orders', 'edit'],
         'orders.export' => ['shop', 'orders', 'export'],
         'orders.next' => ['shop', 'orders', 'view'],
         'orders.autopick' => ['shop', 'orders', 'view'],
