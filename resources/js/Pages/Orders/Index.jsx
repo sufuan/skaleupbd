@@ -2,7 +2,7 @@ import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
 import { Head, Link, router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
-import { StatusPill, SuccessCell, fmt } from './ui';
+import { STATUS_PILL, SuccessCell, fmt } from './ui';
 import CallPanel from '@/Components/CallPanel';
 
 const TABS = ['All', 'Pending', 'Processing', 'Shipped', 'Delivered', 'Returned', 'Cancelled', 'Incomplete', 'Pending Return', 'Pending Cancel', 'Lost'];
@@ -48,13 +48,24 @@ const AUTO_CALL_STATES = {
  * says PBX Call is not configured yet and links to the setup page;
  * configured -> Not called yet / N missed + Call back / Talked.
  */
-/** The current state of the order (owner order 2026-12-10: the list
- * must show where every order stands right now - Pending, Processing,
- * Confirmed, Ready to Ship, Shipped...). Processing IS the confirmed
+/** The current state of the order, as an action (owner order
+ * 2026-12-10): the status is a dropdown, so the order moves Pending
+ * -> Confirm (Processing) -> Shipped -> Delivered right from the
+ * list. Only pipeline-legal moves are offered, through the same
+ * guarded endpoint as the bulk bar. Processing IS the confirmed
  * state sitting in the Ready to Ship queue, so both words ride under
- * the pill; a failed courier booking or a working sub-status (On
- * Hold, No Response...) takes that line instead. */
+ * the dropdown; a failed courier booking or a working sub-status
+ * (On Hold, No Response...) takes that line instead. */
+const STATUS_MOVES = {
+    Pending: ['Processing', 'Cancelled'],
+    Incomplete: ['Processing', 'Cancelled'],
+    Processing: ['Shipped', 'Delivered', 'Cancelled'],
+    Shipped: ['Delivered', 'Returned', 'Cancelled'],
+    Delivered: ['Returned'],
+};
+
 function OrderStatusCell({ o }) {
+    const moves = STATUS_MOVES[o.status] || [];
     let sub = null;
     let subStyle = { display: 'block', fontSize: 11.5, marginTop: 3, color: '#64748B' };
     if (o.status === 'Processing') {
@@ -69,9 +80,30 @@ function OrderStatusCell({ o }) {
     } else if (o.status === 'Shipped' && o.courier_name) {
         sub = o.courier_name;
     }
+    const change = (e) => {
+        const status = e.target.value;
+        if (status === o.status) return;
+        if (status === 'Cancelled' && !window.confirm(t('Cancel this order?'))) {
+            e.target.value = o.status;
+            return;
+        }
+        router.post('/orders/bulk-status', { ids: [o.id], status }, { preserveScroll: true });
+    };
     return (
         <span>
-            <StatusPill status={o.status} />
+            <select
+                className={`status-select ${STATUS_PILL[o.status] || ''}`}
+                value={o.status}
+                onChange={change}
+                disabled={moves.length === 0}
+                aria-label={t('Change order status')}
+                title={moves.length ? t('Change order status') : undefined}
+            >
+                <option value={o.status}>{t(o.status)}</option>
+                {moves.map((m) => (
+                    <option key={m} value={m}>{m === 'Processing' ? t('Confirm (Processing)') : t(m)}</option>
+                ))}
+            </select>
             {sub && <span style={subStyle}>{sub}</span>}
         </span>
     );
@@ -202,15 +234,14 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                     <div className="tbl-wrap">
                         <table className="tbl ord-tbl">
                             <colgroup>
-                                <col style={{ width: '2.5%' }} /><col style={{ width: '8%' }} /><col style={{ width: '9.5%' }} /><col style={{ width: '4%' }} />
-                                <col style={{ width: '13%' }} /><col style={{ width: '5%' }} /><col style={{ width: '6.5%' }} /><col style={{ width: '12%' }} />
-                                <col style={{ width: '6.5%' }} /><col style={{ width: '7.5%' }} /><col style={{ width: '11%' }} /><col style={{ width: '7%' }} />
-                                <col style={{ width: '7.5%' }} />
+                                <col style={{ width: '2.5%' }} /><col style={{ width: '9%' }} /><col style={{ width: '11%' }} /><col style={{ width: '5%' }} />
+                                <col style={{ width: '17%' }} /><col style={{ width: '8%' }} /><col style={{ width: '18.5%' }} /><col style={{ width: '7.5%' }} />
+                                <col style={{ width: '13%' }} /><col style={{ width: '8.5%' }} />
                             </colgroup>
                             <thead><tr>
                                 <th><input type="checkbox" checked={allChecked} onChange={() => setSelected(allChecked ? [] : rows.map((o) => o.id))} aria-label={t('Select all')} /></th>
-                                <th>{t('Created At')}</th><th>{t('Status')}</th><th>{t('Auto Call')}</th><th>{t('Customer')}</th><th>{t('Note')}</th>
-                                <th>{t('PBX Calls')}</th><th>{t('Order Items')}</th><th>{t('Amount')}</th><th>{t('Courier')}</th><th>{t('Success Rate')}</th><th>{t('Site')}</th><th>{t('Actions')}</th>
+                                <th>{t('Created At')}</th><th>{t('Status')}</th><th>{t('Auto Call')}</th><th>{t('Customer')}</th>
+                                <th>{t('PBX Calls')}</th><th>{t('Order Items')}</th><th>{t('Amount')}</th><th>{t('Success Rate')}</th><th>{t('Actions')}</th>
                             </tr></thead>
                             <tbody>
                                 {rows.map((o) => (
@@ -234,9 +265,6 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                                             {o.name}<br />
                                             <span className="addr" style={{ fontSize: 12, color: '#64748B' }}>{o.address}</span>
                                         </td>
-                                        <td>{o.note
-                                            ? <>{o.updated_ago && <span className="note-ago">{t('Updated')} {o.updated_ago}</span>}<span className="iname">{o.note}</span></>
-                                            : <span style={{ color: '#64748B' }}>-</span>}</td>
                                         <td><PbxCell o={o} configured={!!pbx?.configured} onCall={(ord) => setCallTarget({ id: ord.id, invoice: ord.invoice, name: ord.name, phone: ord.phone })} /></td>
                                         <td>{(o.items || []).slice(0, 3).map((it, i) => (
                                             <span key={i} style={{ display: 'flex', gap: 6, alignItems: 'flex-start', marginBottom: 4 }}>
@@ -253,17 +281,13 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                                             <span style={{ display: 'block', fontSize: 11.5, marginTop: 3, color: '#64748B' }}>
                                                 {o.advance > 0 ? `${t('Advance')} ${fmt(o.advance)}` : t('Full COD')}
                                             </span></td>
-                                        <td>{o.courier_name
-                                            ? <>{o.courier_name}{o.tracking_id && <span style={{ display: 'block', fontSize: 11, marginTop: 3, color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.tracking_id}</span>}</>
-                                            : <span style={{ color: '#64748B' }}>-</span>}</td>
                                         <td><span style={{ display: 'block', overflow: 'hidden' }}><SuccessCell fraud={o.fraud} /></span></td>
-                                        <td><span className="site-cell">{o.site_label || o.site || o.source}</span></td>
                                         <td><span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                                             <Link className="open-btn" href={`/orders/${o.id}`}>{t('Open')} {I.open}</Link>
                                         </span></td>
                                     </tr>
                                 ))}
-                                {rows.length === 0 && <tr><td colSpan={13} className="mut" style={{ textAlign: 'center', padding: 26 }}>{t('No orders here')} - {t('try another tab or search.')}</td></tr>}
+                                {rows.length === 0 && <tr><td colSpan={10} className="mut" style={{ textAlign: 'center', padding: 26 }}>{t('No orders here')} - {t('try another tab or search.')}</td></tr>}
                             </tbody>
                         </table>
                     </div>
