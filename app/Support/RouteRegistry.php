@@ -225,6 +225,7 @@ class RouteRegistry
         'pos.index' => ['shop', 'orders', 'view'],
         'pos.store' => ['shop', 'orders', 'edit'],
         'orders.index' => ['shop', 'orders', 'view'],
+        'orders.pos' => ['shop', 'orders', 'view'],
         'orders.create' => ['shop', 'orders', 'edit'],
         'orders.store' => ['shop', 'orders', 'edit'],
         'orders.bulkStatus' => ['shop', 'orders', 'edit'],
@@ -676,6 +677,7 @@ class RouteRegistry
             ['label' => 'Orders', 'icon' => 'box', 'href' => '/orders', 'key' => 'orders', 'children' => [
                 ['label' => 'New Order', 'href' => '/orders/create'],
                 ['label' => 'Order List', 'href' => '/orders', 'badgeKey' => 'orders_list'],
+                ['label' => 'POS Orders', 'href' => '/orders/pos'],
                 ['label' => 'Auto Pick Orders', 'href' => '/orders/autopick'],
                 ['label' => 'Auto Call Center', 'href' => '/orders/autocall'],
                 ['label' => 'Order Block List', 'href' => '/orders/block-list'],

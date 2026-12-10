@@ -113,6 +113,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
 
     // M2 Orders
     Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
+    Route::get('/orders/pos', [OrderController::class, 'posOrders'])->name('orders.pos');
     Route::get('/orders/create', [OrderController::class, 'create'])->name('orders.create');
     Route::post('/orders', [OrderController::class, 'store'])->name('orders.store');
     Route::post('/orders/bulk-status', [OrderController::class, 'bulkStatus'])->name('orders.bulkStatus');

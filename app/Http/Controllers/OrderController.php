@@ -130,7 +130,11 @@ class OrderController extends Controller
         $search = trim((string) $request->query('search', ''));
         $perPage = in_array((int) $request->query('per_page', 20), [20, 50, 100], true) ? (int) $request->query('per_page', 20) : 20;
 
-        $base = Order::where('business_id', $biz);
+        // POS counter sales live on their own page (/orders/pos)
+        // with their own accounts (seller feedback via Tamim,
+        // 2026-12-10) - this list and its counts cover the rest.
+        $base = Order::where('business_id', $biz)
+            ->where(fn ($q) => $q->where('source', '!=', 'POS')->orWhereNull('source'));
         $counts = ['All' => (clone $base)->count()];
         foreach (array_merge(Order::STATUSES, Order::EXTRA_STATUSES) as $s) {
             $counts[$s] = (clone $base)->where('status', $s)->count();
@@ -185,11 +189,76 @@ class OrderController extends Controller
                 'source' => $request->query('source', ''), 'processed_by' => $request->query('processed_by', ''),
                 'product_code' => $request->query('product_code', ''), 'tag' => $request->query('tag', '')],
             'filterOptions' => [
-                'sources' => OrderSource::where('business_id', $biz)->where('is_visible', true)->orderBy('sort')->get(['code', 'label']),
+                'sources' => OrderSource::where('business_id', $biz)->where('is_visible', true)->where('code', '!=', 'POS')->orderBy('sort')->get(['code', 'label']),
                 'staff' => User::where('business_id', $biz)->orderBy('name')->get(['id', 'name']),
             ],
             'pagination' => ['current' => $page->currentPage(), 'last' => $page->lastPage(), 'total' => $page->total()],
             'pendingCount' => $counts['Pending'] ?? 0,
+        ]);
+    }
+
+    /**
+     * POS Orders (seller feedback via Tamim, 2026-12-10): counter
+     * sales get their own list under Orders, with their own accounts.
+     * The summary cards count POS sales only (today / this month /
+     * the selected range), and the main Orders list no longer mixes
+     * counter sales into the online orders or their counts.
+     */
+    public function posOrders(Request $request): Response
+    {
+        $biz = $this->businessId($request);
+        $search = trim((string) $request->query('search', ''));
+        $from = (string) $request->query('from', '');
+        $to = (string) $request->query('to', '');
+        $perPage = in_array((int) $request->query('per_page', 20), [20, 50, 100], true) ? (int) $request->query('per_page', 20) : 20;
+
+        $base = Order::where('business_id', $biz)->where('source', 'POS');
+
+        $filtered = function () use ($base, $search, $from, $to) {
+            $q = (clone $base);
+            if ($from !== '') {
+                $q->where('created_at', '>=', \Carbon\Carbon::parse($from, 'Asia/Dhaka')->startOfDay()->utc());
+            }
+            if ($to !== '') {
+                $q->where('created_at', '<=', \Carbon\Carbon::parse($to, 'Asia/Dhaka')->endOfDay()->utc());
+            }
+            if ($search !== '') {
+                $q->where(fn ($w) => $w->where('invoice_no', 'like', "%{$search}%")
+                    ->orWhere('customer_name', 'like', "%{$search}%")
+                    ->orWhere('customer_phone', 'like', "%{$search}%"));
+            }
+
+            return $q;
+        };
+
+        $dhaka = \Carbon\Carbon::now('Asia/Dhaka');
+        $todayWindow = [$dhaka->copy()->startOfDay()->utc(), $dhaka->copy()->endOfDay()->utc()];
+        $monthWindow = [$dhaka->copy()->startOfMonth()->utc(), $dhaka->copy()->endOfMonth()->utc()];
+        $summary = [
+            'today_sales' => (float) (clone $base)->whereBetween('created_at', $todayWindow)->sum('grand_total'),
+            'today_orders' => (clone $base)->whereBetween('created_at', $todayWindow)->count(),
+            'month_sales' => (float) (clone $base)->whereBetween('created_at', $monthWindow)->sum('grand_total'),
+            'month_orders' => (clone $base)->whereBetween('created_at', $monthWindow)->count(),
+            'range_sales' => (float) $filtered()->sum('grand_total'),
+            'range_orders' => $filtered()->count(),
+        ];
+
+        $page = $filtered()->with('items')->latest()->paginate($perPage)->withQueryString();
+
+        return Inertia::render('Orders/PosIndex', [
+            'rows' => collect($page->items())->map(fn ($o) => [
+                'id' => $o->id,
+                'invoice' => $o->invoice,
+                'when' => DhakaTime::fmt($o->created_at, 'd M Y, h:i A'),
+                'customer' => $o->customer_name,
+                'phone' => $o->customer_phone,
+                'items' => $o->items->map(fn ($i) => $i->name . ' x' . (int) $i->qty)->implode(', '),
+                'total' => (float) $o->grand_total,
+                'status' => $o->status,
+            ]),
+            'summary' => $summary,
+            'filters' => ['search' => $search, 'from' => $from, 'to' => $to, 'per_page' => $perPage],
+            'pagination' => ['current' => $page->currentPage(), 'last' => $page->lastPage(), 'total' => $page->total()],
         ]);
     }
 

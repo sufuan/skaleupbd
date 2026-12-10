@@ -546,7 +546,7 @@ export default function AppLayout({ children }) {
                     <button type="button" className="icon-btn burger" aria-label="Menu" onClick={() => setSbOpen(true)}>
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
                     </button>
-                    <span className="tb-item tb-hide-sm"><I d={P.grid} size={16} /></span>
+                    <Link href="/dashboard" className="tb-item tb-hide-sm" aria-label={t('Dashboard')} title={t('Dashboard')}><I d={P.grid} size={16} /></Link>
                     <button type="button" className="tb-item" onClick={() => setSearchOpen(true)}><I d={P.search} size={15} /><span className="tb-hide-sm">{t('Search')}</span></button>
                     {topbar.new_order && <Link href="/orders/create" className="tb-item tb-hide-sm"><I d={P.cart} size={15} /> {t('New Order')}</Link>}
                     {topbar.order_list && <Link href="/orders" className="tb-item tb-hide-sm"><I d={P.file} size={15} /> {t('Order List')}</Link>}
