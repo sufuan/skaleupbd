@@ -9,45 +9,50 @@ use Illuminate\Support\Facades\Http;
 /**
  * Paperfly — real API, base https://api.paperfly.com.bd.
  *
- * CONTRACT REBUILT 2026-12-10. The previous build targeted an old
- * Developer Guide generation (POST /order_information/new_order_v2.php,
- * key in the body, receiver* fields, a currentStatus tracking field)
- * and Paperfly has retired that surface: the create call answers an
- * Apache 404 on live (Sitara Fashion booking failure, 2026-12-10).
- * The merchant Developer Guide itself is login-walled, so the current
- * contract below is triangulated from the live 404 plus two
- * independent, live-verified Paperfly clients (a .NET SDK and a Dart
- * client, both documenting the same wire shape):
+ * CONTRACT REBUILT 2026-12-10 from the merchant Developer Guide the
+ * owner pasted from his Paperfly panel (the guide itself is
+ * login-walled). The previous build targeted an old guide generation
+ * (POST /order_information/new_order_v2.php, key in the body,
+ * receiver* fields, a currentStatus tracking field) and Paperfly has
+ * retired that surface: the create call answers an Apache 404 on live
+ * (Sitara Fashion booking failure, 2026-12-10). The real contract:
  *  - EVERY call: Basic Auth with the merchant PANEL login + the
- *    `paperflykey` value as a HEADER (Paperfly rejects tracking with
- *    "400 Please provide all information in the header" without it).
- *    The seller's paperflykey is stored in our `api_key` credential.
+ *    `paperflykey` value as a HEADER. The guide prints one shared key
+ *    (DEFAULT_KEY below — the same value public Paperfly clients ship
+ *    as their default); a seller-saved `api_key` credential overrides
+ *    it when present.
  *  - create/exchange: POST /merchant/api/service/new_order_v2.php
  *    with merchantOrderReference / storeName / productBrief /
  *    packagePrice (string) / max_weight (string, kg) / customerName /
  *    customerAddress / customerPhone (exactly 11 digits). Exchange
- *    adds orderType "Exchange" + exchange* fields. Creation returns a
- *    tracking number + barcode; tracking and cancellation key off
- *    OUR merchant reference, not the tracking number.
- *  - tracking: POST /API-Order-Tracking {ReferenceNumber} answers a
- *    MILESTONE MATRIX (Pick / inTransit / Delivered / Returned / ...
- *    value+time columns; null and "" both mean "not happened") —
- *    there is no single currentStatus field.
- *  - cancel: Paperfly publishes no working live cancel path (the
- *    documented /api/v1/cancel-order 404s server-side); the legacy
- *    form call below stays as a best-effort and only an explicit
- *    success message counts.
+ *    adds orderType "Exchange" + exchangeDescription / exchangePrice /
+ *    exchangeWeight. Success answers
+ *    {success: {message, tracking_number, tracking_barcode},
+ *    response_code: 200} — tracking and cancellation key off OUR
+ *    merchant reference, not the tracking number.
+ *  - tracking: POST /API-Order-Tracking {ReferenceNumber} answers
+ *    {success: {trackingStatus: [ <milestone matrix> ]}} — one object
+ *    of Pick / inTransit / Delivered / Returned / ... value+time
+ *    columns (null and "" both mean "not happened") plus
+ *    receivedAmount; there is no single currentStatus field.
+ *  - cancel: POST /api/v1/cancel-order {order_id: <our reference>},
+ *    success message "succesfully canceled" (sic).
  * No payments/balance endpoints (Class B — money comes from the
- * tracking matrix's received-amount column + invoice upload).
+ * tracking matrix's receivedAmount column + invoice upload).
  * No sandbox: every call is live.
  */
 class PaperflyDriver implements CourierDriver
 {
     private string $base = 'https://api.paperfly.com.bd';
 
+    /** The paperflykey Paperfly prints in its own Developer Guide. */
+    private const DEFAULT_KEY = 'Paperfly_~La?Rj73FcLm';
+
     private function key(CourierMethod $method): string
     {
-        return (string) (($method->credentials ?? [])['api_key'] ?? '');
+        $saved = trim((string) (($method->credentials ?? [])['api_key'] ?? ''));
+
+        return $saved !== '' ? $saved : self::DEFAULT_KEY;
     }
 
     /** Every Paperfly call carries Basic Auth + the paperflykey header. */
@@ -105,20 +110,43 @@ class PaperflyDriver implements CourierDriver
         ];
     }
 
-    /** Liberal success parse: the tracking number has worn several key names across API generations. */
+    /**
+     * Create success per the guide:
+     * {success: {message, tracking_number, tracking_barcode},
+     * response_code: 200}. Older shapes (a data wrapper, camelCase
+     * keys) are accepted too — the tracking number is the only proof
+     * a booking exists.
+     */
     private function createdTracking(array $body): ?string
     {
         if (($body['success'] ?? true) === false) {
             return null;
         }
-        $data = is_array($body['data'] ?? null) ? $body['data'] : $body;
-        foreach (['trackingNumber', 'TrackingNumber', 'trackingId', 'tracking_id', 'trackingNo'] as $k) {
-            if (! empty($data[$k])) {
-                return (string) $data[$k];
+        $bags = [];
+        if (is_array($body['success'] ?? null)) {
+            $bags[] = $body['success'];
+        }
+        if (is_array($body['data'] ?? null)) {
+            $bags[] = $body['data'];
+        }
+        $bags[] = $body;
+        foreach ($bags as $bag) {
+            foreach (['tracking_number', 'trackingNumber', 'TrackingNumber', 'trackingId', 'tracking_id', 'trackingNo'] as $k) {
+                if (! empty($bag[$k])) {
+                    return (string) $bag[$k];
+                }
             }
         }
 
         return null;
+    }
+
+    /** The failure message Paperfly sent, wherever it nested it. */
+    private function failureMessage(array $body, int $status): string
+    {
+        $message = $body['message'] ?? (is_array($body['success'] ?? null) ? ($body['success']['message'] ?? null) : null);
+
+        return (string) ($message ?? 'Paperfly rejected the booking (HTTP ' . $status . ')');
     }
 
     public function createBooking(Order $order, CourierMethod $method, array $opts = []): array
@@ -131,7 +159,7 @@ class PaperflyDriver implements CourierDriver
                 return ['ok' => true, 'tracking_id' => $tracking, 'consignment_id' => $tracking, 'raw' => $body];
             }
 
-            return ['ok' => false, 'error' => (string) ($body['message'] ?? 'Paperfly rejected the booking (HTTP ' . $res->status() . ')'), 'raw' => $body];
+            return ['ok' => false, 'error' => $this->failureMessage($body, $res->status()), 'raw' => $body];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => __('Could not reach :courier: :detail', ['courier' => 'Paperfly', 'detail' => $e->getMessage()])];
         }
@@ -153,16 +181,16 @@ class PaperflyDriver implements CourierDriver
                 return ['ok' => true, 'tracking_id' => $tracking, 'consignment_id' => $tracking, 'raw' => $body];
             }
 
-            return ['ok' => false, 'error' => (string) ($body['message'] ?? 'Exchange booking failed (HTTP ' . $res->status() . ')'), 'raw' => $body];
+            return ['ok' => false, 'error' => $this->failureMessage($body, $res->status()), 'raw' => $body];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => __('Could not reach :courier: :detail', ['courier' => 'Paperfly', 'detail' => $e->getMessage()])];
         }
     }
 
     /**
-     * Tracking answers a milestone matrix, not a status string. The
-     * matrix may sit at the top level, under `data`, or as the first
-     * row of a `trackingStatus` list — accept all three.
+     * Tracking answers {success: {trackingStatus: [ <matrix> ]}}.
+     * Older wrappings (a data key, the matrix at the top level) are
+     * unwrapped too.
      */
     private function track(Order $order, CourierMethod $method): ?array
     {
@@ -172,7 +200,8 @@ class PaperflyDriver implements CourierDriver
             if (($body['success'] ?? true) === false) {
                 return null;
             }
-            $data = is_array($body['data'] ?? null) ? $body['data'] : $body;
+            $data = is_array($body['data'] ?? null) ? $body['data']
+                : (is_array($body['success'] ?? null) ? $body['success'] : $body);
             if (isset($data['trackingStatus']) && is_array($data['trackingStatus'])) {
                 $data = $data['trackingStatus'][0] ?? [];
             }
@@ -245,16 +274,16 @@ class PaperflyDriver implements CourierDriver
     public function cancelBooking(Order $order, CourierMethod $method): array
     {
         try {
-            // Paperfly publishes no verified live cancel path (its
-            // documented endpoint 404s server-side). This legacy form
-            // call stays best-effort — only the message tells the truth.
-            $res = $this->http($method)->asForm()->post($this->base . '/order_information/cancel_order.php', [
-                'paperflykey' => $this->key($method),
-                'tracking_id' => $order->tracking_id ?: $order->consignment_id,
+            // Documented cancel: POST /api/v1/cancel-order with OUR
+            // merchant reference as order_id; the success message
+            // ("succesfully canceled", sic) is the only proof.
+            $res = $this->http($method)->post($this->base . '/api/v1/cancel-order', [
+                'order_id' => $order->invoice,
             ]);
-            $message = (string) (($res->json() ?? [])['message'] ?? '');
+            $body = $res->json() ?? [];
+            $message = (string) ($body['message'] ?? (is_array($body['success'] ?? null) ? ($body['success']['message'] ?? '') : ''));
 
-            return ['ok' => str_contains(strtolower($message), 'cancelled successfully')];
+            return ['ok' => str_contains(strtolower($message), 'cancel')];
         } catch (\Throwable) {
             return ['ok' => false];
         }
@@ -271,9 +300,9 @@ class PaperflyDriver implements CourierDriver
         if (empty($c['username']) || empty($c['password'])) {
             return ['ok' => false, 'message' => __('Add your Paperfly panel Username + Password - the connection test signs in with them')];
         }
-        if (empty($c['api_key'])) {
-            return ['ok' => false, 'message' => __('Add the paperflykey from Paperfly\'s Developer & Plugins page in the API Key field - Paperfly asks for it on every call')];
-        }
+        // No API-key gate: Paperfly prints one shared paperflykey in
+        // its Developer Guide and the driver sends it by default; a
+        // saved API Key only overrides it.
         try {
             $res = $this->http($method)->post($this->base . '/API-Order-Tracking', ['ReferenceNumber' => 'SKALEUP-CONNECT-TEST']);
             if ($res->status() === 401 || $res->status() === 403) {

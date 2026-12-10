@@ -90,7 +90,7 @@ class CourierAutoStatusTest extends TestCase
                 $matrix['inTransitTime'] = '2026-12-10 10:00:00';
             }
 
-            return Http::response(['success' => true, 'data' => $matrix], 200);
+            return Http::response(['success' => ['message' => 'success', 'trackingStatus' => [$matrix]], 'response_code' => 200], 200);
         });
     }
 

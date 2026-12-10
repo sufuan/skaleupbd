@@ -57,8 +57,8 @@ class PaperflyDriverTest extends TestCase
     {
         Http::fake([
             'api.paperfly.com.bd/*' => Http::response([
-                'success' => true,
-                'data' => ['trackingNumber' => 'Z-101225-12345-A1-A1', 'trackingBarcode' => '751820115459'],
+                'success' => ['message' => 'successfully inserted', 'tracking_number' => 'Z-101225-12345-A1-A1', 'tracking_barcode' => '751820115459'],
+                'response_code' => 200,
             ], 200),
         ]);
 
@@ -96,55 +96,76 @@ class PaperflyDriverTest extends TestCase
     public function test_tracking_derives_status_from_the_milestone_matrix(): void
     {
         // One fake per test: Laravel answers from the first matching stub.
-        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => true, 'data' => [
+        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => ['message' => 'success', 'trackingStatus' => [[
             'Pick' => 'Yes', 'PickTime' => '2026-12-10 09:00:00',
             'inTransit' => 'Yes', 'inTransitTime' => '2026-12-10 10:00:00',
             'Delivered' => '', 'DeliveredTime' => '', 'Returned' => '', 'ReturnedTime' => '',
-        ]], 200)]);
+        ]]], 'response_code' => 200], 200)]);
 
         $this->assertSame('In Transit', app(PaperflyDriver::class)->getStatus($this->order, $this->method)['courier_status']);
     }
 
     public function test_tracking_reads_a_delivered_matrix(): void
     {
-        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => true, 'data' => [
+        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => ['message' => 'success', 'trackingStatus' => [[
             'Pick' => 'Yes', 'inTransit' => 'Yes',
             'Delivered' => 'Yes', 'DeliveredTime' => '2026-12-10 12:00:00', 'Returned' => '',
-        ]], 200)]);
+        ]]], 'response_code' => 200], 200)]);
 
         $this->assertSame('Delivered', app(PaperflyDriver::class)->getStatus($this->order, $this->method)['courier_status']);
     }
 
     public function test_tracking_reads_a_returned_matrix(): void
     {
-        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => true, 'data' => [
+        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => ['message' => 'success', 'trackingStatus' => [[
             'Pick' => 'Yes', 'Delivered' => '', 'Returned' => 'Yes', 'ReturnedTime' => '2026-12-10 13:00:00',
-        ]], 200)]);
+        ]]], 'response_code' => 200], 200)]);
 
         $this->assertSame('Returned', app(PaperflyDriver::class)->getStatus($this->order, $this->method)['courier_status']);
     }
 
     public function test_tracking_with_no_milestone_reached_fails_honestly(): void
     {
-        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => true, 'data' => [
+        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => ['message' => 'success', 'trackingStatus' => [[
             'Pick' => '', 'PickTime' => '', 'inTransit' => '', 'Delivered' => '', 'Returned' => '',
-        ]], 200)]);
+        ]]], 'response_code' => 200], 200)]);
 
         // Nothing reached yet: an honest failure, never a guessed status.
         $this->assertFalse(app(PaperflyDriver::class)->getStatus($this->order, $this->method)['ok']);
     }
 
-    public function test_connection_test_requires_the_paperflykey(): void
+    public function test_the_guide_paperflykey_is_sent_when_the_seller_saved_none(): void
     {
         $noKey = CourierMethod::create([
             'business_id' => 1, 'name' => 'Paperfly No Key', 'courier_type' => 'PAPERFLY',
             'charge_inside_dhaka' => 100, 'charge_outside_dhaka' => 150, 'is_active' => true,
             'credentials' => ['username' => 'panel-user', 'password' => 'panel-pass'],
         ]);
+        Http::fake([
+            'api.paperfly.com.bd/*' => Http::response([
+                'success' => ['message' => 'successfully inserted', 'tracking_number' => 'Z-1', 'tracking_barcode' => '7'],
+                'response_code' => 200,
+            ], 200),
+        ]);
 
-        $result = app(PaperflyDriver::class)->testConnection($noKey);
+        $result = app(PaperflyDriver::class)->createBooking($this->order, $noKey);
+
+        $this->assertTrue($result['ok']);
+        // The shared key printed in Paperfly's own Developer Guide.
+        Http::assertSent(fn ($request) => $request->hasHeader('paperflykey', 'Paperfly_~La?Rj73FcLm'));
+    }
+
+    public function test_connection_test_requires_the_panel_login(): void
+    {
+        $noLogin = CourierMethod::create([
+            'business_id' => 1, 'name' => 'Paperfly No Login', 'courier_type' => 'PAPERFLY',
+            'charge_inside_dhaka' => 100, 'charge_outside_dhaka' => 150, 'is_active' => true,
+            'credentials' => ['api_key' => 'pf-key-123'],
+        ]);
+
+        $result = app(PaperflyDriver::class)->testConnection($noLogin);
 
         $this->assertFalse($result['ok']);
-        $this->assertStringContainsString('paperflykey', $result['message']);
+        $this->assertStringContainsString('Username + Password', $result['message']);
     }
 }
