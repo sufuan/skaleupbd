@@ -173,9 +173,9 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                     <div className="tbl-wrap">
                         <table className="tbl ord-tbl">
                             <colgroup>
-                                <col style={{ width: '3%' }} /><col style={{ width: '10.5%' }} /><col style={{ width: '5.5%' }} /><col style={{ width: '16.5%' }} />
-                                <col style={{ width: '9.5%' }} /><col style={{ width: '10.5%' }} /><col style={{ width: '13.5%' }} /><col style={{ width: '14.5%' }} />
-                                <col style={{ width: '7%' }} /><col style={{ width: '9.5%' }} />
+                                <col style={{ width: '3%' }} /><col style={{ width: '9%' }} /><col style={{ width: '5%' }} /><col style={{ width: '16.5%' }} />
+                                <col style={{ width: '8%' }} /><col style={{ width: '9.5%' }} /><col style={{ width: '18.5%' }} /><col style={{ width: '13%' }} />
+                                <col style={{ width: '8%' }} /><col style={{ width: '9.5%' }} />
                             </colgroup>
                             <thead><tr>
                                 <th><input type="checkbox" checked={allChecked} onChange={() => setSelected(allChecked ? [] : rows.map((o) => o.id))} aria-label={t('Select all')} /></th>
