@@ -606,88 +606,64 @@ export default function Dashboard({ my, history, ov, dc, ops, prod, mkt, team, a
     const [refreshing, setRefreshing] = useState(false);
     const [clock, setClock] = useState('--:--:--');
     useEffect(() => {
-        const f = () => setClock(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Dhaka', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date()));
+        const f = () => setClock(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Dhaka', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }).format(new Date()));
         f();
         const id = setInterval(f, 1000);
         return () => clearInterval(id);
     }, []);
     const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
-    // The date fields are drafts: typing never navigates. Chrome pads a
-    // single typed digit to a full date ("2" in the day segment reads as
-    // -02) and fires `change` for every typed digit, so a keystroke must
-    // never drive navigation. A date is committed only when the user
-    // finishes it: a calendar pick or a fill (no keystroke behind the
-    // change), the Enter key, or leaving the field with a complete,
-    // valid date while not heading for a button. The drafts are also
-    // what the fields show while a reload runs, so a pick reflects
-    // immediately. The dashboard anchor is a RANGE (from/to); committing
-    // either field navigates with the pair.
-    const [draftFrom, setDraftFrom] = useState(my.from);
-    const [draftTo, setDraftTo] = useState(my.to);
-    const fromRef = useRef(my.from);
-    const toRef = useRef(my.to);
+    // One date picker for a range or a single day (owner order
+    // 2026-12-10): click a day, then another day for a range; click
+    // the same day twice for a single date.
     const committedFrom = useRef(my.from);
     const committedTo = useRef(my.to);
-    const typedFrom = useRef(false);
-    const typedTo = useRef(false);
+    const [pickerOpen, setPickerOpen] = useState(false);
+    const [pickStart, setPickStart] = useState(null);
+    const [calMonth, setCalMonth] = useState(my.to.slice(0, 7));
+    const pickerRef = useRef(null);
     useEffect(() => {
-        fromRef.current = my.from; toRef.current = my.to;
         committedFrom.current = my.from; committedTo.current = my.to;
-        setDraftFrom(my.from); setDraftTo(my.to);
     }, [my.from, my.to]);
-    const isCompleteValidDay = (v) => {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return false;
-        const [y, m, d] = v.split('-').map(Number);
-        const dt = new Date(Date.UTC(y, m - 1, d));
-        return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d && v <= todayIso;
-    };
+    useEffect(() => {
+        if (!pickerOpen) return undefined;
+        const onDoc = (e) => { if (pickerRef.current && !pickerRef.current.contains(e.target)) setPickerOpen(false); };
+        const onKey = (e) => { if (e.key === 'Escape') setPickerOpen(false); };
+        document.addEventListener('mousedown', onDoc);
+        document.addEventListener('keydown', onKey);
+        return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+    }, [pickerOpen]);
     const navRange = (f, t) => {
-        fromRef.current = f; toRef.current = t;
         committedFrom.current = f; committedTo.current = t;
-        typedFrom.current = false; typedTo.current = false;
-        setDraftFrom(f); setDraftTo(t);
+        setPickStart(null);
+        setPickerOpen(false);
         router.get('/dashboard', {
             from: f, to: t,
             ...(my.basis !== 'approved' ? { basis: my.basis } : {}),
         }, { preserveScroll: true });
     };
-    const resetDrafts = () => {
-        fromRef.current = committedFrom.current; toRef.current = committedTo.current;
-        setDraftFrom(committedFrom.current); setDraftTo(committedTo.current);
+    const pickDay = (iso) => {
+        if (!pickStart) { setPickStart(iso); return; }
+        const [f, t] = pickStart <= iso ? [pickStart, iso] : [iso, pickStart];
+        navRange(f, t);
     };
-    const commitRange = () => {
-        let f = fromRef.current;
-        let t = toRef.current;
-        if (!isCompleteValidDay(f) || !isCompleteValidDay(t)) { resetDrafts(); return; }
-        if (f > t) [f, t] = [t, f];
-        if (f !== committedFrom.current || t !== committedTo.current) navRange(f, t);
-        else resetDrafts();
+    const fmtDay = (iso) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+        .format(new Date(`${iso}T00:00:00Z`));
+    const rangeLabel = my.from === my.to ? fmtDay(my.from) : `${fmtDay(my.from)} – ${fmtDay(my.to)}`;
+    const calCells = () => {
+        const [y, m] = calMonth.split('-').map(Number);
+        const first = new Date(Date.UTC(y, m - 1, 1));
+        const lead = (first.getUTCDay() + 6) % 7; // Monday first
+        const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const cells = [];
+        for (let i = 0; i < lead; i++) cells.push(null);
+        for (let d = 1; d <= days; d++) cells.push(`${calMonth}-${String(d).padStart(2, '0')}`);
+        return cells;
     };
-    const fieldHandlers = (which) => {
-        const setDraft = which === 'from' ? setDraftFrom : setDraftTo;
-        const ref = which === 'from' ? fromRef : toRef;
-        const typed = which === 'from' ? typedFrom : typedTo;
-        return {
-            onChange: (e) => {
-                ref.current = e.target.value;
-                setDraft(e.target.value);
-                // No keystroke behind this change: a calendar pick or a fill.
-                if (!typed.current) commitRange();
-            },
-            onKeyDown: (e) => {
-                if (e.key === 'Enter') { e.preventDefault(); commitRange(); return; }
-                if (e.key !== 'Tab' && e.key !== 'Escape') typed.current = true;
-            },
-            onFocus: () => { typed.current = false; },
-            onBlur: (e) => {
-                const ae = e.relatedTarget;
-                if (ae && ae.tagName === 'BUTTON') { resetDrafts(); return; }
-                commitRange();
-            },
-        };
+    const shiftMonth = (n) => {
+        const [y, m] = calMonth.split('-').map(Number);
+        const dt = new Date(Date.UTC(y, m - 1 + n, 1));
+        setCalMonth(dt.toISOString().slice(0, 7));
     };
-    const fromHandlers = fieldHandlers('from');
-    const toHandlers = fieldHandlers('to');
     const addDaysIso = (iso, n) => {
         const dt = new Date(`${iso}T00:00:00Z`);
         dt.setUTCDate(dt.getUTCDate() + n);
@@ -705,9 +681,7 @@ export default function Dashboard({ my, history, ov, dc, ops, prod, mkt, team, a
     const goToday = () => navRange(todayIso, todayIso);
     const goLastDays = (n) => navRange(addDaysIso(todayIso, -(n - 1)), todayIso);
     const isTodayRange = my.from === todayIso && my.to === todayIso;
-    // The Hourly "current period" button discards any uncommitted typed
-    // dates (no server trip needed).
-    const hourlyToday = () => resetDrafts();
+    const hourlyToday = () => { setPickStart(null); setPickerOpen(false); };
     const navBasis = (b) => router.get('/dashboard', {
         ...(!isTodayRange ? { from: my.from, to: my.to } : {}),
         ...(b !== 'approved' ? { basis: b } : {}),
@@ -731,9 +705,50 @@ export default function Dashboard({ my, history, ov, dc, ops, prod, mkt, team, a
                     <div className="dash-tools">
                         <div className="dhaka-box"><div className="dhaka-lbl">{t('DHAKA TIME')}</div><div className="dhaka-clock">{clock}</div></div>
                         <button type="button" className="ctl-btn" title={t('Previous period')} onClick={() => shiftRange(-1)}>‹</button>
-                        <input type="date" className="ctl-btn date-pick" aria-label={t('From date')} value={draftFrom} max={todayIso} {...fromHandlers} />
-                        <span style={{ color: 'var(--mut2)', fontWeight: 700 }}>–</span>
-                        <input type="date" className="ctl-btn date-pick" aria-label={t('To date')} value={draftTo} max={todayIso} {...toHandlers} />
+                        <span ref={pickerRef} style={{ position: 'relative', display: 'inline-flex' }}>
+                            <button type="button" className="ctl-btn" aria-label={t('Select date or date range')}
+                                onClick={() => { setCalMonth(my.to.slice(0, 7)); setPickStart(null); setPickerOpen((o) => !o); }}>
+                                <span style={{ marginRight: 5, display: 'inline-flex', verticalAlign: -3 }}><CalSvg size={14} /></span>{rangeLabel}
+                            </button>
+                            {pickerOpen && (
+                                <div style={{ position: 'absolute', top: 'calc(100% + 8px)', right: 0, zIndex: 60, background: 'var(--card, #fff)', border: '1px solid var(--line)', borderRadius: 12, boxShadow: '0 12px 32px rgba(0,0,0,.18)', padding: 14, width: 280 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
+                                        <button type="button" className="ctl-btn" onClick={() => shiftMonth(-1)}>‹</button>
+                                        <b style={{ flex: 1, textAlign: 'center' }}>{new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${calMonth}-01T00:00:00Z`))}</b>
+                                        <button type="button" className="ctl-btn" disabled={calMonth >= todayIso.slice(0, 7)} onClick={() => shiftMonth(1)}>›</button>
+                                    </div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, textAlign: 'center' }}>
+                                        {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="sm mut" style={{ fontWeight: 700, padding: '2px 0' }}>{d}</span>)}
+                                        {calCells().map((iso, i) => {
+                                            if (!iso) return <span key={`x${i}`} />;
+                                            const future = iso > todayIso;
+                                            const inRange = pickStart
+                                                ? iso === pickStart
+                                                : iso >= my.from && iso <= my.to;
+                                            const edge = pickStart ? iso === pickStart : (iso === my.from || iso === my.to);
+                                            return (
+                                                <button key={iso} type="button" disabled={future} onClick={() => pickDay(iso)}
+                                                    style={{
+                                                        border: 'none', borderRadius: 8, padding: '6px 0', fontSize: 13,
+                                                        cursor: future ? 'default' : 'pointer',
+                                                        opacity: future ? 0.35 : 1,
+                                                        background: edge ? 'var(--acc)' : inRange ? 'var(--chip)' : 'transparent',
+                                                        color: edge ? '#fff' : 'inherit',
+                                                        fontWeight: edge || iso === todayIso ? 700 : 400,
+                                                    }}>
+                                                    {Number(iso.slice(8))}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    <p className="sm mut" style={{ margin: '10px 0 0', textAlign: 'center' }}>
+                                        {pickStart
+                                            ? `${t('From')} ${fmtDay(pickStart)} - ${t('now click the end day (same day = single date)')}`
+                                            : t('Click a day, then another day for a range. Same day twice = single date.')}
+                                    </p>
+                                </div>
+                            )}
+                        </span>
                         <button type="button" className="ctl-btn" title={t('Next period')} disabled={my.to >= todayIso} onClick={() => shiftRange(1)}>›</button>
                         <button type="button" className="ctl-btn" onClick={goToday}>
                             <span style={{ marginRight: 5, display: 'inline-flex', verticalAlign: -3 }}><CalSvg size={14} /></span>{t('Today')}
