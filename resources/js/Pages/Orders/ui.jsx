@@ -30,12 +30,12 @@ export function SuccessCell({ fraud }) {
     const vColor = verdict === 'safe' ? '#16A34A' : verdict === 'risky' ? '#DC2626' : '#64748B';
     return (
         <span style={{ display: 'inline-block' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <svg width="28" height="28" viewBox="0 0 28 28">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <svg width="24" height="24" viewBox="0 0 28 28">
                     <circle cx="14" cy="14" r="11" fill="none" stroke="#E5E7EB" strokeWidth="3.5" />
                     <circle cx="14" cy="14" r="11" fill="none" stroke={color} strokeWidth="3.5" strokeLinecap="round" strokeDasharray="69.1" strokeDashoffset={off} transform="rotate(-90 14 14)" />
                 </svg>
-                <span style={{ fontSize: 12, lineHeight: 1.5, whiteSpace: 'nowrap' }}>
+                <span style={{ fontSize: 11.5, lineHeight: 1.5, whiteSpace: 'nowrap' }}>
                     <span style={{ color: has ? color : '#94A3B8', fontWeight: 600 }}>{t('Success')}: {has ? `${pct}%` : '-'}</span><br />
                     {t('Order')}: {d}/{total}
                 </span>

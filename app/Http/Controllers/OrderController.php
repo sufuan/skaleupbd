@@ -108,6 +108,13 @@ class OrderController extends Controller
             'source' => $o->source,
             'source_label' => $sourceLabel,
             'status' => $o->status,
+            // The list's Status/Courier columns: where the order stands
+            // right now (sub-status, booking state, courier + tracking).
+            'processing_status' => $o->processing_status,
+            'booking_status' => $o->booking_status,
+            'tracking_id' => $o->tracking_id,
+            'courier_name' => $o->relationLoaded('courierMethod') ? $o->courierMethod?->name : null,
+            'advance' => (float) $o->advance,
             'auto_call' => $o->auto_call_status,
             'pbx_calls' => (int) ($o->pbx_calls_count ?? 0),
             // Call Center cell state (M8): how many PBX calls this order
@@ -140,7 +147,7 @@ class OrderController extends Controller
             $counts[$s] = (clone $base)->where('status', $s)->count();
         }
 
-        $query = (clone $base)->with(['items', 'items.product', 'processor'])->latest();
+        $query = (clone $base)->with(['items', 'items.product', 'processor', 'courierMethod'])->latest();
         $this->applyListFilters($query, $request, $status, $search);
         $page = $query->paginate($perPage)->withQueryString();
 

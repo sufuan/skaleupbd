@@ -48,6 +48,35 @@ const AUTO_CALL_STATES = {
  * says PBX Call is not configured yet and links to the setup page;
  * configured -> Not called yet / N missed + Call back / Talked.
  */
+/** The current state of the order (owner order 2026-12-10: the list
+ * must show where every order stands right now - Pending, Processing,
+ * Confirmed, Ready to Ship, Shipped...). Processing IS the confirmed
+ * state sitting in the Ready to Ship queue, so both words ride under
+ * the pill; a failed courier booking or a working sub-status (On
+ * Hold, No Response...) takes that line instead. */
+function OrderStatusCell({ o }) {
+    let sub = null;
+    let subStyle = { display: 'block', fontSize: 11.5, marginTop: 3, color: '#64748B' };
+    if (o.status === 'Processing') {
+        if (o.booking_status === 'failed') {
+            sub = t('Booking Failed');
+            subStyle = { ...subStyle, color: '#DC2626', fontWeight: 700 };
+        } else if (o.processing_status && o.processing_status !== 'Processing') {
+            sub = t(o.processing_status);
+        } else {
+            sub = `${t('Confirmed')} · ${t('Ready to Ship')}`;
+        }
+    } else if (o.status === 'Shipped' && o.courier_name) {
+        sub = o.courier_name;
+    }
+    return (
+        <span>
+            <StatusPill status={o.status} />
+            {sub && <span style={subStyle}>{sub}</span>}
+        </span>
+    );
+}
+
 function PbxCell({ o, configured, onCall }) {
     const [pop, setPop] = useState(false);
     const cs = o.call_state || { calls: 0, missed: 0, last_outcome: null, pending_callback: false };
@@ -173,22 +202,25 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                     <div className="tbl-wrap">
                         <table className="tbl ord-tbl">
                             <colgroup>
-                                <col style={{ width: '3%' }} /><col style={{ width: '9%' }} /><col style={{ width: '5%' }} /><col style={{ width: '16.5%' }} />
-                                <col style={{ width: '8%' }} /><col style={{ width: '9.5%' }} /><col style={{ width: '18.5%' }} /><col style={{ width: '13%' }} />
-                                <col style={{ width: '8%' }} /><col style={{ width: '9.5%' }} />
+                                <col style={{ width: '2.5%' }} /><col style={{ width: '8%' }} /><col style={{ width: '9.5%' }} /><col style={{ width: '4%' }} />
+                                <col style={{ width: '13%' }} /><col style={{ width: '5%' }} /><col style={{ width: '6.5%' }} /><col style={{ width: '12%' }} />
+                                <col style={{ width: '6.5%' }} /><col style={{ width: '7.5%' }} /><col style={{ width: '11%' }} /><col style={{ width: '7%' }} />
+                                <col style={{ width: '7.5%' }} />
                             </colgroup>
                             <thead><tr>
                                 <th><input type="checkbox" checked={allChecked} onChange={() => setSelected(allChecked ? [] : rows.map((o) => o.id))} aria-label={t('Select all')} /></th>
-                                <th>{t('Created At')}</th><th>{t('Auto Call')}</th><th>{t('Customer')}</th><th>{t('Note')}</th>
-                                <th>{t('PBX Calls')}</th><th>{t('Order Items')}</th><th>{t('Success Rate')}</th><th>{t('Site')}</th><th>{t('Actions')}</th>
+                                <th>{t('Created At')}</th><th>{t('Status')}</th><th>{t('Auto Call')}</th><th>{t('Customer')}</th><th>{t('Note')}</th>
+                                <th>{t('PBX Calls')}</th><th>{t('Order Items')}</th><th>{t('Amount')}</th><th>{t('Courier')}</th><th>{t('Success Rate')}</th><th>{t('Site')}</th><th>{t('Actions')}</th>
                             </tr></thead>
                             <tbody>
                                 {rows.map((o) => (
                                     <tr key={o.id}>
                                         <td><input type="checkbox" checked={selected.includes(o.id)} onChange={() => toggleSel(o.id)} aria-label={t('Select order')} /></td>
-                                        <td><span style={{ whiteSpace: 'nowrap', fontSize: 12.5 }}>{o.created.replace(/ \d{4}$/, '')}, {o.created_time.replace(/^0/, '').toLowerCase()}</span><br />
+                                        <td><span style={{ fontSize: 12.5 }}>{o.created.replace(/ \d{4}$/, '')}</span><br />
+                                            <span style={{ fontSize: 12.5 }}>{o.created_time.replace(/^0/, '').toLowerCase()}</span><br />
                                             <Link className="mini-link" href={`/orders/${o.id}`}>ID: {o.invoice}</Link>
                                             <span className="ord-m-total">{fmt(o.total)}</span></td>
+                                        <td><OrderStatusCell o={o} /></td>
                                         <td>{o.auto_call && o.auto_call !== 'off'
                                             ? <span className={`pill ${(AUTO_CALL_STATES[o.auto_call] || ['Called', 'amber'])[1]}`}>{t((AUTO_CALL_STATES[o.auto_call] || ['Called'])[0])}</span>
                                             : <span style={{ color: '#64748B' }}>{t('Off')}</span>}</td>
@@ -207,14 +239,23 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                                             : <span style={{ color: '#64748B' }}>-</span>}</td>
                                         <td><PbxCell o={o} configured={!!pbx?.configured} onCall={(ord) => setCallTarget({ id: ord.id, invoice: ord.invoice, name: ord.name, phone: ord.phone })} /></td>
                                         <td>{(o.items || []).slice(0, 3).map((it, i) => (
-                                            <span key={i} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
+                                            <span key={i} style={{ display: 'flex', gap: 6, alignItems: 'flex-start', marginBottom: 4 }}>
                                                 {it.image
-                                                    ? <img src={it.image} alt="" className="thumb" style={{ objectFit: 'cover' }} />
-                                                    : <span className="thumb" />}
-                                                <span className="iname" style={{ minWidth: 0 }}>{it.name}</span>
-                                                <span style={{ flexShrink: 0, whiteSpace: 'nowrap', fontSize: 12.5 }}>{it.qty}x {fmt(it.price)}</span>
+                                                    ? <img src={it.image} alt="" className="thumb" style={{ objectFit: 'cover', flexShrink: 0 }} />
+                                                    : <span className="thumb" style={{ flexShrink: 0 }} />}
+                                                <span style={{ minWidth: 0 }}>
+                                                    <span className="iname" style={{ display: 'block' }}>{it.name}</span>
+                                                    <span style={{ fontSize: 12, color: '#64748B' }}>{it.qty}x {fmt(it.price)}</span>
+                                                </span>
                                             </span>
                                         ))}{(o.items || []).length > 3 && <span style={{ fontSize: 12, color: '#64748B' }}>+{o.items.length - 3} {t('more')}</span>}</td>
+                                        <td><b>{fmt(o.total)}</b>
+                                            <span style={{ display: 'block', fontSize: 11.5, marginTop: 3, color: '#64748B' }}>
+                                                {o.advance > 0 ? `${t('Advance')} ${fmt(o.advance)}` : t('Full COD')}
+                                            </span></td>
+                                        <td>{o.courier_name
+                                            ? <>{o.courier_name}{o.tracking_id && <span style={{ display: 'block', fontSize: 11, marginTop: 3, color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.tracking_id}</span>}</>
+                                            : <span style={{ color: '#64748B' }}>-</span>}</td>
                                         <td><span style={{ display: 'block', overflow: 'hidden' }}><SuccessCell fraud={o.fraud} /></span></td>
                                         <td><span className="site-cell">{o.site_label || o.site || o.source}</span></td>
                                         <td><span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
@@ -222,7 +263,7 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                                         </span></td>
                                     </tr>
                                 ))}
-                                {rows.length === 0 && <tr><td colSpan={10} className="mut" style={{ textAlign: 'center', padding: 26 }}>{t('No orders here')} - {t('try another tab or search.')}</td></tr>}
+                                {rows.length === 0 && <tr><td colSpan={13} className="mut" style={{ textAlign: 'center', padding: 26 }}>{t('No orders here')} - {t('try another tab or search.')}</td></tr>}
                             </tbody>
                         </table>
                     </div>
