@@ -73,7 +73,7 @@ class PaperflyDriverTest extends TestCase
             return $request->url() === 'https://api.paperfly.com.bd/merchant/api/service/new_order_v2.php'
                 && $request->hasHeader('Authorization', 'Basic ' . base64_encode('panel-user:panel-pass'))
                 && $request->hasHeader('paperflykey', 'pf-key-123')
-                && $data['merchantOrderReference'] === 'OB2001'
+                && $data['merchantOrderReference'] === 'SN1-OB2001'
                 && $data['storeName'] === 'Sitara Fashion'
                 && $data['productBrief'] === 'Three Piece x1'
                 && $data['packagePrice'] === '1350'
@@ -127,7 +127,7 @@ class PaperflyDriverTest extends TestCase
         $result = app(PaperflyDriver::class)->createBooking($this->order, $this->method);
 
         $this->assertFalse($result['ok']);
-        $this->assertStringContainsString('already has this invoice number', $result['error']);
+        $this->assertStringContainsString('already has an order with this reference number', $result['error']);
     }
 
     public function test_tracking_derives_status_from_the_milestone_matrix(): void

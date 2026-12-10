@@ -88,13 +88,26 @@ class PaperflyDriver implements CourierDriver
     }
 
     /** The create-order payload, shared by single booking + exchange. */
+    /**
+     * The reference Paperfly knows this order by. A bare invoice
+     * number (OB2253) collides inside Paperfly's system: create
+     * answers a wordless 422 while tracking under this merchant says
+     * "No Order Found", and the identical payload books fine under a
+     * fresh reference - all proven live 2026-12-10. The platform +
+     * shop prefix makes every reference uncollidable.
+     */
+    public static function reference(Order $order): string
+    {
+        return 'SN' . (int) $order->business_id . '-' . $order->invoice;
+    }
+
     private function orderPayload(Order $order, CourierMethod $method): array
     {
         $cod = (int) round($order->codAmount());
         $qty = $order->relationLoaded('items') ? (int) $order->items->sum('qty') : 1;
 
         return [
-            'merchantOrderReference' => $order->invoice, // must be unique per order
+            'merchantOrderReference' => self::reference($order), // unique across Paperfly, see reference()
             'storeName' => $method->business?->name ?: 'Online Shop',
             'productBrief' => $this->brief($order),
             // The only money field on the wire: for a COD parcel this is
@@ -160,10 +173,11 @@ class PaperflyDriver implements CourierDriver
         }
         if (! $message && $status === 422) {
             // Proven live 2026-12-10: the identical payload books
-            // under a fresh reference, so a wordless 422 means this
-            // invoice number already exists at Paperfly (booked by
-            // hand in their panel) and a second booking is refused.
-            $message = 'Paperfly already has this invoice number, so it refused a second booking. If the parcel was booked by hand in the Paperfly panel, no new booking is needed.';
+            // under a fresh reference while tracking finds nothing
+            // under this merchant, so a wordless 422 means the
+            // reference number is already taken inside Paperfly's
+            // system and a second booking with it is refused.
+            $message = 'Paperfly already has an order with this reference number, so it refused a second booking with the same number.';
         }
 
         return (string) ($message ?? 'Paperfly rejected the booking (HTTP ' . $status . ')');
@@ -225,7 +239,7 @@ class PaperflyDriver implements CourierDriver
     private function track(Order $order, CourierMethod $method): array
     {
         try {
-            $res = $this->http($method)->post($this->base . '/API-Order-Tracking', ['ReferenceNumber' => $order->invoice]);
+            $res = $this->http($method)->post($this->base . '/API-Order-Tracking', ['ReferenceNumber' => self::reference($order)]);
             $body = $res->json() ?? [];
             $raw = $this->rawForLog($body, $res->body());
             if (($body['success'] ?? true) === false) {
@@ -311,7 +325,7 @@ class PaperflyDriver implements CourierDriver
             // merchant reference as order_id; the success message
             // ("succesfully canceled", sic) is the only proof.
             $res = $this->http($method)->post($this->base . '/api/v1/cancel-order', [
-                'order_id' => $order->invoice,
+                'order_id' => self::reference($order),
             ]);
             $body = $res->json() ?? [];
             $message = (string) ($body['message'] ?? (is_array($body['success'] ?? null) ? ($body['success']['message'] ?? '') : ''));

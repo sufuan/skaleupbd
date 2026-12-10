@@ -240,6 +240,13 @@ class WebhookController extends Controller
             // an order; at worst it makes us check early.
             $tracking = (string) $request->input('tracking_id', '');
             $reference = (string) $request->input('merchant_reference', '');
+            // Paperfly knows the order by its shop-prefixed reference
+            // (SN{business}-OB2253); the invoice fallback wants the bare
+            // invoice number.
+            $prefix = 'SN' . (int) $method->business_id . '-';
+            if (str_starts_with($reference, $prefix)) {
+                $reference = substr($reference, strlen($prefix));
+            }
             $order = Order::where('business_id', $method->business_id)
                 ->where(fn ($q) => $q->where('tracking_id', $tracking)->orWhere('consignment_id', $tracking)->orWhere('invoice_no', $reference))
                 ->first();
@@ -261,6 +268,10 @@ class WebhookController extends Controller
 
         $tracking = (string) $request->input('tracking_id', '');
         $reference = (string) $request->input('merchant_reference', '');
+        $prefix = 'SN' . (int) $method->business_id . '-';
+        if (str_starts_with($reference, $prefix)) {
+            $reference = substr($reference, strlen($prefix));
+        }
         $order = Order::where('business_id', $method->business_id)
             ->where(fn ($q) => $q->where('tracking_id', $tracking)->orWhere('consignment_id', $tracking)->orWhere('invoice_no', $reference))
             ->first();
