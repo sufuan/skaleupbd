@@ -1,0 +1,150 @@
+<?php
+
+// Paperfly wire contract (rebuilt 2026-12-10): the old driver called
+// a retired endpoint (/order_information/new_order_v2.php) with the
+// key in the body and receiver* fields, and Paperfly's live server
+// answered an Apache 404 - a real Sitara Fashion booking failed with
+// "Paperfly rejected the booking (HTTP 404)". These tests pin the
+// current contract: POST /merchant/api/service/new_order_v2.php,
+// Basic Auth (panel login) + the paperflykey HEADER on every call,
+// camelCase create fields with string numerics, an 11-digit customer
+// phone, and the milestone-matrix tracking response.
+
+namespace Tests\Feature;
+
+use App\Models\CourierMethod;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Services\Couriers\PaperflyDriver;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class PaperflyDriverTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private CourierMethod $method;
+    private Order $order;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        DB::table('businesses')->insert([
+            ['id' => 1, 'name' => 'Sitara Fashion', 'public_id' => 'biz_public_1', 'status' => 'approved', 'created_at' => now(), 'updated_at' => now()],
+        ]);
+        $this->method = CourierMethod::create([
+            'business_id' => 1, 'name' => 'Paperfly', 'courier_type' => 'PAPERFLY',
+            'charge_inside_dhaka' => 100, 'charge_outside_dhaka' => 150, 'is_active' => true,
+            'credentials' => ['username' => 'panel-user', 'password' => 'panel-pass', 'api_key' => 'pf-key-123'],
+        ]);
+        $this->order = Order::create([
+            'business_id' => 1, 'invoice_no' => 'OB2001',
+            'customer_name' => 'Nur Islam', 'customer_phone' => '+8801351175022',
+            'customer_address' => 'Singra Bazar', 'area' => 'Singra', 'district' => 'Natore',
+            'status' => 'Processing', 'grand_total' => 1350, 'advance' => 0,
+        ]);
+        OrderItem::create([
+            'order_id' => $this->order->id, 'name' => 'Three Piece', 'qty' => 1,
+            'price' => 1200,
+        ]);
+        $this->order->load('items');
+    }
+
+    public function test_create_booking_uses_the_current_endpoint_auth_and_fields(): void
+    {
+        Http::fake([
+            'api.paperfly.com.bd/*' => Http::response([
+                'success' => true,
+                'data' => ['trackingNumber' => 'Z-101225-12345-A1-A1', 'trackingBarcode' => '751820115459'],
+            ], 200),
+        ]);
+
+        $result = app(PaperflyDriver::class)->createBooking($this->order, $this->method);
+
+        $this->assertTrue($result['ok']);
+        $this->assertSame('Z-101225-12345-A1-A1', $result['tracking_id']);
+
+        Http::assertSent(function ($request) {
+            $data = $request->data();
+
+            return $request->url() === 'https://api.paperfly.com.bd/merchant/api/service/new_order_v2.php'
+                && $request->hasHeader('Authorization', 'Basic ' . base64_encode('panel-user:panel-pass'))
+                && $request->hasHeader('paperflykey', 'pf-key-123')
+                && $data['merchantOrderReference'] === 'OB2001'
+                && $data['storeName'] === 'Sitara Fashion'
+                && $data['productBrief'] === 'Three Piece x1'
+                && $data['packagePrice'] === '1350'
+                && $data['max_weight'] === '1'
+                && $data['customerName'] === 'Nur Islam'
+                && $data['customerPhone'] === '01351175022'; // +880 form normalised to 11 digits
+        });
+    }
+
+    public function test_create_booking_reports_a_rejection_with_its_http_status(): void
+    {
+        Http::fake(['api.paperfly.com.bd/*' => Http::response('Not Found', 404)]);
+
+        $result = app(PaperflyDriver::class)->createBooking($this->order, $this->method);
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('404', $result['error']);
+    }
+
+    public function test_tracking_derives_status_from_the_milestone_matrix(): void
+    {
+        // One fake per test: Laravel answers from the first matching stub.
+        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => true, 'data' => [
+            'Pick' => 'Yes', 'PickTime' => '2026-12-10 09:00:00',
+            'inTransit' => 'Yes', 'inTransitTime' => '2026-12-10 10:00:00',
+            'Delivered' => '', 'DeliveredTime' => '', 'Returned' => '', 'ReturnedTime' => '',
+        ]], 200)]);
+
+        $this->assertSame('In Transit', app(PaperflyDriver::class)->getStatus($this->order, $this->method)['courier_status']);
+    }
+
+    public function test_tracking_reads_a_delivered_matrix(): void
+    {
+        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => true, 'data' => [
+            'Pick' => 'Yes', 'inTransit' => 'Yes',
+            'Delivered' => 'Yes', 'DeliveredTime' => '2026-12-10 12:00:00', 'Returned' => '',
+        ]], 200)]);
+
+        $this->assertSame('Delivered', app(PaperflyDriver::class)->getStatus($this->order, $this->method)['courier_status']);
+    }
+
+    public function test_tracking_reads_a_returned_matrix(): void
+    {
+        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => true, 'data' => [
+            'Pick' => 'Yes', 'Delivered' => '', 'Returned' => 'Yes', 'ReturnedTime' => '2026-12-10 13:00:00',
+        ]], 200)]);
+
+        $this->assertSame('Returned', app(PaperflyDriver::class)->getStatus($this->order, $this->method)['courier_status']);
+    }
+
+    public function test_tracking_with_no_milestone_reached_fails_honestly(): void
+    {
+        Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => true, 'data' => [
+            'Pick' => '', 'PickTime' => '', 'inTransit' => '', 'Delivered' => '', 'Returned' => '',
+        ]], 200)]);
+
+        // Nothing reached yet: an honest failure, never a guessed status.
+        $this->assertFalse(app(PaperflyDriver::class)->getStatus($this->order, $this->method)['ok']);
+    }
+
+    public function test_connection_test_requires_the_paperflykey(): void
+    {
+        $noKey = CourierMethod::create([
+            'business_id' => 1, 'name' => 'Paperfly No Key', 'courier_type' => 'PAPERFLY',
+            'charge_inside_dhaka' => 100, 'charge_outside_dhaka' => 150, 'is_active' => true,
+            'credentials' => ['username' => 'panel-user', 'password' => 'panel-pass'],
+        ]);
+
+        $result = app(PaperflyDriver::class)->testConnection($noKey);
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('paperflykey', $result['message']);
+    }
+}

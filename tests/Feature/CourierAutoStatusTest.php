@@ -68,16 +68,29 @@ class CourierAutoStatusTest extends TestCase
     }
 
     /** Fake Paperfly's tracking API: the driver asks by ReferenceNumber
-     *  (= our invoice number) and reads success + data.currentStatus. */
+     *  (= our invoice number) and reads the MILESTONE MATRIX Paperfly
+     *  answers with (value + time columns; "" means "not happened"). */
     private function fakePaperflyTracking(array $statusByInvoice): void
     {
         Http::fake(function ($request) use ($statusByInvoice) {
             $ref = $request->data()['ReferenceNumber'] ?? '';
+            $status = $statusByInvoice[$ref] ?? 'In Transit';
+            $matrix = [
+                'Pick' => 'Yes', 'PickTime' => '2026-12-10 09:00:00',
+                'inTransit' => '', 'inTransitTime' => '',
+                'Delivered' => '', 'DeliveredTime' => '',
+                'Returned' => '', 'ReturnedTime' => '',
+            ];
+            if ($status === 'Delivered') {
+                $matrix['inTransit'] = 'Yes';
+                $matrix['Delivered'] = 'Yes';
+                $matrix['DeliveredTime'] = '2026-12-10 12:00:00';
+            } elseif ($status === 'In Transit') {
+                $matrix['inTransit'] = 'Yes';
+                $matrix['inTransitTime'] = '2026-12-10 10:00:00';
+            }
 
-            return Http::response([
-                'success' => true,
-                'data' => ['currentStatus' => $statusByInvoice[$ref] ?? 'In Transit'],
-            ], 200);
+            return Http::response(['success' => true, 'data' => $matrix], 200);
         });
     }
 
