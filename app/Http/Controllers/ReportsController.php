@@ -79,7 +79,7 @@ class ReportsController extends Controller
         // figures() counts live rows only; mirror its rule via the service totals.
         $adExpense = min($adExpense, (float) $f['expense']);
         $otherExpense = round((float) $f['expense'] - $adExpense, 2);
-        $deliveredCount = Order::where('business_id', $biz)->where('status', 'Delivered')
+        $deliveredCount = Order::where('business_id', $biz)->where('is_history', false)->where('status', 'Delivered')
             ->whereBetween('updated_at', [$from, $to])->count();
 
         $rows = [['label' => __('Total sales'), 'amount' => (float) $f['revenue']]];
@@ -98,12 +98,12 @@ class ReportsController extends Controller
         $estimateEnabled = (bool) $this->settings->get("reports.{$biz}.estimate_enabled", false);
         $estimate = null;
         if ($estimateEnabled) {
-            $resolved = Order::where('business_id', $biz)->whereIn('status', ['Delivered', 'Returned'])
+            $resolved = Order::where('business_id', $biz)->where('is_history', false)->whereIn('status', ['Delivered', 'Returned'])
                 ->whereBetween('updated_at', [$from, $to]);
             $d = (clone $resolved)->where('status', 'Delivered')->count();
             $r = (clone $resolved)->where('status', 'Returned')->count();
             $rate = ($d + $r) > 0 ? $d / ($d + $r) : 0;
-            $pending = Order::where('business_id', $biz)->whereIn('status', ['Processing', 'Shipped'])
+            $pending = Order::where('business_id', $biz)->where('is_history', false)->whereIn('status', ['Processing', 'Shipped'])
                 ->whereBetween('created_at', [$from, $to])->with('items')->get();
             $potential = $pending->sum(fn (Order $o) => (float) $o->grand_total
                 - $o->items->sum(fn ($i) => (float) $i->cost * (int) $i->qty) - (float) $o->delivery_charge);
@@ -142,7 +142,7 @@ class ReportsController extends Controller
 
     private function orderData(int $biz, Carbon $from, Carbon $to): array
     {
-        $orders = Order::where('business_id', $biz)->whereBetween('created_at', [$from, $to])->get();
+        $orders = Order::where('business_id', $biz)->where('is_history', false)->whereBetween('created_at', [$from, $to])->get();
         $labels = OrderSource::where('business_id', $biz)->pluck('label', 'code');
         $rows = $orders->groupBy('source')->map(function ($g, $code) use ($labels) {
             $total = $g->count();
@@ -177,7 +177,7 @@ class ReportsController extends Controller
 
     private function courierData(int $biz, Carbon $from, Carbon $to): array
     {
-        $orders = Order::where('business_id', $biz)->whereNotNull('delivery_method')
+        $orders = Order::where('business_id', $biz)->where('is_history', false)->whereNotNull('delivery_method')
             ->whereIn('status', ['Shipped', 'Delivered', 'Returned'])
             ->whereBetween('updated_at', [$from, $to])->get();
         $hist = OrderStatusHistory::whereIn('order_id', $orders->pluck('id'))
@@ -228,7 +228,7 @@ class ReportsController extends Controller
 
     private function productData(int $biz, Carbon $from, Carbon $to): array
     {
-        $orders = Order::where('business_id', $biz)->where('status', 'Delivered')
+        $orders = Order::where('business_id', $biz)->where('is_history', false)->where('status', 'Delivered')
             ->whereBetween('updated_at', [$from, $to])->with('items')->get();
         $byProduct = [];
         foreach ($orders as $o) {
@@ -268,7 +268,7 @@ class ReportsController extends Controller
         // every login — including the owner — as an "employee", which
         // contradicted HRM's Total staff of 0 for the same shop.
         $users = User::where('business_id', $biz)->where('staff_active', true)->where('role', '!=', 'admin')->orderBy('name')->get();
-        $orders = Order::where('business_id', $biz)->whereNotNull('processed_by')
+        $orders = Order::where('business_id', $biz)->where('is_history', false)->whereNotNull('processed_by')
             ->whereBetween('updated_at', [$from, $to])->get()->groupBy('processed_by');
         $rows = $users->map(function (User $u) use ($orders) {
             $g = $orders->get($u->id, collect());
@@ -332,13 +332,13 @@ class ReportsController extends Controller
         // The all-time repeat stats aggregate in SQL (one row per phone) —
         // the old code loaded every non-Cancelled order the shop ever took
         // into memory on every view just to count them.
-        $phoneCounts = Order::where('business_id', $biz)->whereNotIn('status', ['Cancelled'])
+        $phoneCounts = Order::where('business_id', $biz)->where('is_history', false)->whereNotIn('status', ['Cancelled'])
             ->selectRaw('customer_phone, COUNT(*) as c')->groupBy('customer_phone')
             ->pluck('c', 'customer_phone');
         $withOrders = $phoneCounts->count();
         $repeat = $phoneCounts->filter(fn ($c) => (int) $c >= 2)->count();
         // The period rows are fetched with the period pushed into SQL.
-        $periodOrders = Order::where('business_id', $biz)->whereNotIn('status', ['Cancelled'])
+        $periodOrders = Order::where('business_id', $biz)->where('is_history', false)->whereNotIn('status', ['Cancelled'])
             ->whereBetween('created_at', [$from, $to])->get();
         // All customers with orders in the period, best first — the list
         // silently stopped at 5, which read as "only 5 customers exist".

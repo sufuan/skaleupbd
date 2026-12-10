@@ -421,6 +421,10 @@ class WooCommerceOrderImporter
                 'area' => null,
                 'source' => 'WEB',
                 'site' => $conn->site_url,
+                // Pre-connect history: imported for the record and the
+                // dashboard summary card, never counted in the main
+                // dashboard/report numbers (owner order 2026-12-10).
+                'is_history' => true,
                 'status' => $ourStatus,
                 // A delivered (or already-shipping) historical order
                 // entered the pipeline on the Woo store; stamp the

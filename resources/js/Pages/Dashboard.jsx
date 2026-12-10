@@ -66,7 +66,7 @@ function DashKpi({ label, k, money, pill, hint, basis, onBasis }) {
 const SRC_PALETTE = ['#4f46e5', '#2563eb', '#16A34A', '#D97706', '#DC2626', '#7C3AED', '#0891B2'];
 const HOURS = ['12 AM', '1 AM', '2 AM', '3 AM', '4 AM', '5 AM', '6 AM', '7 AM', '8 AM', '9 AM', '10 AM', '11 AM', '12 PM', '1 PM', '2 PM', '3 PM', '4 PM', '5 PM', '6 PM', '7 PM', '8 PM', '9 PM', '10 PM', '11 PM'];
 
-function MyDashboard({ my, onBasis, onHourlyToday }) {
+function MyDashboard({ my, history, onBasis, onHourlyToday }) {
     const pill = my.is_today ? t('Today') : my.day_short;
     const [worTab, setWorTab] = useState('web');
     const worVals = my.web_series.map((d) => (worTab === 'web' ? d.web : d.inc));
@@ -114,6 +114,23 @@ function MyDashboard({ my, onBasis, onHourlyToday }) {
                     <div className="sub">{t('Delivered orders only')}</div>
                 </div>
             </div>
+
+            {history && (
+                <div className="card" style={{ marginTop: 16, padding: '14px 18px' }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+                        <h3 style={{ margin: 0 }}>{t('Before Scalenow Bd')}</h3>
+                        <span className="sm mut">{t('Your store history from before connecting. The numbers above count only after connecting.')}</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap', marginTop: 12 }}>
+                        <div><div className="sm mut">{t('Total Orders')}</div><div className="b" style={{ fontSize: 18 }}>{history.orders.toLocaleString()}</div></div>
+                        <div><div className="sm mut">{t('Order Value')}</div><div className="b" style={{ fontSize: 18 }}>{fmt(history.booked_value)}</div></div>
+                        <div><div className="sm mut">{t('Delivered')}</div><div className="b" style={{ fontSize: 18 }}>{history.delivered.toLocaleString()}</div></div>
+                        <div><div className="sm mut">{t('Revenue')}</div><div className="b" style={{ fontSize: 18 }}>{fmt(history.revenue)}</div></div>
+                        <div><div className="sm mut">{t('Returned')}</div><div className="b" style={{ fontSize: 18 }}>{history.returned.toLocaleString()}</div></div>
+                        <div><div className="sm mut">{t('Cancelled')}</div><div className="b" style={{ fontSize: 18 }}>{history.cancelled.toLocaleString()}</div></div>
+                    </div>
+                </div>
+            )}
 
             <div className="dash-2col">
                 <div className="card">
@@ -584,7 +601,7 @@ function ActivityView({ act, my }) {
     );
 }
 
-export default function Dashboard({ my, ov, dc, ops, prod, mkt, team, act, billing }) {
+export default function Dashboard({ my, history, ov, dc, ops, prod, mkt, team, act, billing }) {
     const [view, setView] = useState('My Dashboard');
     const [refreshing, setRefreshing] = useState(false);
     const [clock, setClock] = useState('--:--:--');
@@ -728,7 +745,7 @@ export default function Dashboard({ my, ov, dc, ops, prod, mkt, team, act, billi
                         </button>
                     </div>
                 </div>
-                {view === 'My Dashboard' && <MyDashboard my={my} onBasis={navBasis} onHourlyToday={hourlyToday} />}
+                {view === 'My Dashboard' && <MyDashboard my={my} history={history} onBasis={navBasis} onHourlyToday={hourlyToday} />}
                 {view === 'Overview' && <Overview ov={ov} dayLabel={my.is_today ? t('Today') : my.range_label} />}
                 {view === 'Decision' && <DecisionView dc={dc} />}
                 {view === 'Operations' && <OperationsView ops={ops} />}

@@ -14,6 +14,7 @@ class Order extends Model
         'tags' => 'array',
         'attachments' => 'array',
         'is_preorder' => 'boolean',
+        'is_history' => 'boolean',
         'cross_sale' => 'boolean',
         'preorder_notified' => 'boolean',
         'approved_at' => 'datetime',

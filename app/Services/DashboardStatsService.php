@@ -38,7 +38,32 @@ class DashboardStatsService
 
     private function base(int $biz)
     {
-        return Order::where('business_id', $biz);
+        // Dashboard focus is everything AFTER connecting to Scalenow
+        // Bd (owner order 2026-12-10). Pre-connect imported history
+        // lives in historySummary() as one small card, never in the
+        // main numbers.
+        return Order::where('business_id', $biz)->where('is_history', false);
+    }
+
+    /** The pre-connect store history, as one small summary card. */
+    public function historySummary(int $biz): ?array
+    {
+        $q = Order::where('business_id', $biz)->where('is_history', true);
+        $orders = (clone $q)->count();
+        if ($orders === 0) {
+            return null;
+        }
+
+        return [
+            'orders' => $orders,
+            // Same booked-value definition as everywhere: grand_total
+            // with Cancelled excluded.
+            'booked_value' => (float) (clone $q)->where('status', '!=', 'Cancelled')->sum('grand_total'),
+            'delivered' => (clone $q)->where('status', 'Delivered')->count(),
+            'revenue' => (float) (clone $q)->where('status', 'Delivered')->sum('grand_total'),
+            'returned' => (clone $q)->where('status', 'Returned')->count(),
+            'cancelled' => (clone $q)->where('status', 'Cancelled')->count(),
+        ];
     }
 
     private function onDay($q, string $col, string $dhakaDate)

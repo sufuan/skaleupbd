@@ -88,6 +88,7 @@ class DashboardController extends Controller
                 ];
             })(),
             'my' => $this->stats->myDashboard($biz, $fromStr, $basis, $toStr),
+            'history' => $this->stats->historySummary($biz),
             'ov' => $this->stats->overview($biz, $fromStr, $toStr),
             'dc' => $this->stats->decision($biz),
             'ops' => $this->stats->operations($biz),
@@ -108,7 +109,7 @@ class DashboardController extends Controller
         $year = (int) now('Asia/Dhaka')->format('Y');
         $from = Carbon::parse("{$year}-01-01", 'Asia/Dhaka')->startOfDay()->utc();
         $to = Carbon::parse("{$year}-12-31", 'Asia/Dhaka')->endOfDay()->utc();
-        $orders = Order::where('business_id', $biz)->where('status', 'Delivered')
+        $orders = Order::where('business_id', $biz)->where('is_history', false)->where('status', 'Delivered')
             ->whereBetween('created_at', [$from, $to])->with('items')->get();
         $months = collect(range(1, 12))->map(function ($m) use ($orders) {
             $inMonth = $orders->filter(fn ($o) => (int) $o->created_at->copy()->setTimezone('Asia/Dhaka')->format('n') === $m);
