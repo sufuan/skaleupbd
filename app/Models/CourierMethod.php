@@ -114,6 +114,31 @@ class CourierMethod extends Model
      *
      * @return array<int, array{type: string, label: string}>
      */
+    /** Active courier methods of a shop, with pickup stores. */
+    public static function activeFor(int $biz)
+    {
+        return self::where('business_id', $biz)->where('is_active', true)->with('pickupStores')->orderBy('name')->get();
+    }
+
+    /** The Send to Courier modal's courier list for a shop. */
+    public static function optionsFor(int $biz, ?Order $order = null): array
+    {
+        return self::activeFor($biz)->map(function (CourierMethod $m) use ($order) {
+            return [
+                'id' => $m->id, 'name' => $m->name, 'label' => $m->label(), 'type' => $m->courier_type,
+                'class' => $m->courierClass(), 'booking_mode' => $m->bookingMode(),
+                'charge' => $order ? $m->chargeFor($order->effectiveDistrict()) : null,
+                'charge_inside' => (float) $m->charge_inside_dhaka, 'charge_outside' => (float) $m->charge_outside_dhaka,
+                'is_default' => $m->is_default, 'is_preferred' => $m->is_preferred,
+                // A store id saved on the connection itself (credentials)
+                // is a working pickup store - the modal must not warn
+                // "no store synced" when one is saved there.
+                'has_store_id' => ! empty($m->credentials['store_id']),
+                'stores' => $m->pickupStores->map(fn ($s) => ['id' => $s->id, 'store_id' => $s->store_id, 'name' => $s->name, 'is_default' => $s->is_default])->all(),
+            ];
+        })->all();
+    }
+
     public static function unconnectedImplemented(int $biz): array
     {
         $connected = self::where('business_id', $biz)->where('is_active', true)

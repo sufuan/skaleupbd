@@ -31,7 +31,6 @@ export default function SendCourierModal({ order, methods, unconnected = [], sug
     const [cn, setCn] = useState('');
     const [storeId, setStoreId] = useState(null);
     const [sending, setSending] = useState(false);
-    const [sent, setSent] = useState(false);
     const selected = methods.find((m) => m.id === methodId) || null;
     const reason = selected && suggested && selected.id === suggested.id
         ? (suggestedReason || selected.suggested_reason)
@@ -47,12 +46,10 @@ export default function SendCourierModal({ order, methods, unconnected = [], sug
         }, {
             preserveScroll: true,
             onFinish: () => setSending(false),
-            onSuccess: (page) => {
-                if (page.props.flash?.success) {
-                    setSent(true);
-                } else if (onClose) {
-                    onClose();
-                }
+            onSuccess: () => {
+                // The layout's booking confirmation (tracking number +
+                // print buttons) takes over from here.
+                if (onClose) onClose();
             },
         });
     };
@@ -78,16 +75,7 @@ export default function SendCourierModal({ order, methods, unconnected = [], sug
                 <h3 style={{ marginTop: 0 }}>{t('Send to Courier')}</h3>
                 <div className="card-sub">{order.invoice} · {order.customer_name} · {t('COD')} ৳{Number(order.cod ?? 0).toLocaleString()}</div>
 
-                {sent ? (
-                    <div style={{ padding: '14px 0 4px' }}>
-                        <p className="b" style={{ color: 'var(--ok, #15803d)' }}>{t('Sent to courier')}</p>
-                        <p className="sm mut">{t('Print the packing slip and stick it on the parcel.')}</p>
-                        <div className="frow" style={{ gap: 8, marginTop: 14, justifyContent: 'flex-end' }}>
-                            <button type="button" className="btn" onClick={onClose}>{t('Done')}</button>
-                            <a href={`/orders/${order.id}/packing-slip`} target="_blank" rel="noreferrer" className="btn pri">{t('Print Packing Slip')}</a>
-                        </div>
-                    </div>
-                ) : methods.length === 0 ? (
+                {methods.length === 0 ? (
                     <div style={{ padding: '12px 0' }}>
                         <p className="b">{t('No courier connected yet')}</p>
                         <p className="sm mut">{t('Connect a courier account below - then it will show here for booking.')}</p>

@@ -27,40 +27,12 @@ class DeliveryController extends Controller
 
     private function methods(int $biz)
     {
-        return CourierMethod::where('business_id', $biz)->where('is_active', true)->with('pickupStores')->orderBy('name')->get();
-    }
-
-    /**
-     * True when the order's courier has no status feed of its own, so a
-     * human scan is the only way its delivery can ever be recorded: no
-     * courier at all (hand delivery), a manual courier (ManualDriver),
-     * or an API courier running on the mock driver in test mode. A real
-     * API courier reports delivery itself (webhook / status pull) and
-     * must never be completed by hand.
-     */
-    private function deliverableByHand(Order $order): bool
-    {
-        // One definition, on the model — the order page's Mark as
-        // Delivered action uses the same guard.
-        return $order->deliverableByHand();
+        return CourierMethod::activeFor($biz);
     }
 
     private function methodOptions(int $biz, ?Order $order = null): array
     {
-        return $this->methods($biz)->map(function (CourierMethod $m) use ($order) {
-            return [
-                'id' => $m->id, 'name' => $m->name, 'label' => $m->label(), 'type' => $m->courier_type,
-                'class' => $m->courierClass(), 'booking_mode' => $m->bookingMode(),
-                'charge' => $order ? $m->chargeFor($order->effectiveDistrict()) : null,
-                'charge_inside' => (float) $m->charge_inside_dhaka, 'charge_outside' => (float) $m->charge_outside_dhaka,
-                'is_default' => $m->is_default, 'is_preferred' => $m->is_preferred,
-                // A store id saved on the connection itself (credentials)
-                // is a working pickup store — the modal must not warn
-                // "no store synced" when one is saved there.
-                'has_store_id' => ! empty($m->credentials['store_id']),
-                'stores' => $m->pickupStores->map(fn ($s) => ['id' => $s->id, 'store_id' => $s->store_id, 'name' => $s->name, 'is_default' => $s->is_default])->all(),
-            ];
-        })->all();
+        return CourierMethod::optionsFor($biz, $order);
     }
 
     public function ready(Request $request)
@@ -131,7 +103,12 @@ class DeliveryController extends Controller
             return back()->with('error', $result['error']);
         }
 
-        return back()->with('success', __('Sent via :method · :tracking', ['method' => $result['method']->label(), 'tracking' => $result['tracking_id'] ?? '']));
+        return back()
+            ->with('success', __('Sent via :method · :tracking', ['method' => $result['method']->label(), 'tracking' => $result['tracking_id'] ?? '']))
+            ->with('booking_done', [
+                'order_id' => $order->id, 'invoice' => $order->invoice_no,
+                'method' => $result['method']->label(), 'tracking_id' => $result['tracking_id'] ?? null,
+            ]);
     }
 
     public function sendBulk(Request $request)
@@ -171,7 +148,16 @@ class DeliveryController extends Controller
         abort_unless($order->business_id === $this->biz($request), 404);
         $result = $this->booking->retry($order, $request->user());
 
-        return back()->with($result['ok'] ? 'success' : 'error', $result['ok'] ? __('Sent via :method', ['method' => $result['method']->label()]) : $result['error']);
+        if (! $result['ok']) {
+            return back()->with('error', $result['error']);
+        }
+
+        return back()
+            ->with('success', __('Sent via :method · :tracking', ['method' => $result['method']->label(), 'tracking' => $result['tracking_id'] ?? '']))
+            ->with('booking_done', [
+                'order_id' => $order->id, 'invoice' => $order->invoice_no,
+                'method' => $result['method']->label(), 'tracking_id' => $result['tracking_id'] ?? null,
+            ]);
     }
 
     public function changeCourier(Request $request, Order $order)

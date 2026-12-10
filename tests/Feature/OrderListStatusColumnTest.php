@@ -48,6 +48,15 @@ class OrderListStatusColumnTest extends TestCase
                 ->where('rows.0.courier_name', 'Paperfly')
                 ->where('rows.0.tracking_id', 'PF-123')
                 ->where('rows.0.total', 1350)
-                ->where('rows.0.advance', 200));
+                ->where('rows.0.advance', 200)
+                // The Send to Courier button under the status dropdown
+                // (owner order 2026-12-10) opens the Ready to Ship
+                // modal from the list, so the row carries the modal's
+                // fields and the page carries the shop's couriers.
+                ->where('rows.0.cod', 1150)
+                ->where('rows.0.zone', 'Outside Dhaka')
+                ->has('rows.0.suggested_method_id')
+                ->has('courierMethods', 1)
+                ->where('courierMethods.0.label', 'Paperfly'));
     }
 }

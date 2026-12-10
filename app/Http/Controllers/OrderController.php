@@ -17,6 +17,7 @@ use App\Services\PhoneNormalizer;
 use App\Support\DhakaTime;
 use App\Services\SettingsService;
 use App\Services\SuccessRateService;
+use App\Services\SuggestCourierService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -29,6 +30,7 @@ class OrderController extends Controller
         private readonly OrderService $orders,
         private readonly SettingsService $settings,
         private readonly SuccessRateService $fraud,
+        private readonly SuggestCourierService $suggester,
     ) {}
 
     private function businessId(Request $request): int
@@ -115,6 +117,9 @@ class OrderController extends Controller
             'tracking_id' => $o->tracking_id,
             'courier_name' => $o->relationLoaded('courierMethod') ? $o->courierMethod?->name : null,
             'advance' => (float) $o->advance,
+            'cod' => $o->codAmount(),
+            'delivery_method' => $o->delivery_method,
+            'zone' => \App\Models\CourierMethod::isInsideDhaka($o->effectiveDistrict()) ? 'Inside Dhaka' : 'Outside Dhaka',
             'auto_call' => $o->auto_call_status,
             'pbx_calls' => (int) ($o->pbx_calls_count ?? 0),
             // Call Center cell state (M8): how many PBX calls this order
@@ -185,9 +190,27 @@ class OrderController extends Controller
             ->latest('created_at')->get(['order_id', 'text'])
             ->groupBy('order_id')->map(fn ($g) => $g->first()->text);
 
+        // The Send to Courier button under the status dropdown (owner
+        // order 2026-12-10) opens the same modal as Ready to Ship, so
+        // Processing rows carry their suggested courier and the page
+        // carries the shop's courier list.
+        $activeMethods = \App\Models\CourierMethod::activeFor($biz);
+        $rows = collect($page->items())->map(function ($o) use ($sourceLabels, $fraudCounts, $callStates, $noteTexts, $activeMethods) {
+            $row = $this->row($o, null, $sourceLabels, $fraudCounts[$o->customer_phone] ?? ['orders' => 0, 'delivered' => 0], $callStates[$o->id] ?? null, $noteTexts[$o->id] ?? null);
+            if ($o->status === 'Processing') {
+                $suggestion = $this->suggester->suggest($o, $activeMethods) ?? ['method' => null, 'reason' => null];
+                $row['suggested_method_id'] = $suggestion['method']->id ?? null;
+                $row['suggested_reason'] = $suggestion['reason'] ?? null;
+            }
+
+            return $row;
+        });
+
         return Inertia::render('Orders/Index', [
             'orders' => $page->items(),
-            'rows' => collect($page->items())->map(fn ($o) => $this->row($o, null, $sourceLabels, $fraudCounts[$o->customer_phone] ?? ['orders' => 0, 'delivered' => 0], $callStates[$o->id] ?? null, $noteTexts[$o->id] ?? null)),
+            'rows' => $rows,
+            'courierMethods' => \App\Models\CourierMethod::optionsFor($biz),
+            'unconnectedCouriers' => \App\Models\CourierMethod::unconnectedImplemented($biz),
             'pbx' => ['configured' => CallCenterController::pbxConfigured($this->settings, $biz)],
             'counts' => $counts,
             'filters' => ['status' => $status, 'search' => $search, 'per_page' => $perPage,

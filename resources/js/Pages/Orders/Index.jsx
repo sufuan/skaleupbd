@@ -4,6 +4,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 import { STATUS_PILL, SuccessCell, fmt } from './ui';
 import CallPanel from '@/Components/CallPanel';
+import SendCourierModal from '@/Components/SendCourierModal';
 
 const TABS = ['All', 'Pending', 'Processing', 'Shipped', 'Delivered', 'Returned', 'Cancelled', 'Incomplete', 'Pending Return', 'Pending Cancel', 'Lost'];
 
@@ -64,7 +65,7 @@ const STATUS_MOVES = {
     Delivered: ['Returned'],
 };
 
-function OrderStatusCell({ o }) {
+function OrderStatusCell({ o, onSend }) {
     const moves = STATUS_MOVES[o.status] || [];
     let sub = null;
     let subStyle = { display: 'block', fontSize: 11.5, marginTop: 3, color: '#64748B' };
@@ -105,6 +106,11 @@ function OrderStatusCell({ o }) {
                 ))}
             </select>
             {sub && <span style={subStyle}>{sub}</span>}
+            {o.status === 'Processing' && (o.booking_status === 'failed'
+                ? <button className="btn" style={{ background: '#DC2626', color: '#fff', borderColor: '#DC2626', padding: '5px 8px', fontSize: 12, marginTop: 6, whiteSpace: 'nowrap' }}
+                    onClick={() => router.post(`/delivery/${o.id}/retry`, {}, { preserveScroll: true })}>{t('Retry')}</button>
+                : <button className="btn" style={{ padding: '5px 8px', fontSize: 12, marginTop: 6, whiteSpace: 'nowrap' }}
+                    onClick={() => onSend(o)}>{t('Send to Courier')}</button>)}
         </span>
     );
 }
@@ -162,13 +168,14 @@ function PbxCell({ o, configured, onCall }) {
     );
 }
 
-export default function Index({ rows, counts, filters, pagination, pendingCount, filterOptions, pbx }) {
+export default function Index({ rows, counts, filters, pagination, pendingCount, filterOptions, pbx, courierMethods = [], unconnectedCouriers = [] }) {
     const [search, setSearch] = useState(filters.search || '');
     const [showFilter, setShowFilter] = useState(false);
     const [adv, setAdv] = useState({ from: filters.from || '', to: filters.to || '', source: filters.source || '', product_code: filters.product_code || '' });
     const [selected, setSelected] = useState([]);
     const [bulkStatus, setBulkStatus] = useState('Processing');
     const [callTarget, setCallTarget] = useState(null);
+    const [sendOrder, setSendOrder] = useState(null);
     const applyBulk = () => {
         if (bulkStatus === 'Cancelled' && !window.confirm(t('Cancel all selected orders?'))) return;
         router.post('/orders/bulk-status', { ids: selected, status: bulkStatus }, { preserveScroll: true, onSuccess: () => setSelected([]) });
@@ -251,7 +258,7 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                                             <span style={{ fontSize: 12.5 }}>{o.created_time.replace(/^0/, '').toLowerCase()}</span><br />
                                             <Link className="mini-link" href={`/orders/${o.id}`}>ID: {o.invoice}</Link>
                                             <span className="ord-m-total">{fmt(o.total)}</span></td>
-                                        <td><OrderStatusCell o={o} /></td>
+                                        <td><OrderStatusCell o={o} onSend={(ord) => setSendOrder({ ...ord, customer_name: ord.name })} /></td>
                                         <td>{o.auto_call && o.auto_call !== 'off'
                                             ? <span className={`pill ${(AUTO_CALL_STATES[o.auto_call] || ['Called', 'amber'])[1]}`}>{t((AUTO_CALL_STATES[o.auto_call] || ['Called'])[0])}</span>
                                             : <span style={{ color: '#64748B' }}>{t('Off')}</span>}</td>
@@ -311,6 +318,12 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
             </div>
 
             {callTarget && <CallPanel target={callTarget} onClose={() => setCallTarget(null)} />}
+
+            {sendOrder && (
+                <SendCourierModal order={sendOrder} unconnected={unconnectedCouriers} methods={courierMethods.map((m) => ({ ...m, charge: sendOrder.zone === 'Inside Dhaka' ? m.charge_inside : m.charge_outside }))}
+                    suggestedId={sendOrder.suggested_method_id} suggestedReason={sendOrder.suggested_reason}
+                    onClose={() => setSendOrder(null)} />
+            )}
 
             {showFilter && (
                 <div className="overlay" onClick={() => setShowFilter(false)}>

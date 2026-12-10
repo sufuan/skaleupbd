@@ -416,12 +416,20 @@ export default function AppLayout({ children }) {
     useEffect(() => {
         if (props.flash?.success) {
             setToast(props.flash.success);
-            const id = setTimeout(() => setToast(null), 4200);
+            const id = setTimeout(() => setToast(null), 6000);
             return () => clearTimeout(id);
         }
     }, [props.flash]);
 
     const [toastErr, setToastErr] = useState(null);
+    // Courier booking confirmation (owner order 2026-12-10): after a
+    // send/retry the order leaves the Ready to Ship queue at once, so
+    // a fading toast is not enough - this stays until closed, with
+    // the tracking number and the print buttons for the parcel paper.
+    const [bookingDone, setBookingDone] = useState(null);
+    useEffect(() => {
+        if (props.flash?.booking_done) setBookingDone(props.flash.booking_done);
+    }, [props.flash]);
     useEffect(() => {
         if (props.flash?.error) {
             setToastErr(props.flash.error);
@@ -612,6 +620,32 @@ export default function AppLayout({ children }) {
             {askOpen && <AskDrawer close={() => setAskOpen(false)} />}
             <ConfirmHost />
             <PhoneHost />
+            {bookingDone && (
+                <div className="overlay" onClick={() => setBookingDone(null)}>
+                    <div className="modal" style={{ maxWidth: 440, textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+                        <div style={{ width: 52, height: 52, margin: '2px auto 10px', borderRadius: '50%', background: '#e2f4ec', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#15803d" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+                        </div>
+                        <h3 style={{ margin: '0 0 4px' }}>{t('Booked with')} {bookingDone.method}</h3>
+                        <p className="sm mut" style={{ margin: 0 }}>
+                            {bookingDone.invoice} · {t('The order has moved to Shipped.')}
+                        </p>
+                        {bookingDone.tracking_id && (
+                            <p style={{ margin: '12px 0 0', fontSize: 15 }}>
+                                {t('Tracking')}: <b>{bookingDone.tracking_id}</b>
+                            </p>
+                        )}
+                        <p className="sm mut" style={{ marginTop: 10 }}>{t('Print the paper for the parcel:')}</p>
+                        <div className="frow" style={{ gap: 8, marginTop: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
+                            <a href={`/orders/${bookingDone.order_id}/invoice`} target="_blank" rel="noreferrer" className="btn">{t('Print Invoice')}</a>
+                            <a href={`/orders/${bookingDone.order_id}/packing-slip`} target="_blank" rel="noreferrer" className="btn pri">{t('Print Packing Slip')}</a>
+                        </div>
+                        <div style={{ marginTop: 16 }}>
+                            <button type="button" className="btn" onClick={() => setBookingDone(null)}>{t('Done')}</button>
+                        </div>
+                    </div>
+                </div>
+            )}
             {toast && <div className="toast">{t(toast)}</div>}
             {toastErr && <div className="toast err">{t(toastErr)}</div>}
         </div>

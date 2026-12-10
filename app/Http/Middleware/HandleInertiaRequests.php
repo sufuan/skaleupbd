@@ -195,6 +195,12 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
+                // A courier booking just succeeded: the layout shows a
+                // confirmation that stays until closed, with the
+                // tracking number and print buttons (owner order
+                // 2026-12-10 - the order vanishing from Ready to Ship
+                // with only a 4-second toast read as "where did it go?").
+                'booking_done' => $request->session()->get('booking_done'),
             ],
         ];
     }
