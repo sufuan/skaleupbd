@@ -1,17 +1,37 @@
 import { t } from '@/lib/i18n';
 import { Head, Link } from '@inertiajs/react';
+import { useState } from 'react';
 import { StatusPill, fmt } from './ui';
 
+// Paper sizes (print fix, owner 2026-12-10): every shop's printer is
+// different - A4/A5 laser, a small thermal label, or an 80/58mm roll.
+// The size sets a named @page rule (see skaleup.css) so the browser
+// hands the printer the right paper size, and the sheet is laid out
+// at that width. The Settings default arrives as `template`; the
+// seller can still switch on this page right before printing.
+const SIZES = [
+    ['a4', 'A4'],
+    ['a5', 'A5'],
+    ['thermal', 'Label 4.5×3.5"'],
+    ['t80', 'Thermal 80mm'],
+    ['t58', 'Thermal 58mm'],
+];
+
 export default function Invoice({ order, business, template }) {
+    const [size, setSize] = useState(SIZES.some(([k]) => k === template) ? template : 'a4');
     return (
         <div className="invoice-page">
             <Head title={`${t('Invoice')} - ${order.invoice}`} />
-            <div className="no-print flex" style={{ marginBottom: 16 }}>
+            <div className="no-print flex" style={{ marginBottom: 16, alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <Link href={`/orders/${order.id}`} className="btn">← {t('Back to Order')}</Link>
                 <span className="spacer" />
+                <span className="sm mut">{t('Paper size')}</span>
+                {SIZES.map(([k, label]) => (
+                    <button key={k} type="button" className={`btn ${size === k ? 'pri' : ''}`} onClick={() => setSize(k)}>{label}</button>
+                ))}
                 <button className="btn pri" onClick={() => window.print()}>{t('Print / Download')}</button>
             </div>
-            <div className={`invoice-sheet ${template === 'a5' ? 'a5' : ''}`}>
+            <div className={`invoice-sheet sz-${size}`}>
                 <div className="inv-head">
                     <div>
                         <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--acc)' }}>{business.name}</div>

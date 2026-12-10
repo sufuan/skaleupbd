@@ -730,6 +730,35 @@ label.fl{display:block;font-size:12.5px;font-weight:600;color:#55496e;margin:0 0
   .slip-page{padding:0}
   .slip-sheet{border:none}
 }
+
+/* ---------- print paper sizes (owner 2026-12-10) ----------
+   One invoice does not fit every printer: A4/A5 lasers, small
+   thermal labels and 80/58mm rolls all need their own page size.
+   Named @page rules do that - the sheet's sz-* class picks the
+   page, so the browser hands the printer the real paper size,
+   and the sheet itself is laid out at that width on screen too. */
+@page pg-a4{size:A4;margin:10mm}
+@page pg-a5{size:A5;margin:8mm}
+@page pg-thermal{size:114mm 89mm;margin:4mm}
+@page pg-label{size:100mm 150mm;margin:4mm}
+@page pg-t80{size:80mm 297mm;margin:3mm}
+@page pg-t58{size:58mm 297mm;margin:2mm}
+.invoice-sheet.sz-a4{page:pg-a4}
+.invoice-sheet.sz-a5{page:pg-a5;max-width:560px;margin:0 auto}
+.invoice-sheet.sz-thermal{page:pg-thermal;max-width:104mm;margin:0 auto;padding:14px 12px;font-size:12.5px}
+.invoice-sheet.sz-t80{page:pg-t80;max-width:74mm;margin:0 auto;padding:12px 10px;font-size:12.5px}
+.invoice-sheet.sz-t58{page:pg-t58;max-width:54mm;margin:0 auto;padding:10px 8px;font-size:11.5px}
+.invoice-sheet.sz-thermal .inv-head,.invoice-sheet.sz-t80 .inv-head,.invoice-sheet.sz-t58 .inv-head{flex-direction:column;gap:6px}
+.invoice-sheet.sz-t58 .tbl th,.invoice-sheet.sz-t58 .tbl td{padding:4px 3px;font-size:11px}
+.slip-sheet.sz-a4{page:pg-a4}
+.slip-sheet.sz-a5{page:pg-a5;max-width:560px;margin:0 auto}
+.slip-sheet.sz-label{page:pg-label;max-width:92mm;margin:0 auto;padding:16px 14px}
+.slip-sheet.sz-t80{page:pg-t80;max-width:74mm;margin:0 auto;padding:12px 10px;font-size:12.5px}
+.slip-sheet.sz-t80 .grid2{grid-template-columns:1fr}
+.slip-sheet.sz-t80 .slip-cn{font-size:22px}
+@media print{
+  .invoice-page,.slip-page{max-width:none}
+}
 @media (max-width:1024px){
   .grid2,.grid3{grid-template-columns:1fr}
 }

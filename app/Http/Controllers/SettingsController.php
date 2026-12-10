@@ -230,6 +230,7 @@ class SettingsController extends Controller
                     'reminder' => MessageTemplate::where('business_id', $biz)->where('key', 'reminder')->value('body') ?? '',
                     'advance' => MessageTemplate::where('business_id', $biz)->where('key', 'advance')->value('body') ?? '',
                     'invoice_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.template", 'invoice.template', 'a4'),
+                    'slip_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.slip_template", 'invoice.slip_template', 'a4'),
                 ],
                 'inventory' => [
                     'branch_stock_enabled' => (bool) $this->settings->bizGet($biz, "inventory.{$biz}.branch_stock_enabled", 'inventory.branch_stock_enabled', false),
@@ -490,11 +491,13 @@ class SettingsController extends Controller
             'reminder' => ['required', 'string', 'max:1000'],
             'advance' => ['required', 'string', 'max:1000'],
             'invoice_template' => ['required', 'string', 'max:20'],
+            'slip_template' => ['required', 'string', 'max:20'],
         ]);
         $biz = $this->shopBiz($request);
         MessageTemplate::updateOrCreate(['business_id' => $biz, 'key' => 'reminder'], ['name' => 'Order Reminder SMS', 'body' => $data['reminder']]);
         MessageTemplate::updateOrCreate(['business_id' => $biz, 'key' => 'advance'], ['name' => 'Advance Payment SMS', 'body' => $data['advance']]);
         $this->setLoggedBiz($request, $biz, "invoice.{$biz}.template", 'invoice.template', $data['invoice_template']);
+        $this->setLoggedBiz($request, $biz, "invoice.{$biz}.slip_template", 'invoice.slip_template', $data['slip_template']);
 
         return back()->with('success', __('Templates saved'));
     }

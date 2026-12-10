@@ -1,22 +1,40 @@
 import { Head, Link } from '@inertiajs/react';
+import { useState } from 'react';
 import { fmt } from './ui';
 import { t } from '@/lib/i18n';
 import Barcode128 from '@/Components/Barcode128';
 
+// Paper sizes (print fix, owner 2026-12-10): the slip follows the
+// shop's printer - A4/A5, the common 100x150mm courier label, or an
+// 80mm thermal roll - via named @page rules (see skaleup.css). The
+// Settings default arrives as `template` and can be changed here
+// right before printing.
+const SIZES = [
+    ['a4', 'A4'],
+    ['a5', 'A5'],
+    ['label', 'Label 100×150'],
+    ['t80', 'Thermal 80mm'],
+];
+
 /** Print pattern of the invoice page (§5.3): courier, CN with a real
  *  Code 128 barcode, COD amount, customer block and the parcel's items. */
-export default function PackingSlip({ order, shop }) {
+export default function PackingSlip({ order, shop, template }) {
     const code = String(order.consignment_id || order.tracking_id || order.invoice);
+    const [size, setSize] = useState(SIZES.some(([k]) => k === template) ? template : 'a4');
 
     return (
         <div className="slip-page">
             <Head title={`${t('Packing Slip')} - ${order.invoice}`} />
-            <div className="no-print flex" style={{ marginBottom: 16 }}>
+            <div className="no-print flex" style={{ marginBottom: 16, alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <Link href="/delivery/ready" className="btn">← {t('Back')}</Link>
                 <span className="spacer" />
+                <span className="sm mut">{t('Paper size')}</span>
+                {SIZES.map(([k, label]) => (
+                    <button key={k} type="button" className={`btn ${size === k ? 'pri' : ''}`} onClick={() => setSize(k)}>{label}</button>
+                ))}
                 <button className="btn pri" onClick={() => window.print()}>{t('Print / Save as PDF')}</button>
             </div>
-            <div className="slip-sheet">
+            <div className={`slip-sheet sz-${size}`}>
                 <div className="inv-head">
                     <div>
                         <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--acc)' }}>{shop.name}</div>

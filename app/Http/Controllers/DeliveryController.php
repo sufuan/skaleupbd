@@ -477,6 +477,7 @@ class DeliveryController extends Controller
                 'mobile' => $settings->shopContact($order->business_id, 'mobile'),
                 'address' => $settings->shopContact($order->business_id, 'address'),
             ],
+            'template' => (string) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.slip_template", 'invoice.slip_template', 'a4'),
         ]);
     }
 }

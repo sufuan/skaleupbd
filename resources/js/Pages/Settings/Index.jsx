@@ -525,8 +525,8 @@ function MarketingSmsForm({ ms }) {
 }
 
 function TemplatesForm({ m2 }) {
-    const form = useForm({ reminder: m2.templates.reminder, advance: m2.templates.advance, invoice_template: m2.templates.invoice_template });
-    useEffect(() => { form.setData({ reminder: m2.templates.reminder, advance: m2.templates.advance, invoice_template: m2.templates.invoice_template }); }, [m2.templates]);
+    const form = useForm({ reminder: m2.templates.reminder, advance: m2.templates.advance, invoice_template: m2.templates.invoice_template, slip_template: m2.templates.slip_template || 'a4' });
+    useEffect(() => { form.setData({ reminder: m2.templates.reminder, advance: m2.templates.advance, invoice_template: m2.templates.invoice_template, slip_template: m2.templates.slip_template || 'a4' }); }, [m2.templates]);
     return (
         <form className="card" onSubmit={(e) => { e.preventDefault(); form.post('/settings/templates', { preserveScroll: true }); }}>
             <h3>{t('Templates')}</h3><div className="card-sub">{t('The invoice design and the SMS texts used by the order actions Send Reminder SMS and Send Advance SMS')}</div>
@@ -534,8 +534,18 @@ function TemplatesForm({ m2 }) {
                 <select className="inp" style={{ maxWidth: 300 }} value={form.data.invoice_template} onChange={(e) => form.setData('invoice_template', e.target.value)}>
                     <option value="a4">{t('A4 Full Page')}</option>
                     <option value="a5">{t('A5 Half Page')}</option>
-                    <option value="thermal">{t('Thermal 4.5 × 3.5 inch')}</option>
+                    <option value="thermal">{t('Thermal Label 4.5 × 3.5 inch')}</option>
+                    <option value="t80">{t('Thermal Roll 80mm')}</option>
+                    <option value="t58">{t('Thermal Roll 58mm')}</option>
                 </select></div>
+            <div className="frow"><label className="fl">{t('Packing Slip Size')}</label>
+                <select className="inp" style={{ maxWidth: 300 }} value={form.data.slip_template} onChange={(e) => form.setData('slip_template', e.target.value)}>
+                    <option value="a4">{t('A4 Full Page')}</option>
+                    <option value="a5">{t('A5 Half Page')}</option>
+                    <option value="label">{t('Courier Label 100 × 150mm')}</option>
+                    <option value="t80">{t('Thermal Roll 80mm')}</option>
+                </select>
+                <div className="sm mut mt8">{t('The paper size your printer uses. You can also change it on the print page itself before printing.')}</div></div>
             <div className="frow"><label className="fl">{t('Order Reminder SMS')}</label>
                 <textarea className="inp" rows="3" value={form.data.reminder} onChange={(e) => form.setData('reminder', e.target.value)} />
                 <div className="sm mut mt8">{'{name}'} · {'{invoice}'} · {'{amount}'} · {'{shop}'} {t('are filled in from the order')}</div></div>
