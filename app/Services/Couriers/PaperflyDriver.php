@@ -141,12 +141,31 @@ class PaperflyDriver implements CourierDriver
         return null;
     }
 
-    /** The failure message Paperfly sent, wherever it nested it. */
-    private function failureMessage(array $body, int $status): string
+    /**
+     * The failure message Paperfly sent, wherever it nested it. A 422
+     * on live (2026-12-10) carried NO json message at all - the raw
+     * body text is the last resort, and it is also stored in the
+     * booking log so the next refusal can be read word for word.
+     */
+    private function failureMessage(array $body, int $status, string $rawText = ''): string
     {
-        $message = $body['message'] ?? (is_array($body['success'] ?? null) ? ($body['success']['message'] ?? null) : null);
+        $message = $body['message']
+            ?? (is_array($body['success'] ?? null) ? ($body['success']['message'] ?? null) : null)
+            ?? ($body['error'] ?? null);
+        if (! $message && isset($body['errors']) && is_array($body['errors'])) {
+            $message = collect($body['errors'])->flatten()->implode(' ');
+        }
+        if (! $message && trim($rawText) !== '') {
+            $message = mb_strimwidth(trim((string) preg_replace('/\s+/', ' ', $rawText)), 0, 200, '...');
+        }
 
         return (string) ($message ?? 'Paperfly rejected the booking (HTTP ' . $status . ')');
+    }
+
+    /** What goes into the booking log: the decoded body, or the raw text when Paperfly sent none. */
+    private function rawForLog(array $body, string $rawText): array
+    {
+        return $body !== [] ? $body : ['body' => trim($rawText)];
     }
 
     public function createBooking(Order $order, CourierMethod $method, array $opts = []): array
@@ -159,7 +178,7 @@ class PaperflyDriver implements CourierDriver
                 return ['ok' => true, 'tracking_id' => $tracking, 'consignment_id' => $tracking, 'raw' => $body];
             }
 
-            return ['ok' => false, 'error' => $this->failureMessage($body, $res->status()), 'raw' => $body];
+            return ['ok' => false, 'error' => $this->failureMessage($body, $res->status(), $res->body()), 'raw' => $this->rawForLog($body, $res->body())];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => __('Could not reach :courier: :detail', ['courier' => 'Paperfly', 'detail' => $e->getMessage()])];
         }
@@ -181,7 +200,7 @@ class PaperflyDriver implements CourierDriver
                 return ['ok' => true, 'tracking_id' => $tracking, 'consignment_id' => $tracking, 'raw' => $body];
             }
 
-            return ['ok' => false, 'error' => $this->failureMessage($body, $res->status()), 'raw' => $body];
+            return ['ok' => false, 'error' => $this->failureMessage($body, $res->status(), $res->body()), 'raw' => $this->rawForLog($body, $res->body())];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => __('Could not reach :courier: :detail', ['courier' => 'Paperfly', 'detail' => $e->getMessage()])];
         }

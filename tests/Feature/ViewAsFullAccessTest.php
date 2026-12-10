@@ -126,6 +126,28 @@ class ViewAsFullAccessTest extends TestCase
         $this->assertFalse(PlatformViewLog::where('action', 'write_blocked')->exists());
     }
 
+    public function test_view_as_window_slides_while_the_admin_works(): void
+    {
+        $this->enterViewAs();
+
+        // Two hours inside the shop: dead under the old 30-minute
+        // absolute limit (settings answered "These settings belong
+        // to a shop"), alive under the sliding 12-hour window.
+        session([\App\Support\ShopContext::SESSION_STARTED => now()->subHours(2)->timestamp]);
+
+        $this->actingAs($this->admin)->post('/settings/templates', [
+            'reminder' => 'Reminder for {name}',
+            'advance' => 'Advance for {name}',
+            'invoice_template' => 'a5',
+            'slip_template' => 'a4',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $settings = app(SettingsService::class);
+        $this->assertSame('a5', $settings->bizGet($this->biz->id, "invoice.{$this->biz->id}.template", 'invoice.template', 'a4'));
+        // And the window slid forward to this activity.
+        $this->assertGreaterThan(now()->subMinutes(5)->timestamp, (int) session(\App\Support\ShopContext::SESSION_STARTED));
+    }
+
     public function test_admin_in_view_as_adds_a_courier_to_the_viewed_shop(): void
     {
         $this->enterViewAs();

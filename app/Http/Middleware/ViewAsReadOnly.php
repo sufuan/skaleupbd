@@ -23,12 +23,15 @@ use Symfony\Component\HttpFoundation\Response;
  *  - No view session: pass untouched.
  *  - A view started by a DIFFERENT admin (or a non-admin carrying the
  *    keys): clear the keys and carry on as himself.
- *  - Expired view (30 minutes, absolute): clear the keys, write the
- *    "expired" audit row, and end the request - GETs redirect to the
- *    sellers list with a flash, writes are refused 403. An expired
- *    view resolves no shop scope (ShopContext stops resolving it),
- *    so a stale write could only land on business 0 - never let one
- *    through under a dead view.
+ *  - Expired view (12 hours without activity): clear the keys,
+ *    write the "expired" audit row, and end the request - GETs
+ *    redirect to the sellers list with a flash, writes are refused
+ *    403. An expired view resolves no shop scope (ShopContext stops
+ *    resolving it), so a stale write could only land on business 0 -
+ *    never let one through under a dead view.
+ *  - Active view: the start time is refreshed on every request
+ *    (sliding), so an admin working inside a shop is never cut off
+ *    mid-task; the view ends when he exits or stops for 12 hours.
  *
  * The gate interplay is inherited: TokenGate, SellerApprovalGate and
  * CheckInGate all skip platform admins, so a zero-balance or pending
@@ -66,14 +69,17 @@ class ViewAsReadOnly
             ShopContext::clear($request);
             if (in_array($request->method(), ['GET', 'HEAD'], true)) {
                 return redirect('/admin/sellers')
-                    ->with('error', 'The shop view ended after 30 minutes.');
+                    ->with('error', 'The shop view ended after 12 hours away.');
             }
-            abort(403, 'The shop view ended after 30 minutes. Nothing was changed.');
+            abort(403, 'The shop view ended after 12 hours away. Nothing was changed.');
         }
 
-        // Active view: full power (owner rule above) - reads AND
-        // writes pass through to the viewed shop's own controllers,
-        // which resolve their scope through ShopContext.
+        // Active view: slide the window forward, then full power
+        // (owner rule above) - reads AND writes pass through to the
+        // viewed shop's own controllers, which resolve their scope
+        // through ShopContext.
+        $request->session()->put(ShopContext::SESSION_STARTED, now()->timestamp);
+
         return $next($request);
     }
 }

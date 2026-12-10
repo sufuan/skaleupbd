@@ -19,10 +19,15 @@ use Illuminate\Http\Request;
  * and expiry.
  *
  * View state lives in the session (never in URLs): the business id,
- * the admin who entered, and the absolute start time. The view lasts
- * 30 minutes from entry, NOT sliding - the ViewAsReadOnly middleware
- * enforces expiry (clears the keys, writes the audit row); this class
- * simply stops resolving an expired view.
+ * the admin who entered, and the last-activity time. The view lasts
+ * 12 hours from the admin's LAST activity in the shop (sliding - the
+ * ViewAsReadOnly middleware refreshes the start time on every
+ * request while he works, and enforces expiry after 12 idle hours:
+ * clears the keys, writes the audit row). The old 30-minute absolute
+ * limit slammed the settings door mid-work ("These settings belong
+ * to a shop") while the owner was testing a seller's shop - removed
+ * on his order of 2026-12-10: an admin inside a shop stays inside
+ * until he exits or stops working for 12 hours.
  *
  * Identity surfaces deliberately do NOT use this resolver: Billing
  * (the owner's own wallet), Staff & Roles management, and anything
@@ -36,8 +41,8 @@ class ShopContext
 
     public const SESSION_ADMIN = 'view_as.admin_id';
 
-    /** Absolute view lifetime in seconds (30 minutes, owner rule). */
-    public const TTL = 1800;
+    /** Idle view lifetime in seconds (12 hours, sliding, owner rule 2026-12-10). */
+    public const TTL = 43200;
 
     /**
      * The active view-as state for this request, or null: the signed-in

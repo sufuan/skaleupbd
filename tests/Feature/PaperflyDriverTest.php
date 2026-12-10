@@ -85,12 +85,37 @@ class PaperflyDriverTest extends TestCase
 
     public function test_create_booking_reports_a_rejection_with_its_http_status(): void
     {
+        // A plain-text refusal is reported in Paperfly's own words.
         Http::fake(['api.paperfly.com.bd/*' => Http::response('Not Found', 404)]);
 
         $result = app(PaperflyDriver::class)->createBooking($this->order, $this->method);
 
         $this->assertFalse($result['ok']);
-        $this->assertStringContainsString('404', $result['error']);
+        $this->assertSame('Not Found', $result['error']);
+    }
+
+    public function test_create_booking_falls_back_to_the_http_status_when_paperfly_says_nothing(): void
+    {
+        Http::fake(['api.paperfly.com.bd/*' => Http::response('', 500)]);
+
+        $result = app(PaperflyDriver::class)->createBooking($this->order, $this->method);
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('500', $result['error']);
+    }
+
+    public function test_a_422_with_a_plain_text_body_is_reported_word_for_word(): void
+    {
+        // Live lesson 2026-12-10: Paperfly's 422 carried no json
+        // message, so the booking log could only say "HTTP 422".
+        // The raw body text must reach the error and the log.
+        Http::fake(['api.paperfly.com.bd/*' => Http::response('The customer address field is required.', 422)]);
+
+        $result = app(PaperflyDriver::class)->createBooking($this->order, $this->method);
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('customer address', $result['error']);
+        $this->assertSame('The customer address field is required.', $result['raw']['body']);
     }
 
     public function test_tracking_derives_status_from_the_milestone_matrix(): void
