@@ -158,6 +158,13 @@ class PaperflyDriver implements CourierDriver
         if (! $message && trim($rawText) !== '') {
             $message = mb_strimwidth(trim((string) preg_replace('/\s+/', ' ', $rawText)), 0, 200, '...');
         }
+        if (! $message && $status === 422) {
+            // Proven live 2026-12-10: the identical payload books
+            // under a fresh reference, so a wordless 422 means this
+            // invoice number already exists at Paperfly (booked by
+            // hand in their panel) and a second booking is refused.
+            $message = 'Paperfly already has this invoice number, so it refused a second booking. If the parcel was booked by hand in the Paperfly panel, no new booking is needed.';
+        }
 
         return (string) ($message ?? 'Paperfly rejected the booking (HTTP ' . $status . ')');
     }
@@ -211,13 +218,18 @@ class PaperflyDriver implements CourierDriver
      * Older wrappings (a data key, the matrix at the top level) are
      * unwrapped too.
      */
-    private function track(Order $order, CourierMethod $method): ?array
+    /**
+     * The tracking milestone matrix for this order, plus Paperfly's
+     * raw answer for the booking log. [matrix|null, raw]
+     */
+    private function track(Order $order, CourierMethod $method): array
     {
         try {
             $res = $this->http($method)->post($this->base . '/API-Order-Tracking', ['ReferenceNumber' => $order->invoice]);
             $body = $res->json() ?? [];
+            $raw = $this->rawForLog($body, $res->body());
             if (($body['success'] ?? true) === false) {
-                return null;
+                return [null, $raw];
             }
             $data = is_array($body['data'] ?? null) ? $body['data']
                 : (is_array($body['success'] ?? null) ? $body['success'] : $body);
@@ -225,9 +237,9 @@ class PaperflyDriver implements CourierDriver
                 $data = $data['trackingStatus'][0] ?? [];
             }
 
-            return is_array($data) && $data !== [] ? $data : null;
+            return [is_array($data) && $data !== [] ? $data : null, $raw];
         } catch (\Throwable) {
-            return null;
+            return [null, []];
         }
     }
 
@@ -281,13 +293,15 @@ class PaperflyDriver implements CourierDriver
 
     public function getStatus(Order $order, CourierMethod $method): array
     {
-        $matrix = $this->track($order, $method);
-        $status = $matrix ? $this->deriveStatus($matrix) : null;
-        if ($status) {
-            return ['ok' => true, 'courier_status' => $status, 'raw' => $matrix];
+        [$matrix, $raw] = $this->track($order, $method);
+        if ($matrix) {
+            // The parcel exists at Paperfly. No milestone reached yet
+            // means booked and awaiting pickup - a real state, not a
+            // failed check (live lesson 2026-12-10).
+            return ['ok' => true, 'courier_status' => $this->deriveStatus($matrix) ?? 'Booked', 'raw' => $matrix];
         }
 
-        return ['ok' => false, 'error' => __('Status check failed')];
+        return ['ok' => false, 'error' => __('Status check failed'), 'raw' => $raw];
     }
 
     public function cancelBooking(Order $order, CourierMethod $method): array
@@ -357,7 +371,7 @@ class PaperflyDriver implements CourierDriver
 
     public function parcelCollection(Order $order, CourierMethod $method): ?array
     {
-        $matrix = $this->track($order, $method);
+        [$matrix] = $this->track($order, $method);
         if (! $matrix) {
             return null;
         }

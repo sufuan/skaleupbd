@@ -118,6 +118,18 @@ class PaperflyDriverTest extends TestCase
         $this->assertSame('The customer address field is required.', $result['raw']['body']);
     }
 
+    public function test_a_wordless_422_means_the_invoice_already_exists_at_paperfly(): void
+    {
+        // Live proof 2026-12-10: the same payload books under a fresh
+        // reference, so a 422 with no words is the duplicate refusal.
+        Http::fake(['api.paperfly.com.bd/*' => Http::response('', 422)]);
+
+        $result = app(PaperflyDriver::class)->createBooking($this->order, $this->method);
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('already has this invoice number', $result['error']);
+    }
+
     public function test_tracking_derives_status_from_the_milestone_matrix(): void
     {
         // One fake per test: Laravel answers from the first matching stub.
@@ -149,14 +161,17 @@ class PaperflyDriverTest extends TestCase
         $this->assertSame('Returned', app(PaperflyDriver::class)->getStatus($this->order, $this->method)['courier_status']);
     }
 
-    public function test_tracking_with_no_milestone_reached_fails_honestly(): void
+    public function test_tracking_with_no_milestone_reached_is_booked_awaiting_pickup(): void
     {
         Http::fake(['api.paperfly.com.bd/*' => Http::response(['success' => ['message' => 'success', 'trackingStatus' => [[
             'Pick' => '', 'PickTime' => '', 'inTransit' => '', 'Delivered' => '', 'Returned' => '',
         ]]], 'response_code' => 200], 200)]);
 
-        // Nothing reached yet: an honest failure, never a guessed status.
-        $this->assertFalse(app(PaperflyDriver::class)->getStatus($this->order, $this->method)['ok']);
+        // The parcel exists at Paperfly; nothing reached yet means
+        // booked and awaiting pickup, not a failed check.
+        $result = app(PaperflyDriver::class)->getStatus($this->order, $this->method);
+        $this->assertTrue($result['ok']);
+        $this->assertSame('Booked', $result['courier_status']);
     }
 
     public function test_the_guide_paperflykey_is_sent_when_the_seller_saved_none(): void
