@@ -128,7 +128,8 @@ class RouteRegistry
         'platform.seller.approve' => ['platform', null, 'edit'],
         'platform.seller.reject' => ['platform', null, 'edit'],
         // View-as-seller (ধাপ ৩): enter/exit are platform actions;
-        // the read-only guard itself is ViewAsReadOnly middleware.
+        // inside the view the admin has full power (owner rule
+        // 2026-12-10) - ViewAsReadOnly only guards session hygiene.
         'platform.viewAs.enter' => ['platform', null, 'edit'],
         'platform.viewAs.exit' => ['platform', null, 'edit'],
         'platform.packages' => ['platform', null, 'view'],

@@ -9,12 +9,14 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 /**
- * View-as-seller (ধাপ ৩): a platform admin enters ONE shop read-only
- * for at most 30 minutes. The state is three session keys (see
- * ShopContext); the admin's identity never changes - only the shop
- * scope moves. Every enter and exit is audit-logged
- * (platform_view_logs). Entering a second shop replaces the first:
- * the old view is logged as an exit, the new one as an enter.
+ * View-as-seller (ধাপ ৩): a platform admin enters ONE shop for at
+ * most 30 minutes, with FULL power to work in it exactly like the
+ * shop owner (owner rule 2026-12-10 - the old read-only regime is
+ * retired). The state is three session keys (see ShopContext); the
+ * admin's identity never changes - only the shop scope moves. Every
+ * enter and exit is audit-logged (platform_view_logs). Entering a
+ * second shop replaces the first: the old view is logged as an exit,
+ * the new one as an enter.
  */
 class ViewAsController extends Controller
 {
@@ -50,7 +52,7 @@ class ViewAsController extends Controller
         ]);
 
         return redirect('/dashboard')
-            ->with('success', __('You are now viewing this shop read-only.'));
+            ->with('success', __('You are now viewing this shop.'));
     }
 
     public function exit(Request $request): RedirectResponse
@@ -67,6 +69,6 @@ class ViewAsController extends Controller
         ShopContext::clear($request);
 
         return redirect('/admin/sellers')
-            ->with('success', __('Read-only view closed.'));
+            ->with('success', __('Shop view closed.'));
     }
 }

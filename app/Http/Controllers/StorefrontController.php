@@ -44,13 +44,11 @@ class StorefrontController extends Controller
         $biz = \App\Support\ShopContext::id($request);
         abort_unless($biz, 403);
 
-        // View-as-seller (ধাপ ৩) must not write: a shop with no
-        // storefront yet resolves to an unsaved draft instead of
-        // ensureFor's firstOrCreate. The owner's own visit keeps the
-        // creating behaviour, exactly as before.
-        return \App\Support\ShopContext::isViewMode($request)
-            ? $this->svc->findOrDraft($biz)
-            : $this->svc->ensureFor($biz);
+        // Owner rule 2026-12-10: a platform admin inside view-as has
+        // full power, so his visit resolves (and if needed creates)
+        // the shop's real storefront row exactly like the owner's
+        // own visit - the old read-only findOrDraft twin is retired.
+        return $this->svc->ensureFor($biz);
     }
 
     private function view(Request $request, Storefront $sf): array
@@ -364,7 +362,7 @@ class StorefrontController extends Controller
     /** GET /storefront/state — the server-computed menu + store state. */
     public function state(Request $request)
     {
-        $biz = (int) ($request->user()?->business_id ?? 0);
+        $biz = \App\Support\ShopContext::id($request);
         abort_unless($biz, 403);
 
         return response()->json($this->svc->menuState($biz));
@@ -821,7 +819,7 @@ HTML;
      */
     public function setup(Request $request)
     {
-        $biz = (int) ($request->user()?->business_id ?? 0);
+        $biz = \App\Support\ShopContext::id($request);
         if ($biz && $this->svc->storeSetupComplete($biz)) {
             return redirect('/dashboard');
         }
@@ -864,7 +862,7 @@ HTML;
             // endpoints; these props only drive the platform chooser's
             // default tab, the per-connection health cards and the
             // WooCommerce status-map visibility.
-            'wooState' => (int) ($request->user()?->business_id ?? 0) === (int) $biz
+            'wooState' => \App\Support\ShopContext::id($request) === (int) $biz
                 ? app(\App\Http\Controllers\Integrations\WooConnectController::class)->show($request)->getData(true)
                 : ['configured' => false],
             'healthConnections' => \App\Models\IntegrationConnection::where('business_id', $biz)

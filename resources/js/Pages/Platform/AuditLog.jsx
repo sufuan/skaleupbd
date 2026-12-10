@@ -18,7 +18,7 @@ export default function AuditLog({ rows, pagination, decisions = [] }) {
                 <h3 style={{ fontSize: 19 }}>{t('Audit Log')}</h3>
                 <span className="pill">{total} {t('views recorded')}</span>
             </div>
-            <div style={{ fontSize: 13, color: 'var(--muted)', margin: '6px 0 12px' }}>{t('Read-only shop views by platform admins, with the time in and out.')}</div>
+            <div style={{ fontSize: 13, color: 'var(--muted)', margin: '6px 0 12px' }}>{t('Shop views by platform admins, with the time in and out.')}</div>
 
             <h4 style={{ fontSize: 15, margin: '4px 0 8px' }}>{t('Seller decisions')}</h4>
             <div style={{ fontSize: 13, color: 'var(--muted)', margin: '0 0 12px' }}>{t('Every approval and rejection of a shop, with who decided and the note they gave. A rejection stays here even if the shop is approved later.')}</div>

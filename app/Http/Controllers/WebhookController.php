@@ -214,21 +214,46 @@ class WebhookController extends Controller
 
     /**
      * Paperfly: POST /api/webhooks/paperfly/dm/{method}
-     * The seller registers this URL + a Secret Key in the panel's Developer
-     * Guide → Webhooks form. Events arrive as JSON with an X-Webhook-Signature
-     * header (HMAC-SHA256 of the raw body with that secret). Payload carries
-     * tracking_id + merchant_reference + status; order.delivered and
-     * order.returned drive the money-relevant transitions, everything else
-     * (incl. payment.received / payment.failed) is recorded.
+     * Two modes. When the seller has saved a Secret Key (registered with
+     * this URL in the panel's Developer Guide → Webhooks form), events
+     * must carry an X-Webhook-Signature header (HMAC-SHA256 of the raw
+     * body with that secret) and the payload drives the transitions:
+     * order.delivered and order.returned are money-relevant, everything
+     * else (incl. payment.received / payment.failed) is recorded.
+     * When NO secret is saved, the seller was never asked to create one
+     * (owner order 2026-12-10: connecting a courier must not require
+     * webhook homework) - the payload is then treated as a doorbell
+     * only and the status truth is pulled from Paperfly's own API
+     * before anything is believed (see the branch below).
      */
     public function paperfly(Request $request, CourierMethod $method)
     {
         abort_unless($method->courier_type === 'PAPERFLY' && $method->is_active, 404);
         $secret = (string) (($method->credentials ?? [])['webhook_secret'] ?? '');
-        // Fail closed when no secret is saved (see pathao()).
         if ($secret === '') {
-            return response()->json(['error' => 'bad signature'], 401);
+            // No secret saved: the payload is only a doorbell, never
+            // evidence. Anyone can ring it, so we believe nothing it
+            // says - we ring Paperfly ourselves: forceCheck pulls the
+            // parcel's live status from Paperfly's API with the shop's
+            // own saved panel credentials and applies only what the API
+            // confirms. A forged doorbell ring can therefore never move
+            // an order; at worst it makes us check early.
+            $tracking = (string) $request->input('tracking_id', '');
+            $reference = (string) $request->input('merchant_reference', '');
+            $order = Order::where('business_id', $method->business_id)
+                ->where(fn ($q) => $q->where('tracking_id', $tracking)->orWhere('consignment_id', $tracking)->orWhere('invoice_no', $reference))
+                ->first();
+            if (! $order || ! $order->tracking_id) {
+                return response()->json(['received' => true], 202);
+            }
+            $actor = User::shopOwner((int) $method->business_id);
+            if ($actor) {
+                app(BookingService::class)->forceCheck($order, $actor);
+            }
+
+            return response()->json(['received' => true], 200);
         }
+        // A secret IS saved: fail closed on a bad signature (see pathao()).
         $expected = hash_hmac('sha256', $request->getContent(), $secret);
         if (! hash_equals($expected, (string) $request->header('X-Webhook-Signature', ''))) {
             return response()->json(['error' => 'bad signature'], 401);

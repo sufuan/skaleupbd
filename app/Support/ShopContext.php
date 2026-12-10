@@ -12,9 +12,11 @@ use Illuminate\Http\Request;
  * signed-in user directly any more: it asks here. Normally the answer
  * is the user's own business. When a platform admin is inside a shop
  * through view-as-seller, the answer is the VIEWED shop - while the
- * admin's identity (auth.user) never changes. Writes in that mode are
- * blocked separately by the ViewAsReadOnly middleware; this class
- * only resolves scope.
+ * admin's identity (auth.user) never changes. Since the owner rule of
+ * 2026-12-10 the admin works in that scope with FULL power (writes
+ * included, exactly like the shop owner); this class only resolves
+ * scope, the ViewAsReadOnly middleware only guards session hygiene
+ * and expiry.
  *
  * View state lives in the session (never in URLs): the business id,
  * the admin who entered, and the absolute start time. The view lasts

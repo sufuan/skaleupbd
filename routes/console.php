@@ -19,6 +19,11 @@ Schedule::command('integrations:sweep-webhooks')->everyMinute()->withoutOverlapp
 Schedule::command('integrations:sweep-woo-inbound')->everyMinute()->withoutOverlapping();
 Schedule::command('integrations:reconcile-woo')->everyFifteenMinutes()->withoutOverlapping();
 Schedule::command('pbx:maintain')->everyMinute()->withoutOverlapping();
+// Courier delivery statuses: sellers never register webhook URLs or
+// sync webhook secrets in a courier panel - this sweep pulls each
+// in-flight parcel's live status from the courier's own API and
+// applies it automatically (owner order 2026-12-10).
+Schedule::command('courier:sync-statuses')->everyFifteenMinutes()->withoutOverlapping();
 
 Artisan::command('growth:rollup', function () {
     $svc = app(\App\Services\InsightService::class);

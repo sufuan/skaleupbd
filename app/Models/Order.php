@@ -20,6 +20,7 @@ class Order extends Model
         'shipped_at' => 'datetime',
         'delivered_at' => 'datetime',
         'returned_at' => 'datetime',
+        'courier_checked_at' => 'datetime',
         'notify_date' => 'date',
         'subtotal' => 'decimal:2',
         'discount' => 'decimal:2',

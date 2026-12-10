@@ -111,6 +111,33 @@ class SeatService
         ];
     }
 
+    /**
+     * The shop's EXISTING seat config for a platform admin working
+     * inside the shop through view-as-seller (owner rule 2026-12-10):
+     * the admin registers his browser with the seat the shop already
+     * has. Deliberately NOT ensure(): no creation, no rotation - the
+     * real seat holder's credentials and registration never change
+     * because the admin tested a call. Null when the shop has no
+     * seat yet (the admin connects one first, like the owner would).
+     */
+    public function phoneConfigForShop(int $biz, string $displayName): ?array
+    {
+        $seat = PbxSeat::where('business_id', $biz)->first();
+        if (! $seat) {
+            return null;
+        }
+
+        return [
+            'wss_url' => $this->s->wssUrl(),
+            'sip_domain' => $this->s->sipDomain(),
+            'username' => $seat->endpoint,
+            'password' => $seat->password(),
+            'display_name' => $displayName,
+            'stun' => $this->s->stun(),
+            'synced' => $seat->synced_at !== null,
+        ];
+    }
+
     private function newPassword(): string
     {
         return Str::random(28); // letters and digits only: safe inside pjsip.conf

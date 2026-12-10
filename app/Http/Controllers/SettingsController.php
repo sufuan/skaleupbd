@@ -25,7 +25,10 @@ class SettingsController extends Controller
     {
         // Shop scope resolves through ShopContext (ধাপ ৩): a seller
         // sees his own shop; a platform admin inside view-as-seller
-        // sees the VIEWED shop, with the redactions below applied.
+        // sees the VIEWED shop and works in it with full power (owner
+        // rule 2026-12-10). Only the PLATFORM's own surfaces below
+        // (Meta connection, provider keys, platform gateway, packs)
+        // stay out of a viewed shop - they were never the shop's.
         $biz = \App\Support\ShopContext::id($request);
         $isPlatform = (bool) ($request->user()?->is_platform_admin);
         $viewing = \App\Support\ShopContext::isViewMode($request);
@@ -108,7 +111,11 @@ class SettingsController extends Controller
             'group' => $request->query('group', 'home'),
             'couriers' => [
                 'methods' => \App\Models\CourierMethod::where('business_id', $biz)->with('pickupStores')->orderBy('name')->get()
-                    ->map(fn ($m) => \App\Http\Controllers\CourierSettingsController::methodView($m, $viewing))->all(),
+                    // Owner rule 2026-12-10: no view-as redaction -
+                    // the admin inside a shop gets the shop owner's
+                    // own view (masked secrets, visible plain values),
+                    // so he can configure the shop's couriers for real.
+                    ->map(fn ($m) => \App\Http\Controllers\CourierSettingsController::methodView($m, false))->all(),
                 'rules' => \App\Models\CourierAssignmentRule::where('business_id', $biz)->with('method')->orderBy('priority')->get()
                     ->map(fn ($r) => ['id' => $r->id, 'scope' => $r->scope, 'product_id' => $r->product_id, 'category' => $r->category, 'district' => $r->district, 'area' => $r->area, 'method_id' => $r->courier_method_id, 'method_label' => $r->method?->label(), 'priority' => $r->priority])->all(),
                 'products' => \App\Models\Product::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'sku'])->all(),
@@ -151,9 +158,13 @@ class SettingsController extends Controller
             'totpEnabled' => $this->totp->enabled(),
             'totpEnrolled' => (bool) $request->user()?->hasTotpEnabled(),
             'isPlatform' => (bool) ($request->user()?->is_platform_admin),
-            // Payment Gateway: seller scope for the caller's own shop;
+            // Payment Gateway: seller scope for the shop in scope;
             // platform scope only for platform admins. Same form, both.
-            'paymentGateway' => $biz ? app(\App\Services\PaymentGatewayService::class)->view($biz, $viewing) : null,
+            // No view-as redaction (owner rule 2026-12-10): the form
+            // must show the shop's real numbers, because a save posts
+            // the fields back verbatim - blanked numbers would wipe
+            // the shop's saved ones.
+            'paymentGateway' => $biz ? app(\App\Services\PaymentGatewayService::class)->view($biz, false) : null,
             // The platform scope is a platform surface: it never
             // renders inside a viewed shop (ধাপ ৩).
             'platformPaymentGateway' => ($request->user()?->is_platform_admin && ! $viewing)
@@ -322,7 +333,11 @@ class SettingsController extends Controller
     {
         DB::table('settings_changes')->insert([
             'key' => $key,
-            'business_id' => $request->user()?->business_id,
+            // The shop the change belongs to: the scope in force for
+            // this request (the viewed shop in view-as-seller), so an
+            // admin's edits inside a shop land in THAT shop's Change
+            // History, under his own name in changed_by.
+            'business_id' => \App\Support\ShopContext::id($request) ?: $request->user()?->business_id,
             'old_value' => is_bool($old) ? ($old ? 'On' : 'Off') : (is_array($old) ? json_encode($old) : (string) ($old ?? '')),
             'new_value' => is_bool($new) ? ($new ? 'On' : 'Off') : (is_array($new) ? json_encode($new) : (string) ($new ?? '')),
             'changed_by' => $request->user()?->name,
@@ -355,17 +370,20 @@ class SettingsController extends Controller
 
     /**
      * The shop a shop-scoped Settings save belongs to. These saves key
-     * everything by the signed-in user's own business; a platform admin
-     * has none, and writing under business 0 silently buried the values
-     * where no shop would ever read them (the platform admin's Business
-     * Settings "saved" a delivery charge no shop ever saw). Refuse
-     * instead. View-as writes never reach here - ViewAsReadOnly blocks
-     * them first - and identity surfaces (Billing, Staff & Roles) do
-     * not use this helper.
+     * everything by the shop in scope, resolved through ShopContext:
+     * a seller's own shop, or the VIEWED shop when a platform admin is
+     * inside it through view-as-seller - since the owner rule of
+     * 2026-12-10 the admin works there with full power, so his saves
+     * land on the viewed shop, never on business 0 (where the old
+     * signed-in-user resolution silently buried them, or refused with
+     * the "belongs to a shop" notice). A platform admin with NO shop
+     * in scope is still refused: there is no shop to save for.
+     * Identity surfaces (Billing, Staff & Roles) do not use this
+     * helper.
      */
     private function shopBiz(Request $request): int
     {
-        $biz = (int) ($request->user()?->business_id ?? 0);
+        $biz = \App\Support\ShopContext::id($request);
         abort_if($biz <= 0, 403, 'These settings belong to a shop. Sign in as a shop user to change them.');
 
         return $biz;
@@ -673,7 +691,7 @@ class SettingsController extends Controller
 
     public function updateAiRule(Request $request, \App\Models\AiRule $rule): RedirectResponse
     {
-        abort_unless((int) $rule->business_id === (int) ($request->user()?->business_id ?? 0), 403);
+        abort_unless((int) $rule->business_id === \App\Support\ShopContext::id($request), 403);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'trigger_type' => ['required', 'string', 'in:intent,keyword'],
@@ -689,7 +707,7 @@ class SettingsController extends Controller
 
     public function deleteAiRule(Request $request, \App\Models\AiRule $rule): RedirectResponse
     {
-        abort_unless((int) $rule->business_id === (int) ($request->user()?->business_id ?? 0), 403);
+        abort_unless((int) $rule->business_id === \App\Support\ShopContext::id($request), 403);
         $rule->delete();
 
         return back()->with('success', __('Rule deleted'));
@@ -857,7 +875,7 @@ class SettingsController extends Controller
 
     public function updateKnowledge(Request $request, \App\Models\KnowledgeEntry $entry): RedirectResponse
     {
-        abort_unless((int) $entry->business_id === (int) ($request->user()?->business_id ?? 0), 403);
+        abort_unless((int) $entry->business_id === \App\Support\ShopContext::id($request), 403);
         $data = $request->validate(['title' => ['required', 'string', 'max:160'], 'body' => ['required', 'string', 'max:4000']]);
         $entry->update($data);
 
@@ -866,7 +884,7 @@ class SettingsController extends Controller
 
     public function deleteKnowledge(Request $request, \App\Models\KnowledgeEntry $entry): RedirectResponse
     {
-        abort_unless((int) $entry->business_id === (int) ($request->user()?->business_id ?? 0), 403);
+        abort_unless((int) $entry->business_id === \App\Support\ShopContext::id($request), 403);
         $entry->delete();
 
         return back()->with('success', __('Knowledge deleted'));
@@ -910,7 +928,7 @@ class SettingsController extends Controller
 
     public function rejectProposal(Request $request, \App\Models\AiRuleProposal $proposal): RedirectResponse
     {
-        abort_unless((int) $proposal->business_id === (int) ($request->user()?->business_id ?? 0), 403);
+        abort_unless((int) $proposal->business_id === \App\Support\ShopContext::id($request), 403);
         if ($proposal->status !== 'pending') {
             // Rejecting an already-approved proposal must not rewrite
             // its record while its rule stays live (Hunt Y2-6).

@@ -57,7 +57,13 @@ class CourierSettingsController extends Controller
             'is_default' => $m->is_default,
             'is_preferred' => $m->is_preferred,
             'sandbox' => ! empty(($m->credentials ?? [])['sandbox']),
-            'webhook_unverified' => $m->is_active && $m->webhookCredentialKey() !== null && ! $m->hasWebhookCredential(),
+            // Automatic status updates no longer depend on a webhook
+            // secret: a scheduled sweep pulls every in-flight parcel's
+            // status from the courier's own API (owner order
+            // 2026-12-10 - the seller must never have to sync a secret
+            // between two panels). The secret stays as an optional
+            // instant-webhook credential, so this warning is retired.
+            'webhook_unverified' => false,
             'charge_inside_dhaka' => (float) $m->charge_inside_dhaka,
             'charge_outside_dhaka' => (float) $m->charge_outside_dhaka,
             'default_shipping_note' => $m->default_shipping_note,

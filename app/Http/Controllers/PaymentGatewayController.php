@@ -9,7 +9,8 @@ use Illuminate\Http\Request;
 /**
  * Payment Gateway settings — one controller for both scopes. The
  * scope is resolved from the authenticated user on the server:
- * updateSeller always writes the caller's own business scope;
+ * updateSeller writes the shop in scope (the caller's own shop, or
+ * the viewed shop for a platform admin inside view-as-seller);
  * updatePlatform requires a platform admin and writes the platform
  * scope. There is no way for a request to name another scope.
  */
@@ -38,8 +39,13 @@ class PaymentGatewayController extends Controller
 
     public function updateSeller(Request $request): RedirectResponse
     {
-        $businessId = $request->user()?->business_id;
-        abort_unless($businessId, 403);
+        // The shop in scope (ShopContext): the caller's own shop, or
+        // the VIEWED shop when a platform admin is inside it through
+        // view-as-seller (owner rule 2026-12-10 - full power there).
+        // A platform admin with no shop in scope is still refused:
+        // his scope is updatePlatform below.
+        $businessId = \App\Support\ShopContext::id($request);
+        abort_unless($businessId > 0, 403);
         $data = $request->validate($this->rules());
         $this->gateway->save((int) $businessId, $data, $request->user());
 

@@ -359,7 +359,7 @@ export default function AppLayout({ children }) {
     // ধাপ ৩: the shell context arrives from the server (auth.context):
     // 'platform' renders the platform shell (labelled band, platform
     // menu only); a view-as session (props.viewAs) renders the viewed
-    // shop's shell under the read-only banner.
+    // shop's shell under the view-as banner.
     const viewAs = props.viewAs || null;
     const shellContext = props.auth?.context || ((isPlatform && !viewAs) ? 'platform' : 'shop');
     // ধাপ ২: sections arrive server-built and permission-filtered in
@@ -430,34 +430,11 @@ export default function AppLayout({ children }) {
         }
     }, [props.flash]);
 
-    // View-as-seller feedback: the server already blocks every write
-    // with a 403 (ViewAsReadOnly) and nothing persists, but Inertia
-    // presented that bare 403 as a full-screen framework error modal.
-    // In view mode, stop form submits before they fire and turn any
-    // 403 response into the shell's own error toast carrying the
-    // read-only message instead. Server enforcement is untouched.
-    useEffect(() => {
-        if (!viewAs) return undefined;
-        let timer = null;
-        const showReadOnly = () => {
-            setToastErr('You are viewing this shop read-only. Exit the view to make changes.');
-            if (timer) clearTimeout(timer);
-            timer = setTimeout(() => setToastErr(null), 6000);
-        };
-        const onSubmit = (e) => { e.preventDefault(); e.stopPropagation(); showReadOnly(); };
-        document.addEventListener('submit', onSubmit, true);
-        const removeInvalid = router.on('invalid', (event) => {
-            if (event.detail?.response?.status === 403) {
-                event.preventDefault();
-                showReadOnly();
-            }
-        });
-        return () => {
-            document.removeEventListener('submit', onSubmit, true);
-            removeInvalid();
-            if (timer) clearTimeout(timer);
-        };
-    }, [viewAs]);
+    // View-as-seller (owner rule 2026-12-10): the admin works in
+    // the viewed shop with FULL power - forms submit and save
+    // exactly like the shop owner's. The old client-side submit
+    // blocker that stopped every form in view mode is retired
+    // together with the server's read-only guard.
 
     useEffect(() => { setSbOpen(false); }, [current]);
 
@@ -536,9 +513,9 @@ export default function AppLayout({ children }) {
 
     // Workspace header: platform context is labelled as the platform
     // (never a shop); view mode names the viewed shop and carries the
-    // read-only marker as a second signal under the banner.
+    // full-access marker as a second signal under the banner.
     const wsName = shellContext === 'platform' ? t('Platform Admin') : (props.auth?.business?.name || userName);
-    const wsCaption = shellContext === 'platform' ? t('Not a shop') : viewAs ? t('Read-only view') : t('Workspace');
+    const wsCaption = shellContext === 'platform' ? t('Not a shop') : viewAs ? t('Shop view - full access') : t('Workspace');
     const wsInitial = shellContext === 'platform' ? 'P' : (props.auth?.business?.name || userName).trim().charAt(0).toUpperCase();
 
     return (
@@ -610,7 +587,7 @@ export default function AppLayout({ children }) {
                 </header>
                 {viewAs && (
                     <div className="viewas-banner">
-                        <span><b>{viewAs.shop_name}</b> - {t('You are viewing this shop read-only')}</span>
+                        <span><b>{viewAs.shop_name}</b> - {t('You are working in this shop as its owner')}</span>
                         <span style={{ opacity: .85 }}>{Math.max(1, Math.ceil((viewAs.seconds_left || 0) / 60))} {t('minutes left')}</span>
                         <span style={{ marginLeft: 'auto' }}>
                             <button type="button" className="btn-exit" onClick={() => router.post('/admin/view-as/exit')}>{t('Exit view')}</button>

@@ -503,6 +503,31 @@ class CallCenterController extends Controller
         return CallLog::where('business_id', $this->biz($request))->findOrFail($id);
     }
 
+    /**
+     * The user a call is placed AS. Normally the signed-in user. A
+     * platform admin inside view-as-seller (owner rule 2026-12-10)
+     * works with the shop owner's authority: the call goes out on
+     * the shop's existing seat, held by the shop's calling staff
+     * member, so the seat check, the busy check and the call log all
+     * key to that holder - no second seat is created and the real
+     * holder's credentials never rotate. Null-safe: with no calling
+     * staff set on the shop, the admin himself is returned and
+     * startHuman refuses exactly as it would for the owner.
+     */
+    private function actingCaller(Request $request, int $biz): User
+    {
+        $user = $request->user();
+        if (\App\Support\ShopContext::isViewMode($request)) {
+            $seatUserId = $this->pbxSettings->seatUserId($biz);
+            $seatUser = $seatUserId !== null ? User::find($seatUserId) : null;
+            if ($seatUser !== null) {
+                return $seatUser;
+            }
+        }
+
+        return $user;
+    }
+
     /** Everything the seat holder's browser phone needs (only theirs gets it). */
     public function phoneConfig(Request $request): JsonResponse
     {
@@ -510,13 +535,25 @@ class CallCenterController extends Controller
         $user = $request->user();
         $isSeat = $this->pbxSettings->seatUserId($biz) === (int) $user->id;
         $ready = $this->pbxSettings->bridgeConfigured();
+        $config = $isSeat ? $this->seats->phoneConfig($biz, $user) : null;
+
+        // View-as-seller (owner rule 2026-12-10): the admin is not
+        // the seat holder, but he tests with the shop owner's
+        // authority - hand him the shop's EXISTING seat config (no
+        // rotation; see SeatService::phoneConfigForShop) so his
+        // browser phone can register and dial like the holder's.
+        if ($config === null && \App\Support\ShopContext::isViewMode($request)
+            && $this->pbxSettings->seatUserId($biz) !== null) {
+            $config = $this->seats->phoneConfigForShop($biz, (string) $user->name);
+            $isSeat = $config !== null;
+        }
 
         return response()->json([
             'enabled' => $isSeat && $ready,
             'is_seat' => $isSeat,
             'engine_ready' => $ready,
             'number' => $this->pbxConfig($biz)['number'],
-            'config' => $isSeat ? $this->seats->phoneConfig($biz, $user) : null,
+            'config' => $config,
         ]);
     }
 
@@ -540,7 +577,7 @@ class CallCenterController extends Controller
             // startHuman's own checks still apply.
         }
         try {
-            $start = $this->calls->startHuman($request->user(), $biz, $data['phone'] ?? null, $data['order_id'] ?? null);
+            $start = $this->calls->startHuman($this->actingCaller($request, $biz), $biz, $data['phone'] ?? null, $data['order_id'] ?? null);
         } catch (PbxRefused $e) {
             return response()->json(['ok' => false, 'reason' => $e->reason, 'message' => $e->getMessage()], $e->status);
         }

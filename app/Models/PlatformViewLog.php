@@ -8,8 +8,9 @@ use Illuminate\Http\Request;
 
 /**
  * Audit trail for view-as-seller (ধাপ ৩): every time a platform admin
- * enters a shop read-only, leaves, is expired out, or has a write
- * blocked by the ViewAsReadOnly guard. Modelled on DeletionLog
+ * enters a shop, leaves, or is expired out of one. (Writes inside a
+ * view are allowed since the owner rule of 2026-12-10, so the old
+ * write_blocked rows are history only.) Modelled on DeletionLog
  * (created_at only, stamped in PHP) with a RoleChangeLog-style
  * record() helper.
  */
