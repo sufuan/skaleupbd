@@ -156,10 +156,11 @@ class CourierJourneyFixTest extends TestCase
             'name' => 'Steadfast', 'courier_type' => 'STEADFAST',
             'charge_inside_dhaka' => 60, 'charge_outside_dhaka' => 120,
             'credentials' => ['api_key' => 'fake-key', 'api_secret' => 'fake-secret'],
-        ])->assertSessionHas('error', 'Could not connect - check the API key and secret.');
+        ])->assertSessionHas('error', 'Steadfast did not accept these credentials (HTTP 401)');
 
-        $method = CourierMethod::where('business_id', 1)->where('courier_type', 'STEADFAST')->firstOrFail();
-        $this->assertFalse((bool) $method->is_active, 'a courier whose credentials were rejected must not show as Connected');
+        // Owner order 2026-12-11: connect হলে row দেখাবে, না হলে
+        // কিছুই দেখাবে না - a rejected connection saves no row.
+        $this->assertNull(CourierMethod::where('business_id', 1)->where('courier_type', 'STEADFAST')->first());
     }
 
     public function test_api_courier_with_accepted_credentials_stays_connected(): void

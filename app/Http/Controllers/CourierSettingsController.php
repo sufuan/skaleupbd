@@ -146,21 +146,21 @@ class CourierSettingsController extends Controller
         $method->update(['webhook_url' => url('/api/webhooks/' . strtolower($method->courier_type) . '/dm/' . $method->id)]);
         $this->logCourierChange($request, $method, null);
         // Saving an API courier proves the credentials against the
-        // courier itself before the connection may call itself
-        // Connected: a failed check saves the row switched off, with
-        // the reason flashed back. Manual couriers have no API to
-        // check against and are exempt.
+        // courier itself first (owner order 2026-12-11): connect হলে
+        // row দেখাবে, না হলে কিছুই দেখাবে না - a failed check saves
+        // NO row at all, only the reason flashed back. Manual couriers
+        // have no API to check against and are exempt.
         $failure = $this->credentialCheckFailure($method);
         if ($failure !== null) {
-            $method->update(['is_active' => false]);
-        } else {
-            $this->autoSyncStores($method);
+            $method->delete();
+            $this->syncMethodList($request);
+
+            return back()->with('error', $failure);
         }
+        $this->autoSyncStores($method);
         $this->syncMethodList($request);
 
-        return $failure !== null
-            ? back()->with('error', $failure)
-            : back()->with('success', __('Courier saved'));
+        return back()->with('success', __('Courier saved'));
     }
 
     /** The driver's own verdict on a courier's saved credentials: the
@@ -254,7 +254,9 @@ class CourierSettingsController extends Controller
         // leaving it falsely Connected.
         $failure = $this->credentialCheckFailure($courier);
         if ($failure !== null) {
-            $courier->update(['is_active' => false]);
+            // A failed edit never breaks a working connection: the old
+            // credentials and on/off state stay exactly as they were.
+            $courier->update(['credentials' => $before->credentials, 'is_active' => $before->is_active]);
             $this->syncMethodList($request);
 
             return back()->with('error', $failure);
