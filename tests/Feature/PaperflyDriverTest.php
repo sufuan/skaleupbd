@@ -213,15 +213,12 @@ class PaperflyDriverTest extends TestCase
     {
         Http::fake([
             'go-app.paperfly.com.bd/merchant/api/react/authentication/login_using_password.php' => Http::response(['token' => 'tok-1']),
-            'go-app.paperfly.com.bd/merchant/api/react/smart-check/list.php' => Http::response([
-                'totalRecords' => 5,
-                'records' => [
-                    ['status' => 'Delivered'],
-                    ['status' => 'Delivered'],
-                    ['status' => 'Delivered'],
-                    ['status' => 'Returned'],
-                    ['status' => 'In Transit'],
-                ],
+            'go-app.paperfly.com.bd/merchant/api/react/smart-check/smart-check-v2.php*' => Http::response([
+                'delivered' => 3,
+                'partial' => 0,
+                'returned' => 1,
+                'total' => 4,
+                'smart_check' => ['label' => 'Good', 'delivery_rate' => 75, 'return_rate' => 25],
             ]),
         ]);
 
@@ -230,7 +227,7 @@ class PaperflyDriverTest extends TestCase
         $this->assertSame(75.0, $result['rate']);
         $this->assertSame(3, $result['delivered']);
         $this->assertSame(1, $result['returned']);
-        Http::assertSent(fn ($request) => str_contains($request->url(), 'smart-check/list.php')
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'smart-check/smart-check-v2.php')
             && $request->hasHeader('Authorization', 'Bearer tok-1')
             && $request['search_text'] === '01351175022');
     }
@@ -239,9 +236,12 @@ class PaperflyDriverTest extends TestCase
     {
         Http::fake([
             'go-app.paperfly.com.bd/merchant/api/react/authentication/login_using_password.php' => Http::response(['token' => 'tok-1']),
-            'go-app.paperfly.com.bd/merchant/api/react/smart-check/list.php' => Http::response([
-                'totalRecords' => 0,
-                'records' => [],
+            'go-app.paperfly.com.bd/merchant/api/react/smart-check/smart-check-v2.php*' => Http::response([
+                'delivered' => 0,
+                'partial' => 0,
+                'returned' => 0,
+                'total' => 0,
+                'smart_check' => ['label' => 'No Data Available', 'delivery_rate' => 0, 'return_rate' => 0],
             ]),
         ]);
 

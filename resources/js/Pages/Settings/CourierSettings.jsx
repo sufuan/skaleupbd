@@ -3,41 +3,41 @@ import { router } from '@inertiajs/react';
 import { confirmDialog } from '@/lib/confirm';
 import { t } from '@/lib/i18n';
 
-/** Credential fields per courier (§10.7a). secret fields are never shown back. */
+/** Credential fields per courier - only what the driver actually uses
+ * (audited against each driver 2026-12-11). secret fields are never
+ * shown back; a saved secret shows as dots. [key, label, kind, placeholder] */
 export const FIELD_DEFS = {
     PATHAO: [
-        ['client_id', 'Client Id'], ['client_secret', 'Client Secret', 'secret'],
-        ['client_email', 'Client Email'], ['password', 'Password', 'secret'], ['store_id', 'Store Id'],
-        ['default_city_id', 'Default City ID'], ['default_zone_id', 'Default Zone ID'], ['default_area_id', 'Default Area ID'],
-        ['webhook_secret', 'Webhook Secret', 'secret'],
+        ['client_id', 'Client ID', null, 'From Pathao panel: Developer API'],
+        ['client_secret', 'Client Secret', 'secret', 'From Pathao panel: Developer API'],
+        ['client_email', 'Pathao Login Email', null, 'Email you sign in to Pathao with'],
+        ['password', 'Pathao Login Password', 'secret', 'Password you sign in to Pathao with'],
+        ['store_id', 'Store ID (optional)', null, 'Leave blank - Sync Stores fills this'],
     ],
     STEADFAST: [
-        ['api_key', 'ApiKey', 'secret'], ['api_secret', 'Api Secret', 'secret'],
-        ['webhook_token', 'Webhook Token', 'secret'],
+        ['api_key', 'API Key', 'secret', 'From Steadfast panel: API keys'],
+        ['api_secret', 'Secret Key', 'secret', 'From Steadfast panel: API keys'],
     ],
     REDX: [
-        ['access_token', 'Access Token', 'secret'], ['pickup_store', 'Pickup Store ID'],
-        ['default_area', 'Default Area'], ['default_area_id', 'Default Area ID'],
-        ['default_weight', 'Default Parcel Weight (kg)'],
-        ['webhook_token', 'Webhook Token', 'secret'],
+        ['access_token', 'Access Token', 'secret', 'From redx.com.bd/developer-api'],
+        ['pickup_store', 'Pickup Store ID', null, 'Your RedX pickup store ID'],
     ],
     CARRYBEE: [
-        ['client_id', 'Client ID'], ['client_secret', 'Client Secret', 'secret'], ['client_context', 'Client Context', 'secret'],
-        ['store_id', 'Store ID'], ['product_type', 'Product Type Code'], ['delivery_type', 'Delivery Type Code'],
-        ['default_weight', 'Default Parcel Weight (kg)'],
-        ['default_city_id', 'Default City ID'], ['default_zone_id', 'Default Zone ID'], ['default_area_id', 'Default Area ID'],
-        ['webhook_secret', 'Webhook Secret', 'secret'],
+        ['client_id', 'Client ID', null, 'From Carrybee panel: API section'],
+        ['client_secret', 'Client Secret', 'secret', 'From Carrybee panel: API section'],
+        ['client_context', 'Client Context', 'secret', 'From Carrybee panel: API section'],
+        ['store_id', 'Store ID (optional)', null, 'Leave blank - Sync Stores fills this'],
+        ['default_weight', 'Default Parcel Weight (kg)', null, 'e.g. 0.5'],
     ],
     ECOURIER: [
-        ['api_key', 'API Key', 'secret'], ['api_secret', 'API Secret', 'secret'], ['user_id', 'User ID'],
-        ['package_code', 'Default Package Code (Optional)'], ['pickup_hub_id', 'Pickup Hub ID (Optional)'],
-        ['webhook_secret', 'Webhook Secret', 'secret'],
+        ['api_key', 'API Key', 'secret', 'From eCourier panel: API credentials'],
+        ['api_secret', 'API Secret', 'secret', 'From eCourier panel: API credentials'],
+        ['user_id', 'User ID', null, 'From eCourier panel: API credentials'],
     ],
     PAPERFLY: [
-        ['api_key', 'API Key', 'secret'],
-        ['username', 'Panel Username'], ['password', 'Panel Password', 'secret'],
-        ['pickup_store', 'Pickup Store Name'],
-        ['webhook_secret', 'Webhook Secret', 'secret'],
+        ['username', 'Paperfly Username', null, 'Username you sign in to Paperfly with'],
+        ['password', 'Paperfly Password', 'secret', 'Password you sign in to Paperfly with'],
+        ['api_key', 'API Key (optional)', 'secret', 'Leave blank - built in'],
     ],
     OTHERS: [],
 };
@@ -49,7 +49,7 @@ const GUIDE = {
     REDX: 'How to get this: open redx.com.bd/developer-api - your access token is shown on that page (sign in to your merchant account if it is blank). There is no fee for API access.',
     CARRYBEE: 'How to get these: register free at merchant.carrybee.com/register, then open the API section in your merchant panel - the Client ID, Secret and Context are already generated there for your business, ready to copy. There is no fee for API access.',
     ECOURIER: 'How to get these: register at ecourier.com.bd and wait for eCourier to activate your account, then copy the API-KEY, API-SECRET and USER-ID from the panel\'s API credentials section - or ask eCourier support. The fraud check needs eCourier support to switch it on.',
-    PAPERFLY: 'How to get these: sign in to the Paperfly merchant panel (go.paperfly.com.bd) and open Developer Guide - your API Key is printed inside the Order Creation code sample there. Tracking signs in with your panel username + password, so keep those here too. There is no sandbox: every booking is a real parcel.',
+    PAPERFLY: 'How to connect: enter the username and password you sign in to the Paperfly merchant panel (go.paperfly.com.bd) with - that is all booking, tracking and Smart Check need. The API Key is built in; leave it blank. There is no sandbox: every booking is a real parcel.',
     OTHERS: 'A manual courier needs no credentials - staff book in the courier\'s own app or branch and write the CN number when sending.',
 };
 
@@ -100,8 +100,9 @@ function MethodModal({ method, onClose }) {
     };
 
     return (
-        <div className="overlay" onClick={onClose}>
-            <div className="modal" style={{ maxWidth: 600 }} onClick={(e) => e.stopPropagation()}>
+        <div className="overlay" style={{ padding: 16, alignItems: 'center' }} onClick={onClose}>
+            <div className="modal" style={{ maxWidth: 560, maxHeight: 'calc(100dvh - 32px)', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ overflowY: 'auto', padding: '22px 22px 6px' }}>
                 <h3 style={{ marginTop: 0 }}>{isNew ? t('Add Courier') : `${t('Configure')} - ${method.label}`}</h3>
                 {isNew && (
                     <div className="frow"><label className="fl">{t('Courier')}</label>
@@ -111,19 +112,18 @@ function MethodModal({ method, onClose }) {
                 )}
                 <div className="frow mt16"><label className="fl">{t('Name')}</label>
                     <input className="inp" value={name} onChange={(e) => setName(e.target.value)} placeholder={TYPE_LABELS[type]} /></div>
-                {(FIELD_DEFS[type] || []).map(([key, label, kind]) => (
+                {(FIELD_DEFS[type] || []).map(([key, label, kind, placeholder]) => (
                     <div className="frow mt16" key={key}>
                         <label className="fl">{t(label)}</label>
                         {kind === 'check' ? (
                             <input type="checkbox" checked={!!creds[key]} onChange={(e) => setCreds({ ...creds, [key]: e.target.checked })} />
                         ) : (
                             <input className="inp" type={kind === 'secret' ? 'password' : 'text'} autoComplete="new-password"
-                                value={kind === 'secret' ? (creds[key] ?? '') : (creds[key] ?? '')}
-                                placeholder={method?.credentials?.[key]?.set ? `${t('Saved')} ${method.credentials[key].masked} - ${t('leave blank to keep')}` : ''}
+                                value={creds[key] ?? ''}
+                                placeholder={method?.credentials?.[key]?.set
+                                    ? (kind === 'secret' ? `•••••••• ${t('Saved')} - ${t('leave blank to keep')}` : t(placeholder || ''))
+                                    : t(placeholder || '')}
                                 onChange={(e) => setCreds({ ...creds, [key]: e.target.value })} />
-                        )}
-                        {(key === 'webhook_secret' || key === 'webhook_token') && (
-                            <div className="sm mut" style={{ flexBasis: '100%' }}>{t('Required for automatic delivery status updates. Without it, courier updates are rejected.')}</div>
                         )}
                     </div>
                 ))}
@@ -141,11 +141,8 @@ function MethodModal({ method, onClose }) {
                     <input className="inp" type="number" value={outside} onChange={(e) => setOutside(e.target.value)} /></div>
                 <div className="frow mt16"><label className="fl">{t('Default Shipping Note')}</label>
                     <input className="inp" value={note} onChange={(e) => setNote(e.target.value)} /></div>
-                {method?.webhook_url && (
-                    <div className="frow mt16"><label className="fl">{t('Webhook URL')}</label>
-                        <input className="inp" readOnly value={method.webhook_url} /></div>
-                )}
-                <div className="frow" style={{ gap: 8, marginTop: 20, justifyContent: 'flex-end' }}>
+                </div>
+                <div className="frow" style={{ display: 'flex', gap: 8, padding: '14px 22px 18px', justifyContent: 'flex-end', borderTop: '1px solid var(--line, #eee)', flexShrink: 0 }}>
                     <button className="btn" onClick={onClose}>{t('Cancel')}</button>
                     <button className="btn pri" onClick={save}>{t('Save')}</button>
                 </div>

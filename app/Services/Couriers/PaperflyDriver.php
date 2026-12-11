@@ -367,41 +367,37 @@ class PaperflyDriver implements CourierDriver
                 }
                 Cache::put($cacheKey, $token, now()->addMinutes(55));
             }
-            $res = Http::timeout(10)->acceptJson()->withToken($token)
-                ->post($panel . '/smart-check/list.php', [
-                    'search_text' => $phone,
-                    'limit' => 50,
-                    'page' => 1,
-                ]);
+            $res = Http::timeout(10)->withHeaders([
+                'Authorization' => 'Bearer ' . $token,
+                'paperflykey' => $this->key($method),
+                'Accept' => 'application/json, text/plain, */*',
+                'Origin' => 'https://go.paperfly.com.bd',
+                'Referer' => 'https://go.paperfly.com.bd/',
+            ])->post($panel . '/smart-check/smart-check-v2.php?search_text=' . $phone, [
+                'search_text' => $phone,
+            ]);
             if ($res->status() === 401 || $res->status() === 403) {
                 Cache::forget($cacheKey); // stale token; next check signs in fresh
 
                 return null;
             }
             $body = $res->json() ?? [];
-            if (! $res->successful() || ! array_key_exists('totalRecords', $body)) {
+            if (! $res->successful() || ! array_key_exists('total', $body)) {
                 return null;
             }
-            $delivered = 0;
-            $returned = 0;
-            foreach ((array) ($body['records'] ?? []) as $record) {
-                $status = strtolower((string) ($record['status'] ?? ''));
-                if (str_contains($status, 'delivered') || str_contains($status, 'success')) {
-                    $delivered++;
-                } elseif (str_contains($status, 'return') || str_contains($status, 'cancel') || str_contains($status, 'fail')) {
-                    $returned++;
-                }
-            }
-            $finished = $delivered + $returned;
-            if ($finished === 0) {
+            $delivered = (int) ($body['delivered'] ?? 0);
+            $returned = (int) ($body['returned'] ?? 0);
+            $total = (int) $body['total'];
+            if ($total === 0 || ($delivered + $returned) === 0) {
                 return null; // no finished history = no signal, never a clean record
             }
+            $rate = $body['smart_check']['delivery_rate'] ?? null;
 
             return [
-                'rate' => round($delivered / $finished * 100, 1),
+                'rate' => is_numeric($rate) ? round((float) $rate, 1) : round($delivered / ($delivered + $returned) * 100, 1),
                 'delivered' => $delivered,
                 'returned' => $returned,
-                'label' => 'Smart Check · ' . (int) $body['totalRecords'] . ' record(s)',
+                'label' => 'Smart Check · ' . $total . ' record(s)',
             ];
         } catch (\Throwable) {
             return null;
