@@ -37,7 +37,7 @@ export const FIELD_DEFS = {
     PAPERFLY: [
         ['username', 'Paperfly Username', null, 'Username you sign in to Paperfly with'],
         ['password', 'Paperfly Password', 'secret', 'Password you sign in to Paperfly with'],
-        ['api_key', 'API Key (optional)', 'secret', 'Leave blank - built in'],
+        ['api_key', 'API Key (optional)', 'secret', 'Provide your API key (optional)'],
     ],
     OTHERS: [],
 };
