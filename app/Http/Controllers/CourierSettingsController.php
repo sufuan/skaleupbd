@@ -171,7 +171,7 @@ class CourierSettingsController extends Controller
         }
         $result = DriverFactory::for($method)->testConnection($method);
 
-        return $result['ok'] ? null : __('Could not connect - check the API key and secret.');
+        return $result['ok'] ? null : ($result['message'] ?? __('Could not connect - check the credentials.'));
     }
 
     public function update(Request $request, CourierMethod $courier)
@@ -249,6 +249,15 @@ class CourierSettingsController extends Controller
     public function toggle(Request $request, CourierMethod $courier)
     {
         abort_unless($courier->business_id === $this->businessId($request), 404);
+        // Turning ON must prove the connection first (owner order
+        // 2026-12-11): Connected only when the courier itself accepts
+        // the credentials - a failed check stays off with the reason.
+        if (! $courier->is_active) {
+            $failure = $this->credentialCheckFailure($courier);
+            if ($failure !== null) {
+                return back()->with('error', $failure);
+            }
+        }
         if ($courier->is_active) {
             // Switching off removes the courier from the order forms'
             // list too; switching back on re-adds it via the sync.

@@ -209,6 +209,18 @@ class PaperflyDriverTest extends TestCase
         $this->assertStringContainsString('Username + Password', $result['message']);
     }
 
+    public function test_connection_is_connected_only_when_login_returns_a_token(): void
+    {
+        Http::fake([
+            'go-app.paperfly.com.bd/merchant/api/react/authentication/login_using_password.php' => Http::sequence()
+                ->push(['token' => 'tok-1'])
+                ->push(['message' => 'Invalid credentials'], 401),
+        ]);
+
+        $this->assertTrue(app(PaperflyDriver::class)->testConnection($this->method)['ok']);
+        $this->assertFalse(app(PaperflyDriver::class)->testConnection($this->method)['ok']);
+    }
+
     public function test_smart_check_counts_delivered_vs_returned_records(): void
     {
         Http::fake([

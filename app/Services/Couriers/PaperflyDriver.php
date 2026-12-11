@@ -413,19 +413,20 @@ class PaperflyDriver implements CourierDriver
         // No API-key gate: Paperfly prints one shared paperflykey in
         // its Developer Guide and the driver sends it by default; a
         // saved API Key only overrides it.
+        // Connected means PROVEN: the panel login must return a token
+        // (owner order 2026-12-11 - never show Connected on a guess).
+        // The old tracking ping accepted any JSON answer, which a
+        // wrong password could still produce.
         try {
-            $res = $this->http($method)->post($this->base . '/API-Order-Tracking', ['ReferenceNumber' => 'SKALEUP-CONNECT-TEST']);
-            if ($res->status() === 401 || $res->status() === 403) {
-                return ['ok' => false, 'message' => __('Paperfly did not accept this panel username + password (HTTP :status)', ['status' => $res->status()])];
-            }
-            if ($res->status() === 400) {
-                return ['ok' => false, 'message' => __('Paperfly refused the request header (HTTP 400) - check the API Key (paperflykey) value')];
+            $login = Http::timeout(10)->acceptJson()->post(
+                'https://go-app.paperfly.com.bd/merchant/api/react/authentication/login_using_password.php',
+                ['username' => $c['username'], 'password' => $c['password']]
+            );
+            if ($login->successful() && filled($login->json('token'))) {
+                return ['ok' => true, 'message' => __('Connected - Paperfly accepted the panel login')];
             }
 
-            // Any JSON answer (even "order not found") proves the login works.
-            return $res->json() !== null
-                ? ['ok' => true, 'message' => __('Connected - Paperfly accepted the panel login')]
-                : ['ok' => false, 'message' => __('Paperfly answered unexpectedly (HTTP :status)', ['status' => $res->status()])];
+            return ['ok' => false, 'message' => __('Paperfly did not accept this username + password - check them and save again')];
         } catch (\Throwable $e) {
             return ['ok' => false, 'message' => __('Could not reach :courier: :detail', ['courier' => 'Paperfly', 'detail' => $e->getMessage()])];
         }
