@@ -109,8 +109,6 @@ function MethodModal({ method, onClose }) {
                             {Object.entries(TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                         </select></div>
                 )}
-                <div className="frow mt16"><label className="fl">{t('Name')}</label>
-                    <input className="inp" value={name} onChange={(e) => setName(e.target.value)} placeholder={TYPE_LABELS[type]} /></div>
                 {(FIELD_DEFS[type] || []).map(([key, label, kind, placeholder]) => (
                     <div className="frow mt16" key={key}>
                         <label className="fl">{t(label)}</label>
