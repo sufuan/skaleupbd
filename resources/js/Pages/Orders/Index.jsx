@@ -78,7 +78,7 @@ function OrderStatusCell({ o, onSend }) {
         } else {
             sub = `${t('Confirmed')} · ${t('Ready to Ship')}`;
         }
-    } else if (o.status === 'Shipped' && o.courier_name) {
+    } else if (['Shipped', 'Delivered', 'Returned'].includes(o.status) && o.courier_name) {
         sub = o.courier_name;
     }
     const change = (e) => {

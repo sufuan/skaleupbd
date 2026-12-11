@@ -81,6 +81,19 @@ class OrderController extends Controller
         if ($fraudCounts !== null) {
             $fraud['orders'] = $fraudCounts['orders'];
             $fraud['delivered'] = $fraudCounts['delivered'];
+            // Orders that never went through a check (Woo imports) carry
+            // no snapshot, so the list said "Not checked" forever even
+            // when this shop's own history gives a rate - the detail
+            // page showed 100% while the list showed "-". Derive the
+            // own-history rate from the grouped counts, same rules as
+            // SuccessRateService.
+            if (($fraud['rate'] ?? null) === null) {
+                $outcomes = $fraudCounts['delivered'] + ($fraudCounts['returned'] ?? 0);
+                if ($outcomes > 0) {
+                    $fraud['rate'] = (int) round($fraudCounts['delivered'] / $outcomes * 100);
+                    $fraud['verdict'] = $fraud['rate'] >= 60 ? 'safe' : ($outcomes < 3 ? 'low_sample' : 'risky');
+                }
+            }
         }
         $sourceLabel = $sourceLabels[$o->source] ?? $o->source;
         return [
@@ -115,7 +128,11 @@ class OrderController extends Controller
             'processing_status' => $o->processing_status,
             'booking_status' => $o->booking_status,
             'tracking_id' => $o->tracking_id,
-            'courier_name' => $o->relationLoaded('courierMethod') ? $o->courierMethod?->name : null,
+            // Courier name for the status sub-label: the booked method,
+            // else the delivery method written on the order (Woo-shipped
+            // orders carry "Paperfly - Outside Dhaka" with no method id).
+            'courier_name' => ($o->relationLoaded('courierMethod') ? $o->courierMethod?->name : null)
+                ?: (filled($o->delivery_method) ? trim(explode(' - ', (string) $o->delivery_method)[0]) : null),
             'advance' => (float) $o->advance,
             'cod' => $o->codAmount(),
             'delivery_method' => $o->delivery_method,
@@ -173,10 +190,10 @@ class OrderController extends Controller
         $fraudCounts = [];
         if ($pagePhones->isNotEmpty()) {
             $fc = Order::where('business_id', $biz)->whereIn('customer_phone', $pagePhones)
-                ->selectRaw("customer_phone, count(*) as total, sum(case when status = 'Delivered' then 1 else 0 end) as delivered")
+                ->selectRaw("customer_phone, count(*) as total, sum(case when status = 'Delivered' then 1 else 0 end) as delivered, sum(case when status = 'Returned' then 1 else 0 end) as returned")
                 ->groupBy('customer_phone')->get();
             foreach ($fc as $r) {
-                $fraudCounts[$r->customer_phone] = ['orders' => (int) $r->total, 'delivered' => (int) $r->delivered];
+                $fraudCounts[$r->customer_phone] = ['orders' => (int) $r->total, 'delivered' => (int) $r->delivered, 'returned' => (int) $r->returned];
             }
         }
         $sourceLabels = OrderSource::where('business_id', $biz)->pluck('label', 'code')->all();
@@ -697,7 +714,10 @@ class OrderController extends Controller
                 'woo_status' => $wooStatus,
                 'courier_method_id' => $order->courier_method_id,
                 'courier_label' => $order->courierMethod?->label(),
-                'courier_status' => $order->courier_status,
+                // A terminal order status wins over a stale courier
+                // status (Woo "completed" delivered OB2239 while the
+                // courier field still said In Transit).
+                'courier_status' => in_array($order->status, ['Delivered', 'Returned'], true) ? $order->status : $order->courier_status,
                 'tracking_id' => $order->tracking_id,
                 'consignment_id' => $order->consignment_id,
                 'booking_status' => $order->booking_status,

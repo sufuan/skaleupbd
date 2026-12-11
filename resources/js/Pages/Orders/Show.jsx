@@ -129,7 +129,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
     // has an API courier connected with its own account; with none
     // connected the section below says so plainly instead of leaving
     // a silent gap where the network figures would sit.
-    const hasNetworkCourier = (courierMethods || []).some((m) => ['STEADFAST', 'PATHAO', 'ECOURIER'].includes(m.type));
+    const hasNetworkCourier = (courierMethods || []).some((m) => ['STEADFAST', 'PATHAO', 'ECOURIER', 'PAPERFLY'].includes(m.type));
     // The page adapts to the viewer's staff ticks - a view-only staff
     // member is never offered a button the server would 403.
     const ticks = usePage().props.auth?.permission_ticks || {};
