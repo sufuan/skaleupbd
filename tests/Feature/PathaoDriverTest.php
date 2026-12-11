@@ -81,9 +81,37 @@ class PathaoDriverTest extends TestCase
 
     public function test_success_rate_unauthorized_is_no_signal(): void
     {
+        // Panel login fails -> no signal, never a clean record.
         Http::fake([
-            'api-hermes.pathao.com/aladdin/api/v1/issue-token' => Http::response(['access_token' => 'tok', 'expires_in' => 7776000]),
-            'api-hermes.pathao.com/*' => Http::response(['error' => true, 'success' => true, 'message' => 'Unauthorized!']),
+            'merchant.pathao.com/api/v1/login' => Http::response(['message' => 'Invalid credentials'], 401),
+        ]);
+        $this->assertNull((new PathaoDriver)->fraudCheck('01315775550', $this->method));
+    }
+
+    public function test_success_rate_via_panel_login(): void
+    {
+        Http::fake([
+            'merchant.pathao.com/api/v1/login' => Http::response(['access_token' => 'paneltok', 'expires_in' => 3600]),
+            'merchant.pathao.com/api/v1/user/success' => Http::response([
+                'message' => 'user success rate', 'type' => 'success', 'code' => 200,
+                'data' => ['version' => 'v2', 'show_count' => true, 'customer_rating' => 'good_customer',
+                    'customer' => ['total_delivery' => 10, 'successful_delivery' => 8]],
+            ]),
+        ]);
+        $result = (new PathaoDriver)->fraudCheck('01315775550', $this->method);
+        $this->assertSame(80.0, $result['rate']);
+        $this->assertSame(8, $result['delivered']);
+        $this->assertSame(2, $result['returned']);
+    }
+
+    public function test_success_rate_new_customer_is_no_signal(): void
+    {
+        Http::fake([
+            'merchant.pathao.com/api/v1/login' => Http::response(['access_token' => 'paneltok', 'expires_in' => 3600]),
+            'merchant.pathao.com/api/v1/user/success' => Http::response([
+                'message' => 'user success rate', 'type' => 'success', 'code' => 200,
+                'data' => ['version' => 'v2', 'address_book' => [], 'show_count' => false, 'customer_rating' => 'new_customer'],
+            ]),
         ]);
         $this->assertNull((new PathaoDriver)->fraudCheck('01315775550', $this->method));
     }

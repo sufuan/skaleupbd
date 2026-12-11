@@ -176,16 +176,38 @@ class PathaoDriver implements CourierDriver
 
     public function fraudCheck(string $phone, CourierMethod $method): ?array
     {
+        // Pathao's public API has no success-rate endpoint (it answers
+        // "Unauthorized!"). The merchant panel does: panel login token +
+        // /api/v1/user/success, the same call the panel itself makes.
+        // Proven live 2026-12-11 with a seller's own login.
         try {
-            $res = $this->http($method)->post($this->base($method) . '/aladdin/api/v1/user/success-rate', ['phone' => $phone]);
-            $data = $res->json('data') ?? [];
-            if (! $res->successful() || empty($data)) {
+            $token = $this->panelToken($method);
+            if (! $token) {
                 return null;
             }
-            if (isset($data['success_rate']) && is_numeric($data['success_rate'])) {
-                return ['rate' => (float) $data['success_rate'], 'delivered' => null, 'returned' => null, 'label' => null];
+            $res = Http::timeout(20)->connectTimeout(8)->withToken($token)
+                ->post('https://merchant.pathao.com/api/v1/user/success', ['phone' => self::phone11($phone)]);
+            if (! $res->successful()) {
+                Cache::forget('pathao_panel_token_' . $method->id);
+
+                return null;
             }
-            $rating = strtolower((string) ($data['rating'] ?? $data['customer_rating'] ?? ''));
+            $data = (array) ($res->json('data') ?? []);
+            $customer = (array) ($data['customer'] ?? []);
+            $rating = strtolower(trim((string) ($data['customer_rating'] ?? '')));
+            $total = (int) ($customer['total_delivery'] ?? 0);
+            $delivered = (int) ($customer['successful_delivery'] ?? 0);
+            if ($total > 0) {
+                return [
+                    'rate' => round($delivered / $total * 100, 1),
+                    'delivered' => $delivered,
+                    'returned' => max(0, $total - $delivered),
+                    'label' => $rating !== '' ? ucwords(str_replace('_', ' ', $rating)) : null,
+                ];
+            }
+            if ($rating === '' || $rating === 'new_customer') {
+                return null; // no Pathao history for this phone - no signal
+            }
             $rate = match (true) {
                 str_contains($rating, 'excellent') => 95.0,
                 str_contains($rating, 'good') => 80.0,
@@ -194,10 +216,35 @@ class PathaoDriver implements CourierDriver
                 default => null,
             };
 
-            return $rate === null ? null : ['rate' => $rate, 'delivered' => null, 'returned' => null, 'label' => ucfirst($rating)];
+            return $rate === null ? null : [
+                'rate' => $rate, 'delivered' => null, 'returned' => null,
+                'label' => ucwords(str_replace('_', ' ', $rating)),
+            ];
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    private function panelToken(CourierMethod $method): ?string
+    {
+        $key = 'pathao_panel_token_' . $method->id;
+        if ($cached = Cache::get($key)) {
+            return $cached;
+        }
+        $c = $method->credentials ?? [];
+        $res = Http::timeout(20)->connectTimeout(8)->post('https://merchant.pathao.com/api/v1/login', [
+            'username' => (string) ($c['client_email'] ?? ''),
+            'password' => (string) ($c['password'] ?? ''),
+        ]);
+        $token = $res->json('access_token');
+        if ($res->successful() && $token) {
+            $ttl = max(300, (int) ($res->json('expires_in') ?? 3000) - 300);
+            Cache::put($key, $token, now()->addSeconds($ttl));
+
+            return $token;
+        }
+
+        return null;
     }
 
     public function testConnection(CourierMethod $method): array
