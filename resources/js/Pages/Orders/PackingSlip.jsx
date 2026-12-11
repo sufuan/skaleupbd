@@ -59,7 +59,10 @@ export default function PackingSlip({ order, shop, template }) {
                         <div className="sm mut">{t('Deliver To')}</div>
                         <div className="b" style={{ fontSize: 16 }}>{order.customer_name}</div>
                         <div>{order.customer_phone}</div>
-                        <div className="sm">{order.address}{order.area ? `, ${order.area}` : ''}{order.district ? `, ${order.district}` : ''}</div>
+                        {/* Woo addresses often already carry thana/jela in
+                            the text - appending area/district again printed
+                            the address twice on the sticker. */}
+                        <div className="sm">{[order.address, order.area, order.district].filter((part, i, all) => part && !all.slice(0, i).some((prev) => prev && prev.toLowerCase().includes(String(part).toLowerCase()))).join(', ')}</div>
                         {order.delivery_note && <div className="sm mut" style={{ marginTop: 6 }}>{order.delivery_note}</div>}
                     </div>
                     <div style={{ textAlign: 'right' }}>
