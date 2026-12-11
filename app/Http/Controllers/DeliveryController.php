@@ -440,6 +440,19 @@ class DeliveryController extends Controller
         return $fail('Unknown scan type');
     }
 
+    /** A parcel may be marked delivered by scan only when its courier
+     *  has no status feed of its own: manual couriers, no courier, or
+     *  mock mode. API couriers confirm delivery themselves. */
+    private function deliverableByHand(Order $order): bool
+    {
+        if (config('couriers.mock')) {
+            return true;
+        }
+        $method = $order->courierMethod;
+
+        return ! $method || $method->bookingMode() !== 'api';
+    }
+
     public function packingSlip(Request $request, Order $order, \App\Services\SettingsService $settings)
     {
         abort_unless($order->business_id === $this->biz($request), 404);
