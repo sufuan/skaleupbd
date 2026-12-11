@@ -4,6 +4,7 @@ namespace App\Services\Couriers;
 
 use App\Models\CourierMethod;
 use App\Models\Order;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -336,9 +337,75 @@ class PaperflyDriver implements CourierDriver
         }
     }
 
+    /**
+     * Customer success rate from Paperfly's own Smart Check — the
+     * customer-history search Paperfly gives every merchant in the
+     * Wings panel. Signs in with the shop's saved panel username +
+     * password (the same login booking already uses), searches the
+     * phone, and counts delivered vs returned/cancelled records.
+     * Owner order 2026-12-11: direct from the courier with the
+     * seller's own account, no third-party checker.
+     */
     public function fraudCheck(string $phone, CourierMethod $method): ?array
     {
-        return null; // No fraud/success-rate API.
+        $c = $method->credentials ?? [];
+        if (empty($c['username']) || empty($c['password'])) {
+            return null;
+        }
+        try {
+            $panel = 'https://go-app.paperfly.com.bd/merchant/api/react';
+            $cacheKey = 'paperfly-smartcheck-token:' . $method->id;
+            $token = Cache::get($cacheKey);
+            if (! $token) {
+                $login = Http::timeout(10)->acceptJson()->post($panel . '/authentication/login_using_password.php', [
+                    'username' => $c['username'],
+                    'password' => $c['password'],
+                ]);
+                $token = $login->json('token');
+                if (! $login->successful() || ! $token) {
+                    return null;
+                }
+                Cache::put($cacheKey, $token, now()->addMinutes(55));
+            }
+            $res = Http::timeout(10)->acceptJson()->withToken($token)
+                ->post($panel . '/smart-check/list.php', [
+                    'search_text' => $phone,
+                    'limit' => 50,
+                    'page' => 1,
+                ]);
+            if ($res->status() === 401 || $res->status() === 403) {
+                Cache::forget($cacheKey); // stale token; next check signs in fresh
+
+                return null;
+            }
+            $body = $res->json() ?? [];
+            if (! $res->successful() || ! array_key_exists('totalRecords', $body)) {
+                return null;
+            }
+            $delivered = 0;
+            $returned = 0;
+            foreach ((array) ($body['records'] ?? []) as $record) {
+                $status = strtolower((string) ($record['status'] ?? ''));
+                if (str_contains($status, 'delivered') || str_contains($status, 'success')) {
+                    $delivered++;
+                } elseif (str_contains($status, 'return') || str_contains($status, 'cancel') || str_contains($status, 'fail')) {
+                    $returned++;
+                }
+            }
+            $finished = $delivered + $returned;
+            if ($finished === 0) {
+                return null; // no finished history = no signal, never a clean record
+            }
+
+            return [
+                'rate' => round($delivered / $finished * 100, 1),
+                'delivered' => $delivered,
+                'returned' => $returned,
+                'label' => 'Smart Check · ' . (int) $body['totalRecords'] . ' record(s)',
+            ];
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public function testConnection(CourierMethod $method): array

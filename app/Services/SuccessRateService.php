@@ -133,6 +133,8 @@ class SuccessRateService
             'STEADFAST' => ['api_key', 'api_secret'],
             'PATHAO' => ['client_id', 'client_secret', 'client_email', 'password'],
             'ECOURIER' => ['api_key', 'api_secret', 'user_id'],
+            // Paperfly Smart Check signs in with the shop's own panel login.
+            'PAPERFLY' => ['username', 'password'],
         ];
         $methods = $this->methodsCache[$businessId] ??= CourierMethod::where('business_id', $businessId)
             ->where('is_active', true)

@@ -258,7 +258,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                             <div className="odx-card" style={{ padding: '12px 18px' }}>
                                 <span className="sm b">{t('Courier network check')}: </span>
                                 <span className="sm">{t('Off - no courier account is connected for this shop, so there is no network success rate for this customer yet.')}</span>
-                                <div style={{ marginTop: 6 }}><Link className="mini-link" href="/settings">{t('Connect Steadfast or Pathao')}</Link></div>
+                                <div style={{ marginTop: 6 }}><Link className="mini-link" href="/settings">{t('Connect Steadfast, Pathao or Paperfly')}</Link></div>
                             </div>
                         )}
 

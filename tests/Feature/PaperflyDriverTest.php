@@ -208,4 +208,43 @@ class PaperflyDriverTest extends TestCase
         $this->assertFalse($result['ok']);
         $this->assertStringContainsString('Username + Password', $result['message']);
     }
+
+    public function test_smart_check_counts_delivered_vs_returned_records(): void
+    {
+        Http::fake([
+            'go-app.paperfly.com.bd/merchant/api/react/authentication/login_using_password.php' => Http::response(['token' => 'tok-1']),
+            'go-app.paperfly.com.bd/merchant/api/react/smart-check/list.php' => Http::response([
+                'totalRecords' => 5,
+                'records' => [
+                    ['status' => 'Delivered'],
+                    ['status' => 'Delivered'],
+                    ['status' => 'Delivered'],
+                    ['status' => 'Returned'],
+                    ['status' => 'In Transit'],
+                ],
+            ]),
+        ]);
+
+        $result = app(PaperflyDriver::class)->fraudCheck('01351175022', $this->method);
+
+        $this->assertSame(75.0, $result['rate']);
+        $this->assertSame(3, $result['delivered']);
+        $this->assertSame(1, $result['returned']);
+        Http::assertSent(fn ($request) => str_contains($request->url(), 'smart-check/list.php')
+            && $request->hasHeader('Authorization', 'Bearer tok-1')
+            && $request['search_text'] === '01351175022');
+    }
+
+    public function test_smart_check_with_no_finished_history_is_no_signal(): void
+    {
+        Http::fake([
+            'go-app.paperfly.com.bd/merchant/api/react/authentication/login_using_password.php' => Http::response(['token' => 'tok-1']),
+            'go-app.paperfly.com.bd/merchant/api/react/smart-check/list.php' => Http::response([
+                'totalRecords' => 0,
+                'records' => [],
+            ]),
+        ]);
+
+        $this->assertNull(app(PaperflyDriver::class)->fraudCheck('01351175022', $this->method));
+    }
 }
