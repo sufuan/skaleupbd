@@ -12,7 +12,6 @@ export const FIELD_DEFS = {
         ['client_secret', 'Client Secret', 'secret', 'From Pathao panel: Developer API'],
         ['client_email', 'Pathao Login Email', null, 'Email you sign in to Pathao with'],
         ['password', 'Pathao Login Password', 'secret', 'Password you sign in to Pathao with'],
-        ['store_id', 'Store ID (optional)', null, 'Leave blank - Sync Stores fills this'],
     ],
     STEADFAST: [
         ['api_key', 'API Key', 'secret', 'From Steadfast panel: API keys'],
@@ -45,7 +44,7 @@ export const FIELD_DEFS = {
 /** Plain "how to get the API" guidance per courier (acquisition research 2026-11-17). */
 const GUIDE = {
     STEADFAST: 'How to get these: register free at steadfast.com.bd/register, then in the merchant panel open API → Your API keys and copy the Api-Key and Secret-Key. There is no fee for API access.',
-    PATHAO: 'How to get these: register free at merchant.pathao.com/register, add your store and payment info, then open the Developer API section in the panel for the Client ID and Secret. The username is your merchant login email. A new store takes about an hour to be approved.',
+    PATHAO: 'How to connect: sign in at merchant.pathao.com, open Developer API from the left menu, and copy the Client ID and Client Secret. Login Email and Password are the ones you sign in to Pathao with. Your pickup store is found automatically after saving.',
     REDX: 'How to get this: open redx.com.bd/developer-api - your access token is shown on that page (sign in to your merchant account if it is blank). There is no fee for API access.',
     CARRYBEE: 'How to get these: register free at merchant.carrybee.com/register, then open the API section in your merchant panel - the Client ID, Secret and Context are already generated there for your business, ready to copy. There is no fee for API access.',
     ECOURIER: 'How to get these: register at ecourier.com.bd and wait for eCourier to activate your account, then copy the API-KEY, API-SECRET and USER-ID from the panel\'s API credentials section - or ask eCourier support. The fraud check needs eCourier support to switch it on.',
@@ -65,7 +64,7 @@ function MethodModal({ method, onClose }) {
     const [inside, setInside] = useState(method?.charge_inside_dhaka ?? 60);
     const [outside, setOutside] = useState(method?.charge_outside_dhaka ?? 120);
     const [note, setNote] = useState(method?.default_shipping_note || '');
-    const [sandbox, setSandbox] = useState(!!method?.sandbox);
+    const sandbox = !!method?.sandbox;
     const [creds, setCreds] = useState(() => {
         const out = {};
         (FIELD_DEFS[method?.courier_type || 'STEADFAST'] || []).forEach(([key, , kind]) => {
@@ -127,13 +126,6 @@ function MethodModal({ method, onClose }) {
                         )}
                     </div>
                 ))}
-                {SANDBOX_TYPES.includes(type) && (
-                    <div className="frow mt16"><label className="fl">{t('Sandbox / Test mode')}</label>
-                        <div className="flex">
-                            <button type="button" className={`switch ${sandbox ? 'on' : ''}`} aria-label="toggle sandbox" onClick={() => setSandbox(!sandbox)} />
-                            <span className="sm mut">{t("Uses the courier's test server. Bookings in test mode are not real parcels.")}</span>
-                        </div></div>
-                )}
                 {GUIDE[type] && <p className="sm mut" style={{ marginTop: 10 }}>{t(GUIDE[type])}</p>}
                 <div className="frow mt16"><label className="fl">{t('Inside Dhaka Charge')}</label>
                     <input className="inp" type="number" value={inside} onChange={(e) => setInside(e.target.value)} /></div>

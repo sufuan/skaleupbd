@@ -86,18 +86,18 @@ class PathaoDriver implements CourierDriver
             $payload = [
                 'store_id' => (int) $storeId,
                 'merchant_order_id' => $order->invoice,
-                'recipient_name' => $order->customer_name,
-                'recipient_phone' => $order->customer_phone,
+                'recipient_name' => mb_substr(trim((string) $order->customer_name), 0, 100),
+                'recipient_phone' => self::phone11($order->customer_phone),
                 'recipient_address' => \App\Services\OrderService::composeAddress($order->address ?? null, $order->area ?? null, $order->district ?? null),
                 'delivery_type' => 48,
                 'item_type' => 2,
                 'special_instruction' => $order->delivery_note ?? $method->default_shipping_note,
                 'item_quantity' => max(1, (int) $order->items->sum('qty')),
                 'item_weight' => 0.5,
-                'amount_to_collect' => $order->codAmount(),
+                'amount_to_collect' => (int) round($order->codAmount()),
             ];
             if (! empty($order->alt_phone)) {
-                $payload['recipient_secondary_phone'] = $order->alt_phone;
+                $payload['recipient_secondary_phone'] = self::phone11($order->alt_phone);
             }
             if (! empty($c['default_city_id'])) {
                 $payload['recipient_city'] = (int) $c['default_city_id'];
@@ -148,9 +148,23 @@ class PathaoDriver implements CourierDriver
         }
     }
 
+    /** Pathao's API has no cancel endpoint (official reference checked
+     *  2026-12-11); the booking is cancelled locally and the parcel must
+     *  also be cancelled in the Pathao panel. */
     public function cancelBooking(Order $order, CourierMethod $method): array
     {
-        return ['ok' => true];
+        return ['ok' => true, 'note' => 'Pathao has no cancel API - also cancel this parcel in the Pathao panel'];
+    }
+
+    /** Pathao wants exactly 11 digits; strip +880/880 prefixes. */
+    private static function phone11(?string $phone): string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $phone);
+        if (str_starts_with($digits, '880') && strlen($digits) === 13) {
+            $digits = substr($digits, 2);
+        }
+
+        return $digits;
     }
 
     public function fraudCheck(string $phone, CourierMethod $method): ?array
@@ -265,7 +279,7 @@ class PathaoDriver implements CourierDriver
                 'special_instruction' => $o->delivery_note ?? $method->default_shipping_note,
                 'item_quantity' => max(1, (int) ($o->relationLoaded('items') ? $o->items->sum('qty') : 1)),
                 'item_weight' => 0.5,
-                'amount_to_collect' => $o->codAmount(),
+                'amount_to_collect' => (int) round($o->codAmount()),
             ];
             if (! empty($o->alt_phone)) {
                 $p['recipient_secondary_phone'] = $o->alt_phone;

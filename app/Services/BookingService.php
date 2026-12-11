@@ -171,8 +171,9 @@ class BookingService
 
     public function cancelBooking(Order $order, User $actor): array
     {
+        $cancelNote = null;
         if ($order->courierMethod) {
-            DriverFactory::for($order->courierMethod)->cancelBooking($order, $order->courierMethod);
+            $cancelNote = DriverFactory::for($order->courierMethod)->cancelBooking($order, $order->courierMethod)['note'] ?? null;
         }
         CourierBookingLog::create([
             'business_id' => $order->business_id, 'order_id' => $order->id,
@@ -181,7 +182,7 @@ class BookingService
             'consignment_id' => $order->consignment_id, 'created_by' => 'user',
         ]);
         $order->update(['booking_status' => 'cancelled', 'tracking_id' => null, 'consignment_id' => null, 'courier_status' => null]);
-        $order->logActivity('action', 'Courier booking cancelled', $actor);
+        $order->logActivity('action', 'Courier booking cancelled' . ($cancelNote ? ' - ' . $cancelNote : ''), $actor);
 
         return ['ok' => true];
     }

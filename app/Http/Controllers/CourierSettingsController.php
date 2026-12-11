@@ -153,6 +153,8 @@ class CourierSettingsController extends Controller
         $failure = $this->credentialCheckFailure($method);
         if ($failure !== null) {
             $method->update(['is_active' => false]);
+        } else {
+            $this->autoSyncStores($method);
         }
         $this->syncMethodList($request);
 
@@ -172,6 +174,29 @@ class CourierSettingsController extends Controller
         $result = DriverFactory::for($method)->testConnection($method);
 
         return $result['ok'] ? null : ($result['message'] ?? __('Could not connect - check the credentials.'));
+    }
+
+    /** After a proven connection, pull the courier's pickup stores and
+     *  remember the first as the booking store, so the seller never has
+     *  to type a Store ID (owner order 2026-12-11). No-op for couriers
+     *  without a store list. */
+    private function autoSyncStores(CourierMethod $method): void
+    {
+        if (! in_array($method->courier_type, ['PATHAO', 'CARRYBEE'], true)) {
+            return;
+        }
+        $stores = DriverFactory::for($method)->syncStores($method);
+        foreach ($stores as $s) {
+            CourierPickupStore::updateOrCreate(
+                ['courier_method_id' => $method->id, 'store_id' => $s['store_id']],
+                ['name' => $s['name']]
+            );
+        }
+        $creds = $method->credentials ?? [];
+        if ($stores && empty($creds['store_id'])) {
+            $creds['store_id'] = $stores[0]['store_id'];
+            $method->update(['credentials' => $creds]);
+        }
     }
 
     public function update(Request $request, CourierMethod $courier)
@@ -241,6 +266,7 @@ class CourierSettingsController extends Controller
         if (! $courier->is_active && collect($data['credentials'] ?? [])->contains(fn ($v) => filled($v))) {
             $courier->update(['is_active' => true]);
         }
+        $this->autoSyncStores($courier);
         $this->syncMethodList($request);
 
         return back()->with('success', __('Courier saved'));
