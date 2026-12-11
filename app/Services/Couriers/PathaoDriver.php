@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Http;
 
 class PathaoDriver implements CourierDriver
 {
+    /** Pathao's own words from the last failed token call, for the seller. */
+    private ?string $lastTokenError = null;
     /** Sandbox and production differ ONLY in the host + credentials; paths are identical. */
     private function base(CourierMethod $method): string
     {
@@ -59,7 +61,12 @@ class PathaoDriver implements CourierDriver
 
                 return $token;
             }
-        } catch (\Throwable) {
+            $this->lastTokenError = trim((string) ($res->json('message') ?? $res->json('error_description') ?? $res->json('error') ?? ''));
+            if ($this->lastTokenError === '') {
+                $this->lastTokenError = 'HTTP ' . $res->status();
+            }
+        } catch (\Throwable $e) {
+            $this->lastTokenError = $e->getMessage();
         }
 
         return null;
@@ -195,9 +202,12 @@ class PathaoDriver implements CourierDriver
 
     public function testConnection(CourierMethod $method): array
     {
-        return $this->token($method)
-            ? ['ok' => true, 'message' => __('Connected - Pathao accepted the login')]
-            : ['ok' => false, 'message' => __('Pathao login failed - check Client Id, Secret, Email and Password')];
+        if ($this->token($method)) {
+            return ['ok' => true, 'message' => __('Connected - Pathao accepted the login')];
+        }
+        $detail = $this->lastTokenError ? ' Pathao said: ' . $this->lastTokenError : '';
+
+        return ['ok' => false, 'message' => __('Pathao login failed - check Client Id, Secret, Email and Password') . $detail];
     }
 
     public function syncStores(CourierMethod $method): array

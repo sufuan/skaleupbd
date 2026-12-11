@@ -94,8 +94,11 @@ function MethodModal({ method, onClose }) {
                 key, kind === 'check' ? (creds[key] ? 'yes' : 'no') : (creds[key] ?? ''),
             ])),
         };
-        if (isNew) router.post('/settings/couriers', payload, { onSuccess: onClose });
-        else router.patch(`/settings/couriers/${method.id}`, payload, { onSuccess: onClose });
+        // A failed connect keeps the dialog open with everything typed,
+        // so the seller fixes one field instead of starting over.
+        const done = (page) => { if (!page.props.flash?.error) onClose(); };
+        if (isNew) router.post('/settings/couriers', payload, { onSuccess: done });
+        else router.patch(`/settings/couriers/${method.id}`, payload, { onSuccess: done });
     };
 
     return (
