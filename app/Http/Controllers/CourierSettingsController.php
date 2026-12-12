@@ -160,7 +160,9 @@ class CourierSettingsController extends Controller
         $this->autoSyncStores($method);
         $this->syncMethodList($request);
 
-        return back()->with('success', __('Courier saved'));
+        return back()->with('success', $method->bookingMode() === 'api'
+            ? __(':name connected', ['name' => $method->label()])
+            : __('Courier saved'));
     }
 
     /** The driver's own verdict on a courier's saved credentials: the
@@ -271,7 +273,9 @@ class CourierSettingsController extends Controller
         $this->autoSyncStores($courier);
         $this->syncMethodList($request);
 
-        return back()->with('success', __('Courier saved'));
+        return back()->with('success', $courier->bookingMode() === 'api'
+            ? __(':name connected', ['name' => $courier->label()])
+            : __('Courier saved'));
     }
 
     public function toggle(Request $request, CourierMethod $courier)
