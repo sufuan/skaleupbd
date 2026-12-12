@@ -193,6 +193,7 @@ export default function Landing() {
                         <a href="#features">Features</a>
                         <a href="#how">How it works</a>
                         <Link href="/pricing">Pricing</Link>
+                            <Link href="/privacy-policy">Privacy Policy</Link>
                         <a href="#contact">Contact</a>
                     </nav>
                     <Link className="lp-login" href="/admin/login">Log in</Link>

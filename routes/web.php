@@ -37,6 +37,9 @@ Route::redirect('/messages', '/messages/inbox')->name('messages.redirect');
 // Public pricing page (M19) — renders live from the point packs.
 Route::get('/pricing', [\App\Http\Controllers\PricingController::class, 'index'])->name('pricing');
 
+// Public privacy policy (final production version, owner 2026-12-12).
+Route::get('/privacy-policy', fn () => Inertia::render('PrivacyPolicy'))->name('privacy-policy');
+
 // M18 Storefront — public shop endpoints. These only work on a tenant
 // host (ResolveStorefrontHost attaches the storefront); on the platform
 // host they 404 in the controller.
