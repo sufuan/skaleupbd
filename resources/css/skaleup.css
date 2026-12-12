@@ -164,7 +164,7 @@ label.fl{display:block;font-size:12.5px;font-weight:600;color:#55496e;margin:0 0
 .notif-item:hover{background:#faf7fc}
 .notif-item.unread{background:#f8f4fd}
 .notif-ic{width:34px;height:34px;border-radius:10px;background:var(--chip);color:var(--acc);display:flex;align-items:center;justify-content:center;flex-shrink:0}
-.toast{position:fixed;right:22px;bottom:22px;background:var(--acc);color:#fff;border-radius:12px;padding:13px 18px;font-size:14px;font-weight:600;box-shadow:0 14px 40px rgba(34,16,53,.35);z-index:200}
+.toast{position:fixed;right:22px;bottom:22px;background:#15803D;color:#fff;border-radius:12px;padding:13px 18px;font-size:14px;font-weight:600;box-shadow:0 14px 40px rgba(34,16,53,.35);z-index:200}
 .toast.err{background:#B91C1C;max-width:min(520px,90vw)}
 
 /* ---------- global search (Ctrl+K) ---------- */
