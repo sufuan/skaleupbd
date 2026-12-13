@@ -39,6 +39,8 @@ export default function Dashboard({ pbx, stats, hours, attention, oldest_waiting
                     <div className="ccx-stat"><span>{t('Missed')}</span><b>{stats.missed}</b></div>
                     <div className="ccx-stat"><span>{t('Avg AI score')}</span><b>—</b></div>
                     <div className="ccx-stat"><span>{t('Call balance')}</span><b>{fmt(stats.balance)}</b>{call_balance && <span style={{ display: 'block', fontSize: 11.5, color: '#64748B', marginTop: 2 }}>{t('Hold')} {fmt(call_balance.hold)} · {t('Available')} {fmt(call_balance.available)}</span>}</div>
+                    <div className="ccx-stat"><span>{t('Minutes remaining')}</span><b>{call_balance?.minutes_remaining ?? 0} {t('min')}</b><span style={{ display: 'block', fontSize: 11.5, color: '#64748B', marginTop: 2 }}>{fmt(call_balance?.rate_per_minute ?? 0)}/{t('min')}</span></div>
+                    <div className="ccx-stat"><span>{t('Talked today')}</span><b>{call_balance?.minutes_talked_today ?? 0} {t('min')}</b><span style={{ display: 'block', fontSize: 11.5, color: '#64748B', marginTop: 2 }}>{t('This week')} {call_balance?.minutes_talked_week ?? 0} {t('min')} · {t('This month')} {call_balance?.minutes_talked_month ?? 0} {t('min')}</span></div>
                 </div>
 
                 <div className="ccx-grid2">

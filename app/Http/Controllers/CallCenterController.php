@@ -491,10 +491,20 @@ class CallCenterController extends Controller
     /** Total / Hold / Available for the balance cards, from the ONE balance. */
     private function callBalance(int $biz): array
     {
+        $rate = $this->balance->ratePaisa() / 100;
+        $available = $this->balance->available($biz);
+        $talked = fn ($from) => (int) ceil(CallLog::where('business_id', $biz)->finished()
+            ->where('created_at', '>=', $from)->sum('duration_sec') / 60);
+
         return [
             'total' => $this->balance->balance($biz),
             'hold' => $this->balance->held($biz),
-            'available' => $this->balance->available($biz),
+            'available' => $available,
+            'rate_per_minute' => $rate,
+            'minutes_remaining' => $rate > 0 ? (int) floor($available / $rate) : 0,
+            'minutes_talked_today' => $talked(today()),
+            'minutes_talked_week' => $talked(now()->startOfWeek()),
+            'minutes_talked_month' => $talked(now()->startOfMonth()),
         ];
     }
 
