@@ -245,22 +245,18 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                                 </div>
                             </div>
                         )}
-                        {customer.network?.length > 0 && (
-                            <div className="odx-card" style={{ padding: '12px 18px' }}>
-                                <span className="sm b">{t('Courier network check')}: </span>
-                                {customer.network.map((n, i) => (
-                                    <span key={i} className="sm" style={{ marginRight: 12 }}>{n.courier} <b>{n.rate !== null && n.rate !== undefined ? `${Math.round(n.rate)}%` : (n.label || t('Not checked'))}</b></span>
-                                ))}
-                                <div className="sm mut" style={{ marginTop: 4 }}>{t("The network figure is the headline - it comes from the couriers' own records for this phone.")}</div>
-                            </div>
-                        )}
-                        {!(customer.network?.length > 0) && !hasNetworkCourier && (
-                            <div className="odx-card" style={{ padding: '12px 18px' }}>
-                                <span className="sm b">{t('Courier network check')}: </span>
-                                <span className="sm">{t('Off - no courier account is connected for this shop, so there is no network success rate for this customer yet.')}</span>
-                                <div style={{ marginTop: 6 }}><Link className="mini-link" href="/settings">{t('Connect Steadfast, Pathao or Paperfly')}</Link></div>
-                            </div>
-                        )}
+                        <div className="odx-card" style={{ padding: '12px 18px' }}>
+                            <div className="sm b" style={{ marginBottom: 6 }}>{t('Success Rate')}</div>
+                            {(customer.network || []).map((n, i) => (
+                                <div key={i} className="sm" style={{ padding: '3px 0' }}>{n.courier}: <b>{n.rate !== null && n.rate !== undefined ? `${Math.round(n.rate)}%` : t('No delivery history for this number')}</b></div>
+                            ))}
+                            {(courierMethods || []).filter((m) => ['STEADFAST', 'PATHAO', 'PAPERFLY', 'CARRYBEE'].includes(m.type) && !(customer.network || []).some((n) => n.courier === m.label)).map((m) => (
+                                <div key={m.type} className="sm" style={{ padding: '3px 0' }}>{m.label}: <span className="mut">{t('No delivery history for this number')}</span></div>
+                            ))}
+                            {(unconnectedCouriers || []).map((c) => (
+                                <div key={c.type} className="sm" style={{ padding: '3px 0' }}>{c.label} {t('is not connected')}. <Link className="mini-link" href="/settings">{t('Connect to see success rate')}</Link></div>
+                            ))}
+                        </div>
 
                         <div className="odx-sec" id="odx-customer">{t('Customer Details')}</div>
                         <div className="odx-card odx-cust-grid">
