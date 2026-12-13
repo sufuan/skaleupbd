@@ -51,14 +51,9 @@ class SuccessRateService
         $headline = 'history';
         $networkRates = collect($network)->filter(fn ($n) => $n['rate'] !== null);
         if ($networkRates->isNotEmpty()) {
-            $weightSum = 0.0;
-            $weighted = 0.0;
-            foreach ($networkRates as $n) {
-                $w = (($n['delivered'] ?? 0) + ($n['returned'] ?? 0)) > 0 ? ($n['delivered'] + $n['returned']) : 10;
-                $weighted += $n['rate'] * $w;
-                $weightSum += $w;
-            }
-            $headlineRate = (int) round($weighted / max(1, $weightSum));
+            // Owner rule 2026-12-13: simple average across every
+            // connected courier that answered — never one courier alone.
+            $headlineRate = (int) round($networkRates->avg(fn ($n) => (float) $n['rate']));
             $headline = 'network';
         }
 
