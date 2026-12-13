@@ -58,7 +58,14 @@ class CallCenterController extends Controller
 
     private function biz(Request $request): int
     {
-        return \App\Support\ShopContext::id($request);
+        $id = \App\Support\ShopContext::id($request);
+        if ($id <= 0 && $request->user()?->is_platform_admin) {
+            // Admin dialling outside any shop: attach to the first
+            // shop so the call log/seat have a real business.
+            $id = (int) (\App\Models\Business::query()->min('id') ?? 0);
+        }
+
+        return $id;
     }
 
     /** The shop's PBX configuration, read the same way by every page. */
