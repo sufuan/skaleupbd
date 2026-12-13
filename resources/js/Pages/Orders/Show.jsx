@@ -19,11 +19,11 @@ const I = {
 const COURIER_COLORS = { Pathao: '#D9232E', Steadfast: '#0E9F6E', RedX: '#E2571E', Carrybee: '#7C3AED' };
 
 /** One fraud-check card (Our Record / Overall / a courier), mhtml design. */
-function FraudCard({ title, color, rate, total, success, cancelled, children }) {
+function FraudCard({ title, color, rate, total, success, cancelled, children, action }) {
     const has = rate !== null && rate !== undefined;
     return (
         <div className="odx-fcard">
-            <div className="odx-fcard-head" style={{ background: color }}>{title}</div>
+            <div className="odx-fcard-head" style={{ background: color }}><span>{title}</span>{action}</div>
             <div className="odx-fcard-body">
                 {children || (
                     <>
@@ -219,9 +219,9 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                 </div>
 
                 <form onSubmit={save} className="odx-grid">
-                    <div className="odx-main">
+                    <div className="odx-main"><div className="odx-main-card">
                         <div className="odx-cards">
-                            <FraudCard title={t('Our Record')} color="#411550">
+                            <FraudCard title={t('Our Record')} color="#411550" action={<a href="#odx-customer" className="odx-fill">{t('Fill Info')}</a>}>
                                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                                     <span className="odx-cust-chip">{customer.is_returning ? t('Returning customer') : t('New customer')}</span>
                                     <span style={{ fontSize: 12, color: '#64748B' }}>{customer.orders === 0 ? t('No orders yet') : `${customer.orders} ${customer.orders === 1 ? t('order') : t('orders')}`}</span>
@@ -305,7 +305,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                                         {(sources || []).map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
                                     </select>
                                     <span style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-                                        <span className="odx-toggle-row">{t('Preorder')} <span className={`odx-toggle ${order.is_preorder ? 'on' : ''}`} /></span>
+                                        <span className="odx-toggle-row">{t('Preorder')} <span className={`odx-toggle ${order.is_preorder ? 'on' : ''}`} /></span><span className="odx-toggle-row">{t('Cross Sale')} <span className="odx-toggle" /></span>
                                         {canEdit && <button type="submit" className="ctl-btn" disabled={form.processing}>{form.processing ? t('Saving...') : t('Save')}</button>}
                                     </span>
                                 </div>
@@ -449,7 +449,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                                 </div>
                             </>
                         )}
-                    </div>
+                    </div></div>
 
                     <div className="odx-rail">
                         <div className="odx-card">

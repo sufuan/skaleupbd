@@ -471,6 +471,7 @@ class RouteRegistry
         'messages.activity' => ['shop', 'messages', 'view'],
         'messages.comments' => ['shop', 'messages', 'view'],
         'messages.comments.reply' => ['shop', 'messages', 'edit'],
+        'messages.comments.aiDraft' => ['shop', 'messages', 'edit'],
         'messages.comments.private' => ['shop', 'messages', 'edit'],
         'messages.comments.like' => ['shop', 'messages', 'edit'],
         'messages.comments.hide' => ['shop', 'messages', 'edit'],
@@ -718,6 +719,7 @@ class RouteRegistry
                 ['label' => 'Inbox', 'href' => '/messages/inbox', 'badgeKey' => 'messages_inbox', 'badgeTitle' => 'AI drafts waiting for your approval'],
                 ['label' => 'Comments', 'href' => '/messages/comments'],
                 ['label' => 'AI Activity', 'href' => '/messages/activity'],
+                ['label' => 'AI Auto Reply', 'href' => '/settings?group=ai'],
             ]],
             ['label' => 'Purchase', 'icon' => 'cart', 'href' => '/purchase', 'key' => 'purchase', 'children' => [
                 ['label' => 'Purchase Dashboard', 'href' => '/purchase'],

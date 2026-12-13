@@ -70,6 +70,26 @@ class CommentsController extends Controller
         return $ok ? back()->with('success', __('Reply sent')) : back()->with('error', __('Saved, but Meta did not accept it: :error', ['error' => $err]));
     }
 
+    /** Ask the Rule Brain for an AI draft on demand (same path the webhook uses). */
+    public function aiDraft(Request $request, Comment $comment): RedirectResponse
+    {
+        $this->guard($request, $comment);
+        if ($comment->status !== 'awaiting') {
+            return back()->with('error', __('AI draft is only for comments awaiting reply'));
+        }
+        if ($comment->replies()->whereIn('status', ['draft', 'flagged'])->exists()) {
+            return back()->with('error', __('An AI draft is already waiting for your approval'));
+        }
+        $reply = app(\App\Services\RuleBrainService::class)->handleComment($comment);
+        if ($comment->fresh()->status === 'hidden') {
+            return back()->with('success', __('The AI hid this comment - spam pattern matched'));
+        }
+
+        return $reply
+            ? back()->with('success', $reply->status === 'sent' ? __('AI reply sent') : __('AI draft ready - check and approve'))
+            : back()->with('error', __('No Rule Brain rule matched this comment. Add a rule in Settings, or reply yourself.'));
+    }
+
     public function privateReply(Request $request, Comment $comment): RedirectResponse
     {
         $this->guard($request, $comment);

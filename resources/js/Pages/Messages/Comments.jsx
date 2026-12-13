@@ -61,6 +61,9 @@ function CommentCard({ c, shop_name }) {
                     ))}
 
                     <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 10 }}>
+                        {c.status === 'awaiting' && drafts.length === 0 && (
+                            <button type="button" className="ctl-btn pri" onClick={() => post(`/messages/comments/${c.id}/ai-draft`)}>{t('AI Draft')}</button>
+                        )}
                         <button type="button" className="ctl-btn" onClick={() => setReplyOpen(!replyOpen)}>{t('Reply')}</button>
                         {c.private_reply_at
                             ? <button type="button" className="ctl-btn" disabled>{t('Private reply sent')}</button>
@@ -119,6 +122,18 @@ export default function Comments({ comments, counts, posts, shop_name }) {
                     <span style={{ fontSize: 12.5, color: '#64748B' }}>{t('Today')} {counts.today} {t('comments came in')} · {t('reply left')} {counts.awaiting} · {counts.ai_handled} {t('handled by AI')}</span>
                 </div>
                 <p style={{ fontSize: 12.5, color: '#64748B', margin: '0 0 14px' }}>{t('All Facebook and Instagram post comments in one place. No bargaining in public comments - a price question gets the fixed answer and is brought to the Inbox by Private Reply, bargaining happens there.')}</p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10, marginBottom: 14 }}>
+                    {[[t('Today'), counts.today], [t('Awaiting reply'), counts.awaiting], [t('Handled by AI'), counts.ai_handled]].map(([l, v]) => (
+                        <div key={l} className="card" style={{ padding: '12px 14px' }}>
+                            <div style={{ fontSize: 22, fontWeight: 800, color: '#411550' }}>{v}</div>
+                            <div style={{ fontSize: 12, color: '#64748B', fontWeight: 600 }}>{l}</div>
+                        </div>
+                    ))}
+                    <Link href="/settings?group=ai" className="card" style={{ padding: '12px 14px', textDecoration: 'none', display: 'block' }}>
+                        <div style={{ fontSize: 14, fontWeight: 800, color: '#6d28d9' }}>{t('AI Auto Reply')}</div>
+                        <div style={{ fontSize: 12, color: '#64748B', fontWeight: 600 }}>{t('Rule Brain settings - what the AI answers')}</div>
+                    </Link>
+                </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
                     {[['all', t('All')], ['facebook', 'Facebook'], ['instagram', 'Instagram']].map(([v, l]) => (
                         <span key={v} style={chip(channel === v)} onClick={() => setChannel(v)}>{l}</span>
