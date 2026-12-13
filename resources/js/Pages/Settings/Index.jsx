@@ -6,7 +6,18 @@ import { t } from '@/lib/i18n';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import { confirmDialog } from '@/lib/confirm';
+import './settings.css';
 
+const GROUP_SUB = {
+    home: 'Everything about your shop, in four groups. Nothing is more than two clicks away.',
+    business: "Your shop's identity and payout accounts.",
+    api: 'Connect couriers, messages, your website and apps.',
+    calls: 'Order sources, message templates and call setup.',
+    ai: 'How the AI answers, negotiates and learns for your shop.',
+    security: 'Login devices, deletion history and advanced options.',
+    staff: 'Who can do what in your shop.',
+    packages: 'Point packs, pricing and registration checks.',
+};
 const GROUPS = [
     { id: 'home', label: 'Settings Dashboard', tabs: [] },
     { id: 'business', label: 'Business Settings', tabs: [['profile', 'Business Profile'], ['merchant', 'Merchant Profile']] },
@@ -76,28 +87,120 @@ const SETUP_TARGETS = {
     'AI reply level chosen': ['ai', 'ailvl'],
 };
 
-function Home({ home, onSetup }) {
-    // Computed server-side from the shop's real state (SettingsController).
+const SEARCH_INDEX = [
+    ['courier pathao steadfast delivery', 'api', 'courier', 'Courier Integration'],
+    ['whatsapp facebook messenger instagram channel', 'api', 'channels', 'Messaging Channels'],
+    ['api key app integration', 'api', 'app', 'App Integration'],
+    ['website woocommerce store', 'api', 'website', 'Website Integration'],
+    ['payment gateway bkash nagad bank payout', 'api', 'gateway', 'Payment Gateway'],
+    ['business profile shop name address', 'business', 'profile', 'Business Profile'],
+    ['merchant trade licence tin bank account', 'business', 'merchant', 'Merchant Profile'],
+    ['order sources', 'calls', 'sources', 'Order Sources'],
+    ['templates sms invoice slip', 'calls', 'templates', 'Templates'],
+    ['pbx call auto call minutes', 'calls', 'pbx', 'PBX & Auto Call'],
+    ['ai rule brain reply', 'ai', 'brain', 'Rule Brain'],
+    ['ai reply level model', 'ai', 'ailvl', 'AI Reply'],
+    ['negotiation price discount', 'ai', 'negotiation', 'Price & Negotiation'],
+    ['knowledge notes', 'ai', 'knowledge', 'Knowledge'],
+    ['device approval login security two factor', 'security', 'devices', 'Device Approvals'],
+    ['deletion logs history', 'security', 'records', 'Deletion Logs & History'],
+    ['advanced order form inventory finance toggles', 'security', 'advanced', 'Advanced Settings'],
+];
+const GROUP_CARDS = [
+    ['business', 'Business Settings', "Your shop's identity and payout accounts.", 'Business Profile · Merchant Profile'],
+    ['api', 'API Connection', 'Connect couriers, messages, your website and apps.', 'Courier · Messaging Channels · App · Website'],
+    ['calls', 'Calls & Orders', 'Order sources, message templates and call setup.', 'Order Sources · Templates · PBX & Auto Call'],
+    ['security', 'Security & Records', 'Login devices, deletion history and advanced options.', 'Device Approvals · Deletion Logs · Advanced'],
+];
+function Home({ home, onSetup, onGo }) {
     const checks = (home?.checks || []).map((c) => [c.label, c.done]);
-    const cards = (home?.cards || []).map((c) => [c.label, c.value, c.pill]);
+    const cards = (home?.cards || []);
+    const done = checks.filter((c) => c[1]).length;
+    const [q, setQ] = useState('');
+    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const results = words.length ? SEARCH_INDEX.filter(([keys]) => words.some((w) => keys.includes(w))) : [];
+    const summaryFor = (id) => {
+        const c = cards.find((x) => (x.label || '').toLowerCase().startsWith(id === 'api' ? 'api' : id));
+        return c ? c.value : '';
+    };
     return (
         <>
-            <div className="frow"><input className="inp" placeholder={t('Search settings…')} /></div>
-            <div className="card mb12">
-                <h3>{t('Setup Checklist')}</h3><div className="card-sub">{t('When everything is done, the shop is fully live')}</div>
+            <div className="setx-search">
+                <input className="inp" placeholder={t('Search settings — try: courier, whatsapp, bank, device...')} value={q} onChange={(e) => setQ(e.target.value)} />
+                {results.length > 0 && (
+                    <div className="setx-results">
+                        {results.map(([keys, gid, tid, label]) => (
+                            <button key={label} className="setx-result" onClick={() => onGo(gid, tid)}>{t(label)}<span>{t(GROUPS.find((g) => g.id === gid)?.label || '')}</span></button>
+                        ))}
+                    </div>
+                )}
+            </div>
+            <div className="card setx-card">
+                <div className="setx-check-head"><h3>{t('Your shop setup')}</h3><span className="setx-done-pill">{done} {t('of')} {checks.length} {t('done')}</span></div>
+                <div style={{ marginTop: 10 }}>
                 {checks.map(([label, ok]) => (
-                    <div className="check-row" key={label}>
-                        <span className={`check-ic ${ok ? 'ok' : 'no'}`}>{ok ? '✓' : '!'}</span>{t(label)}
-                        {!ok && SETUP_TARGETS[label] && <><span className="spacer" /><button className="btn" onClick={() => onSetup(label)}>{t('Set up')}</button></>}
+                    <div className="setx-check" key={label}>
+                        {ok
+                            ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16A34A" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+                            : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97706" strokeWidth="2.5"><circle cx="12" cy="12" r="9" /></svg>}
+                        {t(label)}
+                        {!ok && SETUP_TARGETS[label] && <button className="btn" onClick={() => onSetup(label)}>{t('Set up')}</button>}
                     </div>
                 ))}
+                </div>
             </div>
-            <div className="grid set-home-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                {cards.map(([label, s, c]) => (
-                    <div className="card stat-card" key={label}><div><div className="b">{t(label)}</div><div className="sm mut">{t(s)}</div></div><span className={`pill ${c}`}>{c === 'green' ? t('Done') : t('Pending')}</span></div>
+            <div className="setx-grid">
+                {GROUP_CARDS.map(([id, label, desc, inside]) => (
+                    <button key={id} className="setx-group" onClick={() => onGo(id)}>
+                        <h3>{t(label)}</h3><p>{t(desc)}</p>
+                        {summaryFor(id) && <div className="setx-summary">{t(summaryFor(id))}</div>}
+                        <div className="setx-inside">{t('Inside')}: {t(inside)}</div>
+                    </button>
                 ))}
             </div>
         </>
+    );
+}
+
+const SETTINGS_PAGES = [
+    ['Account', [
+        ['merchant', 'Merchant Profile', 'business', 'merchant'],
+        ['staff', 'User & Role', 'staff', null],
+        ['devices', 'Device Approvals', 'security', 'devices'],
+    ]],
+    ['Business', [
+        ['profile', 'Business Profile', 'business', 'profile'],
+        ['features', 'Features & Menu', 'features', null],
+        ['courier', 'Courier Integration', 'api', 'courier'],
+        ['website', 'Website Integration', 'api', 'website'],
+        ['channels', 'Messaging Channels', 'api', 'channels'],
+        ['app', 'App Integration', 'api', 'app'],
+        ['templates', 'Templates', 'calls', 'templates'],
+        ['sources', 'Order Sources', 'calls', 'sources'],
+        ['deletion', 'Deletion Logs', 'security', 'records'],
+        ['advanced', 'Advanced Settings', 'security', 'advanced'],
+    ]],
+    ['Scalenow Bd', [
+        ['home', 'Settings Dashboard', 'home', null],
+        ['gateway', 'Payment Gateway', 'api', 'gateway'],
+        ['pbx', 'PBX & Auto Call', 'calls', 'pbx'],
+        ['ai', 'AI & Auto Reply', 'ai', 'brain'],
+    ]],
+];
+function FeaturesMenu({ m2 }) {
+    const MODULES = ['Orders', 'POS', 'Delivery', 'Inventory', 'Messages', 'Purchase', 'Task & Follow-up', 'Call Center', 'Work Inbox', 'Ads', 'Marketing', 'Customers', 'Storefront', 'HRM', 'Finance', 'Reports', 'Points & Billing'];
+    const [hidden, setHidden] = useState(m2?.features_menu?.hidden || []);
+    useEffect(() => { setHidden(m2?.features_menu?.hidden || []); }, [m2]);
+    const toggle = (m) => setHidden(hidden.includes(m) ? hidden.filter((x) => x !== m) : [...hidden, m]);
+    return (
+        <div className="card setx-card"><h3>{t('Features & Menu')}</h3>
+            <div className="card-sub">{t('Turn off modules your shop does not use - they disappear from the sidebar for everyone in this shop')}</div>
+            {MODULES.map((m) => (
+                <div className="conn-row" key={m}><div style={{ flex: 1 }}><div className="b">{t(m)}</div></div>
+                    <button type="button" className={`switch ${hidden.includes(m) ? '' : 'on'}`} aria-label={`toggle ${m}`} onClick={() => toggle(m)} /></div>
+            ))}
+            <div className="setx-save"><button className="btn pri" onClick={() => router.post('/settings/features-menu', { hidden }, { preserveScroll: true })}>{t('Save Changes')}</button></div>
+        </div>
     );
 }
 
@@ -122,18 +225,30 @@ function MerchantProfileForm({ m2 }) {
 }
 
 function BusinessProfileForm({ m2 }) {
-    const form = useForm({ ...m2.business });
+    const form = useForm({ owner_name: '', email: '', category: 'Fashion & Lifestyle', website: '', currency: 'BDT', timezone: 'Asia/Dhaka', language: 'English', facebook_page: '', ...m2.business });
+    const F = (label, key, opts) => (
+        <div className="frow"><label className="fl">{t(label)}</label>
+            {opts ? <select className="inp" value={form.data[key] || ''} onChange={(e) => form.setData(key, e.target.value)}>{opts.map((o) => <option key={o} value={o}>{t(o)}</option>)}</select>
+                : <input className="inp" value={form.data[key] || ''} onChange={(e) => form.setData(key, e.target.value)} />}</div>
+    );
     return (
-        <form className="card" onSubmit={(e) => { e.preventDefault(); form.post('/settings/business', { preserveScroll: true }); }}>
-            <h3>{t('Business Profile')}</h3><div className="card-sub">{t('This information shows on invoices and the storefront')}</div>
-            <div className="frow"><label className="fl">{t('Shop Name')}</label><input className="inp" value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} /></div>
-            <div className="frow"><label className="fl">{t('Phone')}</label><input className="inp" value={form.data.mobile} onChange={(e) => form.setData('mobile', e.target.value)} /></div>
-            <div className="frow"><label className="fl">{t('Address')}</label><textarea className="inp" rows="3" value={form.data.address} onChange={(e) => form.setData('address', e.target.value)} /></div>
-            <div className="frow"><label className="fl">{t('Invoice Prefix')}</label><input className="inp" style={{ maxWidth: 140 }} value={form.data.invoice_slug} onChange={(e) => form.setData('invoice_slug', e.target.value)} />
-                <div className="sm mut mt8">{t('Invoice numbers look like')} {form.data.invoice_slug || 'OB'}287 - {t('changing the prefix only affects new orders')}</div></div>
-            <div className="frow"><label className="fl">{t('Default Delivery Charge (৳)')}</label><input className="inp" type="number" min="0" style={{ maxWidth: 180 }} value={form.data.default_delivery_cost} onChange={(e) => form.setData('default_delivery_cost', e.target.value)} /></div>
-            <div className="frow"><label className="fl">{t('Default Delivery Charge Outside Dhaka (৳)')}</label><input className="inp" type="number" min="0" style={{ maxWidth: 180 }} value={form.data.default_delivery_cost_outside ?? ''} onChange={(e) => form.setData('default_delivery_cost_outside', e.target.value)} /></div>
-            <div className="flex mt16"><span className="spacer" /><button type="submit" className="btn pri" disabled={form.processing}>{t('Save Changes')}</button></div>
+        <form className="card setx-card" onSubmit={(e) => { e.preventDefault(); form.post('/settings/business', { preserveScroll: true }); }}>
+            <div className="setx-form2">
+                {F('Business Name', 'name')}{F('Owner Name', 'owner_name')}
+                {F('Phone', 'mobile')}{F('Email', 'email')}
+                {F('Business Category', 'category', ['Fashion & Lifestyle', 'Electronics', 'Grocery & Food', 'Health & Beauty', 'Home & Living', 'Other'])}
+                {F('Website', 'website')}
+                {F('Currency', 'currency', ['BDT', 'USD'])}
+                {F('Timezone', 'timezone', ['Asia/Dhaka', 'Asia/Kolkata', 'UTC'])}
+                {F('Language', 'language', ['English', 'Bangla'])}
+                {F('Facebook Page', 'facebook_page')}
+                <div className="frow full"><label className="fl">{t('Address')}</label><textarea className="inp" rows="3" value={form.data.address || ''} onChange={(e) => form.setData('address', e.target.value)} /></div>
+                <div className="frow"><label className="fl">{t('Invoice Prefix')}</label><input className="inp" value={form.data.invoice_slug} onChange={(e) => form.setData('invoice_slug', e.target.value)} />
+                    <div className="sm mut mt8">{t('Invoice numbers look like')} {form.data.invoice_slug || 'OB'}287 - {t('changing the prefix only affects new orders')}</div></div>
+                <div className="frow"><label className="fl">{t('Default Delivery Charge (৳)')}</label><input className="inp" type="number" min="0" value={form.data.default_delivery_cost} onChange={(e) => form.setData('default_delivery_cost', e.target.value)} /></div>
+                <div className="frow"><label className="fl">{t('Default Delivery Charge Outside Dhaka (৳)')}</label><input className="inp" type="number" min="0" value={form.data.default_delivery_cost_outside ?? ''} onChange={(e) => form.setData('default_delivery_cost_outside', e.target.value)} /></div>
+            </div>
+            <div className="setx-save"><button type="submit" className="btn pri" disabled={form.processing}>{t('Save Changes')}</button></div>
         </form>
     );
 }
@@ -425,10 +540,11 @@ function SellerChannelsForm({ data, readOnly = false }) {
 function Calls({ tab, m2 }) {
     if (tab === 'templates') return (<><TemplatesForm m2={m2} /><MarketingSmsForm ms={m2.marketing_sms} /></>);
     if (tab === 'pbx') return (
-        <div className="card"><h3>{t('PBX & Auto Call')}</h3><div className="card-sub">{t('Auto Call rate ৳1.00/min - real robot calls start after the move to a server; for now staff call themselves and write the outcome')}</div>
-            <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('PBX Status')}</div><div className="sm mut">{t('Line active - 3 agents')}</div></div><span className="pill green">{t('Active')}</span><Sw on /></div>
-            <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Auto Call')}</div><div className="sm mut">{t('Balance 420 min')}</div></div><span className="pill amber">{t('Manual mode')}</span><Sw /></div>
-            <SaveBar /></div>
+        <div className="card setx-card"><h3>{t('PBX & Auto Call')}</h3><div className="card-sub">{t('Call setup, agents, minutes and auto-call live in the Call Center module')}</div>
+            <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Center')}</div><div className="sm mut">{t('Dashboard, dial pad, minutes remaining and talked time')}</div></div><Link className="btn" href="/call-center/dashboard">{t('Open')}</Link></div>
+            <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Setup & Minutes')}</div><div className="sm mut">{t('Request call minutes from the admin and see your balance')}</div></div><Link className="btn" href="/call-center/setup">{t('Open')}</Link></div>
+            <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Calling Team')}</div><div className="sm mut">{t('The one calling staff seat for your shop')}</div></div><Link className="btn" href="/call-center/team">{t('Open')}</Link></div>
+        </div>
     );
     return <SourcesForm m2={m2} />;
 }
@@ -1172,6 +1288,7 @@ export default function SettingsIndex({ group: initial = 'home', totpEnabled = f
     const viewing = !!usePage().props.viewAs;
     const groups = [
         ...GROUPS,
+        { id: 'features', label: 'Features & Menu', tabs: [] },
         ...(staffRoles?.can_manage ? [{ id: 'staff', label: 'Staff & Roles', tabs: [] }] : []),
         ...(isPlatform ? [{ id: 'packages', label: 'Seller Packages', tabs: [] }] : []),
     ];
@@ -1180,32 +1297,49 @@ export default function SettingsIndex({ group: initial = 'home', totpEnabled = f
     const [tab, setTab] = useState(g.tabs[0]?.[0]);
     const pick = (id) => { setGroup(id); const ng = groups.find((x) => x.id === id); setTab(ng?.tabs[0]?.[0]); };
     useEffect(() => { pick(initial); }, [initial]);
+    useEffect(() => { document.body.classList.add('setx-rail'); return () => document.body.classList.remove('setx-rail'); }, []);
+    const [colQ, setColQ] = useState('');
+    const pageId = group === 'staff' ? 'staff' : group === 'features' ? 'features' : group === 'home' ? 'home' : (tab || group);
+    const go = (gid, tid) => { setGroup(gid); const ng = groups.find((x) => x.id === gid); setTab(tid || ng?.tabs[0]?.[0]); };
     return (
         <AppLayout>
-            <Head title={t('Settings')} />
-            <h1 className="page-h">{t('Settings')}</h1>
-            <div style={{ height: 14 }} />
-            <div className="set-wrap">
-                <div className="set-menu">
-                    {groups.map((x) => (
-                        <div key={x.id} className={`nav-item ${group === x.id ? 'act' : ''}`} onClick={() => pick(x.id)}>{t(x.label)}</div>
-                    ))}
+            <Head title={t(g.label)} />
+            <div className="setx-wrap">
+            <div className="setx-col">
+                <h2>{t('Settings')}</h2>
+                <input className="inp" placeholder={t('Search settings')} value={colQ} onChange={(e) => setColQ(e.target.value)} />
+                {SETTINGS_PAGES.map(([sec, items]) => {
+                    const vis = items.filter(([, label]) => !colQ || label.toLowerCase().includes(colQ.toLowerCase()));
+                    if (!vis.length) return null;
+                    return (<div key={sec}><div className="setx-col-sec">{t(sec)}</div>
+                        {vis.map(([id, label, gid, tid]) => (
+                            <button key={id} className={`setx-col-item ${pageId === id || (id === 'ai' && group === 'ai') ? 'act' : ''}`} onClick={() => go(gid, tid)}>{t(label)}</button>
+                        ))}</div>);
+                })}
+                {isPlatform && <div><div className="setx-col-sec">{t('Platform')}</div><button className={`setx-col-item ${group === 'packages' ? 'act' : ''}`} onClick={() => go('packages')}>{t('Seller Packages')}</button></div>}
+                <div className="setx-col-foot">
+                    <Link className="setx-col-item" href="/support">{t('Help & Support')}</Link>
+                    <div className="setx-col-item" style={{ cursor: 'default', color: 'var(--mut)' }}>{t('Scalenow Bd')} · {t('Updates')}</div>
                 </div>
-                <div className="set-body">
-                    {g.tabs.length > 0 && (
-                        <div className="ptabs">
-                            {g.tabs.map(([id, label]) => <span key={id} className={`ptab ${tab === id ? 'act' : ''}`} onClick={() => setTab(id)}>{t(label)}</span>)}
-                        </div>
-                    )}
-                    {group === 'home' && (hasShop ? <Home home={home} onSetup={(label) => { const [gid, tid] = SETUP_TARGETS[label] || []; if (gid) { setGroup(gid); setTab(tid); } }} /> : <ShopScopeNotice />)}
-                    {group === 'business' && (hasShop ? <Business tab={tab} m2={m2} /> : <ShopScopeNotice />)}
-                    {group === 'api' && <Api tab={tab} couriers={couriers} autoApprove={autoApprove} channels={channels} myChannels={myChannels} channelsPlatform={channelsPlatform} channelsReadOnly={viewing} paymentGateway={paymentGateway} platformPaymentGateway={platformPaymentGateway} integration={integration} woo={woo} hasShop={hasShop} />}
-                    {group === 'calls' && (hasShop ? <Calls tab={tab} m2={m2} /> : <ShopScopeNotice />)}
-                    {group === 'ai' && <Ai tab={tab} ai={ai} hasShop={hasShop} />}
-                    {group === 'security' && <Security tab={tab} totpEnabled={totpEnabled} totpEnrolled={totpEnrolled} m2={m2} hasShop={hasShop} isPlatform={isPlatform} viewing={viewing} />}
-                    {group === 'packages' && isPlatform && <PackagesSettings data={packagesData} />}
-                    {group === 'staff' && staffRoles?.can_manage && <StaffRoles data={staffRoles} />}
+            </div>
+            <div className="setx-body">
+            <div className="setx-head"><h1>{t(g.label)}</h1>{GROUP_SUB[group] && <p>{t(GROUP_SUB[group])}</p>}</div>
+            {g.tabs.length > 0 && (
+                <div className="setx-tabs">
+                    {g.tabs.map(([id, label]) => <button key={id} className={`setx-tab ${tab === id ? 'act' : ''}`} onClick={() => setTab(id)}>{t(label)}</button>)}
                 </div>
+            )}
+            <div style={{ height: g.tabs.length ? 0 : 18 }} />
+            {group === 'home' && (hasShop ? <Home home={home} onGo={go} onSetup={(label) => { const [gid, tid] = SETUP_TARGETS[label] || []; if (gid) go(gid, tid); }} /> : <ShopScopeNotice />)}
+            {group === 'business' && (hasShop ? <Business tab={tab} m2={m2} /> : <ShopScopeNotice />)}
+            {group === 'api' && <Api tab={tab} couriers={couriers} autoApprove={autoApprove} channels={channels} myChannels={myChannels} channelsPlatform={channelsPlatform} channelsReadOnly={viewing} paymentGateway={paymentGateway} platformPaymentGateway={platformPaymentGateway} integration={integration} woo={woo} hasShop={hasShop} />}
+            {group === 'calls' && (hasShop ? <Calls tab={tab} m2={m2} /> : <ShopScopeNotice />)}
+            {group === 'ai' && <Ai tab={tab} ai={ai} hasShop={hasShop} />}
+            {group === 'security' && <Security tab={tab} totpEnabled={totpEnabled} totpEnrolled={totpEnrolled} m2={m2} hasShop={hasShop} isPlatform={isPlatform} viewing={viewing} />}
+            {group === 'packages' && isPlatform && <PackagesSettings data={packagesData} />}
+            {group === 'staff' && staffRoles?.can_manage && <StaffRoles data={staffRoles} />}
+            {group === 'features' && (hasShop ? <FeaturesMenu m2={m2} /> : <ShopScopeNotice />)}
+            </div>
             </div>
         </AppLayout>
     );

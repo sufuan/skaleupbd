@@ -5,6 +5,7 @@ import PushControl from '@/Components/PushControl';
 import { t } from '@/lib/i18n';
 import { Link, router, usePage } from '@inertiajs/react';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import './sidebar.css';
 
 // Live counts for sidebar/topbar badges, refreshed by polling /sidebar-counts.
 const CountsContext = createContext({});
@@ -311,6 +312,8 @@ export default function AppLayout({ children }) {
     const current = url.split('?')[0];
     const [searchOpen, setSearchOpen] = useState(false);
     const [sbOpen, setSbOpen] = useState(false);
+    const [rail, setRail] = useState(() => typeof localStorage !== 'undefined' && localStorage.getItem('sb-rail') === '1');
+    const toggleRail = () => setRail((v) => { try { localStorage.setItem('sb-rail', v ? '0' : '1'); } catch {} return !v; });
     const [notifOpen, setNotifOpen] = useState(false);
     const [userMenuOpen, setUserMenuOpen] = useState(false);
     const userMenuRef = useRef(null);
@@ -530,7 +533,7 @@ export default function AppLayout({ children }) {
         <CountsContext.Provider value={counts}>
         <div className={`shell ${shellContext === 'platform' ? 'shell-platform' : ''} ${viewAs ? 'view-mode' : ''}`}>
             {sbOpen && <div className="sb-overlay" onClick={() => setSbOpen(false)} />}
-            <aside ref={sbRef} className={`sb ${sbOpen ? 'open' : ''}`}>
+            <aside ref={sbRef} className={`sb ${sbOpen ? 'open' : ''} ${rail ? 'rail' : ''}`}>
                 <div className="sb-ws">
                     <div className="sb-ava">{wsInitial}</div>
                     <div><div className="nm">{wsName}</div><div className="rl">{wsCaption}</div></div>
@@ -545,8 +548,22 @@ export default function AppLayout({ children }) {
                         {group.items.map((item) => <NavGroup key={item.label} item={item} current={current} winHref={winHref} />)}
                     </div>
                 ))}
-                <div style={{ marginTop: 'auto', padding: '10px 8px', borderTop: '1px solid var(--line)' }}>
-                    <Link href={route('logout')} method="post" as="button" className="nav-item" style={{ width: '100%' }}><I d={P.logout} /> {t('Log out')}</Link>
+                <div style={{ marginTop: 'auto' }}>
+                    {props.pointsBalance !== null && props.pointsBalance !== undefined && (
+                        <div className="sb-plan">
+                            <div className="pl">{t('Your Plan')}</div>
+                            <div className="pv">{Number(props.pointsBalance).toLocaleString('en-IN')} {t('points')}</div>
+                            <div className="ps">{t('Points left for orders and calls')}</div>
+                            <Link href="/billing">{t('Top up')}</Link>
+                        </div>
+                    )}
+                    <button type="button" className="sb-collapse" onClick={toggleRail} aria-label={t('Collapse sidebar')}>
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg>
+                        {rail ? t('Expand') : t('Collapse')}
+                    </button>
+                    <div style={{ padding: '6px 8px 10px', borderTop: '1px solid var(--line)' }}>
+                        <Link href={route('logout')} method="post" as="button" className="nav-item" style={{ width: '100%' }}><I d={P.logout} /> {t('Log out')}</Link>
+                    </div>
                 </div>
             </aside>
             <div className="main">

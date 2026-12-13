@@ -1,0 +1,51 @@
+/* Settings module - EcomDrive prototype layout (scoped, setx- prefix) */
+.setx-head h1{font-size:24px;font-weight:800;margin:0;color:var(--ink)}
+.setx-head p{margin:4px 0 0;color:var(--mut);font-size:14px}
+.setx-tabs{display:flex;gap:2px;border-bottom:2px solid var(--line);margin:18px 0;flex-wrap:wrap}
+.setx-tab{background:none;border:none;font-size:14.5px;font-weight:600;color:#64748B;padding:9px 14px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;font-family:inherit}
+.setx-tab.act{color:var(--acc);border-bottom-color:var(--acc)}
+.setx-search{max-width:620px;margin-bottom:16px;position:relative}
+.setx-search .inp{height:46px;border-radius:10px;padding-left:14px}
+.setx-results{position:absolute;top:50px;left:0;right:0;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(17,24,39,.12);z-index:30;overflow:hidden}
+.setx-result{display:flex;width:100%;text-align:left;background:none;border:none;padding:11px 14px;font-size:14px;cursor:pointer;font-family:inherit;color:var(--ink)}
+.setx-result:hover{background:#F7F2F8}
+.setx-result span{margin-left:auto;color:var(--mut);font-size:12.5px}
+.setx-check-head{display:flex;align-items:center;gap:10px}
+.setx-check-head h3{margin:0}
+.setx-done-pill{margin-left:auto;background:#DCFCE7;color:#15803D;border-radius:999px;padding:4px 12px;font-size:12.5px;font-weight:700}
+.setx-check{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid #F1F5F9;font-size:14.5px}
+.setx-check:last-child{border-bottom:none}
+.setx-check svg{flex-shrink:0}
+.setx-check .btn{margin-left:auto}
+.setx-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+.setx-group{text-align:left;background:#fff;border:1px solid var(--line);border-radius:12px;padding:22px;cursor:pointer;font-family:inherit;color:var(--ink);width:100%}
+.setx-group:hover{border-color:#D8CBE3}
+.setx-group h3{margin:0 0 4px;font-size:17px}
+.setx-group p{margin:0;color:var(--mut);font-size:13.5px}
+.setx-summary{background:#F8F5FB;border:1px solid #EFE9F5;border-radius:9px;padding:11px 14px;font-weight:600;font-size:13.5px;margin:14px 0 10px;line-height:1.55}
+.setx-inside{color:var(--mut);font-size:13px}
+.setx-form2{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+.setx-form2 .full{grid-column:1/-1}
+.setx-save{display:flex;margin-top:8px}
+.setx-card{padding:24px}
+@media(max-width:900px){.setx-grid{grid-template-columns:1fr 1fr}.setx-form2{grid-template-columns:1fr}}
+@media(max-width:560px){.setx-grid{gap:10px}.setx-group{padding:16px}}
+/* EcomDrive: main sidebar collapses to 64px icon rail on Settings */
+@media(min-width:1024px){
+ body.setx-rail .sb{width:64px;overflow-x:hidden}
+ body.setx-rail .sb .nav-sec,body.setx-rail .sb .sub-items,body.setx-rail .sb .sb-search,body.setx-rail .sb .chev,body.setx-rail .sb .badge{display:none}
+ body.setx-rail .sb .nav-item{font-size:0;justify-content:center;padding:10px 0}
+ body.setx-rail .sb .sb-ws{justify-content:center}
+ body.setx-rail .sb .sb-ws>div:not(.sb-ava){display:none}
+}
+.setx-wrap{display:flex;gap:22px;align-items:flex-start}
+.setx-col{width:230px;flex-shrink:0;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 10px;position:sticky;top:78px;max-height:calc(100vh - 100px);overflow-y:auto}
+.setx-col h2{font-size:17px;margin:2px 8px 10px}
+.setx-col .inp{height:38px;margin-bottom:12px}
+.setx-col-sec{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#94A3B8;margin:14px 8px 6px}
+.setx-col-item{display:flex;width:100%;text-align:left;background:none;border:none;font-family:inherit;font-size:14px;color:var(--ink);padding:9px 12px;border-radius:9px;cursor:pointer;align-items:center;gap:9px}
+.setx-col-item:hover{background:#F8F7FB}
+.setx-col-item.act{background:#EDE9FE;color:#6D28D9;font-weight:700}
+.setx-col-foot{border-top:1px solid #F1F5F9;margin-top:14px;padding-top:10px}
+.setx-body{flex:1;min-width:0}
+@media(max-width:900px){.setx-wrap{flex-direction:column}.setx-col{width:100%;position:static;max-height:none}}

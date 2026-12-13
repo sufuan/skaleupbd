@@ -126,6 +126,16 @@ class HandleInertiaRequests extends Middleware
                         ];
                     }
 
+                    $bizId = $viewState['business_id'] ?? $u?->business_id;
+                    if ($bizId && Schema::hasTable('settings')) {
+                        $hidden = (array) app(\App\Services\SettingsService::class)->get('business.'.$bizId.'.hidden_menus', []);
+                        if ($hidden) {
+                            $nav['sections'] = collect($nav['sections'] ?? [])->map(function ($sec) use ($hidden) {
+                                $sec['items'] = collect($sec['items'] ?? [])->reject(fn ($i) => in_array($i['label'] ?? '', $hidden, true))->values()->all();
+                                return $sec;
+                            })->all();
+                        }
+                    }
                     return $nav;
                 })()
                 : null,

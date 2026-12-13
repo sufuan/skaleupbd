@@ -224,6 +224,17 @@ class SettingsController extends Controller
                     // fix batch 13): its own setting since this batch —
                     // before it the figure was hardcoded in the brain.
                     'default_delivery_cost_outside' => (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', 120),
+                    'owner_name' => (string) $this->settings->get("business.{$biz}.owner_name", ''),
+                    'email' => (string) $this->settings->get("business.{$biz}.email", ''),
+                    'category' => (string) $this->settings->get("business.{$biz}.category", 'Fashion & Lifestyle'),
+                    'website' => (string) $this->settings->get("business.{$biz}.website", ''),
+                    'currency' => (string) $this->settings->get("business.{$biz}.currency", 'BDT'),
+                    'timezone' => (string) $this->settings->get("business.{$biz}.timezone", 'Asia/Dhaka'),
+                    'language' => (string) $this->settings->get("business.{$biz}.language", 'English'),
+                    'facebook_page' => (string) $this->settings->get("business.{$biz}.facebook_page", ''),
+                ],
+                'features_menu' => [
+                    'hidden' => array_values((array) $this->settings->get("business.{$biz}.hidden_menus", [])),
                 ],
                 // Merchant Profile: the shop's own verification details,
                 // stored per business like the profile above (the tab
@@ -414,6 +425,14 @@ class SettingsController extends Controller
             // saving the form untouched; when it IS sent it must be
             // a sane figure.
             'default_delivery_cost_outside' => ['nullable', 'numeric', 'min:0'],
+            'owner_name' => ['nullable', 'string', 'max:120'],
+            'email' => ['nullable', 'string', 'max:160'],
+            'category' => ['nullable', 'string', 'max:80'],
+            'website' => ['nullable', 'string', 'max:200'],
+            'currency' => ['nullable', 'string', 'max:20'],
+            'timezone' => ['nullable', 'string', 'max:60'],
+            'language' => ['nullable', 'string', 'max:40'],
+            'facebook_page' => ['nullable', 'string', 'max:200'],
         ]);
         // One source (Hunt Z4-M3): the businesses row carries the
         // shop's name, phone and address - the seller header, the
@@ -437,7 +456,24 @@ class SettingsController extends Controller
             $this->setLoggedBiz($request, $biz, "business.{$biz}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', (float) $data['default_delivery_cost_outside']);
         }
 
+        foreach (['owner_name', 'email', 'category', 'website', 'currency', 'timezone', 'language', 'facebook_page'] as $k) {
+            if (array_key_exists($k, $data)) {
+                $this->setLogged($request, "business.{$biz}.{$k}", $data[$k] ?? '');
+            }
+        }
+
         return back()->with('success', __('Business settings saved'));
+    }
+
+    /** Features & Menu: hide sidebar modules this shop does not use. */
+    public function updateFeaturesMenu(Request $request): RedirectResponse
+    {
+        $data = $request->validate(['hidden' => ['array'], 'hidden.*' => ['string', 'max:60']]);
+        $biz = $this->shopBiz($request);
+        $hidden = array_values(array_diff($data['hidden'] ?? [], ['Dashboard', 'Settings']));
+        $this->setLogged($request, "business.{$biz}.hidden_menus", $hidden);
+
+        return back()->with('success', __('Menu settings saved'));
     }
 
     /** Merchant Profile tab: the shop's own licence / TIN / bank details. */
