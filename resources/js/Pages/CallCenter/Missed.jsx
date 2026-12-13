@@ -21,6 +21,7 @@ const STATUS_ACTIONS = [
 export default function Missed({ pbx, rows }) {
     const [callTarget, setCallTarget] = useState(null);
     const [statusFor, setStatusFor] = useState(null);
+    const [statusChoice, setStatusChoice] = useState('verified');
 
     const setStatus = (row, outcome) => {
         setStatusFor(null);
@@ -65,16 +66,7 @@ export default function Missed({ pbx, rows }) {
                                         <span style={{ display: 'inline-flex', gap: 7, alignItems: 'center', position: 'relative' }}>
                                             <button className="ccx-icon-btn" title={t('Call back')}
                                                 onClick={() => setCallTarget({ id: r.order_id, invoice: r.invoice, name: r.name, phone: r.phone })}>{I.call}</button>
-                                            <a className="ccx-icon-btn" title="WhatsApp" href={`https://wa.me/${r.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">{I.wa}</a>
-                                            <button className="btn" onClick={() => setStatusFor(statusFor === r.phone ? null : r.phone)}>{t('Set status')}</button>
-                                            {statusFor === r.phone && (
-                                                <span className="pbx-pop" style={{ right: 0, left: 'auto', top: 'calc(100% + 6px)' }}>
-                                                    {STATUS_ACTIONS.map((a) => (
-                                                        <button key={a.outcome} className="mini-link" style={{ textAlign: 'left', padding: '3px 0' }}
-                                                            onClick={() => setStatus(r, a.outcome)}>{t(a.label)}</button>
-                                                    ))}
-                                                </span>
-                                            )}
+                                            <button className="btn" onClick={() => { setStatusFor(r); setStatusChoice('verified'); }}>{t('Set status')}</button>
                                         </span>
                                     </td>
                                 </tr>
@@ -88,6 +80,24 @@ export default function Missed({ pbx, rows }) {
                     </table>
                 </div>
             </div>
+            {statusFor && (
+                <div className="modal-overlay" onClick={() => setStatusFor(null)}>
+                    <div className="modal" onClick={(e) => e.stopPropagation()}>
+                        <h3>{t('Callback status')}</h3>
+                        <p className="sm mut">{statusFor.name || statusFor.phone}</p>
+                        {STATUS_ACTIONS.map((a) => (
+                            <label key={a.outcome} className="ccx-rule-row" style={{ cursor: 'pointer' }}>
+                                <input type="radio" name="cb_status" checked={statusChoice === a.outcome} onChange={() => setStatusChoice(a.outcome)} />
+                                <span>{t(a.label)}</span>
+                            </label>
+                        ))}
+                        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 14 }}>
+                            <button className="btn" onClick={() => setStatusFor(null)}>{t('Cancel')}</button>
+                            <button className="btn pri" onClick={() => setStatus(statusFor, statusChoice)}>{t('Save')}</button>
+                        </div>
+                    </div>
+                </div>
+            )}
             {callTarget && <CallPanel target={callTarget} onClose={() => setCallTarget(null)} />}
         </AppLayout>
     );

@@ -85,7 +85,7 @@ export default function Setup({ pbx, staff, steps, call_balance, engine_ready, s
                         </div>
                         {staff.map((u) => (
                             <label key={u.id} className="ccx-rule-row" style={{ cursor: 'pointer' }}>
-                                <input type="radio" name="calling_staff" checked={Number(form.data.staff_id) === u.id}
+                                <input type="checkbox" name="calling_staff" checked={Number(form.data.staff_id) === u.id}
                                     onChange={() => form.setData('staff_id', u.id)} />
                                 <span>{u.name}{Number(form.data.staff_id) === u.id ? ` — ${t('rings first')}` : ''}</span>
                             </label>
@@ -103,13 +103,14 @@ export default function Setup({ pbx, staff, steps, call_balance, engine_ready, s
                         </p>
                         {call_packages.map((p) => (
                             <div className="ccx-pkg" key={p.key}>
-                                <span>{p.name} · {p.minutes} {t('minutes')}</span>
+                                <span>{p.name}{p.key === 'growth' && <span className="ccx-pill green" style={{ marginLeft: 8 }}>{t('Best seller')}</span>} · {p.minutes} {t('minutes')}</span>
                                 <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                                    <b>{fmt(p.price)}</b>
+                                    <b>{fmt(p.price)}/{t('mo')}</b>
                                     <button type="button" className="btn" disabled={!!minutes_claim} onClick={() => buy(p.key)}>{t('Buy')}</button>
                                 </span>
                             </div>
                         ))}
+                        <p className="sm mut" style={{ marginTop: 10 }}>{t('Outgoing')} {fmt(call_balance?.rate_per_minute ?? 0)}/{t('min')} + VAT. {t('Incoming calls do not use balance.')} {t('Balance')}: {fmt(pbx.balance)}.</p>
                         {minutes_claim && minutes_claim.status === 'pending_payment' && (
                             <form onSubmit={submitPay} style={{ marginTop: 14 }}>
                                 <p className="sm"><b>{minutes_claim.pack_name}</b> · {minutes_claim.call_minutes} {t('minutes')} · {t('Pay')} <b>{fmt(minutes_claim.total_bdt)}</b>

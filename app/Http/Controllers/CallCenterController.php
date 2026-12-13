@@ -315,14 +315,17 @@ class CallCenterController extends Controller
     public function team(Request $request): Response
     {
         $biz = $this->biz($request);
-        $logs = CallLog::where('business_id', $biz)->finished()->where('created_at', '>=', now()->subDays(30))->get();
+        $logs = CallLog::where('business_id', $biz)->finished()->where('created_at', '>=', now()->startOfWeek())->get();
         $byStaff = [];
         foreach ($logs as $l) {
             $name = $l->staff_name ?: 'Unknown';
-            $s = $byStaff[$name] ?? ['agent' => $name, 'calls' => 0, 'talked' => 0, 'minutes' => 0];
+            $s = $byStaff[$name] ?? ['agent' => $name, 'calls' => 0, 'talked' => 0, 'missed' => 0, 'minutes' => 0];
             $s['calls']++;
             if ($l->outcome === 'verified') {
                 $s['talked']++;
+            }
+            if (in_array($l->outcome, self::MISSED, true)) {
+                $s['missed']++;
             }
             $s['minutes'] += (int) $l->minutes;
             $byStaff[$name] = $s;
@@ -678,29 +681,83 @@ class CallCenterController extends Controller
         if ($phone === null) {
             return response()->json(['match' => false]);
         }
-        $orders = Order::where('business_id', $biz)->where('customer_phone', $phone)->latest()->get();
+        $orders = Order::with('items')->where('business_id', $biz)->where('customer_phone', $phone)->latest()->get();
+        $logs = CallLog::where('business_id', $biz)->where('phone', $phone)->finished()->latest('created_at')->limit(20)->get();
+        // Unresolved missed = missed outcomes since the last talked call.
+        $missed = 0;
+        foreach ($logs as $l) {
+            if ($l->outcome === 'verified') break;
+            if (in_array($l->outcome, self::MISSED, true)) $missed++;
+        }
+        $history = $logs->take(5)->map(fn ($l) => [
+            'id' => $l->id,
+            'outcome' => $l->outcome,
+            'outcome_label' => $l->outcome === 'verified' ? 'COMPLETED' : strtoupper(self::OUTCOME_LABELS[$l->outcome] ?? $l->outcome),
+            'staff' => $l->staff_name,
+            'direction' => $l->direction ?? 'out',
+            'time' => DhakaTime::fmt($l->created_at, 'd M, h:i A'),
+            'duration_sec' => (int) ($l->duration_sec ?? ((int) $l->minutes * 60)),
+            'has_recording' => (bool) $l->recording_path,
+        ])->values();
         if ($orders->isEmpty()) {
-            return response()->json(['match' => false, 'phone' => $phone]);
+            return response()->json(['match' => false, 'phone' => $phone, 'missed_count' => $missed, 'call_history' => $history]);
         }
         $delivered = $orders->where('status', 'Delivered')->count();
         $cancelled = $orders->whereIn('status', ['Cancelled', 'Returned'])->count();
         $decided = $delivered + $cancelled;
+        $targetId = (int) $request->query('order_id');
+        $focus = $orders->firstWhere('id', $targetId) ?? $orders->first();
 
         return response()->json([
             'match' => true,
             'phone' => $phone,
-            'name' => $orders->first()->customer_name,
+            'name' => $focus->customer_name,
+            'address' => $focus->customer_address,
+            'missed_count' => $missed,
+            'call_history' => $history,
             'stats' => [
                 'orders' => $orders->count(),
                 'delivered' => $delivered,
                 'cancelled' => $cancelled,
                 'success_rate' => $decided > 0 ? (int) round($delivered / $decided * 100) : null,
             ],
+            'order' => [
+                'id' => $focus->id, 'invoice' => $focus->invoice_no, 'status' => $focus->status,
+                'source' => $focus->source, 'date' => DhakaTime::fmt($focus->created_at, 'd M, h:i A'),
+                'delivery_area' => $focus->area ?: $focus->district,
+                'delivery_charge' => (float) $focus->delivery_charge,
+                'total' => (float) $focus->grand_total,
+                'items' => $focus->items->map(fn ($i) => [
+                    'name' => $i->name, 'sku' => $i->sku, 'qty' => (int) $i->qty, 'price' => (float) $i->price,
+                ])->values(),
+            ],
             'orders' => $orders->take(5)->map(fn ($o) => [
                 'id' => $o->id, 'invoice' => $o->invoice_no, 'status' => $o->status,
                 'total' => (float) $o->grand_total, 'date' => DhakaTime::fmt($o->created_at, 'd M, h:i A'),
             ])->values(),
         ]);
+    }
+
+    /** Recent numbers for the PBX Phone dial pad Recent tab. */
+    public function recentCalls(Request $request): JsonResponse
+    {
+        $biz = $this->biz($request);
+        $logs = CallLog::where('business_id', $biz)->finished()->latest('created_at')->limit(60)->get();
+        $seen = [];
+        $rows = [];
+        foreach ($logs as $l) {
+            if (isset($seen[$l->phone])) continue;
+            $seen[$l->phone] = true;
+            $order = Order::where('business_id', $biz)->where('customer_phone', $l->phone)->latest()->first();
+            $rows[] = [
+                'phone' => $l->phone,
+                'name' => $order?->customer_name,
+                'order_id' => $order?->id,
+                'time' => DhakaTime::fmt($l->created_at, 'd M, h:i A'),
+            ];
+            if (count($rows) >= 10) break;
+        }
+        return response()->json(['rows' => $rows]);
     }
 
     /** Play a call recording: proxied from the VPS bridge, never a public URL. */

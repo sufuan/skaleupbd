@@ -204,6 +204,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/call-center/call/start', [\App\Http\Controllers\CallCenterController::class, 'startCall'])->name('callcenter.call.start');
     Route::get('/call-center/call/{id}/status', [\App\Http\Controllers\CallCenterController::class, 'callStatus'])->name('callcenter.call.status');
     Route::post('/call-center/call/{id}/hangup', [\App\Http\Controllers\CallCenterController::class, 'hangup'])->name('callcenter.call.hangup');
+    Route::get('/call-center/recent', [\App\Http\Controllers\CallCenterController::class, 'recentCalls'])->name('callcenter.recent');
     Route::get('/call-center/incoming', [\App\Http\Controllers\CallCenterController::class, 'incomingLookup'])->name('callcenter.incoming');
     Route::get('/call-center/call/{id}/recording', [\App\Http\Controllers\CallCenterController::class, 'recording'])->name('callcenter.recording');
     Route::post('/call-center/auto/toggle', [\App\Http\Controllers\CallCenterController::class, 'autoToggle'])->name('callcenter.auto.toggle');

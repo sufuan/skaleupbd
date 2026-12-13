@@ -28,7 +28,7 @@ async function api(path, options = {}) {
 const idle = () => ({
     ready: false, registered: false, phase: 'idle', direction: null,
     phone: '', name: '', callLogId: null, answeredAt: null, muted: false,
-    incomingInfo: null, error: '', lastResult: null, micInfo: null,
+    incomingInfo: null, error: '', lastResult: null, micInfo: null, extension: '',
 });
 
 /**
@@ -136,7 +136,7 @@ export function ensurePhone() {
                 if (e.originator === 'remote') bindIncoming(e.session);
             });
             ua.start();
-            setState({ ready: true });
+            setState({ ready: true, extension: config.username || '' });
             return true;
         } catch {
             setState({ ready: false });

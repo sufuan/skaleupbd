@@ -359,6 +359,17 @@ def ari_answer(channel_id):
         log("answer", channel_id, "failed:", e)
 
 
+def ari_ring(channel_id):
+    # 180 Ringing to the browser seat WITHOUT answering it: answering
+    # here made JsSIP fire 'confirmed' at dial time, so the call timer
+    # counted while the customer phone was still ringing (owner,
+    # 2026-12-13). The seat is answered in on_leg_up instead.
+    try:
+        ari("POST", f"/channels/{channel_id}/ring")
+    except Exception as e:
+        log("ring", channel_id, "failed:", e)
+
+
 def ari_variable(channel_id, name):
     try:
         out = ari("GET", f"/channels/{channel_id}/variable", params={"variable": name})
@@ -570,7 +581,7 @@ def on_seat_start(channel):
     call.call_log_id = int(call_log_id) if call_log_id.isdigit() else None
     call.max_sec = int(body.get("max_sec") or 1800)
     register(call)
-    ari_answer(cid)
+    ari_ring(cid)
     try:
         leg = ari_originate(f"PJSIP/{dest}@{TRUNK}", "leg",
                             caller_id=body.get("caller_id"))
@@ -595,6 +606,9 @@ def on_leg_up(call, channel_id):
     call.answered_at = time.time()
     if call.max_sec:
         call.deadline = time.time() + call.max_sec
+    # Answer the waiting side only now that the other side picked up,
+    # so the browser timer starts at answer, not at dial.
+    ari_answer(call.main_id)
     try:
         call.bridge_id = ari_bridge([call.main_id, channel_id])
     except Exception as e:

@@ -37,7 +37,7 @@ export default function History({ rows, pagination }) {
                                         <td>{r.phone}{r.invoice && <span className="sub"><Link href={`/orders/${r.order_id}`} className="mini-link">#{r.invoice}</Link></span>}</td>
                                         <td>{r.direction === 'in' ? t('In') : t('Out')}</td>
                                         <td style={{ whiteSpace: 'nowrap' }}>{r.time}</td>
-                                        <td>{r.duration_sec > 0 ? `${Math.floor(r.duration_sec / 60)}:${String(r.duration_sec % 60).padStart(2, '0')}` : r.duration > 0 ? `${r.duration} ${t('min')}` : '—'}</td>
+                                        <td>{r.duration_sec > 0 ? `${String(Math.floor(r.duration_sec / 60)).padStart(2, '0')}:${String(r.duration_sec % 60).padStart(2, '0')}` : r.duration > 0 ? `${String(r.duration).padStart(2, '0')}:00` : '00:00'}</td>
                                         <td><span className={`ccx-pill ${st[1]}`}>{t(st[0])}</span></td>
                                         <td>{r.has_recording ? <audio controls preload="none" src={`/call-center/call/${r.id}/recording`} style={{ height: 30, width: 180 }} /> : '—'}</td>
                                     </tr>
