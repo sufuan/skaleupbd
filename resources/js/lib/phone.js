@@ -121,7 +121,17 @@ export function ensurePhone() {
             });
             ua.on('registered', () => setState({ registered: true }));
             ua.on('unregistered', () => setState({ registered: false }));
-            ua.on('registrationFailed', () => setState({ registered: false }));
+            ua.on('registrationFailed', () => {
+                setState({ registered: false });
+                // Seat password may have rotated: drop cached config
+                // and re-register with a fresh one instead of failing
+                // every call until page refresh.
+                const old = ua;
+                ua = null;
+                initPromise = null;
+                try { old.stop(); } catch { /* ignore */ }
+                setTimeout(() => ensurePhone(), 1000);
+            });
             ua.on('newRTCSession', (e) => {
                 if (e.originator === 'remote') bindIncoming(e.session);
             });
