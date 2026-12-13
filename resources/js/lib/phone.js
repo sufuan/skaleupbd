@@ -213,6 +213,15 @@ function bindIncoming(sess) {
 export async function dialWithApp({ phone, orderId = null, name = '' }) {
     const ready = await ensurePhone();
     if (!ready || !ua) return { ok: false, message: 'The browser phone is not ready.' };
+    if (!state.registered) {
+        // After a hangup the registration can drop; re-register and
+        // wait for it instead of refusing the next dial.
+        try { ua.register(); } catch { /* ignore */ }
+        const deadline = Date.now() + 15000;
+        while (!state.registered && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 500));
+        }
+    }
     if (!state.registered) return { ok: false, message: 'The phone is still connecting. Please wait a few seconds and try again.' };
     if (session) return { ok: false, message: 'Another call is already running.' };
     try {
