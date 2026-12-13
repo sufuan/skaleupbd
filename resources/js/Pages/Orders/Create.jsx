@@ -61,7 +61,7 @@ export default function Create({ sources, products, couriers, defaults, toggles,
 
     const form = useForm({
         customer_name: prefill.customer_name || '', customer_phone: prefill.customer_phone || '', customer_email: '',
-        customer_address: prefill.customer_address || '', district: '', area: '', source: '',
+        customer_address: prefill.customer_address || '', district: '', area: '', source: defaults.source || '',
         delivery_method: couriers[0] || '', shipping_note: '', delivery_note: '',
         preorder_reason: 'Out of Stock', notify_date: '',
         discount: 0, delivery_charge: defaults.delivery_charge, advance: 0, txn_id: '',

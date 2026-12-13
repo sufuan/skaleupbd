@@ -145,6 +145,12 @@ class User extends Authenticatable
         return $this->hasMany(AttendanceRecord::class);
     }
 
+    /** Devices this user has signed in from (Device Approvals). */
+    public function devices(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(UserDevice::class);
+    }
+
     /**
      * Module keys this user may open. A seller-defined staff role
      * (ধাপ ৪) wins: its view ticks become the module list. Before a

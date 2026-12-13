@@ -275,7 +275,7 @@ function AutoApproveForm({ data }) {
     );
 }
 
-function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatform, channelsReadOnly, paymentGateway, platformPaymentGateway, integration, woo = null, hasShop = true }) {
+function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatform, channelsReadOnly, paymentGateway, platformPaymentGateway, integration, woo = null, hasShop = true, m2 = null, onGo = null }) {
     if (tab === 'channels') return (
         <>
             {channelsPlatform && <ChannelsForm channels={channels} />}
@@ -308,13 +308,39 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatfor
     );
     if (tab === 'app') {
         if (!hasShop) return <ShopScopeNotice />;
+        const ig = m2?.integrations || {};
+        const card = (name, desc, on, status, action) => (
+            <div className="conn-row" key={name}>
+                <div className="conn-ic"><b>{name[0]}</b></div>
+                <div style={{ flex: 1 }}><div className="b">{name}</div><div className="sm mut">{t(desc)}</div></div>
+                <span className={`pill ${on ? 'green' : 'amber'}`}>{t(status)}</span>
+                {action}
+            </div>
+        );
+        const tabBtn = (gid, tid, label) => <button type="button" className="btn" onClick={() => onGo && onGo(gid, tid)}>{t(label)}</button>;
         return (
-        <div className="card"><h3>{t('App Integration')}</h3><div className="card-sub">{t('External API for outside apps and AI systems')}</div>
+        <div className="card"><h3>{t('App Integration')}</h3><div className="card-sub">{t('Every connected app for this shop - connect, disconnect and settings live on each app\'s own tab')}</div>
+            {card('WooCommerce', ig.woo ? `Connected store: ${ig.woo.site_url}` : 'Orders from your WooCommerce store arrive here automatically',
+                !!ig.woo && ig.woo.status === 'active', ig.woo ? (ig.woo.status === 'active' ? 'Connected' : ig.woo.status) : 'Not connected',
+                <Link className="btn" href="/storefront/connect">{t(ig.woo ? 'Manage / Disconnect' : 'Connect')}</Link>)}
+            {card('Couriers (Pathao, Steadfast, Paperfly, Carrybee)', `${ig.couriers_active ?? 0} of ${ig.couriers_total ?? 0} courier connections are active`,
+                (ig.couriers_active ?? 0) > 0, (ig.couriers_active ?? 0) > 0 ? 'Connected' : 'Not connected',
+                tabBtn('api', 'courier', 'Manage'))}
+            {card('Facebook Messenger', 'Customers who message your Page appear in your Inbox', !!ig.facebook,
+                ig.facebook ? 'Connected' : 'Not connected', tabBtn('api', 'channels', ig.facebook ? 'Manage / Disconnect' : 'Connect'))}
+            {card('WhatsApp', 'Customers who message your WhatsApp number appear in your Inbox', !!ig.whatsapp,
+                ig.whatsapp ? 'Connected' : 'Not connected', tabBtn('api', 'channels', ig.whatsapp ? 'Manage / Disconnect' : 'Connect'))}
+            {card('Instagram', 'Instagram messages in your Inbox', !!ig.instagram,
+                ig.instagram ? 'Connected' : 'Not connected', tabBtn('api', 'channels', 'Manage'))}
+            {card('SMS Provider', ig.sms_has_key ? `Your own SMS account (${ig.sms_mode === 'live' ? 'Live' : 'Demo'} mode)` : 'Connect your own SMS provider account for campaign and order SMS',
+                !!ig.sms_has_key, ig.sms_has_key ? 'Connected' : 'Not connected', tabBtn('calls', 'templates', ig.sms_has_key ? 'Manage' : 'Connect'))}
+            {card('Payment Gateway', 'Your bKash / Nagad / Rocket merchant numbers customers pay advances to', !!ig.gateway,
+                ig.gateway ? 'Connected' : 'Not connected', tabBtn('api', 'gateway', ig.gateway ? 'Manage' : 'Connect'))}
+            {card('External API', integration?.api_key ? `A key is active (sk_••••${integration.api_key.last4}) for outside apps and AI systems` : 'API key for your own website, plugin or AI system to send orders',
+                !!integration?.api_key, integration?.api_key ? 'Key active' : 'No key',
+                <Link className="btn" href="/storefront/connect">{t(integration?.api_key ? 'Manage / Revoke' : 'Create key')}</Link>)}
             <Field label="API endpoint" value={integration?.endpoint || ''} />
-            <Field label="API Key (sk_…)" value={integration?.api_key ? `sk_••••••••${integration.api_key.last4}` : t('No key yet')} />
-            <div className="sm mut">{integration?.api_key
-                ? `${t('A key is active for this shop')}${integration.api_key.last_used_at ? ` · ${t('Last used')} ${integration.api_key.last_used_at}` : ''}. ${t('A key is shown in full only once, when it is created.')}`
-                : t('No API key has been issued for this shop yet. Ask the platform team to issue one.')}</div></div>
+        </div>
         );
     }
     if (tab === 'website') {
@@ -552,18 +578,28 @@ function Calls({ tab, m2 }) {
 function SourcesForm({ m2 }) {
     const [rows, setRows] = useState(m2.sources);
     useEffect(() => { setRows(m2.sources); }, [m2.sources]);
+    const [newLabel, setNewLabel] = useState('');
     const save = () => router.post('/settings/sources', { sources: rows.map((r) => ({ id: r.id, label: r.label, is_visible: !!r.is_visible })) }, { preserveScroll: true });
+    const add = () => { if (newLabel.trim()) router.post('/settings/sources/add', { label: newLabel.trim() }, { preserveScroll: true, onSuccess: () => setNewLabel('') }); };
+    const remove = async (r) => { if (await confirmDialog(`${t('Delete source')} ${r.label}?`)) router.delete(`/settings/sources/${r.id}`, { preserveScroll: true }); };
     return (
         <div className="card"><h3>{t('Order Sources')}</h3><div className="card-sub">{t('Which places orders may enter from - hidden sources do not appear on the New Order form')}</div>
             {rows.map((r, i) => (
                 <div className="conn-row" key={r.id}>
                     <div style={{ flex: 1 }}><input className="inp" style={{ maxWidth: 260 }} value={r.label}
                         onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, label: e.target.value } : x))} />
-                        <div className="sm mut">{r.code}{['INCOMPLETE_ORDER', 'UPSALE'].includes(r.code) && <span className="chip chip-grey" style={{ marginLeft: 6 }}>{t('System type')}</span>}</div></div>
+                        <div className="sm mut">{r.code} · {r.order_count ?? 0} {t('orders')}{r.is_system && <span className="chip chip-grey" style={{ marginLeft: 6 }}>{t('System type')}</span>}</div></div>
+                    {!r.is_system && <button type="button" className="btn" onClick={() => remove(r)}>{t('Delete')}</button>}
                     <button className={`switch ${r.is_visible ? 'on' : ''}`} aria-label="toggle source"
                         onClick={() => setRows(rows.map((x, j) => j === i ? { ...x, is_visible: !x.is_visible } : x))} />
                 </div>
             ))}
+            <div className="conn-row">
+                <input className="inp" style={{ maxWidth: 260 }} value={newLabel} placeholder={t('New source name, e.g. Daraz')}
+                    onChange={(e) => setNewLabel(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
+                <button type="button" className="btn pri" onClick={add}>{t('Add Source')}</button>
+            </div>
+            <div className="sm mut">{t('A source that already has orders cannot be deleted - hide it with the switch instead.')}</div>
             <div className="flex mt16">
                 <button className="btn" onClick={() => router.post('/settings/sources/reset', {}, { preserveScroll: true })}>{t('Reset to Default')}</button>
                 <span className="spacer" /><button className="btn pri" onClick={save}>{t('Save Changes')}</button>
@@ -641,33 +677,49 @@ function MarketingSmsForm({ ms }) {
 }
 
 function TemplatesForm({ m2 }) {
-    const form = useForm({ reminder: m2.templates.reminder, advance: m2.templates.advance, invoice_template: m2.templates.invoice_template, slip_template: m2.templates.slip_template || 'a4' });
-    useEffect(() => { form.setData({ reminder: m2.templates.reminder, advance: m2.templates.advance, invoice_template: m2.templates.invoice_template, slip_template: m2.templates.slip_template || 'a4' }); }, [m2.templates]);
+    const initial = {
+        reminder: m2.templates.reminder, advance: m2.templates.advance,
+        invoice_template: m2.templates.invoice_template, slip_template: m2.templates.slip_template || 'a4',
+        shipping_label_template: m2.templates.shipping_label_template || 'label',
+        purchase_voucher_template: m2.templates.purchase_voucher_template || 'a4',
+    };
+    const form = useForm(initial);
+    useEffect(() => { form.setData(initial); }, [m2.templates]);
+    const [tab, setTab] = useState('invoice');
+    const tabs = [['invoice', 'Invoice'], ['sticker', 'Sticker'], ['voucher', 'Purchase Voucher'], ['label', 'Shipping Label'], ['message', 'Message']];
+    const sizeField = (label, field, options, note) => (
+        <div className="frow"><label className="fl">{t(label)}</label>
+            <select className="inp" style={{ maxWidth: 300 }} value={form.data[field]} onChange={(e) => form.setData(field, e.target.value)}>
+                {options.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
+            </select>
+            {note && <div className="sm mut mt8">{t(note)}</div>}</div>
+    );
     return (
         <form className="card" onSubmit={(e) => { e.preventDefault(); form.post('/settings/templates', { preserveScroll: true }); }}>
-            <h3>{t('Templates')}</h3><div className="card-sub">{t('The invoice design and the SMS texts used by the order actions Send Reminder SMS and Send Advance SMS')}</div>
-            <div className="frow"><label className="fl">{t('Invoice Template')}</label>
-                <select className="inp" style={{ maxWidth: 300 }} value={form.data.invoice_template} onChange={(e) => form.setData('invoice_template', e.target.value)}>
-                    <option value="a4">{t('A4 Full Page')}</option>
-                    <option value="a5">{t('A5 Half Page')}</option>
-                    <option value="thermal">{t('Thermal Label 4.5 × 3.5 inch')}</option>
-                    <option value="t80">{t('Thermal Roll 80mm')}</option>
-                    <option value="t58">{t('Thermal Roll 58mm')}</option>
-                </select></div>
-            <div className="frow"><label className="fl">{t('Packing Slip Size')}</label>
-                <select className="inp" style={{ maxWidth: 300 }} value={form.data.slip_template} onChange={(e) => form.setData('slip_template', e.target.value)}>
-                    <option value="a4">{t('A4 Full Page')}</option>
-                    <option value="a5">{t('A5 Half Page')}</option>
-                    <option value="label">{t('Courier Label 100 × 150mm')}</option>
-                    <option value="t80">{t('Thermal Roll 80mm')}</option>
-                </select>
-                <div className="sm mut mt8">{t('The paper size your printer uses. You can also change it on the print page itself before printing.')}</div></div>
-            <div className="frow"><label className="fl">{t('Order Reminder SMS')}</label>
-                <textarea className="inp" rows="3" value={form.data.reminder} onChange={(e) => form.setData('reminder', e.target.value)} />
-                <div className="sm mut mt8">{'{name}'} · {'{invoice}'} · {'{amount}'} · {'{shop}'} {t('are filled in from the order')}</div></div>
-            <div className="frow"><label className="fl">{t('Advance Payment SMS')}</label>
-                <textarea className="inp" rows="3" value={form.data.advance} onChange={(e) => form.setData('advance', e.target.value)} />
-                <div className="sm mut mt8">{'{name}'} · {'{invoice}'} · {'{advance}'} · {'{shop}'} {t('are filled in from the order')}</div></div>
+            <h3>{t('Templates')}</h3><div className="card-sub">{t('Print sizes and message texts - each one is used by its print page or order action')}</div>
+            <div className="setx-tabs" style={{ marginBottom: 14 }}>
+                {tabs.map(([id, label]) => <button type="button" key={id} className={`setx-tab ${tab === id ? 'act' : ''}`} onClick={() => setTab(id)}>{t(label)}</button>)}
+            </div>
+            {tab === 'invoice' && sizeField('Invoice Template', 'invoice_template',
+                [['a4', 'A4 Full Page'], ['a5', 'A5 Half Page'], ['thermal', 'Thermal Label 4.5 × 3.5 inch'], ['t80', 'Thermal Roll 80mm'], ['t58', 'Thermal Roll 58mm']],
+                'Used when you print an order invoice. You can also change it on the print page itself.')}
+            {tab === 'sticker' && sizeField('Sticker / Packing Slip Size', 'slip_template',
+                [['a4', 'A4 Full Page'], ['a5', 'A5 Half Page'], ['label', 'Courier Label 100 × 150mm'], ['t80', 'Thermal Roll 80mm']],
+                'Used when you print the packing slip sticker for a parcel.')}
+            {tab === 'voucher' && sizeField('Purchase Voucher Size', 'purchase_voucher_template',
+                [['a4', 'A4 Full Page'], ['a5', 'A5 Half Page'], ['t80', 'Thermal Roll 80mm']],
+                'Used when you print a purchase voucher from a purchase page.')}
+            {tab === 'label' && sizeField('Shipping Label Size', 'shipping_label_template',
+                [['label', 'Courier Label 100 × 150mm'], ['a4', 'A4 Full Page'], ['a5', 'A5 Half Page'], ['t80', 'Thermal Roll 80mm']],
+                'Used for the shipping label print of a parcel (packing slip page, shipping-label view).')}
+            {tab === 'message' && (<>
+                <div className="frow"><label className="fl">{t('Order Reminder SMS')}</label>
+                    <textarea className="inp" rows="3" value={form.data.reminder} onChange={(e) => form.setData('reminder', e.target.value)} />
+                    <div className="sm mut mt8">{'{name}'} · {'{invoice}'} · {'{amount}'} · {'{shop}'} {t('are filled in from the order')}</div></div>
+                <div className="frow"><label className="fl">{t('Advance Payment SMS')}</label>
+                    <textarea className="inp" rows="3" value={form.data.advance} onChange={(e) => form.setData('advance', e.target.value)} />
+                    <div className="sm mut mt8">{'{name}'} · {'{invoice}'} · {'{advance}'} · {'{shop}'} {t('are filled in from the order')}</div></div>
+            </>)}
             <div className="flex mt16"><span className="spacer" /><button type="submit" className="btn pri" disabled={form.processing}>{t('Save Changes')}</button></div>
         </form>
     );
@@ -979,23 +1031,98 @@ function KnowledgeRow({ entry }) {
     );
 }
 
-function Security({ tab, totpEnabled, totpEnrolled, m2, hasShop = true, isPlatform = false, viewing = false }) {
-    if (tab === 'records') return (
-        <>
-            <div className="card mb12"><h3>{t('Deletion Logs')}</h3><div className="card-sub">{t('Records of deleted items are kept for 7 days')}</div>
-                <table className="tbl"><thead><tr><th>{t('Item')}</th><th>{t('Deleted By')}</th><th>{t('Reason')}</th><th>{t('When')}</th></tr></thead>
-                    <tbody>
-                        {m2.deletionLogs.map((l, i) => <tr key={i}><td>{t('Order')} {l.ref}</td><td>{l.by}</td><td>{l.reason}</td><td>{l.when}</td></tr>)}
-                        {m2.deletionLogs.length === 0 && <tr><td colSpan="4" className="mut">{t('Nothing has been deleted yet')}</td></tr>}
-                    </tbody></table></div>
+function DeletionLogs({ m2 }) {
+    const [q, setQ] = useState('');
+    const [by, setBy] = useState('');
+    const [from, setFrom] = useState('');
+    const [to, setTo] = useState('');
+    const logs = m2.deletionLogs || [];
+    const people = [...new Set(logs.map((l) => l.by).filter(Boolean))];
+    const shown = logs.filter((l) =>
+        (!q || `${l.ref} ${l.reason || ''} ${l.by || ''}`.toLowerCase().includes(q.toLowerCase()))
+        && (!by || l.by === by)
+        && (!from || (l.date && l.date >= from))
+        && (!to || (l.date && l.date <= to)));
+    const restore = async (l) => { if (await confirmDialog(`${t('Restore order')} ${l.ref}?`)) router.post(`/settings/deletion-logs/${l.id}/restore`, {}, { preserveScroll: true }); };
+    return (
+        <div className="card mb12"><h3>{t('Deletion Logs')}</h3><div className="card-sub">{t('Deleted orders can be restored from here - the order comes back exactly as it was')}</div>
+            <div className="flex" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                <input className="inp" style={{ maxWidth: 240 }} placeholder={t('Search invoice, reason, person')} value={q} onChange={(e) => setQ(e.target.value)} />
+                <select className="inp" style={{ maxWidth: 200 }} value={by} onChange={(e) => setBy(e.target.value)}>
+                    <option value="">{t('Deleted by: everyone')}</option>
+                    {people.map((person) => <option key={person} value={person}>{person}</option>)}
+                </select>
+                <input className="inp" type="date" style={{ maxWidth: 170 }} value={from} onChange={(e) => setFrom(e.target.value)} aria-label={t('From date')} />
+                <input className="inp" type="date" style={{ maxWidth: 170 }} value={to} onChange={(e) => setTo(e.target.value)} aria-label={t('To date')} />
+            </div>
+            <table className="tbl"><thead><tr><th>{t('Item')}</th><th>{t('Deleted By')}</th><th>{t('Reason')}</th><th>{t('When')}</th><th></th></tr></thead>
+                <tbody>
+                    {shown.map((l) => <tr key={l.id}><td>{t(l.type || 'Order')} {l.ref}</td><td>{l.by}</td><td>{l.reason}</td><td>{l.when}</td>
+                        <td>{l.restored ? <span className="pill green">{t('Restored')}</span>
+                            : l.restorable ? <button type="button" className="btn" onClick={() => restore(l)}>{t('Restore')}</button>
+                            : <span className="sm mut">{t('View only')}</span>}</td></tr>)}
+                    {shown.length === 0 && <tr><td colSpan="5" className="mut">{logs.length === 0 ? t('Nothing has been deleted yet') : t('No deletion matches this search')}</td></tr>}
+                </tbody></table></div>
+    );
+}
+
+function AdvancedSections({ m2, autoApprove }) {
+    const [adv, setAdv] = useSyncedState(m2.advanced || { invoice_show_sku: true, default_source: '', auto_call_enabled: false });
+    const [aa, setAa] = useSyncedState(autoApprove || { enabled: true, threshold: 60 });
+    const visibleSources = (m2.sources || []).filter((s) => s.is_visible);
+    return (<>
+        <div className="card mb12"><h3>{t('Order Creation & Invoice')}</h3><div className="card-sub">{t('Defaults the New Order form and the printed invoice start with')}</div>
+            <div className="conn-row">
+                <div style={{ flex: 1 }}><div className="b">{t('Default Order Source')}</div><div className="sm mut">{t('Pre-selected on the New Order form - staff can still change it')}</div></div>
+                <select className="inp" style={{ maxWidth: 240 }} value={adv.default_source || ''} onChange={(e) => setAdv({ ...adv, default_source: e.target.value })}>
+                    <option value="">{t('None - staff must choose')}</option>
+                    {visibleSources.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
+                </select>
+            </div>
+            <div className="conn-row">
+                <div style={{ flex: 1 }}><div className="b">{t('Show SKU on Invoice')}</div><div className="sm mut">{t('The printed invoice shows each product SKU next to its name')}</div></div>
+                <button type="button" className={`switch ${adv.invoice_show_sku ? 'on' : ''}`} aria-label="Show SKU on Invoice" onClick={() => setAdv({ ...adv, invoice_show_sku: !adv.invoice_show_sku })} />
+            </div>
+            <div className="flex mt16"><span className="spacer" /><button type="button" className="btn pri" onClick={() => router.post('/settings/advanced', { invoice_show_sku: !!adv.invoice_show_sku, default_source: adv.default_source || '' }, { preserveScroll: true })}>{t('Save Changes')}</button></div>
+        </div>
+        <div className="card mb12"><h3>{t('Auto Call & Courier Automation')}</h3><div className="card-sub">{t('Automatic confirmation calls and courier auto-approve for this shop')}</div>
+            <div className="conn-row">
+                <div style={{ flex: 1 }}><div className="b">{t('Auto Confirmation Call')}</div><div className="sm mut">{t('New orders get an automatic press-1 / press-2 confirmation call. Key actions and the announcement are set in Call Center.')}</div></div>
+                <button type="button" className={`switch ${adv.auto_call_enabled ? 'on' : ''}`} aria-label="Auto Confirmation Call"
+                    onClick={() => { const next = !adv.auto_call_enabled; setAdv({ ...adv, auto_call_enabled: next }); router.post('/call-center/auto/toggle', { enabled: next }, { preserveScroll: true }); }} />
+            </div>
+            <div className="conn-row">
+                <div style={{ flex: 1 }}><div className="b">{t('Courier Auto-Approve')}</div><div className="sm mut">{t('Orders from customers with a good delivery history approve themselves')}</div></div>
+                <input className="inp" type="number" min="1" max="100" style={{ maxWidth: 90 }} value={aa.threshold}
+                    onChange={(e) => setAa({ ...aa, threshold: e.target.value })} aria-label={t('Minimum success rate %')} />
+                <span className="sm mut">% {t('success')}</span>
+                <button type="button" className={`switch ${aa.enabled ? 'on' : ''}`} aria-label="Courier Auto-Approve" onClick={() => setAa({ ...aa, enabled: !aa.enabled })} />
+            </div>
+            <div className="flex mt16"><span className="spacer" /><button type="button" className="btn pri" onClick={() => router.post('/settings/auto-approve', { auto_approve_enabled: !!aa.enabled, auto_approve_threshold: Number(aa.threshold) || 60 }, { preserveScroll: true })}>{t('Save Changes')}</button></div>
+        </div>
+        <div className="card mb12"><h3>{t('Maintenance')}</h3><div className="card-sub">{t('Safe housekeeping actions for this shop - nothing here deletes orders or products')}</div>
+            <div className="conn-row">
+                <div style={{ flex: 1 }}><div className="b">{t('Clear Cache')}</div><div className="sm mut">{t('Drops this shop\'s cached settings and summary figures so every screen re-reads fresh values')}</div></div>
+                <button type="button" className="btn" onClick={() => router.post('/settings/cache-clear', {}, { preserveScroll: true })}>{t('Clear Cache')}</button>
+            </div>
+            <div className="conn-row">
+                <div style={{ flex: 1 }}><div className="b">{t('Rebuild Branch Stock')}</div><div className="sm mut">{t('Re-derives branch stock figures from product stock')}</div></div>
+                <button type="button" className="btn" onClick={() => router.post('/settings/maintenance/rederive-stock', {}, { preserveScroll: true })}>{t('Rebuild')}</button>
+            </div>
+        </div>
+    </>);
+}
+
+
+function Security({ tab, totpEnabled, totpEnrolled, m2, devices = null, hasShop = true, isPlatform = false, viewing = false, autoApprove = null }) {
+    if (tab === 'records') return <><DeletionLogs m2={m2} />
             <div className="card"><h3>{t('Settings Change History')}</h3><div className="card-sub">{t('Who changed which setting, and when - record only, no rollback (v1)')}</div>
                 <table className="tbl"><thead><tr><th>{t('Setting')}</th><th>{t('Change')}</th><th>{t('By')}</th><th>{t('When')}</th></tr></thead>
                     <tbody>
                         {m2.changeHistory.map((c, i) => <tr key={i}><td>{c.key}</td><td>{c.old} → {c.new}</td><td>{c.by}</td><td>{c.when}</td></tr>)}
                         {m2.changeHistory.length === 0 && <tr><td colSpan="4" className="mut">{t('No setting has been changed yet')}</td></tr>}
                     </tbody></table></div>
-        </>
-    );
+        </>;
     if (tab === 'advanced') {
         // security.totp_enabled is ONE platform-wide switch, not a shop
         // setting: only a platform admin outside view-as may flip it.
@@ -1020,20 +1147,59 @@ function Security({ tab, totpEnabled, totpEnrolled, m2, hasShop = true, isPlatfo
                         {totpEnabled && !totpEnrolled && <Link href="/totp/setup" className="btn pri">{t('Set up authenticator')}</Link>}
                         <button className={`switch ${totpEnabled ? 'on' : ''}`} onClick={toggleTotp} disabled={!canToggleTotp} aria-label="toggle two-factor login" style={!canToggleTotp ? { opacity: .5, cursor: 'not-allowed' } : undefined} />
                     </div>
-                    <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Require Device Approval')}</div><div className="sm mut">{t('A new device cannot enter until an admin approves it')}</div><div className="sm mut">{t('Module is not developed yet')}</div></div><button className="switch" disabled aria-label="toggle require device approval" style={{ opacity: .5, cursor: 'not-allowed' }} /></div>
+                    <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Require Device Approval')}</div><div className="sm mut">{t('A new device cannot enter until an admin approves it')}</div>{hasShop && !devices?.can_manage && <div className="sm mut">{t('Only the shop owner can change this')}</div>}</div><button type="button" className={`switch ${devices?.require_device_approval ? 'on' : ''}`} disabled={!hasShop || !devices?.can_manage} onClick={() => router.post('/settings/devices/toggle', { enabled: !devices?.require_device_approval }, { preserveScroll: true })} aria-label="toggle require device approval" style={(!hasShop || !devices?.can_manage) ? { opacity: .5, cursor: 'not-allowed' } : undefined} /></div>
                     <div className="conn-row"><div style={{ flex: 1 }}><div className="b" style={{ color: 'var(--bad)' }}>{t('Reset Shop Data')}</div><div className="sm mut">{t('Every order and product will be deleted - this cannot be undone')}</div><div className="sm mut">{t('Module is not developed yet')}</div></div><button className="btn" disabled style={{ color: 'var(--bad)', borderColor: '#f0caca', opacity: .5, cursor: 'not-allowed' }}>{t('Reset')}</button></div>
                 </div>
-                {hasShop ? <><OrderTogglesForm m2={m2} /><InventorySettingsForm m2={m2} /><FinanceSettingsForm m2={m2} /></> : <ShopScopeNotice />}
+                {hasShop ? <><AdvancedSections m2={m2} autoApprove={autoApprove} /><OrderTogglesForm m2={m2} /><InventorySettingsForm m2={m2} /><FinanceSettingsForm m2={m2} /></> : <ShopScopeNotice />}
             </>
         );
     }
-    // Device Approvals has no backend yet: show the honest empty
-    // state instead of the hard-coded device rows that used to sit
-    // here (invented "pending devices" with Approve buttons that
-    // fired nothing, identical for every admin).
+    if (!hasShop) return <ShopScopeNotice />;
+    if (!devices?.can_manage) return (
+        <div className="card"><h3>{t('Device Approvals')}</h3>
+            <div className="card-sub">{t('Only the shop owner can approve devices.')}</div></div>
+    );
+    const deviceRow = (d, actions) => (
+        <div className="conn-row" key={d.id}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+                <div className="b">{d.user_name} <span className="sm mut">{d.user_email}</span></div>
+                <div className="sm mut" style={{ wordBreak: 'break-all' }}>{d.user_agent || t('Unknown device')}</div>
+                <div className="sm mut">{t('IP')}: {d.ip || '-'} · {t('Last seen')}: {d.last_seen_at || '-'} · {t('First seen')}: {d.first_seen_at || '-'}</div>
+                {d.approved_by && <div className="sm mut">{t('Approved by')} {d.approved_by}{d.approved_at ? ` · ${d.approved_at}` : ''}</div>}
+            </div>
+            {actions}
+        </div>
+    );
+    const act = (d, action) => router.post(`/settings/devices/${d.id}/${action}`, {}, { preserveScroll: true });
     return (
-        <div className="card"><h3>{t('Device Approvals')}</h3><div className="card-sub">{t('Module is not developed yet')}</div>
-            <div className="sm mut">{t('No pending device requests')}</div></div>
+        <>
+            <div className="card mb12"><h3>{t('Device Approvals')}</h3>
+                <div className="card-sub">{devices.require_device_approval
+                    ? t('Device approval is on - a new device cannot sign in until you approve it here')
+                    : t('Device approval is off - turn it on in Advanced Settings to hold new devices for approval')}</div>
+                <h4 style={{ margin: '14px 0 4px' }}>{t('Pending')} ({devices.pending.length})</h4>
+                {devices.pending.length === 0 && <div className="sm mut">{t('No pending device requests')}</div>}
+                {devices.pending.map((d) => deviceRow(d, (
+                    <div className="flex" style={{ gap: 8 }}>
+                        <button type="button" className="btn pri" onClick={() => act(d, 'approve')}>{t('Approve')}</button>
+                        <button type="button" className="btn" style={{ color: 'var(--bad)' }} onClick={() => act(d, 'reject')}>{t('Reject')}</button>
+                    </div>
+                )))}
+            </div>
+            <div className="card mb12"><h3>{t('Approved devices')} ({devices.approved.length})</h3>
+                {devices.approved.length === 0 && <div className="sm mut">{t('No approved devices yet')}</div>}
+                {devices.approved.map((d) => deviceRow(d, (
+                    <button type="button" className="btn" style={{ color: 'var(--bad)' }} onClick={async () => { if (await confirmDialog(t('Revoke this device? It will not be able to sign in while device approval is on.'))) act(d, 'revoke'); }}>{t('Revoke')}</button>
+                )))}
+            </div>
+            {devices.rejected.length > 0 && (
+                <div className="card"><h3>{t('Rejected devices')} ({devices.rejected.length})</h3>
+                    {devices.rejected.map((d) => deviceRow(d, (
+                        <button type="button" className="btn pri" onClick={() => act(d, 'approve')}>{t('Approve')}</button>
+                    )))}
+                </div>
+            )}
+        </>
     );
 }
 
@@ -1284,7 +1450,7 @@ function RegistrationVerificationForm({ registration }) {
     );
 }
 
-export default function SettingsIndex({ group: initial = 'home', totpEnabled = false, totpEnrolled = false, m2, couriers, autoApprove = null, ai, isPlatform = false, hasShop = true, packagesData = null, channels = null, myChannels = null, channelsPlatform = false, paymentGateway = null, platformPaymentGateway = null, home = null, integration = null, woo = null, staffRoles = null }) {
+export default function SettingsIndex({ group: initial = 'home', totpEnabled = false, totpEnrolled = false, devices = null, m2, couriers, autoApprove = null, ai, isPlatform = false, hasShop = true, packagesData = null, channels = null, myChannels = null, channelsPlatform = false, paymentGateway = null, platformPaymentGateway = null, home = null, integration = null, woo = null, staffRoles = null }) {
     const viewing = !!usePage().props.viewAs;
     const groups = [
         ...GROUPS,
@@ -1332,10 +1498,10 @@ export default function SettingsIndex({ group: initial = 'home', totpEnabled = f
             <div style={{ height: g.tabs.length ? 0 : 18 }} />
             {group === 'home' && (hasShop ? <Home home={home} onGo={go} onSetup={(label) => { const [gid, tid] = SETUP_TARGETS[label] || []; if (gid) go(gid, tid); }} /> : <ShopScopeNotice />)}
             {group === 'business' && (hasShop ? <Business tab={tab} m2={m2} /> : <ShopScopeNotice />)}
-            {group === 'api' && <Api tab={tab} couriers={couriers} autoApprove={autoApprove} channels={channels} myChannels={myChannels} channelsPlatform={channelsPlatform} channelsReadOnly={viewing} paymentGateway={paymentGateway} platformPaymentGateway={platformPaymentGateway} integration={integration} woo={woo} hasShop={hasShop} />}
+            {group === 'api' && <Api tab={tab} couriers={couriers} autoApprove={autoApprove} channels={channels} myChannels={myChannels} channelsPlatform={channelsPlatform} channelsReadOnly={viewing} paymentGateway={paymentGateway} platformPaymentGateway={platformPaymentGateway} integration={integration} woo={woo} hasShop={hasShop} m2={m2} onGo={go} />}
             {group === 'calls' && (hasShop ? <Calls tab={tab} m2={m2} /> : <ShopScopeNotice />)}
             {group === 'ai' && <Ai tab={tab} ai={ai} hasShop={hasShop} />}
-            {group === 'security' && <Security tab={tab} totpEnabled={totpEnabled} totpEnrolled={totpEnrolled} m2={m2} hasShop={hasShop} isPlatform={isPlatform} viewing={viewing} />}
+            {group === 'security' && <Security tab={tab} totpEnabled={totpEnabled} totpEnrolled={totpEnrolled} devices={devices} m2={m2} hasShop={hasShop} isPlatform={isPlatform} viewing={viewing} autoApprove={autoApprove} />}
             {group === 'packages' && isPlatform && <PackagesSettings data={packagesData} />}
             {group === 'staff' && staffRoles?.can_manage && <StaffRoles data={staffRoles} />}
             {group === 'features' && (hasShop ? <FeaturesMenu m2={m2} /> : <ShopScopeNotice />)}

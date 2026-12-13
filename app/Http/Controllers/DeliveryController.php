@@ -476,7 +476,13 @@ class DeliveryController extends Controller
                 'mobile' => $settings->shopContact($order->business_id, 'mobile'),
                 'address' => $settings->shopContact($order->business_id, 'address'),
             ],
-            'template' => (string) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.slip_template", 'invoice.slip_template', 'a4'),
+            // ?doc=shipping-label prints the same sheet at the shop's
+            // Shipping Label size (Settings -> Templates); the plain
+            // packing slip uses the Sticker size.
+            'template' => $request->query('doc') === 'shipping-label'
+                ? (string) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.shipping_label_template", 'invoice.shipping_label_template', 'label')
+                : (string) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.slip_template", 'invoice.slip_template', 'a4'),
+            'doc' => $request->query('doc') === 'shipping-label' ? 'shipping-label' : 'sticker',
         ]);
     }
 }

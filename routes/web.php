@@ -98,11 +98,23 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/staff', [\App\Http\Controllers\StaffRolesController::class, 'storeStaff'])->name('settings.staff.store');
     Route::patch('/settings/staff/{user}', [\App\Http\Controllers\StaffRolesController::class, 'updateStaff'])->name('settings.staff.update');
     Route::post('/settings/totp', [SettingsController::class, 'updateTotp'])->name('settings.totp');
+    // Device Approvals: the Advanced switch + approve/reject/revoke.
+    Route::post('/settings/devices/toggle', [SettingsController::class, 'updateDeviceApproval'])->name('settings.devices.toggle');
+    Route::post('/settings/devices/{device}/approve', [SettingsController::class, 'approveDevice'])->name('settings.devices.approve');
+    Route::post('/settings/devices/{device}/reject', [SettingsController::class, 'rejectDevice'])->name('settings.devices.reject');
+    Route::post('/settings/devices/{device}/revoke', [SettingsController::class, 'revokeDevice'])->name('settings.devices.revoke');
     Route::post('/settings/business', [SettingsController::class, 'updateBusiness'])->name('settings.business');
     Route::post('/settings/features-menu', [SettingsController::class, 'updateFeaturesMenu'])->name('settings.featuresMenu');
     Route::post('/settings/merchant', [SettingsController::class, 'updateMerchant'])->name('settings.merchant');
     Route::post('/settings/sources', [SettingsController::class, 'updateSources'])->name('settings.sources');
     Route::post('/settings/sources/reset', [SettingsController::class, 'resetSources'])->name('settings.sources.reset');
+    Route::post('/settings/sources/add', [SettingsController::class, 'storeSource'])->name('settings.sources.store');
+    Route::patch('/settings/sources/{source}', [SettingsController::class, 'updateSource'])->name('settings.sources.update');
+    Route::delete('/settings/sources/{source}', [SettingsController::class, 'destroySource'])->name('settings.sources.destroy');
+    Route::post('/settings/advanced', [SettingsController::class, 'updateAdvanced'])->name('settings.advanced');
+    Route::post('/settings/cache-clear', [SettingsController::class, 'clearCache'])->name('settings.cacheClear');
+    Route::post('/settings/maintenance/rederive-stock', [SettingsController::class, 'rederiveStock'])->name('settings.maintenance.rederiveStock');
+    Route::post('/settings/deletion-logs/{log}/restore', [SettingsController::class, 'restoreDeletion'])->name('settings.deletionLogs.restore');
     Route::post('/settings/templates', [SettingsController::class, 'updateTemplates'])->name('settings.templates');
     Route::post('/settings/order-toggles', [SettingsController::class, 'updateOrderToggles'])->name('settings.orderToggles');
     Route::post('/settings/auto-approve', [SettingsController::class, 'updateAutoApprove'])->name('settings.autoApprove');
@@ -240,6 +252,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/purchases/{purchase}/receive', [\App\Http\Controllers\PurchaseController::class, 'storeReceive'])->name('purchases.receive.store');
     Route::post('/purchases/{purchase}/pay', [\App\Http\Controllers\PurchaseController::class, 'payPurchase'])->name('purchases.pay');
     Route::get('/purchases/{purchase}', [\App\Http\Controllers\PurchaseController::class, 'show'])->name('purchases.show');
+    Route::get('/purchases/{purchase}/voucher', [\App\Http\Controllers\PurchaseController::class, 'voucher'])->name('purchases.voucher');
     Route::delete('/purchases/{purchase}', [\App\Http\Controllers\PurchaseController::class, 'destroy'])->name('purchases.destroy');
     Route::get('/suppliers', [\App\Http\Controllers\PurchaseController::class, 'suppliers'])->name('suppliers.index');
     Route::post('/suppliers', [\App\Http\Controllers\PurchaseController::class, 'storeSupplier'])->name('suppliers.store');

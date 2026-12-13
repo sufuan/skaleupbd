@@ -381,6 +381,33 @@ class PurchaseController extends Controller
         ]);
     }
 
+    /** Printable purchase voucher; paper size from Settings -> Templates. */
+    public function voucher(Request $request, Purchase $purchase): Response
+    {
+        $biz = $this->biz($request);
+        abort_unless($purchase->business_id === $biz, 404);
+        $purchase->load(['supplier', 'items.product', 'payments']);
+        $settings = app(\App\Services\SettingsService::class);
+
+        return Inertia::render('Purchase/Voucher', [
+            'purchase' => [
+                'id' => $purchase->id, 'date' => $purchase->date->toDateString(),
+                'supplier' => $purchase->supplier ? ['name' => $purchase->supplier->name, 'phone' => $purchase->supplier->phone] : null,
+                'total' => (float) $purchase->total, 'paid' => $purchase->paidAmount(), 'due' => $purchase->due(),
+                'items' => $purchase->items->map(fn (PurchaseItem $i) => [
+                    'product' => $i->product?->name ?? '', 'sku' => $i->product?->sku ?? '',
+                    'received' => $i->qty_received, 'unit_cost' => (float) $i->unit_cost, 'line_total' => $i->lineTotal(),
+                ])->all(),
+            ],
+            'shop' => [
+                'name' => $settings->shopName($biz),
+                'mobile' => $settings->shopContact($biz, 'mobile'),
+                'address' => $settings->shopContact($biz, 'address'),
+            ],
+            'template' => (string) $settings->bizGet($biz, "invoice.{$biz}.purchase_voucher_template", 'invoice.purchase_voucher_template', 'a4'),
+        ]);
+    }
+
     public function receiveForm(Request $request, Purchase $purchase): Response
     {
         $biz = $this->biz($request);

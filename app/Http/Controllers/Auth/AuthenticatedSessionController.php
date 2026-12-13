@@ -31,9 +31,34 @@ class AuthenticatedSessionController extends Controller
     {
         $request->authenticate();
 
-        $request->session()->regenerate();
+        // Device Approvals: record the device this login came from.
+        // While the shop requires approval, a pending or rejected
+        // device is signed straight back out with the reason on the
+        // login form (platform admins and the owner's first device
+        // are auto-approved inside the service). A freshly issued
+        // device cookie rides on either response, or the retry
+        // would look like yet another new device.
+        $device = app(\App\Services\DeviceApprovalService::class)
+            ->recordLogin($request, $request->user());
 
-        return redirect()->intended(route('dashboard', absolute: false));
+        if ($device['blocked']) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            $response = redirect()->back()
+                ->withErrors(['email' => $device['message']])
+                ->onlyInput('email');
+        } else {
+            $request->session()->regenerate();
+            $response = redirect()->intended(route('dashboard', absolute: false));
+        }
+
+        if ($device['cookie']) {
+            $response->withCookie($device['cookie']);
+        }
+
+        return $response;
     }
 
     /**

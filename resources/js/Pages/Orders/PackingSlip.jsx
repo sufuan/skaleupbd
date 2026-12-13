@@ -18,7 +18,7 @@ const SIZES = [
 
 /** Print pattern of the invoice page (§5.3): courier, CN with a real
  *  Code 128 barcode, COD amount, customer block and the parcel's items. */
-export default function PackingSlip({ order, shop, template }) {
+export default function PackingSlip({ order, shop, template, doc = 'sticker' }) {
     const code = String(order.consignment_id || order.tracking_id || order.invoice);
     const [size, setSize] = useState(SIZES.some(([k]) => k === template) ? template : 'a4');
 
@@ -42,7 +42,7 @@ export default function PackingSlip({ order, shop, template }) {
                         <div className="sm mut">{shop.mobile}</div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: '.12em' }}>{t('PACKING SLIP')}</div>
+                        <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: '.12em' }}>{t(doc === 'shipping-label' ? 'SHIPPING LABEL' : 'PACKING SLIP')}</div>
                         <div className="sm">{order.invoice}</div>
                     </div>
                 </div>

@@ -179,6 +179,13 @@ class RouteRegistry
         'settings.merchant' => ['shop', 'settings', 'edit'],
         'settings.sources' => ['shop', 'settings', 'edit'],
         'settings.sources.reset' => ['shop', 'settings', 'edit'],
+        'settings.sources.store' => ['shop', 'settings', 'edit'],
+        'settings.sources.update' => ['shop', 'settings', 'edit'],
+        'settings.sources.destroy' => ['shop', 'settings', 'delete'],
+        'settings.advanced' => ['shop', 'settings', 'edit'],
+        'settings.cacheClear' => ['shop', 'settings', 'edit'],
+        'settings.maintenance.rederiveStock' => ['shop', 'settings', 'edit'],
+        'settings.deletionLogs.restore' => ['shop', 'settings', 'edit'],
         'settings.templates' => ['shop', 'settings', 'edit'],
         'settings.orderToggles' => ['shop', 'settings', 'edit'],
         'settings.autoApprove' => ['shop', 'settings', 'edit'],
@@ -221,6 +228,12 @@ class RouteRegistry
         'settings.staffRoles.destroy' => ['shop', 'settings', 'delete', ['ownerOnly']],
         'settings.staff.store' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.staff.update' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        // Device Approvals: owner-level only, like Staff & Roles -
+        // staff must never approve their own new device.
+        'settings.devices.toggle' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.devices.approve' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.devices.reject' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.devices.revoke' => ['shop', 'settings', 'edit', ['ownerOnly']],
 
         // ------------------------------------------------ shop: orders
         'pos.index' => ['shop', 'orders', 'view'],
@@ -333,6 +346,7 @@ class RouteRegistry
         'purchases.receive.store' => ['shop', 'purchase', 'edit'],
         'purchases.pay' => ['shop', 'purchase', 'edit'],
         'purchases.show' => ['shop', 'purchase', 'view'],
+        'purchases.voucher' => ['shop', 'purchase', 'view'],
         'purchases.destroy' => ['shop', 'purchase', 'delete'],
         'suppliers.index' => ['shop', 'purchase', 'view'],
         'suppliers.store' => ['shop', 'purchase', 'edit'],

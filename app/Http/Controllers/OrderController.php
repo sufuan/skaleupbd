@@ -429,6 +429,7 @@ class OrderController extends Controller
                 ->flatMap(fn ($t) => is_array($t) ? $t : [])->unique()->values(),
             'paymentMethods' => ['bKash', 'Nagad', 'Rocket', 'Bank', 'Cash on Delivery'],
             'defaults' => [
+                'source' => (string) $this->settings->bizGet($biz, "orders.{$biz}.default_source", 'orders.default_source', ''),
                 'delivery_charge' => (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', 60),
                 'invoice_slug' => (string) $this->settings->bizGet($biz, "business.{$biz}.invoice_slug", 'business.invoice_slug', 'OB'),
             ],
@@ -1185,8 +1186,12 @@ class OrderController extends Controller
             return back()->with('error', __('Only a Pending or Cancelled order can be deleted.'));
         }
         $reason = (string) $request->input('reason', 'Deleted by staff');
+        $order->load('items');
         DeletionLog::create(['business_id' => $order->business_id, 'order_ref' => $order->invoice_no,
-            'deleted_by' => $request->user()->name, 'reason' => $reason]);
+            'deleted_by' => $request->user()->name, 'reason' => $reason,
+            // Snapshot so Settings -> Deletion Logs can restore the order
+            // (only Pending/Cancelled orders reach this delete path).
+            'snapshot' => ['order' => $order->getAttributes(), 'items' => $order->items->map->getAttributes()->all()]]);
         $invoice = $order->invoice_no;
         $order->delete();
 
@@ -1209,6 +1214,7 @@ class OrderController extends Controller
                 'address' => $this->settings->shopContact($order->business_id, 'address'),
             ],
             'template' => (string) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.template", 'invoice.template', 'a4'),
+            'showSku' => (bool) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.show_sku", 'invoice.show_sku', true),
         ]);
     }
 }

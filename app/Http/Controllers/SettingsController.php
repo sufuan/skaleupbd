@@ -16,6 +16,9 @@ use Inertia\Response;
 
 class SettingsController extends Controller
 {
+    /** Source codes the system itself writes; rename/hide only, never delete. */
+    public const SYSTEM_SOURCE_CODES = ['FB', 'WEB', 'DIRECT', 'POS', 'UNKNOWN', 'INSTAGRAM', 'TIKTOK', 'WHATSAPP', 'EXCHANGE', 'MESSENGER', 'INCOMPLETE_ORDER', 'UPSALE'];
+
     public function __construct(
         private readonly SettingsService $settings,
         private readonly TotpService $totp,
@@ -157,6 +160,11 @@ class SettingsController extends Controller
             'staffRoles' => app(\App\Http\Controllers\StaffRolesController::class)->pageData($request),
             'totpEnabled' => $this->totp->enabled(),
             'totpEnrolled' => (bool) $request->user()?->hasTotpEnabled(),
+            // Device Approvals: the shop's switch plus its device
+            // lists. Only the owner (or a platform admin inside
+            // view-as) manages devices - staff never see the lists,
+            // so nobody can approve their own new device.
+            'devices' => $this->deviceApprovalsData($request, $biz),
             'isPlatform' => (bool) ($request->user()?->is_platform_admin),
             // Payment Gateway: seller scope for the shop in scope;
             // platform scope only for platform admins. Same form, both.
@@ -247,12 +255,37 @@ class SettingsController extends Controller
                     'account_number' => (string) $this->settings->get("business.{$biz}.merchant_account_number", ''),
                 ],
                 'sources' => OrderSource::where('business_id', $biz)->orderBy('sort')
-                    ->get(['id', 'code', 'label', 'is_visible']),
+                    ->get(['id', 'code', 'label', 'is_visible'])
+                    ->map(fn ($s) => [
+                        'id' => $s->id, 'code' => $s->code, 'label' => $s->label,
+                        'is_visible' => (bool) $s->is_visible,
+                        'is_system' => in_array($s->code, self::SYSTEM_SOURCE_CODES, true),
+                        'order_count' => \App\Models\Order::where('business_id', $biz)->where('source', $s->code)->count(),
+                    ])->all(),
                 'templates' => [
                     'reminder' => MessageTemplate::where('business_id', $biz)->where('key', 'reminder')->value('body') ?? '',
                     'advance' => MessageTemplate::where('business_id', $biz)->where('key', 'advance')->value('body') ?? '',
                     'invoice_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.template", 'invoice.template', 'a4'),
                     'slip_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.slip_template", 'invoice.slip_template', 'a4'),
+                    'shipping_label_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.shipping_label_template", 'invoice.shipping_label_template', 'label'),
+                    'purchase_voucher_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.purchase_voucher_template", 'invoice.purchase_voucher_template', 'a4'),
+                ],
+                'advanced' => [
+                    'invoice_show_sku' => (bool) $this->settings->bizGet($biz, "invoice.{$biz}.show_sku", 'invoice.show_sku', true),
+                    'default_source' => (string) $this->settings->bizGet($biz, "orders.{$biz}.default_source", 'orders.default_source', ''),
+                    'auto_call_enabled' => (bool) $this->settings->bizGet($biz, "autocall.{$biz}.enabled", 'autocall.enabled', false),
+                ],
+                // App Integration cards: status read from the same real
+                // connection the linked settings tab edits.
+                'integrations' => [
+                    'woo' => $wooSummary,
+                    'couriers_active' => \App\Models\CourierMethod::where('business_id', $biz)->where('is_active', true)->count(),
+                    'couriers_total' => \App\Models\CourierMethod::where('business_id', $biz)->count(),
+                    'facebook' => $fbOn, 'whatsapp' => $waOn, 'instagram' => $igOn,
+                    'sms_has_key' => (bool) $this->settings->get('marketing.' . $biz . '.sms_api_key_enc'),
+                    'sms_mode' => (string) $this->settings->get('marketing.' . $biz . '.sms_mode', 'demo'),
+                    'gateway' => $gatewayOn,
+                    'api_key' => $apiKey !== null,
                 ],
                 'inventory' => [
                     'branch_stock_enabled' => (bool) $this->settings->bizGet($biz, "inventory.{$biz}.branch_stock_enabled", 'inventory.branch_stock_enabled', false),
@@ -288,9 +321,12 @@ class SettingsController extends Controller
                     'mandatory_advance_txn' => (bool) $this->settings->bizGet($biz, "orders.{$biz}.mandatory_advance_txn", 'orders.mandatory_advance_txn', true),
                     'cross_sale' => (bool) $this->settings->bizGet($biz, "orders.{$biz}.cross_sale", 'orders.cross_sale', true),
                 ],
-                'deletionLogs' => DeletionLog::where('business_id', $biz)->latest('created_at')->limit(50)->get()
-                    ->map(fn ($l) => ['ref' => $l->order_ref, 'by' => $l->deleted_by, 'reason' => $l->reason,
-                        'when' => DhakaTime::fmt($l->created_at, 'd M Y, h:i A')]),
+                'deletionLogs' => DeletionLog::where('business_id', $biz)->latest('created_at')->limit(200)->get()
+                    ->map(fn ($l) => ['id' => $l->id, 'type' => 'Order', 'ref' => $l->order_ref, 'by' => $l->deleted_by, 'reason' => $l->reason,
+                        'when' => DhakaTime::fmt($l->created_at, 'd M Y, h:i A'),
+                        'date' => $l->created_at ? DhakaTime::fmt($l->created_at, 'Y-m-d') : '',
+                        'restorable' => ! empty($l->snapshot) && empty($l->restored_at),
+                        'restored' => ! empty($l->restored_at)]),
                 // Change History is attributed by the business_id recorded
                 // on each row: platform admins see everything, a seller
                 // sees only their own shop's changes. Rows written before
@@ -411,6 +447,111 @@ class SettingsController extends Controller
         $this->setLogged($request, 'security.totp_enabled', $request->boolean('enabled'));
 
         return back();
+    }
+
+    /**
+     * Device Approvals management is the shop owner's alone (a
+     * platform admin inside view-as works with the owner's power,
+     * the standing rule). Staff can never approve a device - least
+     * of all their own.
+     */
+    private function canManageDevices(Request $request, int $biz): bool
+    {
+        $user = $request->user();
+        if (! $user || $biz <= 0) {
+            return false;
+        }
+        if ($user->isPlatformAdmin()) {
+            return \App\Support\ShopContext::isViewMode($request);
+        }
+
+        return (int) $user->business_id === $biz
+            && ((bool) $user->is_owner || $user->role === 'admin');
+    }
+
+    /** Props for the Device Approvals tab + the Advanced switch. */
+    private function deviceApprovalsData(Request $request, int $biz): array
+    {
+        $canManage = $this->canManageDevices($request, $biz);
+        $rows = ['pending' => [], 'approved' => [], 'rejected' => []];
+        if ($canManage) {
+            $devices = \App\Models\UserDevice::where('business_id', $biz)
+                ->with(['user:id,name,email', 'approver:id,name'])
+                ->orderByDesc('last_seen_at')->orderByDesc('id')->get();
+            foreach ($devices as $d) {
+                $rows[$d->status][] = [
+                    'id' => $d->id,
+                    'user_name' => $d->user?->name,
+                    'user_email' => $d->user?->email,
+                    'user_agent' => $d->user_agent,
+                    'ip' => $d->ip,
+                    'status' => $d->status,
+                    'last_seen_at' => DhakaTime::fmt($d->last_seen_at, 'd M Y, h:i A'),
+                    'first_seen_at' => DhakaTime::fmt($d->created_at, 'd M Y, h:i A'),
+                    'approved_by' => $d->approver?->name,
+                    'approved_at' => DhakaTime::fmt($d->approved_at, 'd M Y, h:i A'),
+                ];
+            }
+        }
+
+        return [
+            'require_device_approval' => app(\App\Services\DeviceApprovalService::class)->requiredFor($biz),
+            'can_manage' => $canManage,
+            ...$rows,
+        ];
+    }
+
+    /** Advanced Settings switch: require approval for new devices. */
+    public function updateDeviceApproval(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        abort_unless($this->canManageDevices($request, $biz), 403);
+        $request->validate(['enabled' => ['required', 'boolean']]);
+        $enabled = $request->boolean('enabled');
+
+        $old = app(\App\Services\DeviceApprovalService::class)->requiredFor($biz);
+        \App\Models\Business::whereKey($biz)->update(['require_device_approval' => $enabled]);
+        if ($old !== $enabled) {
+            $this->logChange($request, "security.{$biz}.require_device_approval", $old, $enabled);
+        }
+
+        return back()->with('success', $enabled
+            ? __('Device approval is on - a new device must be approved before it can sign in')
+            : __('Device approval is off'));
+    }
+
+    public function approveDevice(Request $request, \App\Models\UserDevice $device): RedirectResponse
+    {
+        return $this->setDeviceStatus($request, $device, \App\Models\UserDevice::STATUS_APPROVED);
+    }
+
+    public function rejectDevice(Request $request, \App\Models\UserDevice $device): RedirectResponse
+    {
+        return $this->setDeviceStatus($request, $device, \App\Models\UserDevice::STATUS_REJECTED);
+    }
+
+    /** Revoking an approved device rejects it: blocked at next login. */
+    public function revokeDevice(Request $request, \App\Models\UserDevice $device): RedirectResponse
+    {
+        return $this->setDeviceStatus($request, $device, \App\Models\UserDevice::STATUS_REJECTED);
+    }
+
+    private function setDeviceStatus(Request $request, \App\Models\UserDevice $device, string $status): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        abort_unless($this->canManageDevices($request, $biz), 403);
+        // Another shop's device does not exist here.
+        abort_unless((int) $device->business_id === $biz, 404);
+
+        $device->update([
+            'status' => $status,
+            'approved_by' => $status === \App\Models\UserDevice::STATUS_APPROVED ? $request->user()->id : null,
+            'approved_at' => $status === \App\Models\UserDevice::STATUS_APPROVED ? now() : null,
+        ]);
+
+        return back()->with('success', $status === \App\Models\UserDevice::STATUS_APPROVED
+            ? __('Device approved - it can sign in now')
+            : __('Device rejected - it cannot sign in while device approval is on'));
     }
 
     public function updateBusiness(Request $request): RedirectResponse
@@ -544,16 +685,167 @@ class SettingsController extends Controller
         $data = $request->validate([
             'reminder' => ['required', 'string', 'max:1000'],
             'advance' => ['required', 'string', 'max:1000'],
-            'invoice_template' => ['required', 'string', 'max:20'],
-            'slip_template' => ['required', 'string', 'max:20'],
+            'invoice_template' => ['required', 'string', 'in:a4,a5,thermal,t80,t58'],
+            'slip_template' => ['required', 'string', 'in:a4,a5,label,t80'],
+            'shipping_label_template' => ['nullable', 'string', 'in:a4,a5,label,t80'],
+            'purchase_voucher_template' => ['nullable', 'string', 'in:a4,a5,t80'],
         ]);
         $biz = $this->shopBiz($request);
         MessageTemplate::updateOrCreate(['business_id' => $biz, 'key' => 'reminder'], ['name' => 'Order Reminder SMS', 'body' => $data['reminder']]);
         MessageTemplate::updateOrCreate(['business_id' => $biz, 'key' => 'advance'], ['name' => 'Advance Payment SMS', 'body' => $data['advance']]);
         $this->setLoggedBiz($request, $biz, "invoice.{$biz}.template", 'invoice.template', $data['invoice_template']);
         $this->setLoggedBiz($request, $biz, "invoice.{$biz}.slip_template", 'invoice.slip_template', $data['slip_template']);
+        if (! empty($data['shipping_label_template'])) {
+            $this->setLoggedBiz($request, $biz, "invoice.{$biz}.shipping_label_template", 'invoice.shipping_label_template', $data['shipping_label_template']);
+        }
+        if (! empty($data['purchase_voucher_template'])) {
+            $this->setLoggedBiz($request, $biz, "invoice.{$biz}.purchase_voucher_template", 'invoice.purchase_voucher_template', $data['purchase_voucher_template']);
+        }
 
         return back()->with('success', __('Templates saved'));
+    }
+
+    /** Add one custom order source (code derived from the label, unique per shop). */
+    public function storeSource(Request $request): RedirectResponse
+    {
+        $data = $request->validate(['label' => ['required', 'string', 'max:60']]);
+        $biz = $this->shopBiz($request);
+        $label = trim($data['label']);
+        abort_if($label === '', 422, __('Source name is required'));
+        $base = strtoupper(trim(preg_replace('/[^A-Za-z0-9]+/', '_', $label), '_')) ?: 'CUSTOM';
+        $base = substr($base, 0, 36);
+        $code = $base;
+        $n = 2;
+        while (OrderSource::where('business_id', $biz)->where('code', $code)->exists()) {
+            $code = $base . '_' . $n++;
+        }
+        OrderSource::create([
+            'business_id' => $biz, 'code' => $code, 'label' => $label, 'is_visible' => true,
+            'sort' => (int) OrderSource::where('business_id', $biz)->max('sort') + 1,
+        ]);
+        $this->logChange($request, "source.{$code}", '', $label);
+
+        return back()->with('success', __('Order source added'));
+    }
+
+    /** Edit one source (rename / show-hide) without touching the rest. */
+    public function updateSource(Request $request, OrderSource $source): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        abort_unless((int) $source->business_id === $biz, 403);
+        $data = $request->validate([
+            'label' => ['required', 'string', 'max:60'],
+            'is_visible' => ['required', 'boolean'],
+        ]);
+        if ($source->label !== $data['label']) {
+            $this->logChange($request, "source.{$source->code}", $source->label, $data['label']);
+        }
+        $source->update(['label' => $data['label'], 'is_visible' => $data['is_visible']]);
+
+        return back()->with('success', __('Order source saved'));
+    }
+
+    /** Delete a custom source; system codes / sources carrying orders are refused. */
+    public function destroySource(Request $request, OrderSource $source): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        abort_unless((int) $source->business_id === $biz, 403);
+        if (in_array($source->code, self::SYSTEM_SOURCE_CODES, true)) {
+            return back()->with('error', __('This is a system source - hide it instead of deleting it.'));
+        }
+        if (\App\Models\Order::where('business_id', $biz)->where('source', $source->code)->exists()) {
+            return back()->with('error', __('Orders already use this source - hide it instead of deleting it.'));
+        }
+        $this->logChange($request, "source.{$source->code}", $source->label, '');
+        $source->delete();
+
+        return back()->with('success', __('Order source deleted'));
+    }
+
+    /** Advanced: invoice SKU visibility + default source for new orders. */
+    public function updateAdvanced(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'invoice_show_sku' => ['required', 'boolean'],
+            'default_source' => ['nullable', 'string', 'max:40'],
+        ]);
+        $biz = $this->shopBiz($request);
+        $defaultSource = (string) ($data['default_source'] ?? '');
+        if ($defaultSource !== '' && ! OrderSource::where('business_id', $biz)->where('code', $defaultSource)->where('is_visible', true)->exists()) {
+            return back()->withErrors(['default_source' => __('Choose a visible order source')]);
+        }
+        $this->setLoggedBiz($request, $biz, "invoice.{$biz}.show_sku", 'invoice.show_sku', (bool) $data['invoice_show_sku']);
+        $this->setLoggedBiz($request, $biz, "orders.{$biz}.default_source", 'orders.default_source', $defaultSource);
+
+        return back()->with('success', __('Advanced settings saved'));
+    }
+
+    /** Maintenance: drop this shop's cached settings + summary figures. */
+    public function clearCache(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        foreach (\App\Models\Setting::where('key', 'like', "%.{$biz}.%")->pluck('key') as $key) {
+            \Illuminate\Support\Facades\Cache::forget('settings.' . $key);
+        }
+        foreach (['today', 'yesterday', '7d', '30d', 'month'] as $period) {
+            foreach (['a', 'e'] as $suffix) {
+                \Illuminate\Support\Facades\Cache::forget("growth.summary.{$biz}.{$period}.{$suffix}");
+            }
+        }
+
+        return back()->with('success', __('Cache cleared for this shop'));
+    }
+
+    /** Maintenance: re-derive branch stock figures from product stock. */
+    public function rederiveStock(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        app(\App\Services\StockService::class)->rederiveBranchStock($biz);
+
+        return back()->with('success', __('Branch stock figures rebuilt'));
+    }
+
+    /**
+     * Restore a deleted order from its deletion-time snapshot. Only
+     * Pending/Cancelled orders can be deleted, so a restore carries no
+     * stock/money effects and never deducts a point again.
+     */
+    public function restoreDeletion(Request $request, DeletionLog $log): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        abort_unless((int) $log->business_id === $biz, 403);
+        if (empty($log->snapshot) || ! empty($log->restored_at)) {
+            return back()->with('error', __('This record cannot be restored.'));
+        }
+        $snapshot = is_array($log->snapshot) ? $log->snapshot : json_decode((string) $log->snapshot, true);
+        if (! is_array($snapshot) || empty($snapshot['order'])) {
+            return back()->with('error', __('This record cannot be restored.'));
+        }
+        $orderData = $snapshot['order'];
+        unset($orderData['id'], $orderData['submit_token']);
+        $orderData['business_id'] = $biz;
+        if (! empty($orderData['customer_id']) && ! \App\Models\Customer::whereKey($orderData['customer_id'])->where('business_id', $biz)->exists()) {
+            $orderData['customer_id'] = null;
+        }
+        if (\App\Models\Order::where('business_id', $biz)->where('invoice_no', $orderData['invoice_no'])->exists()) {
+            $orderData['invoice_no'] = $orderData['invoice_no'] . '-R' . $log->id;
+        }
+        $order = DB::transaction(function () use ($orderData, $snapshot, $log) {
+            $order = \App\Models\Order::create($orderData);
+            foreach ((array) ($snapshot['items'] ?? []) as $item) {
+                unset($item['id']);
+                $item['order_id'] = $order->id;
+                if (! empty($item['product_id']) && ! \App\Models\Product::whereKey($item['product_id'])->exists()) {
+                    $item['product_id'] = null;
+                }
+                \App\Models\OrderItem::create($item);
+            }
+            $log->update(['restored_at' => now()]);
+
+            return $order;
+        });
+
+        return back()->with('success', __('Order :invoice restored', ['invoice' => $order->invoice_no]));
     }
 
     public function updateInventory(Request $request): RedirectResponse

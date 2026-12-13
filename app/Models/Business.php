@@ -10,5 +10,11 @@ class Business extends Model
 
     protected $casts = [
         'approved_at' => 'datetime',
+        'require_device_approval' => 'boolean',
     ];
+
+    public function userDevices(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(UserDevice::class);
+    }
 }

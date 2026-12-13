@@ -15,6 +15,7 @@ export default function Show({ purchase, accounts }) {
             <div className="pur">
                 <PageHead title={`${t('Purchase')} #${purchase.id}`}>
                     <Link href="/purchases" className="btn">{t('Purchase List')}</Link>
+                    <Link href={`/purchases/${purchase.id}/voucher`} className="btn">{t('Print Voucher')}</Link>
                     {purchase.due > 0 && <button type="button" className="btn pri" onClick={() => setPaying(true)}>{t('Pay')}</button>}
                 </PageHead>
 

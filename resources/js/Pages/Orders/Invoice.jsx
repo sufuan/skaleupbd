@@ -17,7 +17,7 @@ const SIZES = [
     ['t58', 'Thermal 58mm'],
 ];
 
-export default function Invoice({ order, business, template }) {
+export default function Invoice({ order, business, template, showSku = true }) {
     const [size, setSize] = useState(SIZES.some(([k]) => k === template) ? template : 'a4');
     return (
         <div className="invoice-page">
@@ -54,7 +54,7 @@ export default function Invoice({ order, business, template }) {
                     <thead><tr><th>{t('Product')}</th><th>{t('Qty')}</th><th>{t('Price')}</th><th>{t('Total')}</th></tr></thead>
                     <tbody>
                         {order.items.map((i, ix) => (
-                            <tr key={ix}><td>{i.name}{i.sku ? ` (${i.sku})` : ''}</td><td>{i.qty}</td><td>{fmt(i.price)}</td><td>{fmt(i.price * i.qty)}</td></tr>
+                            <tr key={ix}><td>{i.name}{showSku && i.sku ? ` (${i.sku})` : ''}</td><td>{i.qty}</td><td>{fmt(i.price)}</td><td>{fmt(i.price * i.qty)}</td></tr>
                         ))}
                     </tbody>
                 </table>
