@@ -7,6 +7,7 @@ import { fmt } from '../Orders/ui';
 
 export default function Dashboard({ pbx, stats, hours, attention, oldest_waiting, call_balance }) {
     const [callTarget, setCallTarget] = useState(null);
+    const [dialNumber, setDialNumber] = useState('');
     const maxBar = Math.max(1, ...hours.map((h) => h.count));
     const talkHours = Math.floor((Number(stats.balance) || 0) * 2.5 / 60);
 
@@ -41,6 +42,18 @@ export default function Dashboard({ pbx, stats, hours, attention, oldest_waiting
                     <div className="ccx-stat"><span>{t('Call balance')}</span><b>{fmt(stats.balance)}</b>{call_balance && <span style={{ display: 'block', fontSize: 11.5, color: '#64748B', marginTop: 2 }}>{t('Hold')} {fmt(call_balance.hold)} · {t('Available')} {fmt(call_balance.available)}</span>}</div>
                     <div className="ccx-stat"><span>{t('Minutes remaining')}</span><b>{call_balance?.minutes_remaining ?? 0} {t('min')}</b><span style={{ display: 'block', fontSize: 11.5, color: '#64748B', marginTop: 2 }}>{fmt(call_balance?.rate_per_minute ?? 0)}/{t('min')}</span></div>
                     <div className="ccx-stat"><span>{t('Talked today')}</span><b>{call_balance?.minutes_talked_today ?? 0} {t('min')}</b><span style={{ display: 'block', fontSize: 11.5, color: '#64748B', marginTop: 2 }}>{t('This week')} {call_balance?.minutes_talked_week ?? 0} {t('min')} · {t('This month')} {call_balance?.minutes_talked_month ?? 0} {t('min')}</span></div>
+                </div>
+
+                <div className="ccx-card" style={{ maxWidth: 360, marginBottom: 16 }}>
+                    <h3>{t('Dial pad')}</h3>
+                    <input className="odx-inp" value={dialNumber} onChange={(e) => setDialNumber(e.target.value.replace(/[^\d+]/g, ''))} placeholder="01XXXXXXXXX" style={{ width: '100%', fontSize: 20, textAlign: 'center', marginBottom: 10 }} />
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8 }}>
+                        {['1','2','3','4','5','6','7','8','9','+','0','⌫'].map((k) => (
+                            <button key={k} className="btn" style={{ fontSize: 18, padding: '12px 0' }} onClick={() => setDialNumber((v) => k === '⌫' ? v.slice(0, -1) : v + k)}>{k}</button>
+                        ))}
+                    </div>
+                    <button className="btn pri" style={{ width: '100%', marginTop: 10 }} disabled={dialNumber.replace(/\D/g, '').length < 11} onClick={() => setCallTarget({ id: null, invoice: null, name: '', phone: dialNumber })}>{t('Call')}</button>
+                    <p className="sm mut" style={{ marginTop: 8 }}>{t('Minutes remaining')}: <b>{call_balance?.minutes_remaining ?? 0} {t('min')}</b> · {t('Talked today')}: {call_balance?.minutes_talked_today ?? 0} {t('min')}</p>
                 </div>
 
                 <div className="ccx-grid2">
