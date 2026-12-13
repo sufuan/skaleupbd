@@ -44,7 +44,14 @@ class AutoApproveService
         // not final yet; the refresh job re-evaluates when it lands.
         $check = $this->fraud->forPhone($biz, (string) $order->customer_phone, deferNetwork: true);
         if ($check['network_pending'] ?? false) {
-            return false;
+            // Cache expired but the stored snapshot is already final and
+            // meets the threshold: trust it instead of waiting forever
+            // for a network figure that was already checked.
+            if ($order->fraud_rate === null || (int) $order->fraud_rate < $threshold
+                || $order->fraud_verdict === 'risky') {
+                return false;
+            }
+            $check = ['rate' => (int) $order->fraud_rate, 'blocked' => false];
         }
         // A blocked or blacklisted number never auto-approves, however
         // good its rate looks.

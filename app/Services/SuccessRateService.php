@@ -121,6 +121,14 @@ class SuccessRateService
             $order->fraud_note = $check['note'];
             $order->save();
         }
+        // Retroactive auto-approve: a Pending order whose refreshed rate
+        // now meets the shop threshold approves itself, whichever caller
+        // refreshed the snapshot (job, manual refresh, detail page).
+        try {
+            app(AutoApproveService::class)->evaluate($order);
+        } catch (\Throwable) {
+            // Auto-approve must never fail the snapshot refresh.
+        }
     }
 
     /** @return array<int, array{courier:string, rate:?float, delivered:?int, returned:?int, label:?string}> */
