@@ -46,7 +46,10 @@ export default function Dashboard({ pbx, stats, hours, attention, oldest_waiting
 
                 <div className="ccx-card" style={{ maxWidth: 360, marginBottom: 16 }}>
                     <h3>{t('Dial pad')}</h3>
-                    <input className="odx-inp" value={dialNumber} onChange={(e) => setDialNumber(e.target.value.replace(/[^\d+]/g, ''))} placeholder="01XXXXXXXXX" style={{ width: '100%', fontSize: 20, textAlign: 'center', marginBottom: 10 }} />
+                    <div style={{ position: 'relative', marginBottom: 10 }}>
+                        <input className="odx-inp" value={dialNumber} onChange={(e) => setDialNumber(e.target.value.replace(/[^\d+]/g, ''))} placeholder="01XXXXXXXXX" style={{ width: '100%', fontSize: 20, textAlign: 'center' }} />
+                        {dialNumber && <button aria-label="Clear number" onClick={() => setDialNumber('')} style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', fontSize: 18, cursor: 'pointer' }}>×</button>}
+                    </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8 }}>
                         {['1','2','3','4','5','6','7','8','9','+','0','⌫'].map((k) => (
                             <button key={k} className="btn" style={{ fontSize: 18, padding: '12px 0' }} onClick={() => setDialNumber((v) => k === '⌫' ? v.slice(0, -1) : v + k)}>{k}</button>
