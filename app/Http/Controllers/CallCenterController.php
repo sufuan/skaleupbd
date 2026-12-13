@@ -602,8 +602,11 @@ class CallCenterController extends Controller
         // authority - hand him the shop's EXISTING seat config (no
         // rotation; see SeatService::phoneConfigForShop) so his
         // browser phone can register and dial like the holder's.
-        if ($config === null && \App\Support\ShopContext::isViewMode($request)
-            && $this->pbxSettings->seatUserId($biz) !== null) {
+        if ($config === null && $user->is_platform_admin) {
+            // Admin can call from any shop, seat or no seat.
+            if ($this->pbxSettings->seatUserId($biz) === null) {
+                $this->seats->ensure($biz, (int) $user->id);
+            }
             $config = $this->seats->phoneConfigForShop($biz, (string) $user->name);
             $isSeat = $config !== null;
         }
@@ -637,7 +640,7 @@ class CallCenterController extends Controller
             // startHuman's own checks still apply.
         }
         try {
-            $start = $this->calls->startHuman($this->actingCaller($request, $biz), $biz, $data['phone'] ?? null, $data['order_id'] ?? null);
+            $start = $this->calls->startHuman($this->actingCaller($request, $biz), $biz, $data['phone'] ?? null, $data['order_id'] ?? null, (bool) $request->user()->is_platform_admin);
         } catch (PbxRefused $e) {
             return response()->json(['ok' => false, 'reason' => $e->reason, 'message' => $e->getMessage()], $e->status);
         }

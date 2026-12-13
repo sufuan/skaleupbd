@@ -59,14 +59,16 @@ class CallService
      *
      * @return array{call_log_id:int, token:string, dest:string, max_sec:int, caller_id:string}
      */
-    public function startHuman(User $user, int $biz, ?string $phoneRaw, ?int $orderId): array
+    public function startHuman(User $user, int $biz, ?string $phoneRaw, ?int $orderId, bool $adminBypass = false): array
     {
         if (! $this->s->bridgeConfigured()) {
             throw new PbxRefused('engine', 'The calling engine is not set up yet. Please contact support.', 503);
         }
 
+        // Owner rule: platform admin can do everything, including
+        // calling from any shop - no seat or balance gate.
         $seatUserId = $this->s->seatUserId($biz);
-        if ($seatUserId === null || $seatUserId !== (int) $user->id) {
+        if (! $adminBypass && ($seatUserId === null || $seatUserId !== (int) $user->id)) {
             throw new PbxRefused('not_seat', 'Only the calling staff member of this shop can place calls.', 403);
         }
 
@@ -102,8 +104,8 @@ class CallService
 
         $this->seats->ensure($biz, (int) $user->id);
 
-        $allowed = $this->balance->allowedSeconds($biz);
-        if ($allowed < $this->s->minCallSec()) {
+        $allowed = $adminBypass ? 1800 : $this->balance->allowedSeconds($biz);
+        if (! $adminBypass && $allowed < $this->s->minCallSec()) {
             throw new PbxRefused('balance', 'Your call balance is too low to place a call. Please top up and try again.');
         }
 
@@ -129,7 +131,9 @@ class CallService
         ]);
 
         try {
-            $this->balance->hold($biz, $log, $allowed);
+            if (! $adminBypass) {
+                $this->balance->hold($biz, $log, $allowed);
+            }
         } catch (\Throwable $e) {
             $log->delete();
             throw $e;
