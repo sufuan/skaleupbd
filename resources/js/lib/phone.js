@@ -164,7 +164,7 @@ function dropMic() {
 async function grabMic() {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot use a microphone.');
     const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Microphone did not respond.')), 6000));
-    micStream = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }), timeout]);
+    micStream = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }), timeout]);
     reportMicSettings(micStream);
     return micStream;
 }
