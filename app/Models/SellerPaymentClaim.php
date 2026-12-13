@@ -14,6 +14,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class SellerPaymentClaim extends Model
 {
+    public const KIND_PACK = 'pack';
+
+    public const KIND_CALL_MINUTES = 'call_minutes';
+
     public const PENDING_PAYMENT = 'pending_payment';
 
     public const PENDING_REVIEW = 'pending_review';
@@ -29,6 +33,7 @@ class SellerPaymentClaim extends Model
         'onboarding_fee_bdt' => 'float',
         'total_bdt' => 'float',
         'pack_credits' => 'integer',
+        'call_minutes' => 'integer',
         'decided_at' => 'datetime',
     ];
 

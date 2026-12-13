@@ -347,6 +347,9 @@ class CallCenterController extends Controller
             'pbx' => $config,
             'call_balance' => $this->callBalance($biz),
             'engine_ready' => $this->pbxSettings->bridgeConfigured(),
+            'call_packages' => app(\App\Services\PaymentClaimService::class)->callPackages(),
+            'minutes_claim' => $this->minutesClaimView($biz),
+            'platform_payment' => app(\App\Services\PaymentGatewayService::class)->enabledNumbers(null),
             'staff' => $staff,
             'steps' => [
                 'number' => $config['configured'],
@@ -394,6 +397,53 @@ class CallCenterController extends Controller
 
         return redirect()->route($complete ? 'callcenter.setup' : 'storefront.setup')
             ->with('success', __('Call Center connected'));
+    }
+
+    private function minutesClaimView(int $biz): ?array
+    {
+        $c = app(\App\Services\PaymentClaimService::class)
+            ->openClaim($biz, \App\Models\SellerPaymentClaim::KIND_CALL_MINUTES);
+        if (! $c) {
+            return null;
+        }
+
+        return ['id' => $c->id, 'pack_name' => $c->pack_name, 'call_minutes' => (int) $c->call_minutes,
+            'total_bdt' => (float) $c->total_bdt, 'status' => $c->status,
+            'method' => $c->method, 'trx_id' => $c->trx_id, 'admin_note' => $c->admin_note];
+    }
+
+    /** Buy call minutes: pick a package, claim opens for payment. */
+    public function buyMinutes(Request $request): RedirectResponse
+    {
+        $data = $request->validate(['package' => ['required', 'string', 'max:30']]);
+        try {
+            app(\App\Services\PaymentClaimService::class)
+                ->createCallMinutesClaim($this->biz($request), $data['package']);
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', __('Payment request created - pay the total and submit your TrxID below.'));
+    }
+
+    /** Submit offline payment (bKash/Nagad TrxID) for the minutes claim. */
+    public function submitMinutesPayment(Request $request, \App\Models\SellerPaymentClaim $claim): RedirectResponse
+    {
+        abort_unless((int) $claim->business_id === $this->biz($request)
+            && $claim->kind === \App\Models\SellerPaymentClaim::KIND_CALL_MINUTES, 404);
+        $data = $request->validate([
+            'method' => ['required', 'in:bKash,Nagad'],
+            'sender_number' => ['required', 'string', 'max:30'],
+            'trx_id' => ['required', 'string', 'max:60'],
+        ]);
+        try {
+            app(\App\Services\PaymentClaimService::class)
+                ->submitPayment($claim, $data['method'], $data['sender_number'], $data['trx_id']);
+        } catch (\DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', __('Payment submitted - minutes will be added as soon as the admin confirms.'));
     }
 
     public function saveSetup(Request $request): RedirectResponse

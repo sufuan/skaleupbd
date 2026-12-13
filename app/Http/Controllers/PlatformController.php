@@ -233,6 +233,8 @@ class PlatformController extends Controller
             'id' => $c->id,
             'business_id' => (int) $c->business_id,
             'shop' => $c->business?->name,
+            'kind' => $c->kind ?? 'pack',
+            'call_minutes' => (int) ($c->call_minutes ?? 0),
             'pack_name' => $c->pack_name,
             'pack_credits' => (int) $c->pack_credits,
             'validity_type' => $c->validity_type,

@@ -6,6 +6,7 @@ use App\Models\AppNotification;
 use App\Models\Business;
 use App\Models\PointPack;
 use App\Models\SellerPaymentClaim;
+use App\Services\Pbx\PbxSettings;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -23,13 +24,75 @@ use Illuminate\Support\Facades\DB;
  */
 class PaymentClaimService
 {
-    public function __construct(private readonly TokenService $tokens) {}
+    /** Call-minutes packages (taka). Minutes = price / current rate. */
+    public const CALL_PACKAGES = [
+        'micro' => ['name' => 'Micro', 'price' => 350],
+        'starter' => ['name' => 'Starter', 'price' => 500],
+        'growth' => ['name' => 'Growth', 'price' => 1000],
+        'business' => ['name' => 'Business', 'price' => 1500],
+        'scale' => ['name' => 'Scale', 'price' => 2100],
+    ];
 
-    public function openClaim(int $businessId): ?SellerPaymentClaim
+    public function __construct(
+        private readonly TokenService $tokens,
+        private readonly PbxSettings $pbx,
+    ) {}
+
+    /** One open claim per kind: a pack claim never blocks minutes. */
+    public function openClaim(int $businessId, string $kind = SellerPaymentClaim::KIND_PACK): ?SellerPaymentClaim
     {
         return SellerPaymentClaim::where('business_id', $businessId)
+            ->where('kind', $kind)
             ->whereIn('status', [SellerPaymentClaim::PENDING_PAYMENT, SellerPaymentClaim::PENDING_REVIEW])
             ->latest('id')->first();
+    }
+
+    /** @return array<int, array{key:string,name:string,price:int,minutes:int}> */
+    public function callPackages(): array
+    {
+        $rate = max(0.01, $this->pbx->rate());
+
+        return collect(self::CALL_PACKAGES)->map(fn ($p, $key) => [
+            'key' => $key, 'name' => $p['name'], 'price' => $p['price'],
+            'minutes' => (int) floor($p['price'] / $rate),
+        ])->values()->all();
+    }
+
+    /** Start a buy-call-minutes claim; admin approval credits balance. */
+    public function createCallMinutesClaim(int $businessId, string $packageKey): SellerPaymentClaim
+    {
+        $pkg = self::CALL_PACKAGES[$packageKey] ?? null;
+        if (! $pkg) {
+            throw new DomainException('Pick a call minutes package.');
+        }
+        if (! app(PlanFeatureService::class)->businessHas($businessId, 'call_center')) {
+            throw new DomainException('Your pack does not include the Call Center. Upgrade your pack first.');
+        }
+
+        return DB::transaction(function () use ($businessId, $pkg) {
+            $open = SellerPaymentClaim::where('business_id', $businessId)
+                ->where('kind', SellerPaymentClaim::KIND_CALL_MINUTES)
+                ->whereIn('status', [SellerPaymentClaim::PENDING_PAYMENT, SellerPaymentClaim::PENDING_REVIEW])
+                ->lockForUpdate()->first();
+            if ($open) {
+                return $open;
+            }
+            $rate = max(0.01, $this->pbx->rate());
+
+            return SellerPaymentClaim::create([
+                'business_id' => $businessId,
+                'kind' => SellerPaymentClaim::KIND_CALL_MINUTES,
+                'pack_id' => null,
+                'pack_name' => 'Call minutes - '.$pkg['name'],
+                'pack_credits' => 0,
+                'call_minutes' => (int) floor($pkg['price'] / $rate),
+                'validity_type' => 'monthly',
+                'amount_bdt' => (float) $pkg['price'],
+                'onboarding_fee_bdt' => 0,
+                'total_bdt' => (float) $pkg['price'],
+                'status' => SellerPaymentClaim::PENDING_PAYMENT,
+            ]);
+        });
     }
 
     /**
@@ -44,6 +107,7 @@ class PaymentClaimService
 
         return DB::transaction(function () use ($businessId, $pack) {
             $open = SellerPaymentClaim::where('business_id', $businessId)
+                ->where('kind', SellerPaymentClaim::KIND_PACK)
                 ->whereIn('status', [SellerPaymentClaim::PENDING_PAYMENT, SellerPaymentClaim::PENDING_REVIEW])
                 ->lockForUpdate()->first();
             if ($open) {
@@ -55,6 +119,7 @@ class PaymentClaimService
 
             return SellerPaymentClaim::create([
                 'business_id' => $businessId,
+                'kind' => SellerPaymentClaim::KIND_PACK,
                 'pack_id' => $pack->id,
                 'pack_name' => $pack->name,
                 'pack_credits' => (int) $pack->credits,
@@ -113,14 +178,21 @@ class PaymentClaimService
                 throw new DomainException('Only a submitted payment can be approved.');
             }
 
-            $this->tokens->purchase(
-                (int) $claim->business_id,
-                (int) $claim->pack_id,
-                (float) $claim->amount_bdt,
-                $claim->method ?: 'bKash',
-                "Payment claim #{$claim->id} approved (TrxID {$claim->trx_id})",
-                $adminId,
-            );
+            if ($claim->kind === SellerPaymentClaim::KIND_CALL_MINUTES) {
+                // Credit the shop's call balance (taka); minutes
+                // remaining derive from balance / rate on the dashboard.
+                $biz = (int) $claim->business_id;
+                $this->pbx->setBalance($biz, $this->pbx->balance($biz) + (float) $claim->amount_bdt);
+            } else {
+                $this->tokens->purchase(
+                    (int) $claim->business_id,
+                    (int) $claim->pack_id,
+                    (float) $claim->amount_bdt,
+                    $claim->method ?: 'bKash',
+                    "Payment claim #{$claim->id} approved (TrxID {$claim->trx_id})",
+                    $adminId,
+                );
+            }
 
             $claim->update([
                 'status' => SellerPaymentClaim::APPROVED,
@@ -172,6 +244,7 @@ class PaymentClaimService
                 return null;
             }
             $claim = SellerPaymentClaim::where('business_id', $business->id)
+                ->where('kind', SellerPaymentClaim::KIND_PACK)
                 ->whereIn('status', [SellerPaymentClaim::PENDING_PAYMENT, SellerPaymentClaim::PENDING_REVIEW])
                 ->oldest('id')->lockForUpdate()->first();
             if (! $claim) {

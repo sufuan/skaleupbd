@@ -3,15 +3,10 @@ import { t } from '@/lib/i18n';
 import { Head, router, useForm } from '@inertiajs/react';
 import { fmt } from '../Orders/ui';
 
-const PACKAGES = [
-    { name: 'Micro', price: 350 },
-    { name: 'Starter', price: 500 },
-    { name: 'Growth', price: 1000, best: true },
-    { name: 'Business', price: 1500 },
-    { name: 'Scale', price: 2100 },
-];
-
-export default function Setup({ pbx, staff, steps, call_balance, engine_ready, shared_number }) {
+export default function Setup({ pbx, staff, steps, call_balance, engine_ready, shared_number, call_packages = [], minutes_claim = null, platform_payment = [] }) {
+    const payForm = useForm({ method: 'bKash', sender_number: '', trx_id: '' });
+    const buy = (key) => router.post('/call-center/buy-minutes', { package: key }, { preserveScroll: true });
+    const submitPay = (e) => { e.preventDefault(); payForm.post(`/call-center/buy-minutes/${minutes_claim.id}/submit`, { preserveScroll: true }); };
     const form = useForm({
         number: pbx.number || '',
         staff_id: pbx.staff_id || '',
@@ -99,17 +94,42 @@ export default function Setup({ pbx, staff, steps, call_balance, engine_ready, s
                     </div>
 
                     <div className="ccx-card">
-                        <h3>{t('Packages & balance')}</h3>
-                        {PACKAGES.map((p) => (
-                            <div className="ccx-pkg" key={p.name}>
-                                <span>{p.name}{p.best && <span className="ccx-best">{t('Best seller')}</span>}</span>
-                                <b>{fmt(p.price)}/mo</b>
+                        <h3>{t('Buy call minutes')}</h3>
+                        <p className="sm mut" style={{ margin: '0 0 10px' }}>
+                            {t('Balance')}: <b>{fmt(pbx.balance)}</b>
+                            {call_balance?.minutes_remaining !== undefined && <> · {call_balance.minutes_remaining} {t('minutes remaining')}</>}
+                            {call_balance && <> · {t('Available')} {fmt(call_balance.available)}</>}
+                            <br />{t('Incoming calls do not use balance.')}
+                        </p>
+                        {call_packages.map((p) => (
+                            <div className="ccx-pkg" key={p.key}>
+                                <span>{p.name} · {p.minutes} {t('minutes')}</span>
+                                <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                                    <b>{fmt(p.price)}</b>
+                                    <button type="button" className="btn" disabled={!!minutes_claim} onClick={() => buy(p.key)}>{t('Buy')}</button>
+                                </span>
                             </div>
                         ))}
-                        <p className="sm mut" style={{ marginTop: 12 }}>
-                            {t('Outgoing')} ৳0.40/min + VAT. {t('Incoming calls do not use balance.')} {t('Balance')}: {fmt(pbx.balance)}.
-                            {call_balance && <> {t('Hold')}: {fmt(call_balance.hold)} · {t('Available')}: {fmt(call_balance.available)}.</>}
-                        </p>
+                        {minutes_claim && minutes_claim.status === 'pending_payment' && (
+                            <form onSubmit={submitPay} style={{ marginTop: 14 }}>
+                                <p className="sm"><b>{minutes_claim.pack_name}</b> · {minutes_claim.call_minutes} {t('minutes')} · {t('Pay')} <b>{fmt(minutes_claim.total_bdt)}</b>
+                                    {platform_payment.length > 0 && <> {t('to')} {platform_payment.map((n) => `${n.label} ${n.number}`).join(' · ')}</>}
+                                </p>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10, marginTop: 8 }}>
+                                    <select className="ccx-fld" value={payForm.data.method} onChange={(e) => payForm.setData('method', e.target.value)}>
+                                        <option>bKash</option><option>Nagad</option>
+                                    </select>
+                                    <input className="ccx-fld" placeholder={t('Your number')} value={payForm.data.sender_number} onChange={(e) => payForm.setData('sender_number', e.target.value)} required />
+                                    <input className="ccx-fld" placeholder="TrxID" value={payForm.data.trx_id} onChange={(e) => payForm.setData('trx_id', e.target.value)} required />
+                                </div>
+                                <button className="btn pri" type="submit" disabled={payForm.processing} style={{ marginTop: 10 }}>{t('Submit payment')}</button>
+                            </form>
+                        )}
+                        {minutes_claim && minutes_claim.status === 'pending_review' && (
+                            <p className="sm" style={{ marginTop: 12, color: '#15803D', fontWeight: 600 }}>
+                                {t('Payment submitted')} ({minutes_claim.method} · {minutes_claim.trx_id}) - {t('minutes will be added as soon as the admin confirms.')}
+                            </p>
+                        )}
                     </div>
                 </div>
             </div>
