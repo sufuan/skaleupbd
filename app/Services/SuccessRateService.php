@@ -127,6 +127,34 @@ class SuccessRateService
     /** @var array<int, \Illuminate\Support\Collection> */
     private array $methodsCache = [];
 
+    /**
+     * Seller's own connected couriers first. For any courier type the
+     * seller has NOT connected, fall back to the platform's connected
+     * account of that type, so a seller with no courier still sees a
+     * success rate on every order (owner order 2026-12-13).
+     */
+    private function methodsFor(int $businessId, array $required)
+    {
+        $own = CourierMethod::where('business_id', $businessId)
+            ->where('is_active', true)
+            ->whereIn('courier_type', array_keys($required))
+            ->get()
+            ->filter(fn ($m) => config('couriers.mock') || DriverFactory::hasRealCredentials($m, $required[$m->courier_type]));
+        $missing = array_diff(array_keys($required), $own->pluck('courier_type')->all());
+        if ($missing === []) {
+            return $own->values();
+        }
+        $platform = CourierMethod::where('business_id', '!=', $businessId)
+            ->where('is_active', true)
+            ->whereIn('courier_type', $missing)
+            ->orderBy('id')
+            ->get()
+            ->filter(fn ($m) => config('couriers.mock') || DriverFactory::hasRealCredentials($m, $required[$m->courier_type]))
+            ->unique('courier_type');
+
+        return $own->concat($platform)->values();
+    }
+
     private function networkCheck(int $businessId, string $phone, bool $deferNetwork = false, ?bool &$pending = null): array
     {
         $required = [
@@ -136,10 +164,7 @@ class SuccessRateService
             // Paperfly Smart Check signs in with the shop's own panel login.
             'PAPERFLY' => ['username', 'password'],
         ];
-        $methods = $this->methodsCache[$businessId] ??= CourierMethod::where('business_id', $businessId)
-            ->where('is_active', true)
-            ->whereIn('courier_type', array_keys($required))
-            ->get();
+        $methods = $this->methodsCache[$businessId] ??= $this->methodsFor($businessId, $required);
         $out = [];
         foreach ($methods as $method) {
             if (! config('couriers.mock') && ! DriverFactory::hasRealCredentials($method, $required[$method->courier_type])) {
