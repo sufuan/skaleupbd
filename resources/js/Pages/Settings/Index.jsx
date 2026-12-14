@@ -540,8 +540,8 @@ function SellerChannelCard({ channel, title, intro, conn, fields, readOnly }) {
 function SellerChannelsForm({ data, readOnly = false }) {
     return (
         <>
-            <SellerChannelCard channel="facebook" title="Facebook Page (Messenger) - your shop"
-                intro="Customers who message your Facebook Page appear in your Inbox, and replies go out from here."
+            <SellerChannelCard channel="facebook" title="Connect with Page token"
+                intro="Paste your Facebook Page ID and Page token. Messages and comments will come to your Inbox, and AI replies will go out from here."
                 conn={data?.facebook} readOnly={readOnly}
                 fields={[
                     { key: 'external_id', label: 'Page ID' },

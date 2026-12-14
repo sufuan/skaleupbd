@@ -454,17 +454,42 @@ class MetaGraphService
         }
         try {
             if ($channel === 'facebook') {
-                // A Page token proves itself on the conversations edge;
-                // the page node itself is gated behind pages_read_engagement.
+                // Manual Page-token connect (owner 2026-12-15): the
+                // token must BE this Page. /me with a Page token
+                // returns the Page itself - id must match the typed
+                // Page ID, and its name is what Settings shows.
+                $me = Http::timeout(12)->get(self::API . '/me', [
+                    'fields' => 'id,name',
+                    'access_token' => $cfg['token'],
+                ]);
+                if (! $me->successful()) {
+                    return ['ok' => false, 'detail' => (string) ($me->json('error.message') ?? ('HTTP ' . $me->status())), 'name' => null, 'phone' => null];
+                }
+                if ((string) $me->json('id') !== (string) $cfg['account_id']) {
+                    return ['ok' => false, 'detail' => 'This token belongs to a different Page - paste the token of Page ID ' . $cfg['account_id'], 'name' => null, 'phone' => null];
+                }
+                $name = $me->json('name');
+                // Permissions the inbox/comments need. A Page token
+                // from a system user may not list them the same way,
+                // so only a clear "declined" list blocks the connect.
+                $perms = Http::timeout(12)->get(self::API . '/me/permissions', ['access_token' => $cfg['token']]);
+                if ($perms->successful() && is_array($perms->json('data'))) {
+                    $granted = collect($perms->json('data'))->where('status', 'granted')->pluck('permission')->all();
+                    $missing = array_values(array_diff(['pages_messaging', 'pages_manage_engagement'], $granted));
+                    if ($granted && $missing) {
+                        return ['ok' => false, 'detail' => 'Token is missing permission: ' . implode(', ', $missing), 'name' => $name, 'phone' => null];
+                    }
+                }
+                // Prove Messenger itself is reachable with this token.
                 $res = Http::timeout(12)->get(self::API . "/{$cfg['account_id']}/conversations", [
                     'limit' => 1,
                     'access_token' => $cfg['token'],
                 ]);
                 if ($res->successful()) {
-                    return ['ok' => true, 'detail' => 'Connected - Messenger is reachable', 'name' => null, 'phone' => null];
+                    return ['ok' => true, 'detail' => 'Connected' . ($name ? " - {$name}" : ''), 'name' => $name, 'phone' => null];
                 }
 
-                return ['ok' => false, 'detail' => (string) ($res->json('error.message') ?? ('HTTP ' . $res->status())), 'name' => null, 'phone' => null];
+                return ['ok' => false, 'detail' => (string) ($res->json('error.message') ?? ('HTTP ' . $res->status())), 'name' => $name, 'phone' => null];
             }
             $fields = $channel === 'whatsapp' ? 'display_phone_number,verified_name' : 'username,name';
             $res = Http::timeout(12)->get(self::API . "/{$cfg['account_id']}", [
