@@ -1,7 +1,7 @@
 import ConfirmHost from '@/Components/ConfirmHost';
 import PhoneHost from '@/Components/PhoneHost';
 import LanguageSwitcher from '@/Components/LanguageSwitcher';
-import PushControl from '@/Components/PushControl';
+import { CallNotificationPrompt, NotificationPanelRow } from '@/Components/PushControl';
 import { t } from '@/lib/i18n';
 import { Link, router, usePage } from '@inertiajs/react';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -251,6 +251,7 @@ function NotificationsPanel({ close }) {
                 <b>{t('Notifications')}</b><span className="spacer" />
                 <button className="auth-link" onClick={() => router.post('/notifications/read-all', {}, { preserveScroll: true, onSuccess: countsRefresh })}>{t('Mark all read')}</button>
             </div>
+            <NotificationPanelRow />
             {items.length === 0 && <div className="sm mut" style={{ padding: '16px' }}>{t('No notifications yet')}</div>}
             {items.map((n) => (
                 <button key={n.id} className={`notif-item ${n.read ? '' : 'unread'}`} onClick={() => openItem(n)}>
@@ -583,7 +584,6 @@ export default function AppLayout({ children }) {
                             </Link>
                         )}
                         <LanguageSwitcher />
-                        <PushControl />
                         <button className="ask-btn" onClick={() => setAskOpen(true)}>✦ {t('Ask Scalenow Bd')}</button>
                         <Link href={mod('support')} className="icon-btn" aria-label={t('Support')}><I d={P.bulb} size={17} /></Link>
                         <span style={{ position: 'relative' }}>
@@ -631,7 +631,7 @@ export default function AppLayout({ children }) {
                         <Link href="/billing" style={{ fontWeight: 700, color: '#7A5200', textDecoration: 'underline' }}>{t('See Points & Billing')}</Link>
                     </div>
                 )}
-                <main className="content">{children}</main>
+                <main className="content">{current.startsWith('/call-center') && <CallNotificationPrompt />}{children}</main>
             </div>
             {searchOpen && <SearchModal close={() => setSearchOpen(false)} index={searchIndex} />}
             {askOpen && <AskDrawer close={() => setAskOpen(false)} />}

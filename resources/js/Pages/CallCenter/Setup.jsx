@@ -1,4 +1,5 @@
 import AppLayout from '@/Layouts/AppLayout';
+import { NotificationSettingsRow } from '@/Components/PushControl';
 import { t } from '@/lib/i18n';
 import { Head, router, useForm } from '@inertiajs/react';
 import { fmt } from '../Orders/ui';
@@ -42,6 +43,10 @@ export default function Setup({ pbx, staff, steps, call_balance, engine_ready, s
                     <p className="sm" style={{ marginTop: 10, color: engine_ready ? '#15803D' : '#B42318', fontWeight: 600 }}>
                         {engine_ready ? t('Calling engine: connected') : t('Calling engine: not connected yet')}
                     </p>
+                </div>
+
+                <div className="ccx-card">
+                    <NotificationSettingsRow />
                 </div>
 
                 {!pbx.configured && shared_number && (

@@ -2,139 +2,200 @@ import { t } from '@/lib/i18n';
 import { disablePush, enablePush, pushState, registerPushWorker } from '@/lib/push';
 import { useEffect, useState } from 'react';
 
-// Topbar control for browser Web Push (owner order 2026-11-25):
-// registers the service worker, and lets the signed-in user turn
-// browser notifications on or off for this browser. Per-event choice
-// lives in Work Inbox Settings (each rule's push toggle).
-//
-// Every outcome is VISIBLE (Round 2, item 25): the old control
-// swallowed errors, so a click on a browser with notifications
-// blocked (or a failed subscribe) changed nothing on screen and the
-// seller never learned why. Now the control always shows its true
-// state, the blocked state explains itself in a small panel, and a
-// failed request raises a toast.
-const TOAST = {
-    position: 'fixed', right: 16, bottom: 16, zIndex: 2000, maxWidth: 340,
-    background: '#14532d', color: '#fff', borderRadius: 10, padding: '10px 14px',
-    fontSize: 13.5, boxShadow: '0 8px 24px rgba(0,0,0,.25)',
-};
-const TOAST_ERR = { ...TOAST, background: '#7f1d1d' };
-const PANEL = {
-    position: 'absolute', top: 'calc(100% + 8px)', right: 0, width: 290, zIndex: 1500,
-    background: 'var(--card, #fff)', color: 'var(--ink, #1e293b)', border: '1px solid var(--line, #e2e8f0)',
-    borderRadius: 12, padding: '12px 14px', fontSize: 13, lineHeight: 1.55, textAlign: 'left',
-    boxShadow: '0 12px 32px rgba(0,0,0,.18)', whiteSpace: 'normal', cursor: 'default',
-};
+// Browser Web Push permission, asked for only where it matters
+// (owner order 2026-12-14): no always-visible header button. The
+// prompt appears inside Call Center (incoming calls ring through
+// it), a quiet row sits in the bell panel, and a manual on/off
+// lives in Call Center > PBX Setup. Once permission is granted
+// and this browser is subscribed, every prompt disappears.
 
-export default function PushControl() {
+const SNOOZE_KEY = 'push-prompt-snoozed-until';
+const SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
+
+const BellIcon = ({ size = 18 }) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+    </svg>
+);
+
+// Shared state for every prompt instance on the page: enabling in
+// one place hides the others at once, and returning to the tab
+// re-reads the browser's true permission (the seller may have
+// allowed it in site settings meanwhile).
+function usePush() {
     const [state, setState] = useState(null);
     const [busy, setBusy] = useState(false);
-    const [panelOpen, setPanelOpen] = useState(false);
-    const [toast, setToast] = useState(null); // {text, err}
+    const [error, setError] = useState(null);
 
     useEffect(() => {
         registerPushWorker();
         let live = true;
-        const refresh = () => {
-            pushState().then((s) => { if (live) setState(s); }).catch(() => {});
-        };
-        refresh();
-        // The browser's permission can settle after first paint, and
-        // the seller may change it in the browser settings or another
-        // tab: re-read it whenever the page comes back into view, so
-        // the control always converges to the browser's true state
-        // without needing a click (Round 2 follow-up 25b).
+        const refresh = () => { pushState().then((s) => { if (live) setState(s); }).catch(() => {}); };
+        const onSync = (e) => { if (live && e.detail) setState(e.detail); };
         const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+        refresh();
+        window.addEventListener('skaleup:push-state', onSync);
         document.addEventListener('visibilitychange', onVisible);
         window.addEventListener('focus', refresh);
         return () => {
             live = false;
+            window.removeEventListener('skaleup:push-state', onSync);
             document.removeEventListener('visibilitychange', onVisible);
             window.removeEventListener('focus', refresh);
         };
     }, []);
 
-    useEffect(() => {
-        if (!toast) return undefined;
-        const id = setTimeout(() => setToast(null), 5000);
-        return () => clearTimeout(id);
-    }, [toast]);
+    const apply = (next) => {
+        setState(next);
+        window.dispatchEvent(new CustomEvent('skaleup:push-state', { detail: next }));
+        return next;
+    };
 
-    const feedback = toast && (
-        <div style={toast.err ? TOAST_ERR : TOAST} role="status">{toast.text}</div>
-    );
-
-    if (state === null) {
-        return (
-            <span className="tb-item" style={{ opacity: 0.55 }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--mut, #94a3b8)', flexShrink: 0 }} />
-                {t('Notifications')}
-            </span>
-        );
-    }
-
-    if (state === 'unsupported') {
-        return (
-            <>
-                <span className="tb-item" style={{ opacity: 0.55 }}
-                    title={t('This browser cannot show notifications. Try Chrome on a phone or computer.')}>
-                    {t('Notifications not supported in this browser')}
-                </span>
-                {feedback}
-            </>
-        );
-    }
-
-    if (state === 'denied') {
-        return (
-            <>
-                <span style={{ position: 'relative', display: 'inline-flex' }}>
-                    <button type="button" className="tb-item" style={{ opacity: 0.75 }} onClick={() => setPanelOpen(!panelOpen)}
-                        title={t('Notifications are blocked in this browser')}>
-                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#dc2626', flexShrink: 0 }} />
-                        {t('Notifications blocked')}
-                    </button>
-                    {panelOpen && (
-                        <span style={PANEL}>
-                            {t('Notifications are blocked in your browser settings, so this site cannot send them. To allow them: open the site settings for this site in your browser, set Notifications to Allow, then reload this page. Once allowed, this button shows "Notifications on" with a green dot.')}
-                            <button type="button" onClick={() => setPanelOpen(false)}
-                                style={{ display: 'block', marginTop: 8, background: 'none', border: 'none', padding: 0, fontWeight: 700, cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
-                                {t('Close')}
-                            </button>
-                        </span>
-                    )}
-                </span>
-                {feedback}
-            </>
-        );
-    }
-
-    const on = state === 'on';
-    const click = async () => {
+    // One tap: enablePush asks the browser directly
+    // (Notification.requestPermission) and subscribes this browser.
+    const enable = async () => {
         setBusy(true);
+        setError(null);
         try {
-            const next = on ? await disablePush() : await enablePush();
-            setState(next);
-            if (!on && next === 'on') setToast({ text: t('Browser notifications are on.'), err: false });
-            if (!on && next === 'denied') setPanelOpen(true);
-            if (!on && next === 'off') setToast({ text: t('Notifications were not turned on. The browser prompt was closed.'), err: true });
-            if (on && next === 'off') setToast({ text: t('Browser notifications are off.'), err: false });
+            return apply(await enablePush());
         } catch (e) {
-            setToast({ text: e?.message ? t(e.message) : t('Something went wrong. Please try again.'), err: true });
-            pushState().then(setState);
+            setError(e?.message ? t(e.message) : t('Something went wrong. Please try again.'));
+            return apply(await pushState().catch(() => state));
         } finally {
             setBusy(false);
         }
     };
 
+    const disable = async () => {
+        setBusy(true);
+        try {
+            return apply(await disablePush());
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return { state, busy, error, enable, disable };
+}
+
+// Shown when the browser has notifications blocked: no website
+// can reopen that prompt, so say the one path plainly.
+function BlockedHint() {
     return (
-        <>
-            <button type="button" className="tb-item" onClick={click} disabled={busy}
-                title={on ? t('Browser notifications are on - click to turn off') : t('Get browser notifications for urgent work')}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: on ? '#16a34a' : 'var(--mut, #94a3b8)', flexShrink: 0 }} />
-                {busy ? t('Working...') : on ? t('Notifications on') : t('Enable notifications')}
-            </button>
-            {feedback}
-        </>
+        <p className="push-blocked-hint">
+            {t('Notifications are blocked for this site in your browser. Tap the lock icon in the address bar, open Site settings, set Notifications to Allow, then come back here.')}
+        </p>
     );
 }
+
+// Contextual prompt at the top of Call Center pages. Hidden when
+// on, unsupported, still loading, or snoozed with "Later".
+export function CallNotificationPrompt() {
+    const { state, busy, error, enable } = usePush();
+    const [snoozed, setSnoozed] = useState(() => {
+        try { return Number(localStorage.getItem(SNOOZE_KEY) || 0) > Date.now(); } catch { return false; }
+    });
+    const [showHint, setShowHint] = useState(false);
+
+    if (snoozed || state === null || state === 'on' || state === 'unsupported') return null;
+
+    const later = () => {
+        try { localStorage.setItem(SNOOZE_KEY, String(Date.now() + SNOOZE_MS)); } catch { /* private mode */ }
+        setSnoozed(true);
+    };
+    const allow = async () => {
+        const next = await enable();
+        if (next === 'denied') setShowHint(true);
+    };
+
+    return (
+        <div className="push-prompt" role="region" aria-label={t('Allow notifications')}>
+            <span className="push-prompt-ic"><BellIcon /></span>
+            <span className="push-prompt-text">
+                <b>{t('Get call alerts on this device')}</b>
+                <span>{t('Allow notifications so incoming calls ring here, even when this tab is minimized.')}</span>
+                {(showHint || state === 'denied') && <BlockedHint />}
+                {error && <span className="push-prompt-err">{error}</span>}
+            </span>
+            <span className="push-prompt-actions">
+                <button type="button" className="push-allow-btn" onClick={allow} disabled={busy}>
+                    {busy ? t('Working...') : t('Allow notifications')}
+                </button>
+                <button type="button" className="push-later-btn" onClick={later}>{t('Later')}</button>
+            </span>
+        </div>
+    );
+}
+
+// Quiet row at the top of the bell panel - only while off/blocked.
+export function NotificationPanelRow() {
+    const { state, busy, error, enable } = usePush();
+    const [showHint, setShowHint] = useState(false);
+
+    if (state === null || state === 'on' || state === 'unsupported') return null;
+
+    const allow = async () => {
+        const next = await enable();
+        if (next === 'denied') setShowHint(true);
+    };
+
+    return (
+        <div className="push-panel-row">
+            <span className="push-prompt-ic sm"><BellIcon size={15} /></span>
+            <span className="push-prompt-text">
+                <b>{t('Call alerts are off')}</b>
+                <span>{t('Allow notifications so incoming calls ring on this device.')}</span>
+                {(showHint || state === 'denied') && <BlockedHint />}
+                {error && <span className="push-prompt-err">{error}</span>}
+            </span>
+            <button type="button" className="push-allow-btn sm" onClick={allow} disabled={busy}>
+                {busy ? t('Working...') : t('Allow')}
+            </button>
+        </div>
+    );
+}
+
+// Manual on/off inside Call Center > PBX Setup - the permanent
+// home for the setting, whatever the prompts do.
+export function NotificationSettingsRow() {
+    const { state, busy, error, enable, disable } = usePush();
+    const [showHint, setShowHint] = useState(false);
+
+    if (state === null) return null;
+
+    const allow = async () => {
+        const next = await enable();
+        if (next === 'denied') setShowHint(true);
+    };
+
+    return (
+        <div className="push-settings-row">
+            <span className="push-prompt-ic"><BellIcon /></span>
+            <span className="push-prompt-text">
+                <b>{t('Call notifications')}</b>
+                <span>
+                    {state === 'on'
+                        ? t('On for this browser - incoming calls ring here.')
+                        : state === 'unsupported'
+                            ? t('This browser cannot show notifications. Try Chrome on a phone or computer.')
+                            : t('Allow notifications so incoming calls ring here, even when this tab is minimized.')}
+                </span>
+                {(showHint || state === 'denied') && <BlockedHint />}
+                {error && <span className="push-prompt-err">{error}</span>}
+            </span>
+            {state === 'on' ? (
+                <span className="push-on-wrap">
+                    <span className="push-on-dot" aria-hidden="true" />
+                    <button type="button" className="push-later-btn" onClick={disable} disabled={busy}>{t('Turn off')}</button>
+                </span>
+            ) : state !== 'unsupported' && (
+                <button type="button" className="push-allow-btn" onClick={allow} disabled={busy}>
+                    {busy ? t('Working...') : t('Allow notifications')}
+                </button>
+            )}
+        </div>
+    );
+}
+
+export default CallNotificationPrompt;

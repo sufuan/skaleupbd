@@ -63,14 +63,17 @@ function urlBase64ToUint8Array(base64String) {
 // blocked key fetch or a failed subscribe looked exactly like
 // nothing happening at all (Round 2, item 25).
 export async function enablePush() {
+    // Ask FIRST, inside the tap: fetching the key before asking
+    // spends the user gesture, and some browsers then refuse to
+    // show the permission prompt at all.
+    const permission = await Notification.requestPermission();
+    if (permission === 'denied') return 'denied';
+    if (permission !== 'granted') return 'off';
     const reg = (await registerPushWorker()) || (await navigator.serviceWorker.ready);
     const keyRes = await fetch('/push/public-key', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
     if (!keyRes.ok) throw new Error('Could not reach the notification service. Please try again.');
     const { key } = await keyRes.json();
     if (!key) throw new Error('Notifications are not set up on the server yet.');
-    const permission = await Notification.requestPermission();
-    if (permission === 'denied') return 'denied';
-    if (permission !== 'granted') return 'off';
     let sub = await reg.pushManager.getSubscription();
     if (!sub) {
         sub = await reg.pushManager.subscribe({

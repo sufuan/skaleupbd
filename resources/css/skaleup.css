@@ -164,6 +164,31 @@ label.fl{display:block;font-size:12.5px;font-weight:600;color:#55496e;margin:0 0
 .notif-item:hover{background:#faf7fc}
 .notif-item.unread{background:#f8f4fd}
 .notif-ic{width:34px;height:34px;border-radius:10px;background:var(--chip);color:var(--acc);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+/* contextual notification permission prompt (Call Center + bell panel + PBX Setup) */
+.push-prompt{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:linear-gradient(120deg,#f6f0fb,#fdfaff);border:1px solid #e3d5f2;border-radius:14px;padding:14px 16px;margin-bottom:16px;box-shadow:0 4px 18px rgba(65,21,80,.06)}
+.push-prompt-ic{width:40px;height:40px;border-radius:12px;background:#411550;color:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.push-prompt-ic.sm{width:32px;height:32px;border-radius:9px}
+.push-prompt-text{flex:1;min-width:200px;display:flex;flex-direction:column;gap:2px;font-size:13.5px;color:#4a3a63;line-height:1.45}
+.push-prompt-text b{font-size:14.5px;color:#2a1238}
+.push-prompt-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.push-allow-btn{background:#411550;color:#fff;border:none;border-radius:999px;padding:10px 18px;font-size:13.5px;font-weight:700;cursor:pointer;min-height:42px;white-space:nowrap;transition:background .15s,transform .15s}
+.push-allow-btn:hover:not(:disabled){background:#55206c}
+.push-allow-btn:active:not(:disabled){transform:scale(.98)}
+.push-allow-btn:disabled{opacity:.6;cursor:wait}
+.push-allow-btn.sm{padding:8px 14px;min-height:38px}
+.push-later-btn{background:none;border:none;color:#7a6a94;font-size:13px;font-weight:600;cursor:pointer;padding:8px 10px;border-radius:999px}
+.push-later-btn:hover{background:rgba(65,21,80,.07);color:#411550}
+.push-blocked-hint{margin:6px 0 0;font-size:12.5px;color:#8B1E1E;background:#FDECEC;border:1px solid #F3B4B4;border-radius:9px;padding:8px 10px;line-height:1.5}
+.push-prompt-err{font-size:12.5px;color:#B42318;font-weight:600}
+.push-panel-row{display:flex;align-items:center;gap:11px;padding:12px 16px;border-bottom:1px solid #f0eaf7;background:#faf6fd}
+.push-settings-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.push-on-wrap{display:flex;align-items:center;gap:6px}
+.push-on-dot{width:9px;height:9px;border-radius:50%;background:#16a34a;flex-shrink:0}
+:root[data-theme="dark"] .push-prompt{background:linear-gradient(120deg,#2a183f,#221331);border-color:#4a2f66}
+:root[data-theme="dark"] .push-prompt-text{color:#cdbce4}
+:root[data-theme="dark"] .push-prompt-text b{color:#f3ecfc}
+:root[data-theme="dark"] .push-panel-row{background:#2a183f;border-color:#3d2757}
+@media (max-width:640px){.push-prompt-actions{width:100%}.push-allow-btn{flex:1}.push-panel-row .push-allow-btn{flex:none}}
 .toast{position:fixed;right:22px;bottom:22px;background:#15803D;color:#fff;border-radius:12px;padding:13px 18px;font-size:14px;font-weight:600;box-shadow:0 14px 40px rgba(34,16,53,.35);z-index:200}
 .toast.err{background:#B91C1C;max-width:min(520px,90vw)}
 
