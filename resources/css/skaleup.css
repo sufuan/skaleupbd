@@ -188,6 +188,21 @@ label.fl{display:block;font-size:12.5px;font-weight:600;color:#55496e;margin:0 0
 :root[data-theme="dark"] .push-prompt-text{color:#cdbce4}
 :root[data-theme="dark"] .push-prompt-text b{color:#f3ecfc}
 :root[data-theme="dark"] .push-panel-row{background:#2a183f;border-color:#3d2757}
+.push-prompt.is-on{background:linear-gradient(120deg,#eaf7ee,#f7fdf8);border-color:#bfe6cc}
+.push-state-badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;border-radius:999px;padding:5px 11px;white-space:nowrap;width:fit-content}
+.push-state-badge.on{background:#dcf2e3;color:#116b32}
+.push-state-badge.off{background:#efe9f7;color:#5b4a7d}
+.push-state-badge.blocked{background:#fdecec;color:#8B1E1E}
+.push-off-dot{width:9px;height:9px;border-radius:50%;background:#9a8ab5;flex-shrink:0}
+.push-state-badge.blocked .push-off-dot{background:#c0392b}
+.push-toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:1200;display:flex;align-items:center;gap:12px;max-width:min(92vw,480px);background:#2a1238;color:#fff;font-size:13.5px;font-weight:600;line-height:1.45;border-radius:12px;padding:13px 16px;box-shadow:0 12px 34px rgba(42,18,56,.35)}
+.push-toast.ok{background:#116b32}
+.push-toast.err{background:#8B1E1E}
+.push-toast button{background:none;border:none;color:#fff;font-size:17px;line-height:1;cursor:pointer;padding:2px 4px;flex-shrink:0}
+:root[data-theme="dark"] .push-prompt.is-on{background:linear-gradient(120deg,#14301d,#10271a);border-color:#245c36}
+:root[data-theme="dark"] .push-state-badge.on{background:#1d4d2c;color:#a9e8bf}
+:root[data-theme="dark"] .push-state-badge.off{background:#3d2757;color:#cdbce4}
+:root[data-theme="dark"] .push-state-badge.blocked{background:#4d1d1d;color:#f3b4b4}
 @media (max-width:640px){.push-prompt-actions{width:100%}.push-allow-btn{flex:1}.push-panel-row .push-allow-btn{flex:none}}
 .toast{position:fixed;right:22px;bottom:22px;background:#15803D;color:#fff;border-radius:12px;padding:13px 18px;font-size:14px;font-weight:600;box-shadow:0 14px 40px rgba(34,16,53,.35);z-index:200}
 .toast.err{background:#B91C1C;max-width:min(520px,90vw)}

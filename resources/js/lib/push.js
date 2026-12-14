@@ -62,48 +62,109 @@ function urlBase64ToUint8Array(base64String) {
 // message: the old version swallowed errors and returned 'off', so a
 // blocked key fetch or a failed subscribe looked exactly like
 // nothing happening at all (Round 2, item 25).
+// serviceWorker.ready never resolves when registration failed, so
+// awaiting it bare left the Allow button spinning forever with no
+// message (the second-phone "button does nothing" report).
+function withTimeout(promise, ms) {
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms)),
+    ]);
+}
+
+async function requestPermission() {
+    try {
+        return await Notification.requestPermission();
+    } catch {
+        // Older Safari only supports the callback form.
+        return new Promise((resolve) => Notification.requestPermission(resolve));
+    }
+}
+
 export async function enablePush() {
+    if (!pushSupported()) {
+        throw new Error('This browser cannot show notifications. Try Chrome on a phone or computer.');
+    }
     // Ask FIRST, inside the tap: fetching the key before asking
     // spends the user gesture, and some browsers then refuse to
-    // show the permission prompt at all.
-    const permission = await Notification.requestPermission();
+    // show the permission prompt at all. When permission is
+    // already blocked the browser shows NO popup and answers
+    // 'denied' at once - the caller must say so, never stay silent.
+    const permission = await requestPermission();
     if (permission === 'denied') return 'denied';
-    if (permission !== 'granted') return 'off';
-    const reg = (await registerPushWorker()) || (await navigator.serviceWorker.ready);
-    const keyRes = await fetch('/push/public-key', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-    if (!keyRes.ok) throw new Error('Could not reach the notification service. Please try again.');
-    const { key } = await keyRes.json();
-    if (!key) throw new Error('Notifications are not set up on the server yet.');
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-        sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(key),
-        });
+    if (permission !== 'granted') return 'off'; // dismissed / not given
+    let reg = await registerPushWorker();
+    if (!reg) {
+        try {
+            reg = await withTimeout(navigator.serviceWorker.ready, 8000);
+        } catch {
+            throw new Error('Could not start notifications on this browser. Reload the page and try again.');
+        }
     }
-    const res = await fetch('/push/subscribe', {
-        method: 'POST',
-        headers: csrfHeaders(),
-        credentials: 'same-origin',
-        body: JSON.stringify(sub.toJSON()),
+    let key;
+    try {
+        const keyRes = await fetch('/push/public-key', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+        if (!keyRes.ok) throw new Error('bad response');
+        ({ key } = await keyRes.json());
+    } catch {
+        throw new Error('Could not reach the notification service. Please try again.');
+    }
+    if (!key) throw new Error('Notifications are not set up on the server yet.');
+    const subscribe = () => reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(key),
     });
+    let sub;
+    try {
+        sub = await reg.pushManager.getSubscription();
+        if (!sub) sub = await subscribe();
+    } catch (e) {
+        // A stale subscription made with an old server key makes
+        // subscribe() throw InvalidStateError forever; drop it and
+        // subscribe fresh once before giving up.
+        try {
+            const stale = await reg.pushManager.getSubscription();
+            if (stale) await stale.unsubscribe();
+            sub = await subscribe();
+        } catch {
+            throw new Error('Could not turn on notifications on this device. Please try again.');
+        }
+    }
+    let res;
+    try {
+        res = await fetch('/push/subscribe', {
+            method: 'POST',
+            headers: csrfHeaders(),
+            credentials: 'same-origin',
+            body: JSON.stringify(sub.toJSON()),
+        });
+    } catch {
+        throw new Error('Could not save your notification setting. Please try again.');
+    }
     if (!res.ok) throw new Error('Could not save your notification setting. Please try again.');
     return 'on';
 }
 
 export async function disablePush() {
+    if (!pushSupported()) return 'unsupported';
+    let reg;
     try {
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.getSubscription();
-        if (sub) {
-            await fetch('/push/unsubscribe', {
-                method: 'POST',
-                headers: csrfHeaders(),
-                credentials: 'same-origin',
-                body: JSON.stringify({ endpoint: sub.endpoint }),
-            });
-            await sub.unsubscribe();
-        }
-    } catch { /* already off */ }
+        reg = await withTimeout(navigator.serviceWorker.ready, 8000);
+    } catch {
+        throw new Error('Could not turn off notifications. Reload the page and try again.');
+    }
+    const sub = await reg.pushManager.getSubscription().catch(() => null);
+    if (!sub) return 'off';
+    try {
+        await fetch('/push/unsubscribe', {
+            method: 'POST',
+            headers: csrfHeaders(),
+            credentials: 'same-origin',
+            body: JSON.stringify({ endpoint: sub.endpoint }),
+        });
+        await sub.unsubscribe();
+    } catch {
+        throw new Error('Could not turn off notifications. Please try again.');
+    }
     return 'off';
 }
