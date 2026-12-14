@@ -645,10 +645,31 @@ def local_incoming(cid, caller):
     return {"play": "scalenow/ac-unmatched"}
 
 
+def seat_online(endpoint):
+    """True/False from ARI endpoint state; None when ARI cannot say
+    (then we still try the originate - a check must never block a
+    call that might have rung). qualify_frequency=30 on the seat AOR
+    keeps this state honest within ~30s of a dead registration."""
+    try:
+        ep = ari("GET", f"/endpoints/PJSIP/{endpoint}")
+        return ep.get("state") == "online"
+    except Exception as e:
+        log("INCOMING seat state check failed", endpoint, e)
+        return None
+
+
 def on_incoming_start(channel):
     cid = channel["id"]
     caller = (channel.get("caller") or {}).get("number", "")
     log("INCOMING", cid, "from", caller)
+    # Ringback WITHOUT answering: answering here (the old code did
+    # ari_answer before originating the seat leg) started charging
+    # the caller the instant they dialled, while the browser phone
+    # had not even rung - owner, 2026-12-14: "call received, money
+    # cut, but no call came to my browser". The caller is answered
+    # in on_leg_up, only when the seat actually picks up. Ringing
+    # first also covers the app lookup below, which can take seconds.
+    ari_ring(cid)
     status, body = app_post("/api/pbx/incoming", {"asterisk_id": cid, "phone": caller})
     if not status:
         body = local_incoming(cid, caller)
@@ -658,9 +679,21 @@ def on_incoming_start(channel):
     if body.get("ring") and seat_endpoint:
         m = re.match(r"seat-(\d+)", seat_endpoint)
         call.biz = int(m.group(1)) if m else None
-        ari_answer(cid)
+        if seat_online(seat_endpoint) is False:
+            # Nobody is registered to ring: end as a missed call
+            # WITHOUT answering, so the caller is not charged for
+            # silence. The app row stays no_answer (missed).
+            log("INCOMING seat offline, missed", cid, seat_endpoint)
+            call.cause = "no_answer"
+            report_end(call, 19)
+            ari_hangup(cid)
+            return
         try:
-            leg = ari_originate(f"PJSIP/{seat_endpoint}", "inleg", timeout=int(body.get("ring_sec", 30)))
+            # caller_id = the customer's number, so the browser
+            # popup shows who is calling, not the seat's own name.
+            leg = ari_originate(f"PJSIP/{seat_endpoint}", "inleg",
+                                caller_id=caller or None,
+                                timeout=int(body.get("ring_sec", 30)))
         except Exception as e:
             log("INCOMING seat originate failed", cid, e)
             report_end(call, 27)
@@ -668,6 +701,10 @@ def on_incoming_start(channel):
             return
         call.leg_id = leg["id"]
         register(call)
+        # Caller keeps hearing ringback; on_leg_up answers + bridges
+        # when the seat picks up. Seat decline/timeout destroys the
+        # leg, ChannelDestroyed reports the end (missed) and hangs
+        # the caller up - still unanswered, still uncharged.
         return
     if body.get("play"):
         ari_answer(cid)

@@ -297,6 +297,9 @@ function bindSession(sess, direction) {
 }
 
 function bindIncoming(sess) {
+    // Already on a call: refuse busy instead of clobbering the live
+    // session state (the bridge then ends the caller as missed).
+    if (session) { try { sess.terminate({ status_code: 486, reason_phrase: 'Busy Here' }); } catch { /* ignore */ } return; }
     const phone = sess.remote_identity?.uri?.user || '';
     bindSession(sess, 'in');
     setState({ direction: 'in', phone, phase: 'ringing', incomingInfo: null, callLogId: null });
@@ -372,7 +375,10 @@ async function refreshResult() {
 export async function answerIncoming() {
     if (session && state.direction === 'in') {
         try { await grabMic(); } catch { try { session.terminate(); } catch { /* ignore */ } return; }
-        session.answer({ mediaConstraints: { audio: true, video: false }, mediaStream: micStream });
+        // pcConfig iceServers []: same reason as dialWithApp - an
+        // unreachable STUN server stalls ICE and the answer never
+        // reaches the PBX, so the caller stays unanswered.
+        session.answer({ mediaConstraints: { audio: true, video: false }, mediaStream: micStream, pcConfig: { iceServers: [] } });
         setState({ phase: 'in_call', answeredAt: Date.now() });
     }
 }
