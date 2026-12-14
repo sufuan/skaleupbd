@@ -677,19 +677,6 @@ def local_incoming(cid, caller):
     return {"ring_then_hangup": True}
 
 
-def seat_online(endpoint):
-    """True/False from ARI endpoint state; None when ARI cannot say
-    (then we still try the originate - a check must never block a
-    call that might have rung). qualify_frequency=30 on the seat AOR
-    keeps this state honest within ~30s of a dead registration."""
-    try:
-        ep = ari("GET", f"/endpoints/PJSIP/{endpoint}")
-        return ep.get("state") == "online"
-    except Exception as e:
-        log("INCOMING seat state check failed", endpoint, e)
-        return None
-
-
 def on_incoming_start(channel):
     cid = channel["id"]
     caller = (channel.get("caller") or {}).get("number", "")
@@ -727,14 +714,14 @@ def on_incoming_start(channel):
     if body.get("ring") and seat_endpoint:
         m = re.match(r"seat-(\d+)", seat_endpoint)
         call.biz = int(m.group(1)) if m else None
-        if seat_online(seat_endpoint) is False:
-            # Do NOT reject on qualify state: a WSS seat can show
-            # offline to OPTIONS qualify while its contact is live
-            # and reachable (owner 2026-12-14: browser open, call
-            # cut in seconds, never rang). Always originate -
-            # Asterisk itself fails fast if no contact exists, and
-            # the leg-destroyed path then ends it missed, uncharged.
-            log("INCOMING seat qualify offline, originating anyway", cid, seat_endpoint)
+        # No seat_online/qualify gate, ever: ARI endpoint state lies
+        # for WSS seats - 2026-12-14 21:07 the bridge logged "no
+        # seat registered - rejecting" while pjsip show contacts
+        # had seat-4 Avail, so the browser never rang and the call
+        # cut in seconds. Always originate the seat leg and let
+        # Asterisk decide: if no contact exists it fails fast and
+        # the leg-destroyed path ends it missed, uncharged.
+        log("INCOMING originating seat leg", cid, seat_endpoint)
         try:
             # caller_id = the customer's number, so the browser
             # popup shows who is calling, not the seat's own name.
