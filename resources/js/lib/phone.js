@@ -105,11 +105,12 @@ let keepaliveTimer = null;
 function startKeepalive(myUa) {
     if (keepaliveTimer) clearInterval(keepaliveTimer);
     // Belt and braces with the 120s expiry: a REGISTER refresh every
-    // 45s while the tab is visible keeps mobile NAT/WSS from idling
-    // out. Hidden tabs are throttled by the browser anyway; the wake
-    // hook reconnects on return.
+    // 45s keeps mobile NAT/WSS from idling out. Runs in hidden tabs
+    // too (owner 2026-12-14: tab open but minimized / other app in
+    // front must still receive calls) - the browser throttles hidden
+    // timers to about once a minute, still inside the 120s expiry.
     keepaliveTimer = setInterval(() => {
-        if (ua !== myUa || session || document.visibilityState === 'hidden') return;
+        if (ua !== myUa || session) return;
         try { myUa.register(); } catch { /* reconnect path handles it */ }
     }, 45000);
 }
@@ -292,8 +293,47 @@ function bindSession(sess, direction) {
             refreshResult();
         }
     };
-    sess.on('ended', finish);
-    sess.on('failed', finish);
+    sess.on('ended', () => { stopRingtone(); finish(); });
+    sess.on('failed', () => { stopRingtone(); finish(); });
+}
+
+// Incoming alert while the tab is minimized / another app is in
+// front: a looping ringtone (WebAudio, no asset needed), vibration
+// on mobile, and a flashing tab title. The Web Push sent by the
+// server is the other half; this covers the already-open tab.
+let ringCtx = null;
+let ringTimer = null;
+let savedTitle = null;
+function ringBurst() {
+    try {
+        ringCtx = ringCtx || new (window.AudioContext || window.webkitAudioContext)();
+        if (ringCtx.state === 'suspended') ringCtx.resume().catch(() => {});
+        const t = ringCtx.currentTime;
+        [0, 0.35].forEach((off) => {
+            const osc = ringCtx.createOscillator();
+            const gain = ringCtx.createGain();
+            osc.frequency.value = 1046;
+            gain.gain.setValueAtTime(0.0001, t + off);
+            gain.gain.exponentialRampToValueAtTime(0.25, t + off + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.3);
+            osc.connect(gain).connect(ringCtx.destination);
+            osc.start(t + off);
+            osc.stop(t + off + 0.32);
+        });
+    } catch { /* autoplay policy: push + vibrate still alert */ }
+    try { navigator.vibrate?.([300, 150, 300]); } catch { /* unsupported */ }
+}
+function startRingtone(phone) {
+    stopRingtone();
+    if (savedTitle === null) savedTitle = document.title;
+    document.title = `Incoming call ${phone} - Scalenow Bd`;
+    ringBurst();
+    ringTimer = setInterval(ringBurst, 2000);
+}
+function stopRingtone() {
+    if (ringTimer) { clearInterval(ringTimer); ringTimer = null; }
+    try { navigator.vibrate?.(0); } catch { /* unsupported */ }
+    if (savedTitle !== null) { document.title = savedTitle; savedTitle = null; }
 }
 
 function bindIncoming(sess) {
@@ -303,6 +343,7 @@ function bindIncoming(sess) {
     const phone = sess.remote_identity?.uri?.user || '';
     bindSession(sess, 'in');
     setState({ direction: 'in', phone, phase: 'ringing', incomingInfo: null, callLogId: null });
+    startRingtone(phone);
     api(`/call-center/incoming?phone=${encodeURIComponent(phone)}`)
         .then(({ ok, body }) => { if (ok && session === sess) setState({ incomingInfo: body, name: body?.name || '' }); })
         .catch(() => {});
@@ -373,6 +414,7 @@ async function refreshResult() {
 }
 
 export async function answerIncoming() {
+    stopRingtone();
     if (session && state.direction === 'in') {
         try { await grabMic(); } catch { try { session.terminate(); } catch { /* ignore */ } return; }
         // pcConfig iceServers []: same reason as dialWithApp - an
@@ -384,6 +426,7 @@ export async function answerIncoming() {
 }
 
 export function hangupPhone() {
+    stopRingtone();
     const id = state.callLogId;
     if (session) { try { session.terminate(); } catch { /* ignore */ } }
     if (id) api(`/call-center/call/${id}/hangup`, { method: 'POST' }).catch(() => {});
@@ -401,6 +444,7 @@ export function sendDtmfPhone(digit) {
 }
 
 export function clearPhoneCall() {
+    stopRingtone();
     stopPoll();
     setState({ phase: 'idle', direction: null, phone: '', name: '', callLogId: null, answeredAt: null, muted: false, incomingInfo: null, error: '', lastResult: null });
 }

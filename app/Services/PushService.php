@@ -27,7 +27,7 @@ class PushService
         return $key ? (string) $key : null;
     }
 
-    public function sendToUser(int $userId, string $title, string $body, string $url): void
+    public function sendToUser(int $userId, string $title, string $body, string $url, array $opts = []): void
     {
         $public = $this->publicKey();
         $private = MetaGraphService::decrypt($this->settings->get('push.vapid_private'));
@@ -47,12 +47,12 @@ class PushService
                 'privateKey' => $private,
             ],
         ]);
-        $payload = json_encode([
+        $payload = json_encode(array_merge([
             'title' => $title,
             'body' => $body,
             'url' => $url,
             'icon' => '/favicon.ico',
-        ]);
+        ], $opts));
 
         foreach ($subs as $sub) {
             try {
@@ -61,7 +61,15 @@ class PushService
                     'publicKey' => $sub->public_key,
                     'authToken' => $sub->auth_token,
                     'contentEncoding' => 'aes128gcm',
-                ]), $payload);
+                ]), $payload, [
+                    // A ringing call is worthless after the ring window:
+                    // high urgency wakes a minimized phone at once, and
+                    // a short TTL stops a stale 'incoming call' landing
+                    // minutes later.
+                    'TTL' => (int) ($opts['ttl'] ?? 86400),
+                    'urgency' => $opts['urgency'] ?? 'normal',
+                    'topic' => $opts['tag'] ?? null,
+                ]);
             } catch (\Throwable) {
                 continue; // one bad browser must not stop the others
             }

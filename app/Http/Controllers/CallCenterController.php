@@ -96,22 +96,23 @@ class CallCenterController extends Controller
      * phone went unanswered and nobody has talked to them since.
      * Returns one row per phone, longest-waiting first.
      */
-    public static function pendingCallbacks(int $biz, ?int $limit = null): array
+    public static function pendingCallbacks(?int $biz, ?int $limit = null): array
     {
-        $logs = CallLog::where('business_id', $biz)->finished()->latest('created_at')->limit(500)->get();
+        $logs = CallLog::when($biz !== null, fn ($q) => $q->where('business_id', $biz))->finished()->latest('created_at')->latest('id')->limit(500)->get();
         $byPhone = [];
         foreach ($logs as $l) {
-            $byPhone[$l->phone][] = $l;
+            $byPhone[$l->business_id.':'.$l->phone][] = $l;
         }
         $rows = [];
-        foreach ($byPhone as $phone => $list) {
+        foreach ($byPhone as $key => $list) {
+            $phone = $list[0]->phone;
             $latest = $list[0];
             if (! in_array($latest->outcome, self::MISSED, true)) {
                 continue;
             }
             $order = $latest->order_id
-                ? Order::where('business_id', $biz)->find($latest->order_id)
-                : Order::where('business_id', $biz)->where('customer_phone', $phone)->latest()->first();
+                ? Order::where('business_id', $latest->business_id)->find($latest->order_id)
+                : Order::where('business_id', $latest->business_id)->where('customer_phone', $phone)->latest()->first();
             $rows[] = [
                 'phone' => $phone,
                 'name' => $order?->customer_name,
@@ -233,7 +234,29 @@ class CallCenterController extends Controller
     public function missed(Request $request): Response
     {
         $biz = $this->biz($request);
-        $rows = self::pendingCallbacks($biz);
+        // Platform admin outside any shop: missed calls from EVERY
+        // shop, plus unmatched incoming callers (no shop could be
+        // attributed on the shared 096 number, so only the admin
+        // sees them - a seller must never see another shop's or an
+        // unknown caller's number). A seller sees only own shop.
+        $adminAll = $request->user()?->is_platform_admin
+            && \App\Support\ShopContext::id($request) <= 0;
+        $rows = self::pendingCallbacks($adminAll ? null : $biz);
+        if ($adminAll) {
+            $unmatched = \App\Models\PbxUnmatchedCall::latest('created_at')->limit(200)->get()
+                ->groupBy('phone');
+            foreach ($unmatched as $phone => $list) {
+                $latest = $list->first();
+                $rows[] = [
+                    'phone' => $phone, 'name' => 'Unknown caller', 'order_id' => null,
+                    'invoice' => null, 'tries' => $list->count(),
+                    'last_try_at' => $latest->created_at,
+                    'last_try' => DhakaTime::fmt($latest->created_at, 'd M, h:i A'),
+                    'waiting' => $latest->created_at?->diffForHumans(),
+                ];
+            }
+            usort($rows, fn ($a, $b) => $a['last_try_at'] <=> $b['last_try_at']);
+        }
 
         return Inertia::render('CallCenter/Missed', [
             'pbx' => $this->pbxConfig($biz),

@@ -24,11 +24,12 @@ class SendWebPushJob implements ShouldQueue
         public string $title,
         public string $body,
         public string $url,
+        public array $opts = [],
     ) {
     }
 
     public function handle(PushService $push): void
     {
-        $push->sendToUser($this->userId, $this->title, $this->body, $this->url);
+        $push->sendToUser($this->userId, $this->title, $this->body, $this->url, $this->opts);
     }
 }

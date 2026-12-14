@@ -2,6 +2,7 @@
 
 namespace App\Services\Pbx;
 
+use App\Jobs\SendWebPushJob;
 use App\Models\CallBalanceHold;
 use App\Models\CallLog;
 use App\Models\Order;
@@ -298,6 +299,27 @@ class CallService
 
         if (! $ringable) {
             $this->afterFinalize($log->fresh(), null);
+        } elseif ($holder) {
+            // Tab open but minimized / other app in front (owner
+            // 2026-12-14): the SIP INVITE alone does not surface on
+            // mobile, so push a ringing alert to the seat holder's
+            // browsers. Sent synchronously (queue delay would outlast
+            // the 30s ring) and never allowed to break the call.
+            try {
+                $order = $m['order_id'] ? Order::find($m['order_id']) : null;
+                $who = trim(($order?->customer_name ? $order->customer_name.' · ' : '').$phone);
+                SendWebPushJob::dispatchSync($holder->id, 'Incoming call', $who, '/call-center', [
+                    'tag' => 'incoming-call-'.$log->id,
+                    'requireInteraction' => true,
+                    'renotify' => true,
+                    'vibrate' => [300, 150, 300, 150, 300],
+                    'focusOnly' => true,
+                    'urgency' => 'high',
+                    'ttl' => 45,
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('incoming push failed', ['call_log_id' => $log->id, 'error' => $e->getMessage()]);
+            }
         }
 
         return $this->incomingPayload($log->fresh());
@@ -356,6 +378,21 @@ class CallService
             PbxEvent::remember($aid, 'incoming', $response);
 
             return $response;
+        }
+
+        // An unmatched incoming caller has no CallLog row (no shop
+        // could be attributed); its ended event is still a real
+        // missed call, recorded in pbx_unmatched_calls and shown
+        // to the platform admin. Acknowledge it instead of 404ing,
+        // so the outbox pull does not log a refusal every time.
+        if ($type === 'ended' && ! CallLog::where('asterisk_id', $aid)->exists()
+            && PbxUnmatchedCall::where('asterisk_id', $aid)->exists()) {
+            if (! PbxEvent::claim($aid, 'ended', 0)) {
+                return PbxEvent::recall($aid, 'ended') ?? ['ok' => true, 'duplicate' => true];
+            }
+            PbxEvent::remember($aid, 'ended', ['ok' => true, 'unmatched' => true]);
+
+            return ['ok' => true, 'unmatched' => true];
         }
 
         $log = $this->resolve($aid, isset($e['call_log_id']) ? (int) $e['call_log_id'] : null);
@@ -626,7 +663,11 @@ class CallService
             $answered = $log->state === 'in_call';
             $sec = $answered && $log->answered_at ? min($this->s->maxCallSec(), (int) $log->answered_at->diffInSeconds(now())) : 0;
             Log::warning('PBX reaper finalising a stuck call', ['call_log_id' => $log->id, 'state' => $log->state]);
-            $this->finalize($log, $answered, $sec, 'failed');
+            // An unanswered incoming call closed by the reaper is
+            // a missed call, never 'failed' - otherwise it would
+            // vanish from Missed Calls when the end event is lost.
+            $cause = (! $answered && $log->direction === 'in') ? 'no_answer' : 'failed';
+            $this->finalize($log, $answered, $sec, $cause);
             $this->tasks->raise("reap-{$log->id}", 'A call was closed by the safety check', "Call #{$log->id} never reported its end. It was closed automatically; check the calling server.", (int) $log->business_id);
             $n++;
         }
