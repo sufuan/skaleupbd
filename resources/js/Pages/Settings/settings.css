@@ -48,4 +48,26 @@
 .setx-col-item.act{background:#EDE9FE;color:#6D28D9;font-weight:700}
 .setx-col-foot{border-top:1px solid #F1F5F9;margin-top:14px;padding-top:10px}
 .setx-body{flex:1;min-width:0}
-@media(max-width:900px){.setx-wrap{flex-direction:column}.setx-col{width:100%;position:static;max-height:none}}
+.setx-back{display:none}
+.setx-chev{display:none;margin-left:auto;color:#B6A8C9;flex-shrink:0}
+@media(max-width:900px){
+ .setx-wrap{flex-direction:column;gap:0}
+ .setx-col{width:100%;position:static;max-height:none;border:none;border-radius:0;padding:4px 2px;background:transparent}
+ .setx-col h2{font-size:22px;margin:2px 4px 12px}
+ .setx-col .inp{height:46px;border-radius:12px;font-size:15px}
+ .setx-col-sec{margin:20px 4px 8px;font-size:12px}
+ .setx-col-item{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:8px;font-size:15.5px;font-weight:600;min-height:56px}
+ .setx-col-item.act{background:#EDE9FE;border-color:#DDD6FE}
+ .setx-chev{display:block}
+ .setx-col-foot{border-top:none}
+ .setx-body{width:100%}
+ /* One screen at a time on phone: list XOR content */
+ .setx-m-list .setx-body{display:none}
+ .setx-m-content .setx-col{display:none}
+ .setx-back{display:inline-flex;align-items:center;gap:4px;background:none;border:none;font-family:inherit;font-size:15.5px;font-weight:700;color:#6D28D9;padding:8px 4px 12px;cursor:pointer}
+ .setx-head h1{font-size:21px}
+ .setx-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+ .setx-tabs::-webkit-scrollbar{display:none}
+ .setx-tab{white-space:nowrap}
+ .setx-card{padding:16px}
+}

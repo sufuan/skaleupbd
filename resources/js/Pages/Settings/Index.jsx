@@ -1465,12 +1465,16 @@ export default function SettingsIndex({ group: initial = 'home', totpEnabled = f
     useEffect(() => { pick(initial); }, [initial]);
     useEffect(() => { document.body.classList.add('setx-rail'); return () => document.body.classList.remove('setx-rail'); }, []);
     const [colQ, setColQ] = useState('');
+    // Mobile: Settings opens as a full-screen submenu list; tapping an
+    // item opens its content full-screen with a back button (desktop
+    // keeps rail + column, both visible - CSS decides).
+    const [mView, setMView] = useState('list');
     const pageId = group === 'staff' ? 'staff' : group === 'features' ? 'features' : group === 'home' ? 'home' : (tab || group);
-    const go = (gid, tid) => { setGroup(gid); const ng = groups.find((x) => x.id === gid); setTab(tid || ng?.tabs[0]?.[0]); };
+    const go = (gid, tid) => { setGroup(gid); const ng = groups.find((x) => x.id === gid); setTab(tid || ng?.tabs[0]?.[0]); setMView('content'); window.scrollTo(0, 0); };
     return (
         <AppLayout>
             <Head title={t(g.label)} />
-            <div className="setx-wrap">
+            <div className={`setx-wrap setx-m-${mView}`}>
             <div className="setx-col">
                 <h2>{t('Settings')}</h2>
                 <input className="inp" placeholder={t('Search settings')} value={colQ} onChange={(e) => setColQ(e.target.value)} />
@@ -1479,16 +1483,20 @@ export default function SettingsIndex({ group: initial = 'home', totpEnabled = f
                     if (!vis.length) return null;
                     return (<div key={sec}><div className="setx-col-sec">{t(sec)}</div>
                         {vis.map(([id, label, gid, tid]) => (
-                            <button key={id} className={`setx-col-item ${pageId === id || (id === 'ai' && group === 'ai') ? 'act' : ''}`} onClick={() => go(gid, tid)}>{t(label)}</button>
+                            <button key={id} className={`setx-col-item ${pageId === id || (id === 'ai' && group === 'ai') ? 'act' : ''}`} onClick={() => go(gid, tid)}><span>{t(label)}</span><svg className="setx-chev" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6" /></svg></button>
                         ))}</div>);
                 })}
-                {isPlatform && <div><div className="setx-col-sec">{t('Platform')}</div><button className={`setx-col-item ${group === 'packages' ? 'act' : ''}`} onClick={() => go('packages')}>{t('Seller Packages')}</button></div>}
+                {isPlatform && <div><div className="setx-col-sec">{t('Platform')}</div><button className={`setx-col-item ${group === 'packages' ? 'act' : ''}`} onClick={() => go('packages')}><span>{t('Seller Packages')}</span></button></div>}
                 <div className="setx-col-foot">
                     <Link className="setx-col-item" href="/support">{t('Help & Support')}</Link>
                     <div className="setx-col-item" style={{ cursor: 'default', color: 'var(--mut)' }}>{t('Scalenow Bd')} · {t('Updates')}</div>
                 </div>
             </div>
             <div className="setx-body">
+            <button type="button" className="setx-back" onClick={() => { setMView('list'); window.scrollTo(0, 0); }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
+                {t('Settings')}
+            </button>
             <div className="setx-head"><h1>{t(g.label)}</h1>{GROUP_SUB[group] && <p>{t(GROUP_SUB[group])}</p>}</div>
             {g.tabs.length > 0 && (
                 <div className="setx-tabs">
