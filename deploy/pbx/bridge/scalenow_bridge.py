@@ -316,20 +316,36 @@ APP_HEADERS = {
 
 
 def app_post(path, payload, timeout=20):
-    try:
-        r = requests.post(APP_URL + path, json=payload,
-                          headers={**APP_HEADERS, "X-Pbx-Secret": SECRET},
-                          timeout=timeout)
+    # One retry: the app host's cPGuard intermittently resets this
+    # server's POSTs (connection reset by peer), and a single reset
+    # used to kill the incoming lookup outright. Every app endpoint
+    # is safe to re-send: events are claim-first by (asterisk_id,
+    # type), incoming is idempotent by asterisk_id, and authorize
+    # re-checks the same seat token. Retry only transport failures
+    # and firewall-ish HTTP answers, never a real app refusal.
+    for attempt in (1, 2):
         try:
-            body = r.json()
-        except ValueError:
-            body = {}
-        if r.status_code >= 400:
-            log("APP", path, "HTTP", r.status_code, str(body)[:200])
-        return r.status_code, body
-    except requests.RequestException as e:
-        log("APP", path, "UNREACHABLE", e)
-        return 0, {}
+            r = requests.post(APP_URL + path, json=payload,
+                              headers={**APP_HEADERS, "X-Pbx-Secret": SECRET},
+                              timeout=timeout)
+            try:
+                body = r.json()
+            except ValueError:
+                body = {}
+            if r.status_code >= 400:
+                log("APP", path, "HTTP", r.status_code, str(body)[:200])
+                if attempt == 1 and (r.status_code in (403, 429)
+                                     or r.status_code >= 500):
+                    time.sleep(0.5)
+                    continue
+            return r.status_code, body
+        except requests.RequestException as e:
+            log("APP", path, "UNREACHABLE", e,
+                "(retrying once)" if attempt == 1 else "(giving up)")
+            if attempt == 1:
+                time.sleep(0.5)
+                continue
+            return 0, {}
 
 
 def app_event(payload):
@@ -686,9 +702,25 @@ def on_incoming_start(channel):
     # in on_leg_up, only when the seat actually picks up. Ringing
     # first also covers the app lookup below, which can take seconds.
     ari_ring(cid)
-    status, body = app_post("/api/pbx/incoming", {"asterisk_id": cid, "phone": caller})
-    if not status:
+    # Short timeout: app_post already retries once, and the caller is
+    # hearing ringback - the lookup must not eat the whole ring time
+    # before the directory fallback gets its chance.
+    status, body = app_post("/api/pbx/incoming",
+                            {"asterisk_id": cid, "phone": caller}, timeout=8)
+    if not status or status >= 400 or not body:
+        # App unreachable / firewall answer / empty body: match the
+        # caller against the synced directory and ring that seat
+        # anyway instead of rejecting the call.
         body = local_incoming(cid, caller)
+    elif not body.get("ring"):
+        # App answered but gave no seat to ring (unmatched, seat
+        # missing, or a challenge page that parsed as JSON). If the
+        # synced directory knows this caller, ring that seat rather
+        # than hanging up on a known customer.
+        _, entry = directory.lookup(caller)
+        if entry:
+            log("INCOMING app gave no seat, directory match wins", cid, caller)
+            body = local_incoming(cid, caller)
     call = Call("incoming", cid)
     register(call)
     seat_endpoint = body.get("seat_endpoint")
