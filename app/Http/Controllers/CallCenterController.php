@@ -742,13 +742,23 @@ class CallCenterController extends Controller
     public function recentCalls(Request $request): JsonResponse
     {
         $biz = $this->biz($request);
-        $logs = CallLog::where('business_id', $biz)->finished()->latest('created_at')->limit(60)->get();
+        // Admin outside any shop dials against the fallback shop, but
+        // his calls inside a viewed shop belong to that shop - outside
+        // a shop he sees recent numbers across shops (admin sees all).
+        // 'ending' counts too: a just-hung-up call must appear at once,
+        // not only after the bridge event sync finalises it.
+        $logs = CallLog::query()
+            ->when(! ($request->user()?->is_platform_admin && \App\Support\ShopContext::id($request) <= 0),
+                fn ($q) => $q->where('business_id', $biz))
+            ->whereIn('state', ['done', 'ending'])
+            ->whereNotNull('phone')->where('phone', '!=', '')
+            ->latest('created_at')->limit(60)->get();
         $seen = [];
         $rows = [];
         foreach ($logs as $l) {
             if (isset($seen[$l->phone])) continue;
             $seen[$l->phone] = true;
-            $order = Order::where('business_id', $biz)->where('customer_phone', $l->phone)->latest()->first();
+            $order = Order::where('business_id', $l->business_id)->where('customer_phone', $l->phone)->latest()->first();
             $rows[] = [
                 'phone' => $l->phone,
                 'name' => $order?->customer_name,
