@@ -20,9 +20,14 @@ const KEYS = [
 
 export default function PhoneHost() {
     const [st, setSt] = useState(getPhoneState());
-    const [padOpen, setPadOpen] = useState(false);
+    // Pad state survives remounts (Inertia navigation / outside tap):
+    // number typed is never lost.
+    const [padOpen, setPadOpenState] = useState(() => sessionStorage.getItem('ccb-pad') === '1');
+    const setPadOpen = (v) => { setPadOpenState(v); sessionStorage.setItem('ccb-pad', v ? '1' : '0'); };
     const [tab, setTab] = useState('keypad');
-    const [num, setNum] = useState('');
+    const [num, setNumState] = useState(() => sessionStorage.getItem('ccb-num') || '');
+    const setNum = (v) => setNumState((prev) => { const n = typeof v === 'function' ? v(prev) : v; sessionStorage.setItem('ccb-num', n); return n; });
+    const [dialing, setDialing] = useState(false);
     const [recent, setRecent] = useState([]);
     const [hostCall, setHostCall] = useState(false);
     const [dialErr, setDialErr] = useState('');
@@ -67,8 +72,11 @@ export default function PhoneHost() {
     const who = `${st.name || customer?.name || st.incomingInfo?.name || ''}${(st.name || customer?.name || st.incomingInfo?.name) ? ' · ' : ''}${st.phone}`;
 
     const dial = async (phone) => {
-        setDialErr('');
+        if (dialing) return;
+        setDialing(true);
+        setDialErr(st.registered ? '' : t('Phone is connecting...'));
         const r = await dialWithApp({ phone: String(phone).trim() });
+        setDialing(false);
         if (!r.ok) { setDialErr(r.message); return; }
         setHostCall(true);
         setPadOpen(false);
@@ -105,7 +113,7 @@ export default function PhoneHost() {
                                     {dialErr && <p className="ccb-err">{dialErr}</p>}
                                     <div className="ccb-padfoot">
                                         <button type="button" className="ccb-clear" onClick={() => setNum('')}>{t('Clear')}</button>
-                                        <button type="button" className="ccb-callbtn" disabled={num.replace(/\D/g, '').length < 11} onClick={() => dial(num)} aria-label={t('Call')}>{phoneSvg}</button>
+                                        <button type="button" className="ccb-callbtn" disabled={dialing || num.replace(/\D/g, '').length < 11} onClick={() => dial(num)} aria-label={t('Call')}>{phoneSvg}</button>
                                         <button type="button" className="ccb-back" onClick={() => setNum((n) => n.slice(0, -1))} aria-label={t('Backspace')}>
                                             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z" /><path d="m12 9 6 6M18 9l-6 6" /></svg>
                                         </button>

@@ -101,16 +101,62 @@ function attachRemote(sess) {
     } catch { /* older engines */ }
 }
 
-/** Fetch the seat config once and register the UA. Safe to call repeatedly. */
+let reconnectTimer = null;
+let reconnectDelay = 1000;
+let wakeHooked = false;
+
+function scheduleReconnect(forceFreshConfig = false) {
+    if (session) return;
+    if (reconnectTimer) return;
+    const delay = reconnectDelay;
+    reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+    reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        reconnectPhone(forceFreshConfig);
+    }, delay);
+}
+
+/** Tear down a dead UA and build a fresh one (fresh config optional). */
+export function reconnectPhone(forceFreshConfig = false) {
+    if (session) return Promise.resolve(true);
+    const old = ua;
+    ua = null;
+    initPromise = null;
+    if (forceFreshConfig) config = null;
+    setState({ registered: false });
+    try { old?.stop(); } catch { /* ignore */ }
+    return ensurePhone();
+}
+
+function hookWake() {
+    if (wakeHooked || typeof document === 'undefined') return;
+    wakeHooked = true;
+    const wake = () => {
+        if (document.visibilityState === 'hidden' || session) return;
+        if (!state.registered) { reconnectDelay = 1000; reconnectPhone(); }
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('focus', wake);
+    window.addEventListener('online', wake);
+}
+
+/** Fetch the seat config and register the UA. Safe to call repeatedly;
+ *  a failed init is never cached, so the next call retries. */
 export function ensurePhone() {
+    hookWake();
     if (initPromise) return initPromise;
     initPromise = (async () => {
-        const { ok, body } = await api('/call-center/phone-config');
-        if (!ok || !body?.enabled || !body.config) { setState({ ready: false }); return false; }
-        config = body.config;
         try {
+            const { ok, body } = await api('/call-center/phone-config');
+            if (!ok || !body?.enabled || !body.config) {
+                setState({ ready: false });
+                initPromise = null;
+                scheduleReconnect();
+                return false;
+            }
+            config = body.config;
             const socket = new JsSIP.WebSocketInterface(config.wss_url);
-            ua = new JsSIP.UA({
+            const myUa = new JsSIP.UA({
                 sockets: [socket],
                 uri: `sip:${config.username}@${config.sip_domain}`,
                 password: config.password,
@@ -118,32 +164,52 @@ export function ensurePhone() {
                 register: true,
                 register_expires: 600,
                 session_timers: false,
+                connection_recovery_min_interval: 2,
+                connection_recovery_max_interval: 30,
             });
-            ua.on('registered', () => setState({ registered: true }));
-            ua.on('unregistered', () => setState({ registered: false }));
-            ua.on('registrationFailed', () => {
+            ua = myUa;
+            myUa.on('registered', () => { reconnectDelay = 1000; setState({ registered: true }); });
+            myUa.on('unregistered', () => { setState({ registered: false }); scheduleReconnect(); });
+            myUa.on('disconnected', () => { setState({ registered: false }); scheduleReconnect(); });
+            myUa.on('registrationFailed', () => {
                 setState({ registered: false });
-                // Seat password may have rotated: drop cached config
-                // and re-register with a fresh one instead of failing
-                // every call until page refresh.
-                const old = ua;
-                ua = null;
-                initPromise = null;
-                try { old.stop(); } catch { /* ignore */ }
-                setTimeout(() => ensurePhone(), 1000);
+                // Seat password may have rotated: fresh config, backoff.
+                scheduleReconnect(true);
             });
-            ua.on('newRTCSession', (e) => {
+            myUa.on('newRTCSession', (e) => {
                 if (e.originator === 'remote') bindIncoming(e.session);
             });
-            ua.start();
+            myUa.start();
             setState({ ready: true, extension: config.username || '' });
             return true;
         } catch {
             setState({ ready: false });
+            initPromise = null;
+            scheduleReconnect();
             return false;
         }
     })();
     return initPromise;
+}
+
+/** Wait until registered, force-reconnecting dead sockets instead of
+ *  passively refusing. Resolves true when registered. */
+export async function waitRegistered(timeoutMs = 20000) {
+    const deadline = Date.now() + timeoutMs;
+    let forcedAt = 0;
+    while (Date.now() < deadline) {
+        if (state.registered && ua) return true;
+        if (!ua || !initPromise) await ensurePhone();
+        // Socket looks dead (no registration after 4s): rebuild UA.
+        if (!state.registered && Date.now() - forcedAt > 4000) {
+            forcedAt = Date.now();
+            reconnectDelay = 1000;
+            if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+            await reconnectPhone();
+        }
+        await new Promise((r) => setTimeout(r, 400));
+    }
+    return state.registered;
 }
 
 let micStream = null;
@@ -221,18 +287,11 @@ function bindIncoming(sess) {
 
 /** Ask the app first (money + record), then place the SIP call. */
 export async function dialWithApp({ phone, orderId = null, name = '' }) {
-    const ready = await ensurePhone();
-    if (!ready || !ua) return { ok: false, message: 'The browser phone is not ready.' };
-    if (!state.registered) {
-        // After a hangup the registration can drop; re-register and
-        // wait for it instead of refusing the next dial.
-        try { ua.register(); } catch { /* ignore */ }
-        const deadline = Date.now() + 15000;
-        while (!state.registered && Date.now() < deadline) {
-            await new Promise((r) => setTimeout(r, 500));
-        }
-    }
-    if (!state.registered) return { ok: false, message: 'The phone is still connecting. Please wait a few seconds and try again.' };
+    await ensurePhone();
+    // Registration drops on idle WSS / phone sleep: force-reconnect
+    // and wait, instead of refusing with "still connecting".
+    if (!state.registered) await waitRegistered(20000);
+    if (!ua || !state.registered) return { ok: false, message: 'The phone could not connect. Check your internet and try again.' };
     if (session) return { ok: false, message: 'Another call is already running.' };
     try {
         await grabMic();
