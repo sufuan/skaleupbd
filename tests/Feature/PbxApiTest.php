@@ -161,6 +161,31 @@ class PbxApiTest extends TestCase
         $this->assertTrue(PbxUnmatchedCall::where('asterisk_id', 't-in2')->exists());
     }
 
+    public function test_incoming_rings_seat_row_user_even_when_staff_id_setting_differs(): void
+    {
+        // Live 2026-12-14: seat-4's browser was registered as the
+        // platform admin (outside the shop) while pbx.{biz}.staff_id
+        // pointed at the shop owner. Matcher returned the business
+        // but ringable=false -> seat_endpoint=null -> bridge hung up
+        // "no seat to ring". The seat row user must ring regardless.
+        $admin = User::create([
+            'name' => 'Platform Admin', 'email' => 'admin-'.uniqid().'@example.com',
+            'password' => bcrypt('password123'), 'role' => 'admin',
+            'business_id' => null, 'is_platform_admin' => true,
+        ]);
+        app(\App\Services\Pbx\SeatService::class)->ensure($this->biz->id, $admin->id);
+        // staff_id setting still points at the owner (set in shop()).
+
+        $this->pbx('/api/pbx/incoming', ['asterisk_id' => 't-in-admin', 'phone' => '01922222222'])
+            ->assertOk()->assertJsonPath('match', true)->assertJsonPath('ring', true)
+            ->assertJsonPath('business_id', $this->biz->id)
+            ->assertJsonPath('seat_endpoint', 'seat-'.$this->biz->id);
+
+        $log = CallLog::where('asterisk_id', 't-in-admin')->firstOrFail();
+        $this->assertSame('ringing', $log->state);
+        $this->assertSame($admin->id, (int) $log->staff_id);
+    }
+
     public function test_dtmf_press_1_approves_the_order_over_the_api(): void
     {
         $product = Product::create(['business_id' => $this->biz->id, 'name' => 'API Panjabi', 'sku' => 'API-'.uniqid(), 'price' => 500, 'cost' => 300, 'stock_qty' => 10]);

@@ -273,9 +273,16 @@ class CallService
 
         $biz = $m['business_id'];
         $seat = PbxSeat::where('business_id', $biz)->first();
-        $holderId = $this->s->seatUserId($biz);
-        $holder = $holderId ? User::where('id', $holderId)->where('business_id', $biz)->first() : null;
-        $ringable = $seat && $holder && (int) $seat->user_id === (int) $holder->id && $this->s->bridgeConfigured();
+        // The seat row is the source of truth for who rings. The
+        // pbx.{biz}.staff_id setting can point at someone else (or
+        // nobody) while the browser is registered as the seat row's
+        // user - e.g. platform admin (user 1, no business) holding
+        // seat-4 - and gating on the setting made matched incoming
+        // calls return seat_endpoint=null, so the bridge hung up
+        // "no seat to ring" while the browser sat registered
+        // (owner 2026-12-14). Seat user may live outside the shop.
+        $holder = $seat ? User::find((int) $seat->user_id) : null;
+        $ringable = $seat && $holder && $this->s->bridgeConfigured();
 
         $log = CallLog::create([
             'business_id' => $biz,
