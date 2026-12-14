@@ -66,8 +66,19 @@ class MissedIncomingTest extends TestCase
         $this->assertContains('01700000007', array_column($rows, 'phone'));
     }
 
+    /** A second seat shop disables the sole-shop unknown-caller fallback. */
+    private function secondSeatShop(): void
+    {
+        $biz2 = Business::create(['name' => 'Shop2', 'public_id' => 's2-'.uniqid(), 'status' => 'approved']);
+        $user2 = User::create(['name' => 'Owner2', 'email' => 'o2-'.uniqid().'@example.com', 'password' => bcrypt('password123'), 'role' => 'admin', 'business_id' => $biz2->id, 'is_owner' => true]);
+        app(SettingsService::class)->set("pbx.{$biz2->id}.number", '09639224864');
+        app(SettingsService::class)->set("pbx.{$biz2->id}.staff_id", $user2->id);
+        app(\App\Services\Pbx\SeatService::class)->ensure($biz2->id, $user2->id);
+    }
+
     public function test_unmatched_caller_visible_to_admin_only_and_ended_acknowledged(): void
     {
+        $this->secondSeatShop();
         $this->pbx('/api/pbx/incoming', ['asterisk_id' => 'm-in2', 'phone' => '01911111111'])
             ->assertOk()->assertJsonPath('match', false);
         $this->assertTrue(PbxUnmatchedCall::where('asterisk_id', 'm-in2')->exists());
@@ -98,6 +109,7 @@ class MissedIncomingTest extends TestCase
 
     public function test_sidebar_badge_counts_missed_for_admin_outside_shop(): void
     {
+        $this->secondSeatShop();
         $this->pbx('/api/pbx/incoming', ['asterisk_id' => 'm-in4', 'phone' => '01700000007'])->assertOk();
         $this->pbx('/api/pbx/events', ['type' => 'ended', 'asterisk_id' => 'm-in4', 'answered' => false, 'duration_sec' => 0, 'cause' => 'no_answer'])->assertOk();
         $this->pbx('/api/pbx/incoming', ['asterisk_id' => 'm-in5', 'phone' => '01922222222'])->assertOk();

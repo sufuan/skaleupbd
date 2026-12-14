@@ -110,16 +110,27 @@ class PbxSync
             }
         }
 
+        // Every shop with a real seat row + PBX number, whatever its
+        // package: incoming routing is never package-gated.
+        $seatShops = PbxSeat::query()->pluck('business_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn (int $id) => $this->s->number($id) !== '')
+            ->values();
+
         $entries = [];
         foreach ($winner as $phone => $biz) {
-            if ($this->s->number($biz) === '') {
-                continue; // shop has no PBX configured
+            if (! $seatShops->contains($biz)) {
+                continue; // no seat to ring / no PBX configured
             }
-            $endpoint = PbxSeat::endpointFor($biz);
-            if ($endpoint === '') {
-                continue;
-            }
-            $entries[$phone] = ['business_id' => $biz, 'seat_endpoint' => $endpoint];
+            $entries[$phone] = ['business_id' => $biz, 'seat_endpoint' => PbxSeat::endpointFor($biz)];
+        }
+
+        // Sole seat shop: unknown callers ring it (same rule as
+        // IncomingMatcher::soleSeatShop). '*' is the bridge's
+        // fallback key; with 2+ shops it is never sent.
+        if ($seatShops->count() === 1) {
+            $biz = $seatShops->first();
+            $entries['*'] = ['business_id' => $biz, 'seat_endpoint' => PbxSeat::endpointFor($biz)];
         }
 
         return $this->bridge->pushDirectory($entries) ? count($entries) : 0;

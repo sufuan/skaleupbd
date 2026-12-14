@@ -153,6 +153,9 @@ class PbxApiTest extends TestCase
             ->assertOk()->assertJsonPath('match', true)->assertJsonPath('ring', true)
             ->assertJsonPath('seat_endpoint', 'seat-'.$this->biz->id);
 
+        // Second seat shop: sole-shop unknown-caller fallback off.
+        [$biz2, $owner2] = $this->shop('Second');
+        app(\App\Services\Pbx\SeatService::class)->ensure($biz2->id, $owner2->id);
         $this->pbx('/api/pbx/incoming', ['asterisk_id' => 't-in2', 'phone' => '01911111111'])
             ->assertOk()->assertJsonPath('match', false);
         $this->assertTrue(PbxUnmatchedCall::where('asterisk_id', 't-in2')->exists());
@@ -193,6 +196,9 @@ class PbxApiTest extends TestCase
         $this->assertSame(1, CallLog::where('asterisk_id', 't-ev-in1')->where('direction', 'in')->count());
 
         // An unknown caller is logged once as unmatched, never as a call.
+        // (Second seat shop first: sole-shop fallback would ring it.)
+        [$biz2, $owner2] = $this->shop('Second');
+        app(\App\Services\Pbx\SeatService::class)->ensure($biz2->id, $owner2->id);
         $this->pbx('/api/pbx/events', ['type' => 'incoming', 'asterisk_id' => 't-ev-in2', 'phone' => '01911111111'])
             ->assertOk()->assertJsonPath('match', false);
         $this->assertTrue(PbxUnmatchedCall::where('asterisk_id', 't-ev-in2')->exists());

@@ -83,17 +83,22 @@ class PbxSyncTest extends TestCase
 
     public function test_directory_push_sends_the_match_winners(): void
     {
+        $seat = new \App\Models\PbxSeat(['business_id' => $this->biz->id, 'user_id' => $this->owner->id, 'endpoint' => 'seat-'.$this->biz->id]);
+        $seat->setPassword('seat-pass');
+        $seat->save();
         Order::create(['business_id' => $this->biz->id, 'invoice_no' => 'SYNC-1', 'customer_name' => 'Sync Buyer', 'customer_phone' => '01700000009', 'customer_address' => 'Dhaka', 'status' => 'Pending', 'source' => 'WEB', 'subtotal' => 500, 'delivery_charge' => 60, 'grand_total' => 560]);
 
-        Http::fake(['bridge.invalid/*' => Http::response(['ok' => true, 'entries' => 1])]);
+        Http::fake(['bridge.invalid/*' => Http::response(['ok' => true, 'entries' => 2])]);
 
-        $this->assertSame(1, app(PbxSync::class)->pushDirectory());
+        // Winner entry + sole-seat-shop '*' fallback for unknown callers.
+        $this->assertSame(2, app(PbxSync::class)->pushDirectory());
         Http::assertSent(function (Request $request) {
             $entries = $request->data()['entries'] ?? [];
 
             return str_contains($request->url(), '/v1/directory')
                 && ($entries['01700000009']['business_id'] ?? null) === $this->biz->id
-                && ($entries['01700000009']['seat_endpoint'] ?? null) === 'seat-'.$this->biz->id;
+                && ($entries['01700000009']['seat_endpoint'] ?? null) === 'seat-'.$this->biz->id
+                && ($entries['*']['seat_endpoint'] ?? null) === 'seat-'.$this->biz->id;
         });
     }
 }

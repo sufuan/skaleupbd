@@ -3,6 +3,7 @@
 namespace App\Services\Pbx;
 
 use App\Models\CallLog;
+use App\Models\PbxSeat;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -41,13 +42,39 @@ class IncomingMatcher
         }
 
         $order = $this->openOrder($phone, $since, null) ?? $this->openOrder($phone, null, null);
+        if ($order) {
+            return ['business_id' => (int) $order->business_id, 'order_id' => (int) $order->id];
+        }
 
-        return $order ? ['business_id' => (int) $order->business_id, 'order_id' => (int) $order->id] : null;
+        // Unknown caller on the shared number. With several shops
+        // ringing one would leak another shop's customer, so no
+        // fallback then. But while exactly ONE shop has a seat +
+        // PBX number (owner test calls, first pilot seller), that
+        // shop is the only possible destination - ring it instead
+        // of dying unmatched. Package never gates incoming routing:
+        // a seat that exists rings, whatever the pack says.
+        $biz = $this->soleSeatShop();
+
+        return $biz !== null ? ['business_id' => $biz, 'order_id' => null] : null;
+    }
+
+    /** The only shop with a seat row and a PBX number, else null. */
+    public function soleSeatShop(): ?int
+    {
+        $shops = PbxSeat::query()->pluck('business_id')
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn (int $id) => $this->s->number($id) !== '')
+            ->values();
+
+        return $shops->count() === 1 ? $shops->first() : null;
     }
 
     private function openOrder(string $phone, $since, ?int $biz): ?object
     {
-        $q = DB::table('orders')->where('customer_phone', $phone)
+        // Orders store the phone as typed (+8801..., 8801..., 01...);
+        // the caller arrives normalized. Match every stored shape.
+        $variants = [$phone, '88'.$phone, '+88'.$phone];
+        $q = DB::table('orders')->whereIn('customer_phone', $variants)
             ->whereNotIn('status', self::CLOSED_STATUSES)
             ->when($since !== null, fn ($q) => $q->where('created_at', '>=', $since));
         if ($biz !== null) {

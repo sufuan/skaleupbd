@@ -273,7 +273,9 @@ class Directory:
     def _clean(entries):
         out = {}
         for phone, e in (entries or {}).items():
-            p = normalize_bd(phone)
+            # "*" = sole-seat-shop fallback for unknown callers; the
+            # app only sends it while exactly one shop can ring.
+            p = "*" if phone == "*" else normalize_bd(phone)
             if p and isinstance(e, dict) and e.get("seat_endpoint") and e.get("business_id") is not None:
                 out[p] = {"business_id": int(e["business_id"]), "seat_endpoint": str(e["seat_endpoint"])}
         return out
@@ -293,7 +295,9 @@ class Directory:
     def lookup(self, raw_phone):
         p = normalize_bd(raw_phone)
         with self.lock:
-            return (p, self.entries.get(p)) if p else (None, None)
+            if not p:
+                return (None, None)
+            return (p, self.entries.get(p) or self.entries.get("*"))
 
 
 outbox = Outbox(OUTBOX_FILE)
