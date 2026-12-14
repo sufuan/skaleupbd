@@ -29,6 +29,11 @@ const idle = () => ({
     ready: false, registered: false, phase: 'idle', direction: null,
     phone: '', name: '', callLogId: null, answeredAt: null, muted: false,
     incomingInfo: null, error: '', lastResult: null, micInfo: null, extension: '',
+    // Ringing incoming call known from the app row before the SIP
+    // INVITE lands (seat registration dropped while minimized):
+    // the popup shows from this alone, Answer queues until the
+    // bridge's seat-leg retry INVITE arrives.
+    pendingIncoming: null, answerQueued: false,
 });
 
 /**
@@ -175,7 +180,12 @@ function hookWake() {
     if (wakeHooked || typeof document === 'undefined') return;
     wakeHooked = true;
     const wake = () => {
-        if (document.visibilityState === 'hidden' || session) return;
+        if (document.visibilityState === 'hidden') return;
+        // Opening the browser must show a ringing call at once
+        // (owner 2026-12-14), without tapping the notification:
+        // poll immediately on wake, not just on the 2s tick.
+        pollPendingIncoming();
+        if (session) return;
         wakeRegister();
     };
     document.addEventListener('visibilitychange', wake);
@@ -192,10 +202,57 @@ function hookWake() {
     } catch { /* no SW: visibility/focus hooks still apply */ }
 }
 
+let pendingPollTimer = null;
+let pendingPollBusy = false;
+/**
+ * Poll for a ringing incoming call every 2s while the tab is
+ * visible. The SIP INVITE alone is not enough: registration drops
+ * while minimized, so on reopening the browser the caller may
+ * already be ringing with no INVITE in hand. The app row is the
+ * truth - show the popup from it, re-register so the bridge's
+ * 25s seat-leg retry lands here, and let Answer queue.
+ */
+export async function pollPendingIncoming() {
+    if (pendingPollBusy || typeof document === 'undefined') return;
+    if (document.visibilityState === 'hidden') return;
+    if (session) {
+        if (state.pendingIncoming) setState({ pendingIncoming: null });
+        return;
+    }
+    pendingPollBusy = true;
+    try {
+        const { ok, body } = await api('/call-center/incoming/pending');
+        if (!ok || session) return;
+        const call = body?.call || null;
+        if (call) {
+            const isNew = state.pendingIncoming?.id !== call.id;
+            if (isNew) {
+                setState({ pendingIncoming: call, answerQueued: false });
+                startRingtone(call.phone || '');
+                wakeRegister(true);
+            }
+        } else if (state.pendingIncoming) {
+            // Caller gave up / call ended elsewhere: popup down.
+            setState({ pendingIncoming: null, answerQueued: false });
+            stopRingtone();
+            dropMic();
+        }
+    } catch { /* next tick retries */ } finally {
+        pendingPollBusy = false;
+    }
+}
+
+function startPendingPoll() {
+    if (pendingPollTimer) return;
+    pollPendingIncoming();
+    pendingPollTimer = setInterval(pollPendingIncoming, 2000);
+}
+
 /** Fetch the seat config and register the UA. Safe to call repeatedly;
  *  a failed init is never cached, so the next call retries. */
 export function ensurePhone() {
     hookWake();
+    startPendingPoll();
     if (initPromise) return initPromise;
     initPromise = (async () => {
         try {
@@ -378,8 +435,15 @@ function bindIncoming(sess) {
     if (session) { try { sess.terminate({ status_code: 486, reason_phrase: 'Busy Here' }); } catch { /* ignore */ } return; }
     const phone = sess.remote_identity?.uri?.user || '';
     bindSession(sess, 'in');
-    setState({ direction: 'in', phone, phase: 'ringing', incomingInfo: null, callLogId: null });
-    startRingtone(phone);
+    const queued = state.answerQueued;
+    setState({ direction: 'in', phone, phase: 'ringing', incomingInfo: null, callLogId: state.pendingIncoming?.id || null, pendingIncoming: null, answerQueued: false });
+    if (queued) {
+        // Owner already tapped Answer on the pending popup before
+        // the INVITE landed: connect now, no second tap.
+        answerIncoming();
+    } else {
+        startRingtone(phone);
+    }
     api(`/call-center/incoming?phone=${encodeURIComponent(phone)}`)
         .then(({ ok, body }) => { if (ok && session === sess) setState({ incomingInfo: body, name: body?.name || '' }); })
         .catch(() => {});
@@ -451,8 +515,17 @@ async function refreshResult() {
 
 export async function answerIncoming() {
     stopRingtone();
+    if (!session && state.pendingIncoming) {
+        // Popup came from the app row, INVITE not here yet: queue
+        // the answer, grab the mic now (user gesture), and force
+        // re-register so the bridge retry INVITE lands in seconds.
+        setState({ answerQueued: true });
+        wakeRegister(true);
+        try { await grabMic(); } catch { setState({ answerQueued: false }); }
+        return;
+    }
     if (session && state.direction === 'in') {
-        try { await grabMic(); } catch { try { session.terminate(); } catch { /* ignore */ } return; }
+        try { if (!micStream) await grabMic(); } catch { try { session.terminate(); } catch { /* ignore */ } return; }
         // pcConfig iceServers []: same reason as dialWithApp - an
         // unreachable STUN server stalls ICE and the answer never
         // reaches the PBX, so the caller stays unanswered.
@@ -463,6 +536,15 @@ export async function answerIncoming() {
 
 export function hangupPhone() {
     stopRingtone();
+    if (!session && state.pendingIncoming) {
+        // Decline before the INVITE landed: kill the caller leg
+        // through the app so the bridge stops retrying.
+        const pendingId = state.pendingIncoming.id;
+        setState({ pendingIncoming: null, answerQueued: false });
+        dropMic();
+        api(`/call-center/call/${pendingId}/hangup`, { method: 'POST' }).catch(() => {});
+        return;
+    }
     const id = state.callLogId;
     if (session) { try { session.terminate(); } catch { /* ignore */ } }
     if (id) api(`/call-center/call/${id}/hangup`, { method: 'POST' }).catch(() => {});
@@ -482,5 +564,5 @@ export function sendDtmfPhone(digit) {
 export function clearPhoneCall() {
     stopRingtone();
     stopPoll();
-    setState({ phase: 'idle', direction: null, phone: '', name: '', callLogId: null, answeredAt: null, muted: false, incomingInfo: null, error: '', lastResult: null });
+    setState({ phase: 'idle', direction: null, phone: '', name: '', callLogId: null, answeredAt: null, muted: false, incomingInfo: null, error: '', lastResult: null, pendingIncoming: null, answerQueued: false });
 }

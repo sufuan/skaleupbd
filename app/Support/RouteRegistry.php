@@ -299,6 +299,7 @@ class RouteRegistry
         'callcenter.call.status' => ['shop', 'callcenter', 'view'],
         'callcenter.call.hangup' => ['shop', 'callcenter', 'edit'],
         'callcenter.incoming' => ['shop', 'callcenter', 'view'],
+        'callcenter.incoming.pending' => ['shop', 'callcenter', 'view'],
         'callcenter.recent' => ['shop', 'callcenter', 'view'],
         'callcenter.recording' => ['shop', 'callcenter', 'view'],
         'callcenter.auto.toggle' => ['shop', 'callcenter', 'edit'],

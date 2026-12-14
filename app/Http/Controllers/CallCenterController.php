@@ -593,6 +593,12 @@ class CallCenterController extends Controller
 
     private function scopedLog(Request $request, int $id): CallLog
     {
+        // Platform admin outside any shop sees calls across shops
+        // (same rule as recent/pending); seller stays own-shop only.
+        if ($request->user()?->is_platform_admin && \App\Support\ShopContext::id($request) <= 0) {
+            return CallLog::findOrFail($id);
+        }
+
         return CallLog::where('business_id', $this->biz($request))->findOrFail($id);
     }
 
@@ -759,6 +765,44 @@ class CallCenterController extends Controller
                 'total' => (float) $o->grand_total, 'date' => DhakaTime::fmt($o->created_at, 'd M, h:i A'),
             ])->values(),
         ]);
+    }
+
+    /**
+     * A ringing incoming call right now, for the browser popup.
+     * Owner 2026-12-14: opening the browser must immediately show
+     * the incoming call - not depend on tapping the push
+     * notification. The seat registration drops while the tab is
+     * minimized, so the SIP INVITE may not have landed yet even
+     * though the caller is ringing (bridge retries the seat leg
+     * for 25s); the frontend polls this every 2s while visible
+     * and shows the popup from the row alone. Only fresh ringing
+     * rows count - a stale row the reaper has not closed yet must
+     * never resurrect a dead call on screen.
+     */
+    public function pendingIncoming(Request $request): JsonResponse
+    {
+        $biz = $this->biz($request);
+        $log = CallLog::query()
+            ->when(! ($request->user()?->is_platform_admin && \App\Support\ShopContext::id($request) <= 0),
+                fn ($q) => $q->where('business_id', $biz))
+            ->where('direction', 'in')
+            ->where('state', 'ringing')
+            ->where('created_at', '>=', now()->subSeconds(60))
+            ->latest('id')
+            ->first();
+        if ($log === null) {
+            return response()->json(['call' => null]);
+        }
+        $name = Order::where('business_id', $log->business_id)
+            ->where('customer_phone', $log->phone)->latest()->value('customer_name');
+
+        return response()->json(['call' => [
+            'id' => $log->id,
+            'business_id' => (int) $log->business_id,
+            'phone' => $log->phone,
+            'name' => $name,
+            'age_sec' => max(0, (int) $log->created_at->diffInSeconds(now())),
+        ]]);
     }
 
     /** Recent numbers for the PBX Phone dial pad Recent tab. */

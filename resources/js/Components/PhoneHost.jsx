@@ -57,14 +57,26 @@ export default function PhoneHost() {
     }, [padOpen, tab]);
 
     // Customer + order auto-load for the number on the call.
+    const callPhone = st.phone || st.pendingIncoming?.phone || '';
     useEffect(() => {
-        if (!hostCall || !st.phone) return;
-        fetch(`/call-center/incoming?phone=${encodeURIComponent(st.phone)}`, { headers: { Accept: 'application/json' } })
+        if (!hostCall || !callPhone) return;
+        fetch(`/call-center/incoming?phone=${encodeURIComponent(callPhone)}`, { headers: { Accept: 'application/json' } })
             .then((r) => r.json()).then(setCustomer).catch(() => {});
-    }, [hostCall, st.phone]);
+    }, [hostCall, callPhone]);
     useEffect(() => { if (talking && hostCall) setModalOpen(true); }, [talking, hostCall]);
 
-    if (!st.ready) return <audio ref={setAudioRef} autoPlay style={{ display: 'none' }} />;
+    const pending = !['dialing', 'ringing', 'in_call'].includes(st.phase) ? st.pendingIncoming : null;
+    const pendingBar = pending && (
+        <CallBar
+            title={t('Incoming PBX Call')} extension={st.extension}
+            who={`${pending.name ? `${pending.name} · ` : ''}${pending.phone || ''}`}
+            stateLabel={st.answerQueued ? t('Connecting…') : t('Incoming')} stateCls="info" timerText="0:00"
+            onAnswer={st.answerQueued ? undefined : () => { setHostCall(true); setResolved(false); answerIncoming(); }}
+            onEnd={() => hangupPhone()} endTitle={t('Decline')}
+        />
+    );
+
+    if (!st.ready) return <><audio ref={setAudioRef} autoPlay style={{ display: 'none' }} />{pendingBar}</>;
 
     const inCall = ['dialing', 'ringing', 'in_call'].includes(st.phase);
     const incoming = st.direction === 'in' && st.phase === 'ringing';
@@ -136,6 +148,8 @@ export default function PhoneHost() {
                     )}
                 </>
             )}
+
+            {pendingBar}
 
             {incoming && (
                 <CallBar
