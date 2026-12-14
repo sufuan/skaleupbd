@@ -23,7 +23,7 @@ const GROUPS = [
     { id: 'business', label: 'Business Settings', tabs: [['profile', 'Business Profile'], ['merchant', 'Merchant Profile']] },
     { id: 'api', label: 'API Connection', tabs: [['courier', 'Courier Integration'], ['channels', 'Messaging Channels'], ['app', 'App Integration'], ['website', 'Website Integration'], ['gateway', 'Payment Gateway']] },
     { id: 'calls', label: 'Calls & Orders', tabs: [['sources', 'Order Sources'], ['templates', 'Templates'], ['pbx', 'PBX & Auto Call']] },
-    { id: 'ai', label: 'AI & Auto Reply', tabs: [['brain', 'Rule Brain'], ['ailvl', 'AI Reply'], ['negotiation', 'Price & Negotiation'], ['knowledge', 'Knowledge']] },
+    { id: 'ai', label: 'AI & Auto Reply', tabs: [['training', 'AI Training'], ['brain', 'Rule Brain'], ['ailvl', 'AI Reply'], ['negotiation', 'Price & Negotiation'], ['knowledge', 'Knowledge']] },
     { id: 'security', label: 'Security & Records', tabs: [['devices', 'Device Approvals'], ['records', 'Deletion Logs & History'], ['advanced', 'Advanced Settings']] },
 ];
 
@@ -98,6 +98,7 @@ const SEARCH_INDEX = [
     ['order sources', 'calls', 'sources', 'Order Sources'],
     ['templates sms invoice slip', 'calls', 'templates', 'Templates'],
     ['pbx call auto call minutes', 'calls', 'pbx', 'PBX & Auto Call'],
+    ['ai training shop rules saved q&a delivery test teach', 'ai', 'training', 'AI Training'],
     ['ai rule brain reply', 'ai', 'brain', 'Rule Brain'],
     ['ai reply level model', 'ai', 'ailvl', 'AI Reply'],
     ['negotiation price discount', 'ai', 'negotiation', 'Price & Negotiation'],
@@ -184,7 +185,7 @@ const SETTINGS_PAGES = [
         ['home', 'Settings Dashboard', 'home', null],
         ['gateway', 'Payment Gateway', 'api', 'gateway'],
         ['pbx', 'PBX & Auto Call', 'calls', 'pbx'],
-        ['ai', 'AI & Auto Reply', 'ai', 'brain'],
+        ['ai', 'AI & Auto Reply', 'ai', 'training'],
     ]],
 ];
 function FeaturesMenu({ m2 }) {
@@ -735,6 +736,10 @@ function Ai({ tab, ai, hasShop = true }) {
         const res = await fetch('/settings/ai-rules/test', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify({ text: testText }) });
         setTestResult(await res.json());
     };
+    if (tab === 'training') {
+        if (!hasShop) return <ShopScopeNotice />;
+        return <AiTraining ai={ai} />;
+    }
     if (tab === 'ailvl') {
         return <><AiReplyForm ai={ai} /><TalkerForm ai={ai} /><BehaviorForm ai={ai} /></>;
     }
@@ -781,6 +786,111 @@ function Ai({ tab, ai, hasShop = true }) {
             )}
         </div>
     );
+}
+
+/* AI Training: one simple screen, 4 boxes. It only feeds facts to the
+   Rule Brain underneath - the brain still decides every reply. */
+function AiTraining({ ai }) {
+    const tr = ai?.training || {};
+    const rules = tr.shop_rules || [];
+    const qa = (ai?.knowledge || []).filter((e) => e.title !== 'Delivery & COD');
+    const ruleForm = useForm({ rule: '' });
+    const qaForm = useForm({ title: '', body: '' });
+    const delivery = useForm({ delivery_inside: tr.delivery_inside ?? 60, delivery_outside: tr.delivery_outside ?? 120 });
+    const [question, setQuestion] = useState('');
+    const [answer, setAnswer] = useState(null);
+    const [teach, setTeach] = useState('');
+    const [busy, setBusy] = useState(false);
+    const runTest = async () => {
+        if (!question.trim()) return;
+        setBusy(true); setAnswer(null);
+        const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        try {
+            const res = await fetch('/settings/ai-training/test', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': token, 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify({ text: question }) });
+            setAnswer(await res.json());
+        } catch { setAnswer({ matched: false, note: t('Check failed - try again') }); }
+        setBusy(false);
+    };
+    return (<>
+        <div className="card"><h3>{t('Shop Rules')}</h3>
+            <div className="card-sub">{t('Write your shop rules in plain words - the AI follows them when it replies')}</div>
+            {rules.map((r, i) => (
+                <div key={i} className="conn-row"><div style={{ flex: 1 }}>{r}</div>
+                    <button type="button" className="btn" onClick={async () => { if (await confirmDialog(t('Delete this rule?'))) router.delete(`/settings/ai-training/rules/${i}`, { preserveScroll: true }); }}>{t('Delete')}</button>
+                </div>
+            ))}
+            {rules.length === 0 && <div className="sm mut">{t('No shop rules yet - add the first one below, e.g. Free delivery on 2+ items')}</div>}
+            <form onSubmit={(e) => { e.preventDefault(); ruleForm.post('/settings/ai-training/rules', { preserveScroll: true, onSuccess: () => ruleForm.reset() }); }} className="flex mt8" style={{ gap: 8 }}>
+                <input className="inp" style={{ flex: 1 }} placeholder={t('e.g. Free delivery on 2+ items')} value={ruleForm.data.rule} onChange={(e) => ruleForm.setData('rule', e.target.value)} required />
+                <button type="submit" className="btn pri">{t('Add')}</button>
+            </form>
+            <div className="flex mt8" style={{ gap: 8, alignItems: 'center' }}>
+                <button type="button" className="btn" onClick={() => router.post('/settings/ai-training/learn', {}, { preserveScroll: true })}>{t('Learn from past chats')}</button>
+                <span className="sm mut">{t('The AI reads past customer chats and staff replies, then suggests rules - nothing is added unless you approve it')}</span>
+            </div>
+            {(tr.suggestions || []).map((s, i) => (
+                <div key={i} className="rule-card">
+                    <div className="sm mut">{s.type === 'rule' ? t('Suggested shop rule') : t('Suggested saved answer')}</div>
+                    {s.type === 'rule'
+                        ? <div className="b mt8">{s.rule}</div>
+                        : <><div className="b mt8">{s.question}</div><div className="sm mt8">{s.answer}</div></>}
+                    <div className="flex mt8" style={{ gap: 8 }}>
+                        <button type="button" className="btn pri" onClick={() => router.post(`/settings/ai-training/suggestions/${i}/approve`, {}, { preserveScroll: true })}>{t('Approve')}</button>
+                        <button type="button" className="btn" onClick={() => router.post(`/settings/ai-training/suggestions/${i}/reject`, {}, { preserveScroll: true })}>{t('Reject')}</button>
+                    </div>
+                </div>
+            ))}
+        </div>
+
+        <div className="card" style={{ marginTop: 16 }}><h3>{t('Saved Q&A')}</h3>
+            <div className="card-sub">{t('Teach question and answer once - the AI reuses it for every customer')}</div>
+            {qa.map((e) => (
+                <div key={e.id} className="rule-card">
+                    <div className="b">{e.title}</div>
+                    <div className="sm mt8">{e.body}</div>
+                    <div className="flex mt8"><span className="spacer" />
+                        <button type="button" className="btn" onClick={async () => { if (await confirmDialog(t('Delete this answer?'))) router.delete(`/settings/ai-knowledge/${e.id}`, { preserveScroll: true }); }}>{t('Delete')}</button>
+                    </div>
+                </div>
+            ))}
+            {qa.length === 0 && <div className="sm mut">{t('No saved answers yet')}</div>}
+            <form onSubmit={(e) => { e.preventDefault(); qaForm.post('/settings/ai-knowledge', { preserveScroll: true, onSuccess: () => qaForm.reset() }); }} className="rule-card">
+                <div className="frow"><label className="fl">{t('Customer asks')}</label><input className="inp" value={qaForm.data.title} onChange={(e) => qaForm.setData('title', e.target.value)} required /></div>
+                <div className="frow"><label className="fl">{t('AI replies')}</label><textarea className="inp" rows="2" value={qaForm.data.body} onChange={(e) => qaForm.setData('body', e.target.value)} required /></div>
+                <SaveBar />
+            </form>
+        </div>
+
+        <form onSubmit={(e) => { e.preventDefault(); delivery.post('/settings/ai-training/profile', { preserveScroll: true }); }}>
+            <div className="card" style={{ marginTop: 16 }}><h3>{t('Delivery Charges')}</h3>
+                <div className="card-sub">{t('The AI quotes exactly these charges - same charges your orders use')}</div>
+                <div className="frow"><label className="fl">{t('Inside Dhaka (৳)')}</label><input className="inp" type="number" min="0" value={delivery.data.delivery_inside} onChange={(e) => delivery.setData('delivery_inside', e.target.value)} required /></div>
+                <div className="frow"><label className="fl">{t('Outside Dhaka (৳)')}</label><input className="inp" type="number" min="0" value={delivery.data.delivery_outside} onChange={(e) => delivery.setData('delivery_outside', e.target.value)} required /></div>
+                <SaveBar />
+            </div>
+        </form>
+
+        <div className="card" style={{ marginTop: 16 }}><h3>{t('Test')}</h3>
+            <div className="card-sub">{t('Ask like a customer and see what the AI would reply')}</div>
+            <div className="flex" style={{ gap: 8 }}>
+                <input className="inp" style={{ flex: 1 }} placeholder={t('e.g. Delivery charge koto?')} value={question} onChange={(e) => setQuestion(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') runTest(); }} />
+                <button type="button" className="btn pri" disabled={busy} onClick={runTest}>{t('Ask')}</button>
+            </div>
+            {answer && (
+                <div className="rule-card mt8">
+                    {answer.matched
+                        ? <><div className="sm">{answer.reply}</div>
+                            <div className="sm mut mt8">{answer.verified ? t('Money figures verified against live data') : t('Money figures did NOT match - this would be held as a flagged draft')}</div></>
+                        : <div className="sm">{answer.note}</div>}
+                    <div className="b" style={{ marginTop: 14 }}>{t('Wrong answer? Teach the right one')}</div>
+                    <textarea className="inp mt8" rows="2" placeholder={t('Write the correct answer')} value={teach} onChange={(e) => setTeach(e.target.value)} />
+                    <div className="flex mt8"><span className="spacer" />
+                        <button type="button" className="btn pri" disabled={!teach.trim()} onClick={() => router.post('/settings/ai-training/teach', { question, answer: teach }, { preserveScroll: true, onSuccess: () => { setTeach(''); runTest(); } })}>{t('Save & teach')}</button>
+                    </div>
+                </div>
+            )}
+        </div>
+    </>);
 }
 
 function RuleRow({ rule }) {

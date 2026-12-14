@@ -164,6 +164,14 @@ class RouteRegistry
         'settings.aiTalker.test' => ['shop', 'settings', 'edit'],
         'settings.aiNegotiation' => ['shop', 'settings', 'edit'],
         'settings.aiBehavior' => ['shop', 'settings', 'edit'],
+        'settings.aiTraining.rules.store' => ['shop', 'settings', 'edit'],
+        'settings.aiTraining.rules.destroy' => ['shop', 'settings', 'edit'],
+        'settings.aiTraining.profile' => ['shop', 'settings', 'edit'],
+        'settings.aiTraining.test' => ['shop', 'settings', 'edit'],
+        'settings.aiTraining.teach' => ['shop', 'settings', 'edit'],
+        'settings.aiTraining.learn' => ['shop', 'settings', 'edit'],
+        'settings.aiTraining.suggestions.approve' => ['shop', 'settings', 'edit'],
+        'settings.aiTraining.suggestions.reject' => ['shop', 'settings', 'edit'],
         // The AI panic switch flips a platform-global flag (ai.* is
         // platform scope until it is namespaced per business).
         'messages.panic' => ['platform', 'messages', 'edit'],

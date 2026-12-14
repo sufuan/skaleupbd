@@ -146,6 +146,7 @@ class SettingsController extends Controller
                     : (string) $this->settings->get('ai.working_hours', app()->getLocale() === 'bn' ? 'সকাল ৯টা - রাত ১১টা' : '9 AM - 11 PM'),
                 'negotiation' => app(\App\Services\NegotiationService::class)->config($biz > 0 ? $biz : null),
                 'knowledge' => \App\Models\KnowledgeEntry::where('business_id', $biz)->orderBy('id')->get(['id', 'title', 'body'])->all(),
+                'training' => $biz > 0 ? $this->trainingData($biz) : null,
                 'proposals' => \App\Models\AiRuleProposal::where('business_id', $biz)->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")->orderByDesc('id')->get()
                     ->map(fn ($p) => ['id' => $p->id, 'title' => $p->title, 'detail' => $p->detail, 'status' => $p->status,
                         // A proposal is actionable only when approving
@@ -1216,6 +1217,279 @@ class SettingsController extends Controller
         $entry->delete();
 
         return back()->with('success', __('Knowledge deleted'));
+    }
+
+    /**
+     * AI Training screen data: shop rules + delivery/COD + tone/language.
+     * Delivery charges live in the same business keys the Rule Brain
+     * reads for its {delivery_inside}/{delivery_outside} slots; the rest
+     * is one per-shop training setting the talker prompt reads.
+     */
+    private function trainingData(int $biz): array
+    {
+        $t = (array) $this->settings->bizGet($biz, "ai.{$biz}.training", 'ai.training', []);
+
+        return [
+            'shop_rules' => array_values(array_filter((array) ($t['shop_rules'] ?? []), 'is_string')),
+            'tone' => (string) ($t['tone'] ?? ''),
+            'language' => in_array($t['language'] ?? '', ['auto', 'bn', 'en'], true) ? $t['language'] : 'auto',
+            'delivery_inside' => (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', 60),
+            'delivery_outside' => (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', 120),
+            'delivery_time_inside' => (string) ($t['delivery_time_inside'] ?? ''),
+            'delivery_time_outside' => (string) ($t['delivery_time_outside'] ?? ''),
+            'cod_enabled' => (bool) ($t['cod_enabled'] ?? true),
+            'advance_amount' => (string) ($t['advance_amount'] ?? ''),
+            'bkash_number' => (string) ($t['bkash_number'] ?? ''),
+            'exchange_rule' => (string) ($t['exchange_rule'] ?? ''),
+            'return_rule' => (string) ($t['return_rule'] ?? ''),
+            'shop_address' => (string) ($t['shop_address'] ?? ''),
+            'opening_hours' => (string) ($t['opening_hours'] ?? ''),
+            'suggestions' => array_values(array_filter((array) ($t['suggestions'] ?? []), 'is_array')),
+        ];
+    }
+
+    private function saveTraining(Request $request, int $biz, array $patch): void
+    {
+        $current = (array) $this->settings->bizGet($biz, "ai.{$biz}.training", 'ai.training', []);
+        $this->setLoggedBiz($request, $biz, "ai.{$biz}.training", 'ai.training', array_merge($current, $patch));
+    }
+
+    public function storeShopRule(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $data = $request->validate(['rule' => ['required', 'string', 'max:300']]);
+        $rules = $this->trainingData($biz)['shop_rules'];
+        $rules[] = trim($data['rule']);
+        $this->saveTraining($request, $biz, ['shop_rules' => array_slice($rules, 0, 50)]);
+
+        return back()->with('success', __('Shop rule added'));
+    }
+
+    public function deleteShopRule(Request $request, int $index): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $rules = $this->trainingData($biz)['shop_rules'];
+        abort_unless(isset($rules[$index]), 404);
+        array_splice($rules, $index, 1);
+        $this->saveTraining($request, $biz, ['shop_rules' => $rules]);
+
+        return back()->with('success', __('Shop rule deleted'));
+    }
+
+    public function updateTrainingProfile(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $data = $request->validate([
+            'delivery_inside' => ['required', 'numeric', 'min:0', 'max:100000'],
+            'delivery_outside' => ['required', 'numeric', 'min:0', 'max:100000'],
+            'delivery_time_inside' => ['nullable', 'string', 'max:80'],
+            'delivery_time_outside' => ['nullable', 'string', 'max:80'],
+            'cod_enabled' => ['nullable', 'boolean'],
+            'advance_amount' => ['nullable', 'string', 'max:80'],
+            'bkash_number' => ['nullable', 'string', 'max:40'],
+            'exchange_rule' => ['nullable', 'string', 'max:500'],
+            'return_rule' => ['nullable', 'string', 'max:500'],
+            'shop_address' => ['nullable', 'string', 'max:300'],
+            'opening_hours' => ['nullable', 'string', 'max:80'],
+            'tone' => ['nullable', 'string', 'max:500'],
+            'language' => ['nullable', 'string', 'in:auto,bn,en'],
+        ]);
+        // Charges go to the business keys the brain already quotes from.
+        $this->setLoggedBiz($request, $biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', (float) $data['delivery_inside']);
+        $this->setLoggedBiz($request, $biz, "business.{$biz}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', (float) $data['delivery_outside']);
+        unset($data['delivery_inside'], $data['delivery_outside']);
+        $data['cod_enabled'] = (bool) ($data['cod_enabled'] ?? true);
+        $data['language'] = $data['language'] ?? 'auto';
+        $this->saveTraining($request, $biz, $data);
+
+        // Mirror the facts into Knowledge so the brain can answer
+        // delivery/COD questions from them (one entry, kept in sync).
+        $t = $this->trainingData($biz);
+        $lines = array_filter([
+            'Delivery charge inside Dhaka ' . number_format($t['delivery_inside']) . ' taka, outside Dhaka ' . number_format($t['delivery_outside']) . ' taka.',
+            $t['delivery_time_inside'] ? 'Delivery time inside Dhaka: ' . $t['delivery_time_inside'] . '.' : '',
+            $t['delivery_time_outside'] ? 'Delivery time outside Dhaka: ' . $t['delivery_time_outside'] . '.' : '',
+            $t['cod_enabled'] ? 'Cash on delivery (COD) is available.' : 'Cash on delivery is not available.',
+            $t['advance_amount'] ? 'Advance payment: ' . $t['advance_amount'] . '.' : '',
+            $t['bkash_number'] ? 'bKash number: ' . $t['bkash_number'] . '.' : '',
+            $t['exchange_rule'] ? 'Exchange: ' . $t['exchange_rule'] : '',
+            $t['return_rule'] ? 'Return: ' . $t['return_rule'] : '',
+            $t['shop_address'] ? 'Shop address: ' . $t['shop_address'] . '.' : '',
+            $t['opening_hours'] ? 'Opening hours: ' . $t['opening_hours'] . '.' : '',
+        ]);
+        \App\Models\KnowledgeEntry::updateOrCreate(
+            ['business_id' => $biz, 'title' => 'Delivery & COD'],
+            ['body' => implode("\n", $lines)]
+        );
+
+        return back()->with('success', __('AI training saved'));
+    }
+
+    /** Test box: ask as a customer; brain decides, talker phrases. */
+    public function testTraining(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $biz = $this->shopBiz($request);
+        $data = $request->validate(['text' => ['required', 'string', 'max:500']]);
+        $brain = app(\App\Services\RuleBrainService::class);
+        $product = $brain->productFor($biz, $data['text']);
+        $rule = null;
+        if (false) {
+        } else {
+            // Saved Q&A / Knowledge answer, same matching the brain uses.
+            $entry = null;
+            $hay = mb_strtolower($data['text']);
+            foreach (\App\Models\KnowledgeEntry::where('business_id', $biz)->get() as $e) {
+                $title = mb_strtolower(trim((string) $e->title));
+                $score = 0;
+                foreach (preg_split('/\s+/u', $title) ?: [] as $word) {
+                    $word = trim($word, ' ,।?');
+                    if (mb_strlen($word) >= 3 && str_contains($hay, $word)) {
+                        $score++;
+                    }
+                }
+                if ($score >= 2 || ($title !== '' && str_contains($hay, $title))) {
+                    $entry = $e;
+                    break;
+                }
+            }
+            if ($entry) {
+                $reply = (string) $entry->body;
+                $source = 'qa';
+            } elseif (($rule = $brain->matchRule($biz, $data['text'])) && ! in_array($rule->action, ['hide', 'handover'], true)) {
+                $reply = $brain->buildReply($rule, $product, $biz);
+                $source = 'rule';
+            } else {
+                return response()->json(['matched' => false, 'note' => __('No rule or saved answer matches yet. Teach the correct answer below and the AI will use it next time.')]);
+            }
+        }
+        $phrased = app(\App\Services\AiTalkerService::class)->phrase([
+            'business_id' => $biz, 'incoming' => $data['text'], 'draft' => $reply,
+        ]);
+
+        return response()->json([
+            'matched' => true, 'source' => $source,
+            'reply' => $phrased['text'] ?? $reply,
+            'phrased' => $phrased !== null,
+            'verified' => $brain->moneyCheck($biz, (string) ($phrased['text'] ?? $reply), $product),
+        ]);
+    }
+
+    /** Teach: save the correct answer as a Saved Q&A (Knowledge entry). */
+    public function teachTraining(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $data = $request->validate([
+            'question' => ['required', 'string', 'max:160'],
+            'answer' => ['required', 'string', 'max:4000'],
+        ]);
+        \App\Models\KnowledgeEntry::updateOrCreate(
+            ['business_id' => $biz, 'title' => trim($data['question'])],
+            ['body' => trim($data['answer'])]
+        );
+
+        return back()->with('success', __('Answer saved - the AI will use it from now on'));
+    }
+
+    /**
+     * Learn from past chats: read recent customer messages + staff
+     * replies (inbox + comments), ask the AI for shop rules / Q&A the
+     * staff already follow. Suggestions only — nothing enters the
+     * brain until the owner approves it below.
+     */
+    public function learnFromChats(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $pairs = [];
+        $staff = \App\Models\ChatMessage::where('business_id', $biz)
+            ->where('direction', 'out')->where('sender', 'staff')
+            ->orderByDesc('id')->limit(60)->get();
+        foreach ($staff as $msg) {
+            $before = \App\Models\ChatMessage::where('conversation_id', $msg->conversation_id)
+                ->where('direction', 'in')->where('id', '<', $msg->id)
+                ->orderByDesc('id')->first();
+            if ($before) {
+                $pairs[] = 'Customer: ' . mb_substr((string) $before->body, 0, 200) . "\nStaff: " . mb_substr((string) $msg->body, 0, 300);
+            }
+        }
+        $replies = \App\Models\CommentReply::where('business_id', $biz)
+            ->where('sender', 'staff')->orderByDesc('id')->limit(40)->get();
+        foreach ($replies as $reply) {
+            $comment = \App\Models\Comment::find($reply->comment_id);
+            if ($comment) {
+                $pairs[] = 'Customer comment: ' . mb_substr((string) $comment->body, 0, 200) . "\nStaff: " . mb_substr((string) $reply->body, 0, 300);
+            }
+        }
+        if ($pairs === []) {
+            return back()->with('error', __('No past staff replies found yet. Reply to some customers first, then learn from those chats.'));
+        }
+        $known = $this->trainingData($biz);
+        $prompt = "You learn how a Bangladeshi online shop answers customers, from real past chats.\n"
+            . "Suggest at most 8 things worth teaching the shop's AI: shop rules staff follow, and saved question-answer pairs.\n"
+            . "Only suggest what the chats actually show. Never invent prices, charges or promises. Skip anything already known.\n"
+            . 'Already known shop rules: ' . json_encode($known['shop_rules'], JSON_UNESCAPED_UNICODE) . "\n"
+            . "Reply with ONLY a JSON array, each item either {\"type\":\"rule\",\"rule\":\"...\"} or {\"type\":\"qa\",\"question\":\"...\",\"answer\":\"...\"}. No other text.\n\n"
+            . implode("\n---\n", array_slice($pairs, 0, 40));
+        $result = app(\App\Services\AiTalkerService::class)->complete($biz, $prompt, 900);
+        if (! $result) {
+            return back()->with('error', __('The AI model is not available right now, so nothing was learned. Check AI Reply settings and try again.'));
+        }
+        $json = trim((string) $result['text']);
+        $start = strpos($json, '[');
+        $end = strrpos($json, ']');
+        $items = ($start !== false && $end !== false) ? json_decode(substr($json, $start, $end - $start + 1), true) : null;
+        $suggestions = [];
+        foreach ((array) $items as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            if (($item['type'] ?? '') === 'rule' && trim((string) ($item['rule'] ?? '')) !== '') {
+                $suggestions[] = ['type' => 'rule', 'rule' => mb_substr(trim((string) $item['rule']), 0, 300)];
+            } elseif (($item['type'] ?? '') === 'qa' && trim((string) ($item['question'] ?? '')) !== '' && trim((string) ($item['answer'] ?? '')) !== '') {
+                $suggestions[] = ['type' => 'qa', 'question' => mb_substr(trim((string) $item['question']), 0, 160), 'answer' => mb_substr(trim((string) $item['answer']), 0, 1000)];
+            }
+        }
+        if ($suggestions === []) {
+            return back()->with('error', __('The AI found nothing new to learn from these chats.'));
+        }
+        $this->saveTraining($request, $biz, ['suggestions' => array_slice($suggestions, 0, 8)]);
+
+        return back()->with('success', __('Suggestions ready - approve the ones that are right'));
+    }
+
+    public function approveSuggestion(Request $request, int $index): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $t = $this->trainingData($biz);
+        abort_unless(isset($t['suggestions'][$index]), 404);
+        $s = $t['suggestions'][$index];
+        if (($s['type'] ?? '') === 'rule') {
+            $rules = $t['shop_rules'];
+            if (! in_array($s['rule'], $rules, true)) {
+                $rules[] = $s['rule'];
+            }
+            $this->saveTraining($request, $biz, ['shop_rules' => array_slice($rules, 0, 50)]);
+        } else {
+            \App\Models\KnowledgeEntry::updateOrCreate(
+                ['business_id' => $biz, 'title' => $s['question']],
+                ['body' => $s['answer']]
+            );
+        }
+        $rest = $t['suggestions'];
+        array_splice($rest, $index, 1);
+        $this->saveTraining($request, $biz, ['suggestions' => $rest]);
+
+        return back()->with('success', __('Added to the brain'));
+    }
+
+    public function rejectSuggestion(Request $request, int $index): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $rest = $this->trainingData($biz)['suggestions'];
+        abort_unless(isset($rest[$index]), 404);
+        array_splice($rest, $index, 1);
+        $this->saveTraining($request, $biz, ['suggestions' => $rest]);
+
+        return back()->with('success', __('Suggestion removed'));
     }
 
     public function approveProposal(Request $request, \App\Models\AiRuleProposal $proposal): RedirectResponse

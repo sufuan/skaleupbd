@@ -401,6 +401,14 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/ai-knowledge', [SettingsController::class, 'storeKnowledge'])->name('settings.aiKnowledge.store');
     Route::patch('/settings/ai-knowledge/{entry}', [SettingsController::class, 'updateKnowledge'])->name('settings.aiKnowledge.update');
     Route::delete('/settings/ai-knowledge/{entry}', [SettingsController::class, 'deleteKnowledge'])->name('settings.aiKnowledge.destroy');
+    Route::post('/settings/ai-training/rules', [SettingsController::class, 'storeShopRule'])->name('settings.aiTraining.rules.store');
+    Route::delete('/settings/ai-training/rules/{index}', [SettingsController::class, 'deleteShopRule'])->whereNumber('index')->name('settings.aiTraining.rules.destroy');
+    Route::post('/settings/ai-training/profile', [SettingsController::class, 'updateTrainingProfile'])->name('settings.aiTraining.profile');
+    Route::post('/settings/ai-training/test', [SettingsController::class, 'testTraining'])->name('settings.aiTraining.test');
+    Route::post('/settings/ai-training/teach', [SettingsController::class, 'teachTraining'])->name('settings.aiTraining.teach');
+    Route::post('/settings/ai-training/learn', [SettingsController::class, 'learnFromChats'])->name('settings.aiTraining.learn');
+    Route::post('/settings/ai-training/suggestions/{index}/approve', [SettingsController::class, 'approveSuggestion'])->whereNumber('index')->name('settings.aiTraining.suggestions.approve');
+    Route::post('/settings/ai-training/suggestions/{index}/reject', [SettingsController::class, 'rejectSuggestion'])->whereNumber('index')->name('settings.aiTraining.suggestions.reject');
     Route::post('/settings/ai-proposals/{proposal}/approve', [SettingsController::class, 'approveProposal'])->name('settings.aiProposals.approve');
     Route::post('/settings/ai-proposals/{proposal}/reject', [SettingsController::class, 'rejectProposal'])->name('settings.aiProposals.reject');
 

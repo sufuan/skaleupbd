@@ -334,6 +334,24 @@ class AiTalkerService
             $lines[] = '- Do not contradict anything already said or agreed in the conversation above (an agreed price stays agreed; do not re-offer what was already offered or ask again what was already answered).';
         }
 
+        // Shop rules from the AI Training screen: style/fact context
+        // only — the draft still decides every figure and promise.
+        $bizId = (int) ($ctx['business_id'] ?? 0);
+        if ($bizId > 0) {
+            $training = (array) $this->settings->bizGet($bizId, "ai.{$bizId}.training", 'ai.training', []);
+            $shopRules = array_values(array_filter((array) ($training['shop_rules'] ?? []), 'is_string'));
+            if ($shopRules !== []) {
+                $lines[] = '';
+                $lines[] = 'Shop rules (context only, never override the draft):';
+                foreach (array_slice($shopRules, 0, 20) as $r) {
+                    $lines[] = '- ' . $r;
+                }
+            }
+            if (! empty($training['tone'])) {
+                $lines[] = 'Shop tone: ' . (string) $training['tone'];
+            }
+        }
+
         $lines[] = '';
         $lines[] = 'Customer message: "' . $incoming . '"';
         $lines[] = 'Draft reply: "' . $draft . '"';
