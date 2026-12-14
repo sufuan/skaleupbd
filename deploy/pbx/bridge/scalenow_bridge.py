@@ -642,7 +642,10 @@ def local_incoming(cid, caller):
         log("INCOMING matched locally", cid, phone, "->", entry["seat_endpoint"])
         return {"ring": True, "seat_endpoint": entry["seat_endpoint"], "ring_sec": 30}
     log("INCOMING unmatched locally", cid, caller)
-    return {"play": "scalenow/ac-unmatched"}
+    # Never answer to play an announcement: answering charges the
+    # caller (owner, 2026-12-14, charged 10s for an unmatched call).
+    # Ring briefly, then hang up unanswered.
+    return {"ring_then_hangup": True}
 
 
 def seat_online(endpoint):
@@ -706,13 +709,16 @@ def on_incoming_start(channel):
         # leg, ChannelDestroyed reports the end (missed) and hangs
         # the caller up - still unanswered, still uncharged.
         return
-    if body.get("play"):
-        ari_answer(cid)
-        pb = ari_play(cid, "sound:" + body["play"])
-        playbacks[pb["id"]] = call
-        call.playback_action = lambda: (report_end(call), ari_hangup(cid))
-        return
-    report_end(call)
+    # Unmatched caller / seat missing / app said "play": do NOT
+    # answer to play an announcement - answering starts charging
+    # the caller for a call nobody picked up. The caller already
+    # hears ringback (ari_ring above); let it ring a few seconds
+    # so it reads as ringing, then hang up still unanswered.
+    log("INCOMING no seat to ring, hangup unanswered", cid,
+        body.get("play") or "no-match")
+    call.cause = "no_answer"
+    time.sleep(5)
+    report_end(call, 19)
     ari_hangup(cid)
 
 
