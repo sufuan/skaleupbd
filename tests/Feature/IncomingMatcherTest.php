@@ -46,6 +46,26 @@ class IncomingMatcherTest extends TestCase
         $this->assertNull($m['order_id']);
     }
 
+    public function test_admin_junk_seat_zero_does_not_block_sole_seat_fallback(): void
+    {
+        $biz = $this->shopWithSeat('Only Real Shop');
+        // Live junk: seat-0 / business_id 0 from platform admin,
+        // with a PBX number setting - must never count as a shop.
+        $admin = User::create([
+            'name' => 'Platform Admin', 'email' => 'im-'.uniqid().'@example.com',
+            'password' => bcrypt('password123'), 'role' => 'superadmin',
+            'business_id' => null, 'is_owner' => false,
+        ]);
+        $junk = new PbxSeat(['business_id' => 0, 'user_id' => $admin->id, 'endpoint' => 'seat-0']);
+        $junk->setPassword('seat-pass');
+        $junk->save();
+        app(SettingsService::class)->set('pbx.0.number', '09639224864');
+
+        $m = app(IncomingMatcher::class)->match('01315775550');
+
+        $this->assertSame($biz->id, $m['business_id']);
+    }
+
     public function test_unknown_caller_never_rings_when_two_shops_have_seats(): void
     {
         $this->shopWithSeat('Shop A');

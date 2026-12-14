@@ -29,9 +29,12 @@ class IncomingMatcher
         // customer the shop once called ringing back after the
         // window must still reach that shop, not die unmatched
         // after 5s of ringback (owner 2026-12-14).
-        $call = CallLog::where('phone', $phone)->where('direction', 'out')
+        // business_id <= 0 rows are platform-admin junk (seat-0),
+        // never a shop: they must not match, ring, or count
+        // against the sole-seat fallback (owner 2026-12-14).
+        $call = CallLog::where('phone', $phone)->where('direction', 'out')->where('business_id', '>', 0)
             ->where('created_at', '>=', $since)->orderByDesc('created_at')->orderByDesc('id')->first()
-            ?? CallLog::where('phone', $phone)->where('direction', 'out')
+            ?? CallLog::where('phone', $phone)->where('direction', 'out')->where('business_id', '>', 0)
                 ->orderByDesc('created_at')->orderByDesc('id')->first();
 
         if ($call) {
@@ -61,9 +64,10 @@ class IncomingMatcher
     /** The only shop with a seat row and a PBX number, else null. */
     public function soleSeatShop(): ?int
     {
-        $shops = PbxSeat::query()->pluck('business_id')
+        $shops = PbxSeat::query()->where('business_id', '>', 0)->pluck('business_id')
             ->map(fn ($id) => (int) $id)
-            ->filter(fn (int $id) => $this->s->number($id) !== '')
+            ->filter(fn (int $id) => $id > 0 && $this->s->number($id) !== '')
+            ->unique()
             ->values();
 
         return $shops->count() === 1 ? $shops->first() : null;
@@ -74,7 +78,7 @@ class IncomingMatcher
         // Orders store the phone as typed (+8801..., 8801..., 01...);
         // the caller arrives normalized. Match every stored shape.
         $variants = [$phone, '88'.$phone, '+88'.$phone];
-        $q = DB::table('orders')->whereIn('customer_phone', $variants)
+        $q = DB::table('orders')->where('business_id', '>', 0)->whereIn('customer_phone', $variants)
             ->whereNotIn('status', self::CLOSED_STATUSES)
             ->when($since !== null, fn ($q) => $q->where('created_at', '>=', $since));
         if ($biz !== null) {

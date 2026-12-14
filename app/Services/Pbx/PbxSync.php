@@ -89,7 +89,7 @@ class PbxSync
 
         $winner = []; // phone => business_id
 
-        $orders = DB::table('orders')
+        $orders = DB::table('orders')->where('business_id', '>', 0)
             ->whereNotIn('status', IncomingMatcher::CLOSED_STATUSES)
             ->orderBy('created_at')->orderBy('id')
             ->get(['customer_phone', 'business_id']);
@@ -100,7 +100,7 @@ class PbxSync
             }
         }
 
-        $calls = CallLog::where('direction', 'out')
+        $calls = CallLog::where('direction', 'out')->where('business_id', '>', 0)
             ->orderBy('created_at')->orderBy('id')
             ->get(['phone', 'business_id']);
         foreach ($calls as $c) {
@@ -112,14 +112,17 @@ class PbxSync
 
         // Every shop with a real seat row + PBX number, whatever its
         // package: incoming routing is never package-gated.
-        $seatShops = PbxSeat::query()->pluck('business_id')
+        // business_id <= 0 is platform-admin junk (seat-0): never
+        // a shop, never counted against the sole-seat '*' fallback.
+        $seatShops = PbxSeat::query()->where('business_id', '>', 0)->pluck('business_id')
             ->map(fn ($id) => (int) $id)
-            ->filter(fn (int $id) => $this->s->number($id) !== '')
+            ->filter(fn (int $id) => $id > 0 && $this->s->number($id) !== '')
+            ->unique()
             ->values();
 
         $entries = [];
         foreach ($winner as $phone => $biz) {
-            if (! $seatShops->contains($biz)) {
+            if ($biz <= 0 || ! $seatShops->contains($biz)) {
                 continue; // no seat to ring / no PBX configured
             }
             $entries[$phone] = ['business_id' => $biz, 'seat_endpoint' => PbxSeat::endpointFor($biz)];

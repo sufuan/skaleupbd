@@ -101,4 +101,27 @@ class PbxSyncTest extends TestCase
                 && ($entries['*']['seat_endpoint'] ?? null) === 'seat-'.$this->biz->id;
         });
     }
+
+    public function test_directory_sole_seat_fallback_ignores_admin_junk_seat_zero(): void
+    {
+        $seat = new \App\Models\PbxSeat(['business_id' => $this->biz->id, 'user_id' => $this->owner->id, 'endpoint' => 'seat-'.$this->biz->id]);
+        $seat->setPassword('seat-pass');
+        $seat->save();
+        // Live junk: seat-0 / business_id 0 must not count as a
+        // second shop and kill the '*' fallback.
+        $junk = new \App\Models\PbxSeat(['business_id' => 0, 'user_id' => $this->owner->id, 'endpoint' => 'seat-0']);
+        $junk->setPassword('seat-pass');
+        $junk->save();
+        app(SettingsService::class)->set('pbx.0.number', '09639224864');
+
+        Http::fake(['bridge.invalid/*' => Http::response(['ok' => true, 'entries' => 1])]);
+
+        $this->assertSame(1, app(PbxSync::class)->pushDirectory());
+        Http::assertSent(function (Request $request) {
+            $entries = $request->data()['entries'] ?? [];
+
+            return ($entries['*']['business_id'] ?? null) === $this->biz->id
+                && ($entries['*']['seat_endpoint'] ?? null) === 'seat-'.$this->biz->id;
+        });
+    }
 }
