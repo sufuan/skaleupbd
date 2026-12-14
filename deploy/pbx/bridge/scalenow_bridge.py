@@ -1095,6 +1095,10 @@ password={password}
 type=aor
 max_contacts=5
 remove_existing=yes
+qualify_frequency=30
+minimum_expiration=60
+maximum_expiration=180
+default_expiration=120
 """)
     with open(SEATS_FILE, "w") as f:
         f.write("\n".join(blocks))

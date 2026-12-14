@@ -101,6 +101,19 @@ function attachRemote(sess) {
     } catch { /* older engines */ }
 }
 
+let keepaliveTimer = null;
+function startKeepalive(myUa) {
+    if (keepaliveTimer) clearInterval(keepaliveTimer);
+    // Belt and braces with the 120s expiry: a REGISTER refresh every
+    // 45s while the tab is visible keeps mobile NAT/WSS from idling
+    // out. Hidden tabs are throttled by the browser anyway; the wake
+    // hook reconnects on return.
+    keepaliveTimer = setInterval(() => {
+        if (ua !== myUa || session || document.visibilityState === 'hidden') return;
+        try { myUa.register(); } catch { /* reconnect path handles it */ }
+    }, 45000);
+}
+
 let reconnectTimer = null;
 let reconnectDelay = 1000;
 let wakeHooked = false;
@@ -108,7 +121,9 @@ let wakeHooked = false;
 function scheduleReconnect(forceFreshConfig = false) {
     if (session) return;
     if (reconnectTimer) return;
-    const delay = reconnectDelay;
+    // Jitter: many sellers reconnecting after a PBX restart must not
+    // stampede the bridge in the same second.
+    const delay = reconnectDelay + Math.random() * 1000;
     reconnectDelay = Math.min(reconnectDelay * 2, 30000);
     reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
@@ -162,13 +177,18 @@ export function ensurePhone() {
                 password: config.password,
                 display_name: config.display_name || config.username,
                 register: true,
-                register_expires: 600,
+                // Short expiry: JsSIP re-REGISTERs at half-life (60s),
+                // which keeps the WSS socket + NAT mapping alive instead
+                // of silently dying during idle (permanent fix,
+                // 2026-12-14). A dead registration is also detected
+                // within ~2 minutes, not 10.
+                register_expires: 120,
                 session_timers: false,
                 connection_recovery_min_interval: 2,
                 connection_recovery_max_interval: 30,
             });
             ua = myUa;
-            myUa.on('registered', () => { reconnectDelay = 1000; setState({ registered: true }); });
+            myUa.on('registered', () => { reconnectDelay = 1000; setState({ registered: true }); startKeepalive(myUa); });
             myUa.on('unregistered', () => { setState({ registered: false }); scheduleReconnect(); });
             myUa.on('disconnected', () => { setState({ registered: false }); scheduleReconnect(); });
             myUa.on('registrationFailed', () => {

@@ -126,3 +126,13 @@ outbox tail, then the app log for `PBX pulled event refused`.
   fall back to manual call logging.
 - VPS: `systemctl stop scalenow-bridge`; restore
   `extensions_trunk.conf.phase0.bak`; `asterisk -rx 'core reload'`.
+
+## Registration permanence (2026-12-14)
+- Browser REGISTER expiry is 120s (refresh ~60s + 45s keepalive), AOR
+  qualify_frequency=30 with expiration bounds 60-180s (bridge writes
+  these into pjsip_seats.conf on every seat upsert).
+- After updating the bridge on the VPS, re-push seats once (any seat
+  upsert rewrites the whole file) or restart scalenow-bridge and let
+  the next phone-config request self-heal the sync.
+- Verify: asterisk -rx 'pjsip show aor seat-4' shows qualify + a
+  registered contact while the seller tab is open.

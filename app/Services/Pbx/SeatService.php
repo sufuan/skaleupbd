@@ -99,6 +99,7 @@ class SeatService
     public function phoneConfig(int $biz, User $user): array
     {
         $seat = $this->ensure($biz, (int) $user->id);
+        $this->syncIfStale($seat);
 
         return [
             'wss_url' => $this->s->wssUrl(),
@@ -126,6 +127,7 @@ class SeatService
         if (! $seat) {
             return null;
         }
+        $this->syncIfStale($seat);
 
         return [
             'wss_url' => $this->s->wssUrl(),
@@ -136,6 +138,18 @@ class SeatService
             'stun' => $this->s->stun(),
             'synced' => $seat->synced_at !== null,
         ];
+    }
+
+    /** Self-heal: a seat the VPS never acknowledged (or acknowledged
+     *  long ago, before a VPS rebuild) is re-pushed when its browser
+     *  asks for config, so registration never fails on a missing
+     *  endpoint. Throttled by the synced_at stamp itself. */
+    private function syncIfStale(PbxSeat $seat): void
+    {
+        if ($seat->synced_at === null || $seat->synced_at->lt(now()->subHours(6))) {
+            $this->trySync($seat);
+            $seat->refresh();
+        }
     }
 
     private function newPassword(): string
