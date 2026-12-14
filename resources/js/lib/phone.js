@@ -144,16 +144,52 @@ export function reconnectPhone(forceFreshConfig = false) {
     return ensurePhone();
 }
 
+let lastWakeRegisterAt = 0;
+/**
+ * Re-register NOW (owner 2026-12-14: push notification arrived but
+ * the browser never rang - the seat registration had dropped while
+ * the tab was minimized, so the SIP INVITE had nowhere to go).
+ * The bridge now retries the seat leg for up to 25s while the
+ * caller rings; this is the other half: the moment the tab wakes
+ * (visible / focus / push / notification click) the seat must be
+ * registered again so a retry INVITE lands. If the UA looks alive
+ * but unregistered, rebuild it; if registered, a REGISTER refresh
+ * re-asserts the contact Asterisk should ring.
+ */
+export function wakeRegister(force = false) {
+    if (session) return;
+    const now = Date.now();
+    if (!force && now - lastWakeRegisterAt < 3000) return;
+    lastWakeRegisterAt = now;
+    if (!ua || !initPromise) { ensurePhone(); return; }
+    if (!state.registered) {
+        reconnectDelay = 1000;
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        reconnectPhone();
+        return;
+    }
+    try { ua.register(); } catch { reconnectPhone(); }
+}
+
 function hookWake() {
     if (wakeHooked || typeof document === 'undefined') return;
     wakeHooked = true;
     const wake = () => {
         if (document.visibilityState === 'hidden' || session) return;
-        if (!state.registered) { reconnectDelay = 1000; reconnectPhone(); }
+        wakeRegister();
     };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('focus', wake);
+    window.addEventListener('pageshow', wake);
     window.addEventListener('online', wake);
+    // The service worker messages open tabs on push arrival and on
+    // notification click: re-register immediately, even before the
+    // tab is fully focused, so the bridge's seat-leg retry finds us.
+    try {
+        navigator.serviceWorker?.addEventListener('message', (e) => {
+            if (e.data?.type === 'sc-wake-register') wakeRegister(true);
+        });
+    } catch { /* no SW: visibility/focus hooks still apply */ }
 }
 
 /** Fetch the seat config and register the UA. Safe to call repeatedly;

@@ -19,7 +19,17 @@ self.addEventListener('push', (event) => {
         timestamp: Date.now(),
         data: { url: data.url || '/', focusOnly: !!data.focusOnly },
     };
-    event.waitUntil(self.registration.showNotification(title, options));
+    event.waitUntil((async () => {
+        await self.registration.showNotification(title, options);
+        // Wake any open tab NOW, not only on click: an incoming-call
+        // push means the seat may have unregistered while minimized,
+        // and the bridge retries the seat leg for ~25s - the tab
+        // re-registering on this message is what lets a retry ring.
+        if (data.focusOnly) {
+            const list = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+            list.forEach((client) => { try { client.postMessage({ type: 'sc-wake-register' }); } catch (e) { /* tab gone */ } });
+        }
+    })());
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -30,6 +40,9 @@ self.addEventListener('notificationclick', (event) => {
         clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
             for (const client of list) {
                 if ('focus' in client) {
+                    // Tell the tab to re-register its SIP seat at once;
+                    // the bridge is still retrying the seat leg.
+                    try { client.postMessage({ type: 'sc-wake-register' }); } catch (e) { /* ignore */ }
                     // A ringing call lives in this tab's SIP session:
                     // focus it as-is, never navigate/reload it away.
                     if (!data.focusOnly && 'navigate' in client) {
@@ -38,7 +51,7 @@ self.addEventListener('notificationclick', (event) => {
                     return client.focus();
                 }
             }
-            return clients.openWindow(url);
+            return clients.openWindow(data.focusOnly ? '/call-center' : url);
         })
     );
 });

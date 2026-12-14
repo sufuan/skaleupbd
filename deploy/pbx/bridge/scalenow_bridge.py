@@ -462,6 +462,18 @@ class Call:
         self.call_log_id = None         # the app's row, when known
         self.key1_action = None         # auto calls: what key 1 means
         self.key2_action = None         # auto calls: what key 2 means
+        # Incoming seat-leg retry (owner 2026-12-14: push arrived but
+        # the browser never rang - the seat registration had dropped
+        # while the tab was minimized, so the first INVITE went
+        # nowhere and the caller was cut). While the caller is still
+        # ringing we keep re-originating the seat leg for up to 25s:
+        # the push wakes the tab, it re-registers, and a later retry
+        # INVITE is the one that actually rings.
+        self.seat_endpoint = None
+        self.caller_number = ""
+        self.ring_deadline = None       # caller ring budget end
+        self.retry_deadline = None      # stop re-originating after this
+        self.retry_active = False
 
 
 calls = {}          # main_id -> Call
@@ -681,6 +693,75 @@ def local_incoming(cid, caller):
     return {"ring_then_hangup": True}
 
 
+# Causes where re-ringing the seat is pointless: the seat holder
+# actively declined (21) or is busy (17). Everything else - absent
+# subscriber (20), no route (3), no answer (19), network failure -
+# can mean the browser was unregistered at that instant and may be
+# back a few seconds later once the push wakes the tab.
+SEAT_RETRY_STOP_CAUSES = {17, 21}
+
+
+def originate_seat_leg(call):
+    """One attempt at ringing the browser seat. True if a leg exists."""
+    remaining = int((call.ring_deadline or time.time() + 30) - time.time())
+    try:
+        leg = ari_originate(f"PJSIP/{call.seat_endpoint}", "inleg",
+                            caller_id=call.caller_number or None,
+                            timeout=max(5, remaining))
+    except Exception as e:
+        log("INCOMING seat originate failed", call.main_id, e)
+        return False
+    call.leg_id = leg["id"]
+    register(call)
+    log("INCOMING seat leg ringing", call.main_id, call.seat_endpoint, leg["id"])
+    return True
+
+
+def seat_retry_loop(call):
+    """Re-originate the seat leg every 3s until the retry deadline.
+
+    Runs while the caller hears ringback (never answered, never
+    charged). Ends the call as missed only when the whole window
+    passes with no leg, or the caller hangs up first (reported_end
+    is set by the main-channel destroyed path)."""
+    try:
+        while (not call.answered and not call.reported_end
+               and time.time() < (call.retry_deadline or 0)):
+            time.sleep(3)
+            if call.answered or call.reported_end:
+                return
+            if time.time() >= (call.retry_deadline or 0):
+                break
+            log("INCOMING retrying seat leg", call.main_id, call.seat_endpoint)
+            if originate_seat_leg(call):
+                return
+        if not call.answered and not call.reported_end and not call.leg_id:
+            log("INCOMING seat never registered, missed", call.main_id)
+            report_end(call, 19)
+            ari_hangup(call.main_id)
+    finally:
+        call.retry_active = False
+
+
+def schedule_seat_retry(call, cause=None):
+    """Queue another seat-leg attempt. False = do not retry, end it."""
+    if (call.kind != "incoming" or call.answered or call.reported_end
+            or not call.seat_endpoint or cause in SEAT_RETRY_STOP_CAUSES
+            or time.time() >= (call.retry_deadline or 0)):
+        return False
+    # The dead leg must not be reconciled as "leg gone, kill caller"
+    # while we are between attempts.
+    with calls_lock:
+        if call.leg_id:
+            leg_owner.pop(call.leg_id, None)
+        call.leg_id = None
+    if not call.retry_active:
+        call.retry_active = True
+        threading.Thread(target=seat_retry_loop, args=(call,), daemon=True).start()
+    return True
+
+
+
 def on_incoming_start(channel):
     cid = channel["id"]
     caller = (channel.get("caller") or {}).get("number", "")
@@ -726,23 +807,25 @@ def on_incoming_start(channel):
         # Asterisk decide: if no contact exists it fails fast and
         # the leg-destroyed path ends it missed, uncharged.
         log("INCOMING originating seat leg", cid, seat_endpoint)
-        try:
-            # caller_id = the customer's number, so the browser
-            # popup shows who is calling, not the seat's own name.
-            leg = ari_originate(f"PJSIP/{seat_endpoint}", "inleg",
-                                caller_id=caller or None,
-                                timeout=int(body.get("ring_sec", 30)))
-        except Exception as e:
-            log("INCOMING seat originate failed", cid, e)
-            report_end(call, 27)
-            ari_hangup(cid)
-            return
-        call.leg_id = leg["id"]
-        register(call)
+        # caller_id = the customer's number, so the browser popup
+        # shows who is calling, not the seat's own name.
+        call.seat_endpoint = seat_endpoint
+        call.caller_number = caller
+        ring_sec = int(body.get("ring_sec", 30))
+        call.ring_deadline = time.time() + ring_sec
+        # Retry window: if the seat was unregistered (minimized tab),
+        # the push wakes it and it re-registers within seconds, so
+        # keep trying for up to 25s while the caller rings.
+        call.retry_deadline = time.time() + min(25, ring_sec)
+        if not originate_seat_leg(call):
+            if not schedule_seat_retry(call):
+                report_end(call, 27)
+                ari_hangup(cid)
         # Caller keeps hearing ringback; on_leg_up answers + bridges
-        # when the seat picks up. Seat decline/timeout destroys the
-        # leg, ChannelDestroyed reports the end (missed) and hangs
-        # the caller up - still unanswered, still uncharged.
+        # when the seat picks up. A leg that dies unanswered inside
+        # the retry window is re-originated (ChannelDestroyed ->
+        # schedule_seat_retry); decline/busy or window expiry ends
+        # it missed - still unanswered, still uncharged.
         return
     # Unmatched caller / seat missing / app said "play": do NOT
     # answer to play an announcement - answering starts charging
@@ -987,10 +1070,17 @@ def handle_event(ev):
             return
         cause = ev.get("cause")
         if cid == call.main_id and call.kind != "auto":
+            call.retry_deadline = 0  # caller gone: stop re-ringing
             report_end(call, cause)
             if call.leg_id:
                 ari_hangup(call.leg_id)
         elif cid == call.leg_id:
+            # Incoming leg died unanswered (seat unregistered while
+            # minimized is the usual cause): retry while the caller
+            # is still ringing instead of cutting them off.
+            if schedule_seat_retry(call, cause):
+                log("INCOMING seat leg died, will retry", call.main_id, "cause", cause)
+                return
             report_end(call, cause)
             if call.kind != "auto":
                 ari_hangup(call.main_id)
@@ -1087,7 +1177,15 @@ def reconcile_calls():
         elif not main_alive and not leg_alive:
             log("RECONCILE both channels gone", call.main_id)
             report_end(call)
+        elif (call.kind == "incoming" and not call.answered and main_alive
+              and call.retry_active and time.time() < (call.retry_deadline or 0)):
+            continue  # between seat-leg retries; caller still ringing
         elif call.leg_id and not leg_alive and main_alive:
+            # Same retry chance as ChannelDestroyed, in case that
+            # event was the one lost on the wire.
+            if schedule_seat_retry(call):
+                log("RECONCILE leg gone, retrying seat", call.main_id)
+                continue
             log("RECONCILE leg gone, closing the main channel", call.main_id, call.leg_id)
             report_end(call)
             ari_hangup(call.main_id)
