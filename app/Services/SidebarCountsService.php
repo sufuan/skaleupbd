@@ -128,18 +128,30 @@ class SidebarCountsService
             // are still waiting for a call back (same rule as the
             // Missed Calls page). Computed from the newest 500 logs -
             // a badge count, not a report.
-            'callcenter_missed' => $biz && Schema::hasTable('call_logs')
-                ? (function () use ($biz) {
+            // Platform admin outside any shop sees Missed Calls from
+            // EVERY shop plus unmatched callers (same as the page) -
+            // the badge used to require a shop, so it stayed 0 for
+            // the admin while the page filled up (owner 2026-12-14).
+            'callcenter_missed' => Schema::hasTable('call_logs') && ($biz || $user?->is_platform_admin)
+                ? (function () use ($biz, $user) {
+                    $adminAll = ! $biz && $user?->is_platform_admin;
                     $seenPhones = [];
                     $pending = 0;
-                    foreach (CallLog::where('business_id', $biz)->latest('created_at')->limit(500)->get(['phone', 'outcome']) as $l) {
-                        if (isset($seenPhones[$l->phone])) {
+                    $logs = CallLog::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))
+                        ->finished()->latest('created_at')->latest('id')->limit(500)
+                        ->get(['business_id', 'phone', 'outcome']);
+                    foreach ($logs as $l) {
+                        $key = $l->business_id.':'.$l->phone;
+                        if (isset($seenPhones[$key])) {
                             continue;
                         }
-                        $seenPhones[$l->phone] = true;
+                        $seenPhones[$key] = true;
                         if (in_array($l->outcome, \App\Http\Controllers\CallCenterController::MISSED, true)) {
                             $pending++;
                         }
+                    }
+                    if ($adminAll && Schema::hasTable('pbx_unmatched_calls')) {
+                        $pending += \App\Models\PbxUnmatchedCall::distinct()->count('phone');
                     }
 
                     return $pending;

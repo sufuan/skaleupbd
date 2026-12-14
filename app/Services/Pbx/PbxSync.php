@@ -87,12 +87,10 @@ class PbxSync
             return 0;
         }
 
-        $since = now()->subHours($this->s->matchWindowHours());
         $winner = []; // phone => business_id
 
         $orders = DB::table('orders')
             ->whereNotIn('status', IncomingMatcher::CLOSED_STATUSES)
-            ->where('created_at', '>=', $since)
             ->orderBy('created_at')->orderBy('id')
             ->get(['customer_phone', 'business_id']);
         foreach ($orders as $o) {
@@ -103,7 +101,6 @@ class PbxSync
         }
 
         $calls = CallLog::where('direction', 'out')
-            ->where('created_at', '>=', $since)
             ->orderBy('created_at')->orderBy('id')
             ->get(['phone', 'business_id']);
         foreach ($calls as $c) {

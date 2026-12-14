@@ -308,7 +308,12 @@ class CallService
             try {
                 $order = $m['order_id'] ? Order::find($m['order_id']) : null;
                 $who = trim(($order?->customer_name ? $order->customer_name.' · ' : '').$phone);
-                SendWebPushJob::dispatchSync($holder->id, 'Incoming call', $who, '/call-center', [
+                // Seat holder + platform admins (admin works outside
+                // view-as and got no alert at all - owner 2026-12-14).
+                $recipients = User::where('is_platform_admin', true)->pluck('id')
+                    ->push($holder->id)->unique();
+                foreach ($recipients as $rid) {
+                SendWebPushJob::dispatchSync((int) $rid, 'Incoming call', $who, '/call-center', [
                     'tag' => 'incoming-call-'.$log->id,
                     'requireInteraction' => true,
                     'renotify' => true,
@@ -317,6 +322,7 @@ class CallService
                     'urgency' => 'high',
                     'ttl' => 45,
                 ]);
+                }
             } catch (\Throwable $e) {
                 Log::warning('incoming push failed', ['call_log_id' => $log->id, 'error' => $e->getMessage()]);
             }

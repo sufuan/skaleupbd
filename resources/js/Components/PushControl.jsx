@@ -66,7 +66,7 @@ export default function PushControl() {
 
     if (state === null) {
         return (
-            <span className="tb-item tb-hide-sm" style={{ opacity: 0.55 }}>
+            <span className="tb-item" style={{ opacity: 0.55 }}>
                 <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--mut, #94a3b8)', flexShrink: 0 }} />
                 {t('Notifications')}
             </span>
@@ -76,7 +76,7 @@ export default function PushControl() {
     if (state === 'unsupported') {
         return (
             <>
-                <span className="tb-item tb-hide-sm" style={{ opacity: 0.55 }}
+                <span className="tb-item" style={{ opacity: 0.55 }}
                     title={t('This browser cannot show notifications. Try Chrome on a phone or computer.')}>
                     {t('Notifications not supported in this browser')}
                 </span>
@@ -89,7 +89,7 @@ export default function PushControl() {
         return (
             <>
                 <span style={{ position: 'relative', display: 'inline-flex' }}>
-                    <button type="button" className="tb-item tb-hide-sm" style={{ opacity: 0.75 }} onClick={() => setPanelOpen(!panelOpen)}
+                    <button type="button" className="tb-item" style={{ opacity: 0.75 }} onClick={() => setPanelOpen(!panelOpen)}
                         title={t('Notifications are blocked in this browser')}>
                         <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#dc2626', flexShrink: 0 }} />
                         {t('Notifications blocked')}
@@ -129,7 +129,7 @@ export default function PushControl() {
 
     return (
         <>
-            <button type="button" className="tb-item tb-hide-sm" onClick={click} disabled={busy}
+            <button type="button" className="tb-item" onClick={click} disabled={busy}
                 title={on ? t('Browser notifications are on - click to turn off') : t('Get browser notifications for urgent work')}>
                 <span style={{ width: 8, height: 8, borderRadius: '50%', background: on ? '#16a34a' : 'var(--mut, #94a3b8)', flexShrink: 0 }} />
                 {busy ? t('Working...') : on ? t('Notifications on') : t('Enable notifications')}

@@ -95,4 +95,21 @@ class MissedIncomingTest extends TestCase
         $this->assertSame('done', $log->state);
         $this->assertSame('no_answer', $log->outcome);
     }
+
+    public function test_sidebar_badge_counts_missed_for_admin_outside_shop(): void
+    {
+        $this->pbx('/api/pbx/incoming', ['asterisk_id' => 'm-in4', 'phone' => '01700000007'])->assertOk();
+        $this->pbx('/api/pbx/events', ['type' => 'ended', 'asterisk_id' => 'm-in4', 'answered' => false, 'duration_sec' => 0, 'cause' => 'no_answer'])->assertOk();
+        $this->pbx('/api/pbx/incoming', ['asterisk_id' => 'm-in5', 'phone' => '01922222222'])->assertOk();
+        $svc = app(\App\Services\SidebarCountsService::class);
+        $this->assertGreaterThanOrEqual(2, $svc->countsFor($this->admin)['callcenter_missed']);
+        $this->assertSame(1, $svc->countsFor($this->owner)['callcenter_missed']);
+    }
+
+    public function test_old_outgoing_call_still_matches_incoming(): void
+    {
+        CallLog::create(['business_id' => $this->biz->id, 'phone' => '01700000008', 'staff_name' => 'A', 'direction' => 'out', 'source' => 'human', 'outcome' => 'verified', 'minutes' => 1, 'state' => 'done', 'created_at' => now()->subDays(30)]);
+        $this->pbx('/api/pbx/incoming', ['asterisk_id' => 'm-in6', 'phone' => '01700000008'])
+            ->assertOk()->assertJsonPath('ring', true)->assertJsonPath('seat_endpoint', 'seat-'.$this->biz->id);
+    }
 }

@@ -728,14 +728,13 @@ def on_incoming_start(channel):
         m = re.match(r"seat-(\d+)", seat_endpoint)
         call.biz = int(m.group(1)) if m else None
         if seat_online(seat_endpoint) is False:
-            # Nobody is registered to ring: end as a missed call
-            # WITHOUT answering, so the caller is not charged for
-            # silence. The app row stays no_answer (missed).
-            log("INCOMING seat offline, missed", cid, seat_endpoint)
-            call.cause = "no_answer"
-            report_end(call, 19)
-            ari_hangup(cid)
-            return
+            # Do NOT reject on qualify state: a WSS seat can show
+            # offline to OPTIONS qualify while its contact is live
+            # and reachable (owner 2026-12-14: browser open, call
+            # cut in seconds, never rang). Always originate -
+            # Asterisk itself fails fast if no contact exists, and
+            # the leg-destroyed path then ends it missed, uncharged.
+            log("INCOMING seat qualify offline, originating anyway", cid, seat_endpoint)
         try:
             # caller_id = the customer's number, so the browser
             # popup shows who is calling, not the seat's own name.
