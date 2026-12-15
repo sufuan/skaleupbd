@@ -788,6 +788,8 @@ class OrderController extends Controller
             'advance_payment' => ['nullable', 'numeric', 'min:0'],
             'discount' => ['nullable', 'numeric', 'min:0'],
             'delivery_charge' => ['nullable', 'numeric', 'min:0'],
+            'cross_sale' => ['nullable', 'boolean'],
+            'is_preorder' => ['nullable', 'boolean'],
         ]);
 
         if (($data['processing_status'] ?? null) === 'Cancel') {
@@ -809,6 +811,8 @@ class OrderController extends Controller
             'delivery_note' => $data['delivery_note'] ?? null,
             'shipping_note' => $data['shipping_note'] ?? null,
             'tags' => $data['tags'] ?? null,
+            'cross_sale' => array_key_exists('cross_sale', $data) ? (bool) $data['cross_sale'] : null,
+            'is_preorder' => array_key_exists('is_preorder', $data) ? (bool) $data['is_preorder'] : null,
         ], fn ($v) => $v !== null));
 
         if (! empty($data['advance_payment'])) {

@@ -181,6 +181,8 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
         advance_payment: '',
         discount: order.discount ?? 0,
         delivery_charge: order.delivery_charge ?? 0,
+        cross_sale: !!order.cross_sale,
+        is_preorder: !!order.is_preorder,
     });
     const [tagInput, setTagInput] = useState('');
     const [statusSel, setStatusSel] = useState(inFlow ? (order.processing_status || 'Processing') : order.status);
@@ -301,11 +303,18 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                             </label>
                             <div className="odx-lbl">{t('Extra Options')}
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 6 }}>
+                                    <span className="odx-src-icons">
+                                        {(sources || []).map((s) => (
+                                            <button type="button" key={s.code} title={s.label} aria-label={s.label}
+                                                className={`odx-src-ic ${form.data.source === s.code ? 'on' : ''}`}
+                                                onClick={() => form.setData('source', s.code)}>{(s.label || '?').trim().charAt(0).toUpperCase()}</button>
+                                        ))}
+                                    </span>
                                     <select className="odx-inp" value={form.data.source} onChange={(e) => form.setData('source', e.target.value)}>
                                         {(sources || []).map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
                                     </select>
                                     <span style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-                                        <span className="odx-toggle-row">{t('Preorder')} <span className={`odx-toggle ${order.is_preorder ? 'on' : ''}`} /></span><span className="odx-toggle-row">{t('Cross Sale')} <span className="odx-toggle" /></span>
+                                        <span className="odx-toggle-row">{t('Preorder')} <button type="button" aria-label={t('Preorder')} disabled={!canEdit} className={`odx-toggle ${form.data.is_preorder ? 'on' : ''}`} onClick={() => form.setData('is_preorder', !form.data.is_preorder)} /></span><span className="odx-toggle-row">{t('Cross Sale')} <button type="button" aria-label={t('Cross Sale')} disabled={!canEdit} className={`odx-toggle ${form.data.cross_sale ? 'on' : ''}`} onClick={() => form.setData('cross_sale', !form.data.cross_sale)} /></span>
                                         {canEdit && <button type="submit" className="ctl-btn" disabled={form.processing}>{form.processing ? t('Saving...') : t('Save')}</button>}
                                     </span>
                                 </div>
