@@ -551,7 +551,8 @@ class OrderService
     /** Approve: fraud re-check -> stock reserve -> Processing -> Processed By. */
     public function approve(Order $order, User $actor): Order
     {
-        return DB::transaction(function () use ($order, $actor) {
+        $approvedNow = false;
+        $result = DB::transaction(function () use ($order, $actor, &$approvedNow) {
             // Concurrency (Hunt Z1-6): the exactly-once story rested on
             // the caller's copy being fresh and on the storage engine
             // serialising writers. Lock the order row and re-read it
@@ -624,9 +625,17 @@ class OrderService
             $order->logHistory($from, 'Processing', $actor, 'Approved');
 
             $this->pushStockToWoo($order);
+            $approvedNow = true;
 
             return $order;
         });
+        // Confirmed Purchase (Meta CAPI / TikTok / GA4) after the
+        // approval commits - never inside the transaction, and a
+        // provider failure can never undo or block the approval.
+        if ($approvedNow) {
+            try { app(PixelService::class)->sendPurchase($result); } catch (\Throwable $e) { report($e); }
+        }
+        return $result;
     }
 
     /** Move the lifecycle status, handling stock release/return on the way. */
@@ -826,9 +835,17 @@ class OrderService
             }
 
             $this->pushStockToWoo($order);
+            $approvedNow = true;
 
             return $order;
         });
+        // Confirmed Purchase (Meta CAPI / TikTok / GA4) after the
+        // approval commits - never inside the transaction, and a
+        // provider failure can never undo or block the approval.
+        if ($approvedNow) {
+            try { app(PixelService::class)->sendPurchase($result); } catch (\Throwable $e) { report($e); }
+        }
+        return $result;
     }
 
     /**

@@ -209,9 +209,25 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'setup'])->name('callcenter.setup');
     Route::post('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'saveSetup'])->name('callcenter.setup.save');
     Route::post('/call-center/request-number', [\App\Http\Controllers\CallCenterController::class, 'requestNumber'])->name('callcenter.requestNumber');
+    // Ads module (EcomDrive layout): 6 pages + sync/spend/platform/pixel posts
     Route::get('/ads', [\App\Http\Controllers\MetaAdsController::class, 'index'])->name('ads.index');
+    Route::get('/ads/meta', [\App\Http\Controllers\MetaAdsController::class, 'meta'])->name('ads.meta');
+    Route::get('/ads/record-spend', [\App\Http\Controllers\MetaAdsController::class, 'record'])->name('ads.record');
+    Route::get('/ads/ad-profit', [\App\Http\Controllers\MetaAdsController::class, 'profit'])->name('ads.profit');
+    Route::get('/ads/tiktok', fn (\Illuminate\Http\Request $r) => app(\App\Http\Controllers\MetaAdsController::class)->platform($r, 'tiktok'))->name('ads.tiktok');
+    Route::get('/ads/google', fn (\Illuminate\Http\Request $r) => app(\App\Http\Controllers\MetaAdsController::class)->platform($r, 'google'))->name('ads.google');
     Route::post('/ads/connect', [\App\Http\Controllers\MetaAdsController::class, 'connect'])->name('ads.connect');
     Route::post('/ads/disconnect', [\App\Http\Controllers\MetaAdsController::class, 'disconnect'])->name('ads.disconnect');
+    Route::post('/ads/sync', [\App\Http\Controllers\MetaAdsController::class, 'sync'])->name('ads.sync');
+    Route::post('/ads/sync-all', [\App\Http\Controllers\MetaAdsController::class, 'sync'])->name('ads.syncAll');
+    Route::post('/ads/options', [\App\Http\Controllers\MetaAdsController::class, 'options'])->name('ads.options');
+    Route::post('/ads/test-connection', [\App\Http\Controllers\MetaAdsController::class, 'testConnection'])->name('ads.testConnection');
+    Route::post('/ads/spend', [\App\Http\Controllers\MetaAdsController::class, 'storeSpend'])->name('ads.spend.store');
+    Route::delete('/ads/spend/{id}', [\App\Http\Controllers\MetaAdsController::class, 'destroySpend'])->whereNumber('id')->name('ads.spend.destroy');
+    Route::post('/ads/platform/{platform}/connect', [\App\Http\Controllers\MetaAdsController::class, 'platformConnect'])->name('ads.platform.connect');
+    Route::post('/ads/platform/{platform}/disconnect', [\App\Http\Controllers\MetaAdsController::class, 'platformDisconnect'])->name('ads.platform.disconnect');
+    Route::post('/settings/pixel/{provider}', [\App\Http\Controllers\MetaAdsController::class, 'pixelSave'])->name('settings.pixel.save');
+    Route::post('/settings/pixel/{provider}/test', [\App\Http\Controllers\MetaAdsController::class, 'pixelTest'])->name('settings.pixel.test');
     Route::post('/call-center/buy-minutes', [\App\Http\Controllers\CallCenterController::class, 'buyMinutes'])->name('callcenter.buyMinutes');
     Route::post('/call-center/buy-minutes/{claim}/submit', [\App\Http\Controllers\CallCenterController::class, 'submitMinutesPayment'])->name('callcenter.buyMinutes.submit');
     Route::post('/call-center/connect', [\App\Http\Controllers\CallCenterController::class, 'connect'])->name('callcenter.connect');

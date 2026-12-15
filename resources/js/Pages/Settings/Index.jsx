@@ -1,4 +1,5 @@
 import CourierSettings from './CourierSettings';
+import PixelSettings from './PixelSettings';
 import PaymentGatewayForm from './PaymentGatewayForm';
 import StaffRoles from './StaffRoles';
 import AppLayout from '@/Layouts/AppLayout';
@@ -276,7 +277,7 @@ function AutoApproveForm({ data }) {
     );
 }
 
-function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatform, channelsReadOnly, paymentGateway, platformPaymentGateway, integration, woo = null, hasShop = true, m2 = null, onGo = null }) {
+function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatform, channelsReadOnly, paymentGateway, platformPaymentGateway, integration, woo = null, pixel = null, hasShop = true, m2 = null, onGo = null }) {
     if (tab === 'channels') return (
         <>
             {channelsPlatform && <ChannelsForm channels={channels} />}
@@ -358,7 +359,7 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatfor
             disabled: [t('Disconnected'), 'amber'],
             paused: [t('Paused - no points'), 'amber'],
         }[woo.status] || [woo.status, 'amber']) : null;
-        return (
+        return (<>
         <div className="card"><h3>{t('Website Integration')}</h3><div className="card-sub">{t('Orders will come in from your own website / WooCommerce')}</div>
             {woo ? (
                 <>
@@ -377,7 +378,8 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatfor
             <Field label="Platform" value="WooCommerce / WordPress" />
             <ConnRow name="Website API key" desc={integration?.api_key ? t('A key is active - your own website or plugin can send orders to the endpoint above with it') : t('No API key yet. A key is only needed if your own website or a plugin sends orders through the API endpoint above. Your WooCommerce connection does not use this key.')}
                 status={integration?.api_key ? (integration.api_key.last_used_at ? t('In use') : t('Key active')) : t('No key')} pillCls={integration?.api_key ? 'green' : 'amber'} /></div>
-        );
+        <PixelSettings pixel={pixel} />
+        </>);
     }
     if (!hasShop) return <ShopScopeNotice />;
     return (
@@ -1560,7 +1562,7 @@ function RegistrationVerificationForm({ registration }) {
     );
 }
 
-export default function SettingsIndex({ group: initial = 'home', totpEnabled = false, totpEnrolled = false, devices = null, m2, couriers, autoApprove = null, ai, isPlatform = false, hasShop = true, packagesData = null, channels = null, myChannels = null, channelsPlatform = false, paymentGateway = null, platformPaymentGateway = null, home = null, integration = null, woo = null, staffRoles = null }) {
+export default function SettingsIndex({ group: initial = 'home', totpEnabled = false, totpEnrolled = false, devices = null, m2, couriers, autoApprove = null, ai, isPlatform = false, hasShop = true, packagesData = null, channels = null, myChannels = null, channelsPlatform = false, paymentGateway = null, platformPaymentGateway = null, home = null, integration = null, woo = null, pixel = null, staffRoles = null }) {
     const viewing = !!usePage().props.viewAs;
     const groups = [
         ...GROUPS,
@@ -1616,7 +1618,7 @@ export default function SettingsIndex({ group: initial = 'home', totpEnabled = f
             <div style={{ height: g.tabs.length ? 0 : 18 }} />
             {group === 'home' && (hasShop ? <Home home={home} onGo={go} onSetup={(label) => { const [gid, tid] = SETUP_TARGETS[label] || []; if (gid) go(gid, tid); }} /> : <ShopScopeNotice />)}
             {group === 'business' && (hasShop ? <Business tab={tab} m2={m2} /> : <ShopScopeNotice />)}
-            {group === 'api' && <Api tab={tab} couriers={couriers} autoApprove={autoApprove} channels={channels} myChannels={myChannels} channelsPlatform={channelsPlatform} channelsReadOnly={viewing} paymentGateway={paymentGateway} platformPaymentGateway={platformPaymentGateway} integration={integration} woo={woo} hasShop={hasShop} m2={m2} onGo={go} />}
+            {group === 'api' && <Api tab={tab} couriers={couriers} autoApprove={autoApprove} channels={channels} myChannels={myChannels} channelsPlatform={channelsPlatform} channelsReadOnly={viewing} paymentGateway={paymentGateway} platformPaymentGateway={platformPaymentGateway} integration={integration} woo={woo} pixel={pixel} hasShop={hasShop} m2={m2} onGo={go} />}
             {group === 'calls' && (hasShop ? <Calls tab={tab} m2={m2} /> : <ShopScopeNotice />)}
             {group === 'ai' && <Ai tab={tab} ai={ai} hasShop={hasShop} />}
             {group === 'security' && <Security tab={tab} totpEnabled={totpEnabled} totpEnrolled={totpEnrolled} devices={devices} m2={m2} hasShop={hasShop} isPlatform={isPlatform} viewing={viewing} autoApprove={autoApprove} />}

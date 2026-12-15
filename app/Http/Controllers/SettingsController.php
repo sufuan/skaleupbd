@@ -111,6 +111,7 @@ class SettingsController extends Controller
             // Integration tab (23b): null when the shop has no Woo
             // connection row at all.
             'woo' => $wooSummary,
+            'pixel' => $biz > 0 ? app(\App\Services\PixelService::class)->view($biz) : null,
             'group' => $request->query('group', 'home'),
             'couriers' => [
                 'methods' => \App\Models\CourierMethod::where('business_id', $biz)->with('pickupStores')->orderBy('name')->get()
