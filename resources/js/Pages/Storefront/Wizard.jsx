@@ -12,11 +12,10 @@ const TEMPLATES = [
 
 export default function Wizard({ sf, onboarding, presetColors, shopName = '' }) {
     const saved = onboarding;
-    const phoneVerified = !!sf.phoneVerified;
     const hasPaid = !!sf.hasPaid;
     const domainRoot = sf.platformDomain;
     const initial = (saved && saved.payload) || {};
-    const [step, setStep] = useState(saved ? Math.min(Number(saved.step) || 0, 4) : 0);
+    const [step, setStep] = useState(saved ? Math.min(Number(saved.step) || 0, 3) : 0);
     const [hasWebsite, setHasWebsite] = useState(initial.has_website ?? null);
     const [template, setTemplate] = useState(initial.template || 'store');
     const [name, setName] = useState(initial.name || shopName || '');
@@ -28,19 +27,13 @@ export default function Wizard({ sf, onboarding, presetColors, shopName = '' }) 
     const [pubError, setPubError] = useState(null);
     const [suggestions, setSuggestions] = useState([]);
 
-    const otpSend = useForm({ phone: sf.phoneToVerify || sf.contactMobile || '' });
-    const otpVerify = useForm({ code: '' });
-    const [verified, setVerified] = useState(!!phoneVerified);
     const flash = usePage().props.flash || {};
 
     // Publish failures return as flash (message + slug suggestions).
     useEffect(() => {
-        if (step === 4 && flash.error) setPubError(flash.error);
+        if (step === 3 && flash.error) setPubError(flash.error);
         if (flash.slug_suggestions && flash.slug_suggestions.length) setSuggestions(flash.slug_suggestions);
     }, [flash.error, flash.slug_suggestions]);
-
-    // Verified state follows the server prop after the OTP round-trip.
-    useEffect(() => { if (sf.phoneVerified) setVerified(true); }, [sf.phoneVerified]);
 
     const uploadLogoFile = async (file) => {
         const fd = new FormData();
@@ -85,7 +78,7 @@ export default function Wizard({ sf, onboarding, presetColors, shopName = '' }) 
 
     const stepsBar = (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-            {[t('Website?'), t('Design'), t('Name & colour'), t('Mobile verify'), t('Your link')].map((label, i) => (
+            {[t('Website?'), t('Design'), t('Name & colour'), t('Your link')].map((label, i) => (
                 <span key={label} className={`pill ${i === step ? '' : i < step ? 'green' : 'amber'}`} style={i === step ? { background: '#411550', color: '#fff' } : undefined}>
                     {i + 1}. {label}
                 </span>
@@ -97,7 +90,7 @@ export default function Wizard({ sf, onboarding, presetColors, shopName = '' }) 
         <AppLayout>
             <Head title={t('Create your store')} />
             <h3 style={{ fontSize: 19, margin: '0 0 6px' }}>{t('Create your store')}</h3>
-            <p style={{ color: 'var(--muted)', fontSize: 14, margin: '0 0 14px' }}>{t('Five easy steps. Your products come in automatically from your Inventory - nothing to add by hand.')}</p>
+            <p style={{ color: 'var(--muted)', fontSize: 14, margin: '0 0 14px' }}>{t('Four easy steps. Your products come in automatically from your Inventory - nothing to add by hand.')}</p>
             {stepsBar}
 
             {!hasPaid && <DomainLocked />}
@@ -166,35 +159,6 @@ export default function Wizard({ sf, onboarding, presetColors, shopName = '' }) 
 
             {step === 3 && (
                 <div className="card sf-form">
-                    <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>{t('Verify your mobile number')}</div>
-                    <p style={{ fontSize: 14, color: 'var(--muted)', margin: '0 0 10px' }}>{t('We send a small code by SMS. This proves the store is really yours.')}</p>
-                    {verified ? (
-                        <div className="pill green" style={{ fontSize: 14, padding: '6px 12px' }}>{t('Mobile verified')}</div>
-                    ) : (
-                        <>
-                            <label className="lbl">{t('Mobile number')}</label>
-                            <div style={{ display: 'flex', gap: 8 }}>
-                                <input className="fld" style={{ flex: 1 }} value={otpSend.data.phone} onChange={(e) => otpSend.setData('phone', e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" />
-                                <button className="btn" disabled={otpSend.processing} onClick={() => otpSend.post('/storefront/otp/send', { preserveScroll: true })}>{t('Send code')}</button>
-                            </div>
-                            {otpSend.errors.phone && <div style={{ color: '#B91C1C', fontSize: 13, marginTop: 5 }}>{otpSend.errors.phone}</div>}
-                            <label className="lbl" style={{ marginTop: 12 }}>{t('Code from the SMS')}</label>
-                            <div style={{ display: 'flex', gap: 8 }}>
-                                <input className="fld" style={{ flex: 1 }} value={otpVerify.data.code} onChange={(e) => otpVerify.setData('code', e.target.value)} placeholder="123456" inputMode="numeric" />
-                                <button className="btn pri" disabled={otpVerify.processing} onClick={() => otpVerify.post('/storefront/otp/verify', { preserveScroll: true })}>{t('Verify')}</button>
-                            </div>
-                            {otpVerify.errors.code && <div style={{ color: '#B91C1C', fontSize: 13, marginTop: 5 }}>{otpVerify.errors.code}</div>}
-                        </>
-                    )}
-                    <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-                        <button className="btn" onClick={() => setStep(2)}>{t('Back')}</button>
-                        <button className="btn pri" disabled={!verified} onClick={() => save(3, {}, 4)}>{t('Save & continue')}</button>
-                    </div>
-                </div>
-            )}
-
-            {step === 4 && (
-                <div className="card sf-form">
                     <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>{t('Choose your link')}</div>
                     <p style={{ fontSize: 14, color: 'var(--muted)', margin: '0 0 10px' }}>{t('This is the address customers will visit. Choose carefully - it cannot be changed later.')}</p>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -219,7 +183,7 @@ export default function Wizard({ sf, onboarding, presetColors, shopName = '' }) 
                     </label>
                     {pubError && <div style={{ color: '#B91C1C', fontSize: 14, marginTop: 8 }}>{pubError}</div>}
                     <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-                        <button className="btn" onClick={() => setStep(3)}>{t('Back')}</button>
+                        <button className="btn" onClick={() => setStep(2)}>{t('Back')}</button>
                         <button className="btn pri" disabled={!agree || slug.trim().length < 3} onClick={publish}>{t('Publish my store')}</button>
                     </div>
                     {!hasPaid && <p style={{ fontSize: 13.5, color: '#B45309', marginTop: 10 }}>{t('Publishing opens after your first pack payment is approved.')} <Link href="/billing">{t('Go to Points & Billing')}</Link></p>}

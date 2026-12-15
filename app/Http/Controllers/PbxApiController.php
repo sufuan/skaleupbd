@@ -41,7 +41,7 @@ class PbxApiController extends Controller
         try {
             return response()->json($this->calls->lookupIncoming(
                 (string) $request->input('asterisk_id', ''),
-                $request->input('phone'),
+                $request->input('phone'), $request->input('did'),
             ));
         } catch (PbxRefused $e) {
             return $this->refused($e);

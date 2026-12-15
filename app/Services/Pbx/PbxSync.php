@@ -128,6 +128,10 @@ class PbxSync
             $entries[$phone] = ['business_id' => $biz, 'seat_endpoint' => PbxSeat::endpointFor($biz)];
         }
 
+        foreach ($seatShops as $biz) {
+            $own = $this->s->dedicatedNumber((int) $biz);
+            if ($own !== '') $entries['did:'.$own] = ['business_id' => (int) $biz, 'seat_endpoint' => PbxSeat::endpointFor((int) $biz)];
+        }
         // Sole seat shop: unknown callers ring it (same rule as
         // IncomingMatcher::soleSeatShop). '*' is the bridge's
         // fallback key; with 2+ shops it is never sent.

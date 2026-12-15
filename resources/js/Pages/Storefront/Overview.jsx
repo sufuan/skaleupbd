@@ -1,16 +1,7 @@
-import { useState } from 'react';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import DomainLocked from './DomainLocked';
 import { t } from '@/lib/i18n';
-
-// Same masking as the registration verify screen: 017******78 —
-// enough to recognise the number, never the full number.
-const maskPhone = (p) => {
-    const s = String(p || '').trim();
-    if (s.length < 7) return s;
-    return s.slice(0, 3) + '*'.repeat(s.length - 5) + s.slice(-2);
-};
 
 const STATUS = {
     draft: ['Draft - not live', 'amber'],
@@ -19,20 +10,6 @@ const STATUS = {
 };
 
 export default function Overview({ sf, state, pageCount, livePageCount, viewsTotal, orderCount, openReports, hasAddress }) {
-    const otpSend = useForm({ phone: sf.phoneToVerify || sf.contactMobile || '' });
-    const otpVerify = useForm({ code: '' });
-    const [otpNote, setOtpNote] = useState(null);
-    const sendCode = () => {
-        const phone = otpSend.data.phone;
-        otpSend.post('/storefront/otp/send', {
-            preserveScroll: true,
-            onSuccess: (page) => {
-                const f = (page.props && page.props.flash) || {};
-                if (f.success) setOtpNote({ ok: true, phone: maskPhone(phone) });
-                else if (f.error) setOtpNote({ ok: false, text: f.error });
-            },
-        });
-    };
     const [label, tone] = STATUS[sf.status] || [sf.status, ''];
     const hasStore = !!(state && state.hasStore);
 
@@ -52,9 +29,9 @@ export default function Overview({ sf, state, pageCount, livePageCount, viewsTot
                 {hasStore && <span className={`pill ${tone}`}>{t(label)}</span>}
                 {hasStore && (sf.status === 'published'
                     ? <button className="btn" onClick={() => router.post('/storefront/unpublish')}>{t('Unpublish')}</button>
-                    : (hasAddress && sf.phoneVerified && !sf.domainLocked)
+                    : (hasAddress && !sf.domainLocked)
                         ? <button className="btn pri" onClick={() => router.post('/storefront/publish')}>{t('Publish storefront')}</button>
-                        : <button className="btn pri" disabled style={{ opacity: 0.45, cursor: 'not-allowed' }} title={t('Finish the checklist below first - your shop address and mobile verification are needed')}>{t('Publish storefront')}</button>)}
+                        : <button className="btn pri" disabled style={{ opacity: 0.45, cursor: 'not-allowed' }} title={t('Finish the checklist below first - your shop address is needed')}>{t('Publish storefront')}</button>)}
                 {sf.subdomainUrl && <a className="btn" href={sf.subdomainUrl} target="_blank" rel="noreferrer">{t('View shop')}</a>}
             </div>
 
@@ -73,7 +50,7 @@ export default function Overview({ sf, state, pageCount, livePageCount, viewsTot
             {!hasStore ? (
                 <div className="card" style={{ textAlign: 'center', padding: '30px 20px' }}>
                     <div style={{ fontWeight: 700, fontSize: 17, marginBottom: 6 }}>{t('You do not have a store yet')}</div>
-                    <p style={{ color: 'var(--muted)', fontSize: 14.5, margin: '0 0 16px' }}>{t('Make your free store in five easy steps - your products come in automatically.')}</p>
+                    <p style={{ color: 'var(--muted)', fontSize: 14.5, margin: '0 0 16px' }}>{t('Make your free store in four easy steps - your products come in automatically.')}</p>
                     <Link className="btn pri" href="/storefront/wizard">{t('Create your store')}</Link>
                 </div>
             ) : (
@@ -101,27 +78,7 @@ export default function Overview({ sf, state, pageCount, livePageCount, viewsTot
                     <div className="card">
                         <div style={{ fontWeight: 700, fontSize: 15.5, marginBottom: 4 }}>{t('Before you publish')}</div>
                         {checkRow(hasAddress, 'Shop address added', '/storefront/settings', 'Add')}
-                        {checkRow(!!sf.phoneVerified, 'Mobile number verified', null, null)}
                         {checkRow(!sf.domainLocked, 'First pack payment done', '/billing', 'Pay')}
-                        {!sf.phoneVerified && (
-                            <div className="sf-form" style={{ paddingTop: 10 }}>
-                                <label className="lbl">{t('Mobile number')}</label>
-                                <div style={{ display: 'flex', gap: 8 }}>
-                                    <input className="fld" style={{ flex: 1 }} value={otpSend.data.phone} onChange={(e) => { otpSend.setData('phone', e.target.value); setOtpNote(null); }} placeholder="01XXXXXXXXX" inputMode="tel" />
-                                    <button className="btn" disabled={otpSend.processing} onClick={sendCode}>{t('Send code')}</button>
-                                </div>
-                                {otpNote && (otpNote.ok
-                                    ? <div style={{ fontSize: 13.5, marginTop: 6 }}>{t('Code sent to :phone', { phone: otpNote.phone })}</div>
-                                    : <div style={{ color: '#B91C1C', fontSize: 13, marginTop: 5 }}>{otpNote.text}</div>)}
-                                {otpSend.errors.phone && <div style={{ color: '#B91C1C', fontSize: 13, marginTop: 5 }}>{otpSend.errors.phone}</div>}
-                                <label className="lbl" style={{ marginTop: 10 }}>{t('Code from the SMS')}</label>
-                                <div style={{ display: 'flex', gap: 8 }}>
-                                    <input className="fld" style={{ flex: 1 }} value={otpVerify.data.code} onChange={(e) => otpVerify.setData('code', e.target.value)} placeholder="123456" inputMode="numeric" />
-                                    <button className="btn pri" disabled={otpVerify.processing} onClick={() => otpVerify.post('/storefront/otp/verify', { preserveScroll: true })}>{t('Verify')}</button>
-                                </div>
-                                {otpVerify.errors.code && <div style={{ color: '#B91C1C', fontSize: 13, marginTop: 5 }}>{otpVerify.errors.code}</div>}
-                            </div>
-                        )}
                         <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
                             <Link className="btn" href="/storefront/pages">{t('My Pages')}</Link>
                             <Link className="btn" href="/storefront/settings">{t('Store Settings')}</Link>

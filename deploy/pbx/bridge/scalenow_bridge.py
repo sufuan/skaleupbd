@@ -275,7 +275,7 @@ class Directory:
         for phone, e in (entries or {}).items():
             # "*" = sole-seat-shop fallback for unknown callers; the
             # app only sends it while exactly one shop can ring.
-            p = "*" if phone == "*" else normalize_bd(phone)
+            p = phone if phone == "*" or str(phone).startswith("did:") else normalize_bd(phone)
             if p and isinstance(e, dict) and e.get("seat_endpoint") and e.get("business_id") is not None:
                 out[p] = {"business_id": int(e["business_id"]), "seat_endpoint": str(e["seat_endpoint"])}
         return out
@@ -672,7 +672,7 @@ def on_leg_up(call, channel_id):
 
 # ---------------------------------------------------------------- incoming
 
-def local_incoming(cid, caller):
+def local_incoming(cid, caller, did=None):
     """The app could not be asked: answer from the synced directory.
 
     The "incoming" event is recorded first, so the app creates the
@@ -682,7 +682,12 @@ def local_incoming(cid, caller):
     same shape as the app's own answer.
     """
     phone, entry = directory.lookup(caller)
-    app_event({"type": "incoming", "asterisk_id": cid, "phone": phone or caller})
+    if did:
+        with directory.lock:
+            did_entry = directory.entries.get("did:" + str(did))
+        if did_entry:
+            entry = did_entry
+    app_event({"type": "incoming", "asterisk_id": cid, "phone": phone or caller, "did": did})
     if entry:
         log("INCOMING matched locally", cid, phone, "->", entry["seat_endpoint"])
         return {"ring": True, "seat_endpoint": entry["seat_endpoint"], "ring_sec": 30}
@@ -765,6 +770,7 @@ def schedule_seat_retry(call, cause=None):
 def on_incoming_start(channel):
     cid = channel["id"]
     caller = (channel.get("caller") or {}).get("number", "")
+    did = ((channel.get("dialplan") or {}).get("exten") or (channel.get("connected") or {}).get("number", ""))
     log("INCOMING", cid, "from", caller)
     # Ringback WITHOUT answering: answering here (the old code did
     # ari_answer before originating the seat leg) started charging
@@ -778,12 +784,12 @@ def on_incoming_start(channel):
     # hearing ringback - the lookup must not eat the whole ring time
     # before the directory fallback gets its chance.
     status, body = app_post("/api/pbx/incoming",
-                            {"asterisk_id": cid, "phone": caller}, timeout=8)
+                            {"asterisk_id": cid, "phone": caller, "did": did}, timeout=8)
     if not status or status >= 400 or not body:
         # App unreachable / firewall answer / empty body: match the
         # caller against the synced directory and ring that seat
         # anyway instead of rejecting the call.
-        body = local_incoming(cid, caller)
+        body = local_incoming(cid, caller, did)
     elif not body.get("ring"):
         # App answered but gave no seat to ring (unmatched, seat
         # missing, or a challenge page that parsed as JSON). If the
@@ -792,7 +798,7 @@ def on_incoming_start(channel):
         _, entry = directory.lookup(caller)
         if entry:
             log("INCOMING app gave no seat, directory match wins", cid, caller)
-            body = local_incoming(cid, caller)
+            body = local_incoming(cid, caller, did)
     call = Call("incoming", cid)
     register(call)
     seat_endpoint = body.get("seat_endpoint")

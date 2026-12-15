@@ -250,7 +250,7 @@ class CallService
      * The VPS asks "who is this caller?". The answer decides which shop's browser rings.
      * Returns match=false for a caller no shop knows (logged on the platform as a new caller).
      */
-    public function lookupIncoming(string $asteriskId, ?string $phoneRaw): array
+    public function lookupIncoming(string $asteriskId, ?string $phoneRaw, ?string $did = null): array
     {
         $existing = CallLog::where('asterisk_id', $asteriskId)->where('direction', 'in')->first();
         if ($existing) {
@@ -264,7 +264,7 @@ class CallService
             return ['match' => false, 'play' => 'scalenow/ac-unmatched'];
         }
 
-        $m = $this->matcher->match($phone);
+        $m = $this->matcher->match($phone, $did);
         if ($m === null) {
             PbxUnmatchedCall::firstOrCreate(['asterisk_id' => $asteriskId], ['phone' => $phone, 'created_at' => now()]);
 
@@ -387,7 +387,7 @@ class CallService
             if (! PbxEvent::claim($aid, 'incoming', 0)) {
                 return PbxEvent::recall($aid, 'incoming') ?? ['ok' => true, 'duplicate' => true];
             }
-            $response = $this->lookupIncoming($aid, isset($e['phone']) ? (string) $e['phone'] : null);
+            $response = $this->lookupIncoming($aid, isset($e['phone']) ? (string) $e['phone'] : null, isset($e['did']) ? (string) $e['did'] : null);
             PbxEvent::remember($aid, 'incoming', $response);
 
             return $response;

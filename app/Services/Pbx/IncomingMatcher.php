@@ -21,8 +21,15 @@ class IncomingMatcher
     }
 
     /** @return array{business_id:int, order_id:?int}|null */
-    public function match(string $phone): ?array
+    public function match(string $phone, ?string $did = null): ?array
     {
+        // Dedicated number: whoever dialled it is that shop's
+        // customer, known or not (owner 2026-12-15).
+        $didBiz = $this->s->shopForDid($did);
+        if ($didBiz !== null) {
+            $order = $this->openOrder($phone, null, $didBiz);
+            return ['business_id' => $didBiz, 'order_id' => $order ? (int) $order->id : null];
+        }
         $since = now()->subHours($this->s->matchWindowHours());
 
         // Recent callback first; then ANY past outgoing call - a

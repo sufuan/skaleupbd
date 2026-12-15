@@ -62,11 +62,6 @@ class StorefrontController extends Controller
             'domainStatus' => $sf->domain_status,
             'domainTxtToken' => $sf->domain_txt_token,
             'customDomainUrl' => $sf->customDomainUrl(),
-            'phoneVerified' => $sf->phone_verified_at !== null,
-            'phoneToVerify' => $sf->phone_to_verify,
-            // The shop's saved contact mobile (register form / business
-            // profile) — the wizard's phone step starts filled with it.
-            'contactMobile' => app(\App\Services\SettingsService::class)->shopContact((int) $sf->business_id, 'mobile'),
             'publishedAt' => DhakaTime::fmt($sf->published_at, 'd M Y, h:i A'),
             'unpublishedReason' => $sf->unpublished_reason,
             'platformDomain' => $this->svc->platformDomain(),
@@ -114,9 +109,6 @@ class StorefrontController extends Controller
         if (! $sf->subdomain && $sf->domain_status !== 'active') {
             return back()->with('error', __('Choose your free subdomain first (Storefront → Subdomain).'));
         }
-        if (! $sf->phone_verified_at) {
-            return back()->with('error', __('Verify your mobile number first - publishing needs a verified phone.'));
-        }
         $hasPage = $sf->pages()->whereNotNull('published_blocks')->exists();
         if (! $hasPage && empty($sf->blocks)) {
             return back()->with('error', __('Your page is empty. Create a page first (Storefront → My Pages).'));
@@ -139,36 +131,6 @@ class StorefrontController extends Controller
         $this->svc->forgetHostCache($sf);
 
         return back()->with('success', __('Your storefront is unpublished. Visitors now see a "coming soon" page.'));
-    }
-
-    // ------------------------------------------------------------- phone OTP
-
-    public function sendOtp(Request $request)
-    {
-        $sf = $this->sf($request);
-        $data = $request->validate(['phone' => ['required', 'string', 'max:20']]);
-        $res = $this->svc->sendOtp($sf, $data['phone']);
-        if (! empty($res['cooldown'])) {
-            return back()->with('error', __('Please wait :count seconds before asking for a new code.', ['count' => $res['cooldown']]));
-        }
-        if (! $res['sent']) {
-            $reason = ! empty($res['error']) ? ' Reason: '.$res['error'].'.' : '';
-
-            return back()->with('error', __('The SMS could not be sent.:reason Please try again.', ['reason' => $reason]));
-        }
-
-        return back()->with('success', __('A 6-digit code was sent to :phone. It is valid for 10 minutes.', ['phone' => $res['phone']]));
-    }
-
-    public function verifyOtp(Request $request)
-    {
-        $sf = $this->sf($request);
-        $data = $request->validate(['code' => ['required', 'string', 'max:10']]);
-        if (! $this->svc->verifyOtp($sf, $data['code'])) {
-            return back()->with('error', __('That code is wrong or has expired. Please request a new code.'));
-        }
-
-        return back()->with('success', __('Mobile number verified. You can publish your storefront now.'));
     }
 
     // ------------------------------------------------------------- subdomain
@@ -400,7 +362,7 @@ class StorefrontController extends Controller
     {
         $sf = $this->sf($request);
         $data = $request->validate([
-            'step' => ['required', 'integer', 'min:0', 'max:4'],
+            'step' => ['required', 'integer', 'min:0', 'max:3'],
             'payload' => ['nullable', 'array'],
         ]);
         $payload = (array) ($data['payload'] ?? []);

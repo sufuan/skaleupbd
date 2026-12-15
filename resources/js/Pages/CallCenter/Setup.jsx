@@ -4,7 +4,7 @@ import { t } from '@/lib/i18n';
 import { Head, router, useForm } from '@inertiajs/react';
 import { fmt } from '../Orders/ui';
 
-export default function Setup({ pbx, staff, steps, call_balance, engine_ready, shared_number, call_packages = [], minutes_claim = null, platform_payment = [] }) {
+export default function Setup({ pbx, staff, steps, call_balance, engine_ready, shared_number, own_number = '', number_requested = false, all_numbers = [], call_packages = [], minutes_claim = null, platform_payment = [] }) {
     const payForm = useForm({ method: 'bKash', sender_number: '', trx_id: '' });
     const buy = (key) => router.post('/call-center/buy-minutes', { package: key }, { preserveScroll: true });
     const submitPay = (e) => { e.preventDefault(); payForm.post(`/call-center/buy-minutes/${minutes_claim.id}/submit`, { preserveScroll: true }); };
@@ -56,6 +56,16 @@ export default function Setup({ pbx, staff, steps, call_balance, engine_ready, s
                         <button type="button" className="btn pri" onClick={() => router.post('/call-center/connect')}>{t('Connect Call Center')}</button>
                     </div>
                 )}
+
+                <div className="ccx-card">
+                    <h3>{t('Your own phone number')}</h3>
+                    {own_number ? <p className="sm"><b>{own_number}</b> — {t('calls to this number ring only your shop, known customer or not.')}</p>
+                    : number_requested ? <p className="sm">{t('Requested. We will assign a number for your shop.')}</p>
+                    : <><p className="sm mut">{t('Now you share the platform number. Your own number means every caller reaches only you.')}</p>
+                    <button type="button" className="btn pri" onClick={() => router.post('/call-center/request-number', {}, { preserveScroll: true })}>{t('Request my own number')}</button></>}
+                    {all_numbers.length > 0 && <table className="tbl" style={{marginTop:12}}><thead><tr><th>Shop</th><th>Own number</th><th>Requested</th></tr></thead>
+                    <tbody>{all_numbers.map(b => <tr key={b.id}><td>{b.name}</td><td>{b.number || '—'}</td><td>{b.requested ? 'Yes' : '—'}</td></tr>)}</tbody></table>}
+                </div>
 
                 <form onSubmit={save} className="ccx-card">
                     <h3>{t('Connect your PBX number')}</h3>

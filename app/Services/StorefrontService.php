@@ -8,29 +8,20 @@ use App\Models\Storefront;
 use App\Models\WorkTask;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
- * M18 Storefront — slugs, blocks, host resolution, DNS, images, OTP and
+ * M18 Storefront — slugs, blocks, host resolution, DNS, images and
  * the plan-lapse sweep. The blocks JSON on the storefront row is the
  * single source of truth for the public page.
  */
 class StorefrontService
 {
-    // Phone-OTP guards (ধাপ ৭ Stage A), mirroring the registration
-    // OTP numbers in RegistrationVerificationService.
-    public const OTP_MAX_ATTEMPTS = 5;
-
-    public const OTP_TTL_MINUTES = 10;
-
-    public const OTP_RESEND_COOLDOWN_SECONDS = 60;
 
     public function __construct(
         private readonly SettingsService $settings,
-        private readonly SmsService $sms,
     ) {}
 
     // ---------------------------------------------------------------- hosts
@@ -443,7 +434,7 @@ class StorefrontService
         return $name;
     }
 
-    // ---------------------------------------------------------------- channels / OTP
+    // ---------------------------------------------------------------- channels
 
     /** The shop's connected Facebook Page ID (Settings → Messaging Channels), if any. */
     public function facebookPageId(int $businessId): ?string
@@ -459,95 +450,6 @@ class StorefrontService
         $page = trim((string) ($cfg['account_id'] ?? ''));
 
         return $page !== '' ? $page : null;
-    }
-
-    /** Seconds left before another code may be sent to this shop (0 = send now). */
-    public function otpCooldownSeconds(Storefront $sf): int
-    {
-        if (! $sf->otp_last_sent_at) {
-            return 0;
-        }
-
-        return max(0, self::OTP_RESEND_COOLDOWN_SECONDS - (int) $sf->otp_last_sent_at->diffInSeconds(now()));
-    }
-
-    /**
-     * Send a 6-digit publish-verification code to the seller's mobile.
-     * Uses the seller's own SMS setup; if that cannot send, the platform's
-     * own (business 1) SMS setup sends it instead — the code must arrive
-     * or the seller can never publish.
-     *
-     * One code per minute: inside the resend cooldown nothing is sent
-     * and the live code stays untouched; the result then carries
-     * 'cooldown' => seconds remaining. A fresh send always issues a NEW
-     * code (the old one stops working) and resets the attempt count.
-     */
-    public function sendOtp(Storefront $sf, string $phone): array
-    {
-        $phone = PhoneNormalizer::normalize($phone);
-        $wait = $this->otpCooldownSeconds($sf);
-        if ($wait > 0) {
-            return ['sent' => false, 'via' => (int) $sf->business_id, 'phone' => $phone, 'error' => null, 'cooldown' => $wait];
-        }
-        $code = (string) random_int(100000, 999999);
-        $sf->phone_to_verify = $phone;
-        $sf->otp_hash = Hash::make($code);
-        $sf->otp_expires_at = now()->addMinutes(self::OTP_TTL_MINUTES);
-        $sf->otp_attempts = 0;
-        $sf->otp_last_sent_at = now();
-        $sf->save();
-
-        $body = "Your SkaleUp storefront verification code is {$code}. It is valid for 10 minutes.";
-        $source = ['type' => 'transactional', 'key' => 'storefront_otp', 'label' => 'Storefront verification'];
-        // Sender: the seller's own gateway when they saved one, else the
-        // platform's (business 1). The send is transactional — it is not
-        // gated on any shop's prepaid marketing balance (a fresh seller
-        // has ৳0 there even though the platform gateway is funded).
-        $via = $sf->business_id;
-        if ((int) $sf->business_id !== 1 && ! $this->sms->providerConfig((int) $sf->business_id)['has_key']) {
-            $via = 1;
-        }
-        $log = $this->sms->sendPlatform($via, $phone, $body, $source, (int) $sf->business_id);
-        $sent = $log->status === 'sent';
-        if (! $sent) {
-            // The code never left — it must not be usable if it leaks
-            // from the log row. A fresh Send code issues a new one.
-            $sf->otp_hash = null;
-            $sf->otp_expires_at = null;
-            $sf->save();
-        }
-
-        return ['sent' => $sent, 'via' => $via, 'phone' => $phone, 'error' => $sent ? null : $log->error];
-    }
-
-    public function verifyOtp(Storefront $sf, string $code): bool
-    {
-        if (! $sf->otp_hash || ! $sf->otp_expires_at || $sf->otp_expires_at->isPast()) {
-            return false;
-        }
-        // Attempt cap (ধাপ ৭ Stage A): after OTP_MAX_ATTEMPTS wrong
-        // tries the code is dead, even for the right code — the seller
-        // asks for a fresh one (subject to the resend cooldown).
-        if ((int) $sf->otp_attempts >= self::OTP_MAX_ATTEMPTS) {
-            return false;
-        }
-        if (! Hash::check(trim($code), $sf->otp_hash)) {
-            $sf->increment('otp_attempts');
-            if ((int) $sf->otp_attempts >= self::OTP_MAX_ATTEMPTS) {
-                $sf->otp_hash = null;
-                $sf->otp_expires_at = null;
-                $sf->save();
-            }
-
-            return false;
-        }
-        $sf->phone_verified_at = now();
-        $sf->otp_hash = null;
-        $sf->otp_expires_at = null;
-        $sf->otp_attempts = 0;
-        $sf->save();
-
-        return true;
     }
 
     // ---------------------------------------------------------------- domains
@@ -968,7 +870,7 @@ class StorefrontService
     /**
      * The server-computed Storefront menu state (brief §1): the
      * frontend renders exactly this and never decides visibility.
-     * @return array{hasStore: bool, mode: string, suspended: bool, hasPaid: bool, phoneVerified: bool, menu: string[], subdomain: ?string}
+     * @return array{hasStore: bool, mode: string, suspended: bool, hasPaid: bool, menu: string[], subdomain: ?string}
      */
     /**
      * Store setup gate (owner order 2026-12-07): a seller has finished
@@ -1038,7 +940,6 @@ class StorefrontService
             'mode' => $mode,
             'suspended' => $suspended,
             'hasPaid' => $this->hasPaid($businessId),
-            'phoneVerified' => $sf?->phone_verified_at !== null,
             'menu' => $menu,
             'subdomain' => $sf?->subdomain,
         ];
@@ -1060,9 +961,6 @@ class StorefrontService
         }
         if (! $this->hasPaid($businessId)) {
             return ['ok' => false, 'error' => 'Your shop unlocks after your first pack payment is confirmed. Buy a points pack first.'];
-        }
-        if (! $sf->phone_verified_at) {
-            return ['ok' => false, 'error' => 'Verify your mobile number first (the OTP step).'];
         }
         if (empty($payload['agree'])) {
             return ['ok' => false, 'error' => 'Please tick "I agree to the Storefront rules" to publish.'];

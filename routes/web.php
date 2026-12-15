@@ -208,6 +208,10 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/call-center/team', [\App\Http\Controllers\CallCenterController::class, 'team'])->name('callcenter.team');
     Route::get('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'setup'])->name('callcenter.setup');
     Route::post('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'saveSetup'])->name('callcenter.setup.save');
+    Route::post('/call-center/request-number', [\App\Http\Controllers\CallCenterController::class, 'requestNumber'])->name('callcenter.requestNumber');
+    Route::get('/ads', [\App\Http\Controllers\MetaAdsController::class, 'index'])->name('ads.index');
+    Route::post('/ads/connect', [\App\Http\Controllers\MetaAdsController::class, 'connect'])->name('ads.connect');
+    Route::post('/ads/disconnect', [\App\Http\Controllers\MetaAdsController::class, 'disconnect'])->name('ads.disconnect');
     Route::post('/call-center/buy-minutes', [\App\Http\Controllers\CallCenterController::class, 'buyMinutes'])->name('callcenter.buyMinutes');
     Route::post('/call-center/buy-minutes/{claim}/submit', [\App\Http\Controllers\CallCenterController::class, 'submitMinutesPayment'])->name('callcenter.buyMinutes.submit');
     Route::post('/call-center/connect', [\App\Http\Controllers\CallCenterController::class, 'connect'])->name('callcenter.connect');
@@ -467,8 +471,6 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/storefront/state', [\App\Http\Controllers\StorefrontController::class, 'state'])->name('storefront.state');
     Route::post('/storefront/publish', [\App\Http\Controllers\StorefrontController::class, 'publish'])->name('storefront.publish');
     Route::post('/storefront/unpublish', [\App\Http\Controllers\StorefrontController::class, 'unpublish'])->name('storefront.unpublish');
-    Route::post('/storefront/otp/send', [\App\Http\Controllers\StorefrontController::class, 'sendOtp'])->name('storefront.otp.send');
-    Route::post('/storefront/otp/verify', [\App\Http\Controllers\StorefrontController::class, 'verifyOtp'])->name('storefront.otp.verify');
     // Wizard
     Route::get('/storefront/wizard', [\App\Http\Controllers\StorefrontController::class, 'wizard'])->name('storefront.wizard');
     Route::post('/storefront/onboarding', [\App\Http\Controllers\StorefrontController::class, 'saveOnboarding'])->name('storefront.onboarding.save');

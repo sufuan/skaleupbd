@@ -170,6 +170,23 @@ class PbxSettings
         return trim((string) $this->pbxShop($biz, 'number', ''));
     }
 
+    /** Shop's OWN bought number (not the shared trunk), '' if none. */
+    public function dedicatedNumber(int $biz): string
+    {
+        $n = trim((string) $this->settings->get("pbx.{$biz}.number", ''));
+        return $n !== '' && $n !== $this->trunkNumber() ? $n : '';
+    }
+    /** Shop owning a dialled DID, only when exactly one shop has it. */
+    public function shopForDid(?string $did): ?int
+    {
+        $d = preg_replace('/\D/', '', (string) $did);
+        if ($d === '' || $d === preg_replace('/\D/', '', $this->trunkNumber())) return null;
+        $hits = [];
+        foreach (\App\Models\PbxSeat::where('business_id','>',0)->pluck('business_id')->unique() as $biz) {
+            if (preg_replace('/\D/','',$this->dedicatedNumber((int)$biz)) === $d) $hits[] = (int)$biz;
+        }
+        return count($hits) === 1 ? $hits[0] : null;
+    }
     public function seatUserId(int $biz): ?int
     {
         $v = $this->pbxShop($biz, 'staff_id', null);

@@ -377,6 +377,9 @@ class CallCenterController extends Controller
 
         return Inertia::render('CallCenter/Setup', [
             'shared_number' => $this->pbxSettings->bridgeConfigured() ? $this->pbxSettings->trunkNumber() : '',
+            'own_number' => $this->pbxSettings->dedicatedNumber($biz),
+            'number_requested' => (bool) $this->settings->get("pbx.{$biz}.number_requested", false),
+            'all_numbers' => $request->user()?->is_platform_admin ? \App\Models\Business::orderBy('id')->get(['id','name'])->map(fn($b)=>['id'=>$b->id,'name'=>$b->name,'number'=>$this->pbxSettings->dedicatedNumber($b->id),'requested'=>(bool)$this->settings->get("pbx.{$b->id}.number_requested",false)])->all() : [],
             'pbx' => $config,
             'call_balance' => $this->callBalance($biz),
             'engine_ready' => $this->pbxSettings->bridgeConfigured(),
@@ -403,6 +406,12 @@ class CallCenterController extends Controller
      * means only sellers whose pack includes the Call Center can do
      * this at all.
      */
+    public function requestNumber(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->settings->setLogged("pbx.{$biz}.number_requested", true, $request->user());
+        return back()->with('success', 'Own number requested. We will assign one for your shop.');
+    }
     public function connect(Request $request): RedirectResponse
     {
         $biz = $this->biz($request);
