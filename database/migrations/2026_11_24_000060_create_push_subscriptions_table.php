@@ -4,8 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-return new class extends Migration
-{
+return new class extends Migration {
     /**
      * Browser Web Push subscriptions (owner order 2026-11-25): one row
      * per browser a signed-in user enabled notifications on. The
@@ -18,7 +17,7 @@ return new class extends Migration
         Schema::create('push_subscriptions', function (Blueprint $table) {
             $table->id();
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
-            $table->text('endpoint')->unique();
+            $table->string('endpoint', 500)->unique();
             $table->string('public_key');
             $table->string('auth_token');
             $table->string('user_agent')->nullable();
