@@ -2,9 +2,26 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Business;
+use App\Models\CallAccount;
+use App\Models\CallEvidence;
 use App\Models\CallLog;
+use App\Models\CallPayment;
 use App\Models\Order;
+use App\Models\PbxUnmatchedCall;
+use App\Models\SellerPaymentClaim;
 use App\Models\User;
+use App\Services\CallCenter\CallActor;
+use App\Services\CallCenter\CallBalanceService;
+use App\Services\CallCenter\CallBlockReason;
+use App\Services\CallCenter\CallConfigService;
+use App\Services\CallCenter\CallPaymentService;
+use App\Services\CallCenter\CallReportService;
+use App\Services\CallCenter\CallStaffService;
+use App\Services\CallCenter\Contracts\TelephonyProvider;
+use App\Services\CallCenter\OrderCallService;
+use App\Services\CallCenter\SetupStateService;
+use App\Services\PaymentClaimService;
 use App\Services\Pbx\AutoCallService;
 use App\Services\Pbx\BridgeClient;
 use App\Services\Pbx\BridgeError;
@@ -13,28 +30,27 @@ use App\Services\Pbx\CallService;
 use App\Services\Pbx\PbxPhone;
 use App\Services\Pbx\PbxRefused;
 use App\Services\Pbx\PbxSettings;
+use App\Services\Pbx\PbxSync;
 use App\Services\Pbx\SeatService;
 use App\Services\SettingsService;
+use App\Services\StorefrontService;
 use App\Support\DhakaTime;
+use App\Support\ShopContext;
+use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Call Center module (M8 UI layer).
- *
- * The pages mirror the owner's Call Center prototype (v5) exactly; the
- * data is the shop's real call history - the CallLog rows written by
- * the Auto Call Center and by staff logging PBX call outcomes here.
- * "PBX configured" has ONE meaning everywhere (order list cell, setup
- * checklist, integration tab): a PBX number is saved for the shop.
+ * Call Center module — Seller Side (Owner & Staff) + untouched production PBX transport endpoints.
  */
 class CallCenterController extends Controller
 {
-    /** Outcomes where the customer did not talk to anyone. */
+    /** Outcomes where the customer did not talk to anyone (used by Order list cell & engine). */
     public const MISSED = ['no_answer', 'phone_off'];
 
     public const OUTCOME_LABELS = [
@@ -53,22 +69,645 @@ class CallCenterController extends Controller
         private readonly CallBalance $balance,
         private readonly PbxSettings $pbxSettings,
         private readonly AutoCallService $autoCalls,
-        private readonly \App\Services\Pbx\PbxSync $sync,
+        private readonly PbxSync $sync,
+        private readonly CallActor $callActor,
+        private readonly CallConfigService $callConfig,
+        private readonly CallBalanceService $callBalance,
+        private readonly SetupStateService $setupState,
+        private readonly CallBlockReason $callBlocker,
+        private readonly CallPaymentService $callPayments,
+        private readonly CallStaffService $callStaff,
+        private readonly OrderCallService $orderCalls,
+        private readonly CallReportService $callReports,
+        private readonly TelephonyProvider $telephony,
     ) {}
 
     private function biz(Request $request): int
     {
-        $id = \App\Support\ShopContext::id($request);
+        $id = ShopContext::id($request);
         if ($id <= 0 && $request->user()?->is_platform_admin) {
-            // Admin dialling outside any shop: attach to the first
-            // shop so the call log/seat have a real business.
-            $id = (int) (\App\Models\Business::query()->min('id') ?? 0);
+            $id = (int) (Business::query()->min('id') ?? 0);
         }
 
         return $id;
     }
 
-    /** The shop's PBX configuration, read the same way by every page. */
+    private function requireOwner(Request $request, int $biz): void
+    {
+        abort_unless($this->callActor->isOwner($request->user(), $biz), 403, __('You do not have permission to see this page.'));
+    }
+
+    /** Shared shell payload for every Call Center screen. */
+    private function shellProps(Request $request, int $biz): array
+    {
+        $user = $request->user();
+        $isOwner = $this->callActor->isOwner($user, $biz);
+        $setup = $this->setupState->forBusiness($biz);
+        $account = $biz > 0 ? CallAccount::forBusiness($biz) : null;
+        $pkg = $account?->package;
+
+        $pendingRenewal = $biz > 0
+            ? CallPayment::where('business_id', $biz)->where('kind', 'renewal')->where('status', CallPayment::PENDING)->latest('id')->first()
+            : null;
+
+        return [
+            'is_owner' => $isOwner,
+            'actor_id' => (int) $user->id,
+            'actor_name' => $isOwner ? __('Owner') : (string) $user->name,
+            'setup_done' => $setup['done'],
+            'fee_overdue' => (bool) ($account?->fee_overdue ?? false),
+            'package_name' => $pkg?->name,
+            'package_price' => $pkg && $pkg->price_monthly !== null ? (float) $pkg->price_monthly : null,
+            'minutes' => $this->callBalance->minutes($biz),
+            'low_balance' => $this->callBalance->isLow($biz),
+            'block_reason' => $setup['done'] ? $this->callBlocker->messageForPostSetup($biz) : __('Finish call setup first'),
+            'telephony_mode' => $this->telephony->mode(),
+            'payment_numbers' => $this->callConfig->paymentNumbers(),
+            'pending_renewal' => $pendingRenewal ? $this->formatPayment($pendingRenewal) : null,
+        ];
+    }
+
+    private function formatPayment(CallPayment $p): array
+    {
+        $meta = $p->meta ?? [];
+
+        return [
+            'id' => (int) $p->id,
+            'kind' => (string) $p->kind,
+            'title' => (string) ($meta['title'] ?? ucfirst($p->kind)),
+            'amount' => (float) $p->amount,
+            'method' => (string) $p->method,
+            'from_number' => (string) $p->from_number,
+            'trx_id' => (string) $p->trx_id,
+            'status' => (string) $p->status,
+            'reject_reason' => $p->reject_reason,
+            'meta' => $meta,
+        ];
+    }
+
+    // ========================================================= Seller Pages
+
+    public function setup(Request $request): Response
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        $setup = $this->setupState->forBusiness($biz);
+        $account = CallAccount::forBusiness($biz);
+        $pkg = $account->package;
+        $ownNum = $account->number;
+
+        $pending = [];
+        $rejected = [];
+        foreach (CallPayment::KINDS as $kind) {
+            $latest = CallPayment::where('business_id', $biz)->where('kind', $kind)->latest('id')->first();
+            if (! $latest) {
+                continue;
+            }
+            if ($latest->status === CallPayment::PENDING) {
+                $pending[$kind] = $this->formatPayment($latest);
+            } elseif ($latest->status === CallPayment::REJECTED) {
+                // Only show rejection if the step hasn't subsequently succeeded.
+                $stillRelevant = match ($kind) {
+                    'package' => $account->call_package_id === null,
+                    'number' => $account->call_number_id === null && $account->number_mode !== 'shared',
+                    'minutes', 'renewal' => true,
+                    default => false,
+                };
+                if ($stillRelevant) {
+                    $rejected[$kind] = $this->formatPayment($latest);
+                }
+            }
+        }
+
+        $availableNumbers = \App\Models\CallNumber::available()
+            ->orderBy('id')
+            ->get(['id', 'number', 'fee'])
+            ->map(fn ($n) => [
+                'id' => (int) $n->id,
+                'number' => (string) $n->number,
+                'fee' => (float) $n->fee,
+            ])->all();
+
+        return Inertia::render('CallCenter/Setup', [
+            'shell' => $this->shellProps($request, $biz),
+            'setup' => $setup,
+            'account' => [
+                'package_id' => $pkg?->id,
+                'package_key' => $pkg?->key,
+                'package_name' => $pkg?->name,
+                'package_price' => $pkg && $pkg->price_monthly !== null ? (float) $pkg->price_monthly : null,
+                'staff_limit' => $this->callStaff->staffLimit($biz),
+                'number_mode' => $account->number_mode,
+                'own_number' => $ownNum && $ownNum->status === \App\Models\CallNumber::ASSIGNED ? $ownNum->number : null,
+                'late_minutes' => max(5, (int) ($account->late_minutes ?: 30)),
+                'fee_overdue' => (bool) $account->fee_overdue,
+            ],
+            'packages' => $this->callConfig->packages(),
+            'available_numbers' => $availableNumbers,
+            'install_fee' => $this->callConfig->installFee(),
+            'shared_number' => $this->callConfig->sharedNumber(),
+            'staff' => $this->callStaff->activeList($biz),
+            'hrm_candidates' => $this->callStaff->hrmCandidates($biz),
+            'minute_packs' => $this->callConfig->minutePacks(),
+            'rate' => $this->callConfig->perMinuteRate(),
+            'pending_payments' => $pending,
+            'rejected_payments' => $rejected,
+            'just_done' => (bool) $request->session()->pull('cc_just_done', false),
+        ]);
+    }
+
+    public function dashboard(Request $request): Response
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        return Inertia::render('CallCenter/Dashboard', [
+            'shell' => $this->shellProps($request, $biz),
+        ] + $this->callReports->dashboardData($biz, $request->user()));
+    }
+
+    public function orders(Request $request): Response
+    {
+        $biz = $this->biz($request);
+        $user = $request->user();
+        $isOwner = $this->callActor->isOwner($user, $biz);
+        $account = CallAccount::forBusiness($biz);
+
+        $tab = ($isOwner && $request->query('tab') === 'auto') ? 'auto' : 'list';
+        $filter = (string) $request->query('filter', 'all');
+        if (! in_array($filter, ['all', 'nocall', 'late', 'owner', 'done'], true)) {
+            $filter = 'all';
+        }
+        if (! $isOwner && $filter === 'owner') {
+            $filter = 'all';
+        }
+
+        return Inertia::render('CallCenter/Orders', [
+            'shell' => $this->shellProps($request, $biz),
+            'initial_tab' => $tab,
+            'initial_filter' => $filter,
+            'orders' => $this->callReports->orderCallRows($biz, $user),
+            'auto' => $isOwner ? [
+                'enabled' => (bool) $account->auto_call_enabled,
+                'key1_action' => (string) ($account->auto_key1_action ?: 'confirm'),
+                'key2_action' => (string) ($account->auto_key2_action ?: 'tag'),
+                'announcement' => (string) ($account->auto_announcement ?? $this->callConfig->defaultAnnouncement()),
+                'today_report' => $this->callReports->todayAutoCallSummary($biz),
+            ] : null,
+        ]);
+    }
+
+    public function missed(Request $request): Response
+    {
+        $biz = $this->biz($request);
+        $adminAll = $request->user()?->is_platform_admin && ShopContext::id($request) <= 0;
+
+        if ($adminAll) {
+            $rows = self::pendingCallbacks(null);
+            $unmatched = PbxUnmatchedCall::latest('created_at')->limit(200)->get()->groupBy('phone');
+            foreach ($unmatched as $phone => $list) {
+                $latest = $list->first();
+                $rows[] = [
+                    'id' => 0,
+                    'phone' => (string) $phone,
+                    'name' => 'Unknown caller',
+                    'order_id' => null,
+                    'invoice' => '',
+                    'tries' => $list->count(),
+                    'ago_minutes' => $latest->created_at ? max(0, (int) floor($latest->created_at->diffInSeconds(now(), false) / 60)) : 0,
+                    'last_try_at' => $latest->created_at,
+                    'last_try' => DhakaTime::fmt($latest->created_at, 'd M, h:i A'),
+                    'waiting' => $latest->created_at?->diffForHumans(),
+                ];
+            }
+        } else {
+            $rows = $this->callReports->missedCallbackRows($biz);
+        }
+
+        return Inertia::render('CallCenter/Missed', [
+            'shell' => $this->shellProps($request, $biz),
+            'rows' => $rows,
+        ]);
+    }
+
+    public function history(Request $request): Response
+    {
+        $biz = $this->biz($request);
+        $user = $request->user();
+        $isOwner = $this->callActor->isOwner($user, $biz);
+
+        $statusFilter = (string) $request->query('status', 'all');
+        if (! in_array($statusFilter, ['all', 'answered', 'missed'], true)) {
+            $statusFilter = 'all';
+        }
+        $staffFilter = $isOwner ? (string) $request->query('staff', 'all') : 'self';
+
+        $query = CallEvidence::where('business_id', $biz);
+        if (! $isOwner) {
+            $query->where('user_id', $user->id);
+        } elseif ($staffFilter !== 'all' && $staffFilter !== '') {
+            if ($staffFilter === 'auto') {
+                $query->whereNull('user_id');
+            } elseif (ctype_digit($staffFilter)) {
+                $query->where('user_id', (int) $staffFilter);
+            }
+        }
+
+        if ($statusFilter === 'answered') {
+            $query->where('status', 'answered');
+        } elseif ($statusFilter === 'missed') {
+            $query->whereIn('status', ['missed', 'no_answer']);
+        }
+
+        $perPage = 7;
+        $page = $query->orderByDesc('started_at')->orderByDesc('id')->paginate($perPage)->withQueryString();
+        $items = collect($page->items());
+
+        $userIds = $items->pluck('user_id')->filter()->unique()->all();
+        $userNames = $userIds !== [] ? User::whereIn('id', $userIds)->pluck('name', 'id') : collect();
+        $orderIds = $items->pluck('order_id')->filter()->unique()->all();
+        $invoices = $orderIds !== []
+            ? Order::where('business_id', $biz)->whereIn('id', $orderIds)->pluck('invoice_no', 'id')
+            : collect();
+
+        $staffOptions = [];
+        if ($isOwner) {
+            $distinctUids = CallEvidence::where('business_id', $biz)->whereNotNull('user_id')->distinct()->pluck('user_id')->all();
+            if ($distinctUids !== []) {
+                foreach (User::whereIn('id', $distinctUids)->orderBy('name')->get(['id', 'name']) as $u) {
+                    $staffOptions[] = ['value' => (string) $u->id, 'label' => (string) $u->name];
+                }
+            }
+            if (CallEvidence::where('business_id', $biz)->whereNull('user_id')->exists()) {
+                $staffOptions[] = ['value' => 'auto', 'label' => __('Auto call')];
+            }
+        }
+
+        $now = now();
+
+        return Inertia::render('CallCenter/History', [
+            'shell' => $this->shellProps($request, $biz),
+            'filters' => [
+                'status' => $statusFilter,
+                'staff' => $isOwner ? $staffFilter : 'all',
+            ],
+            'staff_options' => $staffOptions,
+            'rows' => $items->map(function (CallEvidence $ev) use ($userNames, $invoices, $now) {
+                $at = $ev->started_at ?? $ev->created_at ?? $now;
+                $answered = $ev->status === 'answered';
+
+                return [
+                    'id' => (int) $ev->id,
+                    'customer_name' => (string) ($ev->customer_name ?: __('Unknown')),
+                    'customer_phone' => (string) ($ev->customer_phone ?? ''),
+                    'invoice' => $ev->order_id && isset($invoices[$ev->order_id]) ? (string) $invoices[$ev->order_id] : '',
+                    'staff_name' => $ev->user_id ? (string) ($userNames[$ev->user_id] ?? ('Staff #'.$ev->user_id)) : __('Auto call'),
+                    'direction' => (string) $ev->direction,
+                    'ago_minutes' => max(0, (int) floor($at->diffInSeconds($now, false) / 60)),
+                    'duration_seconds' => (int) $ev->duration_seconds,
+                    'status' => $answered ? 'answered' : 'missed',
+                    'recording_url' => $ev->recording_url,
+                ];
+            })->values()->all(),
+            'pagination' => [
+                'current' => $page->currentPage(),
+                'last' => max(1, $page->lastPage()),
+                'total' => $page->total(),
+            ],
+        ]);
+    }
+
+    public function report(Request $request): Response
+    {
+        $biz = $this->biz($request);
+
+        return Inertia::render('CallCenter/Report', [
+            'shell' => $this->shellProps($request, $biz),
+            'report' => $this->callReports->staffReport($biz, $request->user()),
+            'review_tags' => OrderCallService::REVIEW_TAGS,
+        ]);
+    }
+
+    // Legacy URL redirects so old bookmarks resolve cleanly.
+    public function auto(): RedirectResponse
+    {
+        return redirect()->to('/call-center/orders?tab=auto');
+    }
+
+    public function aiReview(): RedirectResponse
+    {
+        return redirect()->to('/call-center/report?tab=ai');
+    }
+
+    public function team(): RedirectResponse
+    {
+        return redirect()->route('callcenter.report');
+    }
+
+    // ========================================================= Seller Actions
+
+    public function submitPayment(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        $kind = (string) $request->input('kind', '');
+        try {
+            $this->callPayments->submitPayment($biz, $kind, $request->all());
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', __('Payment submitted'));
+    }
+
+    public function contactPackage(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        $this->callPayments->createContactLead($biz, $request->input('phone'));
+
+        return back()->with('success', __('We will contact you shortly'));
+    }
+
+    public function useSharedNumber(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        try {
+            $this->callPayments->useSharedNumber($biz, $request->user());
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', __('Shared number is on'));
+    }
+
+    public function addStaff(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        $data = $request->validate([
+            'user_id' => ['required', 'integer'],
+            'phone' => ['required', 'string', 'max:25'],
+        ]);
+
+        try {
+            $this->callStaff->addStaff($biz, (int) $data['user_id'], $data['phone'], $request->user());
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', __('Staff added'));
+    }
+
+    public function removeStaff(Request $request, int $staff): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        $this->callStaff->removeStaff($biz, $staff, $request->user());
+
+        return back()->with('success', __('Staff removed'));
+    }
+
+    public function saveLateMinutes(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        $data = $request->validate([
+            'late_minutes' => ['required', 'integer', 'min:5', 'max:1440'],
+        ]);
+
+        $account = CallAccount::forBusiness($biz);
+        $account->update(['late_minutes' => max(5, (int) $data['late_minutes'])]);
+
+        return back()->with('success', __('Saved'));
+    }
+
+    public function testCall(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        try {
+            $this->telephony->testCall($biz, $request->user());
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        $request->session()->put('cc_just_done', true);
+
+        return back()->with('success', __('Test call worked!'));
+    }
+
+    public function saveAutoSettings(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        $account = CallAccount::forBusiness($biz);
+        $updates = [];
+
+        if ($request->has('auto_call_enabled')) {
+            $enabled = $request->boolean('auto_call_enabled');
+            if ($enabled && $this->callBlocker->forBusiness($biz) !== null) {
+                return back()->with('error', $this->callBlocker->forBusiness($biz)['message']);
+            }
+            $updates['auto_call_enabled'] = $enabled;
+            $this->settings->setLogged("autocall.{$biz}.enabled", $enabled, $request->user());
+            if ($enabled && ! $this->settings->bizGet($biz, "autocall.{$biz}.enabled_at", 'autocall.enabled_at', null)) {
+                $this->settings->setLogged("autocall.{$biz}.enabled_at", now()->toDateTimeString(), $request->user());
+            }
+        }
+
+        if ($request->has('auto_key1_action')) {
+            $data = $request->validate([
+                'auto_key1_action' => ['required', 'in:confirm,tag,agent,none'],
+            ]);
+            $updates['auto_key1_action'] = $data['auto_key1_action'];
+            $this->settings->setLogged("autocall.{$biz}.key1_action", $data['auto_key1_action'] === 'agent' ? 'transfer' : $data['auto_key1_action'], $request->user());
+        }
+
+        if ($request->has('auto_key2_action')) {
+            $data = $request->validate([
+                'auto_key2_action' => ['required', 'in:confirm,tag,agent,none'],
+            ]);
+            $updates['auto_key2_action'] = $data['auto_key2_action'];
+            $this->settings->setLogged("autocall.{$biz}.key2_action", $data['auto_key2_action'] === 'agent' ? 'transfer' : $data['auto_key2_action'], $request->user());
+        }
+
+        if ($request->has('auto_announcement')) {
+            $data = $request->validate([
+                'auto_announcement' => ['nullable', 'string', 'max:1000'],
+            ]);
+            $updates['auto_announcement'] = (string) ($data['auto_announcement'] ?? '');
+            $this->settings->setLogged("autocall.{$biz}.announcement", $updates['auto_announcement'], $request->user());
+        }
+
+        if ($updates !== []) {
+            $account->update($updates);
+        }
+
+        $toast = isset($updates['auto_call_enabled']) && count($updates) === 1
+            ? ($updates['auto_call_enabled'] ? __('Auto call on') : __('Auto call off'))
+            : __('Saved');
+
+        return back()->with('success', $toast);
+    }
+
+    public function runAutoBatch(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        $data = $request->validate([
+            'order_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'order_ids.*' => ['integer'],
+        ]);
+
+        $block = $this->callBlocker->forBusiness($biz);
+        if ($block !== null) {
+            return back()->with('error', $block['message']);
+        }
+
+        $ids = array_values(array_unique(array_map('intval', $data['order_ids'])));
+        $validCount = Order::where('business_id', $biz)->whereIn('id', $ids)->count();
+        if ($validCount === 0) {
+            return back()->with('error', __('No orders waiting'));
+        }
+        if ($this->callBalance->minutes($biz) < $validCount) {
+            return back()->with('error', __('Not enough balance'));
+        }
+
+        try {
+            $this->telephony->runAutoBatch($biz, $ids, $request->user());
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', __('Auto calls started'));
+    }
+
+    public function startSessionCall(Request $request): JsonResponse
+    {
+        $biz = $this->biz($request);
+        $user = $request->user();
+        abort_unless($this->callActor->canWorkInCallCenter($user, $biz), 403);
+
+        $data = $request->validate([
+            'phone' => ['required', 'string', 'max:30'],
+            'order_id' => ['nullable', 'integer'],
+            'missed_callback_id' => ['nullable', 'integer'],
+            'customer_name' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        try {
+            $res = $this->telephony->startOutboundCall($user, $biz, $data['phone'], [
+                'order_id' => $data['order_id'] ?? null,
+                'missed_callback_id' => $data['missed_callback_id'] ?? null,
+                'customer_name' => $data['customer_name'] ?? null,
+            ]);
+        } catch (DomainException $e) {
+            return response()->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['ok' => true] + $res);
+    }
+
+    public function markSessionAnswered(Request $request, int $id): JsonResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless($this->callActor->canWorkInCallCenter($request->user(), $biz), 403);
+
+        try {
+            $res = $this->telephony->markAnswered($biz, $id);
+        } catch (DomainException $e) {
+            return response()->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['ok' => true] + $res);
+    }
+
+    public function endSessionCall(Request $request, int $id): JsonResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless($this->callActor->canWorkInCallCenter($request->user(), $biz), 403);
+
+        try {
+            $res = $this->telephony->hangup($biz, $id, [
+                'no_answer' => $request->boolean('no_answer'),
+                'elapsed_hint_sec' => $request->input('elapsed_sec'),
+            ]);
+        } catch (DomainException $e) {
+            return response()->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['ok' => true] + $res);
+    }
+
+    public function saveOrderResult(Request $request, int $order): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $user = $request->user();
+        abort_unless($this->callActor->canWorkInCallCenter($user, $biz), 403);
+
+        $data = $request->validate([
+            'evidence_id' => ['required', 'integer'],
+            'confirmed' => ['required', 'boolean'],
+        ]);
+
+        try {
+            $this->orderCalls->recordOrderResult($biz, $order, (int) $data['evidence_id'], (bool) $data['confirmed'], $user);
+        } catch (DomainException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', $data['confirmed'] ? __('Order confirmed') : __('Kept in list'));
+    }
+
+    public function saveMissedResult(Request $request, int $callback): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $user = $request->user();
+        abort_unless($this->callActor->canWorkInCallCenter($user, $biz), 403);
+
+        $result = $request->input('result');
+        $this->orderCalls->recordMissedCallbackResult($biz, $callback, is_string($result) ? $result : null);
+
+        return back()->with('success', $result === 'later' ? __('Kept in the list') : __('Removed from the list'));
+    }
+
+    public function saveReview(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+
+        $data = $request->validate([
+            'call_evidence_id' => ['required', 'integer'],
+            'tags' => ['nullable', 'array', 'max:10'],
+            'tags.*' => ['string', 'max:80'],
+            'note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $this->orderCalls->saveReview(
+            $biz,
+            (int) $data['call_evidence_id'],
+            (array) ($data['tags'] ?? []),
+            $data['note'] ?? null,
+            $request->user()
+        );
+
+        return back()->with('success', __('Review saved'));
+    }
+
+    // ========================================================= Shared Helpers & Production Engine Endpoints (Untouched)
+
     public function pbxConfig(int $biz): array
     {
         $number = trim((string) $this->settings->bizGet($biz, "pbx.{$biz}.number", 'pbx.number', ''));
@@ -79,23 +718,15 @@ class CallCenterController extends Controller
             'number' => $number,
             'staff_id' => $staffId !== null && $staffId !== '' ? (int) $staffId : null,
             'ring_mode' => (string) $this->settings->bizGet($biz, "pbx.{$biz}.ring_mode", 'pbx.ring_mode', 'one_by_one'),
-            // One call balance for the whole shop - the same balance the Auto
-            // Call Center tops up and spends (autocall.{biz}.balance).
             'balance' => (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", 'autocall.balance', 0),
         ];
     }
 
-    /** The single "is PBX configured" test, shared with the order list. */
     public static function pbxConfigured(SettingsService $settings, int $biz): bool
     {
         return trim((string) $settings->bizGet($biz, "pbx.{$biz}.number", 'pbx.number', '')) !== '';
     }
 
-    /**
-     * Phones still waiting for a call back: the LATEST call on the
-     * phone went unanswered and nobody has talked to them since.
-     * Returns one row per phone, longest-waiting first.
-     */
     public static function pendingCallbacks(?int $biz, ?int $limit = null): array
     {
         $logs = CallLog::when($biz !== null, fn ($q) => $q->where('business_id', $biz))->finished()->latest('created_at')->latest('id')->limit(500)->get();
@@ -104,7 +735,7 @@ class CallCenterController extends Controller
             $byPhone[$l->business_id.':'.$l->phone][] = $l;
         }
         $rows = [];
-        foreach ($byPhone as $key => $list) {
+        foreach ($byPhone as $list) {
             $phone = $list[0]->phone;
             $latest = $list[0];
             if (! in_array($latest->outcome, self::MISSED, true)) {
@@ -129,7 +760,6 @@ class CallCenterController extends Controller
         return $limit ? array_slice($rows, 0, $limit) : $rows;
     }
 
-    /** Per-order call state for the order list's PBX Calls cell. */
     public static function orderCallStates(int $biz, array $orderIds): array
     {
         if ($orderIds === []) {
@@ -156,265 +786,19 @@ class CallCenterController extends Controller
         return $states;
     }
 
-    public function dashboard(Request $request): Response
-    {
-        $biz = $this->biz($request);
-        $week = CallLog::where('business_id', $biz)->finished()->where('created_at', '>=', now()->startOfWeek());
-        $total = (clone $week)->count();
-        $talked = (clone $week)->where('outcome', 'verified')->count();
-        $missed = (clone $week)->whereIn('outcome', self::MISSED)->count();
-
-        $byHour = [];
-        $todayLogs = CallLog::where('business_id', $biz)->finished()->whereDate('created_at', today())->get();
-        foreach ($todayLogs as $l) {
-            $h = (int) $l->created_at->format('G');
-            $byHour[$h] = ($byHour[$h] ?? 0) + 1;
-        }
-        $peak = $byHour !== [] ? max($byHour) : 0;
-        $hours = [];
-        for ($h = 8; $h <= 21; $h++) {
-            $hours[] = [
-                'label' => $h === 12 ? '12' : ($h < 12 ? $h.'am' : ($h - 12).'pm'),
-                'count' => $byHour[$h] ?? 0,
-                'peak' => $peak > 0 && ($byHour[$h] ?? 0) >= $peak * 0.85 && ($byHour[$h] ?? 0) > 0,
-            ];
-        }
-
-        $pending = self::pendingCallbacks($biz);
-        $config = $this->pbxConfig($biz);
-
-        return Inertia::render('CallCenter/Dashboard', [
-            'pbx' => $config,
-            'call_balance' => $this->callBalance($biz),
-            'stats' => [
-                'calls_week' => $total,
-                'answer_rate' => $total > 0 ? (int) round($talked / $total * 100) : 0,
-                'missed' => $missed,
-                'balance' => $config['balance'],
-                'pending_callbacks' => count($pending),
-            ],
-            'hours' => $hours,
-            'attention' => array_map(fn ($r) => [
-                'phone' => $r['phone'], 'name' => $r['name'], 'invoice' => $r['invoice'],
-                'order_id' => $r['order_id'], 'waiting' => $r['waiting'], 'last_try' => $r['last_try'],
-            ], array_slice($pending, 0, 3)),
-            'oldest_waiting' => $pending[0]['last_try'] ?? null,
-        ]);
-    }
-
-    public function history(Request $request): Response
-    {
-        $biz = $this->biz($request);
-        $page = CallLog::where('business_id', $biz)->finished()->latest('created_at')->paginate(20)->withQueryString();
-        $orders = Order::where('business_id', $biz)
-            ->whereIn('id', collect($page->items())->pluck('order_id')->filter()->unique())->get()->keyBy('id');
-
-        return Inertia::render('CallCenter/History', [
-            'pbx' => $this->pbxConfig($biz),
-            'rows' => collect($page->items())->map(fn ($l) => [
-                'id' => $l->id,
-                'customer' => $l->order_id && isset($orders[$l->order_id]) ? $orders[$l->order_id]->customer_name : null,
-                'phone' => $l->phone,
-                'staff' => $l->staff_name,
-                'type' => $l->order_id ? 'Order call' : 'Manual call',
-                'invoice' => $l->order_id && isset($orders[$l->order_id]) ? $orders[$l->order_id]->invoice_no : null,
-                'order_id' => $l->order_id,
-                'time' => DhakaTime::fmt($l->created_at, 'd M, h:i A'),
-                'duration' => (int) $l->minutes,
-                'duration_sec' => (int) $l->duration_sec,
-                'direction' => $l->direction,
-                'has_recording' => (bool) $l->recording_path,
-                'outcome' => $l->outcome,
-                'outcome_label' => self::OUTCOME_LABELS[$l->outcome] ?? $l->outcome,
-            ]),
-            'pagination' => ['current' => $page->currentPage(), 'last' => $page->lastPage(), 'total' => $page->total()],
-        ]);
-    }
-
-    public function missed(Request $request): Response
-    {
-        $biz = $this->biz($request);
-        // Platform admin outside any shop: missed calls from EVERY
-        // shop, plus unmatched incoming callers (no shop could be
-        // attributed on the shared 096 number, so only the admin
-        // sees them - a seller must never see another shop's or an
-        // unknown caller's number). A seller sees only own shop.
-        $adminAll = $request->user()?->is_platform_admin
-            && \App\Support\ShopContext::id($request) <= 0;
-        $rows = self::pendingCallbacks($adminAll ? null : $biz);
-        if ($adminAll) {
-            $unmatched = \App\Models\PbxUnmatchedCall::latest('created_at')->limit(200)->get()
-                ->groupBy('phone');
-            foreach ($unmatched as $phone => $list) {
-                $latest = $list->first();
-                $rows[] = [
-                    'phone' => $phone, 'name' => 'Unknown caller', 'order_id' => null,
-                    'invoice' => null, 'tries' => $list->count(),
-                    'last_try_at' => $latest->created_at,
-                    'last_try' => DhakaTime::fmt($latest->created_at, 'd M, h:i A'),
-                    'waiting' => $latest->created_at?->diffForHumans(),
-                ];
-            }
-            usort($rows, fn ($a, $b) => $a['last_try_at'] <=> $b['last_try_at']);
-        }
-
-        return Inertia::render('CallCenter/Missed', [
-            'pbx' => $this->pbxConfig($biz),
-            'rows' => array_map(fn ($r) => [
-                'phone' => $r['phone'], 'name' => $r['name'], 'order_id' => $r['order_id'],
-                'invoice' => $r['invoice'], 'tries' => $r['tries'], 'last_try' => $r['last_try'],
-                'waiting' => $r['waiting'],
-            ], $rows),
-        ]);
-    }
-
-    public function auto(Request $request): Response
-    {
-        $biz = $this->biz($request);
-        $today = CallLog::where('business_id', $biz)->finished()->whereDate('created_at', today());
-        $config = $this->pbxConfig($biz);
-
-        return Inertia::render('CallCenter/AutoCall', [
-            'pbx' => $config,
-            'call_balance' => $this->callBalance($biz),
-            'auto_enabled' => $this->pbxSettings->autoEnabled($biz),
-            'engine_ready' => $this->pbxSettings->bridgeConfigured(),
-            'board' => [
-                'total' => (clone $today)->count(),
-                'success' => (clone $today)->where('outcome', 'verified')->count(),
-                'confirmed' => Order::where('business_id', $biz)->where('auto_call_status', 'verified')->whereDate('updated_at', today())->count(),
-                'in_progress' => Order::where('business_id', $biz)->where('status', 'Pending')->count(),
-                'try_again' => (clone $today)->whereIn('outcome', self::MISSED)->count(),
-                'processed' => (clone $today)->count(),
-            ],
-            'rate' => 1.0,
-            'balance' => (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", 'autocall.balance', 1250),
-            'rules' => [
-                'key1_action' => (string) $this->settings->bizGet($biz, "autocall.{$biz}.key1_action", 'autocall.key1_action', 'confirm'),
-                'key2_action' => (string) $this->settings->bizGet($biz, "autocall.{$biz}.key2_action", 'autocall.key2_action', 'tag'),
-                'announcement' => (string) $this->settings->bizGet($biz, "autocall.{$biz}.announcement", 'autocall.announcement', ''),
-                'voice_source' => (string) $this->settings->bizGet($biz, "autocall.{$biz}.voice_source", 'autocall.voice_source', 'text'),
-            ],
-            'runs' => CallLog::where('business_id', $biz)->finished()->latest('created_at')->limit(15)->get()
-                ->map(fn ($l) => ['phone' => $l->phone, 'staff' => $l->staff_name, 'outcome' => $l->outcome,
-                    'outcome_label' => self::OUTCOME_LABELS[$l->outcome] ?? $l->outcome,
-                    'minutes' => (int) $l->minutes, 'time' => DhakaTime::fmt($l->created_at, 'h:i A')]),
-            // The Manual Call Batches table: web orders waiting for a
-            // confirmation call, with each order's attempt count.
-            'waitingOrders' => (function () use ($biz) {
-                $orders = Order::where('business_id', $biz)->whereIn('status', ['Pending', 'Processing'])
-                    ->latest()->limit(50)->get();
-                $states = self::orderCallStates($biz, $orders->pluck('id')->all());
-
-                return $orders->map(fn ($o) => [
-                    'id' => $o->id, 'invoice' => $o->invoice_no, 'name' => $o->customer_name,
-                    'phone' => $o->customer_phone, 'status' => $o->status, 'source' => $o->source,
-                    'auto_call' => $o->auto_call_status,
-                    'attempts' => $states[$o->id]['calls'] ?? 0,
-                    'created' => DhakaTime::fmt($o->created_at, 'd M Y, h:i A'),
-                ]);
-            })(),
-        ]);
-    }
-
-    public function aiReview(Request $request): Response
-    {
-        $biz = $this->biz($request);
-        $rules = $this->settings->bizGet($biz, "aireview.{$biz}.rules", 'aireview.rules', null);
-
-        return Inertia::render('CallCenter/AiReview', [
-            'pbx' => $this->pbxConfig($biz),
-            'calls' => CallLog::where('business_id', $biz)->where('outcome', 'verified')
-                ->latest('created_at')->limit(15)->get()
-                ->map(fn ($l) => ['phone' => $l->phone, 'staff' => $l->staff_name, 'minutes' => (int) $l->minutes,
-                    'time' => DhakaTime::fmt($l->created_at, 'd M, h:i A'), 'order_id' => $l->order_id]),
-            'rules' => is_array($rules) ? $rules : [
-                'greeting' => true, 'confirmed_order' => true, 'stated_total' => true,
-                'delivery_time' => true, 'polite_close' => true, 'customer_concern_scored' => false,
-            ],
-        ]);
-    }
-
-    public function team(Request $request): Response
-    {
-        $biz = $this->biz($request);
-        $logs = CallLog::where('business_id', $biz)->finished()->where('created_at', '>=', now()->startOfWeek())->get();
-        $byStaff = [];
-        foreach ($logs as $l) {
-            $name = $l->staff_name ?: 'Unknown';
-            $s = $byStaff[$name] ?? ['agent' => $name, 'calls' => 0, 'talked' => 0, 'missed' => 0, 'minutes' => 0];
-            $s['calls']++;
-            if ($l->outcome === 'verified') {
-                $s['talked']++;
-            }
-            if (in_array($l->outcome, self::MISSED, true)) {
-                $s['missed']++;
-            }
-            $s['minutes'] += (int) $l->minutes;
-            $byStaff[$name] = $s;
-        }
-        $rows = array_values($byStaff);
-        foreach ($rows as &$r) {
-            $r['answer_rate'] = $r['calls'] > 0 ? (int) round($r['talked'] / $r['calls'] * 100) : 0;
-        }
-        usort($rows, fn ($a, $b) => $b['calls'] <=> $a['calls']);
-        foreach ($rows as $i => &$r) {
-            $r['rank'] = $i + 1;
-        }
-
-        return Inertia::render('CallCenter/Team', [
-            'pbx' => $this->pbxConfig($biz),
-            'rows' => $rows,
-        ]);
-    }
-
-    public function setup(Request $request): Response
-    {
-        $biz = $this->biz($request);
-        $config = $this->pbxConfig($biz);
-        $staff = User::where('business_id', $biz)->orderBy('name')->get(['id', 'name'])
-            ->map(fn ($u) => ['id' => $u->id, 'name' => $u->name]);
-
-        return Inertia::render('CallCenter/Setup', [
-            'shared_number' => $this->pbxSettings->bridgeConfigured() ? $this->pbxSettings->trunkNumber() : '',
-            'own_number' => $this->pbxSettings->dedicatedNumber($biz),
-            'number_requested' => (bool) $this->settings->get("pbx.{$biz}.number_requested", false),
-            'all_numbers' => $request->user()?->is_platform_admin ? \App\Models\Business::orderBy('id')->get(['id','name'])->map(fn($b)=>['id'=>$b->id,'name'=>$b->name,'number'=>$this->pbxSettings->dedicatedNumber($b->id),'requested'=>(bool)$this->settings->get("pbx.{$b->id}.number_requested",false)])->all() : [],
-            'pbx' => $config,
-            'call_balance' => $this->callBalance($biz),
-            'engine_ready' => $this->pbxSettings->bridgeConfigured(),
-            'call_packages' => app(\App\Services\PaymentClaimService::class)->callPackages(),
-            'minutes_claim' => $this->minutesClaimView($biz),
-            'platform_payment' => app(\App\Services\PaymentGatewayService::class)->enabledNumbers(null),
-            'staff' => $staff,
-            'steps' => [
-                'number' => $config['configured'],
-                'staff' => $config['staff_id'] !== null,
-                'balance' => $config['balance'] > 0,
-                'test' => CallLog::where('business_id', $biz)->exists(),
-            ],
-        ]);
-    }
-
-    /**
-     * One-click self-serve connect (owner order 2026-12-08): the
-     * seller connects the Call Center from the store setup page (or
-     * the PBX Setup page) with ONE click - the shared platform number
-     * is filled in for them, they become the calling staff, and their
-     * browser-phone seat is created. Nothing to type, nothing to
-     * configure. The pack-feature gate on the callcenter.* routes
-     * means only sellers whose pack includes the Call Center can do
-     * this at all.
-     */
     public function requestNumber(Request $request): RedirectResponse
     {
         $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
         $this->settings->setLogged("pbx.{$biz}.number_requested", true, $request->user());
+
         return back()->with('success', 'Own number requested. We will assign one for your shop.');
     }
+
     public function connect(Request $request): RedirectResponse
     {
         $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
         $actor = $request->user();
         $owner = User::where('business_id', $biz)->where('is_owner', true)->first()
             ?? (isset($actor->business_id) && (int) $actor->business_id === $biz ? $actor : null);
@@ -429,59 +813,42 @@ class CallCenterController extends Controller
         try {
             $this->seats->ensure($biz, (int) $owner->id);
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Seat sync after one-click connect failed: '.$e->getMessage());
+            Log::warning('Seat sync after one-click connect failed: '.$e->getMessage());
         }
 
-        // A seller still inside the store setup gate goes back to the
-        // setup page (the Call Center pages unlock with the store);
-        // an operating seller lands on the PBX Setup page.
-        $complete = app(\App\Services\StorefrontService::class)->storeSetupComplete($biz);
+        $complete = app(StorefrontService::class)->storeSetupComplete($biz);
 
         return redirect()->route($complete ? 'callcenter.setup' : 'storefront.setup')
             ->with('success', __('Call Center connected'));
     }
 
-    private function minutesClaimView(int $biz): ?array
-    {
-        $c = app(\App\Services\PaymentClaimService::class)
-            ->openClaim($biz, \App\Models\SellerPaymentClaim::KIND_CALL_MINUTES);
-        if (! $c) {
-            return null;
-        }
-
-        return ['id' => $c->id, 'pack_name' => $c->pack_name, 'call_minutes' => (int) $c->call_minutes,
-            'total_bdt' => (float) $c->total_bdt, 'status' => $c->status,
-            'method' => $c->method, 'trx_id' => $c->trx_id, 'admin_note' => $c->admin_note];
-    }
-
-    /** Buy call minutes: pick a package, claim opens for payment. */
     public function buyMinutes(Request $request): RedirectResponse
     {
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
         $data = $request->validate(['package' => ['required', 'string', 'max:30']]);
         try {
-            app(\App\Services\PaymentClaimService::class)
-                ->createCallMinutesClaim($this->biz($request), $data['package']);
-        } catch (\DomainException $e) {
+            app(PaymentClaimService::class)->createCallMinutesClaim($biz, $data['package']);
+        } catch (DomainException $e) {
             return back()->with('error', $e->getMessage());
         }
 
         return back()->with('success', __('Payment request created - pay the total and submit your TrxID below.'));
     }
 
-    /** Submit offline payment (bKash/Nagad TrxID) for the minutes claim. */
-    public function submitMinutesPayment(Request $request, \App\Models\SellerPaymentClaim $claim): RedirectResponse
+    public function submitMinutesPayment(Request $request, SellerPaymentClaim $claim): RedirectResponse
     {
-        abort_unless((int) $claim->business_id === $this->biz($request)
-            && $claim->kind === \App\Models\SellerPaymentClaim::KIND_CALL_MINUTES, 404);
+        $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
+        abort_unless((int) $claim->business_id === $biz && $claim->kind === SellerPaymentClaim::KIND_CALL_MINUTES, 404);
         $data = $request->validate([
             'method' => ['required', 'in:bKash,Nagad'],
             'sender_number' => ['required', 'string', 'max:30'],
             'trx_id' => ['required', 'string', 'max:60'],
         ]);
         try {
-            app(\App\Services\PaymentClaimService::class)
-                ->submitPayment($claim, $data['method'], $data['sender_number'], $data['trx_id']);
-        } catch (\DomainException $e) {
+            app(PaymentClaimService::class)->submitPayment($claim, $data['method'], $data['sender_number'], $data['trx_id']);
+        } catch (DomainException $e) {
             return back()->with('error', $e->getMessage());
         }
 
@@ -491,6 +858,7 @@ class CallCenterController extends Controller
     public function saveSetup(Request $request): RedirectResponse
     {
         $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
         $data = $request->validate([
             'number' => ['nullable', 'string', 'max:30'],
             'staff_id' => ['nullable', 'integer'],
@@ -504,9 +872,6 @@ class CallCenterController extends Controller
         $this->settings->setLogged("pbx.{$biz}.staff_id", $data['staff_id'] ?? null, $actor);
         $this->settings->setLogged("pbx.{$biz}.ring_mode", $data['ring_mode'], $actor);
 
-        // Keep the browser-phone seat in step with the saved calling staff:
-        // a new holder rotates the seat credentials, clearing the staff
-        // removes the seat. A sync failure never blocks the save.
         try {
             if (! empty($data['staff_id'])) {
                 $this->seats->ensure($biz, (int) $data['staff_id']);
@@ -514,16 +879,16 @@ class CallCenterController extends Controller
                 $this->seats->remove($biz);
             }
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('Seat sync after PBX setup save failed: '.$e->getMessage());
+            Log::warning('Seat sync after PBX setup save failed: '.$e->getMessage());
         }
 
         return back()->with('success', __('PBX setup saved'));
     }
 
-    /** Save the Auto Call rules / AI scoring rules (settings only). */
     public function saveRules(Request $request): RedirectResponse
     {
         $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
         $actor = $request->user();
         if ($request->has('key1_action')) {
             $data = $request->validate([
@@ -536,22 +901,14 @@ class CallCenterController extends Controller
                 $this->settings->setLogged("autocall.{$biz}.{$k}", $v, $actor);
             }
         }
-        if ($request->has('rules')) {
-            $rules = $request->validate(['rules' => ['required', 'array']])['rules'];
-            $clean = [];
-            foreach (['greeting', 'confirmed_order', 'stated_total', 'delivery_time', 'polite_close', 'customer_concern_scored'] as $k) {
-                $clean[$k] = ! empty($rules[$k]);
-            }
-            $this->settings->setLogged("aireview.{$biz}.rules", $clean, $actor);
-        }
 
         return back()->with('success', __('Rules saved'));
     }
 
-    /** Record one PBX call outcome (from the call panel or a quick action). */
     public function log(Request $request): RedirectResponse
     {
         $biz = $this->biz($request);
+        abort_unless($this->callActor->canWorkInCallCenter($request->user(), $biz), 403);
         $data = $request->validate([
             'order_id' => ['nullable', 'integer'],
             'phone' => ['required', 'string', 'max:30'],
@@ -567,6 +924,7 @@ class CallCenterController extends Controller
             'business_id' => $biz,
             'order_id' => $order?->id,
             'phone' => $data['phone'],
+            'staff_id' => $request->user()->id,
             'staff_name' => $request->user()->name,
             'outcome' => $data['outcome'],
             'minutes' => (int) ($data['minutes'] ?? 0),
@@ -578,54 +936,19 @@ class CallCenterController extends Controller
         return back()->with('success', __('Call saved'));
     }
 
-    // ------------------------------------------------- engine (live calls)
-
-    /** Total / Hold / Available for the balance cards, from the ONE balance. */
-    private function callBalance(int $biz): array
-    {
-        $rate = $this->balance->ratePaisa() / 100;
-        $available = $this->balance->available($biz);
-        $talked = fn ($from) => (int) ceil(CallLog::where('business_id', $biz)->finished()
-            ->where('created_at', '>=', $from)->sum('duration_sec') / 60);
-
-        return [
-            'total' => $this->balance->balance($biz),
-            'hold' => $this->balance->held($biz),
-            'available' => $available,
-            'rate_per_minute' => $rate,
-            'minutes_remaining' => $rate > 0 ? (int) floor($available / $rate) : 0,
-            'minutes_talked_today' => $talked(today()),
-            'minutes_talked_week' => $talked(now()->startOfWeek()),
-            'minutes_talked_month' => $talked(now()->startOfMonth()),
-        ];
-    }
-
     private function scopedLog(Request $request, int $id): CallLog
     {
-        // Platform admin outside any shop sees calls across shops
-        // (same rule as recent/pending); seller stays own-shop only.
-        if ($request->user()?->is_platform_admin && \App\Support\ShopContext::id($request) <= 0) {
+        if ($request->user()?->is_platform_admin && ShopContext::id($request) <= 0) {
             return CallLog::findOrFail($id);
         }
 
         return CallLog::where('business_id', $this->biz($request))->findOrFail($id);
     }
 
-    /**
-     * The user a call is placed AS. Normally the signed-in user. A
-     * platform admin inside view-as-seller (owner rule 2026-12-10)
-     * works with the shop owner's authority: the call goes out on
-     * the shop's existing seat, held by the shop's calling staff
-     * member, so the seat check, the busy check and the call log all
-     * key to that holder - no second seat is created and the real
-     * holder's credentials never rotate. Null-safe: with no calling
-     * staff set on the shop, the admin himself is returned and
-     * startHuman refuses exactly as it would for the owner.
-     */
     private function actingCaller(Request $request, int $biz): User
     {
         $user = $request->user();
-        if (\App\Support\ShopContext::isViewMode($request)) {
+        if (ShopContext::isViewMode($request)) {
             $seatUserId = $this->pbxSettings->seatUserId($biz);
             $seatUser = $seatUserId !== null ? User::find($seatUserId) : null;
             if ($seatUser !== null) {
@@ -636,7 +959,6 @@ class CallCenterController extends Controller
         return $user;
     }
 
-    /** Everything the seat holder's browser phone needs (only theirs gets it). */
     public function phoneConfig(Request $request): JsonResponse
     {
         $biz = $this->biz($request);
@@ -645,13 +967,7 @@ class CallCenterController extends Controller
         $ready = $this->pbxSettings->bridgeConfigured();
         $config = $isSeat ? $this->seats->phoneConfig($biz, $user) : null;
 
-        // View-as-seller (owner rule 2026-12-10): the admin is not
-        // the seat holder, but he tests with the shop owner's
-        // authority - hand him the shop's EXISTING seat config (no
-        // rotation; see SeatService::phoneConfigForShop) so his
-        // browser phone can register and dial like the holder's.
         if ($config === null && $user->is_platform_admin) {
-            // Admin can call from any shop, seat or no seat.
             if ($this->pbxSettings->seatUserId($biz) === null) {
                 $this->seats->ensure($biz, (int) $user->id);
             }
@@ -668,7 +984,6 @@ class CallCenterController extends Controller
         ]);
     }
 
-    /** Step 1 of a browser call: the app decides, holds the money, issues the token. */
     public function startCall(Request $request): JsonResponse
     {
         $biz = $this->biz($request);
@@ -676,16 +991,9 @@ class CallCenterController extends Controller
             'phone' => ['nullable', 'string', 'max:30'],
             'order_id' => ['nullable', 'integer'],
         ]);
-        // Settle anything the bridge has already reported before the
-        // busy check runs: a call the seller hung up a moment ago
-        // must never refuse this dial as "already on a call" just
-        // because its end event is still waiting for the per-minute
-        // pull (owner hit exactly this, 2026-12-02).
         try {
             $this->sync->pullEvents();
         } catch (\Throwable) {
-            // The bridge being unreachable must not block dialling;
-            // startHuman's own checks still apply.
         }
         try {
             $start = $this->calls->startHuman($this->actingCaller($request, $biz), $biz, $data['phone'] ?? null, $data['order_id'] ?? null, (bool) $request->user()->is_platform_admin);
@@ -711,7 +1019,6 @@ class CallCenterController extends Controller
         return response()->json($this->calls->statusPayload($log->fresh()));
     }
 
-    /** The incoming-call popup: this shop's own history with the caller's number. */
     public function incomingLookup(Request $request): JsonResponse
     {
         $biz = $this->biz($request);
@@ -721,11 +1028,14 @@ class CallCenterController extends Controller
         }
         $orders = Order::with('items')->where('business_id', $biz)->where('customer_phone', $phone)->latest()->get();
         $logs = CallLog::where('business_id', $biz)->where('phone', $phone)->finished()->latest('created_at')->limit(20)->get();
-        // Unresolved missed = missed outcomes since the last talked call.
         $missed = 0;
         foreach ($logs as $l) {
-            if ($l->outcome === 'verified') break;
-            if (in_array($l->outcome, self::MISSED, true)) $missed++;
+            if ($l->outcome === 'verified') {
+                break;
+            }
+            if (in_array($l->outcome, self::MISSED, true)) {
+                $missed++;
+            }
         }
         $history = $logs->take(5)->map(fn ($l) => [
             'id' => $l->id,
@@ -776,23 +1086,11 @@ class CallCenterController extends Controller
         ]);
     }
 
-    /**
-     * A ringing incoming call right now, for the browser popup.
-     * Owner 2026-12-14: opening the browser must immediately show
-     * the incoming call - not depend on tapping the push
-     * notification. The seat registration drops while the tab is
-     * minimized, so the SIP INVITE may not have landed yet even
-     * though the caller is ringing (bridge retries the seat leg
-     * for 25s); the frontend polls this every 2s while visible
-     * and shows the popup from the row alone. Only fresh ringing
-     * rows count - a stale row the reaper has not closed yet must
-     * never resurrect a dead call on screen.
-     */
     public function pendingIncoming(Request $request): JsonResponse
     {
         $biz = $this->biz($request);
         $log = CallLog::query()
-            ->when(! ($request->user()?->is_platform_admin && \App\Support\ShopContext::id($request) <= 0),
+            ->when(! ($request->user()?->is_platform_admin && ShopContext::id($request) <= 0),
                 fn ($q) => $q->where('business_id', $biz))
             ->where('direction', 'in')
             ->where('state', 'ringing')
@@ -814,17 +1112,11 @@ class CallCenterController extends Controller
         ]]);
     }
 
-    /** Recent numbers for the PBX Phone dial pad Recent tab. */
     public function recentCalls(Request $request): JsonResponse
     {
         $biz = $this->biz($request);
-        // Admin outside any shop dials against the fallback shop, but
-        // his calls inside a viewed shop belong to that shop - outside
-        // a shop he sees recent numbers across shops (admin sees all).
-        // 'ending' counts too: a just-hung-up call must appear at once,
-        // not only after the bridge event sync finalises it.
         $logs = CallLog::query()
-            ->when(! ($request->user()?->is_platform_admin && \App\Support\ShopContext::id($request) <= 0),
+            ->when(! ($request->user()?->is_platform_admin && ShopContext::id($request) <= 0),
                 fn ($q) => $q->where('business_id', $biz))
             ->whereIn('state', ['done', 'ending'])
             ->whereNotNull('phone')->where('phone', '!=', '')
@@ -832,7 +1124,9 @@ class CallCenterController extends Controller
         $seen = [];
         $rows = [];
         foreach ($logs as $l) {
-            if (isset($seen[$l->phone])) continue;
+            if (isset($seen[$l->phone])) {
+                continue;
+            }
             $seen[$l->phone] = true;
             $order = Order::where('business_id', $l->business_id)->where('customer_phone', $l->phone)->latest()->first();
             $rows[] = [
@@ -841,12 +1135,14 @@ class CallCenterController extends Controller
                 'order_id' => $order?->id,
                 'time' => DhakaTime::fmt($l->created_at, 'd M, h:i A'),
             ];
-            if (count($rows) >= 10) break;
+            if (count($rows) >= 10) {
+                break;
+            }
         }
+
         return response()->json(['rows' => $rows]);
     }
 
-    /** Play a call recording: proxied from the VPS bridge, never a public URL. */
     public function recording(Request $request, int $id): StreamedResponse
     {
         $log = $this->scopedLog($request, $id);
@@ -873,10 +1169,10 @@ class CallCenterController extends Controller
         }, $psr->getStatusCode(), $headers);
     }
 
-    /** Switch automatic confirmation calls on or off for the shop. */
     public function autoToggle(Request $request): RedirectResponse
     {
         $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
         $actor = $request->user();
         $enabled = $request->boolean('enabled');
         $this->settings->setLogged("autocall.{$biz}.enabled", $enabled, $actor);
@@ -887,13 +1183,13 @@ class CallCenterController extends Controller
         return back()->with('success', $enabled ? __('Auto calling is on') : __('Auto calling is off'));
     }
 
-    /** "Start Auto Call" for the selected waiting orders. */
     public function autoStart(Request $request): RedirectResponse
     {
         $biz = $this->biz($request);
+        $this->requireOwner($request, $biz);
         $ids = array_map('intval', (array) $request->input('order_ids', []));
         if (! $this->pbxSettings->bridgeConfigured()) {
-            return back()->with('success', __('Auto call is not ready yet: the calling engine is not configured.'));
+            return back()->with('error', __('Auto call is not ready yet: the calling engine is not configured.'));
         }
         $r = $this->autoCalls->start($biz, $ids, $request->user());
 

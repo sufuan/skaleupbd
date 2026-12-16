@@ -284,6 +284,8 @@ class RouteRegistry
         'orders.invoice' => ['shop', 'orders', 'view'],
         // ------------------------------------------------ shop: call center (M8)
         'callcenter.dashboard' => ['shop', 'callcenter', 'view'],
+        'callcenter.orders' => ['shop', 'callcenter', 'view'],
+        'callcenter.report' => ['shop', 'callcenter', 'view'],
         'callcenter.auto' => ['shop', 'callcenter', 'view'],
         'callcenter.missed' => ['shop', 'callcenter', 'view'],
         'callcenter.history' => ['shop', 'callcenter', 'view'],
@@ -292,6 +294,23 @@ class RouteRegistry
         'callcenter.setup' => ['shop', 'callcenter', 'view'],
         'callcenter.setup.save' => ['shop', 'callcenter', 'edit'],
         'callcenter.requestNumber' => ['shop', 'callcenter', 'edit'],
+        'callcenter.buyMinutes' => ['shop', 'callcenter', 'edit'],
+        'callcenter.buyMinutes.submit' => ['shop', 'callcenter', 'edit'],
+        'callcenter.payments.submit' => ['shop', 'callcenter', 'edit'],
+        'callcenter.package.contact' => ['shop', 'callcenter', 'edit'],
+        'callcenter.number.shared' => ['shop', 'callcenter', 'edit'],
+        'callcenter.staff.store' => ['shop', 'callcenter', 'edit'],
+        'callcenter.staff.destroy' => ['shop', 'callcenter', 'delete'],
+        'callcenter.settings.late' => ['shop', 'callcenter', 'edit'],
+        'callcenter.testCall' => ['shop', 'callcenter', 'edit'],
+        'callcenter.auto.settings' => ['shop', 'callcenter', 'edit'],
+        'callcenter.auto.run' => ['shop', 'callcenter', 'edit'],
+        'callcenter.session.start' => ['shop', 'callcenter', 'edit'],
+        'callcenter.session.answered' => ['shop', 'callcenter', 'edit'],
+        'callcenter.session.hangup' => ['shop', 'callcenter', 'edit'],
+        'callcenter.orders.result' => ['shop', 'callcenter', 'edit'],
+        'callcenter.missed.result' => ['shop', 'callcenter', 'edit'],
+        'callcenter.reviews.store' => ['shop', 'callcenter', 'edit'],
         'ads.index' => ['shop', 'ads', 'view'],
         'ads.meta' => ['shop', 'ads', 'view'],
         'ads.record' => ['shop', 'ads', 'view'],
@@ -689,6 +708,17 @@ class RouteRegistry
         if (RolePermissions::isOwnerOnly($key)) {
             return false;
         }
+        // Active Call Center staff (added by the owner in Step 3) automatically
+        // qualify for Call Center staff routes; owner-only routes remain gated by CallCenterSetupGate.
+        if ($key === 'callcenter'
+            && Schema::hasTable('call_staff')
+            && \App\Models\CallStaff::where('business_id', $user->business_id)
+                ->where('user_id', $user->id)
+                ->where('is_active', true)
+                ->exists()) {
+            return true;
+        }
+
         $ticks = RolePermissions::ticksFor($user);
 
         return ! empty($ticks[$key][$declaration['tick'] ?? 'view']);
@@ -756,12 +786,11 @@ class RouteRegistry
             ['label' => 'Task & Follow-up', 'icon' => 'check', 'href' => '/module/task', 'key' => 'tasks', 'children' => ['Task Board', 'Agent Cockpit', 'Follow-up Management', 'My Follow-ups', 'Follow-up Performance']],
             ['label' => 'Call Center', 'icon' => 'phone', 'href' => '/call-center/dashboard', 'key' => 'callcenter', 'children' => [
                 ['label' => 'Call Dashboard', 'href' => '/call-center/dashboard'],
-                ['label' => 'Auto Call Center', 'href' => '/call-center/auto'],
+                ['label' => 'Order Calls', 'href' => '/call-center/orders'],
                 ['label' => 'Missed Calls', 'href' => '/call-center/missed', 'badgeKey' => 'callcenter_missed'],
                 ['label' => 'Call History', 'href' => '/call-center/history'],
-                ['label' => 'AI Call Review', 'href' => '/call-center/ai-review'],
-                ['label' => 'Team Report', 'href' => '/call-center/team'],
-                ['label' => 'PBX Setup', 'href' => '/call-center/setup'],
+                ['label' => 'Reports', 'href' => '/call-center/report'],
+                ['label' => 'Call Setup', 'href' => '/call-center/setup'],
             ]],
             ['label' => 'Work Inbox', 'icon' => 'inbox', 'href' => '/work-inbox/control', 'key' => 'workinbox', 'children' => [
                 ['label' => 'Work Control', 'href' => '/work-inbox/control', 'badgeKey' => 'work_control'],
@@ -925,6 +954,26 @@ class RouteRegistry
                         $item['children'],
                         fn ($c) => ! in_array($c['href'] ?? '', ['/orders/autocall', '/reports/call'], true)
                     ));
+                }
+                if ($item['label'] === 'Call Center' && $scopedBiz !== null && Schema::hasTable('call_accounts')) {
+                    $setupSvc = app(\App\Services\CallCenter\SetupStateService::class);
+                    $actorSvc = app(\App\Services\CallCenter\CallActor::class);
+                    $bizInt = (int) $scopedBiz;
+                    $isShopOwner = $user->isPlatformAdmin() || $actorSvc->isOwner($user, $bizInt);
+                    $complete = $setupSvc->isComplete($bizInt);
+
+                    if ($isShopOwner) {
+                        $item['children'] = $setupSvc->sidebarChildren($user, $bizInt);
+                        $item['href'] = $complete ? '/call-center/dashboard' : '/call-center/setup';
+                    } elseif (! $complete) {
+                        $item['children'] = [['note' => 'Menu opens after the owner finishes setup']];
+                        $item['href'] = '/call-center/orders';
+                    } elseif ($actorSvc->isActiveCallStaff($user, $bizInt)) {
+                        $item['children'] = $setupSvc->sidebarChildren($user, $bizInt);
+                        $item['href'] = '/call-center/orders';
+                    } else {
+                        continue;
+                    }
                 }
                 if ($item['label'] === 'HRM' && $payrollOn) {
                     $item['children'][] = ['label' => 'Payroll', 'href' => '/hrm/payroll'];

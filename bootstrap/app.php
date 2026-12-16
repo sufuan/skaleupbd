@@ -39,6 +39,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'totp' => \App\Http\Middleware\EnsureTotpVerified::class,
             'api.key' => \App\Http\Middleware\AuthenticateApiKey::class,
             'pbx.secret' => \App\Http\Middleware\VerifyPbxSecret::class,
+            'callcenter.gate' => \App\Http\Middleware\CallCenterSetupGate::class,
         ]);
 
         // M18: tenant host resolution must run after the session starts

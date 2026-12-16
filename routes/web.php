@@ -199,16 +199,39 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::delete('/orders/{order}', [OrderController::class, 'destroy'])->name('orders.destroy');
     Route::get('/orders/{order}/invoice', [OrderController::class, 'invoice'])->name('orders.invoice');
 
-    // M8 Call Center
-    Route::get('/call-center/dashboard', [\App\Http\Controllers\CallCenterController::class, 'dashboard'])->name('callcenter.dashboard');
-    Route::get('/call-center/auto', [\App\Http\Controllers\CallCenterController::class, 'auto'])->name('callcenter.auto');
-    Route::get('/call-center/missed', [\App\Http\Controllers\CallCenterController::class, 'missed'])->name('callcenter.missed');
-    Route::get('/call-center/history', [\App\Http\Controllers\CallCenterController::class, 'history'])->name('callcenter.history');
-    Route::get('/call-center/ai-review', [\App\Http\Controllers\CallCenterController::class, 'aiReview'])->name('callcenter.aiReview');
-    Route::get('/call-center/team', [\App\Http\Controllers\CallCenterController::class, 'team'])->name('callcenter.team');
-    Route::get('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'setup'])->name('callcenter.setup');
-    Route::post('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'saveSetup'])->name('callcenter.setup.save');
-    Route::post('/call-center/request-number', [\App\Http\Controllers\CallCenterController::class, 'requestNumber'])->name('callcenter.requestNumber');
+    // M8 Call Center (seller side — guarded by CallCenterSetupGate)
+    Route::middleware('callcenter.gate')->group(function () {
+        Route::get('/call-center/dashboard', [\App\Http\Controllers\CallCenterController::class, 'dashboard'])->name('callcenter.dashboard');
+        Route::get('/call-center/orders', [\App\Http\Controllers\CallCenterController::class, 'orders'])->name('callcenter.orders');
+        Route::get('/call-center/missed', [\App\Http\Controllers\CallCenterController::class, 'missed'])->name('callcenter.missed');
+        Route::get('/call-center/history', [\App\Http\Controllers\CallCenterController::class, 'history'])->name('callcenter.history');
+        Route::get('/call-center/report', [\App\Http\Controllers\CallCenterController::class, 'report'])->name('callcenter.report');
+        Route::get('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'setup'])->name('callcenter.setup');
+
+        // Legacy URL redirects / compatibility
+        Route::get('/call-center/auto', [\App\Http\Controllers\CallCenterController::class, 'auto'])->name('callcenter.auto');
+        Route::get('/call-center/ai-review', [\App\Http\Controllers\CallCenterController::class, 'aiReview'])->name('callcenter.aiReview');
+        Route::get('/call-center/team', [\App\Http\Controllers\CallCenterController::class, 'team'])->name('callcenter.team');
+        Route::post('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'saveSetup'])->name('callcenter.setup.save');
+        Route::post('/call-center/request-number', [\App\Http\Controllers\CallCenterController::class, 'requestNumber'])->name('callcenter.requestNumber');
+
+        // Seller actions (payments, setup, staff, settings, auto-call, call lifecycle, callbacks, reviews)
+        Route::post('/call-center/payments', [\App\Http\Controllers\CallCenterController::class, 'submitPayment'])->middleware('throttle:15,1')->name('callcenter.payments.submit');
+        Route::post('/call-center/package-contact', [\App\Http\Controllers\CallCenterController::class, 'contactPackage'])->middleware('throttle:10,1')->name('callcenter.package.contact');
+        Route::post('/call-center/number/shared', [\App\Http\Controllers\CallCenterController::class, 'useSharedNumber'])->name('callcenter.number.shared');
+        Route::post('/call-center/staff', [\App\Http\Controllers\CallCenterController::class, 'addStaff'])->name('callcenter.staff.store');
+        Route::delete('/call-center/staff/{staff}', [\App\Http\Controllers\CallCenterController::class, 'removeStaff'])->name('callcenter.staff.destroy');
+        Route::post('/call-center/settings/late-minutes', [\App\Http\Controllers\CallCenterController::class, 'saveLateMinutes'])->name('callcenter.settings.late');
+        Route::post('/call-center/test-call', [\App\Http\Controllers\CallCenterController::class, 'testCall'])->middleware('throttle:10,1')->name('callcenter.testCall');
+        Route::post('/call-center/auto/settings', [\App\Http\Controllers\CallCenterController::class, 'saveAutoSettings'])->name('callcenter.auto.settings');
+        Route::post('/call-center/auto/run', [\App\Http\Controllers\CallCenterController::class, 'runAutoBatch'])->middleware('throttle:20,1')->name('callcenter.auto.run');
+        Route::post('/call-center/session/start', [\App\Http\Controllers\CallCenterController::class, 'startSessionCall'])->middleware('throttle:30,1')->name('callcenter.session.start');
+        Route::post('/call-center/session/{id}/answered', [\App\Http\Controllers\CallCenterController::class, 'markSessionAnswered'])->name('callcenter.session.answered');
+        Route::post('/call-center/session/{id}/hangup', [\App\Http\Controllers\CallCenterController::class, 'endSessionCall'])->name('callcenter.session.hangup');
+        Route::post('/call-center/orders/{order}/result', [\App\Http\Controllers\CallCenterController::class, 'saveOrderResult'])->name('callcenter.orders.result');
+        Route::post('/call-center/missed/{callback}/result', [\App\Http\Controllers\CallCenterController::class, 'saveMissedResult'])->name('callcenter.missed.result');
+        Route::post('/call-center/reviews', [\App\Http\Controllers\CallCenterController::class, 'saveReview'])->name('callcenter.reviews.store');
+    });
     // Ads module (EcomDrive layout): 6 pages + sync/spend/platform/pixel posts
     Route::get('/ads', [\App\Http\Controllers\MetaAdsController::class, 'index'])->name('ads.index');
     Route::get('/ads/meta', [\App\Http\Controllers\MetaAdsController::class, 'meta'])->name('ads.meta');

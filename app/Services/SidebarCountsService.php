@@ -135,6 +135,13 @@ class SidebarCountsService
             'callcenter_missed' => Schema::hasTable('call_logs') && ($biz || $user?->is_platform_admin)
                 ? (function () use ($biz, $user) {
                     $adminAll = ! $biz && $user?->is_platform_admin;
+                    if (! $adminAll && $biz && Schema::hasTable('missed_callbacks') && Schema::hasTable('call_accounts')) {
+                        if (! app(\App\Services\CallCenter\SetupStateService::class)->isComplete((int) $biz)) {
+                            return 0;
+                        }
+
+                        return \App\Models\MissedCallback::where('business_id', $biz)->whereNull('result')->count();
+                    }
                     $seenPhones = [];
                     $pending = 0;
                     $logs = CallLog::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))
