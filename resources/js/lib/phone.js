@@ -85,7 +85,7 @@ export function getPhoneState() { return state; }
 
 export function setPhoneAudio(el) {
     if (el === audioEl) return;
-    audioEl = el;
+    audioEl = el || null;
     if (el && session) attachRemote(session);
 }
 
@@ -108,7 +108,7 @@ function playRemote(stream) {
         // Never reset srcObject to the same tracks: that restarts
         // the element and can mute a live call. Just keep it playing.
         if (!sameTracks) audioEl.srcObject = stream;
-        if (audioEl.paused) audioEl.play().catch(() => {});
+        audioEl.play().catch(() => {});
     } catch { /* autoplay policies */ }
 }
 
@@ -214,6 +214,12 @@ function hookWake() {
         wakeRegister();
     };
     document.addEventListener('visibilitychange', wake);
+    // Unlock WebAudio on first tap so the incoming ringtone can
+    // actually sound (AudioContext created without a gesture
+    // stays suspended and the call rings silently).
+    const unlockAudio = () => { try { ringCtx = ringCtx || new (window.AudioContext || window.webkitAudioContext)(); ringCtx.resume().catch(() => {}); } catch { /* ignore */ } };
+    window.addEventListener('pointerdown', unlockAudio);
+    window.addEventListener('keydown', unlockAudio);
     window.addEventListener('focus', wake);
     window.addEventListener('pageshow', wake);
     window.addEventListener('online', wake);
@@ -409,6 +415,7 @@ function bindSession(sess, direction) {
     sess.on('peerconnection', () => attachRemote(sess));
     const finish = () => {
         clearWatch();
+        if (answeringSession === sess) answeringSession = null;
         dropMic();
         if (session !== sess) return;
         session = null;
@@ -570,6 +577,16 @@ export async function answerIncoming() {
         // re-register so the bridge retry INVITE lands in seconds.
         setState({ answerQueued: true });
         wakeRegister(true);
+        // Never sit on "Connecting..." forever: if the INVITE
+        // does not land within the bridge retry window, release
+        // the queued answer so the popup can ring / be declined.
+        const queuedFor = state.pendingIncoming.id;
+        setTimeout(() => {
+            if (!session && state.answerQueued && state.pendingIncoming?.id === queuedFor) {
+                setState({ answerQueued: false });
+                dropMic();
+            }
+        }, 26000);
         try { await grabMic(); } catch { setState({ answerQueued: false }); }
         return;
     }
@@ -590,7 +607,14 @@ export async function answerIncoming() {
         // pcConfig iceServers []: same reason as dialWithApp - an
         // unreachable STUN server stalls ICE and the answer never
         // reaches the PBX, so the caller stays unanswered.
-        session.answer({ mediaConstraints: { audio: true, video: false }, mediaStream: micStream, pcConfig: { iceServers: [] } });
+        try {
+            session.answer({ mediaConstraints: { audio: true, video: false }, mediaStream: micStream, pcConfig: { iceServers: [] } });
+        } catch {
+            answeringSession = null;
+            try { session.terminate(); } catch { /* ignore */ }
+            setState({ phase: 'ended', error: 'The call could not connect. Please try again.' });
+            return;
+        }
         attachRemote(session);
         setState({ phase: 'in_call', answeredAt: Date.now(), muted: false });
     }

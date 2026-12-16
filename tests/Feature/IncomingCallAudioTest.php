@@ -37,8 +37,8 @@ class IncomingCallAudioTest extends TestCase
         // Answer: deduped, audio element unlocked in the gesture.
         $this->assertStringContainsString('answeringSession', $phone);
 
-        // Seat codecs: G.711 only, no opus transcoding in the path.
-        $this->assertStringContainsString('allow=ulaw,alaw', $bridge);
-        $this->assertStringNotContainsString('allow=opus', $bridge);
+        // Seat codecs: opus first (browser WebRTC leg; G.711-only
+        // broke connect both ways 2026-12-16), G.711 fallback.
+        $this->assertStringContainsString('allow=opus,ulaw', $bridge);
     }
 }
