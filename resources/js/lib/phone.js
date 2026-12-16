@@ -201,6 +201,33 @@ export function wakeRegister(force = false) {
     try { ua.register(); } catch { reconnectPhone(); }
 }
 
+let lastFreshRegistrationAt = 0;
+/**
+ * Force a brand-new UA + registration, never a REGISTER refresh.
+ * Owner 2026-12-16: dial pad outgoing perfect, incoming popup
+ * rings, tap Answer -> stuck on "Connecting...", no timer, no
+ * audio. That label only exists on the queued-answer popup, so
+ * the SIP INVITE never landed in the answering tab: the seat
+ * contact Asterisk held was stale (WSS died while the tab idled,
+ * JsSIP still believed itself registered), and wakeRegister's
+ * ua.register() refresh on that dead socket changed nothing -
+ * the bridge's seat-leg retries kept INVITE-ing the dead
+ * contact until the ring window expired. Rebuilding the UA
+ * registers a fresh contact; the next bridge retry (every 3s,
+ * 25s window) INVITEs it and the queued answer connects.
+ * Throttled so poll + answer tap + watchdog cannot rebuild in a
+ * loop; never runs while a session exists.
+ */
+export function forceFreshRegistration() {
+    if (session) return;
+    const now = Date.now();
+    if (now - lastFreshRegistrationAt < 4000) return;
+    lastFreshRegistrationAt = now;
+    reconnectDelay = 1000;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    reconnectPhone();
+}
+
 function hookWake() {
     if (wakeHooked || typeof document === 'undefined') return;
     wakeHooked = true;
@@ -228,7 +255,7 @@ function hookWake() {
     // tab is fully focused, so the bridge's seat-leg retry finds us.
     try {
         navigator.serviceWorker?.addEventListener('message', (e) => {
-            if (e.data?.type === 'sc-wake-register') wakeRegister(true);
+            if (e.data?.type === 'sc-wake-register') forceFreshRegistration();
         });
     } catch { /* no SW: visibility/focus hooks still apply */ }
 }
@@ -260,7 +287,10 @@ export async function pollPendingIncoming() {
             if (isNew) {
                 setState({ pendingIncoming: call, answerQueued: false });
                 startRingtone(call.phone || '');
-                wakeRegister(true);
+                // Fresh contact, not a refresh: if the INVITE had
+                // somewhere live to go, this tab would have a
+                // session already and never see the pending popup.
+                forceFreshRegistration();
             }
         } else if (state.pendingIncoming) {
             // Caller gave up / call ended elsewhere: popup down.
@@ -576,11 +606,19 @@ export async function answerIncoming() {
         // the answer, grab the mic now (user gesture), and force
         // re-register so the bridge retry INVITE lands in seconds.
         setState({ answerQueued: true });
-        wakeRegister(true);
+        forceFreshRegistration();
+        const queuedFor = state.pendingIncoming.id;
+        // Still no INVITE after 8s: the contact registered above
+        // may have raced the bridge retry, or died again - register
+        // fresh once more while the caller is still ringing.
+        setTimeout(() => {
+            if (!session && state.answerQueued && state.pendingIncoming?.id === queuedFor) {
+                forceFreshRegistration();
+            }
+        }, 8000);
         // Never sit on "Connecting..." forever: if the INVITE
         // does not land within the bridge retry window, release
         // the queued answer so the popup can ring / be declined.
-        const queuedFor = state.pendingIncoming.id;
         setTimeout(() => {
             if (!session && state.answerQueued && state.pendingIncoming?.id === queuedFor) {
                 setState({ answerQueued: false });

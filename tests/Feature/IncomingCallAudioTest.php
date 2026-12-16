@@ -40,5 +40,12 @@ class IncomingCallAudioTest extends TestCase
         // Seat codecs: opus first (browser WebRTC leg; G.711-only
         // broke connect both ways 2026-12-16), G.711 fallback.
         $this->assertStringContainsString('allow=opus,ulaw', $bridge);
+
+        // Queued answer stuck on "Connecting..." (2026-12-16):
+        // the pending popup / answer tap must force a fresh UA
+        // registration, never a REGISTER refresh on a possibly
+        // dead socket, so the bridge retry INVITE lands.
+        $this->assertStringContainsString('forceFreshRegistration', $phone);
+        $this->assertGreaterThanOrEqual(3, substr_count($phone, 'forceFreshRegistration()'));
     }
 }
