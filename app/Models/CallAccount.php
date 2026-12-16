@@ -17,7 +17,11 @@ class CallAccount extends Model
 
     public static function forBusiness(int $businessId): self
     {
-        return static::firstOrCreate(['business_id' => $businessId]);
+        try {
+            return static::firstOrCreate(['business_id' => $businessId]);
+        } catch (\Illuminate\Database\QueryException) {
+            return static::where('business_id', $businessId)->firstOrFail();
+        }
     }
 
     public function package(): BelongsTo

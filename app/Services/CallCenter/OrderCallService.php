@@ -324,7 +324,7 @@ class OrderCallService
                         $cb->update(['tries' => (int) $cb->tries + 1]);
                     }
                 }
-            } elseif ($direction === 'out' && $answered && $phone !== '') {
+            } elseif ($answered && $phone !== '') {
                 MissedCallback::where('business_id', $businessId)
                     ->where('customer_phone', $phone)
                     ->whereNull('result')
@@ -387,6 +387,13 @@ class OrderCallService
     {
         $order = Order::where('business_id', $businessId)->whereKey($orderId)->firstOrFail();
         $evidence = CallEvidence::where('business_id', $businessId)->whereKey($evidenceId)->firstOrFail();
+        if ($confirmed && ((int) $evidence->order_id !== (int) $order->id || $evidence->status !== 'answered')) {
+            throw new DomainException(__('This call does not belong to this order.'));
+        }
+        if ($confirmed && $order->status === 'Pending') {
+            app(OrderService::class)->approve($order, $actor);
+            $order->refresh();
+        }
 
         $this->ensureOrderStateRow($businessId, $order->id);
 
@@ -412,14 +419,6 @@ class OrderCallService
 
             return $state->fresh();
         });
-
-        if ($confirmed && $order->status === 'Pending') {
-            try {
-                app(OrderService::class)->approve($order, $actor);
-            } catch (\Throwable $e) {
-                Log::info('Order call confirmed in Call Center; OrderService::approve skipped: '.$e->getMessage());
-            }
-        }
 
         return $state;
     }

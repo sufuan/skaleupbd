@@ -867,6 +867,12 @@ class CallCenterController extends Controller
         if (! empty($data['staff_id'])) {
             abort_unless(User::where('business_id', $biz)->whereKey($data['staff_id'])->exists(), 422);
         }
+        $number = trim((string) ($data['number'] ?? ''));
+        if ($number !== '' && $number !== $this->pbxSettings->trunkNumber()) {
+            abort_unless(\App\Models\CallNumber::where('number', $number)
+                ->where('business_id', $biz)
+                ->where('status', \App\Models\CallNumber::ASSIGNED)->exists(), 422);
+        }
         $actor = $request->user();
         $this->settings->setLogged("pbx.{$biz}.number", trim((string) ($data['number'] ?? '')), $actor);
         $this->settings->setLogged("pbx.{$biz}.staff_id", $data['staff_id'] ?? null, $actor);
@@ -922,6 +928,7 @@ class CallCenterController extends Controller
         }
         CallLog::create([
             'business_id' => $biz,
+            'source' => 'manual',
             'order_id' => $order?->id,
             'phone' => $data['phone'],
             'staff_id' => $request->user()->id,
@@ -994,6 +1001,12 @@ class CallCenterController extends Controller
         try {
             $this->sync->pullEvents();
         } catch (\Throwable) {
+        }
+        if (! $request->user()->is_platform_admin
+            && ($block = app(\App\Services\CallCenter\CallBlockReason::class)->forBusiness($biz))
+            && ! ($block['code'] === 'setup_incomplete'
+                && ($this->pbxSettings->number($biz) !== '' && $this->pbxSettings->seatUserId($biz)))) {
+            return response()->json(['ok' => false, 'reason' => $block['code'] === 'no_balance' ? 'balance' : $block['code'], 'message' => $block['message']], 422);
         }
         try {
             $start = $this->calls->startHuman($this->actingCaller($request, $biz), $biz, $data['phone'] ?? null, $data['order_id'] ?? null, (bool) $request->user()->is_platform_admin);
@@ -1175,8 +1188,13 @@ class CallCenterController extends Controller
         $this->requireOwner($request, $biz);
         $actor = $request->user();
         $enabled = $request->boolean('enabled');
+        if ($enabled && ! $actor->is_platform_admin
+            && ($block = app(\App\Services\CallCenter\CallBlockReason::class)->forBusiness($biz))) {
+            return back()->with('error', $block['message']);
+        }
         $this->settings->setLogged("autocall.{$biz}.enabled", $enabled, $actor);
-        if ($enabled && ! $this->settings->bizGet($biz, "autocall.{$biz}.enabled_at", 'autocall.enabled_at', null)) {
+        \App\Models\CallAccount::forBusiness($biz)->update(['auto_call_enabled' => $enabled]);
+        if ($enabled) {
             $this->settings->setLogged("autocall.{$biz}.enabled_at", now()->toDateTimeString(), $actor);
         }
 
@@ -1188,6 +1206,10 @@ class CallCenterController extends Controller
         $biz = $this->biz($request);
         $this->requireOwner($request, $biz);
         $ids = array_map('intval', (array) $request->input('order_ids', []));
+        if (! $request->user()->is_platform_admin
+            && ($block = app(\App\Services\CallCenter\CallBlockReason::class)->forBusiness($biz))) {
+            return back()->with('error', $block['message']);
+        }
         if (! $this->pbxSettings->bridgeConfigured()) {
             return back()->with('error', __('Auto call is not ready yet: the calling engine is not configured.'));
         }

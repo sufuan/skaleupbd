@@ -39,9 +39,9 @@ class IncomingMatcher
         // business_id <= 0 rows are platform-admin junk (seat-0),
         // never a shop: they must not match, ring, or count
         // against the sole-seat fallback (owner 2026-12-14).
-        $call = CallLog::where('phone', $phone)->where('direction', 'out')->where('business_id', '>', 0)
+        $call = CallLog::where('phone', $phone)->where('direction', 'out')->where('business_id', '>', 0)->where('source', '!=', 'manual')
             ->where('created_at', '>=', $since)->orderByDesc('created_at')->orderByDesc('id')->first()
-            ?? CallLog::where('phone', $phone)->where('direction', 'out')->where('business_id', '>', 0)
+            ?? CallLog::where('phone', $phone)->where('direction', 'out')->where('business_id', '>', 0)->where('source', '!=', 'manual')
                 ->orderByDesc('created_at')->orderByDesc('id')->first();
 
         if ($call) {

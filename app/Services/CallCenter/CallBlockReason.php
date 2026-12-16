@@ -29,7 +29,8 @@ class CallBlockReason
         }
 
         $account = CallAccount::where('business_id', $businessId)->first();
-        if ($account && $account->fee_overdue) {
+        if ($account && ($account->fee_overdue
+            || ($account->package_renews_at && $account->package_renews_at->isPast()))) {
             return [
                 'code' => 'fee_overdue',
                 'message' => __('Monthly fee overdue, calls are off'),
@@ -50,7 +51,8 @@ class CallBlockReason
     public function messageForPostSetup(int $businessId): string
     {
         $account = CallAccount::where('business_id', $businessId)->first();
-        if ($account && $account->fee_overdue) {
+        if ($account && ($account->fee_overdue
+            || ($account->package_renews_at && $account->package_renews_at->isPast()))) {
             return __('Monthly fee overdue, calls are off');
         }
         if ($this->balance->minutes($businessId) <= 0) {

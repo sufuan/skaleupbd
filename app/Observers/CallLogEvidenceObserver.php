@@ -23,16 +23,21 @@ class CallLogEvidenceObserver
         if ($log->state !== 'done' || (int) $log->business_id <= 0) {
             return;
         }
-        if (! Schema::hasTable('call_evidence')) {
-            return;
-        }
-        if (CallEvidence::where('call_log_id', $log->id)->exists()) {
-            return;
-        }
+        try {
+            if (! Schema::hasTable('call_evidence')) {
+                return;
+            }
+            if (CallEvidence::where('call_log_id', $log->id)->exists()) {
+                return;
+            }
+            $attempt = Schema::hasTable('call_attempts')
+                ? CallAttempt::where('call_log_id', $log->id)->first()
+                : null;
+        } catch (\Throwable $e) {
+            Log::warning('Call evidence lookup failed', ['call_log_id' => $log->id, 'error' => $e->getMessage()]);
 
-        $attempt = Schema::hasTable('call_attempts')
-            ? CallAttempt::where('call_log_id', $log->id)->first()
-            : null;
+            return;
+        }
 
         $answered = $log->outcome === 'verified';
         $direction = $log->direction === 'in' ? 'in' : 'out';
@@ -41,7 +46,12 @@ class CallLogEvidenceObserver
 
         // Real engine calls carry a hold_id (or source != 'mock') and already settled money in CallService::finalize().
         $alreadySettledByEngine = $log->source !== 'mock';
-        $autoConfirm = $log->source === 'auto' && $answered && $log->dtmf_digit === '1';
+        $keyAction = $log->dtmf_digit === '1'
+            ? app(\App\Services\SettingsService::class)->bizGet((int) $log->business_id, "autocall.{$log->business_id}.key1_action", 'autocall.key1_action', 'confirm')
+            : ($log->dtmf_digit === '2'
+                ? app(\App\Services\SettingsService::class)->bizGet((int) $log->business_id, "autocall.{$log->business_id}.key2_action", 'autocall.key2_action', 'none')
+                : 'none');
+        $autoConfirm = $log->source === 'auto' && $answered && $keyAction === 'confirm';
 
         try {
             app(OrderCallService::class)->recordCompletedCall([

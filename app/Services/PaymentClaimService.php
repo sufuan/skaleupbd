@@ -135,6 +135,15 @@ class PaymentClaimService
     /** The seller sends the offline payment details — now awaiting review. */
     public function submitPayment(SellerPaymentClaim $claim, string $method, string $senderNumber, string $trxId): SellerPaymentClaim
     {
+        $trxId = preg_replace('/[^A-Z0-9]/', '', strtoupper($trxId));
+        $taken = SellerPaymentClaim::where('method', $method)->where('trx_id', $trxId)
+            ->where('id', '!=', $claim->id)->exists()
+            || (\Illuminate\Support\Facades\Schema::hasTable('call_payments')
+                && \App\Models\CallPayment::where('method', $method)->where('trx_id', $trxId)->exists());
+        if ($taken) {
+            throw new DomainException('This transaction ID has already been submitted.');
+        }
+
         return DB::transaction(function () use ($claim, $method, $senderNumber, $trxId) {
             $claim = SellerPaymentClaim::where('id', $claim->id)->lockForUpdate()->firstOrFail();
             if ($claim->status !== SellerPaymentClaim::PENDING_PAYMENT) {
@@ -182,7 +191,12 @@ class PaymentClaimService
                 // Credit the shop's call balance (taka); minutes
                 // remaining derive from balance / rate on the dashboard.
                 $biz = (int) $claim->business_id;
-                $this->pbx->setBalance($biz, $this->pbx->balance($biz) + (float) $claim->amount_bdt);
+                \Illuminate\Support\Facades\Cache::lock('pbx-money', 15)->block(8, function () use ($biz, $claim) {
+                    $this->pbx->setBalance($biz, $this->pbx->balance($biz) + (float) $claim->amount_bdt);
+                });
+                if (\Illuminate\Support\Facades\Schema::hasTable('call_accounts')) {
+                    \App\Models\CallAccount::forBusiness($biz)->update(['ever_had_minutes' => true]);
+                }
             } else {
                 $this->tokens->purchase(
                     (int) $claim->business_id,

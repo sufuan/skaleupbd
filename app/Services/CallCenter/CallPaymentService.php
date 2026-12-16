@@ -57,7 +57,7 @@ class CallPaymentService
             $errors['from_number'] = __('Enter a valid 11 digit number');
         }
 
-        $trxId = strtoupper(trim((string) ($input['trx_id'] ?? '')));
+        $trxId = preg_replace('/[^A-Z0-9]/', '', strtoupper((string) ($input['trx_id'] ?? '')));
         if (mb_strlen($trxId) < 6 || mb_strlen($trxId) > 60) {
             $errors['trx_id'] = __('Enter the transaction ID');
         }
@@ -90,7 +90,11 @@ class CallPaymentService
             $trxTaken = CallPayment::where('method', $method)
                 ->where('trx_id', $trxId)
                 ->lockForUpdate()
-                ->exists();
+                ->exists()
+                || \App\Models\SellerPaymentClaim::where('method', $method)
+                    ->whereNotNull('trx_id')
+                    ->whereRaw("REPLACE(REPLACE(REPLACE(UPPER(trx_id),' ',''),'-',''),'_','') = ?", [$trxId])
+                    ->exists();
             if ($trxTaken) {
                 throw ValidationException::withMessages([
                     'trx_id' => __('This transaction ID has already been submitted.'),
@@ -158,7 +162,8 @@ class CallPaymentService
                 ]);
             } elseif ($payment->kind === 'number') {
                 $number = CallNumber::whereKey((int) ($meta['number_id'] ?? 0))->lockForUpdate()->firstOrFail();
-                if ($number->status === CallNumber::ASSIGNED && (int) $number->business_id !== $businessId) {
+                if ((int) $number->business_id !== $businessId
+                    && in_array($number->status, [CallNumber::ASSIGNED, CallNumber::REQUESTED], true)) {
                     throw new DomainException('This number is already assigned to another shop.');
                 }
                 $number->update([
@@ -182,6 +187,11 @@ class CallPaymentService
                     'fee_overdue' => false,
                     'package_renews_at' => $base->copy()->addMonth(),
                 ]);
+            }
+
+            if ($minutesToCredit > 0) {
+                $this->balance->creditMinutes($businessId, $minutesToCredit);
+                $minutesToCredit = 0;
             }
 
             $payment->update([

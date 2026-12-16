@@ -3,6 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Business;
+use App\Models\CallAccount;
+use App\Models\CallLog;
+use App\Models\SellerPaymentClaim;
+use App\Services\CallCenter\CallBlockReason;
+use App\Services\Pbx\IncomingMatcher;
+use App\Services\PaymentClaimService;
 use App\Models\User;
 use App\Services\CallCenter\CallConfigService;
 use App\Services\CallCenter\CallPaymentService;
@@ -48,5 +54,37 @@ class CallCenterLiveSafetyTest extends TestCase
             ])
             ->get('/call-center/dashboard')
             ->assertOk();
+    }
+
+    public function test_manual_log_does_not_hijack_incoming_matching(): void
+    {
+        $biz = Business::create(['name' => 'Manual Shop', 'public_id' => 'cc-man-'.uniqid(), 'status' => 'approved']);
+        CallLog::create(['business_id' => $biz->id, 'phone' => '01712345678', 'direction' => 'out',
+            'source' => 'manual', 'state' => 'done', 'outcome' => 'verified']);
+        $this->assertNull(app(IncomingMatcher::class)->match('01712345678'));
+    }
+
+    public function test_expired_package_fee_blocks_calls(): void
+    {
+        $biz = Business::create(['name' => 'Expired Shop', 'public_id' => 'cc-exp-'.uniqid(), 'status' => 'approved']);
+        CallAccount::create(['business_id' => $biz->id, 'fee_overdue' => false,
+            'package_renews_at' => now()->subDay()]);
+        $block = app(CallBlockReason::class)->forBusiness($biz->id);
+        // setup incomplete fires first for a fresh shop; expiry must block post-setup
+        $this->assertNotNull($block);
+        $this->assertStringContainsString('overdue', app(CallBlockReason::class)->messageForPostSetup($biz->id));
+    }
+
+    public function test_trxid_cannot_be_reused_across_old_and_new_payment_systems(): void
+    {
+        $biz = Business::create(['name' => 'Trx Shop', 'public_id' => 'cc-trx-'.uniqid(), 'status' => 'approved']);
+        SellerPaymentClaim::create(['business_id' => $biz->id, 'kind' => SellerPaymentClaim::KIND_PACK,
+            'pack_name' => 'Test', 'pack_credits' => 0, 'amount_bdt' => 350, 'total_bdt' => 350,
+            'status' => SellerPaymentClaim::PENDING_REVIEW, 'method' => 'bKash', 'trx_id' => 'ABC123456']);
+        $claim2 = SellerPaymentClaim::create(['business_id' => $biz->id, 'kind' => SellerPaymentClaim::KIND_CALL_MINUTES,
+            'pack_name' => 'Minutes', 'pack_credits' => 0, 'amount_bdt' => 350, 'total_bdt' => 350,
+            'status' => SellerPaymentClaim::PENDING_PAYMENT]);
+        $this->expectException(DomainException::class);
+        app(PaymentClaimService::class)->submitPayment($claim2, 'bKash', '01712345678', 'abc-123 456');
     }
 }

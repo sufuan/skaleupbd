@@ -42,7 +42,7 @@ class AutoCallService
 
         foreach (DB::table('businesses')->pluck('id') as $biz) {
             $biz = (int) $biz;
-            if (! $this->s->autoEnabled($biz)) {
+            if (! $this->s->autoEnabled($biz) || $this->feeBlocked($biz)) {
                 continue;
             }
             $since = $this->s->shop($biz, 'enabled_at', null);
@@ -85,6 +85,9 @@ class AutoCallService
                 break;
             }
             $biz = (int) $order->business_id;
+            if ($this->feeBlocked($biz)) {
+                continue;
+            }
 
             if ($order->auto_call_status === 'no_answer') {
                 $attempts = $this->attempts((int) $order->id);
@@ -104,6 +107,18 @@ class AutoCallService
         }
 
         return $dialed;
+    }
+
+    /** Monthly fee overdue / package expired: auto-call must stop too. */
+    private function feeBlocked(int $biz): bool
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('call_accounts')) {
+            return false;
+        }
+        $account = \App\Models\CallAccount::where('business_id', $biz)->first();
+
+        return $account !== null && ($account->fee_overdue
+            || ($account->package_renews_at && $account->package_renews_at->isPast()));
     }
 
     /** Auto calls may only use lines the platform keeps free for people. */

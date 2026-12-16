@@ -92,7 +92,7 @@ class OrderToolsController extends Controller
                 'failed' => (clone $today)->whereIn('outcome', ['failed', 'no_answer', 'phone_off', 'wrong_number'])->count(),
                 'minutes' => (int) (clone $today)->sum('minutes'),
                 'waiting' => Order::where('business_id', $biz)->where('status', 'Pending')->count(),
-                'balance' => (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", 'autocall.balance', 1250),
+                'balance' => (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", 'autocall.balance', 0),
             ],
             'waitingOrders' => Order::where('business_id', $biz)->where('status', 'Pending')->oldest()
                 ->get()->map(fn ($o) => ['id' => $o->id, 'invoice' => $o->invoice_no, 'name' => $o->customer_name, 'phone' => $o->customer_phone, 'total' => (float) $o->grand_total]),
@@ -110,7 +110,10 @@ class OrderToolsController extends Controller
             'minutes' => ['nullable', 'integer', 'min:0', 'max:60'],
         ]);
         $biz = $this->biz($request);
-        CallLog::create(['business_id' => $biz, 'order_id' => $data['order_id'] ?? null,
+        if (! empty($data['order_id'])) {
+            abort_unless(Order::where('business_id', $biz)->whereKey($data['order_id'])->exists(), 404);
+        }
+        CallLog::create(['business_id' => $biz, 'order_id' => $data['order_id'] ?? null, 'source' => 'manual',
             'phone' => PhoneNormalizer::normalize($data['phone']), 'staff_name' => $request->user()->name,
             'outcome' => $data['outcome'], 'minutes' => $data['minutes'] ?? 1]);
         if (! empty($data['order_id'])) {
@@ -121,8 +124,10 @@ class OrderToolsController extends Controller
                 $order->logActivity('action', "Call logged by {$request->user()->name} - outcome: {$data['outcome']}", $request->user());
             }
         }
-        $balance = (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", 'autocall.balance', 1250);
-        $this->settings->set("autocall.{$biz}.balance", max(0, $balance - (float) ($data['minutes'] ?? 1) * 1.0), $request->user()->id);
+        \Illuminate\Support\Facades\Cache::lock('pbx-money', 15)->block(8, function () use ($biz, $data, $request) {
+            $balance = (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", 'autocall.balance', 0);
+            $this->settings->set("autocall.{$biz}.balance", max(0, $balance - (float) ($data['minutes'] ?? 1) * 1.0), $request->user()->id);
+        });
 
         return back()->with('success', __('Call outcome logged'));
     }
