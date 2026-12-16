@@ -107,7 +107,8 @@ class PackFeatureGateTest extends TestCase
         $this->assertContains('Call Center', $labels);
         $this->assertContains('Auto Call Center', $labels);
 
-        $this->actingAs($seller)->get('/call-center/dashboard')->assertOk();
+        $this->actingAs($seller)->get('/call-center/setup')->assertOk();
+        $this->actingAs($seller)->get('/call-center/dashboard')->assertRedirect('/call-center/setup');
     }
 
     public function test_features_are_snapshotted_at_purchase(): void

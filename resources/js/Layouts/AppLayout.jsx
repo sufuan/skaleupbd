@@ -58,7 +58,7 @@ const mod = (slug) => `/module/${slug}`;
 function buildSearchIndex(sections) {
     return (sections || []).flatMap((g) => g.items.filter((item) => !item.locked).flatMap((item) => [
         { label: item.label, href: item.href, group: g.sec || 'Scalenow Bd' },
-        ...(item.children || []).map((c) => item.settings
+        ...(item.children || []).filter((c) => !(c && typeof c === 'object' && c.note)).map((c) => item.settings
             ? { label: c.label, href: c.href || `/settings?group=${c.g}`, group: 'Settings' }
             : typeof c === 'object'
                 ? { label: c.label, href: c.href, group: item.label }
@@ -173,7 +173,11 @@ function NavGroup({ item, current, winHref }) {
                             <Link key={c.g} href={`/settings?group=${c.g}`} className={`nav-item ${activeSettingsChild === c ? 'act' : ''}`}>{t(c.label)}</Link>
                         )
                     ) : typeof c === 'object' ? (
-                        <Link key={c.label} href={c.href} title={c.badgeTitle ? t(c.badgeTitle) : undefined} className={`nav-item ${childIsWinner(c) ? 'act' : ''}`}>{t(c.label)}{childVal(c) > 0 && <span className="badge">{childVal(c)}</span>}</Link>
+                        c.note ? (
+                            <div key={c.note} className="sm mut" style={{ padding: '8px 10px', fontSize: 12 }}>{t(c.note)}</div>
+                        ) : (
+                            <Link key={c.label} href={c.href} title={c.badgeTitle ? t(c.badgeTitle) : undefined} className={`nav-item ${childIsWinner(c) ? 'act' : ''}`}>{t(c.label)}{childVal(c) > 0 && <span className="badge">{childVal(c)}</span>}</Link>
+                        )
                     ) : (
                         <Link key={c} href={item.href} className="nav-item">{t(c)}</Link>
                     ))}
@@ -631,12 +635,12 @@ export default function AppLayout({ children }) {
                         <Link href="/billing" style={{ fontWeight: 700, color: '#7A5200', textDecoration: 'underline' }}>{t('See Points & Billing')}</Link>
                     </div>
                 )}
-                <main className="content">{current.startsWith('/call-center') && <CallNotificationPrompt />}{children}</main>
+                <main className="content">{children}</main>
             </div>
             {searchOpen && <SearchModal close={() => setSearchOpen(false)} index={searchIndex} />}
             {askOpen && <AskDrawer close={() => setAskOpen(false)} />}
             <ConfirmHost />
-            <PhoneHost />
+            {!current.startsWith('/call-center') && <PhoneHost />}
             {bookingDone && (
                 <div className="overlay" onClick={() => setBookingDone(null)}>
                     <div className="modal" style={{ maxWidth: 440, textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>

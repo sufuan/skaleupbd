@@ -43,6 +43,12 @@ class MissedIncomingTest extends TestCase
         $settings->set("pbx.{$this->biz->id}.staff_id", $this->owner->id);
         app(PbxSettings::class)->setBridgeSecret('test-secret');
         app(\App\Services\Pbx\SeatService::class)->ensure($this->biz->id, $this->owner->id);
+        $cp = \App\Models\CallPackage::create(['key' => 'mis-'.uniqid(), 'name' => 'Small', 'price_monthly' => 800, 'staff_limit' => 3, 'is_active' => true]);
+        \App\Models\CallAccount::create([
+            'business_id' => $this->biz->id, 'call_package_id' => $cp->id, 'number_mode' => 'shared',
+            'ever_had_minutes' => true, 'test_call_passed' => true,
+        ]);
+        \App\Models\CallStaff::create(['business_id' => $this->biz->id, 'user_id' => $this->owner->id, 'phone' => '01711000001', 'is_active' => true]);
         // Known customer: a past outgoing call makes the matcher win this shop.
         CallLog::create(['business_id' => $this->biz->id, 'phone' => '01700000007', 'staff_name' => 'A', 'direction' => 'out', 'source' => 'human', 'outcome' => 'verified', 'minutes' => 1, 'state' => 'done', 'created_at' => now()]);
     }

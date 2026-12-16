@@ -54,6 +54,13 @@ class CallCenterEngineTest extends TestCase
         $settings->set("autocall.{$this->biz->id}.balance", 100);
         $settings->set('pbx.bridge_url', 'https://bridge.invalid');
         app(PbxSettings::class)->setBridgeSecret('test-secret');
+
+        $cp = \App\Models\CallPackage::create(['key' => 'eng-'.uniqid(), 'name' => 'Small', 'price_monthly' => 800, 'staff_limit' => 3, 'is_active' => true]);
+        \App\Models\CallAccount::create([
+            'business_id' => $this->biz->id, 'call_package_id' => $cp->id, 'number_mode' => 'shared',
+            'ever_had_minutes' => true, 'test_call_passed' => true,
+        ]);
+        \App\Models\CallStaff::create(['business_id' => $this->biz->id, 'user_id' => $this->owner->id, 'phone' => '01711000001', 'is_active' => true]);
     }
 
     public function test_phone_config_gives_the_seat_holder_their_credentials(): void
@@ -131,7 +138,7 @@ class CallCenterEngineTest extends TestCase
         $this->assertSame([], \App\Http\Controllers\CallCenterController::pendingCallbacks($this->biz->id));
         $this->actingAs($this->owner)->get('/call-center/dashboard')->assertOk();
         $this->actingAs($this->owner)->get('/call-center/history')->assertOk();
-        $this->actingAs($this->owner)->get('/call-center/auto')->assertOk();
+        $this->actingAs($this->owner)->get('/call-center/orders?tab=auto')->assertOk();
     }
 
     public function test_hangup_parks_an_answered_call_and_redial_works_at_once(): void
