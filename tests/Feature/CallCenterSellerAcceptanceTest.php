@@ -51,6 +51,8 @@ class CallCenterSellerAcceptanceTest extends TestCase
     {
         parent::setUp();
         $this->seed(CallCenterSeeder::class);
+        \App\Models\Setting::create(['key' => 'callcenter.pay.bkash', 'value' => '01712345678', 'type' => 'string', 'group' => 'callcenter']);
+        \App\Models\Setting::create(['key' => 'callcenter.pay.nagad', 'value' => '01912345678', 'type' => 'string', 'group' => 'callcenter']);
 
         [$this->shopA, $this->ownerA] = $this->createOperatingSeller('Karim Traders');
         [$this->shopB, $this->ownerB] = $this->createOperatingSeller('Nusrat Fashion');

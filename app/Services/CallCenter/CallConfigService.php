@@ -64,8 +64,8 @@ class CallConfigService
         }
 
         return [
-            'bKash' => $bkash !== '' ? $bkash : '01711-000000',
-            'Nagad' => $nagad !== '' ? $nagad : '01911-000000',
+            'bKash' => $bkash,
+            'Nagad' => $nagad,
         ];
     }
 

@@ -46,8 +46,8 @@ export default function PaymentBlock({ kind, title, amount, payload = {}, paymen
     const [busy, setBusy] = useState(false);
 
     const sendTo = method === 'Nagad'
-        ? (paymentNumbers.Nagad || '01911-000000')
-        : (paymentNumbers.bKash || '01711-000000');
+        ? (paymentNumbers.Nagad || '')
+        : (paymentNumbers.bKash || '');
 
     const copyNumber = async () => {
         try {

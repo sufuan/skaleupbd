@@ -6,6 +6,7 @@ use App\Models\CallAttempt;
 use App\Models\CallEvidence;
 use App\Models\CallLog;
 use App\Services\CallCenter\OrderCallService;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -42,7 +43,8 @@ class CallLogEvidenceObserver
         $alreadySettledByEngine = $log->source !== 'mock';
         $autoConfirm = $log->source === 'auto' && $answered && $log->dtmf_digit === '1';
 
-        app(OrderCallService::class)->recordCompletedCall([
+        try {
+            app(OrderCallService::class)->recordCompletedCall([
             'business_id' => (int) $log->business_id,
             'call_log_id' => (int) $log->id,
             'user_id' => $userId ? (int) $userId : null,
@@ -57,6 +59,10 @@ class CallLogEvidenceObserver
             'recording_url' => $log->recording_path ? "/call-center/call/{$log->id}/recording" : null,
             'already_settled_by_engine' => $alreadySettledByEngine,
             'auto_confirm' => $autoConfirm,
-        ]);
+            ]);
+        } catch (\Throwable $e) {
+            // Evidence bookkeeping must never break the production call engine.
+            Log::warning('Call evidence recording failed', ['call_log_id' => $log->id, 'error' => $e->getMessage()]);
+        }
     }
 }

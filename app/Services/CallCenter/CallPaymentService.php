@@ -47,6 +47,10 @@ class CallPaymentService
             throw ValidationException::withMessages(['method' => __('Pick bKash or Nagad.')]);
         }
 
+        if (trim((string) ($this->config->paymentNumbers()[$method] ?? '')) === '') {
+            throw new DomainException(__('Payment number is not set yet. Please contact support.'));
+        }
+
         $fromNumber = CallActor::normalizeBdMobile($input['from_number'] ?? '');
         $errors = [];
         if (! CallActor::isValidBdMobile($fromNumber)) {

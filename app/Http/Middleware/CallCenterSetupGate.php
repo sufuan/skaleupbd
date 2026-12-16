@@ -88,8 +88,9 @@ class CallCenterSetupGate
         }
 
         $biz = ShopContext::id($request);
-        // Platform admin outside any viewed shop (global admin context).
-        if ($user->isPlatformAdmin() && $biz <= 0) {
+        // Platform admin has full access, including view-as a shop whose
+        // Call Center setup is not finished yet.
+        if ($user->isPlatformAdmin()) {
             return $next($request);
         }
 

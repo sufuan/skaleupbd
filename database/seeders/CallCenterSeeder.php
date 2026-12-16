@@ -40,8 +40,6 @@ class CallCenterSeeder extends Seeder
         // Platform settings (number settings are stored as numbers, phone numbers as text).
         foreach ([
             ['callcenter.install_fee', 300, 'number'],
-            ['callcenter.pay.bkash', '01711-000000', 'string'],
-            ['callcenter.pay.nagad', '01911-000000', 'string'],
             ['callcenter.default_announcement', 'আসসালামু আলাইকুম, আপনি আমাদের দোকান থেকে অর্ডার করেছেন। কনফার্ম করতে ১ চাপুন, অর্ডার করেননি হলে ২ চাপুন।', 'string'],
         ] as [$key, $value, $type]) {
             Setting::firstOrCreate(['key' => $key], ['value' => (string) $value, 'type' => $type, 'group' => 'callcenter']);

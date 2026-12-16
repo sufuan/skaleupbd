@@ -53,6 +53,8 @@ class CallCenterServiceTest extends TestCase
     {
         parent::setUp();
         $this->seed(CallCenterSeeder::class);
+        \App\Models\Setting::create(['key' => 'callcenter.pay.bkash', 'value' => '01712345678', 'type' => 'string', 'group' => 'callcenter']);
+        \App\Models\Setting::create(['key' => 'callcenter.pay.nagad', 'value' => '01912345678', 'type' => 'string', 'group' => 'callcenter']);
 
         $this->shopA = Business::create(['name' => 'Karim Traders', 'public_id' => 'cc-a-'.uniqid(), 'status' => 'approved']);
         $this->shopB = Business::create(['name' => 'Nusrat Fashion', 'public_id' => 'cc-b-'.uniqid(), 'status' => 'approved']);
