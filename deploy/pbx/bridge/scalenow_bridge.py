@@ -667,7 +667,9 @@ def on_leg_up(call, channel_id):
     if call.call_log_id:
         ev["call_log_id"] = call.call_log_id
     app_event(ev)
-    log("ANSWERED", call.main_id)
+    log("ANSWERED", call.main_id,
+        "main_fmt", ari_variable(call.main_id, "CHANNEL(audioreadformat)"),
+        "leg_fmt", ari_variable(channel_id, "CHANNEL(audioreadformat)"))
 
 
 # ---------------------------------------------------------------- incoming
@@ -1250,6 +1252,12 @@ def save_seats(seats):
     os.makedirs(os.path.dirname(SEATS_STATE), exist_ok=True)
     with open(SEATS_STATE, "w") as f:
         json.dump(seats, f)
+    # Seat codecs are G.711 only, never opus-first: the trunk leg
+    # is G.711 (alaw/ulaw), and an opus seat leg needs Asterisk's
+    # codec_opus translator to bridge at all - without it the call
+    # connects and bridges but carries no audio (incoming answer,
+    # 2026-12-16). Every WebRTC browser speaks PCMU/PCMA, so
+    # G.711-only removes transcoding from the path entirely.
     blocks = []
     for endpoint, password in sorted(seats.items()):
         blocks.append(f"""[{endpoint}]
@@ -1257,8 +1265,9 @@ type=endpoint
 transport=transport-wss
 context=seat-out
 disallow=all
-allow=opus,ulaw
+allow=ulaw,alaw
 webrtc=yes
+direct_media=no
 auth={endpoint}-auth
 aors={endpoint}
 ice_support=yes

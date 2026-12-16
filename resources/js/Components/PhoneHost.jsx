@@ -1,5 +1,5 @@
 import { t } from '@/lib/i18n';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { answerIncoming, clearPhoneCall, dialWithApp, ensurePhone, getPhoneState, hangupPhone, sendDtmfPhone, setPhoneAudio, subscribePhone, toggleMutePhone } from '@/lib/phone';
 import { CallBar, OrderCallModal, fmtClock } from '@/Components/CallPanel';
 import { router } from '@inertiajs/react';
@@ -39,7 +39,10 @@ export default function PhoneHost() {
 
     useEffect(() => subscribePhone(setSt), []);
     useEffect(() => { ensurePhone(); }, []);
-    const setAudioRef = (el) => { audioRef.current = el; setPhoneAudio(el); };
+    // Stable ref: an inline callback re-registers the audio
+    // element on every render (the 500ms call-timer tick), which
+    // reset its srcObject and silenced answered calls.
+    const setAudioRef = useCallback((el) => { audioRef.current = el; if (el) setPhoneAudio(el); }, []);
 
     const talking = st.phase === 'in_call' && !!st.answeredAt;
     const [, setTick] = useState(0);

@@ -84,25 +84,50 @@ export function subscribePhone(fn) {
 export function getPhoneState() { return state; }
 
 export function setPhoneAudio(el) {
+    if (el === audioEl) return;
     audioEl = el;
     if (el && session) attachRemote(session);
 }
 
+// Sessions whose peerconnection already carries our track listeners.
+// attachRemote must be idempotent: PhoneHost re-renders every 500ms
+// for the call timer, and an inline ref callback re-registered the
+// audio element on every render - each time this added another pair
+// of listeners AND replaced audioEl.srcObject with a fresh
+// MediaStream, so the element restarted loading twice a second and
+// the answered incoming call stayed silent (2026-12-16).
+const attachedSessions = new WeakSet();
+
+function playRemote(stream) {
+    if (!audioEl || !stream) return;
+    try {
+        const current = audioEl.srcObject;
+        const sameTracks = current
+            && current.getTracks().length === stream.getTracks().length
+            && stream.getTracks().every((tr) => current.getTracks().includes(tr));
+        // Never reset srcObject to the same tracks: that restarts
+        // the element and can mute a live call. Just keep it playing.
+        if (!sameTracks) audioEl.srcObject = stream;
+        if (audioEl.paused) audioEl.play().catch(() => {});
+    } catch { /* autoplay policies */ }
+}
+
 function attachRemote(sess) {
-    if (!audioEl) return;
     const pc = sess.connection;
     if (!pc) return;
-    const play = (stream) => { try { audioEl.srcObject = stream; audioEl.play().catch(() => {}); } catch { /* autoplay policies */ } };
-    pc.addEventListener('addstream', (e) => play(e.stream));
-    pc.addEventListener('track', (e) => {
-        if (e.streams && e.streams[0]) play(e.streams[0]);
-        else if (e.track) play(new MediaStream([e.track]));
-    });
+    if (!attachedSessions.has(sess)) {
+        attachedSessions.add(sess);
+        pc.addEventListener('addstream', (e) => playRemote(e.stream));
+        pc.addEventListener('track', (e) => {
+            if (e.streams && e.streams[0]) playRemote(e.streams[0]);
+            else if (e.track) playRemote(new MediaStream([e.track]));
+        });
+    }
     // The listeners may be attached after the remote track already
     // arrived (element re-registered mid-call) - play what is there.
     try {
         const tracks = pc.getReceivers().map((r) => r.track).filter((tr) => tr && tr.readyState === 'live');
-        if (tracks.length) play(new MediaStream(tracks));
+        if (tracks.length) playRemote(new MediaStream(tracks));
     } catch { /* older engines */ }
 }
 
@@ -341,12 +366,31 @@ function dropMic() {
  * that silent stall into a clear message, and the acquired stream is
  * handed to JsSIP so it never asks twice.
  */
+let micGrabPromise = null;
 async function grabMic() {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot use a microphone.');
-    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Microphone did not respond.')), 6000));
-    micStream = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }), timeout]);
-    reportMicSettings(micStream);
-    return micStream;
+    // Reuse a live track; a stopped/disabled one (queued answer
+    // grabbed it, then a poll dropped it) must never be handed to
+    // JsSIP - that answers with a dead mic and the caller hears
+    // silence.
+    const live = micStream?.getAudioTracks()[0];
+    if (live && live.readyState === 'live' && live.enabled) return micStream;
+    // One grab at a time: the queued-answer path and the INVITE
+    // path can both ask in the same second, and two racing grabs
+    // overwrote micStream so the stream actually answered with was
+    // not the one tracked (and later stopped).
+    if (micGrabPromise) return micGrabPromise;
+    micGrabPromise = (async () => {
+        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Microphone did not respond.')), 6000));
+        // Plain defaults, NOT explicit echo/noise/gain: requesting
+        // them explicitly made the owner's phone hand back a much
+        // quieter, gated track (see micInfo note above; reverted
+        // 2026-12-03, regressed once since - keep it plain).
+        micStream = await Promise.race([navigator.mediaDevices.getUserMedia({ audio: true }), timeout]);
+        reportMicSettings(micStream);
+        return micStream;
+    })();
+    try { return await micGrabPromise; } finally { micGrabPromise = null; }
 }
 
 function bindSession(sess, direction) {
@@ -361,7 +405,7 @@ function bindSession(sess, direction) {
     }
     const clearWatch = () => { if (watchdog) { clearTimeout(watchdog); watchdog = null; } };
     sess.on('progress', () => { clearWatch(); if (session === sess) setState({ phase: 'ringing' }); });
-    sess.on('confirmed', () => { clearWatch(); if (session === sess) setState({ phase: 'in_call', answeredAt: Date.now() }); });
+    sess.on('confirmed', () => { clearWatch(); attachRemote(sess); if (session === sess) setState({ phase: 'in_call', answeredAt: Date.now() }); });
     sess.on('peerconnection', () => attachRemote(sess));
     const finish = () => {
         clearWatch();
@@ -436,7 +480,7 @@ function bindIncoming(sess) {
     const phone = sess.remote_identity?.uri?.user || '';
     bindSession(sess, 'in');
     const queued = state.answerQueued;
-    setState({ direction: 'in', phone, phase: 'ringing', incomingInfo: null, callLogId: state.pendingIncoming?.id || null, pendingIncoming: null, answerQueued: false });
+    setState({ direction: 'in', phone, phase: 'ringing', muted: false, incomingInfo: null, callLogId: state.pendingIncoming?.id || null, pendingIncoming: null, answerQueued: false });
     if (queued) {
         // Owner already tapped Answer on the pending popup before
         // the INVITE landed: connect now, no second tap.
@@ -513,8 +557,13 @@ async function refreshResult() {
     if (ok) setState({ lastResult: body });
 }
 
+let answeringSession = null;
 export async function answerIncoming() {
     stopRingtone();
+    // Answer is a user gesture: unlock the remote-audio element
+    // inside it, so autoplay policy can never leave an answered
+    // call silent on mobile Chrome.
+    try { audioEl?.play().catch(() => {}); } catch { /* no element yet */ }
     if (!session && state.pendingIncoming) {
         // Popup came from the app row, INVITE not here yet: queue
         // the answer, grab the mic now (user gesture), and force
@@ -525,12 +574,25 @@ export async function answerIncoming() {
         return;
     }
     if (session && state.direction === 'in') {
-        try { if (!micStream) await grabMic(); } catch { try { session.terminate(); } catch { /* ignore */ } return; }
+        // Queued answer + tap answer can both land here; answering
+        // one session twice throws inside JsSIP and can leave the
+        // SDP answer unsent - connected on screen, silent on wire.
+        if (answeringSession === session) return;
+        answeringSession = session;
+        try {
+            await grabMic();
+        } catch {
+            answeringSession = null;
+            try { session.terminate(); } catch { /* ignore */ }
+            return;
+        }
+        if (session !== answeringSession) return;
         // pcConfig iceServers []: same reason as dialWithApp - an
         // unreachable STUN server stalls ICE and the answer never
         // reaches the PBX, so the caller stays unanswered.
         session.answer({ mediaConstraints: { audio: true, video: false }, mediaStream: micStream, pcConfig: { iceServers: [] } });
-        setState({ phase: 'in_call', answeredAt: Date.now() });
+        attachRemote(session);
+        setState({ phase: 'in_call', answeredAt: Date.now(), muted: false });
     }
 }
 
