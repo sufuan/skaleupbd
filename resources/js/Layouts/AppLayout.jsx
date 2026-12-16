@@ -335,6 +335,8 @@ export default function AppLayout({ children }) {
         work_control: liveCounts?.work_control ?? props.sidebarCounts?.work_control ?? 0,
         sellers_pending: liveCounts?.sellers_pending ?? props.sidebarCounts?.sellers_pending ?? 0,
         callcenter_missed: liveCounts?.callcenter_missed ?? props.sidebarCounts?.callcenter_missed ?? 0,
+        callcenter_pending_payments: liveCounts?.callcenter_pending_payments ?? props.sidebarCounts?.callcenter_pending_payments ?? 0,
+        callcenter_new_leads: liveCounts?.callcenter_new_leads ?? props.sidebarCounts?.callcenter_new_leads ?? 0,
     };
     const unread = counts.notifications_unread;
 

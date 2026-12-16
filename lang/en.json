@@ -4284,5 +4284,9 @@
     "End call": "End call",
     "min used": "min used",
     "What happened to the order?": "What happened to the order?",
-    "Network error. Please try again.": "Network error. Please try again."
+    "Network error. Please try again.": "Network error. Please try again.",
+    "স্মল": "Small",
+    "মিডিয়াম": "Medium",
+    "আরও বেশি স্টাফ": "More staff",
+    "Default late time (min)": "Default late time (min)"
 }

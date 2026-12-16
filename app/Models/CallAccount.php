@@ -13,7 +13,13 @@ class CallAccount extends Model
     protected $casts = [
         'ever_had_minutes' => 'boolean', 'test_call_passed' => 'boolean', 'fee_overdue' => 'boolean',
         'auto_call_enabled' => 'boolean', 'late_minutes' => 'integer', 'package_renews_at' => 'datetime',
+        'suspended_at' => 'datetime',
     ];
+
+    public function isSuspended(): bool
+    {
+        return $this->suspended_at !== null;
+    }
 
     public static function forBusiness(int $businessId): self
     {

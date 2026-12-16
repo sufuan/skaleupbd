@@ -36,6 +36,44 @@ class CallConfigService
         return $this->pbx->trunkNumber();
     }
 
+    public function numberFee(): float
+    {
+        return max(0.0, (float) $this->settings->get('callcenter.number_fee', 500));
+    }
+
+    public function vatPercent(): float
+    {
+        return max(0.0, (float) $this->settings->get('callcenter.vat', 15));
+    }
+
+    public function minRechargeMinutes(): int
+    {
+        return max(0, (int) $this->settings->get('callcenter.min_recharge', 100));
+    }
+
+    public function defaultLateMinutes(): int
+    {
+        return max(0, (int) $this->settings->get('callcenter.default_late_minutes', 30));
+    }
+
+    /** All admin-editable Call Center settings in one payload. */
+    public function adminSettings(): array
+    {
+        $pay = $this->paymentNumbers();
+
+        return [
+            'numFee' => $this->numberFee(),
+            'install' => $this->installFee(),
+            'rate' => $this->perMinuteRate(),
+            'vat' => $this->vatPercent(),
+            'minRech' => $this->minRechargeMinutes(),
+            'bkash' => $pay['bKash'],
+            'nagad' => $pay['Nagad'],
+            'shared' => $this->sharedNumber(),
+            'late' => $this->defaultLateMinutes(),
+        ];
+    }
+
     public function defaultAnnouncement(): string
     {
         return (string) $this->settings->get('callcenter.default_announcement', self::DEFAULT_ANNOUNCEMENT);

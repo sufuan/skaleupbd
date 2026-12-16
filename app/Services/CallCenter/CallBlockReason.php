@@ -29,6 +29,12 @@ class CallBlockReason
         }
 
         $account = CallAccount::where('business_id', $businessId)->first();
+        if ($account && $account->suspended_at !== null) {
+            return [
+                'code' => 'suspended',
+                'message' => __('Call Center suspended, contact support'),
+            ];
+        }
         if ($account && ($account->fee_overdue
             || ($account->package_renews_at && $account->package_renews_at->isPast()))) {
             return [
@@ -51,6 +57,9 @@ class CallBlockReason
     public function messageForPostSetup(int $businessId): string
     {
         $account = CallAccount::where('business_id', $businessId)->first();
+        if ($account && $account->suspended_at !== null) {
+            return __('Call Center suspended, contact support');
+        }
         if ($account && ($account->fee_overdue
             || ($account->package_renews_at && $account->package_renews_at->isPast()))) {
             return __('Monthly fee overdue, calls are off');

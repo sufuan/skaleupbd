@@ -134,12 +134,12 @@ class CallPaymentService
      * Admin interface: approve a pending payment once and only once.
      * Calling approvePayment() a second time on an already-approved payment is a safe no-op.
      */
-    public function approvePayment(int $paymentId, ?int $reviewerId = null): CallPayment
+    public function approvePayment(int $paymentId, ?int $reviewerId = null, ?string $extension = null, int $bonusMinutes = 0): CallPayment
     {
         $minutesToCredit = 0;
         $businessId = 0;
 
-        $payment = DB::transaction(function () use ($paymentId, $reviewerId, &$minutesToCredit, &$businessId) {
+        $payment = DB::transaction(function () use ($paymentId, $reviewerId, $extension, $bonusMinutes, &$minutesToCredit, &$businessId) {
             $payment = CallPayment::whereKey($paymentId)->lockForUpdate()->firstOrFail();
             if ($payment->status === CallPayment::APPROVED || $payment->applied_at !== null) {
                 return $payment;
@@ -166,10 +166,21 @@ class CallPaymentService
                     && in_array($number->status, [CallNumber::ASSIGNED, CallNumber::REQUESTED], true)) {
                     throw new DomainException('This number is already assigned to another shop.');
                 }
+                $ext = $extension !== null && trim($extension) !== '' ? trim($extension) : $number->sip_extension;
+                if ($ext !== null && $ext !== '') {
+                    if (! preg_match('/^\d{3,6}$/', (string) $ext)) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['extension' => __('Enter a 3-6 digit extension')]);
+                    }
+                    $taken = CallNumber::where('sip_extension', $ext)->whereKeyNot($number->id)->lockForUpdate()->exists();
+                    if ($taken) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['extension' => __('Extension already in use')]);
+                    }
+                }
                 $number->update([
                     'status' => CallNumber::ASSIGNED,
                     'business_id' => $businessId,
                     'assigned_at' => now(),
+                    'sip_extension' => $ext ?: null,
                 ]);
                 $account->update([
                     'number_mode' => 'own',
@@ -177,7 +188,7 @@ class CallPaymentService
                 ]);
                 $this->settings->set("pbx.{$businessId}.number", $number->number, $reviewerId);
             } elseif ($payment->kind === 'minutes') {
-                $minutesToCredit = max(1, (int) ($meta['minutes'] ?? 0));
+                $minutesToCredit = max(1, (int) ($meta['minutes'] ?? 0)) + max(0, $bonusMinutes);
                 $account->update(['ever_had_minutes' => true]);
             } elseif ($payment->kind === 'renewal') {
                 $base = ($account->package_renews_at && $account->package_renews_at->isFuture())

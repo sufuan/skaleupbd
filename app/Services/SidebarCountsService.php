@@ -118,6 +118,10 @@ class SidebarCountsService
             'work_control' => $biz && Schema::hasTable('work_tasks')
                 ? $this->afterWatermark(WorkTask::where('business_id', $biz)->whereIn('status', WorkTask::OPEN_STATUSES), $seen['work_control'] ?? null)->count()
                 : 0,
+            'callcenter_pending_payments' => $user?->is_platform_admin && Schema::hasTable('call_payments')
+                ? \App\Models\CallPayment::where('status', 'pending')->count() : 0,
+            'callcenter_new_leads' => $user?->is_platform_admin && Schema::hasTable('call_package_leads')
+                ? \App\Models\CallPackageLead::where('status', 'new')->count() : 0,
             'sellers_pending' => $user?->is_platform_admin && Schema::hasTable('businesses')
                 ? $this->afterWatermark(
                     Business::where('status', 'pending'),

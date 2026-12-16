@@ -16,7 +16,13 @@ class CallNumber extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['fee' => 'float', 'requested_at' => 'datetime', 'assigned_at' => 'datetime'];
+    protected $casts = [
+        'fee' => 'float', 'cost' => 'float', 'requested_at' => 'datetime',
+        'assigned_at' => 'datetime', 'acquired_at' => 'datetime',
+        'sip_password' => 'encrypted',
+    ];
+
+    protected $hidden = ['sip_password'];
 
     public function scopeAvailable(Builder $q): Builder
     {
