@@ -1,0 +1,62 @@
+<?php
+
+namespace App\Observers;
+
+use App\Models\CallAttempt;
+use App\Models\CallEvidence;
+use App\Models\CallLog;
+use App\Services\CallCenter\OrderCallService;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Bridges the untouched production telephony engine (`CallLog`) into the new
+ * seller-side Call Center domain (`CallEvidence`, `OrderCallState`, `MissedCallback`).
+ *
+ * Whenever a `CallLog` row settles to `state = 'done'`, this observer creates the
+ * immutable `CallEvidence` record once and runs the order/missed-callback rules.
+ */
+class CallLogEvidenceObserver
+{
+    public function saved(CallLog $log): void
+    {
+        if ($log->state !== 'done' || (int) $log->business_id <= 0) {
+            return;
+        }
+        if (! Schema::hasTable('call_evidence')) {
+            return;
+        }
+        if (CallEvidence::where('call_log_id', $log->id)->exists()) {
+            return;
+        }
+
+        $attempt = Schema::hasTable('call_attempts')
+            ? CallAttempt::where('call_log_id', $log->id)->first()
+            : null;
+
+        $answered = $log->outcome === 'verified';
+        $direction = $log->direction === 'in' ? 'in' : 'out';
+        $userId = $attempt?->user_id ?? ($log->source === 'auto' ? null : $log->staff_id);
+        $orderId = $attempt?->order_id ?? $log->order_id;
+
+        // Real engine calls carry a hold_id (or source != 'mock') and already settled money in CallService::finalize().
+        $alreadySettledByEngine = $log->source !== 'mock';
+        $autoConfirm = $log->source === 'auto' && $answered && $log->dtmf_digit === '1';
+
+        app(OrderCallService::class)->recordCompletedCall([
+            'business_id' => (int) $log->business_id,
+            'call_log_id' => (int) $log->id,
+            'user_id' => $userId ? (int) $userId : null,
+            'order_id' => $orderId ? (int) $orderId : null,
+            'missed_callback_id' => $attempt?->missed_callback_id,
+            'direction' => $direction,
+            'customer_phone' => (string) ($log->phone ?? ''),
+            'started_at' => $log->answered_at ?? $log->started_at ?? $log->created_at ?? now(),
+            'ended_at' => $log->ended_at ?? now(),
+            'duration_seconds' => $answered ? max(0, (int) $log->duration_sec) : 0,
+            'answered' => $answered,
+            'recording_url' => $log->recording_path ? "/call-center/call/{$log->id}/recording" : null,
+            'already_settled_by_engine' => $alreadySettledByEngine,
+            'auto_confirm' => $autoConfirm,
+        ]);
+    }
+}

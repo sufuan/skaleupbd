@@ -15,7 +15,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(\App\Services\CallCenter\Contracts\TelephonyProvider::class, function ($app) {
+            $pbx = $app->make(\App\Services\Pbx\PbxSettings::class);
+            if ($app->environment('production') || $pbx->bridgeConfigured()) {
+                return $app->make(\App\Services\CallCenter\Telephony\SipBridgeProvider::class);
+            }
+
+            return $app->make(\App\Services\CallCenter\Telephony\MockTelephonyProvider::class);
+        });
     }
 
     /**
@@ -55,5 +62,6 @@ class AppServiceProvider extends ServiceProvider
         // is the single funnel for registration, admin creation and
         // every other creation path.
         \App\Models\Business::observe(\App\Observers\BusinessObserver::class);
+        \App\Models\CallLog::observe(\App\Observers\CallLogEvidenceObserver::class);
     }
 }
