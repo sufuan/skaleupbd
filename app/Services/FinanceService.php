@@ -178,18 +178,22 @@ class FinanceService
         [, $utcTo] = DhakaTime::dayBoundsUtc($toDate);
 
         $delivered = Order::where('business_id', $businessId)->where('status', 'Delivered')
-            ->whereBetween('updated_at', [$utcFrom, $utcTo])->with('items')->get();
+            ->where('is_history', false)
+            ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$utcFrom, $utcTo])->with('items')->get();
         $revenue = round($delivered->sum(fn (Order $o) => (float) $o->grand_total), 2);
         $productCost = round($delivered->sum(fn (Order $o) => $o->items->sum(fn ($i) => (float) $i->cost * (int) $i->qty)), 2);
         $courierCharges = round($delivered->sum(fn (Order $o) => $settlements->committedCharge($o)), 2);
 
         $returned = Order::where('business_id', $businessId)->where('status', 'Returned')
-            ->whereBetween('updated_at', [$utcFrom, $utcTo])->get();
+            ->where('is_history', false)
+            ->whereRaw('COALESCE(returned_at, updated_at) BETWEEN ? AND ?', [$utcFrom, $utcTo])->get();
         $rtoLoss = round($returned->sum(fn (Order $o) => $settlements->committedCharge($o)), 2);
 
         $expense = round((float) $this->liveTxns($businessId)->where('type', 'expense')
+            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
             ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
         $otherIncome = round((float) $this->liveTxns($businessId)->where('type', 'income')
+            ->whereDoesntHave('category', fn ($q) => $q->whereIn('name', ['বিক্রি', 'Sales', 'Sale']))
             ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
 
         $profit = round($revenue + $otherIncome - $productCost - $courierCharges - $rtoLoss - $expense, 2);
@@ -226,7 +230,7 @@ class FinanceService
     /** Customer dues: money customers still owe on live (not delivered/cancelled) orders. */
     public function dues(int $businessId): array
     {
-        $orders = Order::where('business_id', $businessId)
+        $orders = Order::where('business_id', $businessId)->where('is_history', false)
             ->whereIn('status', ['Pending', 'Processing', 'Shipped'])->get()
             ->filter(fn (Order $o) => $o->due > 0.01);
         return ['total' => round($orders->sum(fn (Order $o) => $o->due), 2), 'count' => $orders->count()];

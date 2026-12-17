@@ -163,6 +163,13 @@ class CourierMethod extends Model
         if ($d === '') {
             return false;
         }
+        // "Outside Dhaka" is the zone label effectiveDistrict() hands
+        // back for an outside-Dhaka delivery method - it CONTAINS the
+        // word Dhaka, so the negation must be read before the name,
+        // or every outside parcel is charged the inside rate.
+        if (str_contains($d, 'outside') || str_contains($d, 'non-dhaka') || str_contains($d, 'not dhaka')) {
+            return false;
+        }
         if (str_contains($d, 'dhaka')) {
             return true;
         }

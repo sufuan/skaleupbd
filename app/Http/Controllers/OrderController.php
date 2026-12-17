@@ -527,7 +527,8 @@ class OrderController extends Controller
         // ৳1,200 product booked at ৳1 verbatim), so for every line
         // that names a catalogue product the price is re-read from
         // the catalogue NOW: the variant's effective price for a
-        // variant line, the product's price otherwise. Free-text
+        // variant line, the product's effective (offer) price
+        // otherwise. Free-text
         // lines (no product) keep the typed price - there is no
         // catalogue price for them. The caps below and the service
         // both compute from these resolved prices.
@@ -546,7 +547,7 @@ class OrderController extends Controller
             if (! $variant && ! empty($i['variant_name'])) {
                 $variant = $product->variants()->where('name', $i['variant_name'])->first();
             }
-            $i['price'] = $variant ? (float) $variant->effectivePrice() : (float) $product->price;
+            $i['price'] = $variant ? (float) $variant->effectivePrice() : (float) $product->effectivePrice();
 
             return $i;
         })->all();
@@ -561,8 +562,8 @@ class OrderController extends Controller
         $subtotal = collect($data['items'])->sum(fn ($i) => (float) $i['price'] * (int) $i['qty']);
         $discount = (float) ($data['discount'] ?? 0);
         $deliveryCharge = (float) ($data['delivery_charge'] ?? 0);
-        if ($discount > $subtotal + $deliveryCharge) {
-            return back()->withErrors(['discount' => __('The discount cannot be more than the subtotal plus the delivery charge.')])->withInput();
+        if ($discount > $subtotal) {
+            return back()->withErrors(['discount' => __('The discount cannot be more than the subtotal.')])->withInput();
         }
         if ((float) ($data['advance'] ?? 0) > $subtotal - $discount + $deliveryCharge) {
             return back()->withErrors(['advance' => __('The advance cannot be more than the order total.')])->withInput();
@@ -806,6 +807,35 @@ class OrderController extends Controller
             return back()->with('success', __('Order :invoice cancelled', ['invoice' => $order->invoice_no]));
         }
 
+        // Money edits are judged as ONE unit against the NEW totals,
+        // before anything is mutated or logged: an advance payment
+        // plus a discount/delivery edit in the same submit must still
+        // leave 0 <= advance <= grand_total and discount <= subtotal.
+        // (Judging the advance against the OLD grand total let a
+        // discount edit in the same request push grand below the
+        // advance already collected.) A finished order's money is
+        // locked - Finance and courier settlement already booked it -
+        // unless a platform admin is correcting it.
+        $moneyTouched = ! empty($data['advance_payment'])
+            || (isset($data['discount']) && $data['discount'] !== null && (float) $data['discount'] !== (float) $order->discount)
+            || (isset($data['delivery_charge']) && $data['delivery_charge'] !== null && (float) $data['delivery_charge'] !== (float) $order->delivery_charge);
+        if ($moneyTouched && in_array($order->status, ['Delivered', 'Returned', 'Cancelled'], true)
+            && ! $request->user()?->is_platform_admin) {
+            return back()->with('error', __('The money on a :status order is locked and cannot be edited.', ['status' => $order->status]));
+        }
+        $newDiscount = isset($data['discount']) && $data['discount'] !== null ? (float) $data['discount'] : (float) $order->discount;
+        $newDelivery = isset($data['delivery_charge']) && $data['delivery_charge'] !== null ? (float) $data['delivery_charge'] : (float) $order->delivery_charge;
+        $newAdvance = (float) $order->advance + (float) ($data['advance_payment'] ?? 0);
+        $newGrand = round((float) $order->subtotal - $newDiscount + $newDelivery, 2);
+        if ($moneyTouched) {
+            if ($newDiscount > (float) $order->subtotal || $newGrand < 0) {
+                return back()->with('error', __('The discount cannot be more than the subtotal.'));
+            }
+            if ($newAdvance > $newGrand) {
+                return back()->with('error', __('The advance cannot be more than the order total.'));
+            }
+        }
+
         $oldSource = $order->source;
         $order->fill(array_filter([
             'source' => $data['source'] ?? null,
@@ -819,35 +849,18 @@ class OrderController extends Controller
         ], fn ($v) => $v !== null));
 
         if (! empty($data['advance_payment'])) {
-            // S-F4: the running advance may never pass the order total -
-            // the excess would sit in Finance as collected income the
-            // customer never owed (and become refundable on cancel).
-            if ((float) $order->advance + (float) $data['advance_payment'] > (float) $order->grand_total) {
-                return back()->with('error', __('The advance cannot be more than the order total.'));
-            }
-            $order->advance = (float) $order->advance + (float) $data['advance_payment'];
+            $order->advance = $newAdvance;
             $order->logActivity('action', 'Advance payment recorded: ৳'.number_format((float) $data['advance_payment'])." by {$request->user()->name}", $request->user());
         }
 
         // Order-total edits from the detail page (the Discount and
         // Delivery Charge boxes): the grand total always follows the
-        // one formula - subtotal - discount + delivery charge - and
-        // can never go negative. Runs before the save below.
-        $totalsTouched = false;
-        if (isset($data['discount']) && $data['discount'] !== null && (float) $data['discount'] !== (float) $order->discount) {
-            $order->discount = (float) $data['discount'];
-            $totalsTouched = true;
-        }
-        if (isset($data['delivery_charge']) && $data['delivery_charge'] !== null && (float) $data['delivery_charge'] !== (float) $order->delivery_charge) {
-            $order->delivery_charge = (float) $data['delivery_charge'];
-            $totalsTouched = true;
-        }
+        // one formula - subtotal - discount + delivery charge.
+        $totalsTouched = $moneyTouched;
         if ($totalsTouched) {
-            $grand = (float) $order->subtotal - (float) $order->discount + (float) $order->delivery_charge;
-            if ($grand < 0) {
-                return back()->with('error', __('The discount cannot be more than the order total.'));
-            }
-            $order->grand_total = $grand;
+            $order->discount = $newDiscount;
+            $order->delivery_charge = $newDelivery;
+            $order->grand_total = $newGrand;
             $order->logActivity('action', "Order totals edited by {$request->user()->name}: discount ৳{$order->discount}, delivery charge ৳{$order->delivery_charge}", $request->user());
         }
         $order->save();
@@ -901,16 +914,14 @@ class OrderController extends Controller
             'product_id' => $product->id, 'name' => $product->name, 'sku' => $product->sku,
             // The one cost definition (Round 6, P7/P8): a combo added here
             // books its component sum, not its own (usually 0) cost field.
-            'qty' => $data['qty'], 'price' => $product->price, 'cost' => $this->orders->lineUnitCost($product, null),
+            'qty' => $data['qty'], 'price' => $product->effectivePrice(), 'cost' => $this->orders->lineUnitCost($product, null),
         ]);
         if ($order->status === 'Processing') {
             // Through the shared exactly-once routine (Round 3, H1): it
             // reserves only the newly added item's shortfall.
             $this->orders->ensureReserved($order->fresh(['items']), $request->user(), "Reserved for product added to {$order->invoice_no}");
         }
-        $order->subtotal = $order->items()->get()->sum(fn ($i) => (float) $i->price * $i->qty);
-        $order->grand_total = (float) $order->subtotal - (float) $order->discount + (float) $order->delivery_charge;
-        $order->save();
+        $this->recomputeTotals($order->fresh());
         $order->logActivity('action', "Product added: {$product->name} ×{$data['qty']} by {$request->user()->name}", $request->user());
 
         return back()->with('success', __('Product added to the order'));
@@ -919,9 +930,28 @@ class OrderController extends Controller
     /** The one totals formula, shared by the item line editors. */
     private function recomputeTotals(Order $order): void
     {
-        $order->subtotal = $order->items()->get()->sum(fn ($i) => (float) $i->price * $i->qty);
-        $order->grand_total = (float) $order->subtotal - (float) $order->discount + (float) $order->delivery_charge;
+        $order->subtotal = max(0.0, round($order->items()->get()->sum(fn ($i) => max(0.0, (float) $i->price) * max(0, (int) $i->qty)), 2));
+        $order->delivery_charge = max(0.0, (float) $order->delivery_charge);
+        // Item edits shrink the bill under a discount/advance that was
+        // legal when taken: clamp the discount first so the grand
+        // total stays >= the advance already collected and >= 0, and
+        // only if the bill itself fell below the advance cap the
+        // advance to the new grand total (Finance re-syncs below).
+        $advance = max(0.0, (float) $order->advance);
+        $order->discount = min(
+            max(0.0, (float) $order->discount),
+            (float) $order->subtotal,
+            max(0.0, (float) $order->subtotal + (float) $order->delivery_charge - $advance),
+        );
+        $order->grand_total = max(0.0, round((float) $order->subtotal - (float) $order->discount + (float) $order->delivery_charge, 2));
+        $advanceCapped = $advance > (float) $order->grand_total;
+        if ($advanceCapped) {
+            $order->advance = (float) $order->grand_total;
+        }
         $order->save();
+        if ($advanceCapped) {
+            app(\App\Services\FinanceService::class)->syncOrderAdvance($order->fresh());
+        }
     }
 
     /**

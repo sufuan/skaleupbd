@@ -106,7 +106,10 @@ class OrderService
                     'variant_id' => $variant?->id,
                     'variant_name' => $i['variant_name'] ?? $variant?->name,
                     'qty' => (int) ($i['qty'] ?? 1),
-                    'price' => (float) ($i['price'] ?? $variant?->effectivePrice() ?? $product?->price ?? 0),
+                    // Offer price is the selling price: a line with no
+                    // explicit price books at effectivePrice(), never
+                    // the struck-through regular price.
+                    'price' => max(0.0, (float) ($i['price'] ?? $variant?->effectivePrice() ?? $product?->effectivePrice() ?? 0)),
                     'cost' => $product ? $this->lineUnitCost($product, $variant) : (float) ($i['cost'] ?? 0),
                 ];
             });
@@ -128,10 +131,18 @@ class OrderService
                     throw ValidationException::withMessages(['stock' => 'Not enough stock - '.implode('; ', $short)]);
                 }
             }
-            $subtotal = $items->sum(fn ($i) => $i['price'] * $i['qty']);
-            $discount = (float) ($data['discount'] ?? 0);
-            $delivery = (float) ($data['delivery_charge'] ?? 0);
-            $advance = (float) ($data['advance'] ?? 0);
+            $subtotal = max(0.0, round($items->sum(fn ($i) => $i['price'] * max(0, $i['qty'])), 2));
+            // Money caps at the one intake every path shares (manual,
+            // POS, Woo, API, storefront, chat): a discount never passes
+            // the subtotal, the grand total never goes negative, and
+            // an advance never passes the grand total - excess advance
+            // would post phantom collected income into Finance.
+            // Clamp, never throw: intake (above all a Woo order that
+            // already exists on the seller's site) must not fail here.
+            $discount = min(max(0.0, (float) ($data['discount'] ?? 0)), $subtotal);
+            $delivery = max(0.0, (float) ($data['delivery_charge'] ?? 0));
+            $grandTotal = max(0.0, round($subtotal - $discount + $delivery, 2));
+            $advance = min(max(0.0, (float) ($data['advance'] ?? 0)), $grandTotal);
 
             // Deferred network check: intake stores the local-history verdict
             // plus any already-cached courier-network result. When a network
@@ -174,7 +185,7 @@ class OrderService
                 'discount' => $discount,
                 'delivery_charge' => $delivery,
                 'advance' => $advance,
-                'grand_total' => $subtotal - $discount + $delivery,
+                'grand_total' => $grandTotal,
                 'is_preorder' => (bool) ($data['is_preorder'] ?? false),
                 // The reason belongs to preorders only - the New Order
                 // form always submits its default ('Out of Stock'), so

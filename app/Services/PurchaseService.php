@@ -150,12 +150,35 @@ class PurchaseService
                     'qty_damaged' => 0,
                     'unit_cost' => round((float) $l['unit_cost'], 2),
                 ]);
-                $product = Product::where('business_id', $biz)->findOrFail($item->product_id);
+                $product = Product::where('business_id', $biz)->lockForUpdate()->findOrFail($item->product_id);
+                $this->applyWeightedAverageCost($product, (int) $l['qty'], (float) $l['unit_cost']);
                 $this->stock->adjust($product, (int) $l['qty'], 'Quick Stock', 'Quick Stock · Purchase #' . $purchase->id, $actor, 'PUR-' . $purchase->id, (float) $l['unit_cost']);
             }
 
             return $purchase;
         });
+    }
+
+    /**
+     * Money audit 14: receiving stock revalues the product at the
+     * weighted average cost — (old qty x old cost + received qty x
+     * unit cost) / new qty. The product cost used to stay at whatever
+     * it was first set to, so inventory value and every margin report
+     * drifted further from reality with each purchase at a new price.
+     * Caller must hold the product row lock (both receive paths do),
+     * and must call this BEFORE StockService::adjust() moves the qty.
+     */
+    private function applyWeightedAverageCost(Product $product, int $receivedQty, float $unitCost): void
+    {
+        if ($receivedQty <= 0) {
+            return;
+        }
+        $oldQty = max(0, (int) $product->stock_qty);
+        $newQty = $oldQty + $receivedQty;
+        $avg = $oldQty === 0
+            ? $unitCost
+            : (($oldQty * (float) $product->cost) + ($receivedQty * $unitCost)) / $newQty;
+        $product->update(['cost' => round($avg, 2)]);
     }
 
     // ---------- receiving ----------
@@ -167,7 +190,7 @@ class PurchaseService
     {
         DB::transaction(function () use ($purchase, $lines, $actor) {
             foreach ($lines as $itemId => $l) {
-                $item = PurchaseItem::where('purchase_id', $purchase->id)->find($itemId);
+                $item = PurchaseItem::where('purchase_id', $purchase->id)->lockForUpdate()->find($itemId);
                 if (! $item) {
                     continue;
                 }
@@ -183,7 +206,9 @@ class PurchaseService
                 $item->qty_damaged += $damaged;
                 $item->save();
                 if ($received > 0) {
-                    $product = Product::where('business_id', $purchase->business_id)->findOrFail($item->product_id);
+                    $product = Product::where('business_id', $purchase->business_id)
+                        ->lockForUpdate()->findOrFail($item->product_id);
+                    $this->applyWeightedAverageCost($product, $received, (float) $item->unit_cost);
                     $this->stock->adjust($product, $received, 'Purchase Receive', 'Purchase #' . $purchase->id . ' received', $actor, 'PUR-' . $purchase->id, (float) $item->unit_cost);
                 }
             }

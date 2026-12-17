@@ -136,7 +136,9 @@ class CallConfigService
             ->orderBy('amount')
             ->get()
             ->map(function (CallMinutePack $p) use ($rate) {
-                $minutes = (int) round($p->amount / $rate);
+                // Money audit 11: floor, never round — rounding up
+                // sold minutes worth more than the pack price paid.
+                $minutes = (int) floor($p->amount / $rate);
 
                 return [
                     'id' => $p->id,

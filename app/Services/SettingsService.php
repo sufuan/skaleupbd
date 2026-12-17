@@ -10,8 +10,27 @@ class SettingsService
 {
     private const CACHE_PREFIX = 'settings.';
 
+    /**
+     * Money keys that must never be served from cache (money audit 3):
+     * a call balance written inside a transaction was forgotten from
+     * cache immediately, another request then re-cached the OLD
+     * (still uncommitted) value with rememberForever, and the stale
+     * balance stuck forever after commit. Balances are read straight
+     * from the database every time.
+     */
+    private function isBalanceKey(string $key): bool
+    {
+        return (bool) preg_match('/^autocall\.(\d+\.)?balance$/', $key);
+    }
+
     public function get(string $key, mixed $default = null): mixed
     {
+        if ($this->isBalanceKey($key)) {
+            $setting = Setting::where('key', $key)->first();
+
+            return $setting ? $setting->decodedValue() : $default;
+        }
+
         $cached = Cache::rememberForever(self::CACHE_PREFIX.$key, function () use ($key) {
             $setting = Setting::where('key', $key)->first();
 
@@ -110,6 +129,13 @@ class SettingsService
         );
 
         Cache::forget(self::CACHE_PREFIX.$key);
+        // If this write is inside a transaction, a concurrent reader
+        // can re-cache the pre-commit value after the forget above;
+        // forget again once the write is actually committed (money
+        // audit 3). afterCommit runs immediately outside a transaction.
+        \Illuminate\Support\Facades\DB::afterCommit(
+            fn () => Cache::forget(self::CACHE_PREFIX.$key)
+        );
     }
 
     /**

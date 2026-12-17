@@ -92,7 +92,7 @@ class OrderToolsController extends Controller
                 'failed' => (clone $today)->whereIn('outcome', ['failed', 'no_answer', 'phone_off', 'wrong_number'])->count(),
                 'minutes' => (int) (clone $today)->sum('minutes'),
                 'waiting' => Order::where('business_id', $biz)->where('status', 'Pending')->count(),
-                'balance' => (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", 'autocall.balance', 0),
+                'balance' => (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", "autocall.{$biz}.balance", 0),
             ],
             'waitingOrders' => Order::where('business_id', $biz)->where('status', 'Pending')->oldest()
                 ->get()->map(fn ($o) => ['id' => $o->id, 'invoice' => $o->invoice_no, 'name' => $o->customer_name, 'phone' => $o->customer_phone, 'total' => (float) $o->grand_total]),
@@ -125,7 +125,7 @@ class OrderToolsController extends Controller
             }
         }
         \Illuminate\Support\Facades\Cache::lock('pbx-money', 15)->block(8, function () use ($biz, $data, $request) {
-            $balance = (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", 'autocall.balance', 0);
+            $balance = (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", "autocall.{$biz}.balance", 0);
             $this->settings->set("autocall.{$biz}.balance", max(0, $balance - (float) ($data['minutes'] ?? 1) * 1.0), $request->user()->id);
         });
 

@@ -196,7 +196,17 @@ class PbxSettings
 
     public function balance(int $biz): float
     {
-        return (float) $this->shop($biz, 'balance', 0);
+        // Money audit 12: NO legacy global fallback for money. shop()
+        // falls back to the shared 'autocall.balance' key, so every
+        // shop that had never bought minutes inherited whatever
+        // balance that one global row held — one shop's money readable
+        // (and spendable) by all. A shop's balance is its own
+        // namespaced key or zero.
+        if ($biz <= 0) {
+            return 0.0;
+        }
+
+        return (float) $this->settings->get("autocall.{$biz}.balance", 0);
     }
 
     public function setBalance(int $biz, float $amount, $actor = null): void

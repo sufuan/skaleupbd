@@ -93,8 +93,24 @@ class TokenService
         if (! $wallet) {
             return true; // unprovisioned legacy business — never brick
         }
+        // Money audit 19: an expired bucket affords nothing, even
+        // before the daily expireCycles() job zeroes it — otherwise
+        // orders kept spending points whose cycle had already ended.
+        if ($this->walletExpired($wallet)) {
+            return false;
+        }
 
         return $wallet->balance >= $this->pointsPerOrder();
+    }
+
+    /** True when the wallet's current container (monthly cycle / yearly horizon) has ended. */
+    private function walletExpired(BusinessWallet $wallet): bool
+    {
+        $validity = $wallet->pack_snapshot['validity_type'] ?? null;
+        $monthly = $wallet->cycle_end !== null && $wallet->cycle_end->isPast() && $validity !== 'yearly_wallet';
+        $yearly = $wallet->wallet_expires_at !== null && $wallet->wallet_expires_at->isPast() && $validity !== 'monthly';
+
+        return $monthly || $yearly;
     }
 
     /** True when the account is in the view-only blocked state. */
@@ -142,31 +158,51 @@ class TokenService
      *    to max(existing expiry, now) + 12 months. A monthly bucket's
      *    remaining balance is forfeited when switching to a wallet.
      * The one-time onboarding fee is charged on the FIRST purchase.
+     *
+     * @param  array{name?:string,price_bdt?:float,credits?:int,validity_type?:string,features?:array,onboarding_fee_bdt?:float}|null  $snapshot
+     *         Terms frozen when the seller committed (a payment claim).
+     *         When given, approval credits THESE terms (money audit 4):
+     *         editing/deactivating/deleting the live pack afterwards
+     *         must not change what an already-paid claim buys, nor
+     *         block its approval.
      */
-    public function purchase(int $businessId, int $packId, ?float $paidAmount, string $method, ?string $note, ?int $byUserId): BusinessWallet
+    public function purchase(int $businessId, int $packId, ?float $paidAmount, string $method, ?string $note, ?int $byUserId, ?array $snapshot = null): BusinessWallet
     {
-        $pack = PointPack::findOrFail($packId);
-        if (! $pack->is_active) {
+        $pack = $snapshot !== null ? PointPack::find($packId) : PointPack::findOrFail($packId);
+        if ($snapshot === null && ! $pack->is_active) {
             throw new DomainException('This pack is not active — pick another pack.');
         }
+        $terms = [
+            'name' => (string) ($snapshot['name'] ?? $pack?->name ?? 'Points'),
+            'price_bdt' => (float) ($snapshot['price_bdt'] ?? $pack?->price_bdt ?? 0),
+            'credits' => (int) ($snapshot['credits'] ?? $pack?->credits ?? 0),
+            'validity_type' => in_array($snapshot['validity_type'] ?? $pack?->validity_type, ['monthly', 'yearly_wallet'], true)
+                ? ($snapshot['validity_type'] ?? $pack->validity_type) : 'monthly',
+            // Legacy claims carry no feature snapshot: fall back to
+            // the live pack's features (best available), never invent.
+            'features' => array_values($snapshot['features'] ?? $pack?->features ?? []),
+            'onboarding_fee_bdt' => $snapshot !== null && array_key_exists('onboarding_fee_bdt', $snapshot)
+                ? (float) $snapshot['onboarding_fee_bdt'] : null,
+        ];
 
-        $wallet = DB::transaction(function () use ($businessId, $pack, $paidAmount, $method, $note, $byUserId) {
+        $wallet = DB::transaction(function () use ($businessId, $pack, $packId, $terms, $paidAmount, $method, $note, $byUserId) {
             $wallet = BusinessWallet::where('business_id', $businessId)->lockForUpdate()->first()
                 ?? $this->ensureWallet($businessId);
 
             $first = $wallet->first_purchase_at === null;
-            $paid = $paidAmount ?? (float) $pack->price_bdt;
+            $paid = $paidAmount ?? $terms['price_bdt'];
 
             if ($paid > 0) {
                 SellerPayment::create([
                     'business_id' => $businessId, 'amount' => $paid, 'method' => $method,
                     // The pack name always leads the note — the platform's
                     // purchase history reads these rows back by it.
-                    'note' => $pack->name.' pack purchase'.($note ? ' — '.$note : ''), 'paid_at' => now(),
+                    'note' => $terms['name'].' pack purchase'.($note ? ' — '.$note : ''), 'paid_at' => now(),
                 ]);
             }
             if ($first) {
-                $fee = $this->onboardingFee();
+                // Snapshot fee: what the claim's total actually included.
+                $fee = $terms['onboarding_fee_bdt'] ?? $this->onboardingFee();
                 if ($fee > 0) {
                     SellerPayment::create([
                         'business_id' => $businessId, 'amount' => $fee, 'method' => $method,
@@ -176,7 +212,7 @@ class TokenService
                 $wallet->first_purchase_at = now();
             }
 
-            $switching = ($pack->validity_type === 'monthly')
+            $switching = ($terms['validity_type'] === 'monthly')
                 || ($wallet->cycle_end !== null); // wallet pack replacing a monthly bucket
             if ($switching && (int) $wallet->balance !== 0) {
                 $this->writeRow($wallet, 'reset', -(int) $wallet->balance, [
@@ -185,13 +221,13 @@ class TokenService
                 ]);
             }
 
-            $this->writeRow($wallet, 'purchase', (int) $pack->credits, [
-                'ref_type' => 'point_pack', 'ref_id' => $pack->id,
-                'note' => $note ?: ('Pack purchase: '.$pack->name),
+            $this->writeRow($wallet, 'purchase', $terms['credits'], [
+                'ref_type' => 'point_pack', 'ref_id' => $pack?->id ?? $packId,
+                'note' => $note ?: ('Pack purchase: '.$terms['name']),
                 'created_by' => $byUserId,
             ]);
 
-            if ($pack->validity_type === 'monthly') {
+            if ($terms['validity_type'] === 'monthly') {
                 $wallet->cycle_start = now();
                 $wallet->cycle_end = now()->addDays(30);
                 $wallet->wallet_expires_at = null;
@@ -202,11 +238,11 @@ class TokenService
                 $wallet->cycle_start = null;
                 $wallet->cycle_end = null;
             }
-            $wallet->pack_id = $pack->id;
+            $wallet->pack_id = $pack?->id;
             $wallet->pack_snapshot = [
-                'name' => $pack->name, 'price_bdt' => (float) $pack->price_bdt,
-                'credits' => (int) $pack->credits, 'validity_type' => $pack->validity_type,
-                'features' => array_values($pack->features ?? []),
+                'name' => $terms['name'], 'price_bdt' => $terms['price_bdt'],
+                'credits' => $terms['credits'], 'validity_type' => $terms['validity_type'],
+                'features' => $terms['features'],
             ];
             $wallet->status = 'active';
             $wallet->save();
@@ -288,6 +324,19 @@ class TokenService
         if (! $wallet) {
             return;
         }
+        // Money audit 20: re-check idempotency INSIDE the wallet lock.
+        // The pre-lock check above races: two concurrent deductions
+        // for the same order both passed it, serialised on the lock,
+        // and the second then deducted again — its ledger insert hit
+        // the unique key, but writeRow had already saved the lowered
+        // wallet balance and the swallowed exception left balance and
+        // ledger permanently disagreeing.
+        if (TokenLedger::where('idempotency_key', $key)->exists()) {
+            return;
+        }
+        if ($this->walletExpired($wallet)) {
+            throw new \App\Exceptions\InsufficientTokensException(self::BLOCK_MESSAGE);
+        }
         $amount = $this->pointsPerOrder();
         // Zero floor (Hunt Z1-7): canAfford() is an unlocked read, so
         // two intakes racing at balance 1 both passed it - and this
@@ -303,14 +352,21 @@ class TokenService
             throw new \App\Exceptions\InsufficientTokensException(self::BLOCK_MESSAGE);
         }
         try {
-            $this->writeRow($wallet, 'deduct', -$amount, [
-                'order_id' => $order->id,
-                'points_per_order' => $amount,
-                'idempotency_key' => $key,
-                'note' => 'Order '.$order->invoice_no,
-            ]);
+            // Savepoint: if the unique idempotency key still loses a
+            // race, the wallet decrement inside writeRow rolls back
+            // with the failed ledger insert instead of persisting
+            // without a ledger row (money audit 20).
+            DB::transaction(function () use ($wallet, $amount, $order, $key) {
+                $this->writeRow($wallet, 'deduct', -$amount, [
+                    'order_id' => $order->id,
+                    'points_per_order' => $amount,
+                    'idempotency_key' => $key,
+                    'note' => 'Order '.$order->invoice_no,
+                ]);
+            });
         } catch (\Illuminate\Database\QueryException) {
             // Lost a race on the unique idempotency key — already deducted.
+            $wallet->refresh();
         }
     }
 

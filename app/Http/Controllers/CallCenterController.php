@@ -718,7 +718,7 @@ class CallCenterController extends Controller
             'number' => $number,
             'staff_id' => $staffId !== null && $staffId !== '' ? (int) $staffId : null,
             'ring_mode' => (string) $this->settings->bizGet($biz, "pbx.{$biz}.ring_mode", 'pbx.ring_mode', 'one_by_one'),
-            'balance' => (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", 'autocall.balance', 0),
+            'balance' => (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", "autocall.{$biz}.balance", 0),
         ];
     }
 

@@ -32,7 +32,7 @@ final class ImportWooHistoryJob implements ShouldQueue
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $timeout = 900; // A 30-day window can hold a lot of orders.
-    public int $tries = 1;     // Idempotent by external_orders; the seller can re-run it from the Connect page.
+    public int $tries = 1;     // One-time only: the status claim in handle() refuses any re-run.
 
     /** Hard stop so a huge store cannot page forever: 25 pages x 100. */
     private const MAX_PAGES = 25;
@@ -50,11 +50,27 @@ final class ImportWooHistoryJob implements ShouldQueue
             return;
         }
 
-        try {
-            $conn->update(['woo_history_status' => 'running']);
+        // One-time claim (money audit 1): only a fresh ('queued', or
+        // null for a direct dispatch) import may start. A second run —
+        // after done/skipped/failed, or a duplicate dispatch racing the
+        // first — imports nothing, so orders that arrived after the
+        // connection can never be re-imported as free history.
+        $claimed = IntegrationConnection::where('id', $conn->id)
+            ->where(fn ($q) => $q->whereNull('woo_history_status')->orWhere('woo_history_status', 'queued'))
+            ->update(['woo_history_status' => 'running']);
+        if ($claimed !== 1) {
+            return;
+        }
+        $conn->refresh();
 
+        // Only orders placed BEFORE this store was connected are
+        // history. The window is anchored at the connection moment,
+        // not at whenever this job happens to run.
+        $connectedAt = $conn->created_at?->copy() ?? now();
+
+        try {
             [$ck, $cs] = $this->credentials($conn);
-            $after = now()->subDays($this->days)->toIso8601String();
+            $after = $connectedAt->copy()->subDays($this->days)->toIso8601String();
 
             $imported = 0;
 
@@ -68,6 +84,18 @@ final class ImportWooHistoryJob implements ShouldQueue
                 foreach ($orders as $wooOrder) {
                     $wooId = (int) ($wooOrder['id'] ?? 0);
                     if (! $wooId) {
+                        continue;
+                    }
+
+                    // Pre-connection only (money audit 1): an order
+                    // placed at/after the connection moment is a live
+                    // order — it must arrive through the webhook /
+                    // reconciliation path where points are charged,
+                    // never through this free historical path. An
+                    // order with no readable date cannot prove it
+                    // predates the connection, so it is skipped too.
+                    $placedAt = $this->placedAt($wooOrder);
+                    if ($placedAt === null || $placedAt->gte($connectedAt)) {
                         continue;
                     }
 
@@ -126,6 +154,24 @@ final class ImportWooHistoryJob implements ShouldQueue
                 'error'         => $e->getMessage(),
             ]);
         }
+    }
+
+    /** When the Woo order was placed (UTC), or null if unreadable. */
+    private function placedAt(array $wooOrder): ?\Carbon\Carbon
+    {
+        foreach (['date_created_gmt', 'date_created'] as $field) {
+            $raw = trim((string) ($wooOrder[$field] ?? ''));
+            if ($raw === '') {
+                continue;
+            }
+            try {
+                return \Carbon\Carbon::parse($raw, 'UTC');
+            } catch (\Throwable) {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     /** @return array{0:string,1:string} consumer key + consumer secret */

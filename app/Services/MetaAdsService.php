@@ -140,7 +140,7 @@ class MetaAdsService {
         return FinanceTransaction::where('business_id', $biz)->where('type', 'expense')
             ->whereNull('voided_at')->whereNull('reversal_of')
             ->whereHas('category', fn ($q) => $q->where('name', 'Ad'))
-            ->whereDate('txn_date', '>=', $from)
+            ->whereDate('txn_date', '>=', $from)->whereDate('txn_date', '<=', now('Asia/Dhaka')->toDateString())
             ->with(['account', 'creator'])->latest('txn_date')->latest('id')->limit(200)->get()
             ->map(fn ($t) => ['id' => $t->id, 'date' => $t->txn_date->toDateString(),
                 'amount' => (float) $t->amount, 'note' => $t->note, 'source' => $t->source,
@@ -161,9 +161,9 @@ class MetaAdsService {
 
     // ---- Numbers: orders from ads, spend, ROAS, adjusted profit ----
     private function adOrders(int $biz, int $days) {
-        $from = now('Asia/Dhaka')->subDays($days - 1)->startOfDay();
+        $from = now('Asia/Dhaka')->subDays($days - 1)->startOfDay()->setTimezone('UTC');
         return Order::where('business_id', $biz)->where('is_history', false)
-            ->whereNotIn('status', ['Cancelled', 'Pending Cancel'])
+            ->where('status', 'Delivered')
             ->where('created_at', '>=', $from)
             ->where(function ($q) {
                 $q->whereIn('source', ['FB', 'INSTAGRAM', 'TIKTOK'])
@@ -178,11 +178,15 @@ class MetaAdsService {
         $metaSpend = $cfg['connected'] && $cfg['active']
             ? round(strtoupper($cfg['currency']) === 'USD' ? $metaRaw * $cfg['usd_rate'] : $metaRaw, 2) : 0.0;
         $rows = $this->spendRows($biz, $days);
-        $recorded = round(array_sum(array_column($rows, 'amount')), 2);
+        $recorded = round((float) FinanceTransaction::where('business_id', $biz)->where('type', 'expense')
+            ->whereNull('voided_at')->whereNull('reversal_of')
+            ->whereHas('category', fn ($q) => $q->where('name', 'Ad'))
+            ->whereDate('txn_date', '>=', now('Asia/Dhaka')->subDays($days - 1)->toDateString())
+            ->whereDate('txn_date', '<=', now('Asia/Dhaka')->toDateString())->sum('amount'), 2);
         $byPlatform = ['Meta' => $metaSpend, 'TikTok' => 0.0, 'Google' => 0.0];
         // Recorded rows are their own card; platform cards show synced spend only,
         // so a hand-recorded Meta bill is never double-counted into Meta.
-        $spend = round($metaSpend + $recorded, 2);
+        $spend = round($recorded > 0 ? $recorded : $metaSpend, 2); // recorded = same bill, never double-count
 
         $orders = $this->adOrders($biz, $days)->with('items')->get();
         $revenue = round($orders->sum(fn ($o) => (float) $o->grand_total), 2);

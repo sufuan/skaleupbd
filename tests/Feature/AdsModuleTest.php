@@ -26,7 +26,7 @@ class AdsModuleTest extends TestCase {
     private function adOrder(float $total = 2000, float $cost = 1000): Order {
         $o = Order::create(['business_id' => $this->biz->id, 'invoice_no' => 'OB' . uniqid(),
             'customer_name' => 'Buyer', 'customer_phone' => '01712345678', 'customer_email' => 'b@e.com',
-            'source' => 'FB', 'status' => 'Processing', 'grand_total' => $total, 'delivery_charge' => 100]);
+            'source' => 'FB', 'status' => 'Delivered', 'grand_total' => $total, 'delivery_charge' => 100]);
         OrderItem::create(['order_id' => $o->id, 'name' => 'Panjabi', 'qty' => 1, 'price' => $total, 'cost' => $cost]);
         return $o;
     }

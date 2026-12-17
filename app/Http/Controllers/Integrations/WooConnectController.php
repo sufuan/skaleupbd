@@ -150,19 +150,29 @@ class WooConnectController extends Controller
 
         $days = (int) $data['days'];
 
-        if ($days === 0) {
-            $conn->update([
-                'woo_history_days'   => 0,
-                'woo_history_status' => 'skipped',
-                'woo_history_count'  => 0,
-                'woo_history_at'     => now(),
-            ]);
-        } else {
-            $conn->update([
+        // One-time guard (money audit 1): the history import may be
+        // chosen exactly once, at connect time. Re-running it later
+        // would pull orders that arrived AFTER the connection in as
+        // free "historical" records (no points), so a second answer —
+        // queued, running, done, skipped or failed — is refused. The
+        // claim is a single conditional UPDATE so two simultaneous
+        // answers cannot both win.
+        $claimed = IntegrationConnection::where('id', $conn->id)
+            ->whereNull('woo_history_status')
+            ->update([
                 'woo_history_days'   => $days,
-                'woo_history_status' => 'queued',
+                'woo_history_status' => $days === 0 ? 'skipped' : 'queued',
                 'woo_history_count'  => 0,
+                'woo_history_at'     => $days === 0 ? now() : null,
             ]);
+        if ($claimed !== 1) {
+            return $this->json([
+                'ok'         => false,
+                'message'    => 'The old-order import was already chosen for this store and cannot be run again.',
+                'connection' => $this->state($biz),
+            ], 422);
+        }
+        if ($days > 0) {
             \App\Jobs\Integrations\ImportWooHistoryJob::dispatch($conn->id, $days);
         }
 

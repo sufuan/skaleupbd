@@ -113,6 +113,42 @@ class WooCommerceOrderImporter
     }
 
     /**
+     * Reconcile Woo's money fields to its authoritative total.
+     *
+     * Woo's total is subtotal - discount + shipping + fees + tax,
+     * while our order row must satisfy grand = subtotal - discount
+     * + delivery_charge with discount <= subtotal. Copying
+     * discount_total/shipping_total verbatim left the formula short
+     * of (or past) the Woo total whenever a fee/tax line existed.
+     * The difference is absorbed where it belongs: a higher Woo
+     * total (fees/tax) rides on the delivery charge; a lower one
+     * first deepens the discount (capped at the subtotal), then
+     * trims the delivery charge. Returns [discount, delivery, grand].
+     *
+     * @return array{0: float, 1: float, 2: float}
+     */
+    private function reconcileTotals(float $subtotal, array $wooOrder): array
+    {
+        $subtotal = max(0.0, round($subtotal, 2));
+        $discount = min(max(0.0, (float) ($wooOrder['discount_total'] ?? 0)), $subtotal);
+        $delivery = max(0.0, (float) ($wooOrder['shipping_total'] ?? 0));
+        if (! isset($wooOrder['total']) || ! is_numeric($wooOrder['total'])) {
+            return [$discount, $delivery, max(0.0, round($subtotal - $discount + $delivery, 2))];
+        }
+        $grand = max(0.0, round((float) $wooOrder['total'], 2));
+        $diff = round($grand - ($subtotal - $discount + $delivery), 2);
+        if ($diff > 0) {
+            $delivery = round($delivery + $diff, 2);
+        } elseif ($diff < 0) {
+            $extraDiscount = min($subtotal - $discount, -$diff);
+            $discount = round($discount + $extraDiscount, 2);
+            $delivery = round(max(0.0, $delivery - (-$diff - $extraDiscount)), 2);
+        }
+
+        return [$discount, $delivery, $grand];
+    }
+
+    /**
      * Import (or update) one WooCommerce order into our system.
      *
      * @param  array  $statusMap  the connection's effective status map
@@ -175,6 +211,11 @@ class WooCommerceOrderImporter
             }
         }
 
+        [$wooDiscount, $wooDelivery] = $this->reconcileTotals(
+            collect($items)->sum(fn ($i) => (float) $i['price'] * (int) $i['qty']),
+            $wooOrder,
+        );
+
         // --- Create through the real OrderService: fraud snapshot, stock,
         // activity log, notification and the point deduction all happen
         // there, exactly as for every other order source. The call throws
@@ -189,8 +230,8 @@ class WooCommerceOrderImporter
             'site' => $conn->site_url,
             'status' => $ourStatus,
             'delivery_note' => (string) ($wooOrder['customer_note'] ?? '') ?: null,
-            'discount' => (float) ($wooOrder['discount_total'] ?? 0),
-            'delivery_charge' => (float) ($wooOrder['shipping_total'] ?? 0),
+            'discount' => $wooDiscount,
+            'delivery_charge' => $wooDelivery,
             'external_ref' => 'woo:'.$wooId,
             'idempotency_key' => 'woo:'.$conn->id.':'.$wooId,
             'items' => $items,
@@ -396,7 +437,9 @@ class WooCommerceOrderImporter
         $createdAt = $this->wooCreatedAt($wooOrder);
 
         $subtotal = collect($items)->sum(fn ($i) => (float) $i['price'] * (int) $i['qty']);
-        $grandTotal = (float) ($wooOrder['total'] ?? 0);
+        // Same reconciliation as the live path: the stored row must
+        // satisfy subtotal - discount + delivery = Woo's total.
+        [$wooDiscount, $wooDelivery, $grandTotal] = $this->reconcileTotals($subtotal, $wooOrder);
 
         // Line costs mirror OrderService::create's shape: the matched
         // product's recorded cost, else 0. No stock is read or moved.
@@ -406,7 +449,7 @@ class WooCommerceOrderImporter
 
         $order = DB::transaction(function () use (
             $conn, $businessId, $items, $customer, $customerName, $phone, $address, $district,
-            $wooOrder, $wooId, $wooStatus, $ourStatus, $createdAt, $subtotal, $grandTotal, $costs
+            $wooOrder, $wooId, $wooStatus, $ourStatus, $createdAt, $subtotal, $grandTotal, $wooDiscount, $wooDelivery, $costs
         ) {
             $order = Order::create([
                 'business_id' => $businessId,
@@ -443,8 +486,8 @@ class WooCommerceOrderImporter
                     ? 'COD'
                     : ((string) ($wooOrder['payment_method_title'] ?? '') ?: 'COD'),
                 'subtotal' => $subtotal,
-                'discount' => (float) ($wooOrder['discount_total'] ?? 0),
-                'delivery_charge' => (float) ($wooOrder['shipping_total'] ?? 0),
+                'discount' => $wooDiscount,
+                'delivery_charge' => $wooDelivery,
                 // A delivered order's money was collected on the Woo
                 // side; record it as fully advanced so due reads zero.
                 'advance' => $ourStatus === 'Delivered' ? $grandTotal : 0,
@@ -539,7 +582,7 @@ class WooCommerceOrderImporter
             $wooProductId = (int) ($item['product_id'] ?? 0);
             $wooVariationId = (int) ($item['variation_id'] ?? 0);
             $quantity = max(1, (int) ($item['quantity'] ?? 1));
-            $price = (float) ($item['subtotal'] ?? 0) / max(1, $quantity);
+            $price = max(0.0, (float) ($item['subtotal'] ?? 0)) / max(1, $quantity);
             $sku = (string) ($item['sku'] ?? '');
             $name = (string) ($item['name'] ?? 'Unknown product');
 

@@ -58,12 +58,36 @@ class CallBalanceService
         return $this->withMoneyLock(function () use ($businessId, $minutes) {
             return DB::transaction(function () use ($businessId, $minutes) {
                 $rate = $this->config->perMinuteRate();
-                $current = max(0.0, $this->pbx->balance($businessId));
-                $this->pbx->setBalance($businessId, $current + round($minutes * $rate, 2));
+                // Money audit 10: credit on top of the RAW balance.
+                // max(0, ...) here forgave a negative balance (debt
+                // from settled calls) every time minutes were bought.
+                $current = $this->pbx->balance($businessId);
+                $this->pbx->setBalance($businessId, round($current + $minutes * $rate, 2));
 
                 return $this->minutes($businessId);
             });
         });
+    }
+
+    /**
+     * Credit exactly the taka amount the seller paid (money audit 11).
+     * Converting a payment to whole minutes first and back
+     * (minutes x rate) can credit more — or less — than was paid when
+     * the pack price is not an exact multiple of the rate; the balance
+     * is taka, so credit taka. Negative balance is not forgiven.
+     */
+    public function creditAmount(int $businessId, float $amountTaka): float
+    {
+        if ($amountTaka <= 0) {
+            return $this->pbx->balance($businessId);
+        }
+
+        return $this->withMoneyLock(fn () => DB::transaction(function () use ($businessId, $amountTaka) {
+            $next = round($this->pbx->balance($businessId) + $amountTaka, 2);
+            $this->pbx->setBalance($businessId, $next);
+
+            return $next;
+        }));
     }
 
     /**
@@ -79,11 +103,23 @@ class CallBalanceService
         return $this->withMoneyLock(function () use ($businessId, $requestedMinutes) {
             return DB::transaction(function () use ($businessId, $requestedMinutes) {
                 $rate = $this->config->perMinuteRate();
-                $currentTaka = max(0.0, $this->pbx->balance($businessId));
-                $availableMinutes = (int) floor(($currentTaka + 0.0001) / $rate);
+                $currentTaka = $this->pbx->balance($businessId);
+                // Money audit 10: respect live holds. The engine holds
+                // money for in-flight calls; debiting against the raw
+                // balance spent held money a second time and the later
+                // settle drove the balance negative. Only the
+                // available (balance - held) part may be debited, so
+                // the floor after a debit is the held amount (>= 0).
+                $availableTaka = $this->engineBalance->available($businessId);
+                $availableMinutes = $availableTaka > 0
+                    ? (int) floor(($availableTaka + 0.0001) / $rate)
+                    : 0;
                 $chargedMinutes = min($availableMinutes, $requestedMinutes);
-                $nextTaka = max(0.0, round($currentTaka - ($chargedMinutes * $rate), 2));
-                $this->pbx->setBalance($businessId, $nextTaka);
+                if ($chargedMinutes > 0) {
+                    // No max(0, ...) clamp: a negative balance is debt
+                    // and a zero-charge debit must not forgive it.
+                    $this->pbx->setBalance($businessId, round($currentTaka - ($chargedMinutes * $rate), 2));
+                }
 
                 return $chargedMinutes;
             });

@@ -208,9 +208,15 @@ class SteadfastDriver implements CourierDriver
             $body = $res->json() ?? [];
             $rows = $body['consignments'] ?? $body['data']['consignments'] ?? $body['bills'] ?? [];
 
+            // The settled figure is the NET/PAID amount. The COD /
+            // collectable fields are what the customer owed before
+            // the courier's charge - settling a parcel at its COD
+            // overstates what the seller received, so they are only
+            // a last resort, and a row with no amount at all stays
+            // null (the caller skips it, never invents a figure).
             return collect(is_array($rows) ? $rows : [])->map(function ($c) {
                 $amount = null;
-                foreach (['amount', 'cod_amount', 'collectable_amount', 'collected_amount'] as $k) {
+                foreach (['net_amount', 'paid_amount', 'amount_paid', 'net_payable', 'payable_amount', 'settlement_amount', 'received_amount', 'amount', 'cod_amount', 'collectable_amount', 'collected_amount'] as $k) {
                     if (isset($c[$k]) && is_numeric($c[$k])) {
                         $amount = (float) $c[$k];
                         break;
@@ -218,7 +224,8 @@ class SteadfastDriver implements CourierDriver
                 }
 
                 return ['invoice' => (string) ($c['invoice'] ?? ''), 'amount' => $amount];
-            })->filter(fn ($c) => $c['invoice'] !== '')->values()->all();
+            })->filter(fn ($c) => $c['invoice'] !== '')
+                ->unique('invoice')->values()->all();
         } catch (\Throwable) {
             return [];
         }

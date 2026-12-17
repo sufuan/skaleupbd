@@ -201,7 +201,7 @@ class CallPaymentService
             }
 
             if ($minutesToCredit > 0) {
-                $this->balance->creditMinutes($businessId, $minutesToCredit);
+                $this->balance->creditAmount($businessId, (float) $payment->amount + max(0, $bonusMinutes) * $this->config->perMinuteRate());
                 $minutesToCredit = 0;
             }
 
@@ -218,7 +218,7 @@ class CallPaymentService
         // Credit minutes right after marking applied_at inside the row lock:
         // a concurrent approvePayment() saw applied_at !== null and returned 0.
         if ($minutesToCredit > 0 && $businessId > 0) {
-            $this->balance->creditMinutes($businessId, $minutesToCredit);
+            $this->balance->creditAmount($businessId, (float) $payment->amount + max(0, $bonusMinutes) * $this->config->perMinuteRate());
         }
 
         return $payment;
@@ -385,7 +385,7 @@ class CallPaymentService
         if (! $pack) {
             throw ValidationException::withMessages(['minute_pack_id' => __('Buy minutes')]);
         }
-        $minutes = max(1, (int) round($pack->amount / $this->config->perMinuteRate()));
+        $minutes = max(1, (int) floor($pack->amount / $this->config->perMinuteRate()));
 
         return [
             (float) $pack->amount,

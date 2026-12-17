@@ -59,8 +59,11 @@ class PosController extends Controller
             ])->all();
 
         [$dayStart, $dayEnd] = DhakaTime::dayBoundsUtc(DhakaTime::today());
+        // Today's counter figures count sales that stand: a POS sale
+        // later Returned or Cancelled is not today's takings.
         $today = Order::where('business_id', $biz)
             ->where('source', 'POS')
+            ->whereNotIn('status', ['Returned', 'Cancelled'])
             ->whereBetween('created_at', [$dayStart, $dayEnd])
             ->orderByDesc('id');
 
@@ -138,7 +141,7 @@ class PosController extends Controller
                 'source' => 'POS',
                 'status' => 'Processing',
                 'items' => $items,
-                'discount' => (float) ($data['discount'] ?? 0),
+                'discount' => min(max(0.0, (float) ($data['discount'] ?? 0)), $subtotal),
                 'delivery_charge' => 0,
                 'advance' => $total,
                 'payment_method' => $data['payment_method'],

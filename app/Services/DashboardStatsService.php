@@ -58,7 +58,7 @@ class DashboardStatsService
             'orders' => $orders,
             // Same booked-value definition as everywhere: grand_total
             // with Cancelled excluded.
-            'booked_value' => (float) (clone $q)->where('status', '!=', 'Cancelled')->sum('grand_total'),
+            'booked_value' => (float) (clone $q)->whereNotIn('status', ['Cancelled','Returned','Incomplete','Lost','Pending Cancel','Pending Return'])->sum('grand_total'),
             'delivered' => (clone $q)->where('status', 'Delivered')->count(),
             'revenue' => (float) (clone $q)->where('status', 'Delivered')->sum('grand_total'),
             'returned' => (clone $q)->where('status', 'Returned')->count(),
@@ -177,7 +177,7 @@ class DashboardStatsService
         // Counting Cancelled here made the seller's Orders by Source
         // total higher than the platform's number for the same shop.
         // The count stays the count of orders received.
-        $bookedValue = fn ($g) => (float) $g->where('status', '!=', 'Cancelled')->sum('grand_total');
+        $bookedValue = fn ($g) => (float) $g->whereNotIn('status', ['Cancelled','Returned','Incomplete','Lost','Pending Cancel','Pending Return'])->sum('grand_total');
         $srcRows = $curOrders->groupBy('source')
             ->map(fn ($g, $code) => ['label' => $sourceLabels[$code] ?? $code, 'count' => $g->count(), 'value' => $bookedValue($g)])
             ->sortByDesc('count')->values();
@@ -309,7 +309,10 @@ class DashboardStatsService
             'revenue_prev' => $prevRev,
             'revenue_pct' => $this->pct($rev, $prevRev),
             'profit' => $profit,
-            'ad_spend' => 0.0,
+            'ad_spend' => round((float) \App\Models\FinanceTransaction::where('business_id', $biz)->where('type', 'expense')
+                ->whereNull('voided_at')->whereNull('reversal_of')
+                ->whereHas('category', fn ($q) => $q->where('name', 'Ad'))
+                ->whereDate('txn_date', '>=', $fromStr)->whereDate('txn_date', '<=', $toStr)->sum('amount'), 2),
             'courier_cost' => $courierCost,
             'pending_cod' => $pendingCod,
             'sent' => $orders->whereNotNull('shipped_at')->count(),
@@ -384,14 +387,14 @@ class DashboardStatsService
         [$fromUtc, $toUtc] = $this->rangeBounds($fromStr, $toStr);
 
         $soldWin = OrderItem::query()->join('orders', 'orders.id', '=', 'order_items.order_id')
-            ->where('orders.business_id', $biz)->where('orders.status', '!=', 'Cancelled')
+            ->where('orders.business_id', $biz)->where('orders.is_history', false)->where('orders.status', '!=', 'Cancelled')
             ->whereBetween('orders.created_at', [$fromUtc, $toUtc])
             ->selectRaw('order_items.name as name, sum(order_items.qty) as qty')
             ->groupBy('order_items.name')->orderByDesc('qty')->limit(8)->get()
             ->map(fn ($r) => ['name' => $r->name, 'qty' => (int) $r->qty])->all();
 
         $soldAll = OrderItem::query()->join('orders', 'orders.id', '=', 'order_items.order_id')
-            ->where('orders.business_id', $biz)->where('orders.status', '!=', 'Cancelled')
+            ->where('orders.business_id', $biz)->where('orders.is_history', false)->where('orders.status', '!=', 'Cancelled')
             ->selectRaw('order_items.product_id as pid, sum(order_items.qty) as qty')
             ->groupBy('order_items.product_id')->pluck('qty', 'pid');
 
@@ -520,7 +523,7 @@ class DashboardStatsService
     {
         $feed = OrderActivity::query()
             ->join('orders', 'orders.id', '=', 'order_activities.order_id')
-            ->where('orders.business_id', $biz)
+            ->where('orders.business_id', $biz)->where('orders.is_history', false)
             ->orderByDesc('order_activities.created_at')->limit(12)
             ->get(['order_activities.text', 'order_activities.created_at', 'orders.invoice_no'])
             ->map(fn ($a) => [

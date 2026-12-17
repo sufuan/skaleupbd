@@ -123,6 +123,12 @@ class PaymentClaimService
                 'pack_id' => $pack->id,
                 'pack_name' => $pack->name,
                 'pack_credits' => (int) $pack->credits,
+                // Freeze the pack's features with the rest of the
+                // snapshot (money audit 4); guarded so code deployed
+                // ahead of the migration still creates claims.
+                ...(\Illuminate\Support\Facades\Schema::hasColumn('seller_payment_claims', 'pack_features')
+                    ? ['pack_features' => json_encode(array_values($pack->features ?? []))]
+                    : []),
                 'validity_type' => $pack->validity_type,
                 'amount_bdt' => (float) $pack->price_bdt,
                 'onboarding_fee_bdt' => $fee,
@@ -136,25 +142,45 @@ class PaymentClaimService
     public function submitPayment(SellerPaymentClaim $claim, string $method, string $senderNumber, string $trxId): SellerPaymentClaim
     {
         $trxId = preg_replace('/[^A-Z0-9]/', '', strtoupper($trxId));
-        $taken = SellerPaymentClaim::where('method', $method)->where('trx_id', $trxId)
-            ->where('id', '!=', $claim->id)->exists()
-            || (\Illuminate\Support\Facades\Schema::hasTable('call_payments')
-                && \App\Models\CallPayment::where('method', $method)->where('trx_id', $trxId)->exists());
-        if ($taken) {
-            throw new DomainException('This transaction ID has already been submitted.');
+        // Canonical method spelling, so 'bkash'/'BKASH' cannot dodge
+        // the (method, trx_id) uniqueness check on case-sensitive DBs.
+        $method = ['bkash' => 'bKash', 'nagad' => 'Nagad'][strtolower(trim($method))] ?? trim($method);
+        if ($trxId === '') {
+            throw new DomainException('Enter the transaction ID.');
         }
 
+        // Money audit 2: the taken-check runs INSIDE the transaction
+        // (it used to run before it, so two simultaneous submissions
+        // of the same TrxID both passed), matching rows are locked,
+        // and the unique (method, trx_id) index is the final guard —
+        // its violation is translated back to the same refusal.
         return DB::transaction(function () use ($claim, $method, $senderNumber, $trxId) {
             $claim = SellerPaymentClaim::where('id', $claim->id)->lockForUpdate()->firstOrFail();
             if ($claim->status !== SellerPaymentClaim::PENDING_PAYMENT) {
                 throw new DomainException('This payment request is not waiting for payment details.');
             }
-            $claim->update([
-                'method' => $method,
-                'sender_number' => $senderNumber,
-                'trx_id' => $trxId,
-                'status' => SellerPaymentClaim::PENDING_REVIEW,
-            ]);
+            $taken = SellerPaymentClaim::where('method', $method)->where('trx_id', $trxId)
+                ->where('id', '!=', $claim->id)->lockForUpdate()->exists()
+                || (\Illuminate\Support\Facades\Schema::hasTable('call_payments')
+                    && \App\Models\CallPayment::where('method', $method)->where('trx_id', $trxId)
+                        ->lockForUpdate()->exists());
+            if ($taken) {
+                throw new DomainException('This transaction ID has already been submitted.');
+            }
+            try {
+                $claim->update([
+                    'method' => $method,
+                    'sender_number' => $senderNumber,
+                    'trx_id' => $trxId,
+                    'status' => SellerPaymentClaim::PENDING_REVIEW,
+                ]);
+            } catch (\Illuminate\Database\QueryException $e) {
+                if (str_contains(strtolower($e->getMessage()), 'unique')
+                    || str_contains(strtolower($e->getMessage()), 'duplicate')) {
+                    throw new DomainException('This transaction ID has already been submitted.');
+                }
+                throw $e;
+            }
 
             $shop = $claim->business?->name ?? 'A seller';
             // Platform notice: business_id stays NULL on purpose, so
@@ -169,6 +195,33 @@ class PaymentClaimService
 
             return $claim;
         });
+    }
+
+    /**
+     * The terms frozen on the claim at creation (money audit 4).
+     * Approval must credit these, not whatever the live pack row says
+     * by approval day.
+     *
+     * @return array{name:string,price_bdt:float,credits:int,validity_type:string,onboarding_fee_bdt:float,features?:array}
+     */
+    private function claimSnapshot(SellerPaymentClaim $claim): array
+    {
+        $snapshot = [
+            'name' => (string) $claim->pack_name,
+            'price_bdt' => (float) $claim->amount_bdt,
+            'credits' => (int) $claim->pack_credits,
+            'validity_type' => (string) $claim->validity_type,
+            'onboarding_fee_bdt' => (float) $claim->onboarding_fee_bdt,
+        ];
+        $features = $claim->pack_features ?? null;
+        if (is_string($features)) {
+            $features = json_decode($features, true);
+        }
+        if (is_array($features)) {
+            $snapshot['features'] = array_values($features);
+        }
+
+        return $snapshot;
     }
 
     /**
@@ -205,6 +258,7 @@ class PaymentClaimService
                     $claim->method ?: 'bKash',
                     "Payment claim #{$claim->id} approved (TrxID {$claim->trx_id})",
                     $adminId,
+                    $this->claimSnapshot($claim),
                 );
             }
 
@@ -272,6 +326,7 @@ class PaymentClaimService
                 $claim->method ?: 'Manual',
                 "Payment claim #{$claim->id} approved with seller account approval",
                 $adminId,
+                $this->claimSnapshot($claim),
             );
 
             $claim->update([
