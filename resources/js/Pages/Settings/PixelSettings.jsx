@@ -1,4 +1,5 @@
 import { router, useForm } from '@inertiajs/react';
+import { MetaPixelHelp } from '../Ads/ConnectHelp';
 import '../Ads/ads.css';
 
 const PROVIDERS = [
@@ -45,6 +46,7 @@ function ProviderCard({ provider, title, idLabel, idPh, help, data }) {
                     Last: {d.last.event} — {d.last.status} · {d.last.at}{d.last.response ? ` · ${d.last.response}` : ''}
                 </div>
             )}
+            {provider === 'meta' && <MetaPixelHelp defaultOpen={!d.id} />}
         </form>
     );
 }

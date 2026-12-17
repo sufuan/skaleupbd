@@ -2,6 +2,7 @@ import AppLayout from '@/Layouts/AppLayout';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import { Days, Shortcuts, Stat, tk, num } from './shared';
+import { MetaTokenHelp } from './ConnectHelp';
 
 export default function Meta({ ads }) {
     const m = ads.meta;
@@ -59,6 +60,7 @@ export default function Meta({ ads }) {
                         <label className="adsx-fld">Access token
                             <input type="password" value={form.data.token} onChange={(e) => form.setData('token', e.target.value)} placeholder="EAAB..." /></label>
                         <button className="btn pri" disabled={form.processing}>Connect Facebook Ads</button>
+                        <MetaTokenHelp defaultOpen={!m.connected} />
                     </form>
                 )}
             </div>

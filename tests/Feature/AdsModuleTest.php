@@ -45,6 +45,19 @@ class AdsModuleTest extends TestCase {
             $this->actingAs($this->owner)->get($url)->assertOk();
         }
     }
+    public function test_connect_help_has_direct_links_and_bangla(): void {
+        $help = file_get_contents(__DIR__.'/../../resources/js/Pages/Ads/ConnectHelp.jsx');
+        foreach (['developers.facebook.com/apps', 'business.facebook.com/settings/system-users',
+            'business.facebook.com/settings/ad-accounts', 'business.facebook.com/events_manager',
+            'ads_read', 'TEST12345'] as $needle) {
+            $this->assertStringContainsString($needle, $help);
+        }
+        $bn = json_decode(file_get_contents(__DIR__.'/../../lang/bn.json'), true);
+        $this->assertArrayHasKey('How to get your Meta advertising access token', $bn);
+        $this->assertArrayHasKey('How to get your Pixel ID, Conversions API token and Test Event Code', $bn);
+        $this->assertStringContainsString('MetaTokenHelp', file_get_contents(__DIR__.'/../../resources/js/Pages/Ads/Meta.jsx'));
+        $this->assertStringContainsString('MetaPixelHelp', file_get_contents(__DIR__.'/../../resources/js/Pages/Settings/PixelSettings.jsx'));
+    }
     public function test_record_spend_lands_in_expenses_and_drives_profit(): void {
         $this->adOrder(2000, 1000);
         $this->actingAs($this->owner)->post('/ads/spend',

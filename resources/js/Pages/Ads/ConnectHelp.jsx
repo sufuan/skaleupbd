@@ -1,0 +1,63 @@
+import { useState } from 'react';
+import { t } from '@/lib/i18n';
+
+const Ext = ({ href, children }) => (
+    <a href={href} target="_blank" rel="noreferrer" className="adsx-help-link">{children}
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17L17 7M8 7h9v9" /></svg>
+    </a>
+);
+
+function Help({ title, children, defaultOpen = false }) {
+    const [open, setOpen] = useState(defaultOpen);
+    return (
+        <div className="adsx-help">
+            <button type="button" className="adsx-help-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+                <span>{title}</span>
+                <svg className={open ? 'adsx-help-chev open' : 'adsx-help-chev'} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+            {open && <div className="adsx-help-body">{children}</div>}
+        </div>
+    );
+}
+
+export function MetaTokenHelp({ defaultOpen = false }) {
+    return (
+        <Help title={t('How to get your Meta advertising access token')} defaultOpen={defaultOpen}>
+            <p><b>{t('What it is')}</b><br />{t('A long private code from Meta that lets Scalenow Bd read your ad results. It cannot create, change or pay for ads.')}</p>
+            <p><b>{t('Why we need it')}</b><br />{t('So we can show your real ad costs and campaign results, and include your ad costs in your profit on the dashboard.')}</p>
+            <p><b>{t('Where to get it, step by step')}</b></p>
+            <ol>
+                <li>{t('Go to')} <Ext href="https://developers.facebook.com/apps">{t('Meta for Developers')}</Ext> {t('and log in with the Facebook account that runs your ads. If asked, register as a developer (it is free and quick).')}</li>
+                <li>{t('Click Create app. Choose the use case about creating and managing ads (Marketing API). If Meta asks for an app type, pick Business. Connect it to your business portfolio if asked. Name it anything, like "My Scalenow Bd reports".')}</li>
+                <li>{t('Open')} <Ext href="https://business.facebook.com/settings/system-users">{t('Business Settings, System users')}</Ext>. {t('Click Add to create a system user. It is a helper account that only exists to read reports.')}</li>
+                <li>{t('With the system user selected, click Assign assets, choose Ad accounts, tick your ad account and allow at least viewing performance. Save.')}</li>
+                <li>{t('Click Assign assets again, choose Apps, tick the app you created and give it access. Save. The system user needs both your ad account and your app.')}</li>
+                <li>{t('Click Generate new token, pick the app you created, tick ads_read, and generate. Choose "never expires" if Meta offers it.')}</li>
+                <li>{t('Copy the token and paste it in the Access token box above. Also copy your Ad account ID from')} <Ext href="https://business.facebook.com/settings/ad-accounts">{t('Business Settings, Ad accounts')}</Ext> {t('(numbers only, without act_) and paste it in the Ad account ID box. Then click Connect Facebook Ads.')}</li>
+            </ol>
+            <p><b>{t('What it looks like')}</b><br />{t('A long string of letters and numbers, often starting with "EAA". Usually more than 100 characters.')}</p>
+            <p><b>{t('Common mistakes')}</b><br />{t('Copying only part of the token. Forgetting to tick ads_read. Not assigning both the ad account and the app to the system user (those go in their own fields below).')}</p>
+            <p><b>{t('If an option is missing')}</b><br />{t('Meta changes its screens, so labels may differ. If you cannot see System users, make sure you are an admin of a business portfolio in')} <Ext href="https://business.facebook.com/settings">{t('Business Settings')}</Ext>. {t('Meta may also ask you to verify your business or review your app before some features work. Follow Meta prompts; Scalenow Bd cannot skip these.')}</p>
+            <p className="adsx-help-guides">{t('Official guides:')} <Ext href="https://developers.facebook.com/docs/marketing-api/get-started">{t('Marketing API: Get started')}</Ext> · <Ext href="https://developers.facebook.com/docs/marketing-api/system-users">{t('System users')}</Ext></p>
+        </Help>
+    );
+}
+
+export function MetaPixelHelp({ defaultOpen = false }) {
+    return (
+        <Help title={t('How to get your Pixel ID, Conversions API token and Test Event Code')} defaultOpen={defaultOpen}>
+            <p><b>{t('What it is')}</b><br />{t('The Pixel ID tells Meta which dataset your shop sales belong to. The Conversions API token lets Scalenow Bd send confirmed purchases to Meta from our server, so your ads learn which ads bring real orders.')}</p>
+            <p><b>{t('Where to get it, step by step')}</b></p>
+            <ol>
+                <li>{t('Open')} <Ext href="https://business.facebook.com/events_manager">{t('Meta Events Manager')}</Ext> {t('and choose the business portfolio you run ads from.')}</li>
+                <li>{t('Click Connect data sources (or the green + button), choose Web, give the pixel a name like your shop name, then click Create. If Meta asks how to connect, close that window. Scalenow Bd does the rest. If you already have a pixel, use that one, do not create a new one.')}</li>
+                <li>{t('Select your pixel on the left, open the Settings tab, and copy the 15-16 digit Pixel ID (sometimes called Dataset ID). Paste it in the Pixel / Dataset ID box above.')}</li>
+                <li>{t('On the same Settings page, scroll to Conversions API and click Generate access token. Copy the long token at once and paste it in the Access token box above. Meta shows it only once.')}</li>
+                <li>{t('Open the Test Events tab in Events Manager and copy the code that starts with TEST (like TEST12345). Paste it in the Test Event Code box above, save, then click Send Test Event here. The event should appear in Test Events within a few seconds.')}</li>
+            </ol>
+            <p><b>{t('Common mistakes')}</b><br />{t('Creating a second pixel when one already runs your ads. Copying the token late, after Meta hides it. Using a pixel from a different business portfolio than your ad account. If Generate access token is missing, give yourself Full control of the pixel in')} <Ext href="https://business.facebook.com/settings/data-sources">{t('Business Settings, Data sources')}</Ext>.</p>
+            <p className="adsx-help-guides">{t('Official guide:')} <Ext href="https://www.facebook.com/business/help/952192354843755">{t('Meta Events Manager help')}</Ext></p>
+        </Help>
+    );
+}
