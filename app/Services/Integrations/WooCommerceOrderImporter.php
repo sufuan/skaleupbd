@@ -65,17 +65,10 @@ class WooCommerceOrderImporter
      * Pending, with the raw status string recorded on the order's
      * external_orders row (last_seen_status).
      */
-    public const STATUS_MAP = [
-        'pending'        => 'Pending',
-        'processing'     => 'Pending',
-        'on-hold'        => 'Pending',
-        'call-confirmed' => 'Pending',
-        'shipping'       => 'Shipped',
-        'completed'      => 'Delivered',
-        'cancelled'      => 'Cancelled',
-        'refunded'       => 'Cancelled',
-        'failed'         => 'Cancelled',
-    ];
+    // Owner-approved mapping defaults (2026-12-17): call-confirmed
+    // lands Processing (Ready to Ship), on-hold lands On Hold,
+    // failed lands Incomplete. Per-store seller mapping overrides.
+    public const STATUS_MAP = WooStatusMappingService::DEFAULT_INBOUND_MAP;
 
     /** The history import's name for the shared known-status table. */
     public const HISTORICAL_STATUS_MAP = self::STATUS_MAP;
@@ -89,7 +82,7 @@ class WooCommerceOrderImporter
     private function knownStatusTarget(string $wooStatus, array $statusMap): ?string
     {
         $stored = $statusMap[$wooStatus] ?? null;
-        if (is_string($stored) && $stored !== '') {
+        if (is_string($stored) && in_array($stored, WooStatusMappingService::OUR_STATUSES, true)) {
             return $stored;
         }
 
@@ -166,8 +159,13 @@ class WooCommerceOrderImporter
         }
 
         // --- Where the order lands: its known mapping, or Pending for
-        // a status nobody has seen before. There is no status filter.
-        $ourStatus = $this->statusTarget($wooStatus, $statusMap);
+        // a status nobody has mapped yet. There is no status filter,
+        // and an unknown status is never guessed into a workflow
+        // state: it lands Pending, flagged Unmapped, and the seller
+        // is told to map it (see flagUnmapped).
+        $knownTarget = $this->knownStatusTarget($wooStatus, $statusMap);
+        $ourStatus = $knownTarget ?? 'Pending';
+        $unmapped = $knownTarget === null;
 
         // --- Check for existing order
         $existing = DB::table('external_orders')
@@ -221,21 +219,42 @@ class WooCommerceOrderImporter
         // there, exactly as for every other order source. The call throws
         // InsufficientTokensException when the shop cannot afford the
         // order; the caller (job) records that as a failed event.
-        $order = $this->orders->create((int) $conn->business_id, [
+        // On Hold is our processing sub-status, not a main status: the
+        // order lands Pending (nothing reserved) wearing On Hold.
+        $createStatus = $ourStatus === 'On Hold' ? 'Pending' : $ourStatus;
+        $createPayload = [
             'customer_name' => $customerName ?: 'WooCommerce customer',
             'customer_phone' => $customerPhone,
             'customer_address' => $address ?: null,
             'district' => $district ?: null,
             'source' => 'WEB',
             'site' => $conn->site_url,
-            'status' => $ourStatus,
+            'status' => $createStatus,
             'delivery_note' => (string) ($wooOrder['customer_note'] ?? '') ?: null,
             'discount' => $wooDiscount,
             'delivery_charge' => $wooDelivery,
             'external_ref' => 'woo:'.$wooId,
             'idempotency_key' => 'woo:'.$conn->id.':'.$wooId,
             'items' => $items,
-        ], null, 'WooCommerce');
+        ];
+        try {
+            $order = $this->orders->create((int) $conn->business_id, $createPayload, null, 'WooCommerce');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // A call-confirmed order lands Ready to Ship, which
+            // reserves stock; if the shelf is short the create is
+            // refused wholesale. Intake must never lose the order
+            // (it already exists on the seller's site), so land it
+            // Pending instead and say why on the order.
+            if ($createStatus !== 'Processing') {
+                throw $e;
+            }
+            $createPayload['status'] = 'Pending';
+            $order = $this->orders->create((int) $conn->business_id, $createPayload, null, 'WooCommerce');
+            $order->logActivity('system', 'WooCommerce status '.$wooStatus.' maps to Ready to Ship, but stock is short, so the order landed Pending. Approve it when stock arrives.', null);
+        }
+        if ($ourStatus === 'On Hold') {
+            $order->forceFill(['processing_status' => 'On Hold'])->saveQuietly();
+        }
 
         // --- Wear the Woo order's own date (owner order 2026-12-09).
         // OrderService::create stamps created_at = now; for an instant
@@ -261,18 +280,61 @@ class WooCommerceOrderImporter
         // last_seen_status is the separate, inbound bookkeeping: the raw
         // Woo status this order currently carries on the store, refreshed
         // by every update (see syncExistingOrderStatus).
-        DB::table('external_orders')->insertOrIgnore([
+        $extRow = [
             'connection_id' => $conn->id,
             'external_order_id' => (string) $wooId,
             'order_id' => $order->id,
-            'last_pushed_status' => $wooStatus,
-            'last_pushed_at' => now(),
+            // Nothing has been pushed yet. Seeding this with the
+            // arriving status was the Shipped-never-sent bug: most
+            // orders arrive 'processing' and Shipped also pushed
+            // 'processing', so the push looked already-done.
+            'last_pushed_status' => null,
+            'last_pushed_at' => null,
             'last_seen_status' => $wooStatus,
             'created_at' => now(),
             'updated_at' => now(),
-        ]);
+        ];
+        if (Schema::hasColumn('external_orders', 'status_unmapped')) {
+            $extRow['status_unmapped'] = $unmapped;
+        }
+        DB::table('external_orders')->insertOrIgnore($extRow);
+
+        if ($unmapped) {
+            $this->flagUnmapped($conn, $wooStatus, $order->id);
+        }
 
         return $order->id;
+    }
+
+    /**
+     * Tell the seller once per unmapped Woo status that orders are
+     * arriving in a status nobody mapped, so they can confirm the
+     * mapping on the Connect page. A Work Inbox task, never a block:
+     * the order itself already imported as Pending / kept its status.
+     */
+    private function flagUnmapped(IntegrationConnection $conn, string $wooStatus, ?int $orderId): void
+    {
+        try {
+            $already = Schema::hasColumn('external_orders', 'status_unmapped')
+                ? DB::table('external_orders')
+                    ->where('connection_id', $conn->id)
+                    ->where('last_seen_status', $wooStatus)
+                    ->where('status_unmapped', true)
+                    ->count()
+                : 0;
+            if ($already > 1) {
+                return; // seller already told about this status
+            }
+            $this->host->workInboxTask(
+                (int) $conn->business_id,
+                'WooCommerce status not mapped: '.$wooStatus,
+                'An order arrived from your WooCommerce store in the status "'.$wooStatus.'", which is not mapped yet. '
+                .'It was imported safely and nothing was guessed. Open Storefront > Connect Website > WooCommerce, '
+                .'find the status mapping section, choose what "'.$wooStatus.'" means here, and save.'
+            );
+        } catch (\Throwable) {
+            // Telling the seller must never break intake.
+        }
     }
 
     /**
@@ -308,31 +370,31 @@ class WooCommerceOrderImporter
      */
     private function syncExistingOrderStatus(IntegrationConnection $conn, object $existing, string $wooStatus, array $statusMap): void
     {
-        DB::table('external_orders')->where('id', $existing->id)->update([
-            'last_seen_status' => $wooStatus,
-            'updated_at' => now(),
-        ]);
-
         $target = $this->knownStatusTarget($wooStatus, $statusMap);
-        if ($target === null || $target === 'Pending') {
+        $unmapped = $target === null;
+
+        $update = ['last_seen_status' => $wooStatus, 'updated_at' => now()];
+        if (Schema::hasColumn('external_orders', 'status_unmapped')) {
+            $update['status_unmapped'] = $unmapped;
+        }
+        DB::table('external_orders')->where('id', $existing->id)->update($update);
+
+        if ($unmapped) {
+            // Unknown status: keep the previous local status exactly
+            // as it is, flag the order Unmapped and tell the seller.
+            // Never guess a workflow move from a status nobody mapped.
+            $this->flagUnmapped($conn, $wooStatus, (int) $existing->order_id);
+
             return;
         }
 
         $order = Order::where('business_id', (int) $conn->business_id)->find((int) $existing->order_id);
-        if (! $order || $order->status === $target) {
+        if (! $order) {
             return;
         }
 
+        // Final here: a store update never reopens these.
         if (in_array($order->status, ['Delivered', 'Cancelled', 'Returned'], true)) {
-            return;
-        }
-
-        $allowedFrom = [
-            'Shipped'   => ['Pending', 'Processing'],
-            'Delivered' => ['Pending', 'Processing', 'Shipped'],
-            'Cancelled' => ['Pending', 'Processing', 'Shipped'],
-        ];
-        if (! in_array($order->status, $allowedFrom[$target] ?? [], true)) {
             return;
         }
 
@@ -340,8 +402,69 @@ class WooCommerceOrderImporter
         if (! $owner) {
             return;
         }
+        $reason = 'WooCommerce status: '.$wooStatus;
 
-        $this->orders->changeStatus($order, $target, $owner, 'WooCommerce status: '.$wooStatus);
+        // On Hold is the processing sub-status: wear it without
+        // moving the main status or touching the reservation.
+        if ($target === 'On Hold') {
+            if (in_array($order->status, ['Pending', 'Processing', 'Incomplete'], true)
+                && $order->processing_status !== 'On Hold') {
+                $order->forceFill(['processing_status' => 'On Hold'])->saveQuietly();
+                $order->logActivity('system', 'Put On Hold by WooCommerce status: '.$wooStatus, $owner);
+            }
+
+            return;
+        }
+
+        // Already in the right group: never overwrite a finer local
+        // state (e.g. a processing sub-status) with the mapped one.
+        if ($order->status === $target) {
+            if ($target === 'Processing' && $order->processing_status === 'On Hold') {
+                $order->forceFill(['processing_status' => 'Processing'])->saveQuietly();
+            }
+
+            return;
+        }
+
+        // Ready to Ship from the store (call-confirmed) approves
+        // through the normal approve path, reservation included.
+        if ($target === 'Processing') {
+            if (in_array($order->status, ['Pending', 'Incomplete'], true)) {
+                try {
+                    $this->orders->approve($order, $owner);
+                } catch (\Illuminate\Validation\ValidationException) {
+                    $order->logActivity('system', 'WooCommerce status '.$wooStatus.' maps to Ready to Ship, but stock is short, so the order stayed '.$order->status.'.', $owner);
+                }
+            }
+
+            return;
+        }
+
+        // A Pending target never drags an approved order back; the
+        // one safe move is Incomplete -> Pending (payment retried).
+        if ($target === 'Pending') {
+            if ($order->status === 'Incomplete') {
+                $this->orders->changeStatus($order, 'Pending', $owner, $reason);
+            }
+
+            return;
+        }
+
+        $allowedFrom = [
+            'Shipped'        => ['Pending', 'Processing'],
+            'Delivered'      => ['Pending', 'Processing', 'Shipped'],
+            'Cancelled'      => ['Pending', 'Processing', 'Shipped'],
+            'Returned'       => ['Processing', 'Shipped', 'Pending Return'],
+            'Incomplete'     => ['Pending', 'Processing'],
+            'Pending Return' => ['Processing', 'Shipped'],
+            'Pending Cancel' => ['Pending', 'Processing'],
+            'Lost'           => ['Processing', 'Shipped'],
+        ];
+        if (! in_array($order->status, $allowedFrom[$target] ?? [], true)) {
+            return;
+        }
+
+        $this->orders->changeStatus($order, $target, $owner, $reason);
     }
 
     /**
@@ -386,7 +509,12 @@ class WooCommerceOrderImporter
             return null;
         }
 
-        $ourStatus = $this->knownStatusTarget($wooStatus, []) ?? 'Pending';
+        $knownTarget = $this->knownStatusTarget(
+            $wooStatus,
+            WooStatusMappingService::effectiveInboundMap($conn->woo_status_map)
+        );
+        $ourStatus = $knownTarget ?? 'Pending';
+        $unmapped = $knownTarget === null;
 
         // --- Already here? Refresh the raw status (the store's current
         // word, as on the live path) and hand back the known id, like
@@ -449,7 +577,7 @@ class WooCommerceOrderImporter
 
         $order = DB::transaction(function () use (
             $conn, $businessId, $items, $customer, $customerName, $phone, $address, $district,
-            $wooOrder, $wooId, $wooStatus, $ourStatus, $createdAt, $subtotal, $grandTotal, $wooDiscount, $wooDelivery, $costs
+            $wooOrder, $wooId, $wooStatus, $ourStatus, $unmapped, $createdAt, $subtotal, $grandTotal, $wooDiscount, $wooDelivery, $costs
         ) {
             $order = Order::create([
                 'business_id' => $businessId,
@@ -468,13 +596,16 @@ class WooCommerceOrderImporter
                 // dashboard summary card, never counted in the main
                 // dashboard/report numbers (owner order 2026-12-10).
                 'is_history' => true,
-                'status' => $ourStatus,
+                // On Hold wears as the processing sub-status on a
+                // Pending record, same as the live path.
+                'status' => $ourStatus === 'On Hold' ? 'Pending' : $ourStatus,
+                'processing_status' => $ourStatus === 'On Hold' ? 'On Hold' : null,
                 // A delivered (or already-shipping) historical order
                 // entered the pipeline on the Woo store; stamp the
                 // approval moment with the order's own date, like
                 // OrderService::create stamps approved_at for pipeline
                 // statuses.
-                'approved_at' => in_array($ourStatus, ['Delivered', 'Shipped'], true) ? $createdAt : null,
+                'approved_at' => in_array($ourStatus, ['Delivered', 'Shipped', 'Processing'], true) ? $createdAt : null,
                 'delivered_at' => $ourStatus === 'Delivered'
                     ? (! empty($wooOrder['date_completed_gmt'])
                         ? Carbon::parse((string) $wooOrder['date_completed_gmt'], 'UTC')
@@ -517,16 +648,22 @@ class WooCommerceOrderImporter
             // treats any later push of that status as an echo (no-op),
             // and last_seen_status records the raw status the record
             // arrived in.
-            DB::table('external_orders')->insertOrIgnore([
+            $extRow = [
                 'connection_id' => $conn->id,
                 'external_order_id' => (string) $wooId,
                 'order_id' => $order->id,
-                'last_pushed_status' => $wooStatus,
-                'last_pushed_at' => now(),
+                'last_pushed_status' => null,
+                'last_pushed_at' => null,
                 'last_seen_status' => $wooStatus,
                 'created_at' => now(),
                 'updated_at' => now(),
-            ]);
+            ];
+            if (Schema::hasColumn('external_orders', 'status_unmapped')) {
+                // Flagged for the mapping screen; no seller task here,
+                // a history import must not flood the inbox.
+                $extRow['status_unmapped'] = $unmapped;
+            }
+            DB::table('external_orders')->insertOrIgnore($extRow);
 
             return $order;
         });

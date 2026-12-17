@@ -20,9 +20,10 @@ class WooCommerceWriteBackServiceTest extends TestCase
         self::assertArrayHasKey('Cancelled', $map);
     }
 
-    public function test_processing_is_null_in_push_map(): void
+    public function test_processing_pushes_ready_to_ship(): void
     {
-        self::assertNull(WooCommerceWriteBackService::PUSH_STATUS_MAP['Processing']);
+        self::assertSame('processing', WooCommerceWriteBackService::PUSH_STATUS_MAP['Processing']);
+        self::assertSame('cancelled', WooCommerceWriteBackService::PUSH_STATUS_MAP['Returned']);
     }
 
     public function test_shipped_maps_to_processing(): void

@@ -1,14 +1,13 @@
-// Goes in: resources/js/Pages/Storefront/partials/WooStatusMapSection.jsx (new file).
+// WooCommerce two-way status mapping (owner-approved 2026-12-17).
 //
-// Lets the seller view and edit the WooCommerce status push map (our status -> WC status).
-// Rendered inside the WooCommerce connection area of the Connect page, only when active.
-// Also shows the inbound status map (WC status -> our status) for reference.
-//
-// Import and render inside WooConnectSection.jsx when status === 'active':
-//   import WooStatusMapSection from './WooStatusMapSection';
-//   <WooStatusMapSection t={t} />
+// Section 1 (inbound): every status on the seller's store, custom
+// plugin statuses included, asked in plain words — "On your website
+// *shipping* means what here?" — with a name-matched suggestion
+// pre-filled so the seller only confirms.
+// Section 2 (push): what Woo status we set when an order changes
+// here, custom store statuses selectable, blank = send no update.
 
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 const BASE = '/storefront/integrations/woo';
 
@@ -34,84 +33,156 @@ async function call(method, path, body) {
     return { ok: res.ok, status: res.status, json };
 }
 
-// Our statuses that can be pushed back to WooCommerce.
-// "Processing" is not shown because we do not echo it back (we received it from WC).
-const PUSH_STATUSES = ['Shipped', 'Delivered', 'Returned', 'Cancelled'];
-const WC_STATUS_OPTIONS = ['', 'processing', 'on-hold', 'completed', 'cancelled', 'refunded', 'failed'];
+const OUR_LABEL = {
+    Processing: 'Processing (Ready to Ship)',
+};
 
 export default function WooStatusMapSection({ t }) {
-    const [pushMap, setPushMap] = useState(null);
+    const [data, setData] = useState(null);
+    const [inboundMap, setInboundMap] = useState({});
+    const [pushMap, setPushMap] = useState({});
     const [busy, setBusy] = useState(false);
-    const [saved, setSaved] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
     const [message, setMessage] = useState(null);
 
-    const load = useCallback(async () => {
-        const r = await call('GET', '/status-map');
-        if (r.ok) setPushMap(r.json.pushMap ?? {});
+    const apply = useCallback((json) => {
+        setData(json);
+        // Pre-fill unmapped store statuses with the suggestion so the
+        // seller only checks and saves.
+        const inbound = { ...(json.inboundMap ?? {}) };
+        for (const [slug, suggestion] of Object.entries(json.suggestions ?? {})) {
+            if (!inbound[slug]) inbound[slug] = suggestion;
+        }
+        setInboundMap(inbound);
+        setPushMap(json.pushMap ?? {});
     }, []);
+
+    const load = useCallback(async (refresh = false) => {
+        const r = await call('GET', '/status-map' + (refresh ? '?refresh=1' : ''));
+        if (r.ok) apply(r.json);
+        return r;
+    }, [apply]);
 
     useEffect(() => { load(); }, [load]);
 
-    const setEntry = (ourStatus, wooStatus) => {
-        setPushMap((m) => ({ ...m, [ourStatus]: wooStatus || null }));
-        setSaved(false);
+    const refresh = async () => {
+        setRefreshing(true);
+        setMessage(null);
+        const r = await load(true);
+        setRefreshing(false);
+        if (r.ok && r.json.fetched === false) {
+            setMessage(t('Could not fetch statuses from your store just now. Showing the last saved list.'));
+        }
     };
 
     const save = async () => {
         setBusy(true);
         setMessage(null);
-        const r = await call('PUT', '/status-map', { pushMap });
+        const r = await call('PUT', '/status-map', { inboundMap, pushMap });
         setBusy(false);
         if (r.ok) {
-            setSaved(true);
             setMessage(t('Status map saved.'));
+            load();
         } else {
             setMessage(r.json.message || t('Something went wrong. Please try again.'));
         }
     };
 
-    if (!pushMap) return null;
+    if (!data) return null;
+
+    const storeStatuses = data.storeStatuses ?? [];
+    const ourStatuses = data.ourStatuses ?? [];
+    const pushable = data.pushableStatuses ?? [];
+    const unmapped = data.unmapped ?? [];
+    const label = (s) => t(OUR_LABEL[s] ?? s);
 
     return (
-        <details style={{ marginTop: 16 }}>
+        <details style={{ marginTop: 16 }} open={unmapped.length > 0}>
             <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
-                {t('Status updates to WooCommerce')}
+                {t('Order status mapping')}
+                {unmapped.length > 0 && (
+                    <span style={{ marginLeft: 8, color: '#b45309', fontWeight: 600 }}>
+                        {t(':count status needs mapping', { count: unmapped.length })}
+                    </span>
+                )}
             </summary>
 
-            <p style={{ margin: '10px 0 6px' }}>
+            {unmapped.length > 0 && (
+                <div style={{ margin: '10px 0', padding: '10px 12px', borderRadius: 10, background: '#fffbeb', border: '1px solid #fde68a', fontSize: 13.5 }}>
+                    {unmapped.map((u) => (
+                        <div key={u.wooStatus}>
+                            {t('Orders arrived in the status ":status" (:count orders). It is not mapped yet, so nothing was guessed. Choose what it means below and save.', { status: u.wooStatus, count: u.orders })}
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            <h4 style={{ margin: '14px 0 4px', fontSize: 14.5 }}>{t('Statuses on your website')}</h4>
+            <p style={{ margin: '0 0 10px', fontSize: 13.5, color: '#555' }}>
+                {t('Your website may have its own statuses from a plugin. Tell us what each one means here. We already filled our best guess — just check and save.')}
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 560 }}>
+                {storeStatuses.map((row) => (
+                    <div key={row.slug} style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', alignItems: 'center' }}>
+                        <label className="lbl" style={{ margin: 0, fontWeight: 400, flex: '1 1 230px' }}>
+                            {t('On your website, ":status" means what here?', { status: row.name !== row.slug ? `${row.name} (${row.slug})` : row.slug })}
+                            {row.total > 0 && <span style={{ color: '#777' }}> · {row.total}</span>}
+                        </label>
+                        <select
+                            className="fld"
+                            style={{ padding: '4px 8px', flex: '0 1 230px', minWidth: 180 }}
+                            value={inboundMap[row.slug] ?? ''}
+                            onChange={(e) => setInboundMap((m) => ({ ...m, [row.slug]: e.target.value }))}
+                        >
+                            <option value="">{t('(not mapped)')}</option>
+                            {ourStatuses.map((s) => (
+                                <option key={s} value={s}>{label(s)}</option>
+                            ))}
+                        </select>
+                    </div>
+                ))}
+            </div>
+
+            <button className="btn" style={{ marginTop: 10 }} disabled={refreshing} onClick={refresh}>
+                {refreshing ? t('Fetching...') : t('Fetch statuses from my store again')}
+            </button>
+
+            <h4 style={{ margin: '18px 0 4px', fontSize: 14.5 }}>{t('Status updates to WooCommerce')}</h4>
+            <p style={{ margin: '0 0 6px', fontSize: 13.5 }}>
                 {t('When an order changes here, we update the status on your WooCommerce store. Choose what WooCommerce status to set for each change.')}
             </p>
             <p style={{ margin: '0 0 12px', fontSize: 13, color: '#555' }}>
                 {t('Leave blank to send no update for that status.')}
             </p>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'auto auto', gap: '8px 16px', alignItems: 'center', maxWidth: 400 }}>
-                {PUSH_STATUSES.map((ourStatus) => (
-                    <Fragment key={ourStatus}>
-                        <label className="lbl" style={{ margin: 0 }}>
-                            {t(ourStatus)}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 520 }}>
+                {pushable.map((ourStatus) => (
+                    <div key={ourStatus} style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', alignItems: 'center' }}>
+                        <label className="lbl" style={{ margin: 0, flex: '1 1 180px' }}>
+                            {label(ourStatus)}
                         </label>
                         <select
                             className="fld"
-                            style={{ padding: '4px 8px' }}
+                            style={{ padding: '4px 8px', flex: '0 1 250px', minWidth: 190 }}
                             value={pushMap[ourStatus] ?? ''}
-                            onChange={(e) => setEntry(ourStatus, e.target.value)}
+                            onChange={(e) => setPushMap((m) => ({ ...m, [ourStatus]: e.target.value || null }))}
                         >
-                            {WC_STATUS_OPTIONS.map((opt) => (
-                                <option key={opt} value={opt}>
-                                    {opt === '' ? t('(no update)') : opt}
+                            <option value="">{t('(no update)')}</option>
+                            {storeStatuses.map((row) => (
+                                <option key={row.slug} value={row.slug}>
+                                    {row.name !== row.slug ? `${row.name} (${row.slug})` : row.slug}
                                 </option>
                             ))}
                         </select>
-                    </Fragment>
+                    </div>
                 ))}
             </div>
 
-            <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div style={{ marginTop: 14, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <button className="btn pri" disabled={busy} onClick={save}>
                     {t('Save')}
                 </button>
-                {saved && !message && <span style={{ fontSize: 13 }}>{t('Saved')}</span>}
                 {message && <span style={{ fontSize: 13 }}>{message}</span>}
             </div>
         </details>

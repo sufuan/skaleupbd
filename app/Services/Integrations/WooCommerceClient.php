@@ -156,6 +156,41 @@ class WooCommerceClient
         return $response->successful() ? ($response->json() ?? null) : null;
     }
 
+    /**
+     * The store's order statuses, custom plugin statuses included,
+     * from GET /wp-json/wc/v3/reports/orders/totals — the one Woo
+     * endpoint that lists every registered status with its label and
+     * order count. Returns [{slug, name, total}]; [] on any failure.
+     *
+     * @return list<array{slug:string,name:string,total:int}>
+     */
+    public function getOrderStatusTotals(string $siteUrl, string $ck, string $cs): array
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/reports/orders/totals';
+        $response = $this->get($url, $ck, $cs);
+        if (! $response->successful()) {
+            return [];
+        }
+
+        $rows = [];
+        foreach ((array) ($response->json() ?? []) as $row) {
+            if (! is_array($row) || empty($row['slug'])) {
+                continue;
+            }
+            $slug = WooStatusMappingService::slug((string) $row['slug']);
+            if (! WooStatusMappingService::isValidSlug($slug)) {
+                continue;
+            }
+            $rows[] = [
+                'slug'  => $slug,
+                'name'  => (string) ($row['name'] ?? $slug),
+                'total' => (int) ($row['total'] ?? 0),
+            ];
+        }
+
+        return $rows;
+    }
+
     // ------------------------------------------------------------------ products
 
     /**

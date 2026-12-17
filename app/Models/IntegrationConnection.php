@@ -21,6 +21,7 @@ class IntegrationConnection extends Model
         // columns hold raw JSON text (the services json_encode/json_decode
         // them), so no array casts here.
         'woo_status_map', 'woo_webhook_ids', 'woo_push_map',
+        'woo_store_statuses', 'woo_statuses_synced_at',
         'woo_orders_cursor', 'woo_products_cursor', 'woo_reconciled_at', 'last_synced_at',
         'woo_history_days', 'woo_history_status', 'woo_history_count', 'woo_history_at',
     ];

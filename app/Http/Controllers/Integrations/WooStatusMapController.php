@@ -1,75 +1,172 @@
 <?php
 
-// Goes in: app/Http/Controllers/Integrations/WooStatusMapController.php (new file).
-//
-// Backs WooStatusMapSection.jsx.
-// GET  /storefront/integrations/woo/status-map  → returns the current push map
-// PUT  /storefront/integrations/woo/status-map  → saves a new push map
-//
-// The push map is stored in integration_connections.woo_status_map as JSON.
-// (Note: woo_status_map currently stores the INBOUND map (WC status → our status).
-//  Stage 7 will split this into two columns. For now we store the push map in a
-//  new column woo_push_map added by migration 000044.)
-
 namespace App\Http\Controllers\Integrations;
 
 use App\Http\Controllers\Controller;
 use App\Models\IntegrationConnection;
 use App\Services\Integrations\IntegrationHost;
-use App\Services\Integrations\WooCommerceWriteBackService;
+use App\Services\Integrations\WooStatusMappingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
+/**
+ * Backs WooStatusMapSection.jsx — the seller's two-way Woo status
+ * mapping screen (owner-approved 2026-12-17).
+ *
+ * GET /storefront/integrations/woo/status-map
+ *   Effective inbound map (Woo slug -> our status), effective push
+ *   map (our status -> Woo slug or null), the store's real statuses
+ *   (customs included, cached; ?refresh=1 re-fetches from
+ *   reports/orders/totals), a name-matched suggestion per unmapped
+ *   store status, and any unmapped statuses orders are sitting in.
+ * PUT same URL
+ *   Saves inboundMap and/or pushMap. Custom store slugs are valid
+ *   push targets; a blank push value means "send no update".
+ */
 class WooStatusMapController extends Controller
 {
-    // Valid WooCommerce status strings we allow in the push map.
-    private const VALID_WC_STATUSES = [
-        'processing', 'on-hold', 'completed', 'cancelled', 'refunded', 'failed',
-    ];
-
-    public function __construct(private readonly IntegrationHost $host)
-    {
+    public function __construct(
+        private readonly IntegrationHost $host,
+        private readonly WooStatusMappingService $mapping,
+    ) {
     }
 
     public function show(Request $request): JsonResponse
     {
-        $biz  = $this->host->currentBusinessId($request);
+        $biz = $this->host->currentBusinessId($request);
         $conn = $this->connection($biz);
 
-        $pushMap = $conn
-            ? (json_decode((string) ($conn->woo_push_map ?? ''), true) ?? WooCommerceWriteBackService::PUSH_STATUS_MAP)
-            : WooCommerceWriteBackService::PUSH_STATUS_MAP;
+        if (! $conn) {
+            return $this->json([
+                'connected' => false,
+                'inboundMap' => WooStatusMappingService::DEFAULT_INBOUND_MAP,
+                'pushMap' => WooStatusMappingService::defaultPushMap(),
+                'storeStatuses' => WooStatusMappingService::CORE_WOO_STATUSES,
+                'ourStatuses' => WooStatusMappingService::OUR_STATUSES,
+                'pushableStatuses' => WooStatusMappingService::PUSHABLE_STATUSES,
+                'suggestions' => [],
+                'unmapped' => [],
+            ]);
+        }
 
-        return $this->json(['pushMap' => $pushMap]);
+        $fetched = null;
+        if ($request->boolean('refresh')) {
+            $result = $this->mapping->fetchStoreStatuses($conn);
+            $storeStatuses = $result['statuses'];
+            $fetched = $result['fetched'];
+            $conn = $conn->fresh() ?? $conn;
+        } else {
+            $storeStatuses = WooStatusMappingService::cachedStoreStatuses($conn);
+        }
+
+        $inboundMap = WooStatusMappingService::effectiveInboundMap($conn->woo_status_map);
+        $savedInbound = json_decode((string) ($conn->woo_status_map ?? ''), true);
+        $savedInbound = is_array($savedInbound) ? $savedInbound : [];
+
+        $suggestions = [];
+        foreach ($storeStatuses as $row) {
+            $slug = $row['slug'];
+            if (! array_key_exists($slug, $savedInbound) && ! array_key_exists($slug, WooStatusMappingService::DEFAULT_INBOUND_MAP)) {
+                $suggestion = WooStatusMappingService::suggestInbound($slug, $row['name'] ?? '');
+                if ($suggestion !== null) {
+                    $suggestions[$slug] = $suggestion;
+                }
+            }
+        }
+
+        return $this->json([
+            'connected' => true,
+            'inboundMap' => $inboundMap,
+            'pushMap' => WooStatusMappingService::effectivePushMap(
+                $conn->woo_push_map,
+                array_column($storeStatuses, 'slug')
+            ),
+            'storeStatuses' => $storeStatuses,
+            'ourStatuses' => WooStatusMappingService::OUR_STATUSES,
+            'pushableStatuses' => WooStatusMappingService::PUSHABLE_STATUSES,
+            'suggestions' => $suggestions,
+            'unmapped' => WooStatusMappingService::unmappedSummary($conn),
+            'statusesSyncedAt' => $conn->woo_statuses_synced_at ?? null,
+            'fetched' => $fetched,
+        ]);
     }
 
     public function update(Request $request): JsonResponse
     {
         $biz = $this->host->currentBusinessId($request);
-
-        $data = $request->validate([
-            'pushMap'   => ['required', 'array'],
-            'pushMap.*' => ['nullable', 'string', 'in:' . implode(',', array_merge([''], self::VALID_WC_STATUSES))],
-        ]);
-
-        // Strip null/"" values to keep storage clean; ensure only known our-statuses are set.
-        $allowed = array_keys(WooCommerceWriteBackService::PUSH_STATUS_MAP);
-        $cleaned = [];
-        foreach ($data['pushMap'] as $ourStatus => $wooStatus) {
-            if (in_array($ourStatus, $allowed, true)) {
-                $cleaned[$ourStatus] = ($wooStatus === '' || $wooStatus === null) ? null : $wooStatus;
-            }
-        }
-
         $conn = $this->connection($biz);
         if (! $conn) {
             return $this->json(['ok' => false, 'message' => 'No WooCommerce connection found.'], 422);
         }
 
-        $conn->update(['woo_push_map' => json_encode($cleaned)]);
+        $data = $request->validate([
+            'inboundMap' => ['nullable', 'array'],
+            'inboundMap.*' => ['nullable', 'string', 'in:' . implode(',', WooStatusMappingService::OUR_STATUSES)],
+            'pushMap' => ['nullable', 'array'],
+            'pushMap.*' => ['nullable', 'string', 'max:64'],
+        ]);
 
-        $this->host->audit($biz, $request->user()?->getKey(), 'integration.woo.push_map_updated', [
+        $updates = [];
+
+        if (array_key_exists('inboundMap', $data) && is_array($data['inboundMap'])) {
+            $cleaned = [];
+            foreach ($data['inboundMap'] as $wooSlug => $ourStatus) {
+                $slug = WooStatusMappingService::slug((string) $wooSlug);
+                if (WooStatusMappingService::isValidSlug($slug)
+                    && is_string($ourStatus)
+                    && in_array($ourStatus, WooStatusMappingService::OUR_STATUSES, true)) {
+                    $cleaned[$slug] = $ourStatus;
+                }
+            }
+            $updates['woo_status_map'] = json_encode($cleaned);
+
+            // Orders flagged Unmapped in a now-mapped status clear.
+            if (Schema::hasColumn('external_orders', 'status_unmapped') && $cleaned !== []) {
+                DB::table('external_orders')
+                    ->where('connection_id', $conn->id)
+                    ->where('status_unmapped', true)
+                    ->whereIn('last_seen_status', array_keys($cleaned))
+                    ->update(['status_unmapped' => false, 'updated_at' => now()]);
+            }
+        }
+
+        if (array_key_exists('pushMap', $data) && is_array($data['pushMap'])) {
+            $knownSlugs = array_merge(
+                array_column(WooStatusMappingService::CORE_WOO_STATUSES, 'slug'),
+                WooStatusMappingService::cachedStoreSlugs($conn),
+                ['call-confirmed', 'shipping']
+            );
+            $cleaned = [];
+            foreach ($data['pushMap'] as $ourStatus => $wooSlug) {
+                if (! in_array($ourStatus, WooStatusMappingService::PUSHABLE_STATUSES, true)) {
+                    continue;
+                }
+                if ($wooSlug === null || $wooSlug === '') {
+                    $cleaned[$ourStatus] = null; // send no update
+                    continue;
+                }
+                $slug = WooStatusMappingService::slug((string) $wooSlug);
+                if (! WooStatusMappingService::isValidSlug($slug) || ! in_array($slug, $knownSlugs, true)) {
+                    return $this->json([
+                        'ok' => false,
+                        'message' => 'That WooCommerce status does not exist on your store: ' . $wooSlug,
+                    ], 422);
+                }
+                $cleaned[$ourStatus] = $slug;
+            }
+            $updates['woo_push_map'] = json_encode($cleaned);
+        }
+
+        if ($updates !== []) {
+            $conn->update($updates);
+        }
+
+        $this->host->audit($biz, $request->user()?->getKey(), 'integration.woo.status_map_updated', [
             'connection_id' => $conn->id,
+            'inbound' => isset($updates['woo_status_map']),
+            'push' => isset($updates['woo_push_map']),
         ]);
 
         return $this->json(['ok' => true]);

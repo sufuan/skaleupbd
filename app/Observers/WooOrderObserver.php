@@ -26,7 +26,7 @@ class WooOrderObserver
 {
     public function updated(Order $order): void
     {
-        if (! $order->wasChanged('status')) {
+        if (! $order->wasChanged('status') && ! $order->wasChanged('processing_status')) {
             return;
         }
 
@@ -53,10 +53,23 @@ class WooOrderObserver
             return; // Not a WooCommerce order, or connection inactive.
         }
 
+        // On Hold lives in the processing sub-status; everything else
+        // pushes on the main status. Ready to Ship (Processing) now
+        // pushes too, so the store learns the order was confirmed.
         $status = (string) $order->status;
+        if ($order->wasChanged('processing_status')
+            && $order->processing_status === 'On Hold'
+            && in_array($status, ['Pending', 'Processing', 'Incomplete'], true)) {
+            $status = 'On Hold';
+        }
 
-        // Only push statuses that have a WooCommerce equivalent.
-        if (! array_key_exists($status, \App\Services\Integrations\WooCommerceWriteBackService::PUSH_STATUS_MAP)) {
+        if (! in_array($status, \App\Services\Integrations\WooStatusMappingService::PUSHABLE_STATUSES, true)) {
+            return;
+        }
+        // A sub-status-only change that is not On Hold pushes nothing
+        // new unless the order just left On Hold back to Processing.
+        if (! $order->wasChanged('status') && $status !== 'On Hold'
+            && ! ($status === 'Processing' && $order->getOriginal('processing_status') === 'On Hold')) {
             return;
         }
 

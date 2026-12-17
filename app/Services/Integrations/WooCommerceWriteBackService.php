@@ -28,17 +28,25 @@ namespace App\Services\Integrations;
 use App\Models\IntegrationConnection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class WooCommerceWriteBackService
 {
-    // Our status → WooCommerce status (null = do not push).
-    // (verify) "refunded" requires a manual refund to exist in WooCommerce; "cancelled" is safer for Returned.
+    // Default our status -> WooCommerce status for a store with no
+    // custom statuses. The live map is store-aware (Shipped ->
+    // 'shipping', Processing -> 'call-confirmed' when the store has
+    // them) and the seller's saved woo_push_map wins over it; see
+    // WooStatusMappingService::effectivePushMap(). Returned defaults
+    // to 'cancelled', never 'refunded' (a refund record in Woo would
+    // distort COD reports); the seller can change it.
     public const PUSH_STATUS_MAP = [
-        'Processing' => null,           // we received it from WC; do not echo back
-        'Shipped'    => 'processing',   // (verify) most WC installs have no "shipped" status
+        'Processing' => 'processing',
+        'On Hold'    => 'on-hold',
+        'Shipped'    => 'processing',
         'Delivered'  => 'completed',
-        'Returned'   => 'cancelled',    // (verify) adjust per seller preference
+        'Returned'   => 'cancelled',
         'Cancelled'  => 'cancelled',
+        'Incomplete' => 'failed',
     ];
 
     public function __construct(private readonly WooCommerceClient $client)
@@ -54,10 +62,14 @@ class WooCommerceWriteBackService
     public function push(IntegrationConnection $conn, int $orderId, string $ourStatus): bool
     {
         // Resolve the WooCommerce external order id.
+        $columns = ['id', 'external_order_id', 'last_pushed_status', 'last_seen_status'];
+        if (Schema::hasColumn('external_orders', 'last_pushed_our_status')) {
+            $columns[] = 'last_pushed_our_status';
+        }
         $ext = DB::table('external_orders')
             ->where('connection_id', $conn->id)
             ->where('order_id', $orderId)
-            ->first(['id', 'external_order_id', 'last_pushed_status']);
+            ->first($columns);
 
         if (! $ext) {
             Log::info('integration.woo.writeback.no_ext_order', [
@@ -68,22 +80,95 @@ class WooCommerceWriteBackService
             return false;
         }
 
-        // --- Loop prevention: if we already pushed this exact status, skip.
-        $wooStatus = self::PUSH_STATUS_MAP[$ourStatus] ?? null;
+        // The seller's saved push map, over store-aware defaults
+        // (Shipped -> 'shipping' and Ready to Ship -> 'call-confirmed'
+        // when the store has those customs). This map used to be
+        // saved by the settings screen and never read.
+        $pushMap = WooStatusMappingService::effectivePushMap(
+            $conn->woo_push_map ?? null,
+            WooStatusMappingService::cachedStoreSlugs($conn)
+        );
+        $wooStatus = $pushMap[$ourStatus] ?? null;
 
         if ($wooStatus === null) {
-            // Not mapped — nothing to push (e.g. Processing is not echoed back).
+            // Seller chose "send no update" for this status.
             return true;
         }
 
-        if ($ext->last_pushed_status === $wooStatus) {
-            // We already pushed this WooCommerce status. This call is likely triggered by
-            // a reconciliation re-run or duplicate observer fire. Skip.
+        // Already-pushed skip, fixed: only a duplicate push of the
+        // SAME one of our statuses is skipped. The old check compared
+        // Woo strings alone, and last_pushed_status was seeded with
+        // the arriving status ('processing' for most orders), so
+        // Shipped -> 'processing' looked already-done and never sent.
+        $lastPushedOurs = $ext->last_pushed_our_status ?? null;
+        if ($lastPushedOurs === $ourStatus && $ext->last_pushed_status === $wooStatus) {
             Log::info('integration.woo.writeback.already_pushed', [
                 'connection_id' => $conn->id,
                 'order_id'      => $orderId,
                 'woo_status'    => $wooStatus,
             ]);
+
+            return true;
+        }
+
+        // Lazy-discover the store's statuses once, so a store with
+        // custom 'shipping'/'call-confirmed' gets those pushed even
+        // if the seller never opened the mapping screen. Best-effort.
+        if (empty($conn->woo_statuses_synced_at ?? null)) {
+            try {
+                $fetched = app(WooStatusMappingService::class)->fetchStoreStatuses($conn);
+                if ($fetched['fetched']) {
+                    $conn = $conn->fresh() ?? $conn;
+                    $pushMap = WooStatusMappingService::effectivePushMap(
+                        $conn->woo_push_map ?? null,
+                        array_column($fetched['statuses'], 'slug')
+                    );
+                    $wooStatus = $pushMap[$ourStatus] ?? null;
+                    if ($wooStatus === null) {
+                        return true;
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        $wooOrderIdEarly = (int) $ext->external_order_id;
+
+        // The store already sits in a status that maps to this same
+        // one of ours (arrived 'shipping', we ship here): pushing the
+        // default slug would downgrade the store ('shipping' ->
+        // 'processing'). Skip unless the seller explicitly saved a
+        // push target for this status.
+        $savedPush = json_decode((string) ($conn->woo_push_map ?? ''), true);
+        $sellerChose = is_array($savedPush) && array_key_exists($ourStatus, $savedPush);
+        $lastSeen = $ext->last_seen_status ?? null;
+        if (! $sellerChose && $lastSeen
+            && (WooStatusMappingService::effectiveInboundMap($conn->woo_status_map)[$lastSeen] ?? null) === $ourStatus
+            && $lastPushedOurs !== $ourStatus) {
+            if ($ourStatus === 'Shipped') {
+                $creds = $conn->credentials_enc ?? [];
+                $noteText = $this->buildTrackingNote($orderId);
+                if ($noteText) {
+                    $this->pushNote($conn, $wooOrderIdEarly, $noteText, (string) ($creds['ck'] ?? ''), (string) ($creds['cs'] ?? ''));
+                }
+            }
+            $this->recordPushed($ext->id, $ourStatus, $lastSeen);
+
+            return true;
+        }
+        // The store already carries exactly this status (e.g. the
+        // order arrived call-confirmed and we approved it here):
+        // pushing it back would only echo. A Shipped tracking note
+        // still goes out once.
+        if (($ext->last_seen_status ?? null) === $wooStatus && $lastPushedOurs !== $ourStatus) {
+            if ($ourStatus === 'Shipped') {
+                $creds = $conn->credentials_enc ?? [];
+                $noteText = $this->buildTrackingNote($orderId);
+                if ($noteText) {
+                    $this->pushNote($conn, $wooOrderIdEarly, $noteText, (string) ($creds['ck'] ?? ''), (string) ($creds['cs'] ?? ''));
+                }
+            }
+            $this->recordPushed($ext->id, $ourStatus, $wooStatus);
 
             return true;
         }
@@ -139,19 +224,30 @@ class WooCommerceWriteBackService
             }
         }
 
-        // --- Record the pushed status for loop prevention.
-        DB::table('external_orders')
-            ->where('id', $ext->id)
-            ->update([
-                'last_pushed_status' => $wooStatus,
-                'last_pushed_at'     => now(),
-                'updated_at'         => now(),
-            ]);
+        // --- Record the pushed status for loop prevention / echo guard.
+        $this->recordPushed($ext->id, $ourStatus, $wooStatus);
 
         // Update connection health.
         $conn->update(['last_success_at' => now(), 'failure_count' => 0, 'last_error' => null]);
 
         return true;
+    }
+
+    private function recordPushed(int $extId, string $ourStatus, string $wooStatus): void
+    {
+        $update = [
+            'last_pushed_status' => $wooStatus,
+            'last_pushed_at'     => now(),
+            'last_seen_status'   => $wooStatus,
+            'updated_at'         => now(),
+        ];
+        if (Schema::hasColumn('external_orders', 'last_pushed_our_status')) {
+            $update['last_pushed_our_status'] = $ourStatus;
+        }
+        if (Schema::hasColumn('external_orders', 'status_unmapped')) {
+            $update['status_unmapped'] = false;
+        }
+        DB::table('external_orders')->where('id', $extId)->update($update);
     }
 
     // ------------------------------------------------------------------ helper: tracking note
@@ -226,6 +322,6 @@ class WooCommerceWriteBackService
         $pushedAt = $ext->last_pushed_at ? \Carbon\Carbon::parse($ext->last_pushed_at) : null;
         $isRecent = $pushedAt && $pushedAt->diffInMinutes(now()) < 10;
 
-        return $isRecent && $ext->last_pushed_status === $incomingWooStatus;
+        return $isRecent && WooStatusMappingService::slug((string) $ext->last_pushed_status) === WooStatusMappingService::slug($incomingWooStatus);
     }
 }

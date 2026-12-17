@@ -134,7 +134,7 @@ class WooWriteBackTest extends TestCase
         $this->linkOrder($conn->id, $orderId, '42', 'processing');
         DB::table('external_orders')
             ->where('connection_id', $conn->id)
-            ->update(['last_pushed_at' => now()]);
+            ->update(['last_pushed_at' => now(), 'last_pushed_our_status' => 'Shipped']);
 
         $service = app(WooCommerceWriteBackService::class);
         $result  = $service->push($conn, $orderId, 'Shipped');
@@ -191,13 +191,13 @@ class WooWriteBackTest extends TestCase
 
     // ------------------------------------------------------------------ push_status_map correctness
 
-    public function test_processing_is_not_in_push_map(): void
+    public function test_processing_pushes_ready_to_ship(): void
     {
-        // The map holds 'Processing' => null on purpose (never echoed
-        // back). The kit's original assertion used ?? which also turns a
-        // stored null into 'missing', so it could never pass; read the
-        // key directly instead.
-        $this->assertNull(WooCommerceWriteBackService::PUSH_STATUS_MAP['Processing']);
+        // Ready to Ship pushes back now (owner-approved 2026-12-17);
+        // a store with call-confirmed gets that slug via the
+        // store-aware effective map.
+        $this->assertSame('processing', WooCommerceWriteBackService::PUSH_STATUS_MAP['Processing']);
+        $this->assertSame('cancelled', WooCommerceWriteBackService::PUSH_STATUS_MAP['Returned'], 'Returned never defaults to refunded');
     }
 
     public function test_shipped_maps_to_processing(): void

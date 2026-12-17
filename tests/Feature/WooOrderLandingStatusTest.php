@@ -56,7 +56,9 @@ class WooOrderLandingStatusTest extends TestCase
     public function test_default_map_lands_woo_orders_as_pending(): void
     {
         $this->assertSame('Pending', WooCommerceConnectService::DEFAULT_STATUS_MAP['processing']);
-        $this->assertSame('Pending', WooCommerceConnectService::DEFAULT_STATUS_MAP['on-hold']);
+        $this->assertSame('On Hold', WooCommerceConnectService::DEFAULT_STATUS_MAP['on-hold'], 'on-hold lands On Hold (2026-12-17 mapping)');
+        $this->assertSame('Processing', WooCommerceConnectService::DEFAULT_STATUS_MAP['call-confirmed']);
+        $this->assertSame('Incomplete', WooCommerceConnectService::DEFAULT_STATUS_MAP['failed']);
     }
 
     public function test_imported_processing_order_lands_pending_and_charges_one_point(): void

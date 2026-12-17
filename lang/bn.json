@@ -4516,5 +4516,16 @@
     "Creating a second pixel when one already runs your ads. Copying the token late, after Meta hides it. Using a pixel from a different business portfolio than your ad account. If Generate access token is missing, give yourself Full control of the pixel in": "আগে থেকে pixel থাকতেও দ্বিতীয় pixel বানানো। Meta লুকিয়ে ফেলার পর token copy করতে যাওয়া। Ad account-এর portfolio বাদে অন্য portfolio-র pixel ব্যবহার করা। Generate access token না পেলে নিজেকে pixel-এর Full control দিন",
     "Business Settings, Data sources": "Business Settings, Data sources",
     "Official guide:": "অফিসিয়াল guide:",
-    "Meta Events Manager help": "Meta Events Manager help"
+    "Meta Events Manager help": "Meta Events Manager help",
+    "Order status mapping": "অর্ডার স্ট্যাটাস ম্যাপিং",
+    ":count status needs mapping": ":countটা স্ট্যাটাস ম্যাপ করা বাকি",
+    "Orders arrived in the status \":status\" (:count orders). It is not mapped yet, so nothing was guessed. Choose what it means below and save.": "\":status\" স্ট্যাটাসে অর্ডার এসেছে (:countটা অর্ডার)। এটা এখনো ম্যাপ করা হয়নি, তাই আমরা আন্দাজে কিছু করিনি। নিচে বেছে দিন এটা এখানে কী মানে, তারপর সেভ করুন।",
+    "Statuses on your website": "আপনার ওয়েবসাইটের স্ট্যাটাসগুলো",
+    "Your website may have its own statuses from a plugin. Tell us what each one means here. We already filled our best guess — just check and save.": "আপনার ওয়েবসাইটে প্লাগিন দিয়ে বানানো নিজের স্ট্যাটাস থাকতে পারে। প্রতিটা এখানে কী মানে, তা বেছে দিন। আমরা আন্দাজ করে বসিয়ে দিয়েছি — শুধু দেখে সেভ করুন।",
+    "On your website, \":status\" means what here?": "আপনার ওয়েবসাইটে \":status\" মানে আমাদের এখানে কী?",
+    "(not mapped)": "(ম্যাপ করা নেই)",
+    "Fetch statuses from my store again": "আমার দোকান থেকে স্ট্যাটাস আবার আনুন",
+    "Fetching...": "আনা হচ্ছে...",
+    "Could not fetch statuses from your store just now. Showing the last saved list.": "এই মুহূর্তে আপনার দোকান থেকে স্ট্যাটাস আনা যায়নি। আগের সেভ করা তালিকাই দেখানো হচ্ছে।",
+    "Processing (Ready to Ship)": "Processing (Ready to Ship)"
 }

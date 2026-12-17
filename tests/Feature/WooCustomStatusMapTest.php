@@ -147,7 +147,9 @@ class WooCustomStatusMapTest extends TestCase
         ksort($known);
         $this->assertSame($default, $known, 'the connect default and the importer table must never drift apart');
 
-        $this->assertSame('Pending', $known['call-confirmed']);
+        $this->assertSame('Processing', $known['call-confirmed'], 'call-confirmed lands Ready to Ship');
+        $this->assertSame('On Hold', $known['on-hold']);
+        $this->assertSame('Incomplete', $known['failed']);
         $this->assertSame('Shipped', $known['shipping']);
         $this->assertSame('Delivered', $known['completed']);
         $this->assertSame('Cancelled', $known['cancelled']);
@@ -159,7 +161,7 @@ class WooCustomStatusMapTest extends TestCase
         // existed: exactly the old two entries. The merge must fill the
         // gaps from the defaults instead of replacing them wholesale.
         $effective = WooCommerceConnectService::effectiveStatusMap('{"processing":"Pending","on-hold":"Pending"}');
-        $this->assertSame('Pending', $effective['call-confirmed']);
+        $this->assertSame('Processing', $effective['call-confirmed']);
         $this->assertSame('Shipped', $effective['shipping']);
         $this->assertSame('Delivered', $effective['completed']);
 
@@ -191,7 +193,7 @@ class WooCustomStatusMapTest extends TestCase
 
     // ------------------------------------------------------------------ live create
 
-    public function test_live_create_call_confirmed_lands_pending_and_charges_one_point(): void
+    public function test_live_create_call_confirmed_lands_processing_and_charges_one_point(): void
     {
         app(TokenService::class)->manualCredit(1, 10, 'test grant', null);
         // The connection still carries the old two-entry stored map —
@@ -202,7 +204,7 @@ class WooCustomStatusMapTest extends TestCase
         $orderId = app(WooCommerceOrderImporter::class)->importOrder($conn, $this->payload(8711, 'call-confirmed'), $map);
 
         $this->assertNotNull($orderId);
-        $this->assertSame('Pending', Order::find($orderId)->status);
+        $this->assertSame('Processing', Order::find($orderId)->status, 'call-confirmed is Ready to Ship');
         $this->assertSame(9, app(TokenService::class)->balance(1), 'exactly one point on entry');
         $this->assertSame('call-confirmed', $this->lastSeen($conn->id, 8711));
     }
@@ -333,11 +335,12 @@ class WooCustomStatusMapTest extends TestCase
         $this->assertSame(9, app(TokenService::class)->balance(1), 'no second point');
     }
 
-    public function test_webhook_update_call_confirmed_on_a_pending_order_is_a_noop(): void
+    public function test_webhook_update_call_confirmed_approves_a_pending_order(): void
     {
         Http::fake();
         app(TokenService::class)->manualCredit(1, 10, 'test grant', null);
         $conn = $this->makeConnection();
+        $this->owner();
 
         $orderId = app(WooCommerceOrderImporter::class)->importOrder(
             $conn, $this->payload(8723, 'processing'), WooCommerceConnectService::DEFAULT_STATUS_MAP
@@ -348,7 +351,7 @@ class WooCustomStatusMapTest extends TestCase
         $this->runWebhookEvent($event);
 
         $this->assertSame('processed', $event->fresh()->status);
-        $this->assertSame('Pending', Order::find($orderId)->status, 'still Pending — no error, no duplicate, no move');
+        $this->assertSame('Processing', Order::find($orderId)->status, 'call-confirmed approves to Ready to Ship');
         $this->assertSame('call-confirmed', $this->lastSeen($conn->id, 8723));
         $this->assertSame(1, Order::count());
         $this->assertSame(9, app(TokenService::class)->balance(1));
@@ -408,7 +411,10 @@ class WooCustomStatusMapTest extends TestCase
         $this->assertSame('2026-11-20 08:30:00', $shipped->approved_at->format('Y-m-d H:i:s'), 'a shipped record entered the pipeline on the store');
         $this->assertEquals(0.0, (float) $shipped->advance, 'not delivered: nothing collected yet');
 
-        foreach ([8732, 8733, 8734] as $wooId) {
+        $confirmedRecord = Order::where('external_ref', 'woo:8732')->first();
+        $this->assertNotNull($confirmedRecord);
+        $this->assertSame('Processing', $confirmedRecord->status, 'history call-confirmed records Ready to Ship');
+        foreach ([8733, 8734] as $wooId) {
             $record = Order::where('external_ref', 'woo:' . $wooId)->first();
             $this->assertNotNull($record, "woo order {$wooId} must be imported — no status is skipped");
             $this->assertSame('Pending', $record->status);

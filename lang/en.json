@@ -4288,5 +4288,16 @@
     "স্মল": "Small",
     "মিডিয়াম": "Medium",
     "আরও বেশি স্টাফ": "More staff",
-    "Default late time (min)": "Default late time (min)"
+    "Default late time (min)": "Default late time (min)",
+    "Order status mapping": "Order status mapping",
+    ":count status needs mapping": ":count status needs mapping",
+    "Orders arrived in the status \":status\" (:count orders). It is not mapped yet, so nothing was guessed. Choose what it means below and save.": "Orders arrived in the status \":status\" (:count orders). It is not mapped yet, so nothing was guessed. Choose what it means below and save.",
+    "Statuses on your website": "Statuses on your website",
+    "Your website may have its own statuses from a plugin. Tell us what each one means here. We already filled our best guess — just check and save.": "Your website may have its own statuses from a plugin. Tell us what each one means here. We already filled our best guess — just check and save.",
+    "On your website, \":status\" means what here?": "On your website, \":status\" means what here?",
+    "(not mapped)": "(not mapped)",
+    "Fetch statuses from my store again": "Fetch statuses from my store again",
+    "Fetching...": "Fetching...",
+    "Could not fetch statuses from your store just now. Showing the last saved list.": "Could not fetch statuses from your store just now. Showing the last saved list.",
+    "Processing (Ready to Ship)": "Processing (Ready to Ship)"
 }

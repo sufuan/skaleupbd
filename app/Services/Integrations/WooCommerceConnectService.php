@@ -55,17 +55,11 @@ class WooCommerceConnectService
     // WooCommerce status, 'autosave', anything — still imports and
     // lands as Pending (the importer's fallback), with the raw status
     // string kept on the order's external_orders row.
-    public const DEFAULT_STATUS_MAP = [
-        'pending'        => 'Pending',
-        'processing'     => 'Pending',
-        'on-hold'        => 'Pending',
-        'call-confirmed' => 'Pending',
-        'shipping'       => 'Shipped',
-        'completed'      => 'Delivered',
-        'cancelled'      => 'Cancelled',
-        'refunded'       => 'Cancelled',
-        'failed'         => 'Cancelled',
-    ];
+    // Mapping defaults (owner-approved 2026-12-17, see
+    // WooStatusMappingService): call-confirmed lands Ready to Ship
+    // (Processing), on-hold lands On Hold, failed lands Incomplete.
+    // The seller can remap any of these per store; a saved entry wins.
+    public const DEFAULT_STATUS_MAP = WooStatusMappingService::DEFAULT_INBOUND_MAP;
 
     /**
      * The status map a connection actually runs with: the platform
@@ -84,13 +78,7 @@ class WooCommerceConnectService
      */
     public static function effectiveStatusMap(?string $storedJson): array
     {
-        $stored = ($storedJson !== null && trim($storedJson) !== '')
-            ? json_decode($storedJson, true)
-            : null;
-
-        return is_array($stored)
-            ? array_merge(self::DEFAULT_STATUS_MAP, $stored)
-            : self::DEFAULT_STATUS_MAP;
+        return WooStatusMappingService::effectiveInboundMap($storedJson);
     }
 
     public function __construct(
