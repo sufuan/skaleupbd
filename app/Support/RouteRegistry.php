@@ -595,10 +595,15 @@ class RouteRegistry
         'storefront.settings' => ['shop', 'storefront', 'view'],
         'storefront.settings.save' => ['shop', 'storefront', 'edit'],
         'storefront.setup' => ['shop', 'storefront', 'view'],
-        'storefront.connect' => ['shop', 'storefront', 'view'],
-        'storefront.connect.key' => ['shop', 'storefront', 'edit'],
-        'storefront.connect.webhook' => ['shop', 'storefront', 'edit'],
-        'storefront.connect.test' => ['shop', 'storefront', 'edit'],
+        // Connect Website holds shop credentials (API key, Woo
+        // connection, status mapping), so it sits behind the
+        // settings permission like Settings -> Website Integration
+        // (owner-only key): shop owner + platform admin in view-as
+        // pass, staff follow the settings rule, never storefront.
+        'storefront.connect' => ['shop', 'settings', 'view'],
+        'storefront.connect.key' => ['shop', 'settings', 'edit'],
+        'storefront.connect.webhook' => ['shop', 'settings', 'edit'],
+        'storefront.connect.test' => ['shop', 'settings', 'edit'],
         // Website integrations (Connect page sections). Credential
         // mutations are ownerOnly: API keys, the outbound webhook URL
         // and the WooCommerce connection hold shop credentials.
@@ -617,8 +622,8 @@ class RouteRegistry
         'integrations.woo.auth-start' => ['shop', 'storefront', 'edit', ['ownerOnly']],
         'integrations.woo.import-history' => ['shop', 'storefront', 'edit', ['ownerOnly']],
         'integrations.woo.destroy' => ['shop', 'storefront', 'delete', ['ownerOnly']],
-        'integrations.woo.status-map.show' => ['shop', 'storefront', 'view'],
-        'integrations.woo.status-map.update' => ['shop', 'storefront', 'edit'],
+        'integrations.woo.status-map.show' => ['shop', 'settings', 'view'],
+        'integrations.woo.status-map.update' => ['shop', 'settings', 'edit'],
         'integrations.product-mapping.index' => ['shop', 'storefront', 'view'],
         'integrations.product-mapping.search' => ['shop', 'storefront', 'view'],
         'integrations.product-mapping.match' => ['shop', 'storefront', 'edit'],

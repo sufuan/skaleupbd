@@ -32,10 +32,20 @@ class IntegrationHost
         return $this->pointsAvailable($businessId) > 0;
     }
 
-    /** WIRE 2: the business behind the logged-in seller. Adjust to however AppLayout pages resolve it. */
+    /**
+     * The shop this request is about, resolved the same way every
+     * other shop page resolves it (ShopContext): the seller's own
+     * business, or — for a platform admin inside view-as-seller —
+     * the viewed shop. Reading $user->business_id directly 403'd
+     * every integration endpoint for the admin in view-as (he
+     * belongs to no shop), including /storefront/connect, whose
+     * Woo state comes through WooConnectController::show().
+     * The id never comes from the request, so one shop can never
+     * reach another shop's connection through these endpoints.
+     */
     public function currentBusinessId(Request $request): int
     {
-        $id = (int) ($request->user()?->business_id ?? 0);
+        $id = \App\Support\ShopContext::id($request);
         abort_if($id <= 0, 403);
 
         return $id;
