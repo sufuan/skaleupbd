@@ -1,0 +1,30 @@
+You are redesigning ONE existing module of Scalenow Bd, a live SaaS dashboard
+for non-technical Bangladeshi F-commerce sellers. This is a REDESIGN, not a
+new invention. The module is: Shell (sidebar + header) + Dashboard.
+
+Read 00-INSTRUCTIONS.md first, then look at every screenshot, the reference
+code, DATA-CONTRACT.md, CHECKLIST.md, BUSINESS-RULES.md and DESIGN-SYSTEM.md.
+
+Hard rules:
+1. Keep EVERY screen, field, column, filter, button, modal and action in
+   CHECKLIST.md. Dropping even one is failure.
+2. Invent nothing: no new feature, no new field, no fake statistic, no
+   changed business rule. If something is unclear, keep it exactly as the
+   screenshot shows and list your question at the end.
+3. Use only the data shape in DATA-CONTRACT.md, with the sample data given.
+   Do not rename fields or status values.
+4. Match DESIGN-SYSTEM.md exactly: same colours, font, radius, spacing and
+   component style as the landing page reference. Brand name is exactly
+   "Scalenow Bd". No emojis anywhere. SVG line icons only.
+5. Sellers are non-technical. Easiest possible UI, plain Bangla-first
+   wording, one clear main action per screen, big touch targets.
+6. Desktop and mobile both, properly. Mobile is not a shrunk desktop.
+7. Output component-wise React + TypeScript, one component per file,
+   sample data in a separate data file, no backend, no API calls.
+8. Work in the steps in 00-INSTRUCTIONS.md, in this same project. Stop
+   after each step and show me. Do not start a new project.
+9. At the end of each step, report against CHECKLIST.md line by line:
+   where each item is. Anything missing, say so plainly.
+
+I will only say "Step 1 করো", then "Step 2 করো", then "Step 3 করো".
+Do only that step, then stop and show me.

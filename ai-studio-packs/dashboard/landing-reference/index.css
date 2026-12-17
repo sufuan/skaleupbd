@@ -1,0 +1,176 @@
+@import "tailwindcss";
+
+@theme {
+  /* Core Scalenow Bd Brand Palette anchored in #411550 */
+  --color-plum-950: #1C0823;
+  --color-plum-900: #2A0D35;
+  --color-plum-800: #411550;
+  --color-plum-700: #571D6B;
+  --color-plum-600: #6F2A87;
+  --color-plum-200: #E5D7EE;
+  --color-plum-100: #F4EEF8;
+  --color-plum-50: #FAF7FC;
+
+  /* Single Semantic Accent (Money / Confirmed / Delivered) */
+  --color-mint-700: #0B6E4B;
+  --color-mint-600: #0F8A5F;
+  --color-mint-100: #E5F6EE;
+
+  /* Font Stacks */
+  --font-bn: "Hind Siliguri", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-en: "Plus Jakarta Sans", "Hind Siliguri", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-bn);
+    color: var(--color-plum-950);
+    background-color: #FCFBFD;
+  }
+
+  html[lang="en"] {
+    font-family: var(--font-en);
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+
+  button, a {
+    cursor: pointer;
+  }
+
+  section[id] {
+    scroll-margin-top: 5rem;
+  }
+}
+
+/* Architectural subtle millimeter grid backdrop */
+.bg-architectural-grid {
+  background-image:
+    linear-gradient(to right, rgba(65, 21, 80, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(65, 21, 80, 0.045) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+/* Primary CTA specular light sweep on hover */
+.btn-plum-sweep {
+  position: relative;
+  overflow: hidden;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.btn-plum-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-110%) skewX(-18deg);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.22),
+    transparent
+  );
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.btn-plum-sweep:hover::after {
+  transform: translateX(115%) skewX(-18deg);
+}
+
+.btn-plum-sweep:hover {
+  transform: translateY(-1px);
+}
+
+.btn-plum-sweep:active {
+  transform: translateY(0);
+}
+
+/* Smooth compositor-only animations for the living Hero Command Desk */
+@keyframes waveBar {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes beatProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes cardFloatIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ringHalo {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.95);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+}
+
+.animate-wave-bar {
+  transform-origin: bottom;
+  will-change: transform;
+  animation: waveBar 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-beat-progress {
+  transform-origin: left;
+  will-change: transform;
+  animation: beatProgress 4800ms linear forwards;
+}
+
+.animate-card-in {
+  animation: cardFloatIn 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-ring-halo {
+  will-change: transform, opacity;
+  animation: ringHalo 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-wave-bar,
+  .animate-beat-progress,
+  .animate-card-in,
+  .animate-ring-halo {
+    animation: none !important;
+  }
+
+  .btn-plum-sweep,
+  .btn-plum-sweep::after {
+    transition: none !important;
+  }
+}

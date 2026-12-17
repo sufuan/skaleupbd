@@ -1,0 +1,35 @@
+/* Extracted verbatim from resources/css/skaleup.css (8cd2113) */
+/* Scalenow Bd — app design system (ported from the approved prototype) */
+:root{
+  --acc:#411550; --acc2:#5b2a86; --ink:#221631; --mut:#7a6f8c; --line:#d8cbee;
+  --bg:#f7f4fa; --card:#fff; --ok:#12805c; --warn:#b45309; --bad:#c22727;
+  --chip:#f1eaf9; --rad:14px; --donut-track:#efe9f8;
+  /* theme pairs for component inline styles: light value = the literal the
+     components used before, dark value is set in the dark :root block */
+  --acc-fill:#411550; --acc-ink:#411550; --field-bg:#fff; --field-line:#b7a6d9;
+  --tgl-bg:#f3f4f6; --tgl-ink:#374151; --sel-bg:#F4EDF7;
+  --note-bg:#FFFBEB; --note-line:#FDE68A; --note-ink:#92400e;
+  --mut-ink:#64748B; --faint-ink:#94A3B8; --code-bg:#F7F2FA; --code-line:#E7DEF0;
+  --track-bg:#F9FAFB; --track-line:#E5E7EB; --card-line:#EEF2F7; --dash-line:#D8CFE4;
+  --lock-ink:#7A5200; --pg-ink:#42174F; --fld-line:#E2E8F0; --lock-line:#F0DFA8;
+  --head-ink:#1E293B; --sf-line:#D9CDE4;
+}
+*{box-sizing:border-box}
+body{font-family:ui-sans-serif,system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--ink);background:var(--bg)}
+a{color:inherit;text-decoration:none}
+button{font:inherit;cursor:pointer;background:none;border:none;color:inherit}
+
+/* ---------- shell ---------- */
+
+/* dark tokens, source lines 306-316 */
+:root[data-theme="dark"]{
+  --bg:#16101f; --card:#211831; --line:#3a2c50; --ink:#f0eaf8; --mut:#a894c4; --chip:#2e2145;
+  --donut-track:#2e2145;
+  --acc-fill:#5b2a86; --acc-ink:#c9a7eb; --field-bg:#241839; --field-line:#3a2c50;
+  --tgl-bg:#2e2145; --tgl-ink:#d9cdee; --sel-bg:#2a1e40;
+  --note-bg:#352a12; --note-line:#7a5a17; --note-ink:#f2b25c;
+  --mut-ink:#a894c4; --faint-ink:#8d7ab0; --code-bg:#241839; --code-line:#3a2c50;
+  --track-bg:#241839; --track-line:#3a2c50; --card-line:#3a2c50; --dash-line:#4a3566;
+  --lock-ink:#f2b25c; --pg-ink:#d9cdee; --fld-line:#3a2c50; --lock-line:#7a5a17;
+  --head-ink:#f0eaf8; --sf-line:#3a2c50;
+}

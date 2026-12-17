@@ -1,0 +1,18 @@
+/* EcomDrive sidebar: 268px, lavender active pill, 64px icon rail */
+.sb{width:268px}
+.sb .nav-item.act{background:#EDE9FE;color:#6D28D9;font-weight:700}
+.sb-plan{margin:12px;border:1px solid #EDE9FE;background:linear-gradient(180deg,#FDFBFF,#F5F0FF);border-radius:12px;padding:14px}
+.sb-plan .pl{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#94A3B8}
+.sb-plan .pv{font-size:20px;font-weight:800;color:#411550;margin:2px 0}
+.sb-plan .ps{font-size:12.5px;color:#64748B;margin-bottom:10px}
+.sb-plan a{display:inline-flex;background:#6D28D9;color:#fff;border-radius:9px;padding:8px 14px;font-size:13px;font-weight:700}
+.sb-collapse{display:flex;align-items:center;gap:10px;width:calc(100% - 16px);margin:2px 8px;padding:8px 14px;border-radius:9px;font-size:13.5px;color:#64748B;text-align:left}
+.sb-collapse:hover{background:#F8F7FB}
+@media(min-width:1024px){
+ .sb.rail{width:64px;overflow-x:hidden}
+ .sb.rail .nav-sec,.sb.rail .sub-items,.sb.rail .sb-search,.sb.rail .chev,.sb.rail .badge,.sb.rail .sb-plan{display:none}
+ .sb.rail .nav-item{font-size:0;justify-content:center;padding:10px 0}
+ .sb.rail .sb-ws{justify-content:center;padding:16px 0 10px}
+ .sb.rail .sb-ws>div:not(.sb-ava),.sb.rail .sb-ws .chev{display:none}
+ .sb.rail .sb-collapse{font-size:0;justify-content:center}
+}
