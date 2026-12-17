@@ -222,6 +222,7 @@ class RouteRegistry
         'settings.templates' => ['shop', 'settings', 'edit'],
         'settings.orderToggles' => ['shop', 'settings', 'edit'],
         'settings.autoApprove' => ['shop', 'settings', 'edit'],
+        'settings.orderArchive' => ['shop', 'settings', 'edit'],
         'settings.inventory' => ['shop', 'settings', 'edit'],
         'settings.finance' => ['shop', 'settings', 'edit'],
         'settings.marketingSms' => ['shop', 'settings', 'edit'],
@@ -305,6 +306,8 @@ class RouteRegistry
         'orders.sms' => ['shop', 'orders', 'edit'],
         'orders.block' => ['shop', 'orders', 'edit'],
         'orders.refundAdvance' => ['shop', 'orders', 'edit'],
+        'orders.archive' => ['shop', 'orders', 'edit'],
+        'orders.unarchive' => ['shop', 'orders', 'edit'],
         'orders.destroy' => ['shop', 'orders', 'delete'],
         'orders.invoice' => ['shop', 'orders', 'view'],
         // ------------------------------------------------ shop: call center (M8)

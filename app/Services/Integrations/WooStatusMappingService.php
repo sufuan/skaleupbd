@@ -52,6 +52,14 @@ class WooStatusMappingService
         'cancelled'      => 'Cancelled',
         'refunded'       => 'Cancelled',
         'failed'         => 'Incomplete',
+        // Universal call-outcome customs (any seller's plugin, owner
+        // 2026-12-17): the customer was not reached, so the order is
+        // still waiting for confirmation - Pending, never cancelled.
+        'no-answer'      => 'Pending',
+        'phone-off'      => 'Pending',
+        'call-later'     => 'Pending',
+        // WooCommerce Blocks abandoned checkout: never completed.
+        'checkout-draft' => 'Incomplete',
     ];
 
     /** Woo core statuses, always offered even before a store fetch. */
@@ -232,6 +240,37 @@ class WooStatusMappingService
         return ['statuses' => $rows, 'fetched' => true];
     }
 
+    // ------------------------------------------------------------------ origin badge
+
+    /**
+     * Small origin mark shown beside our status on the order list and
+     * detail page (owner 2026-12-17, universal for every seller): when
+     * the order came from WooCommerce and the store's raw status says
+     * something our status does not (call-confirmed behind Processing,
+     * shipping behind Shipped), return its human label so the UI can
+     * print "WooCommerce · Call Confirmed" in small text beside ours.
+     * Null when there is no Woo origin or the raw status is the same
+     * word as ours (pending behind Pending adds nothing).
+     *
+     * @return array{slug:string,label:string}|null
+     */
+    public static function originBadge(?string $rawWooStatus, string $ourStatus): ?array
+    {
+        if ($rawWooStatus === null || trim($rawWooStatus) === '') {
+            return null;
+        }
+        $slug = self::slug($rawWooStatus);
+        if (! self::isValidSlug($slug)) {
+            return null;
+        }
+        $label = ucwords(str_replace(['-', '_'], ' ', $slug));
+        if (strcasecmp($label, $ourStatus) === 0) {
+            return null;
+        }
+
+        return ['slug' => $slug, 'label' => $label];
+    }
+
     // ------------------------------------------------------------------ suggestions
 
     /**
@@ -244,13 +283,13 @@ class WooStatusMappingService
         $hay = strtolower($slug . ' ' . $name);
         $rules = [
             'On Hold'    => ['on-hold', 'on hold', 'hold', 'waiting', 'awaiting'],
-            'Incomplete' => ['failed', 'incomplete', 'abandoned', 'unpaid'],
+            'Incomplete' => ['failed', 'incomplete', 'abandoned', 'unpaid', 'checkout-draft', 'checkout draft', 'draft'],
             'Shipped'    => ['shipping', 'shipped', 'dispatch', 'courier', 'in-transit', 'in transit', 'on-the-way', 'out-for-delivery'],
             'Delivered'  => ['completed', 'delivered', 'complete'],
             'Returned'   => ['returned', 'return', 'rto'],
             'Cancelled'  => ['cancelled', 'canceled', 'cancel', 'refunded', 'refund'],
             'Processing' => ['call-confirmed', 'confirmed', 'confirm', 'ready-to-ship', 'ready to ship', 'processing', 'packing', 'packed'],
-            'Pending'    => ['pending', 'new-order', 'new order'],
+            'Pending'    => ['pending', 'new-order', 'new order', 'no-answer', 'no answer', 'phone-off', 'phone off', 'call-later', 'call later', 'not-reachable', 'unreachable', 'no-response', 'no response'],
         ];
         foreach ($rules as $ours => $needles) {
             foreach ($needles as $needle) {

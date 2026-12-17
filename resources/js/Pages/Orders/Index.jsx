@@ -1,12 +1,12 @@
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 import { STATUS_PILL, SuccessCell, fmt } from './ui';
 import CallPanel from '@/Components/CallPanel';
 import SendCourierModal from '@/Components/SendCourierModal';
 
-const TABS = ['All', 'Pending', 'Processing', 'Shipped', 'Delivered', 'Returned', 'Cancelled', 'Incomplete', 'Pending Return', 'Pending Cancel', 'Lost'];
+const TABS = ['All', 'Pending', 'Processing', 'Shipped', 'Delivered', 'Returned', 'Cancelled', 'Incomplete', 'Pending Return', 'Pending Cancel', 'Lost', 'Archived'];
 
 // The Call Center chips from the prototype's Web Order List: they
 // filter the list by this order's own PBX call history.
@@ -25,6 +25,7 @@ const I = {
     copy: <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>,
     dl: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>,
     open: <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><path d="M15 3h6v6" /><path d="M10 14L21 3" /></svg>,
+    trash: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /></svg>,
     phoneBtn: <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" /></svg>,
 };
 
@@ -106,6 +107,11 @@ function OrderStatusCell({ o, onSend }) {
                 ))}
             </select>
             {sub && <span style={subStyle}>{sub}</span>}
+            {o.woo_status_label && (
+                <span className="woo-origin-badge" title={`${t('WooCommerce')} · ${o.woo_status_label}`}>
+                    {t('WooCommerce')} · {o.woo_status_label}
+                </span>
+            )}
             {o.status === 'Processing' && (o.booking_status === 'failed'
                 ? <button className="btn" style={{ background: '#DC2626', color: '#fff', borderColor: '#DC2626', padding: '5px 8px', fontSize: 12, marginTop: 6, whiteSpace: 'nowrap' }}
                     onClick={() => router.post(`/delivery/${o.id}/retry`, {}, { preserveScroll: true })}>{t('Retry')}</button>
@@ -176,6 +182,9 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
     const [bulkStatus, setBulkStatus] = useState('Processing');
     const [callTarget, setCallTarget] = useState(null);
     const [sendOrder, setSendOrder] = useState(null);
+    const [deleteTarget, setDeleteTarget] = useState(null);
+    const canDelete = !!usePage().props.auth?.permission_ticks?.orders?.delete;
+    const canEditOrders = !!usePage().props.auth?.permission_ticks?.orders?.edit;
     const applyBulk = () => {
         if (bulkStatus === 'Cancelled' && !window.confirm(t('Cancel all selected orders?'))) return;
         router.post('/orders/bulk-status', { ids: selected, status: bulkStatus }, { preserveScroll: true, onSuccess: () => setSelected([]) });
@@ -289,8 +298,21 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                                                 {o.advance > 0 ? `${t('Advance')} ${fmt(o.advance)}` : t('Full COD')}
                                             </span></td>
                                         <td><span style={{ display: 'block', overflow: 'hidden' }}><SuccessCell fraud={o.fraud} /></span></td>
-                                        <td><span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                                        <td><span style={{ display: 'inline-flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
                                             <Link className="open-btn" href={`/orders/${o.id}`}>{t('Open')} {I.open}</Link>
+                                            {canEditOrders && o.status === 'Delivered' && !o.archived && (
+                                                <button type="button" className="mini-btn" style={{ width: 'auto', fontSize: 12 }}
+                                                    onClick={() => router.post(`/orders/${o.id}/archive`, {}, { preserveScroll: true })}>{t('Archive')}</button>
+                                            )}
+                                            {canEditOrders && o.archived && (
+                                                <button type="button" className="mini-btn" style={{ width: 'auto', fontSize: 12 }}
+                                                    onClick={() => router.post(`/orders/${o.id}/unarchive`, {}, { preserveScroll: true })}>{t('Unarchive')}</button>
+                                            )}
+                                            {canDelete && ['Pending', 'Incomplete', 'Processing', 'Cancelled'].includes(o.status)
+                                                && !['booked', 'sending', 'queued'].includes(o.booking_status) && (
+                                                <button type="button" className="mini-btn" title={t('Delete Order')} aria-label={t('Delete Order')}
+                                                    style={{ color: '#DC2626' }} onClick={() => setDeleteTarget(o)}>{I.trash}</button>
+                                            )}
                                         </span></td>
                                     </tr>
                                 ))}
@@ -316,6 +338,20 @@ export default function Index({ rows, counts, filters, pagination, pendingCount,
                     </div>
                 </div>
             </div>
+
+            {deleteTarget && (
+                <div className="overlay" onClick={() => setDeleteTarget(null)}>
+                    <div className="modal" onClick={(e) => e.stopPropagation()}>
+                        <h3>{t('Delete this order?')}</h3>
+                        <p className="sm" style={{ marginTop: 8 }}>{deleteTarget.invoice} {t('will be removed from the order list. The deletion is recorded in Settings → Deletion Logs, where it can be restored. Points are never refunded. If this order came from WooCommerce, it will NOT be deleted on your WooCommerce site — only here in Scalenow Bd.')}</p>
+                        <div className="flex mt16" style={{ justifyContent: 'flex-end' }}>
+                            <button className="btn" onClick={() => setDeleteTarget(null)}>{t('Cancel')}</button>
+                            <button className="btn" style={{ background: 'var(--bad)', color: '#fff', borderColor: 'var(--bad)' }}
+                                onClick={() => router.delete(`/orders/${deleteTarget.id}`, { data: { reason: 'Deleted from order list' }, preserveScroll: true, onSuccess: () => setDeleteTarget(null) })}>{t('Delete Order')}</button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {callTarget && <CallPanel target={callTarget} onClose={() => setCallTarget(null)} />}
 

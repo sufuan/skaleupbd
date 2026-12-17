@@ -118,6 +118,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/templates', [SettingsController::class, 'updateTemplates'])->name('settings.templates');
     Route::post('/settings/order-toggles', [SettingsController::class, 'updateOrderToggles'])->name('settings.orderToggles');
     Route::post('/settings/auto-approve', [SettingsController::class, 'updateAutoApprove'])->name('settings.autoApprove');
+    Route::post('/settings/order-archive', [SettingsController::class, 'updateOrderArchive'])->name('settings.orderArchive');
     Route::post('/settings/inventory', [SettingsController::class, 'updateInventory'])->name('settings.inventory');
     Route::post('/settings/finance', [SettingsController::class, 'updateFinance'])->name('settings.finance');
     Route::post('/settings/marketing-sms', [SettingsController::class, 'updateMarketingSms'])->name('settings.marketingSms');
@@ -196,6 +197,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/orders/{order}/sms', [OrderController::class, 'sendSms'])->name('orders.sms');
     Route::post('/orders/{order}/block', [OrderController::class, 'block'])->name('orders.block');
     Route::post('/orders/{order}/refund-advance', [OrderController::class, 'refundAdvance'])->name('orders.refundAdvance');
+    Route::post('/orders/{order}/archive', [OrderController::class, 'archive'])->name('orders.archive');
+    Route::post('/orders/{order}/unarchive', [OrderController::class, 'unarchive'])->name('orders.unarchive');
     Route::delete('/orders/{order}', [OrderController::class, 'destroy'])->name('orders.destroy');
     Route::get('/orders/{order}/invoice', [OrderController::class, 'invoice'])->name('orders.invoice');
 

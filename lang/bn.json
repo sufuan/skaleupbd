@@ -4527,5 +4527,21 @@
     "Fetch statuses from my store again": "আমার দোকান থেকে স্ট্যাটাস আবার আনুন",
     "Fetching...": "আনা হচ্ছে...",
     "Could not fetch statuses from your store just now. Showing the last saved list.": "এই মুহূর্তে আপনার দোকান থেকে স্ট্যাটাস আনা যায়নি। আগের সেভ করা তালিকাই দেখানো হচ্ছে।",
-    "Processing (Ready to Ship)": "Processing (Ready to Ship)"
+    "Processing (Ready to Ship)": "Processing (Ready to Ship)",
+    "will be removed from the order list. The deletion is recorded in Settings → Deletion Logs, where it can be restored. Points are never refunded. If this order came from WooCommerce, it will NOT be deleted on your WooCommerce site — only here in Scalenow Bd.": "অর্ডার তালিকা থেকে মুছে যাবে। মোছার রেকর্ড Settings → Deletion Logs-এ থাকবে, সেখান থেকে ফিরিয়ে আনা যাবে। Point কখনো ফেরত হয় না। এই অর্ডার WooCommerce থেকে এসে থাকলে আপনার WooCommerce site-এ মুছবে না — শুধু এখানে Scalenow Bd-তে মুছবে।",
+    "This order cannot be deleted. Shipped, Delivered, Returned or courier-booked orders stay for the money and courier record.": "এই অর্ডার মোছা যাবে না। Shipped, Delivered, Returned বা courier-এ booking করা অর্ডার টাকা আর courier রেকর্ডের জন্য থেকে যায়।",
+    "Archived": "Archive করা",
+    "Archive": "Archive করুন",
+    "Unarchive": "Archive থেকে ফেরান",
+    "Archive Order": "Order archive করুন",
+    "Unarchive Order": "Order archive থেকে ফেরান",
+    "Only a Delivered order can be archived.": "শুধু Delivered order archive করা যাবে।",
+    "Order :invoice archived": "Order :invoice archive হয়েছে",
+    "Order :invoice moved back to the order list": "Order :invoice আবার order list-এ ফিরেছে",
+    "Order archive settings saved": "Order archive setting save হয়েছে",
+    "Order Archive": "Order Archive",
+    "Delivered orders move out of the order list after this many days. Nothing is deleted - money, reports and success rate stay exactly the same, and archived orders are under the Archived tab.": "Delivered order এত দিন পর order list থেকে সরে যাবে। কিছুই delete হবে না — টাকা, report আর success rate ঠিক আগের মতোই থাকবে, archive করা order Archived tab-এ পাবেন।",
+    "Auto-archive delivered orders": "Delivered order নিজে থেকে archive",
+    "Counted from the delivery date": "Delivery-র তারিখ থেকে হিসাব",
+    "Archive after days": "কত দিন পর archive"
 }

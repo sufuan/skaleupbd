@@ -1178,9 +1178,10 @@ function DeletionLogs({ m2 }) {
     );
 }
 
-function AdvancedSections({ m2, autoApprove }) {
+function AdvancedSections({ m2, autoApprove, orderArchive }) {
     const [adv, setAdv] = useSyncedState(m2.advanced || { invoice_show_sku: true, default_source: '', auto_call_enabled: false });
     const [aa, setAa] = useSyncedState(autoApprove || { enabled: true, threshold: 60 });
+    const [oa, setOa] = useSyncedState(orderArchive || { enabled: true, days: 30 });
     const visibleSources = (m2.sources || []).filter((s) => s.is_visible);
     return (<>
         <div className="card mb12"><h3>{t('Order Creation & Invoice')}</h3><div className="card-sub">{t('Defaults the New Order form and the printed invoice start with')}</div>
@@ -1212,6 +1213,16 @@ function AdvancedSections({ m2, autoApprove }) {
             </div>
             <div className="flex mt16"><span className="spacer" /><button type="button" className="btn pri" onClick={() => router.post('/settings/auto-approve', { auto_approve_enabled: !!aa.enabled, auto_approve_threshold: Number(aa.threshold) || 60 }, { preserveScroll: true })}>{t('Save Changes')}</button></div>
         </div>
+        <div className="card mb12"><h3>{t('Order Archive')}</h3><div className="card-sub">{t('Delivered orders move out of the order list after this many days. Nothing is deleted - money, reports and success rate stay exactly the same, and archived orders are under the Archived tab.')}</div>
+            <div className="conn-row">
+                <div style={{ flex: 1 }}><div className="b">{t('Auto-archive delivered orders')}</div><div className="sm mut">{t('Counted from the delivery date')}</div></div>
+                <input className="inp" type="number" min="1" max="3650" style={{ maxWidth: 90 }} value={oa.days}
+                    onChange={(e) => setOa({ ...oa, days: e.target.value })} aria-label={t('Archive after days')} />
+                <span className="sm mut">{t('days')}</span>
+                <button type="button" className={`switch ${oa.enabled ? 'on' : ''}`} aria-label="Auto-archive delivered orders" onClick={() => setOa({ ...oa, enabled: !oa.enabled })} />
+            </div>
+            <div className="flex mt16"><span className="spacer" /><button type="button" className="btn pri" onClick={() => router.post('/settings/order-archive', { auto_archive_enabled: !!oa.enabled, auto_archive_days: Number(oa.days) || 30 }, { preserveScroll: true })}>{t('Save Changes')}</button></div>
+        </div>
         <div className="card mb12"><h3>{t('Maintenance')}</h3><div className="card-sub">{t('Safe housekeeping actions for this shop - nothing here deletes orders or products')}</div>
             <div className="conn-row">
                 <div style={{ flex: 1 }}><div className="b">{t('Clear Cache')}</div><div className="sm mut">{t('Drops this shop\'s cached settings and summary figures so every screen re-reads fresh values')}</div></div>
@@ -1226,7 +1237,7 @@ function AdvancedSections({ m2, autoApprove }) {
 }
 
 
-function Security({ tab, totpEnabled, totpEnrolled, m2, devices = null, hasShop = true, isPlatform = false, viewing = false, autoApprove = null }) {
+function Security({ tab, totpEnabled, totpEnrolled, m2, devices = null, hasShop = true, isPlatform = false, viewing = false, autoApprove = null, orderArchive = null }) {
     if (tab === 'records') return <><DeletionLogs m2={m2} />
             <div className="card"><h3>{t('Settings Change History')}</h3><div className="card-sub">{t('Who changed which setting, and when - record only, no rollback (v1)')}</div>
                 <table className="tbl"><thead><tr><th>{t('Setting')}</th><th>{t('Change')}</th><th>{t('By')}</th><th>{t('When')}</th></tr></thead>
@@ -1262,7 +1273,7 @@ function Security({ tab, totpEnabled, totpEnrolled, m2, devices = null, hasShop 
                     <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Require Device Approval')}</div><div className="sm mut">{t('A new device cannot enter until an admin approves it')}</div>{hasShop && !devices?.can_manage && <div className="sm mut">{t('Only the shop owner can change this')}</div>}</div><button type="button" className={`switch ${devices?.require_device_approval ? 'on' : ''}`} disabled={!hasShop || !devices?.can_manage} onClick={() => router.post('/settings/devices/toggle', { enabled: !devices?.require_device_approval }, { preserveScroll: true })} aria-label="toggle require device approval" style={(!hasShop || !devices?.can_manage) ? { opacity: .5, cursor: 'not-allowed' } : undefined} /></div>
                     <div className="conn-row"><div style={{ flex: 1 }}><div className="b" style={{ color: 'var(--bad)' }}>{t('Reset Shop Data')}</div><div className="sm mut">{t('Every order and product will be deleted - this cannot be undone')}</div><div className="sm mut">{t('Module is not developed yet')}</div></div><button className="btn" disabled style={{ color: 'var(--bad)', borderColor: '#f0caca', opacity: .5, cursor: 'not-allowed' }}>{t('Reset')}</button></div>
                 </div>
-                {hasShop ? <><AdvancedSections m2={m2} autoApprove={autoApprove} /><OrderTogglesForm m2={m2} /><InventorySettingsForm m2={m2} /><FinanceSettingsForm m2={m2} /></> : <ShopScopeNotice />}
+                {hasShop ? <><AdvancedSections m2={m2} autoApprove={autoApprove} orderArchive={orderArchive} /><OrderTogglesForm m2={m2} /><InventorySettingsForm m2={m2} /><FinanceSettingsForm m2={m2} /></> : <ShopScopeNotice />}
             </>
         );
     }
@@ -1562,7 +1573,7 @@ function RegistrationVerificationForm({ registration }) {
     );
 }
 
-export default function SettingsIndex({ group: initial = 'home', totpEnabled = false, totpEnrolled = false, devices = null, m2, couriers, autoApprove = null, ai, isPlatform = false, hasShop = true, packagesData = null, channels = null, myChannels = null, channelsPlatform = false, paymentGateway = null, platformPaymentGateway = null, home = null, integration = null, woo = null, pixel = null, staffRoles = null }) {
+export default function SettingsIndex({ group: initial = 'home', totpEnabled = false, totpEnrolled = false, devices = null, m2, couriers, autoApprove = null, orderArchive = null, ai, isPlatform = false, hasShop = true, packagesData = null, channels = null, myChannels = null, channelsPlatform = false, paymentGateway = null, platformPaymentGateway = null, home = null, integration = null, woo = null, pixel = null, staffRoles = null }) {
     const viewing = !!usePage().props.viewAs;
     const groups = [
         ...GROUPS,
@@ -1621,7 +1632,7 @@ export default function SettingsIndex({ group: initial = 'home', totpEnabled = f
             {group === 'api' && <Api tab={tab} couriers={couriers} autoApprove={autoApprove} channels={channels} myChannels={myChannels} channelsPlatform={channelsPlatform} channelsReadOnly={viewing} paymentGateway={paymentGateway} platformPaymentGateway={platformPaymentGateway} integration={integration} woo={woo} pixel={pixel} hasShop={hasShop} m2={m2} onGo={go} />}
             {group === 'calls' && (hasShop ? <Calls tab={tab} m2={m2} /> : <ShopScopeNotice />)}
             {group === 'ai' && <Ai tab={tab} ai={ai} hasShop={hasShop} />}
-            {group === 'security' && <Security tab={tab} totpEnabled={totpEnabled} totpEnrolled={totpEnrolled} devices={devices} m2={m2} hasShop={hasShop} isPlatform={isPlatform} viewing={viewing} autoApprove={autoApprove} />}
+            {group === 'security' && <Security tab={tab} totpEnabled={totpEnabled} totpEnrolled={totpEnrolled} devices={devices} m2={m2} hasShop={hasShop} isPlatform={isPlatform} viewing={viewing} autoApprove={autoApprove} orderArchive={orderArchive} />}
             {group === 'packages' && isPlatform && <PackagesSettings data={packagesData} />}
             {group === 'staff' && staffRoles?.can_manage && <StaffRoles data={staffRoles} />}
             {group === 'features' && (hasShop ? <FeaturesMenu m2={m2} /> : <ShopScopeNotice />)}

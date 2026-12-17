@@ -2062,3 +2062,7 @@ textarea.ccx-fld{height:auto;padding:9px 12px}
 .odx-src-ic{width:30px;height:30px;border-radius:50%;border:1.5px solid #E5E7EB;background:#fff;font-weight:700;font-size:12px;cursor:pointer;color:#64748B}
 .odx-src-ic.on{background:#411550;color:#fff;border-color:#411550}
 button.odx-toggle{border:none;cursor:pointer;padding:0}
+
+/* WooCommerce origin mark beside our status (owner 2026-12-17) */
+.woo-origin-badge{display:inline-block;margin-top:3px;font-size:10.5px;font-weight:600;color:#5b4a68;background:#F3EEF7;border:1px solid #E3D9EE;border-radius:999px;padding:1px 7px;white-space:nowrap}
+.woo-origin-chip{font-size:11.5px}

@@ -8,6 +8,7 @@ Schedule::command('ai:process-pending')->everyMinute();
 Schedule::command('workinbox:run')->everyFiveMinutes();
 Schedule::command('pricing:expire-cycles')->daily();
 Schedule::command('storefront:lapse-sweep')->daily();
+Schedule::command('orders:auto-archive')->daily()->withoutOverlapping();
 Schedule::command('growth:rollup')->everyFifteenMinutes();
 Schedule::command('growth:tasks')->hourly();
 Schedule::command('growth:reconcile')->daily();
@@ -109,6 +110,11 @@ Artisan::command('pbx:maintain', function () {
     }
     $this->comment("PBX maintain: {$reaped} stuck call(s) closed, {$tick['queued']} queued, {$tick['dialed']} dialled, {$synced} seat(s) synced, {$pulled} event(s) pulled, {$dirEntries} directory entries");
 })->purpose('Call Center engine upkeep: close stuck calls, run auto calls, sync browser-phone seats');
+
+Artisan::command('orders:auto-archive', function () {
+    $stats = app(\App\Services\OrderArchiveService::class)->sweep();
+    $this->comment('Order auto-archive: '.json_encode($stats));
+})->purpose('Archive Delivered orders past each shop\'s archive age (visibility only, money untouched)');
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());

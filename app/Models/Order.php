@@ -20,6 +20,7 @@ class Order extends Model
         'approved_at' => 'datetime',
         'shipped_at' => 'datetime',
         'delivered_at' => 'datetime',
+        'archived_at' => 'datetime',
         'returned_at' => 'datetime',
         'courier_checked_at' => 'datetime',
         'notify_date' => 'date',

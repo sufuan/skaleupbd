@@ -18,6 +18,7 @@ use App\Services\TokenService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class WooStatusMappingTest extends TestCase
@@ -306,5 +307,57 @@ class WooStatusMappingTest extends TestCase
             'pushMap' => ['Shipped' => 'no-such-status'],
         ]);
         $bad->assertStatus(422);
+    }
+
+    // ------------------------------------------------------------------ origin badge + universal customs
+
+    public function test_universal_call_outcome_and_draft_defaults_for_any_seller(): void
+    {
+        $in = WooStatusMappingService::effectiveInboundMap(null);
+        $this->assertSame('Pending', $in['no-answer']);
+        $this->assertSame('Pending', $in['phone-off']);
+        $this->assertSame('Pending', $in['call-later']);
+        $this->assertSame('Incomplete', $in['checkout-draft']);
+        // Name-based suggestion covers the same customs on any store,
+        // even before the seller saves a mapping.
+        $this->assertSame('Pending', WooStatusMappingService::suggestInbound('no-answer', 'No Answer'));
+        $this->assertSame('Pending', WooStatusMappingService::suggestInbound('phone-off', 'Phone Off'));
+        $this->assertSame('Pending', WooStatusMappingService::suggestInbound('call-later', 'Call Later'));
+        $this->assertSame('Incomplete', WooStatusMappingService::suggestInbound('checkout-draft', 'Checkout Draft'));
+        // Imported call-outcome orders land Pending, not unmapped.
+        $conn = $this->makeConnection();
+        $orderId = $this->import($conn, 9081, 'no-answer');
+        $this->assertSame('Pending', Order::find($orderId)->status);
+        $this->assertFalse((bool) $this->extRow($conn, 9081)->status_unmapped);
+    }
+
+    public function test_origin_badge_only_when_raw_woo_status_differs(): void
+    {
+        $this->assertSame(['slug' => 'call-confirmed', 'label' => 'Call Confirmed'],
+            WooStatusMappingService::originBadge('call-confirmed', 'Processing'));
+        $this->assertSame('Shipping', WooStatusMappingService::originBadge('wc-shipping', 'Shipped')['label']);
+        $this->assertNull(WooStatusMappingService::originBadge('pending', 'Pending'));
+        $this->assertNull(WooStatusMappingService::originBadge(null, 'Pending'));
+        $this->assertNull(WooStatusMappingService::originBadge('', 'Pending'));
+    }
+
+    public function test_order_list_and_detail_carry_woo_origin_badge(): void
+    {
+        $conn = $this->makeConnection();
+        $owner = $this->owner();
+        $orderId = $this->import($conn, 9091, 'call-confirmed');
+
+        $this->actingAs($owner)->get('/orders')->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Orders/Index')
+                ->where('rows.0.status', 'Processing')
+                ->where('rows.0.woo_status', 'call-confirmed')
+                ->where('rows.0.woo_status_label', 'Call Confirmed'));
+
+        $this->actingAs($owner)->get("/orders/{$orderId}")->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Orders/Show')
+                ->where('order.woo_status', 'call-confirmed')
+                ->where('order.woo_status_label', 'Call Confirmed'));
     }
 }

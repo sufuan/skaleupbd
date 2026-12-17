@@ -71,7 +71,7 @@ class OrderController extends Controller
             })->all();
     }
 
-    private function row(Order $o, ?array $liveFraud = null, ?array $sourceLabels = null, ?array $fraudCounts = null, ?array $callState = null, ?string $noteText = null): array
+    private function row(Order $o, ?array $liveFraud = null, ?array $sourceLabels = null, ?array $fraudCounts = null, ?array $callState = null, ?string $noteText = null, ?string $wooRawStatus = null): array
     {
         $fraud = $liveFraud ?? ['rate' => $o->fraud_rate, 'verdict' => $o->fraud_verdict, 'note' => $o->fraud_note];
         // The Success cell prints "delivered / orders" for the phone — the
@@ -123,6 +123,11 @@ class OrderController extends Controller
             'source' => $o->source,
             'source_label' => $sourceLabel,
             'status' => $o->status,
+            // WooCommerce origin mark (owner 2026-12-17, universal):
+            // small "WooCommerce · Call Confirmed" beside our status
+            // when the store's raw status differs from ours.
+            'woo_status' => ($badge = \App\Services\Integrations\WooStatusMappingService::originBadge($wooRawStatus, $o->status)) ? $badge['slug'] : null,
+            'woo_status_label' => $badge['label'] ?? null,
             // The list's Status/Courier columns: where the order stands
             // right now (sub-status, booking state, courier + tracking).
             'processing_status' => $o->processing_status,
@@ -152,6 +157,7 @@ class OrderController extends Controller
             // The detail page toggle reads this; without it the saved
             // value never came back and reload always showed off.
             'cross_sale' => (bool) $o->cross_sale,
+            'archived' => $o->archived_at !== null,
         ];
     }
 
@@ -167,12 +173,23 @@ class OrderController extends Controller
         // 2026-12-10) - this list and its counts cover the rest.
         $base = Order::where('business_id', $biz)
             ->where(fn ($q) => $q->where('source', '!=', 'POS')->orWhereNull('source'));
-        $counts = ['All' => (clone $base)->count()];
+        // Archive (owner 2026-12-17): archived Delivered orders leave
+        // the default list and its counts; the Archived tab is their
+        // home. Visibility only - no money/report query reads this.
+        $hasArchive = \Illuminate\Support\Facades\Schema::hasColumn('orders', 'archived_at');
+        $live = $hasArchive ? (clone $base)->whereNull('archived_at') : clone $base;
+        $counts = ['All' => (clone $live)->count()];
         foreach (array_merge(Order::STATUSES, Order::EXTRA_STATUSES) as $s) {
-            $counts[$s] = (clone $base)->where('status', $s)->count();
+            $counts[$s] = (clone $live)->where('status', $s)->count();
         }
+        $counts['Archived'] = $hasArchive ? (clone $base)->whereNotNull('archived_at')->count() : 0;
 
         $query = (clone $base)->with(['items', 'items.product', 'processor', 'courierMethod'])->latest();
+        if ($hasArchive) {
+            $status === 'Archived'
+                ? $query->whereNotNull('archived_at')
+                : $query->whereNull('archived_at');
+        }
         $this->applyListFilters($query, $request, $status, $search);
         $page = $query->paginate($perPage)->withQueryString();
 
@@ -200,6 +217,11 @@ class OrderController extends Controller
             }
         }
         $sourceLabels = OrderSource::where('business_id', $biz)->pluck('label', 'code')->all();
+        // Raw WooCommerce status per order on this page (origin mark
+        // beside our status) - one grouped query, Woo orders only.
+        $wooRawStatuses = \Illuminate\Support\Facades\DB::table('external_orders')
+            ->whereIn('order_id', collect($page->items())->pluck('id')->all())
+            ->pluck('last_seen_status', 'order_id');
 
         // Call Center: per-order PBX call state for the PBX Calls cell,
         // plus each order's newest staff note for the Note column - one
@@ -215,8 +237,8 @@ class OrderController extends Controller
         // Processing rows carry their suggested courier and the page
         // carries the shop's courier list.
         $activeMethods = \App\Models\CourierMethod::activeFor($biz);
-        $rows = collect($page->items())->map(function ($o) use ($sourceLabels, $fraudCounts, $callStates, $noteTexts, $activeMethods) {
-            $row = $this->row($o, null, $sourceLabels, $fraudCounts[$o->customer_phone] ?? ['orders' => 0, 'delivered' => 0], $callStates[$o->id] ?? null, $noteTexts[$o->id] ?? null);
+        $rows = collect($page->items())->map(function ($o) use ($sourceLabels, $fraudCounts, $callStates, $noteTexts, $activeMethods, $wooRawStatuses) {
+            $row = $this->row($o, null, $sourceLabels, $fraudCounts[$o->customer_phone] ?? ['orders' => 0, 'delivered' => 0], $callStates[$o->id] ?? null, $noteTexts[$o->id] ?? null, $wooRawStatuses[$o->id] ?? null);
             if ($o->status === 'Processing') {
                 $suggestion = $this->suggester->suggest($o, $activeMethods) ?? ['method' => null, 'reason' => null];
                 $row['suggested_method_id'] = $suggestion['method']->id ?? null;
@@ -314,7 +336,14 @@ class OrderController extends Controller
 
     private function applyListFilters($query, Request $request, string $status, string $search): void
     {
-        if ($status !== 'All') {
+        if ($status === 'Archived') {
+            // Export follows the tab: archived orders only. Every
+            // other export is unchanged (archived included), because
+            // export is a money record, not the working list.
+            if (\Illuminate\Support\Facades\Schema::hasColumn('orders', 'archived_at')) {
+                $query->whereNotNull('archived_at');
+            }
+        } elseif ($status !== 'All') {
             $query->where('status', $status);
         }
         if ($search !== '') {
@@ -651,9 +680,10 @@ class OrderController extends Controller
         $wooStatus = \Illuminate\Support\Facades\DB::table('external_orders')
             ->where('order_id', $order->id)
             ->value('last_seen_status');
-        $wooStatus = ($wooStatus && strtolower((string) $wooStatus) !== strtolower($order->status))
-            ? (string) $wooStatus
-            : null;
+        $wooBadge = \App\Services\Integrations\WooStatusMappingService::originBadge(
+            $wooStatus ? (string) $wooStatus : null, $order->status);
+        $wooStatus = $wooBadge['slug'] ?? null;
+        $wooStatusLabel = $wooBadge['label'] ?? null;
 
         // Delivery Method presentation for the Process Order panel
         // (Round 2 follow-up 7b): the value its select can truthfully
@@ -717,6 +747,7 @@ class OrderController extends Controller
                 'attachments' => $order->attachments ?? [],
                 'approved_at' => DhakaTime::fmt($order->approved_at, 'd M Y, h:i A'),
                 'woo_status' => $wooStatus,
+                'woo_status_label' => $wooStatusLabel,
                 'courier_method_id' => $order->courier_method_id,
                 'courier_label' => $order->courierMethod?->label(),
                 // A terminal order status wins over a stale courier
@@ -1208,6 +1239,26 @@ class OrderController extends Controller
         return back()->with('success', __('Advance refunded for order :invoice', ['invoice' => $order->invoice_no]));
     }
 
+    /** Manual archive: a Delivered order leaves the default list now. */
+    public function archive(Request $request, Order $order): RedirectResponse
+    {
+        $this->own($request, $order);
+        if ($order->status !== 'Delivered') {
+            return back()->with('error', __('Only a Delivered order can be archived.'));
+        }
+        app(\App\Services\OrderArchiveService::class)->archive($order);
+
+        return back()->with('success', __('Order :invoice archived', ['invoice' => $order->invoice_no]));
+    }
+
+    public function unarchive(Request $request, Order $order): RedirectResponse
+    {
+        $this->own($request, $order);
+        app(\App\Services\OrderArchiveService::class)->unarchive($order);
+
+        return back()->with('success', __('Order :invoice moved back to the order list', ['invoice' => $order->invoice_no]));
+    }
+
     public function destroy(Request $request, Order $order): RedirectResponse
     {
         $this->own($request, $order);
@@ -1215,22 +1266,33 @@ class OrderController extends Controller
         // must not vanish - Finance revenue/cost/profit are computed
         // from the orders table, so deleting a Delivered order silently
         // rewrote reported history, and deleting a Shipped order erased
-        // a parcel that is physically with the courier. Only orders
-        // with no stock or money effects (Pending, Cancelled) may be
-        // deleted; a Cancelled order already released its reservation
-        // and a Pending one never held any.
-        if (! in_array($order->status, ['Pending', 'Cancelled'], true)) {
-            return back()->with('error', __('Only a Pending or Cancelled order can be deleted.'));
+        // a parcel that is physically with the courier. Deletable:
+        // Pending, Incomplete, Processing (Ready to Ship, not yet with
+        // a courier) and Cancelled. A Processing order's stock
+        // reservation is released below; points are never refunded
+        // (owner rule - a point is gone once the order entered).
+        // Deleting a WooCommerce order is local only: nothing is sent
+        // to the seller's Woo site, and the external_orders row stays
+        // as a tombstone so a later Woo update cannot resurrect it.
+        if (! in_array($order->status, ['Pending', 'Incomplete', 'Processing', 'Cancelled'], true)
+            || in_array($order->booking_status, ['booked', 'sending', 'queued'], true)) {
+            return back()->with('error', __('This order cannot be deleted. Shipped, Delivered, Returned or courier-booked orders stay for the money and courier record.'));
         }
         $reason = (string) $request->input('reason', 'Deleted by staff');
         $order->load('items');
-        DeletionLog::create(['business_id' => $order->business_id, 'order_ref' => $order->invoice_no,
-            'deleted_by' => $request->user()->name, 'reason' => $reason,
-            // Snapshot so Settings -> Deletion Logs can restore the order
-            // (only Pending/Cancelled orders reach this delete path).
-            'snapshot' => ['order' => $order->getAttributes(), 'items' => $order->items->map->getAttributes()->all()]]);
         $invoice = $order->invoice_no;
-        $order->delete();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($request, $order, $reason) {
+            DeletionLog::create(['business_id' => $order->business_id, 'order_ref' => $order->invoice_no,
+                'deleted_by' => $request->user()->name, 'reason' => $reason,
+                // Snapshot so Settings -> Deletion Logs can restore the
+                // order, its items and its Woo link.
+                'snapshot' => ['order' => $order->getAttributes(),
+                    'items' => $order->items->map->getAttributes()->all(),
+                    'external_orders' => \Illuminate\Support\Facades\DB::table('external_orders')
+                        ->where('order_id', $order->id)->get()->map(fn ($r) => (array) $r)->all()]]);
+            $this->orders->releaseHeldReservations($order, 'Released on delete', $request->user());
+            $order->delete();
+        });
 
         return redirect()->route('orders.index')->with('success', __('Order :invoice deleted', ['invoice' => $invoice]));
     }

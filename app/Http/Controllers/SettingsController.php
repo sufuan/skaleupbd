@@ -128,6 +128,9 @@ class SettingsController extends Controller
                 'enabled' => (bool) $this->settings->bizGet($biz, "orders.{$biz}.auto_approve_enabled", 'orders.auto_approve_enabled', true),
                 'threshold' => (int) $this->settings->bizGet($biz, "orders.{$biz}.auto_approve_threshold", 'orders.auto_approve_threshold', 60),
             ],
+            'orderArchive' => $biz > 0
+                ? app(\App\Services\OrderArchiveService::class)->config($biz)
+                : ['enabled' => true, 'days' => 30],
             'ai' => [
                 'rules' => \App\Models\AiRule::where('business_id', $biz)->orderBy('id')->get()
                     ->map(fn ($r) => ['id' => $r->id, 'name' => $r->name, 'trigger_type' => $r->trigger_type, 'match_text' => $r->match_text, 'action' => $r->action, 'reply_template' => $r->reply_template, 'channel' => $r->channel, 'active' => (bool) $r->active])->all(),
@@ -808,9 +811,9 @@ class SettingsController extends Controller
     }
 
     /**
-     * Restore a deleted order from its deletion-time snapshot. Only
-     * Pending/Cancelled orders can be deleted, so a restore carries no
-     * stock/money effects and never deducts a point again.
+     * Restore a deleted order from its deletion-time snapshot. A
+     * restored Processing order re-reserves its stock (the delete
+     * released it); a restore never deducts a point again.
      */
     public function restoreDeletion(Request $request, DeletionLog $log): RedirectResponse
     {
@@ -841,6 +844,18 @@ class SettingsController extends Controller
                     $item['product_id'] = null;
                 }
                 \App\Models\OrderItem::create($item);
+            }
+            // Relink the Woo tombstone to the restored order so later
+            // Woo updates sync here again instead of duplicating.
+            foreach ((array) ($snapshot['external_orders'] ?? []) as $ext) {
+                DB::table('external_orders')
+                    ->where('connection_id', $ext['connection_id'] ?? 0)
+                    ->where('external_order_id', $ext['external_order_id'] ?? '')
+                    ->update(['order_id' => $order->id]);
+            }
+            if ($order->status === 'Processing') {
+                $order->load('items');
+                app(\App\Services\OrderService::class)->ensureReserved($order, null, 'Reserved on restore');
             }
             $log->update(['restored_at' => now()]);
 
@@ -984,6 +999,19 @@ class SettingsController extends Controller
         $this->setLoggedBiz($request, $biz, "orders.{$biz}.auto_approve_threshold", 'orders.auto_approve_threshold', (int) $data['auto_approve_threshold']);
 
         return back()->with('success', __('Auto-approve settings saved'));
+    }
+
+    public function updateOrderArchive(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'auto_archive_enabled' => ['required', 'boolean'],
+            'auto_archive_days' => ['required', 'integer', 'min:1', 'max:3650'],
+        ]);
+        $biz = $this->shopBiz($request);
+        $this->setLoggedBiz($request, $biz, "orders.{$biz}.auto_archive_enabled", 'orders.auto_archive_enabled', (bool) $data['auto_archive_enabled']);
+        $this->setLoggedBiz($request, $biz, "orders.{$biz}.auto_archive_days", 'orders.auto_archive_days', (int) $data['auto_archive_days']);
+
+        return back()->with('success', __('Order archive settings saved'));
     }
 
     public function addCourierMethod(Request $request): RedirectResponse

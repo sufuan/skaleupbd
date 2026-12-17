@@ -214,7 +214,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                     <Link href="/orders" className="odx-back" title={t('Back to List')}>{I.back}</Link>
                     <StatusPill status={order.status} />
                     <span className="odx-src">{order.source_label || order.source}</span>
-                    {order.woo_status && <span className="odx-chip">{t('WooCommerce')} <b>{order.woo_status}</b></span>}
+                    {order.woo_status_label && <span className="odx-chip woo-origin-chip">{t('WooCommerce')} · <b>{order.woo_status_label}</b></span>}
                     <span className="odx-chip">{t('Created')} <b>{order.created_ago || ''}</b></span>
                     <span className="odx-chip">{t('Updated')} <b>{order.updated_ago || ''}</b></span>
                     <Link href="/settings" className="odx-gear">{I.gear} {t('Settings')}</Link>
@@ -541,8 +541,14 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                                 {canEdit && <button type="button" className="ctl-btn w100" disabled={smsBusy} onClick={() => { setSmsBusy(true); sms('advance'); }}>{smsBusy && <Spinner />}{t('Send Advance SMS')}</button>}
                             </div>
                             <div style={{ display: 'flex', gap: 14, marginTop: 12 }}>
-                                {canDelete && ['Pending', 'Cancelled'].includes(order.status) && (
+                                {canDelete && ['Pending', 'Incomplete', 'Processing', 'Cancelled'].includes(order.status) && !['booked', 'sending', 'queued'].includes(order.booking_status) && (
                                     <button type="button" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12.5, color: '#DC2626', padding: 0, fontFamily: 'inherit' }} onClick={() => setDeleteOpen(true)}>{t('Delete Order')}</button>
+                                )}
+                                {canEdit && order.status === 'Delivered' && !order.archived && (
+                                    <button type="button" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12.5, padding: 0, fontFamily: 'inherit' }} onClick={() => router.post(`/orders/${order.id}/archive`, {}, { preserveScroll: true })}>{t('Archive Order')}</button>
+                                )}
+                                {canEdit && order.archived && (
+                                    <button type="button" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12.5, padding: 0, fontFamily: 'inherit' }} onClick={() => router.post(`/orders/${order.id}/unarchive`, {}, { preserveScroll: true })}>{t('Unarchive Order')}</button>
                                 )}
                                 <Link href={`/orders/${order.id}/invoice`} className="mini-link" style={{ fontSize: 12.5 }}>{t('Download Invoice')}</Link>
                             </div>
@@ -600,7 +606,7 @@ export default function Show({ order, customer, couriers, courierMethods = [], u
                 <div className="overlay" onClick={() => setDeleteOpen(false)}>
                     <div className="modal" onClick={(e) => e.stopPropagation()}>
                         <h3>{t('Delete this order?')}</h3>
-                        <p className="sm" style={{ marginTop: 8 }}>{order.invoice} {t('will be removed from the order list. The deletion is recorded in Settings → Deletion Logs.')}</p>
+                        <p className="sm" style={{ marginTop: 8 }}>{order.invoice} {t('will be removed from the order list. The deletion is recorded in Settings → Deletion Logs, where it can be restored. Points are never refunded. If this order came from WooCommerce, it will NOT be deleted on your WooCommerce site — only here in Scalenow Bd.')}</p>
                         <div className="flex mt16" style={{ justifyContent: 'flex-end' }}>
                             <button className="btn" onClick={() => setDeleteOpen(false)}>{t('Cancel')}</button>
                             <button className="btn" style={{ background: 'var(--bad)', color: '#fff', borderColor: 'var(--bad)' }}

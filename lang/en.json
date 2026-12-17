@@ -4299,5 +4299,21 @@
     "Fetch statuses from my store again": "Fetch statuses from my store again",
     "Fetching...": "Fetching...",
     "Could not fetch statuses from your store just now. Showing the last saved list.": "Could not fetch statuses from your store just now. Showing the last saved list.",
-    "Processing (Ready to Ship)": "Processing (Ready to Ship)"
+    "Processing (Ready to Ship)": "Processing (Ready to Ship)",
+    "will be removed from the order list. The deletion is recorded in Settings → Deletion Logs, where it can be restored. Points are never refunded. If this order came from WooCommerce, it will NOT be deleted on your WooCommerce site — only here in Scalenow Bd.": "will be removed from the order list. The deletion is recorded in Settings → Deletion Logs, where it can be restored. Points are never refunded. If this order came from WooCommerce, it will NOT be deleted on your WooCommerce site — only here in Scalenow Bd.",
+    "This order cannot be deleted. Shipped, Delivered, Returned or courier-booked orders stay for the money and courier record.": "This order cannot be deleted. Shipped, Delivered, Returned or courier-booked orders stay for the money and courier record.",
+    "Archived": "Archived",
+    "Archive": "Archive",
+    "Unarchive": "Unarchive",
+    "Archive Order": "Archive Order",
+    "Unarchive Order": "Unarchive Order",
+    "Only a Delivered order can be archived.": "Only a Delivered order can be archived.",
+    "Order :invoice archived": "Order :invoice archived",
+    "Order :invoice moved back to the order list": "Order :invoice moved back to the order list",
+    "Order archive settings saved": "Order archive settings saved",
+    "Order Archive": "Order Archive",
+    "Delivered orders move out of the order list after this many days. Nothing is deleted - money, reports and success rate stay exactly the same, and archived orders are under the Archived tab.": "Delivered orders move out of the order list after this many days. Nothing is deleted - money, reports and success rate stay exactly the same, and archived orders are under the Archived tab.",
+    "Auto-archive delivered orders": "Auto-archive delivered orders",
+    "Counted from the delivery date": "Counted from the delivery date",
+    "Archive after days": "Archive after days"
 }
