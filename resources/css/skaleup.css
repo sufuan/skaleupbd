@@ -1446,6 +1446,19 @@ textarea.ccx-fld{height:auto;padding:9px 12px}
 .invx :where(.flex){align-items:normal;gap:normal}
 .invx :where(.grid){gap:normal}
 
+/* Same leak, public landing page: the shell's .flex (align-items:center,
+   gap:10px) shrank/centred every Tailwind flex column that did not name
+   its own alignment - the register modal's header collapsed to its text
+   and its mobile body rendered blank. Scoped reset, kept in this file so
+   Tailwind utilities (loaded after it) still win at equal specificity. */
+.scalenow-landing :where(.flex){align-items:normal;gap:normal}
+.scalenow-landing :where(.grid){gap:normal}
+/* The shell's phone rule (.flex .flex{flex-wrap:wrap} under 640px) also
+   wrapped the landing's flex COLUMNS into side-by-side columns, pushing
+   the register modal body off-screen on a phone. Landing flexes wrap
+   only where the design names flex-wrap. */
+.scalenow-landing :where(.flex):not(.flex-wrap){flex-wrap:nowrap}
+
 /* Responsive/hover utilities the captured inventory views did not use,
    added scoped under .invx so they tie-break correctly against the
    compiled .invx base utilities (the app's own Tailwind variants lose

@@ -20,7 +20,7 @@ Route::get('/', function () {
         return redirect()->route('dashboard');
     }
 
-    return Inertia::render('Landing');
+    return app(\App\Http\Controllers\LandingController::class)->index();
 })->name('landing');
 
 // Public: language switch (en|bn), same pattern as TPDA e-Sheba.
