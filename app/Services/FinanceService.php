@@ -29,6 +29,11 @@ class FinanceService
 
     public function ensureCategories(int $businessId): void
     {
+        // Platform admin without a shop (business_id 0/missing) has no
+        // finance ledger to seed; inserting would FK-fail (live 500).
+        if ($businessId <= 0 || ! DB::table('businesses')->where('id', $businessId)->exists()) {
+            return;
+        }
         if (FinanceCategory::where('business_id', $businessId)->exists()) {
             return;
         }
