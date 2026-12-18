@@ -94,6 +94,52 @@ class BridgeClient
     }
 
     /**
+     * Live Asterisk PJSIP AOR contact & codec status for one seat (or all seats).
+     *
+     * @return array{ok:bool, ari?:bool, active_calls?:int, seats?:array<string, array{configured:bool, registered:bool, contact_count:int, contacts:array<int, string>, codecs:string}>, error?:string}
+     */
+    public function seatStatus(?string $endpoint = null): array
+    {
+        try {
+            $query = $endpoint !== null && $endpoint !== '' ? ['endpoint' => $endpoint] : [];
+
+            return ['ok' => true] + $this->ok($this->http(8)->get('/v1/seat-status', $query), 'the seat status check');
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Trigger an isolated server-originated incoming call probe on the VPS
+     * (Local/hold@scalenow-probe, zero carrier trunk cost, zero seller CallLog /
+     * MissedCallback / Web Push writes).
+     *
+     * @return array{ok:bool, asterisk_id?:string, seat_endpoint?:string, caller?:string, ring_sec?:int, isolated?:bool}
+     */
+    public function probeIncoming(string $seatEndpoint, string $caller, int $ringSec = 20): array
+    {
+        try {
+            return ['ok' => true] + $this->ok($this->http(15)->post('/v1/probe-incoming', [
+                'seat_endpoint' => $seatEndpoint,
+                'caller' => $caller,
+                'ring_sec' => max(5, min(40, $ringSec)),
+            ]), 'the incoming call probe');
+        } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            throw new BridgeError('Calling engine unreachable: '.$e->getMessage());
+        }
+    }
+
+    /** @return array{ok:bool, probe?:array, error?:string} */
+    public function probeStatus(string $asteriskId): array
+    {
+        try {
+            return ['ok' => true] + $this->ok($this->http(8)->get('/v1/probe-status', ['id' => $asteriskId]), 'the probe status check');
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    /**
      * Pull the events the bridge has stored in its outbox since the
      * given id. This is the dependable direction (app -> bridge):
      * events are also pushed live by the bridge when it can reach

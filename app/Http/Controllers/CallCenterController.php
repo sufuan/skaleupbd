@@ -1039,7 +1039,8 @@ class CallCenterController extends Controller
         if ($phone === null) {
             return response()->json(['match' => false]);
         }
-        $orders = Order::with('items')->where('business_id', $biz)->where('customer_phone', $phone)->latest()->get();
+        $variants = [$phone, '88'.$phone, '+88'.$phone];
+        $orders = Order::with('items')->where('business_id', $biz)->whereIn('customer_phone', $variants)->latest()->get();
         $logs = CallLog::where('business_id', $biz)->where('phone', $phone)->finished()->latest('created_at')->limit(20)->get();
         $missed = 0;
         foreach ($logs as $l) {
@@ -1113,8 +1114,9 @@ class CallCenterController extends Controller
         if ($log === null) {
             return response()->json(['call' => null]);
         }
+        $variants = [$log->phone, '88'.$log->phone, '+88'.$log->phone];
         $name = Order::where('business_id', $log->business_id)
-            ->where('customer_phone', $log->phone)->latest()->value('customer_name');
+            ->whereIn('customer_phone', $variants)->latest()->value('customer_name');
 
         return response()->json(['call' => [
             'id' => $log->id,
@@ -1141,7 +1143,8 @@ class CallCenterController extends Controller
                 continue;
             }
             $seen[$l->phone] = true;
-            $order = Order::where('business_id', $l->business_id)->where('customer_phone', $l->phone)->latest()->first();
+            $variants = [$l->phone, '88'.$l->phone, '+88'.$l->phone];
+            $order = Order::where('business_id', $l->business_id)->whereIn('customer_phone', $variants)->latest()->first();
             $rows[] = [
                 'phone' => $l->phone,
                 'name' => $order?->customer_name,

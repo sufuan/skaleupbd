@@ -25,9 +25,16 @@ class IncomingMatcher
     {
         // Dedicated number: whoever dialled it is that shop's
         // customer, known or not (owner 2026-12-15).
-        $didBiz = $this->s->shopForDid($did);
-        if ($didBiz !== null) {
+        // Unknown non-shared DID: NEVER fall back to the live seller.
+        $didClean = PbxSettings::normalizeDid($did);
+        $sharedClean = PbxSettings::normalizeDid($this->s->trunkNumber());
+        if ($didClean !== '' && $didClean !== $sharedClean) {
+            $didBiz = $this->s->shopForDid($didClean);
+            if ($didBiz === null) {
+                return null;
+            }
             $order = $this->openOrder($phone, null, $didBiz);
+
             return ['business_id' => $didBiz, 'order_id' => $order ? (int) $order->id : null];
         }
         $since = now()->subHours($this->s->matchWindowHours());

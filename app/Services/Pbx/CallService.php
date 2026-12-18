@@ -267,6 +267,10 @@ class CallService
         $m = $this->matcher->match($phone, $did);
         if ($m === null) {
             PbxUnmatchedCall::firstOrCreate(['asterisk_id' => $asteriskId], ['phone' => $phone, 'created_at' => now()]);
+            Log::info('pbx.incoming.unmatched', [
+                'asterisk_id' => $asteriskId,
+                'did' => PbxSettings::normalizeDid($did),
+            ]);
 
             return ['match' => false, 'play' => 'scalenow/ac-unmatched'];
         }
@@ -334,6 +338,16 @@ class CallService
                 Log::warning('incoming push failed', ['call_log_id' => $log->id, 'error' => $e->getMessage()]);
             }
         }
+
+        Log::info('pbx.incoming.matched', [
+            'asterisk_id' => $asteriskId,
+            'call_log_id' => $log->id,
+            'business_id' => $biz,
+            'order_id' => $m['order_id'],
+            'seat_endpoint' => $ringable ? $seat->endpoint : null,
+            'ring' => $ringable,
+            'did' => PbxSettings::normalizeDid($did),
+        ]);
 
         return $this->incomingPayload($log->fresh());
     }
@@ -697,6 +711,8 @@ class CallService
             'id' => (int) $log->id,
             'state' => $log->state,
             'done' => $log->state === 'done',
+            'answered' => $log->answered_at !== null || $log->outcome === 'verified',
+            'answered_at' => $log->answered_at?->toIso8601String(),
             'outcome' => $log->state === 'done' ? $log->outcome : null,
             'outcome_label' => $log->state === 'done' ? (self::LABELS[$log->outcome] ?? $log->outcome) : null,
             'duration_sec' => (int) $log->duration_sec,

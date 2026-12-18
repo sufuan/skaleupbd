@@ -1,0 +1,20 @@
+{
+    "app_url": "https://scalenowbd.com",
+    "ari_password": "<PLACEHOLDER_ARI_PASSWORD>",
+    "ari_url": "http://127.0.0.1:8088",
+    "ari_user": "scalenow",
+    "cert_file": "/etc/asterisk/certs/pbx.crt",
+    "directory_file": "/var/lib/scalenow-bridge/directory.json",
+    "disk_warn_pct": 70,
+    "key_file": "/etc/asterisk/certs/pbx.key",
+    "outbox_file": "/var/lib/scalenow-bridge/events.jsonl",
+    "port": 443,
+    "recordings_dir": "/var/lib/asterisk/recordings",
+    "seats_file": "/etc/asterisk/pjsip_seats.conf",
+    "seats_state": "/var/lib/scalenow-bridge/seats.json",
+    "secret": "<PLACEHOLDER_BRIDGE_SECRET>",
+    "sounds_dir": "/usr/share/asterisk/sounds",
+    "spool_recordings": "/var/spool/asterisk/recording",
+    "tokens_file": "/var/lib/scalenow-bridge/tokens.json",
+    "trunk_endpoint": "hostserverbd-ep"
+}

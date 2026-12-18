@@ -32,7 +32,10 @@ import hashlib
 import hmac
 import json
 import os
-import pwd
+try:
+    import pwd
+except ImportError:  # Windows local test runner; Linux VPS always has pwd
+    pwd = None
 import re
 import select
 import shutil
@@ -192,6 +195,14 @@ def normalize_bd(raw):
     return d if re.fullmatch(r"01\d{9}", d) else None
 
 
+def normalize_did(raw):
+    """096XXXXXXXX, +88096XXXXXXXX and 88096XXXXXXXX all become 096XXXXXXXX (else raw digits)."""
+    d = re.sub(r"\D", "", str(raw or ""))
+    if d.startswith("88096") and len(d) == 13:
+        return "0" + d[3:]
+    return d or None
+
+
 def verify_seat_token(token, secret, *, call_log_id, endpoint, exten, now=None, skew=30):
     """
     Verify the app's signed token: base64url(claims_json) + "." + base64url(HMAC-SHA256(claims_json, secret)).
@@ -292,9 +303,17 @@ class Directory:
             self.entries = clean
         return len(clean)
 
-    def lookup(self, raw_phone):
+    def lookup(self, raw_phone, did=None, shared_did=None):
         p = normalize_bd(raw_phone)
+        did_clean = normalize_did(did)
+        shared_clean = normalize_did(shared_did)
         with self.lock:
+            if did_clean:
+                if ("did:" + did_clean) in self.entries:
+                    return (p or str(raw_phone or ""), self.entries["did:" + did_clean])
+                # Unknown non-shared DID must NEVER fall back to the live seller (*).
+                if shared_clean and did_clean != shared_clean:
+                    return (p, None)
             if not p:
                 return (None, None)
             return (p, self.entries.get(p) or self.entries.get("*"))
@@ -411,6 +430,64 @@ def ari_variable(channel_id, name):
         return ""
 
 
+def ari_global_variable(name):
+    try:
+        out = ari("GET", "/asterisk/variable", params={"variable": name})
+        return out.get("value", "")
+    except Exception:
+        return ""
+
+
+def pjsip_seat_contacts(seat_endpoint):
+    """Return every live registered contact dial-string on a seat's AOR.
+
+    Unlike ARI endpoint.state (which lies 'offline' for WebRTC WSS seats),
+    PJSIP_DIAL_CONTACTS reads Asterisk's live AOR contact container and
+    returns '&'-joined dial strings such as:
+      PJSIP/seat-4/sip:abc@127.0.0.1:51234;transport=ws
+    Dialing each contact individually lets us fork across multiple open
+    tabs AND immediately INVITE a newly registered contact when a push or
+    poll wakes a sleeping tab while an older stale contact is still timing out.
+    """
+    raw = ari_global_variable(f"PJSIP_DIAL_CONTACTS({seat_endpoint})")
+    if not raw:
+        return []
+    seen = []
+    for part in str(raw).split("&"):
+        t = part.strip()
+        if t and t not in seen:
+            seen.append(t)
+    return seen
+
+
+def pjsip_seat_codecs(seat_endpoint):
+    """Read the real live 'allow' codecs for a seat endpoint from Asterisk (fallback: SEATS_FILE). Never hardcode."""
+    try:
+        res = subprocess.run(
+            ["asterisk", "-rx", f"pjsip show endpoint {seat_endpoint}"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if res is not None and getattr(res, "returncode", 1) == 0 and getattr(res, "stdout", ""):
+            for line in res.stdout.splitlines():
+                m = re.match(r"^\s*allow\s*:\s*\(([^)]+)\)", line)
+                if m:
+                    return ",".join(c.strip() for c in m.group(1).split("|") if c.strip())
+    except Exception:
+        pass
+    try:
+        in_section = False
+        with open(SEATS_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if s.startswith("[") and s.endswith("]"):
+                    in_section = (s[1:-1] == seat_endpoint)
+                elif in_section and s.startswith("allow="):
+                    return s.split("=", 1)[1].strip()
+    except Exception:
+        pass
+    return None
+
+
 def ari_originate(endpoint, app_args, variables=None, caller_id=None, timeout=45):
     params = {"endpoint": endpoint, "app": "scalenow", "appArgs": app_args, "timeout": timeout}
     if caller_id:
@@ -471,15 +548,23 @@ class Call:
         # INVITE is the one that actually rings.
         self.seat_endpoint = None
         self.caller_number = ""
+        self.did = ""
+        self.is_probe = False
         self.ring_deadline = None       # caller ring budget end
         self.retry_deadline = None      # stop re-originating after this
         self.retry_active = False
+        # Multi-contact + live-forking state:leg_channel_id -> target_dial_string
+        self.seat_legs = {}
+        self.dialled_targets = {}       # target_dial_string -> last attempt ts
 
 
 calls = {}          # main_id -> Call
 leg_owner = {}      # leg channel id -> main_id
 playbacks = {}      # playback id -> Call
+probe_results = {}  # probe asterisk_id -> diagnostic status dict (in-memory only, never written to app DB)
 calls_lock = threading.Lock()
+INCOMING_POLL_INTERVAL = 1.5
+SHARED_DID = normalize_did(CFG.get("shared_did", "09639224864")) or "09639224864"
 
 
 def register(call):
@@ -487,6 +572,8 @@ def register(call):
         calls[call.main_id] = call
         if call.leg_id:
             leg_owner[call.leg_id] = call.main_id
+        for lid in list(call.seat_legs.keys()):
+            leg_owner[lid] = call.main_id
 
 
 def find_call(channel_id):
@@ -502,6 +589,27 @@ def drop_call(call):
         calls.pop(call.main_id, None)
         if call.leg_id:
             leg_owner.pop(call.leg_id, None)
+        for lid in list(call.seat_legs.keys()):
+            leg_owner.pop(lid, None)
+        call.seat_legs.clear()
+
+
+def pop_other_seat_legs(call, keep_leg_id=None):
+    """Remove all tracked seat legs except keep_leg_id and return their channel IDs to hang up."""
+    to_hangup = []
+    with calls_lock:
+        for lid in list(call.seat_legs.keys()):
+            if lid == keep_leg_id:
+                continue
+            call.seat_legs.pop(lid, None)
+            leg_owner.pop(lid, None)
+            to_hangup.append(lid)
+        if call.leg_id and call.leg_id != keep_leg_id:
+            if call.leg_id not in to_hangup:
+                to_hangup.append(call.leg_id)
+            leg_owner.pop(call.leg_id, None)
+            call.leg_id = keep_leg_id
+    return to_hangup
 
 
 def rec_name_for(biz, main_id):
@@ -522,9 +630,10 @@ def start_recording(call, channel_id):
         spool_dir = os.path.join(SPOOL_REC, os.path.dirname(call.rec_name))
         os.makedirs(spool_dir, exist_ok=True)
         try:
-            pw = pwd.getpwnam("asterisk")
-            os.chown(os.path.join(SPOOL_REC, call.rec_name.split("/")[0]), pw.pw_uid, pw.pw_gid)
-            os.chown(spool_dir, pw.pw_uid, pw.pw_gid)
+            if pwd is not None:
+                pw = pwd.getpwnam("asterisk")
+                os.chown(os.path.join(SPOOL_REC, call.rec_name.split("/")[0]), pw.pw_uid, pw.pw_gid)
+                os.chown(spool_dir, pw.pw_uid, pw.pw_gid)
         except Exception:
             pass
         # Record a SNOOP channel on the leg, never the leg itself:
@@ -569,9 +678,26 @@ def report_end(call, cause=None):
     dur = 0
     if call.answered and call.answered_at:
         dur = max(0, int(time.time() - call.answered_at))
+    cause_str = CAUSE_MAP.get(cause, call.cause if call.cause else "normal")
+    if call.is_probe:
+        # Probe calls stay strictly isolated on the VPS: never write CallLog,
+        # CallEvidence, MissedCallback, outbox events, or recordings to the seller.
+        with calls_lock:
+            probe_results[call.main_id] = {
+                **(probe_results.get(call.main_id) or {}),
+                "asterisk_id": call.main_id,
+                "state": "done",
+                "answered": bool(call.answered),
+                "duration_sec": dur,
+                "cause": cause_str,
+                "ended_at": int(time.time()),
+            }
+        log("PROBE ended", call.main_id, "answered", bool(call.answered), "dur", dur, "cause", cause_str)
+        drop_call(call)
+        return
     payload = {"type": "ended", "asterisk_id": call.main_id,
                "answered": bool(call.answered), "duration_sec": dur,
-               "cause": CAUSE_MAP.get(cause, call.cause if call.cause else "normal")}
+               "cause": cause_str}
     if call.call_log_id:
         # Lets the app bind the row even when no authorisation call
         # ever reached it (locally verified seat calls).
@@ -644,16 +770,45 @@ def on_seat_start(channel):
 
 
 def on_leg_up(call, channel_id):
-    """The customer side answered (seat or auto or incoming leg)."""
-    if call.answered:
+    """The customer side (outgoing) or winning seat contact (incoming) answered."""
+    other_legs = []
+    should_hangup = False
+    with calls_lock:
+        if call.reported_end:
+            # Call already ended (e.g. seller hung up an outgoing call right as
+            # the customer answered): always hang up the orphan leg for EVERY kind.
+            should_hangup = True
+            already = True
+        elif call.answered:
+            # Duplicate answer event on the winning leg is a no-op; any other
+            # sibling leg that answered late must be hung up.
+            should_hangup = (channel_id != call.leg_id)
+            already = True
+        else:
+            already = False
+            call.answered = True
+            call.answered_at = time.time()
+            if call.max_sec:
+                call.deadline = call.answered_at + call.max_sec
+            for lid in list(call.seat_legs.keys()):
+                if lid != channel_id:
+                    call.seat_legs.pop(lid, None)
+                    leg_owner.pop(lid, None)
+                    other_legs.append(lid)
+            if call.kind == "incoming":
+                call.seat_legs = {channel_id: call.seat_legs.get(channel_id, "")}
+            call.leg_id = channel_id
+            leg_owner[channel_id] = call.main_id
+    if already:
+        if should_hangup:
+            ari_hangup(channel_id)
         return
-    call.answered = True
-    call.answered_at = time.time()
-    if call.max_sec:
-        call.deadline = time.time() + call.max_sec
+    for lid in other_legs:
+        ari_hangup(lid)
     # Answer the waiting side only now that the other side picked up,
-    # so the browser timer starts at answer, not at dial.
-    ari_answer(call.main_id)
+    # so the browser timer and carrier billing start at answer, not at dial.
+    if not call.is_probe:
+        ari_answer(call.main_id)
     try:
         call.bridge_id = ari_bridge([call.main_id, channel_id])
     except Exception as e:
@@ -662,14 +817,37 @@ def on_leg_up(call, channel_id):
         ari_hangup(call.main_id)
         ari_hangup(channel_id)
         return
+    if call.is_probe:
+        if call.bridge_id:
+            try:
+                ari("POST", f"/bridges/{call.bridge_id}/play", params={"media": "sound:hello-world"})
+            except Exception as e:
+                log("PROBE bridge playback failed", call.main_id, e)
+        leg_read = ari_variable(channel_id, "CHANNEL(audioreadformat)")
+        leg_write = ari_variable(channel_id, "CHANNEL(audiowriteformat)")
+        with calls_lock:
+            probe_results[call.main_id] = {
+                **(probe_results.get(call.main_id) or {}),
+                "asterisk_id": call.main_id,
+                "state": "in_call",
+                "answered": True,
+                "answered_at": int(call.answered_at),
+                "winning_leg": channel_id,
+                "leg_read_fmt": leg_read,
+                "leg_write_fmt": leg_write,
+            }
+        log("PROBE ANSWERED", call.main_id, "leg", channel_id, "leg_read", leg_read, "leg_write", leg_write)
+        return
     start_recording(call, channel_id)
     ev = {"type": "answered", "asterisk_id": call.main_id}
     if call.call_log_id:
         ev["call_log_id"] = call.call_log_id
     app_event(ev)
-    log("ANSWERED", call.main_id,
-        "main_fmt", ari_variable(call.main_id, "CHANNEL(audioreadformat)"),
-        "leg_fmt", ari_variable(channel_id, "CHANNEL(audioreadformat)"))
+    log("ANSWERED", call.main_id, "kind", call.kind, "leg", channel_id,
+        "main_read", ari_variable(call.main_id, "CHANNEL(audioreadformat)"),
+        "main_write", ari_variable(call.main_id, "CHANNEL(audiowriteformat)"),
+        "leg_read", ari_variable(channel_id, "CHANNEL(audioreadformat)"),
+        "leg_write", ari_variable(channel_id, "CHANNEL(audiowriteformat)"))
 
 
 # ---------------------------------------------------------------- incoming
@@ -683,17 +861,18 @@ def local_incoming(cid, caller, did=None):
     the app keeps fresh on this server. The returned dict has the
     same shape as the app's own answer.
     """
-    phone, entry = directory.lookup(caller)
-    if did:
-        with directory.lock:
-            did_entry = directory.entries.get("did:" + str(did))
-        if did_entry:
-            entry = did_entry
-    app_event({"type": "incoming", "asterisk_id": cid, "phone": phone or caller, "did": did})
+    did_clean = normalize_did(did)
+    phone, entry = directory.lookup(caller, did=did_clean, shared_did=SHARED_DID)
+    app_event({"type": "incoming", "asterisk_id": cid, "phone": phone or caller, "did": did_clean or did})
     if entry:
-        log("INCOMING matched locally", cid, phone, "->", entry["seat_endpoint"])
-        return {"ring": True, "seat_endpoint": entry["seat_endpoint"], "ring_sec": 30}
-    log("INCOMING unmatched locally", cid, caller)
+        log("INCOMING matched locally", cid, phone or caller, "did", did_clean, "->", entry["seat_endpoint"])
+        return {
+            "ring": True,
+            "business_id": entry.get("business_id"),
+            "seat_endpoint": entry["seat_endpoint"],
+            "ring_sec": 30,
+        }
+    log("INCOMING unmatched locally", cid, caller, "did", did_clean)
     # Never answer to play an announcement: answering charges the
     # caller (owner, 2026-12-14, charged 10s for an unmatched call).
     # Ring briefly, then hang up unanswered.
@@ -708,42 +887,107 @@ def local_incoming(cid, caller, did=None):
 SEAT_RETRY_STOP_CAUSES = {17, 21}
 
 
+def ring_seat_contacts(call):
+    """Ensure every currently registered contact on the seat's AOR has a live ringing leg.
+
+    Fixes the 2026-12-16 'Connecting... no timer, no audio' defect:
+      1. A stale WSS contact (from an idle/minimized tab) used to hold a single
+         PJSIP/seat-X originate open for 30s, preventing retries from ever
+         firing while a fresh browser registration sat idle in the AOR.
+      2. Here we query PJSIP_DIAL_CONTACTS(seat_endpoint) and originate an
+         independent 'inleg' to every contact URI not yet ringing — including
+         new contacts that register 1-15s AFTER the incoming call arrived.
+    Returns total number of currently tracked ringing seat legs.
+    """
+    if call.answered or call.reported_end or not call.seat_endpoint:
+        return 0
+    now = time.time()
+    remaining = int((call.ring_deadline or (now + 30)) - now)
+    if remaining <= 1:
+        return 0
+
+    contacts = pjsip_seat_contacts(call.seat_endpoint)
+    with calls_lock:
+        active_targets = set(call.seat_legs.values())
+        active_count = len(call.seat_legs)
+
+    targets_to_dial = []
+    if contacts:
+        for target in contacts:
+            if target not in active_targets:
+                # Throttle re-dialing the exact same dead contact URI every 1.5s
+                if now - call.dialled_targets.get(target, 0) >= 2.5:
+                    targets_to_dial.append(target)
+    elif active_count == 0:
+        # No contact URIs returned by PJSIP_DIAL_CONTACTS (seat offline or
+        # re-registering right now): try bare PJSIP/<endpoint> periodically.
+        fallback = f"PJSIP/{call.seat_endpoint}"
+        if now - call.dialled_targets.get(fallback, 0) >= 2.5:
+            targets_to_dial.append(fallback)
+
+    for target in targets_to_dial:
+        if call.answered or call.reported_end:
+            break
+        call.dialled_targets[target] = time.time()
+        try:
+            leg = ari_originate(target, "inleg",
+                                caller_id=call.caller_number or None,
+                                timeout=max(5, remaining))
+        except Exception as e:
+            log("INCOMING seat originate failed", call.main_id, target, e)
+            continue
+        lid = leg["id"]
+        with calls_lock:
+            if call.answered or call.reported_end:
+                must_kill = True
+            else:
+                must_kill = False
+                call.seat_legs[lid] = target
+                if not call.leg_id:
+                    call.leg_id = lid
+                calls[call.main_id] = call
+                leg_owner[lid] = call.main_id
+        if must_kill:
+            ari_hangup(lid)
+        else:
+            log("INCOMING seat leg ringing", call.main_id, call.seat_endpoint, lid, target)
+
+    with calls_lock:
+        return len(call.seat_legs)
+
+
 def originate_seat_leg(call):
-    """One attempt at ringing the browser seat. True if a leg exists."""
-    remaining = int((call.ring_deadline or time.time() + 30) - time.time())
+    """Backward-compatible wrapper: true if at least one seat leg is ringing."""
+    return ring_seat_contacts(call) > 0
+
+
+def incoming_ring_monitor(call):
+    """Continuously watch for newly registered browser contacts while the caller rings.
+
+    Polls PJSIP_DIAL_CONTACTS every INCOMING_POLL_INTERVAL (1.5s) up to
+    ring_deadline. The moment a sleeping/minimized tab wakes up and registers
+    a fresh contact (forceFreshRegistration), this loop forks an INVITE to
+    that fresh contact immediately — without waiting for any stale socket leg
+    to time out. Never answers the caller leg; unanswered calls cost 0.
+    """
     try:
-        leg = ari_originate(f"PJSIP/{call.seat_endpoint}", "inleg",
-                            caller_id=call.caller_number or None,
-                            timeout=max(5, remaining))
-    except Exception as e:
-        log("INCOMING seat originate failed", call.main_id, e)
-        return False
-    call.leg_id = leg["id"]
-    register(call)
-    log("INCOMING seat leg ringing", call.main_id, call.seat_endpoint, leg["id"])
-    return True
-
-
-def seat_retry_loop(call):
-    """Re-originate the seat leg every 3s until the retry deadline.
-
-    Runs while the caller hears ringback (never answered, never
-    charged). Ends the call as missed only when the whole window
-    passes with no leg, or the caller hangs up first (reported_end
-    is set by the main-channel destroyed path)."""
-    try:
-        while (not call.answered and not call.reported_end
-               and time.time() < (call.retry_deadline or 0)):
-            time.sleep(3)
+        while not call.answered and not call.reported_end:
+            now = time.time()
+            if now >= (call.ring_deadline or 0):
+                break
+            time.sleep(INCOMING_POLL_INTERVAL)
             if call.answered or call.reported_end:
                 return
-            if time.time() >= (call.retry_deadline or 0):
+            now = time.time()
+            if now >= (call.ring_deadline or 0):
                 break
-            log("INCOMING retrying seat leg", call.main_id, call.seat_endpoint)
-            if originate_seat_leg(call):
-                return
-        if not call.answered and not call.reported_end and not call.leg_id:
-            log("INCOMING seat never registered, missed", call.main_id)
+            if now < (call.retry_deadline or 0):
+                ring_seat_contacts(call)
+        if not call.answered and not call.reported_end:
+            stale_legs = pop_other_seat_legs(call, keep_leg_id=None)
+            for lid in stale_legs:
+                ari_hangup(lid)
+            log("INCOMING ring window expired unanswered, missed", call.main_id)
             report_end(call, 19)
             ari_hangup(call.main_id)
     finally:
@@ -751,36 +995,66 @@ def seat_retry_loop(call):
 
 
 def schedule_seat_retry(call, cause=None):
-    """Queue another seat-leg attempt. False = do not retry, end it."""
+    """Ensure the incoming ring monitor is running unless declined/expired."""
     if (call.kind != "incoming" or call.answered or call.reported_end
             or not call.seat_endpoint or cause in SEAT_RETRY_STOP_CAUSES
             or time.time() >= (call.retry_deadline or 0)):
         return False
-    # The dead leg must not be reconciled as "leg gone, kill caller"
-    # while we are between attempts.
-    with calls_lock:
-        if call.leg_id:
-            leg_owner.pop(call.leg_id, None)
-        call.leg_id = None
     if not call.retry_active:
         call.retry_active = True
-        threading.Thread(target=seat_retry_loop, args=(call,), daemon=True).start()
+        threading.Thread(target=incoming_ring_monitor, args=(call,), daemon=True).start()
     return True
 
 
-
-def on_incoming_start(channel):
+def on_incoming_start(channel, is_probe=False):
     cid = channel["id"]
-    caller = (channel.get("caller") or {}).get("number", "")
-    did = ((channel.get("dialplan") or {}).get("exten") or (channel.get("connected") or {}).get("number", ""))
-    log("INCOMING", cid, "from", caller)
+    raw_caller = (channel.get("caller") or {}).get("number", "")
+    caller = normalize_bd(raw_caller) or raw_caller
+    if is_probe:
+        # Isolated server-originated probe: NEVER calls /api/pbx/incoming,
+        # NEVER creates CallLog/MissedCallback/Push in the seller's shop.
+        seat_endpoint = ari_variable(cid, "SC_PROBE_SEAT").strip()
+        probe_ring = ari_variable(cid, "SC_PROBE_RING_SEC")
+        ring_sec = max(5, min(40, int(probe_ring) if str(probe_ring).isdigit() else 20))
+        log("PROBE incoming start", cid, "seat", seat_endpoint or "-", "caller", caller, "ring_sec", ring_sec)
+        call = Call("incoming", cid)
+        call.is_probe = True
+        call.seat_endpoint = seat_endpoint or None
+        call.caller_number = caller
+        call.ring_deadline = time.time() + ring_sec
+        call.retry_deadline = time.time() + max(5, ring_sec - 2)
+        register(call)
+        with calls_lock:
+            probe_results[cid] = {
+                "asterisk_id": cid,
+                "seat_endpoint": seat_endpoint,
+                "caller": caller,
+                "state": "ringing",
+                "answered": False,
+                "duration_sec": 0,
+                "started_at": int(time.time()),
+            }
+        if not seat_endpoint:
+            report_end(call, 19)
+            ari_hangup(cid)
+            return
+        ring_seat_contacts(call)
+        schedule_seat_retry(call)
+        return
+    raw_did = (
+        (channel.get("dialplan") or {}).get("exten")
+        or (channel.get("connected") or {}).get("number", "")
+    )
+    if raw_did == "s" or raw_did == "hold":
+        raw_did = ""
+    did = normalize_did(raw_did) or raw_did
+    log("INCOMING", cid, "from", caller, "did", did or "-")
     # Ringback WITHOUT answering: answering here (the old code did
     # ari_answer before originating the seat leg) started charging
     # the caller the instant they dialled, while the browser phone
     # had not even rung - owner, 2026-12-14: "call received, money
     # cut, but no call came to my browser". The caller is answered
-    # in on_leg_up, only when the seat actually picks up. Ringing
-    # first also covers the app lookup below, which can take seconds.
+    # in on_leg_up, only when the seat actually picks up.
     ari_ring(cid)
     # Short timeout: app_post already retries once, and the caller is
     # hearing ringback - the lookup must not eat the whole ring time
@@ -788,58 +1062,36 @@ def on_incoming_start(channel):
     status, body = app_post("/api/pbx/incoming",
                             {"asterisk_id": cid, "phone": caller, "did": did}, timeout=8)
     if not status or status >= 400 or not body:
-        # App unreachable / firewall answer / empty body: match the
-        # caller against the synced directory and ring that seat
-        # anyway instead of rejecting the call.
         body = local_incoming(cid, caller, did)
     elif not body.get("ring"):
-        # App answered but gave no seat to ring (unmatched, seat
-        # missing, or a challenge page that parsed as JSON). If the
-        # synced directory knows this caller, ring that seat rather
-        # than hanging up on a known customer.
-        _, entry = directory.lookup(caller)
+        _, entry = directory.lookup(caller, did=did, shared_did=SHARED_DID)
         if entry:
-            log("INCOMING app gave no seat, directory match wins", cid, caller)
+            log("INCOMING app gave no seat, directory match wins", cid, caller, "did", did)
             body = local_incoming(cid, caller, did)
     call = Call("incoming", cid)
+    call.did = did or ""
+    if str(body.get("call_log_id") or "").isdigit():
+        call.call_log_id = int(body["call_log_id"])
     register(call)
     seat_endpoint = body.get("seat_endpoint")
     if body.get("ring") and seat_endpoint:
         m = re.match(r"seat-(\d+)", seat_endpoint)
-        call.biz = int(m.group(1)) if m else None
-        # No seat_online/qualify gate, ever: ARI endpoint state lies
-        # for WSS seats - 2026-12-14 21:07 the bridge logged "no
-        # seat registered - rejecting" while pjsip show contacts
-        # had seat-4 Avail, so the browser never rang and the call
-        # cut in seconds. Always originate the seat leg and let
-        # Asterisk decide: if no contact exists it fails fast and
-        # the leg-destroyed path ends it missed, uncharged.
-        log("INCOMING originating seat leg", cid, seat_endpoint)
-        # caller_id = the customer's number, so the browser popup
-        # shows who is calling, not the seat's own name.
+        call.biz = int(body["business_id"]) if body.get("business_id") else (int(m.group(1)) if m else None)
         call.seat_endpoint = seat_endpoint
         call.caller_number = caller
-        ring_sec = int(body.get("ring_sec", 30))
+        ring_sec = max(5, min(60, int(body.get("ring_sec", 30))))
         call.ring_deadline = time.time() + ring_sec
-        # Retry window: if the seat was unregistered (minimized tab),
-        # the push wakes it and it re-registers within seconds, so
-        # keep trying for up to 25s while the caller rings.
-        call.retry_deadline = time.time() + min(25, ring_sec)
-        if not originate_seat_leg(call):
-            if not schedule_seat_retry(call):
-                report_end(call, 27)
-                ari_hangup(cid)
-        # Caller keeps hearing ringback; on_leg_up answers + bridges
-        # when the seat picks up. A leg that dies unanswered inside
-        # the retry window is re-originated (ChannelDestroyed ->
-        # schedule_seat_retry); decline/busy or window expiry ends
-        # it missed - still unanswered, still uncharged.
+        # Watch for newly registered contacts across the whole ring window
+        # (up to ring_sec - 2s, minimum 5s) so a sleeping/minimized tab that
+        # wakes up at any point during ringing receives an INVITE at once.
+        call.retry_deadline = time.time() + max(5, ring_sec - 2)
+        log("INCOMING ringing seat contacts", cid, seat_endpoint, "call_log", call.call_log_id, "ring_sec", ring_sec)
+        ring_seat_contacts(call)
+        schedule_seat_retry(call)
         return
     # Unmatched caller / seat missing / app said "play": do NOT
     # answer to play an announcement - answering starts charging
-    # the caller for a call nobody picked up. The caller already
-    # hears ringback (ari_ring above); let it ring a few seconds
-    # so it reads as ringing, then hang up still unanswered.
+    # the caller for a call nobody picked up.
     log("INCOMING no seat to ring, hangup unanswered", cid,
         body.get("play") or "no-match")
     call.cause = "no_answer"
@@ -1018,7 +1270,8 @@ def handle_event(ev):
         if flow == "seat":
             threading.Thread(target=on_seat_start, args=(channel,), daemon=True).start()
         elif flow == "incoming":
-            threading.Thread(target=on_incoming_start, args=(channel,), daemon=True).start()
+            is_probe = "probe" in args[1:]
+            threading.Thread(target=on_incoming_start, args=(channel, is_probe), daemon=True).start()
         elif flow == "auto":
             call = auto_pending.pop(cid, None)
             if call:
@@ -1034,7 +1287,7 @@ def handle_event(ev):
             # charged (found live 2026-12-02: the owner answered and
             # talked, the bridge still showed answered=False).
             call = find_call(cid)
-            if call and cid == call.leg_id:
+            if call and (cid == call.leg_id or cid in call.seat_legs):
                 if call.kind == "auto" and call.answered and not call.bridge_id:
                     # A DTMF transfer leg answered: join it to the customer.
                     try:
@@ -1042,12 +1295,12 @@ def handle_event(ev):
                         log("AUTO transfer bridged", call.main_id)
                     except Exception as e:
                         log("AUTO transfer bridge failed", call.main_id, e)
-                elif not call.answered:
+                else:
                     threading.Thread(target=on_leg_up, args=(call, cid), daemon=True).start()
         return
     if etype == "ChannelStateChanged" and channel.get("state") == "Up":
         call = find_call(cid)
-        if call and cid == call.leg_id and not call.answered:
+        if call and (cid == call.leg_id or cid in call.seat_legs) and not call.answered:
             if call.kind == "auto" and cid == call.main_id:
                 threading.Thread(target=on_auto_up, args=(call,), daemon=True).start()
             elif call.kind != "auto":
@@ -1079,16 +1332,41 @@ def handle_event(ev):
         cause = ev.get("cause")
         if cid == call.main_id and call.kind != "auto":
             call.retry_deadline = 0  # caller gone: stop re-ringing
+            call.ring_deadline = 0
+            other_legs = pop_other_seat_legs(call, keep_leg_id=None)
             report_end(call, cause)
-            if call.leg_id:
-                ari_hangup(call.leg_id)
-        elif cid == call.leg_id:
-            # Incoming leg died unanswered (seat unregistered while
-            # minimized is the usual cause): retry while the caller
-            # is still ringing instead of cutting them off.
-            if schedule_seat_retry(call, cause):
-                log("INCOMING seat leg died, will retry", call.main_id, "cause", cause)
+            for lid in other_legs:
+                ari_hangup(lid)
+        elif call.kind == "incoming" and (cid in call.seat_legs or cid == call.leg_id):
+            if call.answered:
+                # Ignore late destruction of cancelled sibling legs that lost the answer race.
+                if cid != call.leg_id:
+                    return
+                report_end(call, cause)
+                ari_hangup(call.main_id)
                 return
+            with calls_lock:
+                call.seat_legs.pop(cid, None)
+                leg_owner.pop(cid, None)
+                remaining_legs = list(call.seat_legs.keys())
+                if call.leg_id == cid:
+                    call.leg_id = remaining_legs[0] if remaining_legs else None
+            # Explicit Decline (21) stops all contacts immediately; Busy (17) stops only if no other tab is ringing.
+            if cause == 21 or (cause == 17 and not remaining_legs):
+                call.retry_deadline = 0
+                call.ring_deadline = 0
+                other_legs = pop_other_seat_legs(call, keep_leg_id=None)
+                for lid in other_legs:
+                    ari_hangup(lid)
+                report_end(call, cause)
+                ari_hangup(call.main_id)
+                return
+            if remaining_legs or schedule_seat_retry(call, cause):
+                log("INCOMING seat leg ended unanswered, monitor active", call.main_id, cid, "cause", cause)
+                return
+            report_end(call, cause or 19)
+            ari_hangup(call.main_id)
+        elif cid == call.leg_id:
             report_end(call, cause)
             if call.kind != "auto":
                 ari_hangup(call.main_id)
@@ -1161,41 +1439,57 @@ def reconcile_calls():
     for call in snapshot:
         if time.time() - call.started < 5:
             continue  # too young: its other leg may still be appearing
-        # Answer detection, independent of event delivery: a leg
+        # Answer detection, independent of event delivery: any leg
         # sitting in state Up IS an answered call (see the StasisStart
         # note - the Up event itself is not reliably delivered for
         # ARI-originated channels).
-        if not call.answered and call.leg_id and live.get(call.leg_id) == "Up":
-            if call.kind == "auto" and call.leg_id == call.main_id:
-                threading.Thread(target=on_auto_up, args=(call,), daemon=True).start()
-            elif call.kind != "auto":
-                threading.Thread(target=on_leg_up, args=(call, call.leg_id), daemon=True).start()
-            continue
+        if not call.answered:
+            with calls_lock:
+                candidate_legs = list(call.seat_legs.keys()) if call.kind == "incoming" else ([call.leg_id] if call.leg_id else [])
+            up_leg = next((lid for lid in candidate_legs if lid and live.get(lid) == "Up"), None)
+            if up_leg:
+                if call.kind == "auto" and up_leg == call.main_id:
+                    threading.Thread(target=on_auto_up, args=(call,), daemon=True).start()
+                elif call.kind != "auto":
+                    threading.Thread(target=on_leg_up, args=(call, up_leg), daemon=True).start()
+                continue
         main_alive = call.main_id in live
-        leg_alive = (call.leg_id in live) if call.leg_id else None
+        if call.kind == "incoming" and not call.answered:
+            with calls_lock:
+                for lid in list(call.seat_legs.keys()):
+                    if lid not in live:
+                        call.seat_legs.pop(lid, None)
+                        leg_owner.pop(lid, None)
+                remaining_legs = list(call.seat_legs.keys())
+                call.leg_id = remaining_legs[0] if remaining_legs else None
+            leg_alive = True if remaining_legs else (False if call.dialled_targets else None)
+        else:
+            leg_alive = (call.leg_id in live) if call.leg_id else None
         if call.kind == "auto":
             if not main_alive:
                 log("RECONCILE auto channel gone", call.main_id)
                 report_end(call)
             continue
         if not main_alive and leg_alive:
-            log("RECONCILE main gone, killing the leg", call.main_id, call.leg_id)
+            log("RECONCILE main gone, killing the leg(s)", call.main_id, call.leg_id)
+            other_legs = pop_other_seat_legs(call, keep_leg_id=None)
             report_end(call)
-            ari_hangup(call.leg_id)
+            for lid in other_legs:
+                ari_hangup(lid)
         elif not main_alive and not leg_alive:
             log("RECONCILE both channels gone", call.main_id)
             report_end(call)
         elif (call.kind == "incoming" and not call.answered and main_alive
-              and call.retry_active and time.time() < (call.retry_deadline or 0)):
-            continue  # between seat-leg retries; caller still ringing
-        elif call.leg_id and not leg_alive and main_alive:
-            # Same retry chance as ChannelDestroyed, in case that
-            # event was the one lost on the wire.
+              and time.time() < (call.ring_deadline or 0)):
+            if time.time() < (call.retry_deadline or 0):
+                schedule_seat_retry(call)
+            continue  # within caller ring window; monitor handles retries/timeout
+        elif leg_alive is False and main_alive:
             if schedule_seat_retry(call):
                 log("RECONCILE leg gone, retrying seat", call.main_id)
                 continue
             log("RECONCILE leg gone, closing the main channel", call.main_id, call.leg_id)
-            report_end(call)
+            report_end(call, 19 if (call.kind == "incoming" and not call.answered) else None)
             ari_hangup(call.main_id)
 
 
@@ -1252,12 +1546,9 @@ def save_seats(seats):
     os.makedirs(os.path.dirname(SEATS_STATE), exist_ok=True)
     with open(SEATS_STATE, "w") as f:
         json.dump(seats, f)
-    # Seat codecs are G.711 only, never opus-first: the trunk leg
-    # is G.711 (alaw/ulaw), and an opus seat leg needs Asterisk's
-    # codec_opus translator to bridge at all - without it the call
-    # connects and bridges but carries no audio (incoming answer,
-    # 2026-12-16). Every WebRTC browser speaks PCMU/PCMA, so
-    # G.711-only removes transcoding from the path entirely.
+    # Seat codecs MUST stay opus-first with G.711 fallback (allow=opus,ulaw,alaw)
+    # and direct_media=no. NEVER set G.711-only (allow=ulaw,alaw) — tried live on
+    # 2026-12-16 and broke calls in both directions.
     blocks = []
     for endpoint, password in sorted(seats.items()):
         blocks.append(f"""[{endpoint}]
@@ -1341,6 +1632,18 @@ class Handler(BaseHTTPRequestHandler):
             # must block forever; the pumps end when a peer closes.
             up.settimeout(None)
             self.connection.settimeout(None)
+            # Enable OS TCP keepalives so half-dead mobile/NAT WebSockets close
+            # within ~55s instead of lingering 2h as zombie contacts in Asterisk.
+            try:
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                if hasattr(socket, "TCP_KEEPIDLE"):
+                    self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 25)
+                if hasattr(socket, "TCP_KEEPINTVL"):
+                    self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
+                if hasattr(socket, "TCP_KEEPCNT"):
+                    self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+            except Exception:
+                pass
             lines = [f"{self.command} {self.path} HTTP/1.1"]
             for k, v in self.headers.items():
                 lines.append(f"{k}: {v}")
@@ -1383,6 +1686,37 @@ class Handler(BaseHTTPRequestHandler):
             usage = shutil.disk_usage(REC_DIR if os.path.exists(REC_DIR) else "/")
             return self._json(200, {"ok": True, "ari": ari_connected,
                                     "disk": {"pct": int(usage.used * 100 / usage.total)}})
+        if u.path == "/v1/seat-status":
+            wanted = (parse_qs(u.query).get("endpoint", [""])[0] or "").strip()
+            configured = load_seats()
+            names = [wanted] if wanted else sorted(configured.keys())
+            seats_out = {}
+            for ep in names:
+                if not ep or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ep):
+                    continue
+                contacts = pjsip_seat_contacts(ep)
+                seats_out[ep] = {
+                    "configured": ep in configured,
+                    "registered": len(contacts) > 0,
+                    "contact_count": len(contacts),
+                    "contacts": contacts,
+                    "codecs": pjsip_seat_codecs(ep),
+                }
+            with calls_lock:
+                active = len([c for c in calls.values() if not c.reported_end])
+            return self._json(200, {
+                "ok": True,
+                "ari": ari_connected,
+                "active_calls": active,
+                "seats": seats_out,
+            })
+        if u.path == "/v1/probe-status":
+            pid = (parse_qs(u.query).get("id", [""])[0] or "").strip()
+            with calls_lock:
+                st = dict(probe_results.get(pid) or {}) if pid else None
+            if not st:
+                return self._json(404, {"ok": False, "reason": "not_found"})
+            return self._json(200, {"ok": True, "probe": st})
         if u.path == "/v1/events":
             # The app's dependable pull of everything the live push
             # could not deliver (see the outbox note at app_event).
@@ -1449,13 +1783,44 @@ class Handler(BaseHTTPRequestHandler):
                 target = payload.get("asterisk_id", "")
                 call = find_call(target)
                 if call:
-                    report_end(call)
+                    call.retry_deadline = 0
+                    call.ring_deadline = 0
+                    other_legs = pop_other_seat_legs(call, keep_leg_id=None)
+                    end_cause = None
+                    if not call.answered:
+                        end_cause = 21 if call.kind == "incoming" else 1
+                    report_end(call, end_cause)
                     ari_hangup(call.main_id)
-                    if call.leg_id:
-                        ari_hangup(call.leg_id)
+                    for lid in other_legs:
+                        ari_hangup(lid)
                 else:
                     ari_hangup(target)
                 return self._json(200, {"ok": True})
+            if u.path == "/v1/probe-incoming":
+                seat_endpoint = str(payload.get("seat_endpoint") or "").strip()
+                if not seat_endpoint or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", seat_endpoint):
+                    return self._json(400, {"ok": False, "reason": "bad_seat_endpoint"})
+                caller = normalize_bd(payload.get("caller")) or str(payload.get("caller") or "01700000000")
+                ring_sec = max(5, min(40, int(payload.get("ring_sec") or 20)))
+                ch = ari_originate(
+                    "Local/hold@scalenow-probe/n",
+                    "incoming,probe",
+                    variables={
+                        "SC_PROBE_SEAT": seat_endpoint,
+                        "SC_PROBE_RING_SEC": str(ring_sec),
+                    },
+                    caller_id=caller,
+                    timeout=ring_sec + 10,
+                )
+                log("PROBE incoming originated", ch["id"], "seat", seat_endpoint, "caller", caller, "ring_sec", ring_sec)
+                return self._json(200, {
+                    "ok": True,
+                    "asterisk_id": ch["id"],
+                    "seat_endpoint": seat_endpoint,
+                    "caller": caller,
+                    "ring_sec": ring_sec,
+                    "isolated": True,
+                })
             if u.path == "/v1/seat":
                 seats = load_seats()
                 if payload.get("action") == "delete":

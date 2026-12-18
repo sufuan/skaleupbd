@@ -176,15 +176,31 @@ class PbxSettings
         $n = trim((string) $this->settings->get("pbx.{$biz}.number", ''));
         return $n !== '' && $n !== $this->trunkNumber() ? $n : '';
     }
+    /** Normalize 096XXXXXXXX / 88096XXXXXXXX / +88096XXXXXXXX to 096XXXXXXXX. */
+    public static function normalizeDid(?string $did): string
+    {
+        $d = preg_replace('/\D/', '', (string) $did);
+        if (str_starts_with($d, '88096') && strlen($d) === 13) {
+            return substr($d, 2);
+        }
+
+        return $d;
+    }
+
     /** Shop owning a dialled DID, only when exactly one shop has it. */
     public function shopForDid(?string $did): ?int
     {
-        $d = preg_replace('/\D/', '', (string) $did);
-        if ($d === '' || $d === preg_replace('/\D/', '', $this->trunkNumber())) return null;
-        $hits = [];
-        foreach (\App\Models\PbxSeat::where('business_id','>',0)->pluck('business_id')->unique() as $biz) {
-            if (preg_replace('/\D/','',$this->dedicatedNumber((int)$biz)) === $d) $hits[] = (int)$biz;
+        $d = self::normalizeDid($did);
+        if ($d === '' || $d === self::normalizeDid($this->trunkNumber())) {
+            return null;
         }
+        $hits = [];
+        foreach (\App\Models\PbxSeat::where('business_id', '>', 0)->pluck('business_id')->unique() as $biz) {
+            if (self::normalizeDid($this->dedicatedNumber((int) $biz)) === $d) {
+                $hits[] = (int) $biz;
+            }
+        }
+
         return count($hits) === 1 ? $hits[0] : null;
     }
     public function seatUserId(int $biz): ?int
