@@ -4315,5 +4315,11 @@
     "Delivered orders move out of the order list after this many days. Nothing is deleted - money, reports and success rate stay exactly the same, and archived orders are under the Archived tab.": "Delivered orders move out of the order list after this many days. Nothing is deleted - money, reports and success rate stay exactly the same, and archived orders are under the Archived tab.",
     "Auto-archive delivered orders": "Auto-archive delivered orders",
     "Counted from the delivery date": "Counted from the delivery date",
-    "Archive after days": "Archive after days"
+    "Archive after days": "Archive after days",
+    "Your website hosting hit its temporary traffic limit while we tested the connection. Wait a minute and try again.": "Your website hosting hit its temporary traffic limit while we tested the connection. Wait a minute and try again.",
+    "Your website temporarily limited requests while we tested the connection. Wait a minute and try again.": "Your website temporarily limited requests while we tested the connection. Wait a minute and try again.",
+    "Your website server is temporarily busy or unavailable. Wait a minute and try again.": "Your website server is temporarily busy or unavailable. Wait a minute and try again.",
+    "Your website had a temporary server error while we tested the connection. Wait a minute and try again.": "Your website had a temporary server error while we tested the connection. Wait a minute and try again.",
+    "Your website returned a web page instead of the WooCommerce API. Check if a maintenance or security screen is blocking API access.": "Your website returned a web page instead of the WooCommerce API. Check if a maintenance or security screen is blocking API access.",
+    "Your website could not finish the connection check right now. Wait a minute and try again.": "Your website could not finish the connection check right now. Wait a minute and try again."
 }

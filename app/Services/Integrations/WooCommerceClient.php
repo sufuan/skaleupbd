@@ -23,18 +23,29 @@ class WooCommerceClient
     // ------------------------------------------------------------------ connection test
 
     /**
-     * Test that the credentials work by fetching /wp-json/wc/v3/system_status.
-     * Returns the decoded JSON body on success, throws on failure.
+     * Test that the credentials work by calling a lightweight authenticated
+     * WooCommerce REST v3 endpoint: GET /wp-json/wc/v3/reports/orders/totals.
+     *
+     * Never use /wp-json/wc/v3/system_status here: on cPanel/CloudLinux
+     * shared hosting, system_status scans every plugin, theme file, and DB
+     * table and triggers WordPress loopback HTTP requests back to the store
+     * itself, tripping CloudLinux Entry Process / LVE limits (HTTP 508) even
+     * when the store and credentials are completely healthy.
      *
      * @throws \RuntimeException|\App\Services\Integrations\UnsafeUrlException
      */
     public function testConnection(string $siteUrl, string $ck, string $cs): array
     {
-        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/system_status';
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/reports/orders/totals';
         $response = $this->get($url, $ck, $cs);
         $this->assertOk($response, 'Connection test failed');
 
-        return $response->json() ?? [];
+        $json = $response->json();
+        if (! is_array($json)) {
+            throw new \RuntimeException('Connection test failed: non-JSON response from store');
+        }
+
+        return $json;
     }
 
     // ------------------------------------------------------------------ webhook management
@@ -67,20 +78,28 @@ class WooCommerceClient
     /**
      * Get all registered webhooks (paginated, 100 per page).
      * Returns array of ['id' => int, 'topic' => string, 'status' => string].
+     * Throws on non-2xx or invalid JSON so callers (e.g. WooReconciliationJob)
+     * never mistake a transient HTTP 508/503 on shared hosting for "0 webhooks
+     * exist on the store".
+     *
+     * @throws \RuntimeException
      */
     public function listWebhooks(string $siteUrl, string $ck, string $cs): array
     {
         $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/webhooks?per_page=100&page=1';
         $response = $this->get($url, $ck, $cs);
-        if (! $response->successful()) {
-            return [];
+        $this->assertOk($response, 'Failed to list webhooks');
+
+        $json = $response->json();
+        if (! is_array($json)) {
+            throw new \RuntimeException('Failed to list webhooks: non-JSON response from store');
         }
 
         return array_map(fn ($w) => [
             'id'     => (int) ($w['id'] ?? 0),
             'topic'  => (string) ($w['topic'] ?? ''),
             'status' => (string) ($w['status'] ?? ''),
-        ], $response->json() ?? []);
+        ], $json);
     }
 
     /**
@@ -227,40 +246,21 @@ class WooCommerceClient
      * (verify) SafeHttp.post() is for writes. For WooCommerce REST reads we use a standard
      * Guzzle call with the same timeout/no-redirect settings but no body pinning.
      */
-    public function get(string $url, string $ck, string $cs): Response
+    public function get(string $url, string $ck, string $cs, int $timeout = 15): Response
     {
-        return Http::withBasicAuth($ck, $cs)
-            ->withOptions([
-                'allow_redirects' => false,
-                'timeout'         => 15,
-                'connect_timeout' => 5,
-                'verify'          => true,
-            ])
-            ->get($url);
+        return $this->request($ck, $cs, $timeout)->get($url);
     }
 
     public function postJson(string $url, string $ck, string $cs, string $body): Response
     {
-        return Http::withBasicAuth($ck, $cs)
-            ->withOptions([
-                'allow_redirects' => false,
-                'timeout'         => 15,
-                'connect_timeout' => 5,
-                'verify'          => true,
-            ])
+        return $this->request($ck, $cs, 15)
             ->withBody($body, 'application/json')
             ->post($url);
     }
 
     public function putJson(string $url, string $ck, string $cs, string $body): Response
     {
-        return Http::withBasicAuth($ck, $cs)
-            ->withOptions([
-                'allow_redirects' => false,
-                'timeout'         => 15,
-                'connect_timeout' => 5,
-                'verify'          => true,
-            ])
+        return $this->request($ck, $cs, 15)
             ->withBody($body, 'application/json')
             ->put($url);
     }
@@ -317,14 +317,22 @@ class WooCommerceClient
 
     private function delete(string $url, string $ck, string $cs): Response
     {
+        return $this->request($ck, $cs, 10)->delete($url);
+    }
+
+    private function request(string $ck, string $cs, int $timeout = 15): \Illuminate\Http\Client\PendingRequest
+    {
         return Http::withBasicAuth($ck, $cs)
+            ->withHeaders([
+                'Accept'     => 'application/json',
+                'User-Agent' => 'ScalenowBd/1.0 (+https://scalenowbd.com)',
+            ])
             ->withOptions([
                 'allow_redirects' => false,
-                'timeout'         => 10,
+                'timeout'         => $timeout,
                 'connect_timeout' => 5,
                 'verify'          => true,
-            ])
-            ->delete($url);
+            ]);
     }
 
     private function assertOk(Response $response, string $context): void

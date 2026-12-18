@@ -4543,5 +4543,11 @@
     "Delivered orders move out of the order list after this many days. Nothing is deleted - money, reports and success rate stay exactly the same, and archived orders are under the Archived tab.": "Delivered order এত দিন পর order list থেকে সরে যাবে। কিছুই delete হবে না — টাকা, report আর success rate ঠিক আগের মতোই থাকবে, archive করা order Archived tab-এ পাবেন।",
     "Auto-archive delivered orders": "Delivered order নিজে থেকে archive",
     "Counted from the delivery date": "Delivery-র তারিখ থেকে হিসাব",
-    "Archive after days": "কত দিন পর archive"
+    "Archive after days": "কত দিন পর archive",
+    "Your website hosting hit its temporary traffic limit while we tested the connection. Wait a minute and try again.": "সংযোগ পরীক্ষার সময় আপনার ওয়েবসাইট হোস্টিংয়ের সাময়িক ট্রাফিক সীমা পূর্ণ হয়েছিল। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
+    "Your website temporarily limited requests while we tested the connection. Wait a minute and try again.": "সংযোগ পরীক্ষার সময় আপনার ওয়েবসাইট সাময়িকভাবে অনুরোধ সীমিত করেছে। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
+    "Your website server is temporarily busy or unavailable. Wait a minute and try again.": "আপনার ওয়েবসাইটের সার্ভার এই মুহূর্তে সাময়িক ব্যস্ত আছে। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
+    "Your website had a temporary server error while we tested the connection. Wait a minute and try again.": "সংযোগ পরীক্ষার সময় আপনার ওয়েবসাইটে সাময়িক সার্ভার সমস্যা হয়েছে। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
+    "Your website returned a web page instead of the WooCommerce API. Check if a maintenance or security screen is blocking API access.": "আপনার ওয়েবসাইট WooCommerce API-এর বদলে সাধারণ ওয়েব পেজ পাঠিয়েছে। কোনো মেইনটেন্যান্স বা সিকিউরিটি স্ক্রিন API আটকে দিচ্ছে কিনা দেখুন।",
+    "Your website could not finish the connection check right now. Wait a minute and try again.": "আপনার ওয়েবসাইট এই মুহূর্তে সংযোগ পরীক্ষা শেষ করতে পারেনি। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।"
 }

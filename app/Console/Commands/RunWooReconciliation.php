@@ -27,10 +27,28 @@ final class RunWooReconciliation extends Command
 
         $query = IntegrationConnection::query()
             ->where('platform', 'woo')
-            ->where('status', 'active');
+            ->whereNotNull('credentials_enc');
 
         if ($single) {
-            $query->where('id', (int) $single);
+            $query->where('id', (int) $single)
+                ->where('status', '!=', 'disabled');
+        } else {
+            $query->where(function ($q) {
+                $q->where('status', 'active')
+                    ->orWhere(function ($recover) {
+                        // A store whose connect check hit a temporary shared-host
+                        // limit (e.g. HTTP 508) recovers on the 15-minute sweep
+                        // via a real light API verification — skipping only
+                        // permanent bad-key (401/403) errors, with no failure_count
+                        // cap so an existing high counter or longer host outage
+                        // never locks a working store forever.
+                        $recover->where('status', 'failed')
+                            ->where(function ($err) {
+                                $err->whereNull('last_error')
+                                    ->orWhere('last_error', 'not like', '%key or secret is wrong%');
+                            });
+                    });
+            });
         }
 
         $connections = $query->get(['id']);

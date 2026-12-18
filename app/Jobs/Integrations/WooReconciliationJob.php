@@ -70,10 +70,15 @@ final class WooReconciliationJob implements ShouldQueue
 
         $hasPoints = $host->pointsAvailable($conn->business_id);
 
-        // --- Step 1: Re-register dead webhooks ---------------------------------
+        // --- Step 1: Re-register dead webhooks (or verify & recover a failed connection) ---
         // Always attempt even at zero points so delivery resumes immediately
         // after top-up without waiting for next reconciliation cycle.
         $this->reRegisterWebhooks($conn, $client, $connectService);
+
+        $conn->refresh();
+        if ($conn->status !== 'active') {
+            return;
+        }
 
         // --- Step 2: Pull missing orders ----------------------------------------
         if ($hasPoints) {
@@ -115,6 +120,9 @@ final class WooReconciliationJob implements ShouldQueue
         WooCommerceClient $client,
         WooCommerceConnectService $connectService,
     ): void {
+        [$ck, $cs] = $this->credentials($conn);
+        $wasFailed = $conn->status === 'failed';
+
         try {
             // Stored as a JSON string (see WooCommerceConnectService) —
             // decode it the same way; a bare (array) cast of the string
@@ -122,38 +130,35 @@ final class WooReconciliationJob implements ShouldQueue
             $wooWebhookIds = json_decode((string) ($conn->woo_webhook_ids ?? '[]'), true) ?? [];
 
             if (empty($wooWebhookIds)) {
-                // No webhooks on record — register fresh.
+                // No webhooks on record — run full test + fresh webhook registration.
                 RegisterWooWebhooksJob::dispatchSync($conn->id);
                 return;
             }
 
-            // Fetch current webhook list from WooCommerce.
-            [$ck, $cs] = $this->credentials($conn);
+            if ($wasFailed) {
+                // Verify credentials with a real light API call first.
+                $client->testConnection((string) $conn->site_url, $ck, $cs);
+            }
+
+            // Fetch current webhook list from WooCommerce (throws on 5xx/508).
             $liveWebhooks = $client->listWebhooks((string) $conn->site_url, $ck, $cs);
+            $expectedIds  = array_map('intval', $wooWebhookIds);
             $liveIds      = collect($liveWebhooks)->pluck('id')->map(fn ($id) => (int) $id)->toArray();
 
-            $missingIds = array_diff(array_map('intval', $wooWebhookIds), $liveIds);
-
-            if (! empty($missingIds)) {
-                Log::warning('WooReconciliation: webhooks missing from WC, re-registering.', [
-                    'connection_id' => $this->connectionId,
-                    'missing'       => $missingIds,
-                ]);
-                // RegisterWooWebhooksJob creates new webhooks and updates woo_webhook_ids.
-                RegisterWooWebhooksJob::dispatchSync($conn->id);
-            }
+            $missingIds = array_diff($expectedIds, $liveIds);
 
             // Also check for any webhooks WC reports as "disabled".
             $disabledIds = collect($liveWebhooks)
                 ->filter(fn ($wh) => ($wh['status'] ?? '') === 'disabled'
-                    && in_array((int) ($wh['id'] ?? 0), array_map('intval', $wooWebhookIds)))
+                    && in_array((int) ($wh['id'] ?? 0), $expectedIds, true))
                 ->pluck('id')
                 ->toArray();
 
-            if (! empty($disabledIds)) {
-                Log::warning('WooReconciliation: disabled webhooks found, re-enabling via re-register.', [
+            if (! empty($missingIds) || ! empty($disabledIds)) {
+                Log::warning('WooReconciliation: webhooks missing or disabled in WC, re-registering.', [
                     'connection_id' => $this->connectionId,
-                    'disabled'      => $disabledIds,
+                    'missing'       => array_values($missingIds),
+                    'disabled'      => array_values($disabledIds),
                 ]);
                 // Delete disabled ones from WC then re-register.
                 foreach ($disabledIds as $wid) {
@@ -164,8 +169,27 @@ final class WooReconciliationJob implements ShouldQueue
                     }
                 }
                 RegisterWooWebhooksJob::dispatchSync($conn->id);
+                return;
+            }
+
+            if ($wasFailed) {
+                // Real testConnection() and listWebhooks() succeeded and all
+                // stored webhooks still exist on the store: mark active only —
+                // never delete working webhooks or re-import products.
+                $conn->update([
+                    'status'          => 'active',
+                    'failure_count'   => 0,
+                    'last_error'      => null,
+                    'last_success_at' => now(),
+                ]);
             }
         } catch (\Throwable $e) {
+            if ($wasFailed) {
+                $conn->update([
+                    'last_error'    => $connectService->friendlyError($e),
+                    'failure_count' => $conn->failure_count + 1,
+                ]);
+            }
             Log::error('WooReconciliation: webhook check failed.', [
                 'connection_id' => $this->connectionId,
                 'error'         => $e->getMessage(),

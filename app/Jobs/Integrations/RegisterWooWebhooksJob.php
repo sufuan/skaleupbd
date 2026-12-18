@@ -45,7 +45,7 @@ class RegisterWooWebhooksJob implements ShouldQueue
             ]);
             $conn->update([
                 'status'       => 'failed',
-                'last_error'   => substr($e->getMessage(), 0, 480),
+                'last_error'   => $service->friendlyError($e),
                 'failure_count'=> $conn->failure_count + 1,
             ]);
         }
@@ -55,7 +55,7 @@ class RegisterWooWebhooksJob implements ShouldQueue
     {
         IntegrationConnection::where('id', $this->connectionId)->update([
             'status'     => 'failed',
-            'last_error' => substr($e->getMessage(), 0, 480),
+            'last_error' => WooCommerceConnectService::formatFriendlyError($e),
         ]);
     }
 }

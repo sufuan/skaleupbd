@@ -135,10 +135,6 @@ class WooCommerceConnectService
         // Queue the test + webhook registration job.
         dispatch(new RegisterWooWebhooksJob($conn->id));
 
-        // One-time, at connect: make sure the store can actually take
-        // orders (a shipping method exists) — see ensureShippingZone().
-        dispatch(new EnsureWooShippingZoneJob($conn->id));
-
         return $conn->fresh();
     }
 
@@ -270,7 +266,10 @@ class WooCommerceConnectService
             'last_success_at' => now(),
         ]);
 
-        // --- Step 5: Kick off product import
+        // --- Step 5: Ensure the store has at least one shipping method (now that it is active)
+        dispatch(new EnsureWooShippingZoneJob($conn->id));
+
+        // --- Step 6: Kick off product import
         dispatch(new ImportWooProductsJob($conn->id));
         $checks['products'] = ['ok' => true, 'message' => 'Product import started.'];
 
@@ -317,22 +316,42 @@ class WooCommerceConnectService
         ]);
     }
 
-    private function friendlyError(\Throwable $e): string
+    public function friendlyError(\Throwable $e): string
+    {
+        return self::formatFriendlyError($e);
+    }
+
+    public static function formatFriendlyError(\Throwable $e): string
     {
         $m = $e->getMessage();
 
+        if ($e instanceof \Illuminate\Queue\MaxAttemptsExceededException
+            || $e instanceof \Illuminate\Queue\TimeoutExceededException) {
+            return 'Your site took too long to respond. Try again, or check your site is running.';
+        }
+
         return match (true) {
-            str_contains($m, '401') || str_contains($m, '403')
+            str_contains($m, 'HTTP 401') || str_contains($m, 'HTTP 403') || str_contains($m, ' 401 ') || str_contains($m, ' 403 ')
                 => 'Your WooCommerce key or secret is wrong. Check the credentials in WooCommerce > Settings > Advanced > REST API.',
-            str_contains($m, '404')
+            str_contains($m, 'HTTP 404') || str_contains($m, ' 404 ')
                 => 'Could not find the WooCommerce REST API on your site. Make sure WooCommerce is installed and pretty permalinks are on.',
+            str_contains($m, 'HTTP 508') || stripos($m, 'Resource Limit') !== false
+                => 'Your website hosting hit its temporary traffic limit while we tested the connection. Wait a minute and try again.',
+            str_contains($m, 'HTTP 429')
+                => 'Your website temporarily limited requests while we tested the connection. Wait a minute and try again.',
+            preg_match('/HTTP 50[234]\b/', $m) === 1
+                => 'Your website server is temporarily busy or unavailable. Wait a minute and try again.',
+            preg_match('/HTTP 5\d\d\b/', $m) === 1
+                => 'Your website had a temporary server error while we tested the connection. Wait a minute and try again.',
+            str_contains($m, 'non-JSON')
+                => 'Your website returned a web page instead of the WooCommerce API. Check if a maintenance or security screen is blocking API access.',
             str_contains($m, 'cURL error 6') || str_contains($m, 'Could not resolve')
                 => 'Could not reach your site. Check that the URL is correct and the site is online.',
             str_contains($m, 'cURL error 60') || str_contains($m, 'SSL')
                 => 'Your site\'s SSL certificate could not be verified. Check it is valid and not expired.',
-            str_contains($m, 'timed out') || str_contains($m, 'cURL error 28')
+            str_contains($m, 'timed out') || str_contains($m, 'cURL error 28') || stripos($m, 'exceeded the timeout') !== false
                 => 'Your site took too long to respond. Try again, or check your site is running.',
-            default => 'Could not connect: ' . substr($m, 0, 180),
+            default => 'Your website could not finish the connection check right now. Wait a minute and try again.',
         };
     }
 }
