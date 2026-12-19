@@ -31,30 +31,36 @@ export default function Modal({
             <Dialog
                 as="div"
                 id="modal"
-                className="fixed inset-0 z-50 flex transform items-center overflow-y-auto px-4 py-6 transition-all sm:px-0"
+                className="fixed inset-0 z-50 flex transform items-end justify-center overflow-y-auto p-0 transition-all sm:items-center sm:px-4 sm:py-6"
                 onClose={close}
             >
                 <TransitionChild
-                    enter="ease-out duration-300"
+                    enter="ease-out duration-200"
                     enterFrom="opacity-0"
                     enterTo="opacity-100"
-                    leave="ease-in duration-200"
+                    leave="ease-in duration-150"
                     leaveFrom="opacity-100"
                     leaveTo="opacity-0"
                 >
-                    <div className="absolute inset-0 bg-gray-500/75" />
+                    <div className="fixed inset-0 bg-[#180a26]/55 backdrop-blur-[2px]" />
                 </TransitionChild>
 
                 <TransitionChild
-                    enter="ease-out duration-300"
+                    enter="ease-out duration-200"
                     enterFrom="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
                     enterTo="opacity-100 translate-y-0 sm:scale-100"
-                    leave="ease-in duration-200"
+                    leave="ease-in duration-150"
                     leaveFrom="opacity-100 translate-y-0 sm:scale-100"
                     leaveTo="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
                 >
                     <DialogPanel
-                        className={`mb-6 transform overflow-hidden rounded-lg bg-white shadow-xl transition-all sm:mx-auto sm:w-full ${maxWidthClass}`}
+                        style={{
+                            background: 'var(--card)',
+                            color: 'var(--ink)',
+                            borderColor: 'var(--line)',
+                            boxShadow: 'var(--shadow-lg)',
+                        }}
+                        className={`relative z-10 w-full max-h-[92dvh] overflow-y-auto rounded-t-[18px] border transition-all sm:mb-6 sm:rounded-[16px] ${maxWidthClass}`}
                     >
                         {children}
                     </DialogPanel>

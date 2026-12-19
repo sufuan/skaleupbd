@@ -1,106 +1,695 @@
-import AppLayout from '@/Layouts/AppLayout';
-import { t } from '@/lib/i18n';
+import { useMemo, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
-import { useState } from 'react';
-import { StatusPill, fmt } from './ui';
+import {
+    ArrowLeftRight,
+    Banknote,
+    ChevronLeft,
+    ChevronRight,
+    Printer,
+    Receipt,
+    Search,
+    ShoppingCart,
+    Store,
+    X,
+} from 'lucide-react';
+import AppLayout from '@/Layouts/AppLayout';
+import PosReturnExchangeModal from '@/Components/Pos/PosReturnExchangeModal';
+import { EmptyState, PageHeader } from '@/Components/UI/DesignSystem';
+import { t } from '@/lib/i18n';
+import { toLocaleDigits } from '@/lib/money';
+import { CopyButton, StatusPill, fmt, fmtInt } from './ui';
 
-// POS Orders (seller feedback via Tamim, 2026-12-10): counter sales
-// live here, apart from the online Orders list, with their own
-// accounts on the summary cards - POS money never mixes into the
-// online order list or its counts.
-export default function PosIndex({ rows, summary, filters, pagination }) {
+const DEFAULT_METHODS = ['Cash', 'bKash', 'Nagad', 'Card', 'Bank'];
+
+export default function PosIndex({
+    rows = [],
+    summary = {},
+    filters = {},
+    pagination = {},
+    products = [],
+    paymentMethods = DEFAULT_METHODS,
+}) {
     const [search, setSearch] = useState(filters.search || '');
     const [from, setFrom] = useState(filters.from || '');
     const [to, setTo] = useState(filters.to || '');
+    const [paymentFilter, setPaymentFilter] = useState(filters.payment_method || '');
+    const [statusFilter, setStatusFilter] = useState(filters.status || '');
+    const [perPage, setPerPage] = useState(Number(filters.per_page || 20));
+    const [returnOf, setReturnOf] = useState(null);
+    const [dueOf, setDueOf] = useState(null);
+    const [dueMethod, setDueMethod] = useState(paymentMethods[0] || DEFAULT_METHODS[0]);
+    const [dueAmount, setDueAmount] = useState('');
+    const [dueRef, setDueRef] = useState('');
+    const [dueBusy, setDueBusy] = useState(false);
+    const [invQuery, setInvQuery] = useState('');
+    const [invBusy, setInvBusy] = useState(false);
+    const [notice, setNotice] = useState('');
 
-    const go = (extra = {}) => router.get('/orders/pos', {
-        search: search || undefined,
-        from: from || undefined,
-        to: to || undefined,
-        per_page: filters.per_page,
-        ...extra,
-    }, { preserveState: true, preserveScroll: true });
+    const openDueModal = (row) => {
+        setDueOf(row);
+        setDueMethod(paymentMethods[0] || DEFAULT_METHODS[0]);
+        setDueAmount(String(Number(row.due) || ''));
+        setDueRef('');
+    };
 
-    const card = (label, sales, orders) => (
-        <div className="stat-box" style={{ minWidth: 190, flex: 1 }}>
-            <div className="sm mut">{label}</div>
-            <div style={{ fontSize: 26, fontWeight: 800, color: '#5b2a86' }}>{fmt(sales)}</div>
-            <div className="sm mut">{orders} {t('orders')}</div>
-        </div>
-    );
+    const submitDuePayment = (e) => {
+        e.preventDefault();
+        if (!dueOf?.id || dueBusy) return;
+        const amt = Math.max(0, Number(dueAmount) || 0);
+        if (amt <= 0) return;
+        setDueBusy(true);
+        router.post(
+            `/pos/orders/${dueOf.id}/payments`,
+            {
+                method: dueMethod,
+                amount: amt,
+                ...(dueRef.trim() ? { reference: dueRef.trim() } : {}),
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setNotice(`${t('Payment recorded')} (${dueOf.invoice})`);
+                    setDueOf(null);
+                },
+                onFinish: () => setDueBusy(false),
+            },
+        );
+    };
+
+    const runInvoiceLookup = async (e) => {
+        e.preventDefault();
+        const code = invQuery.trim();
+        if (!code || invBusy) return;
+        setInvBusy(true);
+        try {
+            const res = await fetch(`/pos/lookup?invoice=${encodeURIComponent(code)}`, {
+                headers: { Accept: 'application/json' },
+            });
+            if (res.ok) {
+                const payload = await res.json();
+                const found = payload?.order || (payload?.id ? payload : null);
+                if (found) {
+                    setReturnOf(found);
+                } else {
+                    setNotice(`${t('Receipt not found')}: ${code}`);
+                }
+            } else {
+                setNotice(`${t('Receipt not found')}: ${code}`);
+            }
+        } catch {
+            setNotice(t('Could not look up invoice right now.'));
+        } finally {
+            setInvBusy(false);
+        }
+    };
+
+    const apply = (extra = {}) => {
+        const params = {
+            search,
+            from,
+            to,
+            payment_method: paymentFilter,
+            status: statusFilter,
+            per_page: perPage,
+            ...extra,
+        };
+        const clean = {};
+        for (const [k, v] of Object.entries(params)) {
+            if (v !== '' && v !== null && v !== undefined && !(k === 'page' && v === 1)) clean[k] = v;
+        }
+        router.get('/orders/pos', clean, { preserveState: true, preserveScroll: true });
+    };
+
+    const submit = (e) => {
+        e.preventDefault();
+        apply({ page: 1 });
+    };
+
+    const reset = () => {
+        setSearch('');
+        setFrom('');
+        setTo('');
+        setPaymentFilter('');
+        setStatusFilter('');
+        router.get('/orders/pos', {}, { preserveState: true });
+    };
+
+    const safeRows = Array.isArray(rows) ? rows : [];
+    const visibleRows = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return safeRows.filter((r) => {
+            if (paymentFilter) {
+                const rowMethod = String(r.payment_method || '').toLowerCase();
+                const hasSplitMethod = Array.isArray(r.payments)
+                    && r.payments.some((p) => String(p.method || '').toLowerCase() === paymentFilter.toLowerCase());
+                if (rowMethod !== paymentFilter.toLowerCase() && !hasSplitMethod) return false;
+            }
+            if (statusFilter) {
+                if (statusFilter === 'due') {
+                    if (!(Number(r.due) > 0)) return false;
+                } else if (String(r.status || 'Delivered').toLowerCase() !== statusFilter.toLowerCase()) {
+                    return false;
+                }
+            }
+            if (!q) return true;
+            return (
+                String(r.invoice || '').toLowerCase().includes(q) ||
+                String(r.customer || '').toLowerCase().includes(q) ||
+                String(r.phone || '').toLowerCase().includes(q) ||
+                String(r.staff_name || '').toLowerCase().includes(q) ||
+                String(r.items || '').toLowerCase().includes(q)
+            );
+        });
+    }, [safeRows, search, paymentFilter, statusFilter]);
+
+    const curPage = Number(pagination.current || 1);
+    const lastPage = Number(pagination.last || 1);
+    const totalCount = Number(pagination.total ?? safeRows.length);
+
+    const hasBreakdown =
+        summary.cash_in_hand !== undefined ||
+        summary.bkash_sales !== undefined ||
+        summary.total_due !== undefined;
+
+    const renderPaymentBadge = (r) => {
+        if (Array.isArray(r.payments) && r.payments.length > 1) {
+            return (
+                <div className="pos-ord-pay-col">
+                    <span className="pos-ord-pay-pill is-split">{t('Split')}</span>
+                    <span className="ord-sub sn-num">
+                        {r.payments.map((p) => `${t(p.method)} ${fmt(p.amount)}`).join(' + ')}
+                    </span>
+                </div>
+            );
+        }
+        return (
+            <span className="pos-ord-pay-pill">
+                {t(r.payment_method || 'Cash')}
+            </span>
+        );
+    };
 
     return (
-        <AppLayout>
+        <AppLayout title={t('POS Orders')}>
             <Head title={t('POS Orders')} />
-            <div style={{ padding: '18px 22px', maxWidth: 1200, margin: '0 auto' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                    <h1 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>{t('POS Orders')}</h1>
-                    <span className="sm mut">{t('Counter sales only - these are not mixed into the online Orders list.')}</span>
-                    <Link href="/pos" className="btn-primary" style={{ marginLeft: 'auto' }}>{t('Open POS')}</Link>
-                </div>
+            <div className="ord-pg">
+                <PageHeader
+                    title={t('POS Orders')}
+                    subtitle={t('Walk-in counter receipts, daily cash & bKash summary, dues, and instant return/exchange')}
+                    action={
+                        <>
+                            <Link href="/orders" className="sn-btn">
+                                {t('Order List')}
+                            </Link>
+                            <Link href="/pos" className="sn-btn sn-btn-pri">
+                                <ShoppingCart size={15} strokeWidth={2} aria-hidden="true" />
+                                <span>{t('Open POS')}</span>
+                            </Link>
+                        </>
+                    }
+                />
 
-                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', margin: '16px 0' }}>
-                    {card(t("Today's POS Sales"), summary.today_sales, summary.today_orders)}
-                    {card(t("This Month's POS Sales"), summary.month_sales, summary.month_orders)}
-                    {card(t('Total POS Sales (selected range)'), summary.range_sales, summary.range_orders)}
-                </div>
-
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
-                    <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label={t('From')} />
-                    <span className="mut">–</span>
-                    <input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label={t('To')} />
-                    <input
-                        type="search"
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') go({ page: 1 }); }}
-                        placeholder={t('Search invoice, customer or phone')}
-                        style={{ minWidth: 300 }}
-                    />
-                    <button type="button" className="btn-primary" onClick={() => go({ page: 1 })}>{t('Apply')}</button>
-                    {(filters.search || filters.from || filters.to) && (
-                        <button type="button" className="btn-ghost" onClick={() => { setSearch(''); setFrom(''); setTo(''); router.get('/orders/pos'); }}>{t('Clear')}</button>
-                    )}
-                </div>
-
-                <div className="card" style={{ overflowX: 'auto' }}>
-                    <table className="tbl" style={{ width: '100%', minWidth: 760 }}>
-                        <thead>
-                            <tr>
-                                <th>{t('Invoice')}</th>
-                                <th>{t('Date & Time')}</th>
-                                <th>{t('Customer')}</th>
-                                <th>{t('Items')}</th>
-                                <th>{t('Amount')}</th>
-                                <th>{t('Status')}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map((r) => (
-                                <tr key={r.id} onClick={() => router.visit(`/orders/${r.id}`)} style={{ cursor: 'pointer' }}>
-                                    <td><b>{r.invoice}</b></td>
-                                    <td>{r.when}</td>
-                                    <td>{r.customer}{r.phone ? <div className="sm mut">{r.phone}</div> : null}</td>
-                                    <td>{r.items}</td>
-                                    <td><b>{fmt(r.total)}</b></td>
-                                    <td><StatusPill status={r.status} /></td>
-                                </tr>
-                            ))}
-                            {rows.length === 0 && (
-                                <tr><td colSpan={6} style={{ textAlign: 'center', padding: 28 }} className="mut">{t('No POS sales found. Counter sales from the POS screen will appear here.')}</td></tr>
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-
-                {pagination.last > 1 && (
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12 }}>
-                        <button type="button" className="btn-ghost" disabled={pagination.current <= 1} onClick={() => go({ page: pagination.current - 1 })}>{t('Previous')}</button>
-                        <span className="sm mut">{t('Page')} {pagination.current} {t('of')} {pagination.last} · {pagination.total} {t('orders')}</span>
-                        <button type="button" className="btn-ghost" disabled={pagination.current >= pagination.last} onClick={() => go({ page: pagination.current + 1 })}>{t('Next')}</button>
+                {notice && (
+                    <div className="pos-ord-notice" role="status" data-testid="pos-ord-notice">
+                        <span>{notice}</span>
+                        <button type="button" className="pos-mini-reset" onClick={() => setNotice('')}>
+                            {t('Dismiss')}
+                        </button>
                     </div>
                 )}
+
+                {/* Summary KPI Strip */}
+                <div className="ord-kpi-grid">
+                    <div className="ord-kpi">
+                        <div className="ord-kpi-lbl">{t('Today POS Sales')}</div>
+                        <div className="ord-kpi-val sn-num">{fmt(summary.today_sales ?? 0)}</div>
+                        <div className="ord-kpi-sub sn-num">{fmtInt(summary.today_orders ?? 0)} {t('orders')}</div>
+                    </div>
+                    <div className="ord-kpi">
+                        <div className="ord-kpi-lbl">{t('Cash in hand')}</div>
+                        <div className="ord-kpi-val sn-num" style={{ color: 'var(--ok)' }}>
+                            {fmt(summary.cash_in_hand ?? summary.range_sales ?? 0)}
+                        </div>
+                        <div className="ord-kpi-sub sn-num">
+                            {hasBreakdown
+                                ? `${t('bKash')}: ${fmt(summary.bkash_sales ?? 0)} · ${t('Nagad')}: ${fmt(summary.nagad_sales ?? 0)}`
+                                : `${fmtInt(summary.range_orders ?? 0)} ${t('orders')}`}
+                        </div>
+                    </div>
+                    <div className="ord-kpi">
+                        <div className="ord-kpi-lbl">{t('Counter Dues')}</div>
+                        <div className="ord-kpi-val sn-num" style={{ color: Number(summary.total_due) > 0 ? 'var(--warn)' : 'var(--ink)' }}>
+                            {fmt(summary.total_due ?? 0)}
+                        </div>
+                        <div className="ord-kpi-sub sn-num">
+                            {t('Refunds')}: {fmt(summary.refunds_today ?? 0)}
+                        </div>
+                    </div>
+                    <div className="ord-kpi">
+                        <div className="ord-kpi-lbl">{t('This Month POS Sales')}</div>
+                        <div className="ord-kpi-val sn-num">{fmt(summary.month_sales ?? 0)}</div>
+                        <div className="ord-kpi-sub sn-num">
+                            {fmtInt(summary.month_orders ?? totalCount)} {t('orders')}
+                        </div>
+                    </div>
+                </div>
+
+                {/* Quick Invoice Lookup (GET /pos/lookup?invoice=) */}
+                <form className="ord-toolbar" onSubmit={runInvoiceLookup}>
+                    <div className="ord-toolbar-row">
+                        <div className="ord-search-wrap">
+                            <Receipt size={15} className="ord-search-ic" aria-hidden="true" />
+                            <input
+                                type="search"
+                                className="sn-input ord-search-inp"
+                                value={invQuery}
+                                onChange={(e) => setInvQuery(e.target.value)}
+                                placeholder={t('Invoice # (e.g. POS-26041)')}
+                            />
+                        </div>
+                        <button type="submit" className="sn-btn" disabled={invBusy || !invQuery.trim()}>
+                            {invBusy ? t('Looking up…') : t('Find Receipt')}
+                        </button>
+                    </div>
+                </form>
+
+                {/* Search, Payment, Status & Date Range Bar */}
+                <form className="ord-toolbar" onSubmit={submit}>
+                    <div className="ord-toolbar-row">
+                        <div className="ord-search-wrap">
+                            <Search size={15} className="ord-search-ic" aria-hidden="true" />
+                            <input
+                                type="search"
+                                className="sn-input ord-search-inp"
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                placeholder={t('Search POS receipt, customer, phone, staff...')}
+                            />
+                        </div>
+                        <select
+                            className="sn-select"
+                            style={{ width: 'auto' }}
+                            aria-label={t('Payment method')}
+                            value={paymentFilter}
+                            onChange={(e) => {
+                                setPaymentFilter(e.target.value);
+                                apply({ payment_method: e.target.value, page: 1 });
+                            }}
+                        >
+                            <option value="">{t('All Payments')}</option>
+                            {(Array.isArray(paymentMethods) ? paymentMethods : DEFAULT_METHODS).map((m) => (
+                                <option key={m} value={m}>{t(m)}</option>
+                            ))}
+                            <option value="Split">{t('Split')}</option>
+                        </select>
+                        <select
+                            className="sn-select"
+                            style={{ width: 'auto' }}
+                            aria-label={t('Status')}
+                            value={statusFilter}
+                            onChange={(e) => {
+                                setStatusFilter(e.target.value);
+                                apply({ status: e.target.value, page: 1 });
+                            }}
+                        >
+                            <option value="">{t('All Statuses')}</option>
+                            <option value="Delivered">{t('Delivered')}</option>
+                            <option value="due">{t('Has Due')}</option>
+                            <option value="Returned">{t('Returned')}</option>
+                            <option value="Exchanged">{t('Exchanged')}</option>
+                        </select>
+                        <input
+                            type="date"
+                            className="sn-input"
+                            style={{ width: 'auto' }}
+                            aria-label={t('Date From')}
+                            value={from}
+                            onChange={(e) => setFrom(e.target.value)}
+                        />
+                        <input
+                            type="date"
+                            className="sn-input"
+                            style={{ width: 'auto' }}
+                            aria-label={t('Date To')}
+                            value={to}
+                            onChange={(e) => setTo(e.target.value)}
+                        />
+                        <select
+                            className="sn-select"
+                            style={{ width: 'auto' }}
+                            aria-label={t('Rows per page')}
+                            value={perPage}
+                            onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setPerPage(val);
+                                apply({ per_page: val, page: 1 });
+                            }}
+                        >
+                            {[20, 50, 100].map((n) => (
+                                <option key={n} value={n}>{fmtInt(n)} / {t('page')}</option>
+                            ))}
+                        </select>
+                        <button type="submit" className="sn-btn sn-btn-pri">
+                            {t('Filter')}
+                        </button>
+                        {(search || from || to || paymentFilter || statusFilter) && (
+                            <button type="button" className="sn-btn" onClick={reset}>
+                                {t('Reset')}
+                            </button>
+                        )}
+                    </div>
+                </form>
+
+                {/* POS Receipts Table + Mobile Cards */}
+                <div className="ord-table-card">
+                    {visibleRows.length === 0 ? (
+                        <EmptyState
+                            icon={Store}
+                            title={safeRows.length === 0 ? t('No POS orders yet') : t('No matching POS receipts')}
+                            description={
+                                safeRows.length === 0
+                                    ? t('Walk-in sales created from the POS terminal will appear here with printable receipts.')
+                                    : t('Try clearing the payment, status, or search filter.')
+                            }
+                            action={
+                                safeRows.length === 0 ? (
+                                    <Link href="/pos" className="sn-btn sn-btn-pri">
+                                        {t('Open POS')}
+                                    </Link>
+                                ) : (
+                                    <button type="button" className="sn-btn" onClick={reset}>
+                                        {t('Reset')}
+                                    </button>
+                                )
+                            }
+                        />
+                    ) : (
+                        <>
+                            <div className="ord-table-wrap">
+                                <table className="ord-tbl">
+                                    <thead>
+                                        <tr>
+                                            <th>{t('Receipt / Invoice')}</th>
+                                            <th>{t('When')}</th>
+                                            <th>{t('Customer')}</th>
+                                            <th>{t('Items')}</th>
+                                            <th>{t('Payment')}</th>
+                                            <th>{t('Staff')}</th>
+                                            <th>{t('Status')}</th>
+                                            <th style={{ textAlign: 'right' }}>{t('Total / Due')}</th>
+                                            <th style={{ textAlign: 'right' }}>{t('Actions')}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {visibleRows.map((r) => {
+                                            const rowDue = Number(r.due) || 0;
+                                            return (
+                                                <tr key={r.id}>
+                                                    <td>
+                                                        <div className="ord-inv-row">
+                                                            <button
+                                                                type="button"
+                                                                className="ord-inv-link sn-mono"
+                                                                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                                                                onClick={() => router.visit(`/orders/${r.id}`)}
+                                                            >
+                                                                {r.invoice}
+                                                            </button>
+                                                            <CopyButton value={r.invoice} label={t('Copy invoice')} />
+                                                        </div>
+                                                    </td>
+                                                    <td>
+                                                        <span className="ord-date-line sn-num">{toLocaleDigits(r.when || '')}</span>
+                                                    </td>
+                                                    <td>
+                                                        <div className="ord-cust">
+                                                            <span className="ord-cust-name">{r.customer || t('Walk-in Customer')}</span>
+                                                            {r.phone && (
+                                                                <div className="ord-cust-phone">
+                                                                    <span className="sn-mono">{toLocaleDigits(r.phone)}</span>
+                                                                    <CopyButton value={r.phone} label={t('Copy phone')} />
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                    <td>
+                                                        <span className="ord-sub" style={{ color: 'var(--ink)' }}>
+                                                            {typeof r.items === 'string' ? r.items : `${fmtInt(r.items || 0)} ${t('items')}`}
+                                                        </span>
+                                                    </td>
+                                                    <td>{renderPaymentBadge(r)}</td>
+                                                    <td>
+                                                        <span className="ord-sub">{r.staff_name || t('Owner')}</span>
+                                                    </td>
+                                                    <td>
+                                                        <StatusPill status={r.status || 'Delivered'} />
+                                                    </td>
+                                                    <td style={{ textAlign: 'right' }}>
+                                                        <div className="pos-ord-amt-col">
+                                                            <strong className="sn-num">{fmt(r.total)}</strong>
+                                                            {rowDue > 0 ? (
+                                                                <span className="pos-ord-due-lbl sn-num">
+                                                                    {t('Due')}: {fmt(rowDue)}
+                                                                </span>
+                                                            ) : (
+                                                                <span className="ord-sub sn-num">{t('Paid')}</span>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                    <td style={{ whiteSpace: 'nowrap' }}>
+                                                        <div className="ord-acts" style={{ flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
+                                                            {rowDue > 0 && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="ord-act-btn"
+                                                                    title={t('Collect Due')}
+                                                                    onClick={() => openDueModal(r)}
+                                                                    data-testid={`pos-ord-pay-${r.id}`}
+                                                                >
+                                                                    <Banknote size={13} aria-hidden="true" />
+                                                                </button>
+                                                            )}
+                                                            <button
+                                                                type="button"
+                                                                className="ord-act-btn"
+                                                                title={t('Return & Exchange')}
+                                                                onClick={() => setReturnOf(r)}
+                                                                data-testid={`pos-ord-return-${r.id}`}
+                                                            >
+                                                                <ArrowLeftRight size={13} aria-hidden="true" />
+                                                            </button>
+                                                            <Link href={`/orders/${r.id}`} className="ord-act-btn is-pri">
+                                                                {t('Open')}
+                                                            </Link>
+                                                            <a
+                                                                href={`/orders/${r.id}/invoice?size=80mm`}
+                                                                target="_blank"
+                                                                rel="noreferrer"
+                                                                className="ord-act-btn"
+                                                                title={t('Print Receipt')}
+                                                            >
+                                                                <Printer size={13} aria-hidden="true" />
+                                                            </a>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <div className="ord-mobile-list">
+                                {visibleRows.map((r) => {
+                                    const rowDue = Number(r.due) || 0;
+                                    return (
+                                        <article key={r.id} className="ord-mcard">
+                                            <div className="ord-mcard-top">
+                                                <div>
+                                                    <div className="ord-inv-row">
+                                                        <Link href={`/orders/${r.id}`} className="ord-inv-link sn-mono">
+                                                            {r.invoice}
+                                                        </Link>
+                                                        <CopyButton value={r.invoice} label={t('Copy invoice')} />
+                                                    </div>
+                                                    <span className="ord-date-line sn-num">{toLocaleDigits(r.when || '')}</span>
+                                                </div>
+                                                <div className="ord-amt">
+                                                    <span className="ord-amt-total sn-num">{fmt(r.total)}</span>
+                                                    {rowDue > 0 && (
+                                                        <span className="pos-ord-due-lbl sn-num">
+                                                            {t('Due')}: {fmt(rowDue)}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                                <div>
+                                                    <div className="ord-cust-name">{r.customer || t('Walk-in Customer')}</div>
+                                                    {r.phone && <div className="ord-sub sn-mono">{toLocaleDigits(r.phone)}</div>}
+                                                </div>
+                                                <StatusPill status={r.status || 'Delivered'} />
+                                            </div>
+                                            <div className="ord-sub">
+                                                {typeof r.items === 'string' ? r.items : `${fmtInt(r.items || 0)} ${t('items')}`}
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                                {renderPaymentBadge(r)}
+                                                <span className="ord-sub">{t('Staff')}: {r.staff_name || t('Owner')}</span>
+                                            </div>
+                                            <div className="ord-mcard-foot">
+                                                <span className="ord-sub">
+                                                    <Receipt size={12} style={{ verticalAlign: -2, marginRight: 4 }} aria-hidden="true" />
+                                                    POS
+                                                </span>
+                                                <div className="ord-acts">
+                                                    {rowDue > 0 && (
+                                                        <button
+                                                            type="button"
+                                                            className="ord-act-btn"
+                                                            onClick={() => openDueModal(r)}
+                                                        >
+                                                            <Banknote size={13} aria-hidden="true" />
+                                                            <span>{t('Collect Due')}</span>
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        className="ord-act-btn"
+                                                        onClick={() => setReturnOf(r)}
+                                                    >
+                                                        <ArrowLeftRight size={13} aria-hidden="true" />
+                                                        <span>{t('Return')}</span>
+                                                    </button>
+                                                    <Link href={`/orders/${r.id}`} className="ord-act-btn is-pri">
+                                                        {t('Open')}
+                                                    </Link>
+                                                    <a href={`/orders/${r.id}/invoice?size=80mm`} target="_blank" rel="noreferrer" className="ord-act-btn">
+                                                        <Printer size={13} aria-hidden="true" />
+                                                    </a>
+                                                </div>
+                                            </div>
+                                        </article>
+                                    );
+                                })}
+                            </div>
+
+                            {lastPage > 1 && (
+                                <div className="ord-pager">
+                                    <span className="sn-num">
+                                        {t('Page')} {fmtInt(curPage)} / {fmtInt(lastPage)} ({fmtInt(totalCount)} {t('orders')})
+                                    </span>
+                                    <div className="ord-pager-btns">
+                                        <button
+                                            type="button"
+                                            className="sn-btn sn-btn-sm"
+                                            disabled={curPage <= 1}
+                                            onClick={() => apply({ page: curPage - 1 })}
+                                        >
+                                            <ChevronLeft size={14} aria-hidden="true" />
+                                            <span>{t('Previous')}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="sn-btn sn-btn-sm"
+                                            disabled={curPage >= lastPage}
+                                            onClick={() => apply({ page: curPage + 1 })}
+                                        >
+                                            <span>{t('Next')}</span>
+                                            <ChevronRight size={14} aria-hidden="true" />
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </>
+                    )}
+                </div>
             </div>
+
+            {returnOf && (
+                <PosReturnExchangeModal
+                    receipt={returnOf}
+                    products={products}
+                    paymentMethods={paymentMethods}
+                    onClose={() => setReturnOf(null)}
+                    onCompleted={(res) => {
+                        setNotice(
+                            res.mode === 'exchange'
+                                ? `${t('Exchange recorded')} (${res.invoice})`
+                                : `${t('Return & refund recorded')} (${res.invoice})`,
+                        );
+                    }}
+                />
+            )}
+
+            {dueOf && (
+                <div className="overlay" onClick={() => setDueOf(null)}>
+                    <form
+                        className="modal sn-modal"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={`${t('Collect Due')} ${dueOf.invoice}`}
+                        onSubmit={submitDuePayment}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="sn-modal-head">
+                            <div>
+                                <h3 className="sn-modal-title">{t('Collect Due')}</h3>
+                                <div className="ord-sub sn-mono">
+                                    {dueOf.invoice} · {t('Due')}: {fmt(dueOf.due)}
+                                </div>
+                            </div>
+                            <button type="button" className="sn-icon-btn" onClick={() => setDueOf(null)} aria-label={t('Close')}>
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <div style={{ display: 'grid', gap: 12, padding: '12px 0' }}>
+                            <label style={{ display: 'grid', gap: 4 }}>
+                                <span className="ord-sub">{t('Payment method')}</span>
+                                <select
+                                    className="sn-select"
+                                    value={dueMethod}
+                                    onChange={(e) => setDueMethod(e.target.value)}
+                                >
+                                    {(Array.isArray(paymentMethods) ? paymentMethods : DEFAULT_METHODS).map((m) => (
+                                        <option key={m} value={m}>{t(m)}</option>
+                                    ))}
+                                </select>
+                            </label>
+                            <label style={{ display: 'grid', gap: 4 }}>
+                                <span className="ord-sub">{t('Amount')}</span>
+                                <input
+                                    type="number"
+                                    min="1"
+                                    step="any"
+                                    max={Number(dueOf.due) || undefined}
+                                    className="sn-input sn-num"
+                                    value={dueAmount}
+                                    onChange={(e) => setDueAmount(e.target.value)}
+                                    required
+                                />
+                            </label>
+                            <label style={{ display: 'grid', gap: 4 }}>
+                                <span className="ord-sub">{t('Reference / TrxID (optional)')}</span>
+                                <input
+                                    type="text"
+                                    className="sn-input sn-mono"
+                                    value={dueRef}
+                                    onChange={(e) => setDueRef(e.target.value)}
+                                />
+                            </label>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                            <button type="button" className="sn-btn" onClick={() => setDueOf(null)}>
+                                {t('Cancel')}
+                            </button>
+                            <button type="submit" className="sn-btn sn-btn-pri" disabled={dueBusy || !(Number(dueAmount) > 0)}>
+                                {dueBusy ? t('Saving…') : t('Record Payment')}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
         </AppLayout>
     );
 }

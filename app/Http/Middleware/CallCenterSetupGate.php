@@ -61,6 +61,7 @@ class CallCenterSetupGate
         'callcenter.buyMinutes.submit',
         'callcenter.requestNumber',
         'callcenter.rules',
+        'callcenter.report.scoringRules',
     ];
 
     /** Legacy engine JSON endpoints kept open for live SIP browser transport. */

@@ -1,15 +1,4 @@
-// Goes in: resources/js/Pages/Storefront/partials/ProductMappingSection.jsx (new file).
-//
-// Renders on the Connect page (or as its own sub-page).
-// Shows unmatched external products and lets the seller link each to a local product.
-// Also shows a summary (matched / unmatched counts) and an "Auto-match by SKU" button.
-//
-// Import and render in Connect.jsx:
-//   import ProductMappingSection from './partials/ProductMappingSection';
-//   <ProductMappingSection t={t} />
-//
-// Only shown when there is at least one unmatched product — nothing rendered when everything is matched.
-
+import { CheckCircle2, Link2, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 const BASE = '/storefront/integrations/products';
@@ -32,11 +21,14 @@ async function call(method, path, body) {
         body: body ? JSON.stringify(body) : undefined,
     });
     let json = {};
-    try { json = await res.json(); } catch (e) { json = {}; }
+    try {
+        json = await res.json();
+    } catch {
+        json = {};
+    }
     return { ok: res.ok, status: res.status, json };
 }
 
-// Minimal debounce for the local product search input.
 function useDebounce(value, ms) {
     const [debounced, setDebounced] = useState(value);
     useEffect(() => {
@@ -50,10 +42,13 @@ function ProductPicker({ extId, t, onMatch }) {
     const [q, setQ] = useState('');
     const [results, setResults] = useState([]);
     const [busy, setBusy] = useState(false);
-    const debouncedQ = useDebounce(q, 300);
+    const debouncedQ = useDebounce(q, 250);
 
     useEffect(() => {
-        if (debouncedQ.trim() === '') { setResults([]); return; }
+        if (debouncedQ.trim() === '') {
+            setResults([]);
+            return;
+        }
         call('GET', '/local?q=' + encodeURIComponent(debouncedQ)).then((r) => {
             if (r.ok) setResults(r.json.products ?? []);
         });
@@ -67,26 +62,28 @@ function ProductPicker({ extId, t, onMatch }) {
     };
 
     return (
-        <div style={{ marginTop: 6 }}>
+        <div className="sf-picker-wrap">
             <input
-                className="fld"
+                className="sn-input"
                 type="text"
                 placeholder={t('Search by name or SKU')}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
-                style={{ maxWidth: 300 }}
+                autoFocus
             />
             {results.length > 0 && (
-                <div style={{ border: '1px solid #ccc', borderRadius: 4, maxWidth: 300, background: '#fff', marginTop: 2 }}>
+                <div className="sf-picker-results">
                     {results.map((p) => (
-                        <div
+                        <button
                             key={p.id}
-                            style={{ padding: '6px 10px', cursor: 'pointer', borderBottom: '1px solid #eee' }}
-                            onClick={() => !busy && save(p.id)}
+                            type="button"
+                            className="sf-picker-opt"
+                            disabled={busy}
+                            onClick={() => save(p.id)}
                         >
                             <strong>{p.name}</strong>
-                            {p.sku && <span style={{ marginLeft: 8, fontSize: 12, color: '#666' }}>SKU: {p.sku}</span>}
-                        </div>
+                            {p.sku && <span className="sf-muted sf-sm">SKU: {p.sku}</span>}
+                        </button>
                     ))}
                 </div>
             )}
@@ -101,7 +98,7 @@ export default function ProductMappingSection({ t }) {
     const [total, setTotal] = useState(0);
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState(null);
-    const [openPicker, setOpenPicker] = useState(null); // id of item with open picker
+    const [openPicker, setOpenPicker] = useState(null);
 
     const loadSummary = useCallback(async () => {
         const r = await call('GET', '/summary');
@@ -111,8 +108,9 @@ export default function ProductMappingSection({ t }) {
     const loadItems = useCallback(async (p = 1) => {
         const r = await call('GET', '/unmatched?page=' + p);
         if (r.ok) {
-            setItems(r.json.items ?? []);
-            setTotal(r.json.total ?? 0);
+            const rows = r.json.items ?? r.json.data ?? [];
+            setItems(rows);
+            setTotal(r.json.total ?? rows.length);
             setPage(p);
         }
     }, []);
@@ -134,77 +132,89 @@ export default function ProductMappingSection({ t }) {
         const r = await call('POST', '/auto-match');
         setBusy(false);
         if (r.ok) {
-            setMessage(t('Auto-match done.') + ' ' + r.json.matched + ' ' + t('newly matched.') + ' ' + r.json.stillUnmatched + ' ' + t('still need matching.'));
+            setMessage(
+                `${t('Auto-match done.')} ${r.json.matched ?? 0} ${t('newly matched.')} ${r.json.stillUnmatched ?? 0} ${t('still need matching.')}`,
+            );
             loadSummary();
             loadItems(1);
         }
     };
 
-    // Only render the section when there are unmatched products.
-    if (!summary) return null;
-    if (summary.unmatched === 0) return null;
+    if (!summary || summary.unmatched === 0) return null;
 
     const perPage = 50;
-    const totalPages = Math.ceil(total / perPage);
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
 
     return (
-        <div className="card" style={{ marginTop: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <h3 style={{ margin: 0 }}>{t('Products that need matching')}</h3>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span style={{ fontSize: 14 }}>
-                        <strong>{summary.matched}</strong> {t('matched')},&nbsp;
-                        <strong style={{ color: '#411550' }}>{summary.unmatched}</strong> {t('unmatched')}
-                    </span>
-                    <button className="btn" disabled={busy} onClick={autoMatch}>
-                        {t('Auto-match by SKU')}
-                    </button>
+        <section className="sn-card sf-section-card">
+            <div className="sf-sec-head-between">
+                <div className="sf-sec-head">
+                    <Link2 size={17} strokeWidth={1.9} aria-hidden="true" />
+                    <div>
+                        <div className="sf-cell-main">
+                            <h2 className="sf-card-title">{t('Products that need matching')}</h2>
+                            <span className="sf-badge sf-badge-ok">{summary.matched} {t('matched')}</span>
+                            <span className="sf-badge sf-badge-warn">{summary.unmatched} {t('unmatched')}</span>
+                        </div>
+                        <p className="sf-muted sf-sm" style={{ margin: '2px 0 0' }}>
+                            {t('Orders still import normally. Link products only if you want live stock sync between your website and dashboard.')}
+                        </p>
+                    </div>
                 </div>
+                <button type="button" className="sn-btn sn-btn-secondary sn-btn-sm" disabled={busy} onClick={autoMatch}>
+                    <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>{busy ? t('Matching...') : t('Auto-match by SKU')}</span>
+                </button>
             </div>
 
-            <p style={{ marginTop: 6 }}>
-                {t('These products from your website have not been linked to a product in your dashboard. Orders still import normally. Linking is only needed for stock sync.')}
-            </p>
+            {message && (
+                <div className="sf-status-callout is-ok" role="status">
+                    <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
+                    <span>{message}</span>
+                </div>
+            )}
 
-            {message && <p style={{ marginTop: 8 }}>{message}</p>}
-
-            <div className="tbl-wrap" style={{ marginTop: 12 }}>
-                <table className="tbl">
+            <div className="sf-table-wrap">
+                <table className="sf-table">
                     <thead>
                         <tr>
                             <th>{t('From your website')}</th>
                             <th>{t('SKU')}</th>
-                            <th>{t('Match to')}</th>
+                            <th className="act">{t('Match to')}</th>
                         </tr>
                     </thead>
                     <tbody>
                         {items.map((item) => (
                             <tr key={item.id}>
                                 <td>
-                                    <div>{item.externalId}</div>
+                                    <strong>{item.name || item.externalId || item.external_id}</strong>
+                                    {(item.externalId || item.external_id) && item.name && (
+                                        <div className="sf-muted sf-sm" dir="ltr">{item.externalId || item.external_id}</div>
+                                    )}
                                     {item.variationId && (
-                                        <div style={{ fontSize: 12, color: '#666' }}>
-                                            {t('Variation')}: {item.variationId}
-                                        </div>
+                                        <div className="sf-muted sf-sm">{t('Variation')}: {item.variationId}</div>
                                     )}
                                 </td>
-                                <td>{item.sku || <span style={{ color: '#aaa' }}>{t('No SKU')}</span>}</td>
                                 <td>
+                                    {item.sku ? <code dir="ltr">{item.sku}</code> : <span className="sf-muted sf-sm">{t('No SKU')}</span>}
+                                </td>
+                                <td className="act">
                                     {openPicker === item.id ? (
-                                        <div>
+                                        <div className="sf-picker-inline">
                                             <ProductPicker extId={item.id} t={t} onMatch={afterMatch} />
                                             <button
-                                                className="btn"
-                                                style={{ marginTop: 6, fontSize: 12 }}
+                                                type="button"
+                                                className="sn-btn sn-btn-ghost sn-btn-xs"
                                                 onClick={() => setOpenPicker(null)}
+                                                aria-label={t('Cancel')}
                                             >
-                                                {t('Cancel')}
+                                                <X size={13} strokeWidth={2} aria-hidden="true" />
                                             </button>
                                         </div>
                                     ) : (
                                         <button
-                                            className="btn pri"
-                                            style={{ padding: '3px 10px', fontSize: 13 }}
+                                            type="button"
+                                            className="sn-btn sn-btn-primary sn-btn-xs"
                                             onClick={() => setOpenPicker(item.id)}
                                         >
                                             {t('Choose product')}
@@ -218,16 +228,16 @@ export default function ProductMappingSection({ t }) {
             </div>
 
             {totalPages > 1 && (
-                <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-                    <button className="btn" disabled={page <= 1} onClick={() => loadItems(page - 1)}>
+                <div className="sf-btn-row" style={{ marginTop: 12 }}>
+                    <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" disabled={page <= 1} onClick={() => loadItems(page - 1)}>
                         {t('Previous')}
                     </button>
-                    <span style={{ lineHeight: '32px' }}>{page} / {totalPages}</span>
-                    <button className="btn" disabled={page >= totalPages} onClick={() => loadItems(page + 1)}>
+                    <span className="sf-muted sf-sm">{page} / {totalPages}</span>
+                    <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" disabled={page >= totalPages} onClick={() => loadItems(page + 1)}>
                         {t('Next')}
                     </button>
                 </div>
             )}
-        </div>
+        </section>
     );
 }

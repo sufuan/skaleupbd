@@ -1,48 +1,140 @@
-import AppLayout from '@/Layouts/AppLayout';
-import { t } from '@/lib/i18n';
+import { useMemo } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
+import { ArrowRight, CheckCircle2, Layers, Power, Zap } from 'lucide-react';
+import AppLayout from '@/Layouts/AppLayout';
+import { PageHeader } from '@/Components/UI/DesignSystem';
+import { t } from '@/lib/i18n';
+import { StatusPill, fmtInt } from './ui';
 
-export default function AutoPick({ queues, autoOpen, myToday }) {
+export default function AutoPick({ queues = [], autoOpen = false, myToday = 0 }) {
+    const toggleAutoOpen = () => {
+        router.post('/orders/autopick/toggle', { enabled: !autoOpen }, { preserveScroll: true });
+    };
+
+    const pickNext = (status) => {
+        router.get(`/orders/autopick/${encodeURIComponent(status)}/next`);
+    };
+
+    const uniqueQueues = useMemo(() => {
+        const list = Array.isArray(queues) ? queues : [];
+        const seen = new Map();
+        for (const q of list) {
+            if (!q?.status) continue;
+            seen.set(q.status, (seen.get(q.status) || 0) + Number(q.count || 0));
+        }
+        return Array.from(seen.entries()).map(([status, count]) => ({ status, count }));
+    }, [queues]);
+
+    const totalWaiting = uniqueQueues.reduce((s, q) => s + q.count, 0);
+
     return (
-        <AppLayout>
+        <AppLayout title={t('Auto Pick Orders')}>
             <Head title={t('Auto Pick Orders')} />
-            <h1 className="page-h">{t('Auto Pick Orders')}</h1>
-            <div className="page-sub">{t('Shared queues - open the next order in a status and process it yourself. Nothing is assigned in advance.')}</div>
+            <div className="ord-pg">
+                <PageHeader
+                    title={t('Auto Pick Orders')}
+                    subtitle={t('Assign and open the next unworked order automatically so agents never collide on the same call')}
+                    action={
+                        <Link href="/orders" className="sn-btn">
+                            {t('Order List')}
+                        </Link>
+                    }
+                />
 
-            <div className="card mb12">
-                <div className="flex">
-                    <div>
-                        <div className="b">{t('Open next automatically after status update')}</div>
-                        <div className="sm mut">{t('When on, approving an order loads the next one in the same queue.')}</div>
+                {/* Top Control Strip */}
+                <div className="ord-card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <span className="ord-modal-ic" aria-hidden="true">
+                            <Zap size={18} strokeWidth={2} />
+                        </span>
+                        <div>
+                            <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>
+                                {t('Auto-open next order after action')}
+                            </div>
+                            <div className="ord-sub">
+                                {autoOpen
+                                    ? t('Enabled — approving or updating an order immediately opens the next one in queue.')
+                                    : t('Paused — you pick each order manually from the queues below.')}
+                            </div>
+                        </div>
                     </div>
-                    <span className="spacer" />
-                    <button className={`switch ${autoOpen ? 'on' : ''}`} aria-label="toggle"
-                        onClick={() => router.post('/orders/autopick/toggle', { enabled: !autoOpen }, { preserveScroll: true })} />
+                    <button
+                        type="button"
+                        className={`sn-btn ${autoOpen ? 'sn-btn-pri' : ''}`}
+                        onClick={toggleAutoOpen}
+                    >
+                        <Power size={14} aria-hidden="true" />
+                        <span>{autoOpen ? t('Auto-Open ON') : t('Turn Auto-Open ON')}</span>
+                    </button>
                 </div>
-            </div>
 
-            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(230px,1fr))' }}>
-                {queues.map((q) => (
-                    <div className="card" key={q.status}>
-                        <div className="sm mut">{t('Queue')}</div>
-                        <h3 style={{ marginTop: 4 }}>{t(q.status)}</h3>
-                        <div style={{ fontSize: 30, fontWeight: 800, margin: '6px 0' }}>{q.count}</div>
-                        <button className="btn pri" disabled={q.count === 0}
-                            onClick={() => router.get(`/orders/autopick/${encodeURIComponent(q.status)}/next`)}>{t('Open Next')}</button>
+                {/* Today Progress */}
+                <div className="ord-kpi-grid">
+                    <div className="ord-kpi">
+                        <div className="ord-kpi-lbl">{t('Waiting Across Queues')}</div>
+                        <div className="ord-kpi-val sn-num">{fmtInt(totalWaiting)}</div>
+                        <div className="ord-kpi-sub">{t('Orders available to claim right now')}</div>
                     </div>
-                ))}
-            </div>
-
-            <div className="card mt16">
-                <h3>{t('My Daily Report')}</h3>
-                <div className="card-sub">{t('What you actually processed today - counted from the processing history.')}</div>
-                <div className="flex" style={{ gap: 14 }}>
-                    <div className="stat-box" style={{ minWidth: 150 }}>
-                        <div className="sm mut">{t('Orders approved by me today')}</div>
-                        <div style={{ fontSize: 26, fontWeight: 800, color: '#5b2a86' }}>{myToday}</div>
+                    <div className="ord-kpi">
+                        <div className="ord-kpi-lbl">{t('Worked by You Today')}</div>
+                        <div className="ord-kpi-val sn-num" style={{ color: 'var(--ok)' }}>
+                            {fmtInt(myToday)}
+                        </div>
+                        <div className="ord-kpi-sub">{t('Confirmed & processed orders today')}</div>
                     </div>
-                    <Link href="/orders" className="btn">{t('Open the Order List')}</Link>
+                    <div className="ord-kpi">
+                        <div className="ord-kpi-lbl">{t('Active Queues')}</div>
+                        <div className="ord-kpi-val sn-num">{fmtInt(uniqueQueues.filter((q) => q.count > 0).length)}</div>
+                        <div className="ord-kpi-sub">{t('Queues with pending items')}</div>
+                    </div>
+                    <div className="ord-kpi">
+                        <div className="ord-kpi-lbl">{t('Queue Mode')}</div>
+                        <div className="ord-kpi-val" style={{ fontSize: 17 }}>
+                            {autoOpen ? t('Continuous') : t('Manual Pick')}
+                        </div>
+                        <div className="ord-kpi-sub">{t('Collision-safe lock per agent')}</div>
+                    </div>
                 </div>
+
+                {/* Status Queues Grid */}
+                <section>
+                    <h2 style={{ margin: '0 0 10px', fontSize: 14, fontWeight: 700, color: 'var(--ink)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <Layers size={15} style={{ color: 'var(--acc)' }} aria-hidden="true" />
+                        <span>{t('Pick Next Order by Queue')}</span>
+                    </h2>
+                    <div className="ord-queue-grid">
+                        {uniqueQueues.map((q) => {
+                            const empty = q.count === 0;
+                            return (
+                                <div key={q.status} className="ord-queue-card">
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                        <StatusPill status={q.status} />
+                                        {empty && (
+                                            <span className="ord-chip is-ok">
+                                                <CheckCircle2 size={11} aria-hidden="true" />
+                                                <span>{t('Clear')}</span>
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div>
+                                        <div className="ord-queue-cnt sn-num">{fmtInt(q.count)}</div>
+                                        <div className="ord-sub">{t('orders waiting in queue')}</div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className={`sn-btn ${!empty ? 'sn-btn-pri' : ''}`}
+                                        style={{ justifyContent: 'center', marginTop: 4 }}
+                                        disabled={empty}
+                                        onClick={() => pickNext(q.status)}
+                                    >
+                                        <span>{empty ? t('Queue Empty') : t('Pick Next Order')}</span>
+                                        {!empty && <ArrowRight size={14} aria-hidden="true" />}
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </section>
             </div>
         </AppLayout>
     );

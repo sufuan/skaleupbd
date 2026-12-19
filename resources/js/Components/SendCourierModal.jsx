@@ -1,140 +1,292 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
+import { AlertTriangle, CheckCircle2, ExternalLink, Send, Sparkles, Truck, X } from 'lucide-react';
 import { t } from '@/lib/i18n';
-import Spinner from '@/Components/Spinner';
+import { tk, toLocaleDigits } from '@/lib/money';
 
 /**
- * The Send to Courier modal (§10.7b) - shared by Ready to Ship and the
- * Order Detail page. Lists the couriers configured in Settings,
- * pre-selects the courier already chosen on the order (falling back to
- * the Suggested one, with its reason), asks for a CN number for manual
- * couriers, and books only when Send is pressed.
- * Implemented couriers the shop has not connected yet stay visible as
- * "Not connected" cards with a Connect link - showing only connected
- * ones read as "the others are not supported" (owner, 2026-12-02).
- * After a successful booking the modal offers the packing slip right
- * here, instead of closing silently.
+ * Shared Send to Courier modal used by Order List, Order Details, and Delivery Ready to Ship.
+ * Matches exact shared contract props:
+ *   order, methods, unconnected, suggestedId, suggestedReason, onClose
+ * Also tolerates open/couriers/unconnectedCouriers/onConfirm for flexibility.
  */
-export default function SendCourierModal({ order, methods, unconnected = [], suggestedId = null, suggestedReason = null, onClose }) {
-    const suggested = methods.find((m) => m.id === suggestedId) || methods.find((m) => m.suggested);
-    // The courier already chosen on the order (its delivery method is
-    // the method label, with " - Inside/Outside Dhaka" appended for API
-    // couriers) wins the pre-selection — the shop's default/suggested
-    // courier is only the fallback when the order names none. Longest
-    // label wins so "Manual (Other)" beats a shorter "Manual" prefix.
-    const chosen = order?.delivery_method
-        ? methods
-            .filter((m) => order.delivery_method === m.label || order.delivery_method.startsWith(`${m.label} - `))
-            .sort((a, b) => b.label.length - a.label.length)[0] ?? null
-        : null;
-    const [methodId, setMethodId] = useState(chosen?.id ?? suggested?.id ?? methods[0]?.id ?? null);
-    const [cn, setCn] = useState('');
-    const [storeId, setStoreId] = useState(null);
-    const [sending, setSending] = useState(false);
-    const selected = methods.find((m) => m.id === methodId) || null;
-    const reason = selected && suggested && selected.id === suggested.id
-        ? (suggestedReason || selected.suggested_reason)
-        : null;
+export default function SendCourierModal({
+    open,
+    order,
+    methods,
+    couriers,
+    unconnected,
+    unconnectedCouriers,
+    suggestedId = null,
+    suggestedReason = null,
+    onClose,
+    onConfirm,
+    submitting: externalSubmitting = false,
+}) {
+    const methodList = useMemo(() => {
+        const raw = Array.isArray(methods) ? methods : (Array.isArray(couriers) ? couriers : []);
+        return raw;
+    }, [methods, couriers]);
 
-    const send = () => {
-        setSending(true);
-        router.post('/delivery/send', {
-            order_id: order.id,
-            method_id: methodId,
-            cn: selected?.booking_mode === 'manual' ? cn : null,
-            pickup_store_id: storeId,
-        }, {
-            preserveScroll: true,
-            onFinish: () => setSending(false),
-            onSuccess: () => {
-                // The layout's booking confirmation (tracking number +
-                // print buttons) takes over from here.
-                if (onClose) onClose();
-            },
-        });
-    };
+    const unconnectedList = useMemo(() => {
+        const raw = Array.isArray(unconnected) ? unconnected : (Array.isArray(unconnectedCouriers) ? unconnectedCouriers : []);
+        return raw.map((u, idx) =>
+            typeof u === 'string'
+                ? { type: u, label: u }
+                : { type: u?.type || u?.id || String(idx), label: u?.label || u?.name || String(u?.type || '') },
+        ).filter((u) => u.label);
+    }, [unconnected, unconnectedCouriers]);
 
-    const unconnectedCards = unconnected.length > 0 && (
-        <>
-            <p className="sm mut" style={{ marginTop: 16, marginBottom: 0 }}>{t('More couriers you can connect')}</p>
-            <div className="cc-grid">
-                {unconnected.map((c) => (
-                    <div key={c.type} className="cc-card off">
-                        <span className="cc-name">{c.label}</span>
-                        <span className="sm mut">{t('Not connected yet')}</span>
-                        <Link href="/settings?group=api" className="btn" style={{ marginTop: 6 }}>{t('Connect')}</Link>
-                    </div>
-                ))}
-            </div>
-        </>
+    const initialMethodId = useMemo(() => {
+        if (!methodList.length) return '';
+        if (suggestedId && methodList.some((m) => String(m.id) === String(suggestedId))) return String(suggestedId);
+        const def = methodList.find((m) => m.is_default || m.is_preferred);
+        return String(def?.id ?? methodList[0]?.id ?? '');
+    }, [methodList, suggestedId]);
+
+    const [selectedId, setSelectedId] = useState(initialMethodId);
+    const [pickupStoreId, setPickupStoreId] = useState('');
+    const [manualCn, setManualCn] = useState('');
+    const [busy, setBusy] = useState(false);
+
+    const isVisible = open === undefined ? Boolean(order) : Boolean(open && order);
+
+    useEffect(() => {
+        if (isVisible) {
+            setSelectedId(initialMethodId);
+            setManualCn('');
+        }
+    }, [isVisible, initialMethodId]);
+
+    const activeMethod = useMemo(
+        () => methodList.find((m) => String(m.id) === String(selectedId)) || methodList[0] || null,
+        [methodList, selectedId],
     );
 
-    return (
-        <div className="overlay" onClick={onClose}>
-            <div className="modal" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
-                <h3 style={{ marginTop: 0 }}>{t('Send to Courier')}</h3>
-                <div className="card-sub">{order.invoice} · {order.customer_name} · {t('COD')} ৳{Number(order.cod ?? 0).toLocaleString()}</div>
+    useEffect(() => {
+        if (!activeMethod) {
+            setPickupStoreId('');
+            return;
+        }
+        const stores = Array.isArray(activeMethod.stores) ? activeMethod.stores : [];
+        const defStore = stores.find((s) => s.is_default) || stores[0];
+        setPickupStoreId(defStore ? String(defStore.store_id ?? defStore.id ?? '') : '');
+    }, [activeMethod]);
 
-                {methods.length === 0 ? (
-                    <div style={{ padding: '12px 0' }}>
-                        <p className="b">{t('No courier connected yet')}</p>
-                        <p className="sm mut">{t('Connect a courier account below - then it will show here for booking.')}</p>
-                        {unconnectedCards}
-                        <div className="frow" style={{ gap: 8, marginTop: 12, justifyContent: 'flex-end' }}>
-                            <button type="button" className="btn" onClick={onClose}>{t('Close')}</button>
+    if (!isVisible || !order) return null;
+
+    const isBusy = busy || externalSubmitting;
+    const isManual = activeMethod?.booking_mode === 'manual';
+    const codDue = order.cod ?? order.due ?? order.total ?? 0;
+    const customerName = order.name || order.customer_name || '';
+    const customerPhone = order.phone || order.customer_phone || '';
+    const stores = Array.isArray(activeMethod?.stores) ? activeMethod.stores : [];
+
+    const handleSend = () => {
+        if (!activeMethod || isBusy) return;
+        if (isManual && !manualCn.trim()) return;
+        if (typeof onConfirm === 'function') {
+            onConfirm(activeMethod.id, {
+                method_id: activeMethod.id,
+                pickup_store_id: pickupStoreId || undefined,
+                tracking_id: isManual ? manualCn.trim() : undefined,
+            });
+            return;
+        }
+        setBusy(true);
+        router.post(
+            `/delivery/${order.id}/send`,
+            {
+                method_id: activeMethod.id,
+                pickup_store_id: pickupStoreId || null,
+                tracking_id: isManual ? manualCn.trim() : null,
+                method_label: activeMethod.label || activeMethod.name,
+                invoice: order.invoice,
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => {
+                    setBusy(false);
+                    onClose?.();
+                },
+            },
+        );
+    };
+
+    return (
+        <div className="overlay" onClick={onClose} role="presentation">
+            <div
+                className="modal ord-courier-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="ord-courier-modal-title"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <div className="ord-modal-head">
+                    <div className="ord-modal-title-wrap">
+                        <span className="ord-modal-ic" aria-hidden="true">
+                            <Truck size={18} strokeWidth={2} />
+                        </span>
+                        <div>
+                            <h3 id="ord-courier-modal-title" className="ord-modal-title">
+                                {t('Send to Courier')}
+                            </h3>
+                            <p className="ord-modal-sub sn-mono">
+                                {order.invoice} · {customerName} · {toLocaleDigits(customerPhone)}
+                            </p>
                         </div>
                     </div>
-                ) : (
-                    <>
-                        <div className="cc-grid">
-                            {methods.map((m) => (
-                                <button type="button" key={m.id}
-                                    className={`cc-card ${m.id === methodId ? 'sel' : ''}`}
-                                    onClick={() => { setMethodId(m.id); setStoreId(null); }}>
-                                    <span className="cc-name">{m.label}
-                                        {suggested && m.id === suggested.id && <span className="pill green" style={{ marginLeft: 8 }}>{t('Suggested')}</span>}
+                    <button
+                        type="button"
+                        className="ord-icon-x"
+                        onClick={onClose}
+                        aria-label={t('Close')}
+                    >
+                        <X size={16} />
+                    </button>
+                </div>
+
+                <div className="ord-courier-summary">
+                    <div>
+                        <span className="ord-cs-lbl">{t('Delivery address')}</span>
+                        <span className="ord-cs-val">{order.address || '—'}</span>
+                    </div>
+                    <div className="ord-cs-cod">
+                        <span className="ord-cs-lbl">{t('COD to collect')}</span>
+                        <span className="ord-cs-amt sn-num">{tk(codDue)}</span>
+                    </div>
+                </div>
+
+                {suggestedReason && (
+                    <div className="ord-banner-info">
+                        <Sparkles size={15} style={{ flexShrink: 0 }} aria-hidden="true" />
+                        <span>{t(suggestedReason)}</span>
+                    </div>
+                )}
+
+                {methodList.length > 0 ? (
+                    <div className="ord-courier-list" role="radiogroup" aria-label={t('Choose courier')}>
+                        {methodList.map((m) => {
+                            const active = String(activeMethod?.id) === String(m.id);
+                            const isSug = suggestedId && String(m.id) === String(suggestedId);
+                            const charge = m.charge !== undefined && m.charge !== null ? Number(m.charge) : null;
+                            return (
+                                <button
+                                    key={m.id}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    className={`ord-courier-opt ${active ? 'is-sel' : ''}`}
+                                    onClick={() => setSelectedId(String(m.id))}
+                                >
+                                    <span className="ord-courier-radio" aria-hidden="true">
+                                        {active && <span className="ord-courier-dot" />}
                                     </span>
-                                    <span className="sm mut">{m.booking_mode === 'manual' ? t('Manual') : t('Automatic')} · {t('Charge')} ৳{Number(m.charge ?? 0).toLocaleString()}</span>
-                                    {suggested && m.id === suggested.id && reason && <span className="sm" style={{ color: 'var(--acc-ink)' }}>{t(reason)}</span>}
+                                    <span className="ord-courier-body">
+                                        <span className="ord-courier-name">
+                                            {m.label || m.name}
+                                            {isSug && (
+                                                <span className="ord-mini-tag">{t('Suggested')}</span>
+                                            )}
+                                            {!isSug && m.is_default && (
+                                                <span className="ord-mini-tag">{t('Default')}</span>
+                                            )}
+                                        </span>
+                                        <span className="ord-courier-meta">
+                                            {m.booking_mode === 'manual' ? t('Manual CN entry') : t('Automatic API booking')}
+                                            {charge !== null && Number.isFinite(charge) ? ` · ${tk(charge)}` : ''}
+                                        </span>
+                                    </span>
+                                    {active && (
+                                        <CheckCircle2 size={17} className="ord-courier-chk" aria-hidden="true" />
+                                    )}
                                 </button>
+                            );
+                        })}
+                    </div>
+                ) : (
+                    <div className="ord-empty-inline">
+                        <p>{t('No courier is connected yet. Connect Pathao, Steadfast, Paperfly, or Carrybee in Delivery Settings to book parcels.')}</p>
+                        <Link href="/settings?group=courier" className="sn-btn sn-btn-pri sn-btn-sm">
+                            {t('Open Courier Settings')}
+                        </Link>
+                    </div>
+                )}
+
+                {stores.length > 1 && (
+                    <div className="ord-field" style={{ marginTop: 12 }}>
+                        <label htmlFor="ord-pickup-store">{t('Pickup Store')}</label>
+                        <select
+                            id="ord-pickup-store"
+                            className="sn-select"
+                            value={pickupStoreId}
+                            onChange={(e) => setPickupStoreId(e.target.value)}
+                        >
+                            {stores.map((s) => (
+                                <option key={s.id ?? s.store_id} value={String(s.store_id ?? s.id)}>
+                                    {s.name}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+                )}
+
+                {isManual && (
+                    <div className="ord-field" style={{ marginTop: 12 }}>
+                        <label htmlFor="ord-manual-cn">{t('Consignment / Tracking ID')} *</label>
+                        <input
+                            id="ord-manual-cn"
+                            className="sn-input sn-mono"
+                            value={manualCn}
+                            onChange={(e) => setManualCn(e.target.value)}
+                            placeholder={t('Enter courier CN number...')}
+                        />
+                    </div>
+                )}
+
+                {unconnectedList.length > 0 && (
+                    <div className="ord-unconnected">
+                        <span className="ord-unconnected-lbl">{t('Not connected yet')}:</span>
+                        <div className="ord-unconnected-list">
+                            {unconnectedList.map((u) => (
+                                <Link
+                                    key={u.type}
+                                    href="/settings?group=courier"
+                                    className="ord-unconnected-link"
+                                    onClick={onClose}
+                                >
+                                    <span>{u.label}</span>
+                                    <ExternalLink size={11} aria-hidden="true" />
+                                </Link>
                             ))}
                         </div>
-
-                        {selected?.booking_mode === 'manual' && (
-                            <>
-                                <div className="frow mt16">
-                                    <label className="fl">{t('CN Number')}</label>
-                                    <input className="inp" value={cn} onChange={(e) => setCn(e.target.value)}
-                                        placeholder={t('Write the CN number from the courier')} />
-                                </div>
-                                <p className="sm mut" style={{ marginTop: 6 }}>{t('Enter the courier CN / tracking number to continue.')}</p>
-                            </>
-                        )}
-
-                        {selected && selected.stores && selected.stores.length > 0 && (
-                            <div className="frow mt16">
-                                <label className="fl">{t('Pickup Store')}</label>
-                                <select className="inp" value={storeId ?? (selected.stores.find((s) => s.is_default)?.id ?? '')}
-                                    onChange={(e) => setStoreId(e.target.value ? Number(e.target.value) : null)}>
-                                    <option value="">{t('Use default store')}</option>
-                                    {selected.stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                                </select>
-                            </div>
-                        )}
-                        {selected && selected.type === 'PATHAO' && !selected.has_store_id && (!selected.stores || selected.stores.length === 0) && (
-                            <p className="sm mut" style={{ marginTop: 10 }}>{t('No pickup store synced yet - sync stores in Settings → Courier, or the booking will use the store saved on the connection.')}</p>
-                        )}
-
-                        {unconnectedCards}
-
-                        <div className="frow" style={{ gap: 8, marginTop: 18, justifyContent: 'flex-end' }}>
-                            <button type="button" className="btn" onClick={onClose}>{t('Cancel')}</button>
-                            <button type="button" className="btn pri" disabled={sending || !selected || (selected?.booking_mode === 'manual' && !cn.trim())} onClick={send}>
-                                {sending && <Spinner color="#fff" />}{sending ? t('Sending…') : t('Send')}
-                            </button>
-                        </div>
-                    </>
+                    </div>
                 )}
+
+                {order.booking_status === 'failed' && (order.booking_error || order.last_error) && (
+                    <div className="ord-err-box" role="alert">
+                        <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                        <span>
+                            <strong>{t('Last error')}:</strong> {order.booking_error || order.last_error}
+                        </span>
+                    </div>
+                )}
+
+                <div className="ord-modal-foot">
+                    <button type="button" className="sn-btn" onClick={onClose} disabled={isBusy}>
+                        {t('Cancel')}
+                    </button>
+                    <button
+                        type="button"
+                        className="sn-btn sn-btn-pri"
+                        disabled={!activeMethod || isBusy || (isManual && !manualCn.trim())}
+                        onClick={handleSend}
+                        data-testid="send-courier-submit"
+                    >
+                        <Send size={14} strokeWidth={2} aria-hidden="true" />
+                        <span>{isBusy ? t('Sending...') : t('Send to Courier')}</span>
+                    </button>
+                </div>
             </div>
         </div>
     );

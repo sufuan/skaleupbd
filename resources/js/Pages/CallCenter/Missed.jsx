@@ -1,8 +1,9 @@
-import { useState } from 'react';
-import { router } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
+import { Link, router } from '@inertiajs/react';
 import CallCenterShell, { useCallCenter } from '@/Components/CallCenter/CallCenterShell';
 import { AlertBox, Badge, Card, EmptyState, Icon, Modal, PageHeader } from '@/Components/CallCenter/Primitives';
-import { ago, d } from '@/Components/CallCenter/helpers';
+import { ago, d, normalizeBdPhone } from '@/Components/CallCenter/helpers';
+import { V5Icons } from '@/Components/CallCenter/V5Phone';
 import { t } from '@/lib/i18n';
 
 const RESULT_OPTIONS = [
@@ -77,9 +78,21 @@ function NoteResultModal({ callbackId, onClose }) {
     );
 }
 
-function MissedBody({ rows = [] }) {
-    const { startCall, shell } = useCallCenter();
+function MissedBody({ rows: propRows = [] }) {
+    const { startCall, shell, notify } = useCallCenter();
+    const [rows, setRows] = useState(propRows);
     const [activeModalId, setActiveModalId] = useState(null);
+
+    useEffect(() => {
+        setRows(propRows);
+    }, [propRows]);
+
+    const handlePreviewSaved = (callbackId, result) => {
+        if (result !== 'later') {
+            setRows((prev) => prev.filter((x) => x.id !== callbackId));
+        }
+        notify(t('Saved'));
+    };
 
     return (
         <>
@@ -98,47 +111,76 @@ function MissedBody({ rows = [] }) {
                 </Card>
             ) : (
                 <div className="cc2-tw">
-                    {rows.map((m, idx) => (
-                        <div key={m.id || `${m.phone}-${idx}`} className="cc2-list-row cc2-row cc2-spb">
-                            <div>
-                                <b>{m.name}</b> <Badge tone="er">{t('Callback due')}</Badge>
-                                <div className="cc2-sm cc2-mut" style={{ marginTop: 3 }}>
-                                    {m.phone} · {d(m.tries)} {t('tries')} · {ago(m.ago_minutes ?? 0)}
-                                    {m.invoice ? <> · <Badge tone="mu">{m.invoice}</Badge></> : null}
+                    {rows.map((m, idx) => {
+                        const waNum = normalizeBdPhone(m.phone || '');
+                        return (
+                            <div key={m.id || `${m.phone}-${idx}`} className="cc2-list-row cc2-row cc2-spb">
+                                <div>
+                                    <b>{m.name}</b> <Badge tone="er">{t('Callback due')}</Badge>
+                                    <div className="cc2-sm cc2-mut" style={{ marginTop: 3 }}>
+                                        {m.phone} · {d(m.tries)} {t('tries')} · {ago(m.ago_minutes ?? 0)}
+                                        {m.invoice ? (
+                                            <>
+                                                {' · '}
+                                                {m.order_id ? (
+                                                    <Link href={`/orders/${m.order_id}`} style={{ textDecoration: 'none' }}>
+                                                        <Badge tone="mu">{m.invoice}</Badge>
+                                                    </Link>
+                                                ) : (
+                                                    <Badge tone="mu">{m.invoice}</Badge>
+                                                )}
+                                            </>
+                                        ) : null}
+                                    </div>
                                 </div>
-                            </div>
-                            <div className="cc2-row">
-                                <button
-                                    type="button"
-                                    className="cc2-btn"
-                                    disabled={!!shell.block_reason}
-                                    onClick={() => startCall({
-                                        phone: m.phone,
-                                        name: m.name,
-                                        orderId: m.order_id,
-                                        invoice: m.invoice || '',
-                                        missedCallbackId: m.id || null,
-                                    })}
-                                >
-                                    <Icon name="phone" size={15} /> {t('Call')}
-                                </button>
-                                {m.id ? (
+                                <div className="cc2-row">
                                     <button
                                         type="button"
-                                        className="cc2-btn out"
-                                        onClick={() => setActiveModalId(m.id)}
+                                        className="cc2-btn"
+                                        disabled={!!shell.block_reason}
+                                        onClick={() => startCall({
+                                            phone: m.phone,
+                                            name: m.name,
+                                            orderId: m.order_id,
+                                            invoice: m.invoice || '',
+                                            missedCallbackId: m.id || null,
+                                        })}
                                     >
-                                        {t('Note result')}
+                                        <Icon name="phone" size={15} /> {t('Call')}
                                     </button>
-                                ) : null}
+                                    {waNum ? (
+                                        <a
+                                            className="cc2-wa-btn"
+                                            href={`https://wa.me/88${waNum}`}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            aria-label={`${t('WhatsApp')} ${m.name}`}
+                                        >
+                                            {V5Icons.wa} {t('WhatsApp')}
+                                        </a>
+                                    ) : null}
+                                    {m.id ? (
+                                        <button
+                                            type="button"
+                                            className="cc2-btn out"
+                                            onClick={() => setActiveModalId(m.id)}
+                                        >
+                                            {t('Note result')}
+                                        </button>
+                                    ) : null}
+                                </div>
                             </div>
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
             )}
 
             {activeModalId ? (
-                <NoteResultModal callbackId={activeModalId} onClose={() => setActiveModalId(null)} />
+                <NoteResultModal
+                    callbackId={activeModalId}
+                    onSaved={handlePreviewSaved}
+                    onClose={() => setActiveModalId(null)}
+                />
             ) : null}
         </>
     );

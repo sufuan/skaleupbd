@@ -1,418 +1,1059 @@
+import { useMemo, useState } from 'react';
+import { Head, Link, useForm } from '@inertiajs/react';
+import {
+    CheckCircle2,
+    FilePlus2,
+    Heart,
+    Paperclip,
+    Plus,
+    Search,
+    ShoppingBag,
+    SlidersHorizontal,
+    Tag,
+    Trash2,
+    UserCheck,
+    X,
+} from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import { PageHeader } from '@/Components/UI/DesignSystem';
 import { t } from '@/lib/i18n';
-import { Head, useForm } from '@inertiajs/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { fmt } from './ui';
-import Spinner from '@/Components/Spinner';
+import { toLocaleDigits } from '@/lib/money';
+import { fmt, fmtInt } from './ui';
+import { calcOrderTotals, mergeOrderItem } from './orderHelpers';
 
-const LAYOUTS = [
-    ['v2', 'V2 Default', 'Two columns with the calculation details pinned in a sticky rail on the right, so the total and the submit button stay on screen.'],
-    ['classic', 'V1 Classic', 'The legacy arrangement: full width, ordered products beside the picker, and the money fields in a band across the bottom. Scroll down to submit.'],
+const OPTIONAL_FIELDS = [
+    { key: 'customer_email', label: 'Customer Email' },
+    { key: 'district', label: 'District' },
+    { key: 'area', label: 'Delivery Area / Thana' },
+    { key: 'delivery_method', label: 'Courier / Delivery Method' },
+    { key: 'payment_method', label: 'Payment Method' },
+    { key: 'shipping_note', label: 'Courier / Shipping Note' },
+    { key: 'delivery_note', label: 'Internal Order Note' },
+    { key: 'reference_link', label: 'Reference Link' },
+    { key: 'invoice_prefix', label: 'Invoice Prefix' },
+    { key: 'tags', label: 'Order Tags' },
+    { key: 'attachment', label: 'Attachment' },
 ];
-const TEMPLATES = [['default', 'Default Template'], ['compact', 'Compact Template'], ['wholesale', 'Wholesale Template']];
-const DEFAULT_OPTS = { layout: 'v2', template: 'default' };
-const PLUS = (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-);
 
-export default function Create({ sources, products, couriers, defaults, toggles, allTags = [], paymentMethods = [], prefill = {} }) {
-    const [mode, setMode] = useState('approved');
-    const [layoutOpen, setLayoutOpen] = useState(false);
-    const [opts, setOpts] = useState(() => {
-        try {
-            const saved = { ...DEFAULT_OPTS, ...JSON.parse(localStorage.getItem('skaleup_order_form_options') || '{}') };
-            if (!LAYOUTS.some(([k]) => k === saved.layout)) saved.layout = 'v2';
-            if (!TEMPLATES.some(([k]) => k === saved.template)) saved.template = 'default';
-            return saved;
-        } catch (e) { return DEFAULT_OPTS; }
-    });
-    useEffect(() => { localStorage.setItem('skaleup_order_form_options', JSON.stringify(opts)); }, [opts]);
-    const tpl = opts.template;
-    const hide = (name) => tpl === 'compact' && ['email', 'shipnote', 'attachment', 'cross'].includes(name);
-
-    const [pop, setPop] = useState(null); // tag | ref | note | att | more
-    const togglePop = (id) => setPop((p) => (p === id ? null : id));
-    const [cross, setCross] = useState(!!toggles.cross_sale);
-    // Y1-F3: from the inbox, the conversation's product starts as the
-    // first picked line (same shape newLine builds below).
-    const [picked, setPicked] = useState(() => {
-        const p = prefill.product_id ? products.find((x) => x.id === prefill.product_id) : null;
-        return p ? [{ product_id: p.id, name: p.name, sku: p.sku, qty: 1, price: p.price, stock: p.stock, base_price: p.price, base_stock: p.stock, variant_id: null, variant_name: null, variants: p.variants || [] }] : [];
-    }); // {product_id, name, sku, qty, price, stock}
-    const [customOpen, setCustomOpen] = useState(false);
-    const [custom, setCustom] = useState({ name: '', sku: '', price: 0, qty: 1 });
-    const [qSku, setQSku] = useState('');
-    const [qName, setQName] = useState('');
-    // Z1-3: one submission token per form mount. A double-click, a
-    // browser retry or a second submit of THIS mounted form carries
-    // the same token, and the server books it exactly once (unique
-    // index + duplicate returns the first order). A fresh mount is a
-    // genuinely new act and mints a new token.
-    const submitToken = useRef(null);
-    if (submitToken.current === null) {
-        submitToken.current = (window.crypto && typeof crypto.randomUUID === 'function')
-            ? crypto.randomUUID()
-            : 'tok-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
-    }
-    const [favs, setFavs] = useState(() => new Set());
-    const [favOnly, setFavOnly] = useState(false);
-    const skuRef = useRef(null);
-    const fileRef = useRef(null);
-
-    const form = useForm({
-        customer_name: prefill.customer_name || '', customer_phone: prefill.customer_phone || '', customer_email: '',
-        customer_address: prefill.customer_address || '', district: '', area: '', source: defaults.source || '',
-        delivery_method: couriers[0] || '', shipping_note: '', delivery_note: '',
-        preorder_reason: 'Out of Stock', notify_date: '',
-        discount: 0, delivery_charge: defaults.delivery_charge, advance: 0, txn_id: '',
-        tags: [], payment_method: '', reference_link: '', invoice_prefix: '',
-        items: [], attachment: null,
-    });
-
-    const itemsTotal = useMemo(() => picked.reduce((a, i) => a + i.price * i.qty, 0), [picked]);
-    const grand = itemsTotal - Number(form.data.discount || 0) + Number(form.data.delivery_charge || 0);
-    const due = grand - Number(form.data.advance || 0);
-    // Z4-L3: the TrxId is required exactly when the server requires it -
-    // a digital payment method, an advance actually taken, and the
-    // shop's mandatory-txn setting on. A cash advance has no TrxId, so
-    // the field says so instead of bouncing the order afterwards.
-    const txnRequired = ['bKash', 'Nagad', 'Rocket', 'Bank'].includes(form.data.payment_method)
-        && Number(form.data.advance || 0) > 0 && !!toggles.mandatory_advance_txn;
-    const txnCashNote = Number(form.data.advance || 0) > 0 && !txnRequired && !!toggles.mandatory_advance_txn
-        && !['bKash', 'Nagad', 'Rocket', 'Bank'].includes(form.data.payment_method);
-    const itemCount = picked.reduce((a, i) => a + i.qty, 0);
-
-    const visible = products.filter((p) => {
-        if (favOnly && !favs.has(p.id)) return false;
-        if (qSku && !p.sku.toLowerCase().includes(qSku.toLowerCase())) return false;
-        if (qName && !p.name.toLowerCase().includes(qName.toLowerCase())) return false;
-        return true;
-    });
-
-    const newLine = (p) => ({ product_id: p.id, name: p.name, sku: p.sku, qty: 1, price: p.price, stock: p.stock, base_price: p.price, base_stock: p.stock, variant_id: null, variant_name: null, variants: p.variants || [] });
-    const addProduct = (p) => {
-        setPicked((prev) => {
-            // Y3-F1: a product WITH variants can be added again as a
-            // NEW line - one line per variant (Red on one line, Blue on
-            // another) for a single order. A plain product still folds
-            // into its one existing line.
-            if (p.variants && p.variants.length) return [...prev, newLine(p)];
-            const ex = prev.find((i) => i.product_id === p.id && !i.variant_id);
-            if (ex) return prev.map((i) => i === ex ? { ...i, qty: i.qty + 1 } : i);
-            return [...prev, newLine(p)];
-        });
-    };
-    // Variant picker on a picked line: choosing a variant points the
-    // line at that variant (its price + its own stock pool); clearing
-    // it falls back to the product itself.
-    const pickVariant = (ix, vid) => {
-        setPicked((prev) => {
-            const line = prev[ix];
-            const v = (line.variants || []).find((x) => String(x.id) === String(vid));
-            // Y3-F1: two lines may never carry the SAME variant - fold
-            // this line's quantity into the line that already has it
-            // instead of silently double-counting the variant.
-            if (v) {
-                const dupIx = prev.findIndex((x, j) => j !== ix && x.product_id === line.product_id && String(x.variant_id) === String(v.id));
-                if (dupIx >= 0) {
-                    return prev
-                        .map((x, j) => (j === dupIx ? { ...x, qty: x.qty + line.qty } : x))
-                        .filter((_, j) => j !== ix);
-                }
-            }
-            return prev.map((i, j) => {
-                if (j !== ix) return i;
-                return v
-                    ? { ...i, variant_id: v.id, variant_name: v.name, price: v.price, stock: v.stock }
-                    : { ...i, variant_id: null, variant_name: null, price: i.base_price, stock: i.base_stock };
+export default function Create({
+    prefill = {},
+    sources = [],
+    products = [],
+    couriers = [],
+    allTags = [],
+    paymentMethods = [],
+    defaults = {},
+    toggles = {},
+}) {
+    const safeSources = useMemo(() => {
+        const list = Array.isArray(sources) ? sources : [];
+        const seen = new Set();
+        const deduped = list
+            .map((s) => (typeof s === 'string' ? { code: s, label: s } : { code: s?.code || s?.label, label: s?.label || s?.code }))
+            .filter((s) => {
+                if (!s.label || seen.has(s.label)) return false;
+                seen.add(s.label);
+                return true;
             });
+        return deduped.length
+            ? deduped
+            : [
+                  { code: 'FB', label: 'Facebook' },
+                  { code: 'WEB', label: 'Website' },
+                  { code: 'WA', label: 'WhatsApp' },
+                  { code: 'MANUAL', label: 'Manual' },
+              ];
+    }, [sources]);
+
+    const safeCouriers = useMemo(() => {
+        const list = Array.isArray(couriers) ? couriers : [];
+        return list.map((c) => (typeof c === 'string' ? c : c?.label || c?.name || '')).filter(Boolean);
+    }, [couriers]);
+
+    const safePaymentMethods = useMemo(() => {
+        const list = Array.isArray(paymentMethods) ? paymentMethods : [];
+        return list.length ? list : ['Cash on Delivery', 'bKash', 'Nagad', 'Rocket', 'Bank'];
+    }, [paymentMethods]);
+
+    const normalizedTags = useMemo(() => {
+        const list = Array.isArray(allTags) ? allTags : [];
+        return list.map((item) => (typeof item === 'string' ? item : item?.name || '')).filter(Boolean);
+    }, [allTags]);
+
+    const prefillItems = useMemo(() => {
+        const p = prefill?.product_id;
+        if (!p) return [];
+        if (typeof p === 'object' && p.name) {
+            return [{ product_id: p.id, variant_id: null, name: p.name, sku: p.sku || '', qty: 1, price: Number(p.price || 0) }];
+        }
+        const match = (products || []).find((x) => String(x.id) === String(p));
+        if (!match) return [];
+        return [{ product_id: match.id, variant_id: null, name: match.name, sku: match.sku || '', qty: 1, price: Number(match.price || 0) }];
+    }, [prefill, products]);
+
+    const [mode, setMode] = useState('manual'); // manual | approved | preorder
+    const [layout, setLayout] = useState('v2'); // v2 | v1
+    const [hidden, setHidden] = useState(() => (toggles?.show_email === false ? ['customer_email'] : []));
+
+    // Exact 22 contract useForm fields from docs/frontend-contract.md
+    const form = useForm({
+        customer_name: prefill?.customer_name || '',
+        customer_phone: prefill?.customer_phone || '',
+        customer_email: '',
+        customer_address: prefill?.customer_address || '',
+        district: 'Dhaka',
+        area: '',
+        source: defaults?.source || safeSources[0]?.label || 'Facebook',
+        delivery_method: safeCouriers[0] || 'Pathao',
+        shipping_note: '',
+        delivery_note: '',
+        preorder_reason: '',
+        notify_date: '',
+        discount: 0,
+        delivery_charge: Number(defaults?.delivery_charge ?? 60),
+        advance: 0,
+        txn_id: '',
+        tags: [],
+        payment_method: safePaymentMethods[0] || 'Cash on Delivery',
+        reference_link: '',
+        invoice_prefix: defaults?.invoice_slug || '',
+        items: prefillItems,
+        attachment: null,
+    });
+
+    const [prefsOpen, setPrefsOpen] = useState(false);
+    const [prodQuery, setProdQuery] = useState('');
+    const [favOnly, setFavOnly] = useState(false);
+    const [favs, setFavs] = useState(() => new Set());
+    const [variantProduct, setVariantProduct] = useState(null);
+    const [customOpen, setCustomOpen] = useState(false);
+    const [customName, setCustomName] = useState('');
+    const [customPrice, setCustomPrice] = useState('');
+    const [customQty, setCustomQty] = useState(1);
+    const [tagInput, setTagInput] = useState('');
+    const [lookupInfo, setLookupInfo] = useState(null);
+    const [lookupBusy, setLookupBusy] = useState(false);
+
+    const isShown = (key) => !hidden.includes(key);
+    const toggleField = (key) => {
+        setHidden((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]));
+    };
+
+    const toggleFav = (id) => {
+        setFavs((prev) => {
+            const s = new Set(prev);
+            if (s.has(id)) s.delete(id);
+            else s.add(id);
+            return s;
         });
     };
-    const addCustom = () => {
-        if (!custom.name || Number(custom.price) < 0) return;
-        setPicked((prev) => [...prev, { product_id: null, name: custom.name, sku: custom.sku || '', qty: Math.max(1, Number(custom.qty) || 1), price: Number(custom.price) || 0, stock: null }]);
-        setCustom({ name: '', sku: '', price: 0, qty: 1 });
+
+    const filteredProducts = useMemo(() => {
+        const list = Array.isArray(products) ? products : [];
+        const q = prodQuery.trim().toLowerCase();
+        return list.filter((p) => {
+            if (favOnly && !favs.has(p.id)) return false;
+            if (!q) return true;
+            return (
+                String(p.name || '').toLowerCase().includes(q) ||
+                String(p.sku || '').toLowerCase().includes(q)
+            );
+        });
+    }, [products, prodQuery, favOnly, favs]);
+
+    const totals = useMemo(
+        () =>
+            calcOrderTotals({
+                items: form.data.items,
+                shipping: form.data.delivery_charge,
+                discount: form.data.discount,
+                advance: form.data.advance,
+            }),
+        [form.data.items, form.data.delivery_charge, form.data.discount, form.data.advance],
+    );
+
+    const handleProductClick = (p) => {
+        const variants = Array.isArray(p.variants) ? p.variants : [];
+        if (variants.length > 0) {
+            setVariantProduct(p);
+            return;
+        }
+        form.setData(
+            'items',
+            mergeOrderItem(form.data.items, {
+                product_id: p.id,
+                variant_id: null,
+                name: p.name,
+                sku: p.sku || '',
+                qty: 1,
+                price: Number(p.price || 0),
+            }),
+        );
+    };
+
+    const pickVariant = (p, v) => {
+        form.setData(
+            'items',
+            mergeOrderItem(form.data.items, {
+                product_id: p.id,
+                variant_id: v.id ?? v.name,
+                name: `${p.name} (${v.name || v.label})`,
+                sku: v.sku || p.sku || '',
+                qty: 1,
+                price: Number(v.price ?? p.price ?? 0),
+            }),
+        );
+        setVariantProduct(null);
+    };
+
+    const addCustomProduct = (e) => {
+        e.preventDefault();
+        const nm = customName.trim();
+        const pr = Number(customPrice);
+        if (!nm || !Number.isFinite(pr) || pr < 0) return;
+        form.setData(
+            'items',
+            mergeOrderItem(form.data.items, {
+                product_id: null,
+                variant_id: null,
+                name: nm,
+                sku: 'CUSTOM',
+                qty: Math.max(1, Number(customQty) || 1),
+                price: pr,
+            }),
+        );
+        setCustomName('');
+        setCustomPrice('');
+        setCustomQty(1);
         setCustomOpen(false);
     };
-    const toggleFav = (e, id) => {
-        e.stopPropagation();
-        setFavs((prev) => { const s = new Set(prev); if (s.has(id)) { s.delete(id); } else { s.add(id); } return s; });
+
+    const updateItem = (idx, patch) => {
+        form.setData(
+            'items',
+            form.data.items.map((it, i) => (i === idx ? { ...it, ...patch } : it)),
+        );
     };
+
+    const removeItem = (idx) => {
+        form.setData(
+            'items',
+            form.data.items.filter((_, i) => i !== idx),
+        );
+    };
+
     const toggleTag = (tag) => {
-        const cur = form.data.tags || [];
+        const cur = Array.isArray(form.data.tags) ? form.data.tags : [];
         form.setData('tags', cur.includes(tag) ? cur.filter((x) => x !== tag) : [...cur, tag]);
     };
 
-    const submit = (e) => {
+    const addCustomTag = (e) => {
+        if (e.key !== 'Enter') return;
         e.preventDefault();
-        // Y3-F1 safety net: whatever the picking path, the server
-        // never receives two lines for the same product + variant -
-        // their quantities merge into one line first.
-        const merged = [];
-        const seen = new Map();
-        for (const i of picked) {
-            if (i.product_id) {
-                const key = i.product_id + ':' + (i.variant_id || 0);
-                if (seen.has(key)) { merged[seen.get(key)].qty += i.qty; continue; }
-                seen.set(key, merged.length);
-            }
-            merged.push({ ...i });
+        const val = tagInput.trim();
+        if (!val) return;
+        if (!form.data.tags.includes(val)) {
+            form.setData('tags', [...form.data.tags, val]);
         }
-        form.transform((d) => ({ ...d, mode, items: merged, cross_sale: cross, submit_token: submitToken.current }));
+        setTagInput('');
+    };
+
+    const runPhoneLookup = async () => {
+        const ph = form.data.customer_phone.trim();
+        if (ph.length < 10 || lookupBusy) return;
+        setLookupBusy(true);
+        try {
+            const res = await fetch(`/pos/customer?phone=${encodeURIComponent(ph)}`, {
+                headers: { Accept: 'application/json' },
+            });
+            if (res.ok) {
+                const raw = await res.json();
+                const json = raw?.customer && typeof raw.customer === 'object' ? { found: true, ...raw.customer } : raw;
+                const found = json?.found ?? Boolean(json?.name || json?.phone || json?.address);
+                setLookupInfo({ ...(json || {}), found });
+                if (json?.name && !form.data.customer_name) form.setData('customer_name', json.name);
+                if (json?.address && !form.data.customer_address) form.setData('customer_address', json.address);
+            } else {
+                setLookupInfo({ found: false });
+            }
+        } catch {
+            setLookupInfo({ found: false });
+        } finally {
+            setLookupBusy(false);
+        }
+    };
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
         form.post('/orders', { forceFormData: true });
     };
 
-    const submitLabel = mode === 'manual' ? t('Create Order') : mode === 'preorder' ? t('Create Pre-Order') : t('Create Approved Order');
-    const err = (k) => form.errors[k] ? <div className="sm" style={{ color: 'var(--bad)', marginTop: 6 }}>{form.errors[k]}</div> : null;
-
     return (
-        <AppLayout>
+        <AppLayout title={t('New Order')}>
             <Head title={t('New Order')} />
-            <div className="ord-form">
-                <input ref={fileRef} type="file" hidden accept=".jpg,.jpeg,.png,.gif,.webp,.avif,.svg,.pdf" onChange={(e) => form.setData('attachment', e.target.files[0] || null)} />
-                <form onSubmit={submit}>
-                    <div className={`ord-grid layout-${opts.layout}`}>
-                        <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap', background: 'var(--card)', border: '1px solid var(--card-line)', borderRadius: 16, padding: '10px 16px', boxShadow: '0 1px 2px rgba(17,24,39,.04),0 1px 3px rgba(17,24,39,.06)' }}>
-                                <span className="seg" style={{ fontSize: 13.5 }}>
-                                    <button type="button" className={mode === 'manual' ? 'on' : ''} onClick={() => setMode('manual')}>{t('Manual')}</button>
-                                    <button type="button" className={mode === 'approved' ? 'on' : ''} onClick={() => setMode('approved')}>{t('Approved')}</button>
-                                    <button type="button" className={mode === 'preorder' ? 'on' : ''} onClick={() => setMode('preorder')}>{t('Pre-Order')}</button>
-                                </span>
-                                <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-                                    <button type="button" className="ctl-btn" style={{ borderColor: '#EEF2F7', borderRadius: 8, fontSize: 12 }} onClick={() => setLayoutOpen(true)}>{t('Layouts & Fields')}</button>
-                                </span>
-                            </div>
+            <div className="ord-pg">
+                <PageHeader
+                    title={t('New Order')}
+                    subtitle={t('Fast order entry with phone lookup, live totals, and customizable field layout')}
+                    action={
+                        <>
+                            <button type="button" className="sn-btn" onClick={() => setPrefsOpen(true)}>
+                                <SlidersHorizontal size={14} strokeWidth={2} aria-hidden="true" />
+                                <span>{t('Layouts & Fields')}</span>
+                            </button>
+                            <Link href="/orders" className="sn-btn">
+                                {t('Order List')}
+                            </Link>
+                        </>
+                    }
+                />
 
-                            <div className="card" style={{ marginBottom: 16 }}>
-                                <div className="fld-grid3" style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 16 }}>
-                                    <label className="fld-l frow">{t('Mobile Number')} *<input className="fld" placeholder="01XXXXXXXXX" value={form.data.customer_phone} onChange={(e) => form.setData('customer_phone', e.target.value)} /></label>
-                                    <label className="fld-l frow">{t('Customer Name')} *<input className="fld" placeholder={t('Customer name')} value={form.data.customer_name} onChange={(e) => form.setData('customer_name', e.target.value)} /></label>
-                                    {toggles.show_email && !hide('email') && (
-                                        <label className="fld-l frow">{t('Email')} <span className="opt-tag">OPTIONAL</span><input className="fld" placeholder="customer@example.com" value={form.data.customer_email} onChange={(e) => form.setData('customer_email', e.target.value)} /></label>
-                                    )}
-                                    <label className="fld-l frow">{t('Address')} *<textarea className="fld" rows="6" placeholder={t('Enter address')} value={form.data.customer_address} onChange={(e) => form.setData('customer_address', e.target.value)} /></label>
-                                    {!hide('shipnote') && (
-                                        <label className="fld-l frow">{t('Shipping Note')} <span className="opt-tag">OPTIONAL</span> <span className="muted-sm">{form.data.shipping_note.length}/350</span><textarea className="fld" rows="6" maxLength="350" placeholder={t('Note printed on invoice / shared with courier')} value={form.data.shipping_note} onChange={(e) => form.setData('shipping_note', e.target.value)} /></label>
-                                    )}
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                        {mode === 'manual' ? (
-                                            <div className="fld-l">{t('Delivery Method')}<div className="muted-sm" style={{ marginTop: 8, fontWeight: 400 }}>{t('Courier will be assigned during Online Order approval.')}</div></div>
-                                        ) : (
-                                            <label className="fld-l frow">{t('Delivery Method')} *<select className="fld" value={form.data.delivery_method} onChange={(e) => form.setData('delivery_method', e.target.value)}>
-                                                <option value="">{t('Select delivery method')}</option>
-                                                {couriers.map((c) => <option key={c} value={c}>{c}</option>)}
-                                            </select></label>
-                                        )}
-                                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                                            <button type="button" className="ctl-btn" onClick={() => togglePop('tag')}>{t('Tag')}</button>
-                                            {!hide('cross') && (
-                                                <span className="fld-l" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>{t('Cross Sale')} <button type="button" className={`switch ${cross ? 'on' : ''}`} onClick={() => setCross(!cross)} aria-label={t('Cross Sale')}></button></span>
-                                            )}
-                                        </div>
-                                        <div style={{ display: 'flex', gap: 8 }}>
-                                            <button type="button" className="ctl-btn" onClick={() => togglePop('ref')}>{t('Reference Link')}</button>
-                                            <button type="button" className="ctl-btn" onClick={() => togglePop('note')}>{t('Note')}</button>
-                                        </div>
-                                        <div style={{ display: 'flex', gap: 8 }}>
-                                            {!hide('attachment') && <button type="button" className="ctl-btn" onClick={() => togglePop('att')}>{t('Attachment')}</button>}
-                                            <button type="button" className="ctl-btn" onClick={() => togglePop('more')}>{t('More')}</button>
-                                        </div>
-                                        {(mode === 'preorder') && (
-                                            <label className="fld-l frow">{t('Preorder Reason')}<select className="fld" value={form.data.preorder_reason} onChange={(e) => form.setData('preorder_reason', e.target.value)}>
-                                                <option value="">{t('Select reason')}</option><option value="Out of Stock">{t('Out of Stock')}</option><option value="Others">{t('Others')}</option>
-                                            </select></label>
-                                        )}
-                                        {(mode === 'preorder') && (
-                                            <label className="fld-l frow">{t('Notification Date')}<input className="fld" type="datetime-local" value={form.data.notify_date} onChange={(e) => form.setData('notify_date', e.target.value)} /></label>
-                                        )}
-                                    </div>
+                {/* Mode Switcher */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                    <div className="ord-mode-seg" role="tablist" aria-label={t('Order entry mode')}>
+                        {[
+                            { key: 'manual', label: 'Manual Order' },
+                            { key: 'approved', label: 'Approved Order' },
+                            { key: 'preorder', label: 'Pre-Order' },
+                        ].map((m) => (
+                            <button
+                                key={m.key}
+                                type="button"
+                                role="tab"
+                                aria-selected={mode === m.key}
+                                className={`ord-mode-btn ${mode === m.key ? 'is-on' : ''}`}
+                                onClick={() => setMode(m.key)}
+                            >
+                                {t(m.label)}
+                            </button>
+                        ))}
+                    </div>
+                    <span className="ord-sub">
+                        {mode === 'approved'
+                            ? t('Saves directly as Processing and ready for courier booking')
+                            : mode === 'preorder'
+                              ? t('Saves as a Pre-Order queue item with restock notification')
+                              : t('Saves as Pending for confirmation call')}
+                    </span>
+                </div>
+
+                <form onSubmit={handleSubmit} className={`ord-create-grid ${layout === 'v1' ? 'is-v1' : ''}`}>
+                    {/* Left Column: Customer + Products + Notes */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                        {/* Customer & Shipping Card */}
+                        <section className="ord-card">
+                            <div className="ord-card-head">
+                                <div>
+                                    <h2 className="ord-card-title">{t('Customer & Delivery')}</h2>
+                                    <p className="ord-card-sub">{t('Enter phone to auto-fill returning buyer history and delivery rate')}</p>
                                 </div>
-                                {err('customer_phone')}{err('customer_name')}{err('customer_address')}{err('shipping_note')}
-
-                                {pop === 'tag' && (
-                                    <div className="pop-panel"><b>{t('Order Tags')}</b><div className="muted-sm" style={{ margin: '6px 0' }}>{t('Select Custom Tags')}</div>
-                                        <div className="tag-cloud">
-                                            {allTags.length === 0 && <span className="muted-sm">{t('No tags yet - tags used on earlier orders will appear here.')}</span>}
-                                            {allTags.map((tag) => <span key={tag} className={(form.data.tags || []).includes(tag) ? 'on' : ''} onClick={() => toggleTag(tag)}>{tag}</span>)}
-                                        </div>
-                                    </div>
-                                )}
-                                {pop === 'ref' && (
-                                    <div className="pop-panel"><label className="fld-l frow">{t('Reference link')}<input className="fld" placeholder="https://…" value={form.data.reference_link} onChange={(e) => form.setData('reference_link', e.target.value)} /></label></div>
-                                )}
-                                {pop === 'note' && (
-                                    <div className="pop-panel"><label className="fld-l frow">{t('Order note')}<textarea className="fld" rows="2" placeholder={t('Add an order note')} value={form.data.delivery_note} onChange={(e) => form.setData('delivery_note', e.target.value)} /></label></div>
-                                )}
-                                {pop === 'att' && (
-                                    <div className="pop-panel"><b>{t('Upload Attachments')}</b>
-                                        <div className="dashed-empty" style={{ marginTop: 8 }} onClick={() => fileRef.current && fileRef.current.click()}>
-                                            {form.data.attachment ? form.data.attachment.name : <>{t('Drag and drop your files here, or click to select')}<br /><span className="muted-sm">{t('Supported formats: JPG, PNG, GIF, WEBP, AVIF, SVG, PDF (max 5MB)')}</span></>}
-                                        </div>
-                                        {err('attachment')}
-                                    </div>
-                                )}
-                                {pop === 'more' && (
-                                    <div className="pop-panel"><label className="fld-l frow">{t('Invoice prefix')}<input className="fld" placeholder={t('Optional invoice prefix')} value={form.data.invoice_prefix} onChange={(e) => form.setData('invoice_prefix', e.target.value)} /></label></div>
-                                )}
-
-                                <div className="pay-grid">
-                                    <label className="fld-l frow">{t('Payment Method')} <span className="opt-tag">OPTIONAL</span><select className="fld" value={form.data.payment_method} onChange={(e) => form.setData('payment_method', e.target.value)}>
-                                        <option value="">{t('Select account')}</option>
-                                        {paymentMethods.map((m) => <option key={m} value={m}>{t(m)}</option>)}
-                                    </select></label>
-                                    <label className="fld-l frow">{t('Order Source')}{toggles.mandatory_source ? ' *' : ''}<select className="fld" value={form.data.source} onChange={(e) => form.setData('source', e.target.value)}>
-                                        <option value="">{t('Select order source')}</option>
-                                        {sources.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
-                                    </select></label>
-                                </div>
-                                {err('source')}
-                                {tpl === 'wholesale' && (
-                                    <label className="fld-l frow" style={{ marginTop: 14 }}>{t('Delivery Note')}<textarea className="fld" rows="2" placeholder={t('Note for the delivery team')} value={form.data.delivery_note} onChange={(e) => form.setData('delivery_note', e.target.value)} /></label>
+                                {lookupInfo?.found && (
+                                    <span className="ord-chip is-ok">
+                                        <UserCheck size={12} aria-hidden="true" />
+                                        <span>
+                                            {t('Returning')} · {fmtInt(lookupInfo.delivered || 0)}/{fmtInt(lookupInfo.orders || 0)}
+                                        </span>
+                                    </span>
                                 )}
                             </div>
 
-                            <div className="card">
-                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                    <button type="button" className="pick-btn" onClick={() => skuRef.current && skuRef.current.focus()}>{PLUS} {t('Add Product')}</button>
-                                    <button type="button" className="pick-btn" onClick={() => skuRef.current && skuRef.current.focus()}>{PLUS} {t('Scan Barcode')}</button>
-                                    <button type="button" className="pick-btn" onClick={() => setCustomOpen(true)}>{PLUS} {t('Add Custom Product')}</button>
-                                </div>
-                                <div className="pick-grid">
-                                    <div style={{ border: '1px solid #EEF2F7', borderRadius: 12, padding: 16 }}>
-                                        <h3>{t('Click To Add Products')} <button type="button" className="ctl-btn" style={{ padding: '2px 8px' }} onClick={() => skuRef.current && skuRef.current.focus()}>?</button></h3>
-                                        <div className="pick-search">
-                                            <label className="fld-l">{t('Code/sku')}<input ref={skuRef} className="fld" placeholder={t('Type to Search..')} value={qSku} onChange={(e) => setQSku(e.target.value)} /></label>
-                                            <label className="fld-l">{t('Name')}<input className="fld" placeholder={t('Type to Search..')} value={qName} onChange={(e) => setQName(e.target.value)} /></label>
-                                            <button type="button" className="fav-btn" title={t('Favourites only')} onClick={() => setFavOnly(!favOnly)}>★</button>
-                                        </div>
-                                        <div className="prod-list">
-                                            {visible.map((p) => {
-                                                const added = picked.some((i) => i.product_id === p.id);
-                                                const hasVariants = !!(p.variants && p.variants.length);
-                                                // R8 + Y3-F2: ONE stock figure per product -
-                                                // p.stock, which the server fills with the
-                                                // summed variant pools for a variant product
-                                                // and Product::available() otherwise; the
-                                                // picked line starts from the same figure.
-                                                // Each variant's own pool stays on its picker
-                                                // option, and picking one points the line at
-                                                // that pool.
-                                                // Y3-F1: a variant product's card stays enabled
-                                                // after a pick - clicking again adds another
-                                                // line for another variant. A plain product
-                                                // disables once added (its line just counts up).
-                                                const cardStock = p.stock;
-                                                const dis = (!hasVariants && added) || (cardStock === 0 && mode !== 'preorder');
-                                                return (
-                                                    <button type="button" key={p.id} className="prod-card" disabled={dis} onClick={() => addProduct(p)}>
-                                                        {p.image && <img className="pc-photo" src={p.image} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
-                                                        <span className="pc-name">{p.name}</span>
-                                                        <span className="muted-sm">SKU: {p.sku}</span>
-                                                        <span className="muted-sm">{t('Price')}: {fmt(p.price)} · {t('Stock')}: {cardStock}{cardStock === 0 ? ` - ${t('Pre-order allowed')}` : ''}</span>
-                                                        <span className="pc-fav" onClick={(e) => toggleFav(e, p.id)}>{favs.has(p.id) ? t('Remove from featured') : t('Mark as featured')}</span>
-                                                    </button>
-                                                );
-                                            })}
-                                            {visible.length === 0 && <div className="muted-sm" style={{ padding: '10px 2px' }}>{t('No products match that search')}</div>}
-                                        </div>
+                            <div className="ord-form-grid">
+                                <div className="ord-field">
+                                    <label htmlFor="ord-phone">{t('Customer Phone')} *</label>
+                                    <div style={{ display: 'flex', gap: 6 }}>
+                                        <input
+                                            id="ord-phone"
+                                            type="tel"
+                                            className="sn-input sn-mono"
+                                            required
+                                            value={form.data.customer_phone}
+                                            onChange={(e) => form.setData('customer_phone', e.target.value)}
+                                            onBlur={runPhoneLookup}
+                                            placeholder="017XXXXXXXX"
+                                        />
+                                        <button
+                                            type="button"
+                                            className="sn-btn sn-btn-sm"
+                                            onClick={runPhoneLookup}
+                                            disabled={lookupBusy || form.data.customer_phone.trim().length < 10}
+                                        >
+                                            {lookupBusy ? t('Checking...') : t('Check')}
+                                        </button>
                                     </div>
-                                    <div style={{ border: '1px solid #EEF2F7', borderRadius: 12, padding: 16 }}>
-                                        <h3>{t('Ordered Products')} <span className="muted-sm">{picked.length} {t('product(s)')} · {itemCount} {t('pcs')}</span></h3>
-                                        {picked.length === 0 && <div id="ordEmpty" className="empty-note" style={{ marginTop: 10 }}>{t('Search and add products from the "Click To Add Products" panel.')}</div>}
-                                        {picked.map((i, ix) => (
-                                            <div className="ord-row" key={ix}>
-                                                <span><b>{i.name}</b><br /><span className="muted-sm">SKU {i.sku || '-'} · {fmt(i.price)} · {t('Stock')}:{i.stock === null ? '-' : i.stock}</span>
-                                                    {(i.variants && i.variants.length > 0) && (
-                                                        <><br /><select className="fld" style={{ marginTop: 6, maxWidth: 260 }} value={i.variant_id || ''} onChange={(e) => pickVariant(ix, e.target.value)}>
-                                                            <option value="">{t('No variant')}</option>
-                                                            {i.variants.map((v) => <option key={v.id} value={v.id}>{v.name} · {fmt(v.price)} · {t('Stock')}: {v.stock}</option>)}
-                                                        </select></>
-                                                    )}
-                                                </span>
-                                                <span className="qty">{t('Qty')} <button type="button" onClick={() => setPicked(picked.map((x, j) => j === ix ? { ...x, qty: Math.max(1, x.qty - 1) } : x))}>−</button><b>{i.qty}</b><button type="button" onClick={() => setPicked(picked.map((x, j) => j === ix ? { ...x, qty: x.qty + 1 } : x))}>+</button></span>
-                                                <span className="qty">{t('Price')} <button type="button" onClick={() => setPicked(picked.map((x, j) => j === ix ? { ...x, price: Math.max(0, x.price - 10) } : x))}>−</button><b>{i.price}</b><button type="button" onClick={() => setPicked(picked.map((x, j) => j === ix ? { ...x, price: x.price + 10 } : x))}>+</button></span>
-                                                <b>{t('Total')} {fmt(i.price * i.qty)}</b>
-                                                <button type="button" className="ctl-btn" onClick={() => setPicked(picked.filter((_, j) => j !== ix))}>×</button>
-                                            </div>
+                                    {form.errors.customer_phone && <span className="ord-sub" style={{ color: 'var(--bad)' }}>{form.errors.customer_phone}</span>}
+                                </div>
+
+                                <div className="ord-field">
+                                    <label htmlFor="ord-name">{t('Customer Name')} *</label>
+                                    <input
+                                        id="ord-name"
+                                        className="sn-input"
+                                        required
+                                        value={form.data.customer_name}
+                                        onChange={(e) => form.setData('customer_name', e.target.value)}
+                                        placeholder={t('Full name')}
+                                    />
+                                    {form.errors.customer_name && <span className="ord-sub" style={{ color: 'var(--bad)' }}>{form.errors.customer_name}</span>}
+                                </div>
+
+                                <div className="ord-field is-full">
+                                    <label htmlFor="ord-addr">{t('Full Delivery Address')} *</label>
+                                    <textarea
+                                        id="ord-addr"
+                                        className="sn-input"
+                                        rows={2}
+                                        required
+                                        value={form.data.customer_address}
+                                        onChange={(e) => form.setData('customer_address', e.target.value)}
+                                        placeholder={t('House, Road, Block, Landmark, Thana, District')}
+                                    />
+                                    {form.errors.customer_address && <span className="ord-sub" style={{ color: 'var(--bad)' }}>{form.errors.customer_address}</span>}
+                                </div>
+
+                                {isShown('district') && (
+                                    <div className="ord-field">
+                                        <label htmlFor="ord-district">{t('District')}</label>
+                                        <input
+                                            id="ord-district"
+                                            className="sn-input"
+                                            value={form.data.district}
+                                            onChange={(e) => form.setData('district', e.target.value)}
+                                            placeholder="Dhaka, Chattogram..."
+                                        />
+                                    </div>
+                                )}
+
+                                {isShown('area') && (
+                                    <div className="ord-field">
+                                        <label htmlFor="ord-area">{t('Area / Thana')}</label>
+                                        <input
+                                            id="ord-area"
+                                            className="sn-input"
+                                            value={form.data.area}
+                                            onChange={(e) => form.setData('area', e.target.value)}
+                                            placeholder={t('Mirpur 10, Dhanmondi, Uttara...')}
+                                        />
+                                    </div>
+                                )}
+
+                                <div className="ord-field">
+                                    <label htmlFor="ord-source">
+                                        {t('Order Source')}{toggles?.mandatory_source ? ' *' : ''}
+                                    </label>
+                                    <select
+                                        id="ord-source"
+                                        className="sn-select"
+                                        required={Boolean(toggles?.mandatory_source)}
+                                        value={form.data.source}
+                                        onChange={(e) => form.setData('source', e.target.value)}
+                                    >
+                                        {safeSources.map((s) => (
+                                            <option key={s.code} value={s.label}>
+                                                {s.label}
+                                            </option>
                                         ))}
-                                        {err('items')}
+                                    </select>
+                                </div>
+
+                                {isShown('delivery_method') && (
+                                    <div className="ord-field">
+                                        <label htmlFor="ord-courier">{t('Delivery Method')}</label>
+                                        <select
+                                            id="ord-courier"
+                                            className="sn-select"
+                                            value={form.data.delivery_method}
+                                            onChange={(e) => form.setData('delivery_method', e.target.value)}
+                                        >
+                                            <option value="">{t('Assign later')}</option>
+                                            {safeCouriers.map((c) => (
+                                                <option key={c} value={c}>
+                                                    {c}
+                                                </option>
+                                            ))}
+                                        </select>
                                     </div>
-                                </div>
-                            </div>
-                        </div>
+                                )}
 
-                        <div>
-                            <div style={{ position: 'sticky', top: 61 }}>
-                                <div className="card" style={{ marginBottom: 16 }}><h3>{t('Calculation Details')}</h3>
-                                    <label className="fld-l frow" style={{ marginTop: 12 }}>{t('Discount (৳)')}<input className="fld" type="number" min="0" value={form.data.discount} onChange={(e) => form.setData('discount', e.target.value)} /></label>
-                                    {err('discount')}
-                                    <label className="fld-l frow" style={{ marginTop: 12 }}>{t('Delivery Charge (৳)')}<input className="fld" type="number" min="0" value={form.data.delivery_charge} onChange={(e) => form.setData('delivery_charge', e.target.value)} /></label>
-                                    <label className="fld-l frow" style={{ marginTop: 12 }}>{t('Advance (৳)')}<input className="fld" type="number" min="0" value={form.data.advance} onChange={(e) => form.setData('advance', e.target.value)} /></label>
-                                    {err('advance')}
-                                    <label className="fld-l frow" style={{ marginTop: 12 }}>{t('Transaction ID')}{txnRequired ? ' *' : ''}<input className="fld" placeholder={t('TrxId (bKash/Nagad/Bank)')} disabled={Number(form.data.advance || 0) <= 0} value={form.data.txn_id} onChange={(e) => form.setData('txn_id', e.target.value)} /></label>
-                                    {txnCashNote && <div className="muted-sm" style={{ marginTop: 4 }}>{t('Not needed for cash payments.')}</div>}
-                                    {err('txn_id')}
+                                {isShown('customer_email') && (
+                                    <div className="ord-field">
+                                        <label htmlFor="ord-email">{t('Customer Email')}</label>
+                                        <input
+                                            id="ord-email"
+                                            type="email"
+                                            className="sn-input"
+                                            value={form.data.customer_email}
+                                            onChange={(e) => form.setData('customer_email', e.target.value)}
+                                            placeholder="buyer@example.com"
+                                        />
+                                    </div>
+                                )}
+
+                                {isShown('payment_method') && (
+                                    <div className="ord-field">
+                                        <label htmlFor="ord-pay">{t('Payment Method')}</label>
+                                        <select
+                                            id="ord-pay"
+                                            className="sn-select"
+                                            value={form.data.payment_method}
+                                            onChange={(e) => form.setData('payment_method', e.target.value)}
+                                        >
+                                            {safePaymentMethods.map((pm) => (
+                                                <option key={pm} value={pm}>
+                                                    {pm}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+
+                                {mode === 'preorder' && (
+                                    <>
+                                        <div className="ord-field">
+                                            <label htmlFor="ord-pre-reason">{t('Pre-Order Reason')}</label>
+                                            <input
+                                                id="ord-pre-reason"
+                                                className="sn-input"
+                                                value={form.data.preorder_reason}
+                                                onChange={(e) => form.setData('preorder_reason', e.target.value)}
+                                                placeholder={t('Stock coming, Size not available...')}
+                                            />
+                                        </div>
+                                        <div className="ord-field">
+                                            <label htmlFor="ord-notify-date">{t('Notify Date')}</label>
+                                            <input
+                                                id="ord-notify-date"
+                                                type="date"
+                                                className="sn-input"
+                                                value={form.data.notify_date}
+                                                onChange={(e) => form.setData('notify_date', e.target.value)}
+                                            />
+                                        </div>
+                                    </>
+                                )}
+
+                                {isShown('reference_link') && (
+                                    <div className="ord-field">
+                                        <label htmlFor="ord-ref">{t('Reference Link')}</label>
+                                        <input
+                                            id="ord-ref"
+                                            type="url"
+                                            className="sn-input"
+                                            value={form.data.reference_link}
+                                            onChange={(e) => form.setData('reference_link', e.target.value)}
+                                            placeholder="https://..."
+                                        />
+                                    </div>
+                                )}
+
+                                {isShown('invoice_prefix') && (
+                                    <div className="ord-field">
+                                        <label htmlFor="ord-prefix">{t('Invoice Prefix')}</label>
+                                        <input
+                                            id="ord-prefix"
+                                            className="sn-input sn-mono"
+                                            value={form.data.invoice_prefix}
+                                            onChange={(e) => form.setData('invoice_prefix', e.target.value)}
+                                            placeholder="INV-"
+                                        />
+                                    </div>
+                                )}
+                            </div>
+                        </section>
+
+                        {/* Product Selector Card */}
+                        <section className="ord-card">
+                            <div className="ord-card-head">
+                                <div>
+                                    <h2 className="ord-card-title">{t('Products & Items')}</h2>
+                                    <p className="ord-card-sub">{t('Click any product to add — click again to increase quantity')}</p>
                                 </div>
-                                <div className="card"><h3>{t('Order Summary')}</h3>
-                                    <div className="sum-row"><span>{t('Items Total')}</span><b>{fmt(itemsTotal)}</b></div>
-                                    <div className="sum-row"><span>{t('Discount')}</span><b className="grn">{fmt(form.data.discount)}</b></div>
-                                    <div className="sum-row"><span>{t('Delivery Charge')}</span><b>{fmt(form.data.delivery_charge)}</b></div>
-                                    <div className="sum-row grand"><span>{t('Grand Total')}</span><b>{fmt(grand)}</b></div>
-                                    <div className="sum-row"><span>{t('Advance')}</span><b className="grn">{fmt(form.data.advance)}</b></div>
-                                    <div className="sum-row total"><span>{t('Due Amount')}</span><b>{fmt(due)}</b></div>
-                                    <button type="submit" className="btn-primary" style={{ width: '100%', marginTop: 16, height: 44, fontSize: 14 }} disabled={form.processing || picked.length === 0}>{form.processing && <Spinner color="#fff" />}{form.processing ? t('Saving...') : submitLabel}</button>
-                                    <p className="empty-note" style={{ textAlign: 'center', marginTop: 8 }}>{t('Order will be saved as soon as you click.')}</p>
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                    <button
+                                        type="button"
+                                        className={`sn-btn sn-btn-sm ${favOnly ? 'sn-btn-pri' : ''}`}
+                                        onClick={() => setFavOnly((v) => !v)}
+                                    >
+                                        <Heart size={13} aria-hidden="true" />
+                                        <span>{t('Favorites')}</span>
+                                    </button>
+                                    <button type="button" className="sn-btn sn-btn-sm" onClick={() => setCustomOpen(true)}>
+                                        <Plus size={13} aria-hidden="true" />
+                                        <span>{t('Custom Item')}</span>
+                                    </button>
                                 </div>
                             </div>
-                        </div>
+
+                            <div className="ord-search-wrap" style={{ marginBottom: 12 }}>
+                                <Search size={15} className="ord-search-ic" aria-hidden="true" />
+                                <input
+                                    type="search"
+                                    className="sn-input ord-search-inp"
+                                    value={prodQuery}
+                                    onChange={(e) => setProdQuery(e.target.value)}
+                                    placeholder={t('Search products by name or SKU...')}
+                                    aria-label={t('Search products')}
+                                />
+                            </div>
+
+                            {filteredProducts.length === 0 ? (
+                                <p className="ord-sub" style={{ textAlign: 'center', padding: '18px 0' }}>
+                                    {t('No matching products found.')}
+                                </p>
+                            ) : (
+                                <div className="ord-prod-grid">
+                                    {filteredProducts.slice(0, 12).map((p) => {
+                                        const isFav = favs.has(p.id);
+                                        const variants = Array.isArray(p.variants) ? p.variants : [];
+                                        const inCart = form.data.items.find((i) => i.product_id === p.id);
+                                        return (
+                                            <div key={p.id} className="ord-prod-tile" onClick={() => handleProductClick(p)}>
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                                                    <span className="ord-prod-name">{p.name}</span>
+                                                    <button
+                                                        type="button"
+                                                        className="ord-copy-btn"
+                                                        aria-label={t('Toggle favorite')}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            toggleFav(p.id);
+                                                        }}
+                                                    >
+                                                        <Heart size={12} fill={isFav ? 'currentColor' : 'none'} style={{ color: isFav ? 'var(--bad)' : undefined }} />
+                                                    </button>
+                                                </div>
+                                                <span className="ord-prod-sku sn-mono">
+                                                    {p.sku || `#${p.id}`}
+                                                    {variants.length > 0 ? ` · ${fmtInt(variants.length)} ${t('variants')}` : ''}
+                                                </span>
+                                                <div className="ord-prod-foot">
+                                                    <span className="ord-prod-price sn-num">{fmt(p.price)}</span>
+                                                    <span className="ord-prod-stock sn-num">
+                                                        {inCart
+                                                            ? `${fmtInt(inCart.qty)} ${t('in order')}`
+                                                            : `${t('Stock')}: ${fmtInt(p.stock ?? 0)}`}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </section>
+
+                        {/* Notes, Tags & Attachment Card */}
+                        {(isShown('delivery_note') || isShown('shipping_note') || isShown('tags') || isShown('attachment')) && (
+                            <section className="ord-card">
+                                <div className="ord-card-head">
+                                    <h2 className="ord-card-title">{t('Notes & Tags')}</h2>
+                                </div>
+                                <div className="ord-form-grid">
+                                    {isShown('delivery_note') && (
+                                        <div className="ord-field">
+                                            <label htmlFor="ord-note">{t('Internal Order Note')}</label>
+                                            <textarea
+                                                id="ord-note"
+                                                className="sn-input"
+                                                rows={2}
+                                                value={form.data.delivery_note}
+                                                onChange={(e) => form.setData('delivery_note', e.target.value)}
+                                                placeholder={t('Visible to your staff only...')}
+                                            />
+                                        </div>
+                                    )}
+                                    {isShown('shipping_note') && (
+                                        <div className="ord-field">
+                                            <label htmlFor="ord-ship-note">
+                                                {t('Shipping / Courier Note')}{toggles?.mandatory_shipping_note ? ' *' : ''}
+                                            </label>
+                                            <textarea
+                                                id="ord-ship-note"
+                                                className="sn-input"
+                                                rows={2}
+                                                required={Boolean(toggles?.mandatory_shipping_note)}
+                                                value={form.data.shipping_note}
+                                                onChange={(e) => form.setData('shipping_note', e.target.value)}
+                                                placeholder={t('Printed on packing slip for delivery rider...')}
+                                            />
+                                        </div>
+                                    )}
+                                    {isShown('tags') && (
+                                        <div className="ord-field is-full">
+                                            <label htmlFor="ord-tag-inp">{t('Order Tags')}</label>
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                                                {Array.from(new Set([...normalizedTags, ...form.data.tags])).map((tg) => {
+                                                    const on = form.data.tags.includes(tg);
+                                                    return (
+                                                        <button
+                                                            key={tg}
+                                                            type="button"
+                                                            className={`ord-pbx-chip ${on ? 'is-on' : ''}`}
+                                                            onClick={() => toggleTag(tg)}
+                                                        >
+                                                            <Tag size={11} aria-hidden="true" />
+                                                            <span>{tg}</span>
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                            <input
+                                                id="ord-tag-inp"
+                                                className="sn-input"
+                                                value={tagInput}
+                                                onChange={(e) => setTagInput(e.target.value)}
+                                                onKeyDown={addCustomTag}
+                                                placeholder={t('Type a custom tag and press Enter...')}
+                                            />
+                                        </div>
+                                    )}
+                                    {isShown('attachment') && (
+                                        <div className="ord-field is-full">
+                                            <label htmlFor="ord-attach">{t('Attachment (screenshot / receipt)')}</label>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                                <Paperclip size={14} style={{ color: 'var(--mut)' }} aria-hidden="true" />
+                                                <input
+                                                    id="ord-attach"
+                                                    type="file"
+                                                    className="sn-input"
+                                                    onChange={(e) => form.setData('attachment', e.target.files?.[0] || null)}
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
+                        )}
                     </div>
+
+                    {/* Right Sticky Order Summary & Line Items */}
+                    <aside className="ord-summary-sticky">
+                        <div className="ord-card">
+                            <div className="ord-card-head">
+                                <div>
+                                    <h2 className="ord-card-title">{t('Order Summary')}</h2>
+                                    <p className="ord-card-sub sn-num">
+                                        {fmtInt(form.data.items.reduce((s, i) => s + (Number(i.qty) || 0), 0))} {t('units')}
+                                    </p>
+                                </div>
+                                <ShoppingBag size={17} style={{ color: 'var(--acc)' }} aria-hidden="true" />
+                            </div>
+
+                            {form.data.items.length === 0 ? (
+                                <div className="ord-empty-inline" style={{ marginBottom: 14 }}>
+                                    <p>{t('No products added yet. Pick items from the catalog on the left.')}</p>
+                                </div>
+                            ) : (
+                                <div className="ord-cart-list">
+                                    {form.data.items.map((it, idx) => (
+                                        <div key={`${it.product_id || it.name}-${idx}`} className="ord-cart-row">
+                                            <div>
+                                                <div className="ord-cart-name">{it.name}</div>
+                                                {it.sku && <span className="ord-sub sn-mono">{it.sku}</span>}
+                                            </div>
+                                            <input
+                                                type="number"
+                                                min={1}
+                                                className="sn-input sn-num"
+                                                style={{ padding: '4px 6px', fontSize: 12.5, textAlign: 'center' }}
+                                                aria-label={`${t('Quantity')} ${it.name}`}
+                                                value={it.qty}
+                                                onChange={(e) => updateItem(idx, { qty: Math.max(1, Number(e.target.value) || 1) })}
+                                            />
+                                            <input
+                                                type="number"
+                                                min={0}
+                                                className="sn-input sn-num"
+                                                style={{ padding: '4px 6px', fontSize: 12.5, textAlign: 'right' }}
+                                                aria-label={`${t('Price')} ${it.name}`}
+                                                value={it.price}
+                                                onChange={(e) => updateItem(idx, { price: Math.max(0, Number(e.target.value) || 0) })}
+                                            />
+                                            <button
+                                                type="button"
+                                                className="ord-act-btn is-del"
+                                                aria-label={`${t('Remove')} ${it.name}`}
+                                                onClick={() => removeItem(idx)}
+                                            >
+                                                <Trash2 size={13} aria-hidden="true" />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+
+                            {/* Financial Controls */}
+                            <div className="ord-form-grid" style={{ marginBottom: 14 }}>
+                                <div className="ord-field">
+                                    <label htmlFor="ord-ship">{t('Delivery Charge')}</label>
+                                    <input
+                                        id="ord-ship"
+                                        type="number"
+                                        min={0}
+                                        className="sn-input sn-num"
+                                        value={form.data.delivery_charge}
+                                        onChange={(e) => form.setData('delivery_charge', Math.max(0, Number(e.target.value) || 0))}
+                                    />
+                                </div>
+                                <div className="ord-field">
+                                    <label htmlFor="ord-disc">{t('Discount')}</label>
+                                    <input
+                                        id="ord-disc"
+                                        type="number"
+                                        min={0}
+                                        className="sn-input sn-num"
+                                        value={form.data.discount}
+                                        onChange={(e) => form.setData('discount', Math.max(0, Number(e.target.value) || 0))}
+                                    />
+                                </div>
+                                <div className="ord-field">
+                                    <label htmlFor="ord-adv">{t('Advance Paid')}</label>
+                                    <input
+                                        id="ord-adv"
+                                        type="number"
+                                        min={0}
+                                        className="sn-input sn-num"
+                                        value={form.data.advance}
+                                        onChange={(e) => form.setData('advance', Math.max(0, Number(e.target.value) || 0))}
+                                    />
+                                </div>
+                                <div className="ord-field">
+                                    <label htmlFor="ord-txn">
+                                        {t('Transaction ID')}{toggles?.mandatory_advance_txn && Number(form.data.advance) > 0 ? ' *' : ''}
+                                    </label>
+                                    <input
+                                        id="ord-txn"
+                                        className="sn-input sn-mono"
+                                        required={Boolean(toggles?.mandatory_advance_txn && Number(form.data.advance) > 0)}
+                                        value={form.data.txn_id}
+                                        onChange={(e) => form.setData('txn_id', e.target.value)}
+                                        placeholder="TXN8A29..."
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Live Breakdown */}
+                            <div className="ord-totals-box">
+                                <div className="ord-tot-line">
+                                    <span>{t('Subtotal')}</span>
+                                    <strong className="sn-num">{fmt(totals.sub)}</strong>
+                                </div>
+                                <div className="ord-tot-line">
+                                    <span>{t('Delivery Charge')}</span>
+                                    <span className="sn-num">+{fmt(totals.shipping)}</span>
+                                </div>
+                                {totals.discount > 0 && (
+                                    <div className="ord-tot-line">
+                                        <span>{t('Discount')}</span>
+                                        <span className="sn-num" style={{ color: 'var(--ok)' }}>-{fmt(totals.discount)}</span>
+                                    </div>
+                                )}
+                                <div className="ord-tot-line is-grand">
+                                    <span>{t('Grand Total')}</span>
+                                    <span className="sn-num">{fmt(totals.grand)}</span>
+                                </div>
+                                {totals.advance > 0 && (
+                                    <div className="ord-tot-line">
+                                        <span>{t('Advance')}</span>
+                                        <span className="sn-num" style={{ color: 'var(--ok)' }}>-{fmt(totals.advance)}</span>
+                                    </div>
+                                )}
+                                <div className="ord-tot-line is-due">
+                                    <span>{t('COD Due')}</span>
+                                    <span className="sn-num">{fmt(totals.due)}</span>
+                                </div>
+                            </div>
+
+                            {totals.overpaid > 0 && (
+                                <div className="ord-err-box" style={{ marginTop: 10 }}>
+                                    <span>
+                                        {t('Advance exceeds grand total by')} {fmt(totals.overpaid)}.
+                                    </span>
+                                </div>
+                            )}
+
+                            <button
+                                type="submit"
+                                className="sn-btn sn-btn-pri"
+                                style={{ width: '100%', justifyContent: 'center', marginTop: 14, padding: '10px 14px' }}
+                                disabled={form.processing || form.data.items.length === 0}
+                            >
+                                <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
+                                <span>
+                                    {form.processing
+                                        ? t('Saving Order...')
+                                        : mode === 'approved'
+                                          ? t('Create Approved Order')
+                                          : mode === 'preorder'
+                                            ? t('Save Pre-Order')
+                                            : t('Create Order')}
+                                </span>
+                            </button>
+                        </div>
+                    </aside>
                 </form>
-
-                {customOpen && (
-                    <div className="overlay" onClick={() => setCustomOpen(false)}>
-                        <div className="modal" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
-                            <div style={{ display: 'flex', alignItems: 'center' }}><h3 style={{ fontSize: 17 }}>{t('Add Custom Product')}</h3><button type="button" className="mini-link" style={{ marginLeft: 'auto' }} onClick={() => setCustomOpen(false)}>✕</button></div>
-                            <label className="fld-l" style={{ marginTop: 12 }}>{t('Product Name')} *<input className="fld" placeholder={t('e.g. Special Offer Box')} value={custom.name} onChange={(e) => setCustom({ ...custom, name: e.target.value })} /></label>
-                            <label className="fld-l" style={{ marginTop: 12 }}>{t('SKU (optional)')}<input className="fld" placeholder={t('Auto-generated if left blank')} value={custom.sku} onChange={(e) => setCustom({ ...custom, sku: e.target.value })} /></label>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 12 }}>
-                                <label className="fld-l">{t('Price (৳)')} *<input className="fld" type="number" min="0" value={custom.price} onChange={(e) => setCustom({ ...custom, price: e.target.value })} /></label>
-                                <label className="fld-l">{t('Quantity')} *<input className="fld" type="number" min="1" value={custom.qty} onChange={(e) => setCustom({ ...custom, qty: e.target.value })} /></label>
-                            </div>
-                            <div style={{ display: 'flex', gap: 10, marginTop: 16, justifyContent: 'flex-end' }}>
-                                <button type="button" className="ctl-btn" onClick={() => setCustomOpen(false)}>{t('Cancel')}</button>
-                                <button type="button" className="btn-primary" onClick={addCustom}>{t('Add Product')}</button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-
-                {layoutOpen && (
-                    <div className="overlay" onClick={() => setLayoutOpen(false)}>
-                        <div className="modal" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
-                            <h3>{t('Order Form Options')}</h3>
-                            <div className="sm mut mt8">{t('Layouts apply on wider screens. On a phone every layout stacks into one column.')}</div>
-                            <h3 className="mt16" style={{ fontSize: 14 }}>{t('Layouts')}</h3>
-                            {LAYOUTS.map(([key, name, desc]) => (
-                                <label key={key} className="conn-row" style={{ cursor: 'pointer' }}>
-                                    <input type="radio" name="layout" checked={opts.layout === key} onChange={() => setOpts({ ...opts, layout: key })} />
-                                    <div style={{ flex: 1 }}><div className="b sm">{name} {opts.layout === key && <span className="pill green">{t('ACTIVE')}</span>}</div><div className="sm mut">{t(desc)}</div></div>
-                                </label>
-                            ))}
-                            <h3 className="mt16" style={{ fontSize: 14 }}>{t('Fields Template')}</h3>
-                            {TEMPLATES.map(([key, name]) => (
-                                <label key={key} className="conn-row" style={{ cursor: 'pointer' }}>
-                                    <input type="radio" name="tpl" checked={tpl === key} onChange={() => setOpts({ ...opts, template: key })} />
-                                    <div style={{ flex: 1 }}><span className="b sm">{t(name)}</span> {tpl === key && <span className="pill green">{t('ACTIVE')}</span>}</div>
-                                </label>
-                            ))}
-                            <div className="flex mt16" style={{ justifyContent: 'flex-end' }}>
-                                <button type="button" className="btn pri" onClick={() => setLayoutOpen(false)}>{t('Close')}</button>
-                            </div>
-                        </div>
-                    </div>
-                )}
             </div>
+
+            {/* Variant Picker Modal */}
+            {variantProduct && (
+                <div className="overlay" onClick={() => setVariantProduct(null)} role="presentation">
+                    <div className="modal" style={{ maxWidth: 420, width: '100%' }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+                        <div className="ord-modal-head">
+                            <div>
+                                <h3 className="ord-modal-title">{t('Choose Variant')}</h3>
+                                <p className="ord-modal-sub">{variantProduct.name}</p>
+                            </div>
+                            <button type="button" className="ord-icon-x" onClick={() => setVariantProduct(null)} aria-label={t('Close')}>
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {(variantProduct.variants || []).map((v, i) => (
+                                <button
+                                    key={v.id || i}
+                                    type="button"
+                                    className="ord-courier-opt"
+                                    onClick={() => pickVariant(variantProduct, v)}
+                                >
+                                    <span className="ord-courier-body">
+                                        <span className="ord-courier-name">{v.name || v.label}</span>
+                                        <span className="ord-courier-meta sn-num">
+                                            {t('Stock')}: {fmtInt(v.stock ?? variantProduct.stock ?? 0)}
+                                        </span>
+                                    </span>
+                                    <strong className="sn-num" style={{ color: 'var(--acc-ink)' }}>
+                                        {fmt(v.price ?? variantProduct.price)}
+                                    </strong>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Custom Product Modal */}
+            {customOpen && (
+                <div className="overlay" onClick={() => setCustomOpen(false)} role="presentation">
+                    <div className="modal" style={{ maxWidth: 420, width: '100%' }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+                        <div className="ord-modal-head">
+                            <div>
+                                <h3 className="ord-modal-title">{t('Add Custom Item')}</h3>
+                                <p className="ord-modal-sub">{t('Add an off-catalog product directly to this order')}</p>
+                            </div>
+                            <button type="button" className="ord-icon-x" onClick={() => setCustomOpen(false)} aria-label={t('Close')}>
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <form onSubmit={addCustomProduct}>
+                            <div className="ord-form-grid">
+                                <div className="ord-field is-full">
+                                    <label htmlFor="cust-p-name">{t('Item Name')} *</label>
+                                    <input
+                                        id="cust-p-name"
+                                        className="sn-input"
+                                        required
+                                        value={customName}
+                                        onChange={(e) => setCustomName(e.target.value)}
+                                        placeholder={t('e.g. Gift Wrapping / Custom Embroidery')}
+                                    />
+                                </div>
+                                <div className="ord-field">
+                                    <label htmlFor="cust-p-price">{t('Unit Price')} *</label>
+                                    <input
+                                        id="cust-p-price"
+                                        type="number"
+                                        min={0}
+                                        required
+                                        className="sn-input sn-num"
+                                        value={customPrice}
+                                        onChange={(e) => setCustomPrice(e.target.value)}
+                                    />
+                                </div>
+                                <div className="ord-field">
+                                    <label htmlFor="cust-p-qty">{t('Quantity')}</label>
+                                    <input
+                                        id="cust-p-qty"
+                                        type="number"
+                                        min={1}
+                                        className="sn-input sn-num"
+                                        value={customQty}
+                                        onChange={(e) => setCustomQty(e.target.value)}
+                                    />
+                                </div>
+                            </div>
+                            <div className="ord-modal-foot">
+                                <button type="button" className="sn-btn" onClick={() => setCustomOpen(false)}>
+                                    {t('Cancel')}
+                                </button>
+                                <button type="submit" className="sn-btn sn-btn-pri">
+                                    <FilePlus2 size={14} aria-hidden="true" />
+                                    <span>{t('Add Item')}</span>
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {/* Layouts & Fields Preferences Modal */}
+            {prefsOpen && (
+                <div className="overlay" onClick={() => setPrefsOpen(false)} role="presentation">
+                    <div className="modal" style={{ maxWidth: 480, width: '100%' }} role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+                        <div className="ord-modal-head">
+                            <div>
+                                <h3 className="ord-modal-title">{t('Layouts & Fields')}</h3>
+                                <p className="ord-modal-sub">{t('Choose how New Order is arranged and hide optional fields you rarely use')}</p>
+                            </div>
+                            <button type="button" className="ord-icon-x" onClick={() => setPrefsOpen(false)} aria-label={t('Close')}>
+                                <X size={16} />
+                            </button>
+                        </div>
+
+                        <div className="ord-field" style={{ marginBottom: 14 }}>
+                            <label>{t('Form Layout')}</label>
+                            <div className="ord-mode-seg">
+                                <button type="button" className={`ord-mode-btn ${layout === 'v2' ? 'is-on' : ''}`} onClick={() => setLayout('v2')}>
+                                    {t('Two-Column Fast (v2)')}
+                                </button>
+                                <button type="button" className={`ord-mode-btn ${layout === 'v1' ? 'is-on' : ''}`} onClick={() => setLayout('v1')}>
+                                    {t('Single-Column (v1)')}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="ord-field">
+                            <label>{t('Visible Optional Fields')}</label>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, marginTop: 4 }}>
+                                {OPTIONAL_FIELDS.map((f) => (
+                                    <label
+                                        key={f.key}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 7,
+                                            fontSize: 12.5,
+                                            fontWeight: 500,
+                                            color: 'var(--ink)',
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={isShown(f.key)}
+                                            onChange={() => toggleField(f.key)}
+                                        />
+                                        <span>{t(f.label)}</span>
+                                    </label>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="ord-modal-foot">
+                            <button type="button" className="sn-btn sn-btn-pri" onClick={() => setPrefsOpen(false)}>
+                                {t('Done')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }

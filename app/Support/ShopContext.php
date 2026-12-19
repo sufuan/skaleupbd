@@ -29,9 +29,10 @@ use Illuminate\Http\Request;
  * on his order of 2026-12-10: an admin inside a shop stays inside
  * until he exits or stops working for 12 hours.
  *
- * Identity surfaces deliberately do NOT use this resolver: Billing
- * (the owner's own wallet), Staff & Roles management, and anything
- * keyed to who the user IS rather than which shop is on screen.
+ * Billing and Staff & Roles DO use this resolver since 2026-12-19
+ * (they 403'd / blanked for the platform admin in view-as); identity
+ * still comes from the signed-in user, so audit rows name the real
+ * actor. Pure identity surfaces (profile, password, TOTP) do not.
  */
 class ShopContext
 {

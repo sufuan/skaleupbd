@@ -164,6 +164,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/delivery/ready', [\App\Http\Controllers\DeliveryController::class, 'ready'])->name('delivery.ready');
     Route::post('/delivery/send', [\App\Http\Controllers\DeliveryController::class, 'send'])->name('delivery.send');
     Route::post('/delivery/send-bulk', [\App\Http\Controllers\DeliveryController::class, 'sendBulk'])->name('delivery.sendBulk');
+    Route::post('/delivery/{order}/send', [\App\Http\Controllers\DeliveryController::class, 'sendOne'])->name('delivery.sendOne');
     Route::post('/delivery/{order}/retry', [\App\Http\Controllers\DeliveryController::class, 'retry'])->name('delivery.retry');
     Route::post('/delivery/{order}/change-courier', [\App\Http\Controllers\DeliveryController::class, 'changeCourier'])->name('delivery.changeCourier');
     Route::post('/delivery/{order}/cancel-booking', [\App\Http\Controllers\DeliveryController::class, 'cancelBooking'])->name('delivery.cancelBooking');
@@ -219,6 +220,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
         Route::get('/call-center/auto', [\App\Http\Controllers\CallCenterController::class, 'auto'])->name('callcenter.auto');
         Route::get('/call-center/ai-review', [\App\Http\Controllers\CallCenterController::class, 'aiReview'])->name('callcenter.aiReview');
         Route::get('/call-center/team', [\App\Http\Controllers\CallCenterController::class, 'team'])->name('callcenter.team');
+        Route::redirect('/call-center/agents', '/call-center/setup')->name('callcenter.agents');
+        Route::post('/call-center/report/scoring-rules', [\App\Http\Controllers\CallCenterController::class, 'saveScoringRules'])->name('callcenter.report.scoringRules');
         Route::post('/call-center/setup', [\App\Http\Controllers\CallCenterController::class, 'saveSetup'])->name('callcenter.setup.save');
         Route::post('/call-center/request-number', [\App\Http\Controllers\CallCenterController::class, 'requestNumber'])->name('callcenter.requestNumber');
 
@@ -650,6 +653,12 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
             'title' => ucwords(str_replace('-', ' ', $slug)),
         ]);
     })->name('module');
+
+    // Redesign link aliases (2026-12-19): the new shell links these
+    // bare paths; each lands on the one real home of that feature.
+    Route::redirect('/support', '/module/support')->name('support.redirect');
+    Route::redirect('/account', '/profile')->name('account.redirect');
+    Route::redirect('/inventory', '/inventory/dashboard')->name('inventory.redirect');
 });
 
 Route::middleware('auth')->group(function () {
@@ -691,6 +700,25 @@ Route::post('/api/pbx/authorize', [\App\Http\Controllers\PbxApiController::class
 Route::post('/api/pbx/incoming', [\App\Http\Controllers\PbxApiController::class, 'incoming'])->middleware(['pbx.secret', 'throttle:300,1'])->name('api.pbx.incoming');
 
 require __DIR__.'/auth.php';
+
+// Simulation toolbar account switcher — registered ONLY when
+// SIMULATION_MODE=true (simulation.scalenowbd.com). In production
+// this route does not exist at all. See docs/simulation-deployment.md.
+if (config('simulation.enabled')) {
+    // The switch must work FROM a locked/zero-points test shop too,
+    // so the seller gates are lifted for this one sim-only route
+    // (the controller still only accepts whitelisted test accounts).
+    Route::post('/simulation/switch', [\App\Http\Controllers\SimulationController::class, 'switch'])
+        ->withoutMiddleware([
+            \App\Http\Middleware\PlatformDynamicGate::class,
+            \App\Http\Middleware\PermissionGate::class,
+            \App\Http\Middleware\CheckInGate::class,
+            \App\Http\Middleware\TokenGate::class,
+            \App\Http\Middleware\SellerApprovalGate::class,
+            \App\Http\Middleware\StoreSetupGate::class,
+        ])
+        ->name('simulation.switch');
+}
 
 // M18: storefront page slugs (/{page-slug}) on tenant hosts are
 // intercepted by ResolveStorefrontHost before this route can run;

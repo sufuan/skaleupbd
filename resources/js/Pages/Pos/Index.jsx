@@ -1,341 +1,1823 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Head, Link, useForm } from '@inertiajs/react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import {
+    AlertCircle,
+    AlertTriangle,
+    Archive,
+    ArrowLeftRight,
+    CheckCircle2,
+    ChevronDown,
+    ChevronUp,
+    Delete,
+    History,
+    PauseCircle,
+    Play,
+    Plus,
+    Printer,
+    QrCode,
+    Receipt,
+    RotateCcw,
+    Search,
+    ShoppingBag,
+    ShoppingCart,
+    Split,
+    Trash2,
+    User,
+    Volume2,
+    VolumeX,
+    Wallet,
+    X,
+} from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import BarcodeModal from '@/Components/Inventory/BarcodeModal';
+import PosReturnExchangeModal from '@/Components/Pos/PosReturnExchangeModal';
+import { confirmDialog } from '@/lib/confirm';
 import { t } from '@/lib/i18n';
+import { tk, toLocaleDigits } from '@/lib/money';
+import {
+    HELD_STORAGE_PREFIX,
+    addCartLine,
+    calcCashChange,
+    calcPosTotals,
+    calcSplitPaymentSummary,
+    canCompletePosSale,
+    createHeldBillRecord,
+    filterPosProducts,
+    getProductSummaryStock,
+    lookupPosCustomers,
+    normalizePosCategories,
+    resolveScanCode,
+    resolveStockState,
+    setCartLineQty,
+} from './posHelpers';
 
-// POS - the shop counter (owner order 2026-12-08). Built for
-// non-technical shop staff: tap a product, tap + / -, one giant
-// green button. A counter sale is a normal order (source POS), so
-// offline and online sales share ONE inventory and ONE ledger.
+const num = (n) => toLocaleDigits(Number(n || 0).toLocaleString('en-IN'));
 
-const tk = (n) => `৳${Number(n || 0).toLocaleString('en-IN')}`;
-const num = (n) => Number(n || 0).toLocaleString('en-IN');
+const PosProductCard = memo(function PosProductCard({ product, inCartQty, onTap, onOpenBarcode }) {
+    const stock = getProductSummaryStock(product);
+    const out = !stock.inStock;
 
-export default function Index({ products = [], paymentMethods = [], today = { count: 0, total: 0 }, recent = [], sale = null }) {
+    return (
+        <div className={`pos-prod-tile ${out ? 'is-out' : ''} ${inCartQty > 0 ? 'is-in-cart' : ''}`}>
+            <button
+                type="button"
+                className="pos-prod-btn"
+                disabled={out}
+                onClick={() => onTap(product)}
+                aria-label={`${product.name} ${tk(product.price)}`}
+            >
+                <div className="pos-prod-media">
+                    {product.image ? (
+                        <img
+                            src={product.image}
+                            alt={product.name}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="pos-prod-img"
+                        />
+                    ) : (
+                        <div className="pos-prod-mono" aria-hidden="true">
+                            {(product.name || '?').trim().slice(0, 2).toUpperCase()}
+                        </div>
+                    )}
+                    {inCartQty > 0 && (
+                        <span className="pos-qty-tag sn-num">×{num(inCartQty)}</span>
+                    )}
+                    {out && (
+                        <span className="pos-out-tag">{t('Out of stock')}</span>
+                    )}
+                </div>
+
+                <div className="pos-prod-body">
+                    <div className="pos-prod-name">{product.name}</div>
+                    {product.sku && <div className="pos-prod-sku sn-mono">{product.sku}</div>}
+                    <div className="pos-prod-foot">
+                        <span className="pos-prod-price sn-num">{tk(product.price)}</span>
+                        <span className={`pos-prod-stock sn-num ${out ? 'is-bad' : stock.low ? 'is-warn' : ''}`}>
+                            {out
+                                ? t('Stock: 0')
+                                : stock.hasVariants
+                                    ? `${num(product.variants.length)} ${t('variants')}`
+                                    : stock.known
+                                        ? `${t('Stock')}: ${num(stock.qty)}`
+                                        : t('In stock')}
+                        </span>
+                    </div>
+                </div>
+            </button>
+
+            <button
+                type="button"
+                className="pos-prod-bc-btn"
+                title={t('Print Barcode Labels')}
+                aria-label={`${t('Print Barcode Labels')} - ${product.name}`}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenBarcode(product);
+                }}
+            >
+                <QrCode size={14} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+        </div>
+    );
+});
+
+export default function Index({
+    products = [],
+    categories = [],
+    paymentMethods = [],
+    today = { count: 0, total: 0 },
+    recent = [],
+    sale = null,
+}) {
+    const pageProps = usePage().props || {};
+    const businessName = pageProps.auth?.business?.name || 'Scalenow Bd';
+    const businessId = pageProps.auth?.business?.id || 'default';
+    const tokenGateBlocked = Boolean(pageProps.tokenGate?.blocked && !pageProps.tokenGate?.pending);
+    const pointsBalance = pageProps.pointsBalance ?? pageProps.tokenGate?.balance ?? null;
+    const heldStorageKey = `${HELD_STORAGE_PREFIX}${businessId}`;
+
+    const safeMethods = useMemo(
+        () => (Array.isArray(paymentMethods) && paymentMethods.length > 0 ? paymentMethods : ['Cash', 'bKash', 'Nagad', 'Card', 'Bank']),
+        [paymentMethods],
+    );
+
+    const normalizedCategories = useMemo(
+        () => normalizePosCategories(products, categories),
+        [products, categories],
+    );
+
     const [cart, setCart] = useState([]);
     const [query, setQuery] = useState('');
+    const [stockTab, setStockTab] = useState('all');
+    const [categoryFilter, setCategoryFilter] = useState('all');
     const [variantOf, setVariantOf] = useState(null);
+    const [barcodeOf, setBarcodeOf] = useState(null);
+    const [returnOf, setReturnOf] = useState(null);
+    const [heldOpen, setHeldOpen] = useState(false);
+    const [heldList, setHeldList] = useState(() => {
+        try {
+            const raw = localStorage.getItem(heldStorageKey);
+            return raw ? JSON.parse(raw) : [];
+        } catch {
+            return [];
+        }
+    });
+
     const [scan, setScan] = useState('');
     const [scanMsg, setScanMsg] = useState(null);
+    const [soundOn, setSoundOn] = useState(() => {
+        try {
+            return localStorage.getItem('sn_pos_sound') !== '0';
+        } catch {
+            return true;
+        }
+    });
+
+    // Payment state (single, split, partial due)
+    const [cashReceived, setCashReceived] = useState('');
+    const [singleRef, setSingleRef] = useState('');
+    const [splitMode, setSplitMode] = useState(false);
+    const [allowPartial, setAllowPartial] = useState(false);
+    const [partialPaidInput, setPartialPaidInput] = useState('');
+    const [splitLines, setSplitLines] = useState(() => [
+        { id: 'sp-1', method: 'Cash', amount: '', reference: '' },
+        { id: 'sp-2', method: 'bKash', amount: '', reference: '' },
+    ]);
+
+    // Customer lookup & history state
+    const [selectedCustomer, setSelectedCustomer] = useState(null);
+    const [custDropdownOpen, setCustDropdownOpen] = useState(false);
+    const [custHistoryOpen, setCustHistoryOpen] = useState(false);
+    const [remoteCustomers, setRemoteCustomers] = useState([]);
+
+    const [mobilePane, setMobilePane] = useState('catalog');
+
     const scanRef = useRef(null);
+    const queryRef = useRef(null);
     const audioRef = useRef(null);
     const msgTimer = useRef(null);
-    const form = useForm({ items: [], discount: 0, payment_method: 'Cash', customer_name: '', customer_phone: '' });
 
-    const shown = useMemo(() => {
-        const q = query.trim().toLowerCase();
-        if (!q) return products;
-        return products.filter((p) => p.name.toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q));
-    }, [products, query]);
+    const form = useForm({
+        items: [],
+        discount: 0,
+        payment_method: safeMethods[0] || 'Cash',
+        customer_name: '',
+        customer_phone: '',
+    });
 
-    const addLine = (p, v) => {
-        const key = v ? `${p.id}-${v.id}` : `${p.id}`;
-        const max = v ? v.available : p.available;
-        setCart((c) => {
-            const line = c.find((l) => l.key === key);
-            if (line) {
-                if (line.qty >= max) return c;
-                return c.map((l) => (l.key === key ? { ...l, qty: l.qty + 1 } : l));
-            }
-            if (max <= 0) return c;
-            return [...c, {
-                key, product_id: p.id, variant_id: v ? v.id : null,
-                name: p.name, variant_name: v ? v.name : null,
-                price: v ? v.price : p.price, qty: 1, max,
-            }];
+    useEffect(() => {
+        try {
+            localStorage.setItem(heldStorageKey, JSON.stringify(heldList));
+        } catch {
+            /* ignore storage quota errors */
+        }
+    }, [heldList, heldStorageKey]);
+
+    // Live backend customer lookup via GET /pos/customer?phone=
+    useEffect(() => {
+        const phone = (form.data.customer_phone || '').trim();
+        const digits = phone.replace(/\D/g, '');
+        if (digits.length < 6 || selectedCustomer) {
+            setRemoteCustomers([]);
+            return undefined;
+        }
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => {
+            fetch(`/pos/customer?phone=${encodeURIComponent(phone)}`, {
+                headers: { Accept: 'application/json' },
+                signal: ctrl.signal,
+            })
+                .then((res) => (res.ok ? res.json() : null))
+                .then((payload) => {
+                    if (!payload) {
+                        setRemoteCustomers([]);
+                        return;
+                    }
+                    if (Array.isArray(payload)) {
+                        setRemoteCustomers(payload);
+                    } else if (Array.isArray(payload?.customers)) {
+                        setRemoteCustomers(payload.customers);
+                    } else if (payload?.customer && typeof payload.customer === 'object') {
+                        setRemoteCustomers([payload.customer]);
+                    } else if (payload?.found && (payload.name || payload.phone)) {
+                        setRemoteCustomers([payload]);
+                    } else if (payload?.name || payload?.phone) {
+                        setRemoteCustomers([payload]);
+                    } else {
+                        setRemoteCustomers([]);
+                    }
+                })
+                .catch(() => {});
+        }, 220);
+        return () => {
+            clearTimeout(timer);
+            ctrl.abort();
+        };
+    }, [form.data.customer_phone, selectedCustomer]);
+
+    const mergedCustomers = remoteCustomers;
+
+    const customerQuery = (form.data.customer_phone || form.data.customer_name || '').trim();
+    const matchedCustomers = useMemo(
+        () => (selectedCustomer ? [] : lookupPosCustomers(mergedCustomers, customerQuery, 6)),
+        [mergedCustomers, customerQuery, selectedCustomer],
+    );
+
+    // Sync selectedCustomer if refreshed customer lookup changes due balance
+    useEffect(() => {
+        if (!selectedCustomer) return;
+        const fresh = mergedCustomers.find(
+            (c) => (selectedCustomer.phone && c.phone === selectedCustomer.phone)
+                || (selectedCustomer.id && Number(c.id) === Number(selectedCustomer.id)),
+        );
+        if (fresh && fresh !== selectedCustomer) {
+            setSelectedCustomer(fresh);
+        }
+    }, [mergedCustomers, selectedCustomer]);
+
+    const toggleSound = () => {
+        setSoundOn((prev) => {
+            const next = !prev;
+            try { localStorage.setItem('sn_pos_sound', next ? '1' : '0'); } catch {}
+            return next;
         });
     };
 
-    const tapProduct = (p) => {
-        if (p.variants && p.variants.length > 0) { setVariantOf(p); return; }
-        addLine(p, null);
-    };
-
-    // ---- Barcode scanning (owner order 2026-12-09) ----
-    // A USB scanner types the code and presses Enter, so the whole
-    // system is: one always-ready input + Enter. Match order: the
-    // product's Barcode field, then a variant's SKU, then the
-    // product's own SKU - so a packet barcode, a printed variant
-    // label and a printed SKU label all work at the same counter.
-    const beep = (kind) => {
+    const beep = useCallback((kind) => {
+        if (!soundOn) return;
         try {
             audioRef.current = audioRef.current || new (window.AudioContext || window.webkitAudioContext)();
             const ctx = audioRef.current;
             if (ctx.state === 'suspended') ctx.resume();
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
-            gain.gain.value = 0.12;
+            gain.gain.value = 0.11;
             osc.frequency.value = kind === 'success' ? 880 : kind === 'warn' ? 520 : 180;
             osc.type = kind === 'failed' ? 'sawtooth' : 'sine';
-            osc.connect(gain); gain.connect(ctx.destination);
-            osc.start(); osc.stop(ctx.currentTime + (kind === 'failed' ? 0.25 : 0.12));
-        } catch (e) { /* sound is a bonus - the message line still speaks */ }
-    };
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start();
+            osc.stop(ctx.currentTime + (kind === 'failed' ? 0.25 : 0.12));
+        } catch {
+            /* audio optional */
+        }
+    }, [soundOn]);
 
-    const flash = (kind, text) => {
+    const flash = useCallback((kind, text) => {
         setScanMsg({ kind, text });
         if (msgTimer.current) clearTimeout(msgTimer.current);
         msgTimer.current = setTimeout(() => setScanMsg(null), 4000);
-    };
+    }, []);
 
-    const resolveScan = (raw) => {
-        const code = (raw || '').trim().toLowerCase();
-        if (!code) return false;
-        let hit = null;
-        for (const p of products) {
-            if ((p.barcode || '').trim().toLowerCase() === code) { hit = { p, v: null }; break; }
+    useEffect(() => () => {
+        if (msgTimer.current) clearTimeout(msgTimer.current);
+    }, []);
+
+    const cartQtyByProduct = useMemo(() => {
+        const map = new Map();
+        for (const line of cart) {
+            map.set(line.product_id, (map.get(line.product_id) || 0) + line.qty);
         }
-        if (!hit) {
-            for (const p of products) {
-                const v = (p.variants || []).find((x) => (x.sku || '').trim().toLowerCase() === code);
-                if (v) { hit = { p, v }; break; }
+        return map;
+    }, [cart]);
+
+    const categoryScopedProducts = useMemo(
+        () => filterPosProducts(products, { category: categoryFilter }),
+        [products, categoryFilter],
+    );
+
+    const tabCounts = useMemo(() => {
+        let inStock = 0;
+        let lowStock = 0;
+        let outStock = 0;
+        for (const p of categoryScopedProducts) {
+            const s = getProductSummaryStock(p);
+            if (!s.inStock) outStock += 1;
+            else {
+                inStock += 1;
+                if (s.low) lowStock += 1;
             }
         }
-        if (!hit) {
-            for (const p of products) {
-                if ((p.sku || '').trim().toLowerCase() === code) { hit = { p, v: null }; break; }
-            }
+        return { all: categoryScopedProducts.length, inStock, lowStock, outStock };
+    }, [categoryScopedProducts]);
+
+    const shown = useMemo(
+        () => filterPosProducts(products, { query, tab: stockTab, category: categoryFilter }),
+        [products, query, stockTab, categoryFilter],
+    );
+
+    const handleAddProduct = useCallback((product, variant = null) => {
+        const res = addCartLine(cart, product, variant);
+        if (res.status === 'choose_variant') {
+            setVariantOf(product);
+            flash('info', `${product.name} - ${t('choose size / colour')}`);
+            return;
         }
+        if (res.status === 'out_of_stock' || res.status === 'max_stock') {
+            beep('warn');
+            flash('warn', `${t('Out of stock')}: ${product.name}${variant ? ` - ${variant.name}` : ''}`);
+            return;
+        }
+        if (res.status === 'added') {
+            setCart(res.cart);
+            beep('success');
+            flash('ok', `${t('Added')}: ${product.name}${variant ? ` - ${variant.name}` : ''}`);
+        }
+    }, [cart, beep, flash]);
+
+    const resolveScan = useCallback((raw) => {
+        const clean = String(raw || '').trim();
+        if (!clean) return false;
+        const hit = resolveScanCode(products, clean);
         if (!hit) {
             beep('failed');
-            flash('error', `${t('No product found for code')}: ${raw.trim()}`);
+            flash('error', `${t('No product found for code')}: ${clean}`);
             return true;
         }
-        const { p, v } = hit;
-        if (!v && p.variants && p.variants.length > 0) {
-            setVariantOf(p);
-            flash('info', `${p.name} - ${t('choose size / colour')}`);
-            return true;
-        }
-        const max = v ? v.available : p.available;
-        const key = v ? `${p.id}-${v.id}` : `${p.id}`;
-        const line = cart.find((l) => l.key === key);
-        if (max <= 0 || (line && line.qty >= max)) {
-            beep('warn');
-            flash('warn', `${t('Out of stock')}: ${p.name}${v ? ` - ${v.name}` : ''}`);
-            return true;
-        }
-        addLine(p, v);
-        beep('success');
-        flash('ok', `${t('Added')}: ${p.name}${v ? ` - ${v.name}` : ''}`);
+        handleAddProduct(hit.product, hit.variant);
         return true;
+    }, [products, handleAddProduct, beep, flash]);
+
+    const setQty = useCallback((key, qty) => {
+        setCart((c) => setCartLineQty(c, key, qty));
+    }, []);
+
+    const totals = useMemo(
+        () => calcPosTotals(cart, form.data.discount),
+        [cart, form.data.discount],
+    );
+
+    const selectedMethod = form.data.payment_method;
+    const isCashMethod = String(selectedMethod || '').toLowerCase() === 'cash';
+
+    const cashInfo = useMemo(
+        () => calcCashChange(totals.total, cashReceived),
+        [totals.total, cashReceived],
+    );
+
+    // Unified payment summary covering Single, Partial Due, and Split Payment
+    const paymentSummary = useMemo(() => {
+        if (splitMode) {
+            return calcSplitPaymentSummary({
+                grandTotal: totals.total,
+                payments: splitLines,
+                allowPartial,
+            });
+        }
+        if (allowPartial) {
+            const paidNow = partialPaidInput === '' ? 0 : Math.max(0, Number(partialPaidInput) || 0);
+            return calcSplitPaymentSummary({
+                grandTotal: totals.total,
+                payments: [{ method: selectedMethod, amount: paidNow, reference: singleRef }],
+                allowPartial: true,
+            });
+        }
+        const paidFull = isCashMethod && cashInfo.hasInput ? cashInfo.received : totals.total;
+        return calcSplitPaymentSummary({
+            grandTotal: totals.total,
+            payments: [{ method: selectedMethod, amount: paidFull, reference: singleRef }],
+            allowPartial: false,
+        });
+    }, [splitMode, splitLines, allowPartial, partialPaidInput, selectedMethod, singleRef, isCashMethod, cashInfo, totals.total]);
+
+    const submitGuard = useMemo(
+        () =>
+            canCompletePosSale({
+                cart,
+                tokenGateBlocked,
+                processing: form.processing,
+                dueAmount: paymentSummary.remainingDue,
+                customerName: form.data.customer_name,
+                customerPhone: form.data.customer_phone,
+                paymentValid: paymentSummary.valid,
+            }),
+        [cart, tokenGateBlocked, form.processing, paymentSummary.remainingDue, paymentSummary.valid, form.data.customer_name, form.data.customer_phone],
+    );
+
+    const toggleSplitMode = () => {
+        setSplitMode((prev) => {
+            const next = !prev;
+            if (next) {
+                const secondMethod = safeMethods.find((m) => m !== selectedMethod) || safeMethods[1] || 'bKash';
+                setSplitLines([
+                    { id: 'sp-1', method: selectedMethod || 'Cash', amount: totals.total > 0 ? String(Math.floor(totals.total / 2)) : '', reference: '' },
+                    { id: 'sp-2', method: secondMethod, amount: totals.total > 0 ? String(totals.total - Math.floor(totals.total / 2)) : '', reference: '' },
+                ]);
+            }
+            return next;
+        });
     };
 
-    // Keep the scan box ready: on load, and again whenever the
-    // variant chooser closes, so the next scan lands without a click.
-    useEffect(() => { if (!variantOf) scanRef.current?.focus(); }, [variantOf]);
+    const togglePartialMode = () => {
+        setAllowPartial((prev) => {
+            const next = !prev;
+            if (next && !splitMode && partialPaidInput === '' && totals.total > 0) {
+                setPartialPaidInput(String(Math.floor(totals.total / 2)));
+            }
+            if (!next) {
+                setPartialPaidInput('');
+            }
+            return next;
+        });
+    };
 
-    const setQty = (key, qty) => setCart((c) => c
-        .map((l) => (l.key === key ? { ...l, qty: Math.max(0, Math.min(qty, l.max)) } : l))
-        .filter((l) => l.qty > 0));
+    const updateSplitLine = (id, patch) => {
+        setSplitLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+    };
 
-    const subtotal = cart.reduce((s, l) => s + l.price * l.qty, 0);
-    const discount = Math.min(Number(form.data.discount) || 0, subtotal);
-    const total = subtotal - discount;
+    const addSplitLine = () => {
+        const used = new Set(splitLines.map((l) => l.method));
+        const nextMethod = safeMethods.find((m) => !used.has(m)) || safeMethods[0] || 'Cash';
+        const remaining = Math.max(0, totals.total - splitLines.reduce((s, l) => s + (Math.max(0, Number(l.amount) || 0)), 0));
+        setSplitLines((prev) => [
+            ...prev,
+            { id: `sp-${Date.now()}`, method: nextMethod, amount: remaining > 0 ? String(remaining) : '', reference: '' },
+        ]);
+    };
 
-    const complete = () => {
-        if (cart.length === 0 || form.processing) return;
-        form.transform((d) => ({
-            ...d,
-            discount,
-            items: cart.map((l) => ({ product_id: l.product_id, variant_id: l.variant_id, qty: l.qty })),
+    const removeSplitLine = (id) => {
+        setSplitLines((prev) => (prev.length <= 1 ? prev : prev.filter((l) => l.id !== id)));
+    };
+
+    const fillRemainingOnSplitLine = (id) => {
+        const others = splitLines
+            .filter((l) => l.id !== id)
+            .reduce((s, l) => s + Math.max(0, Number(l.amount) || 0), 0);
+        const rem = Math.max(0, totals.total - others);
+        updateSplitLine(id, { amount: String(rem) });
+    };
+
+    const selectCustomerRecord = (cust) => {
+        setSelectedCustomer(cust);
+        setCustDropdownOpen(false);
+        setCustHistoryOpen(false);
+        form.setData({
+            ...form.data,
+            customer_name: cust.name || '',
+            customer_phone: cust.phone || '',
+        });
+    };
+
+    const resetCustomerToWalkIn = () => {
+        setSelectedCustomer(null);
+        setCustDropdownOpen(false);
+        setCustHistoryOpen(false);
+        form.setData({
+            ...form.data,
+            customer_name: '',
+            customer_phone: '',
+        });
+    };
+
+    const complete = useCallback(() => {
+        if (!submitGuard.ok) return;
+        const paymentsPayload = (paymentSummary.activeLines || []).map((line) => ({
+            method: line.method,
+            amount: Number(line.amount) || 0,
+            reference: line.reference || '',
         }));
-        form.post('/pos', { onSuccess: () => setCart([]) });
+        form.transform((d) => ({
+            discount: totals.discount,
+            payment_method: paymentSummary.primaryMethod,
+            customer_name: d.customer_name || '',
+            customer_phone: d.customer_phone || '',
+            payments: paymentsPayload,
+            items: cart.map((l) => ({
+                product_id: l.product_id,
+                variant_id: l.variant_id,
+                qty: l.qty,
+            })),
+        }));
+        form.post('/pos', {
+            onSuccess: () => {
+                setCart([]);
+                setCashReceived('');
+                setSingleRef('');
+                setSplitMode(false);
+                setAllowPartial(false);
+                setPartialPaidInput('');
+                setSelectedCustomer(null);
+                setCustHistoryOpen(false);
+                form.setData({
+                    ...form.data,
+                    discount: 0,
+                    payment_method: safeMethods[0] || 'Cash',
+                    customer_name: '',
+                    customer_phone: '',
+                });
+                setMobilePane('catalog');
+            },
+        });
+    }, [submitGuard.ok, form, totals.discount, paymentSummary, cart, safeMethods]);
+
+    const handleHoldBill = useCallback(() => {
+        if (cart.length === 0) return;
+        const entry = createHeldBillRecord({
+            cart,
+            discount: form.data.discount,
+            paymentMethod: form.data.payment_method,
+            customerName: form.data.customer_name,
+            customerPhone: form.data.customer_phone,
+            splitMode,
+            payments: splitMode ? splitLines : null,
+            allowPartial,
+        });
+        setHeldList((prev) => [entry, ...prev].slice(0, 15));
+        setCart([]);
+        setCashReceived('');
+        setSingleRef('');
+        setSplitMode(false);
+        setAllowPartial(false);
+        setPartialPaidInput('');
+        setSelectedCustomer(null);
+        form.setData({
+            ...form.data,
+            discount: 0,
+            customer_name: '',
+            customer_phone: '',
+        });
+        flash('info', t('Bill held — you can serve the next customer now.'));
+        scanRef.current?.focus();
+    }, [cart, form, splitMode, splitLines, allowPartial, flash]);
+
+    const resumeHeldBill = (held) => {
+        setCart(held.cart || []);
+        setSplitMode(Boolean(held.splitMode));
+        if (Array.isArray(held.payments) && held.payments.length > 0) {
+            setSplitLines(held.payments);
+        }
+        setAllowPartial(Boolean(held.allowPartial));
+        const matchedCust = held.customer_phone
+            ? mergedCustomers.find((c) => c.phone === held.customer_phone) || null
+            : null;
+        setSelectedCustomer(matchedCust);
+        form.setData({
+            ...form.data,
+            discount: held.discount || 0,
+            payment_method: safeMethods.includes(held.payment_method) ? held.payment_method : safeMethods[0],
+            customer_name: held.customer_name || '',
+            customer_phone: held.customer_phone || '',
+        });
+        setHeldList((prev) => prev.filter((x) => x.id !== held.id));
+        setHeldOpen(false);
+        setMobilePane('bill');
+        flash('ok', t('Held bill restored.'));
     };
 
-    const card = { border: '1px solid var(--border, #E7DEF0)', borderRadius: 14, background: 'var(--card, #fff)' };
+    const handleClearCart = async () => {
+        if (cart.length === 0) return;
+        const ok = await confirmDialog(t('Clear all items from the current bill?'));
+        if (!ok) return;
+        setCart([]);
+        setCashReceived('');
+        setSingleRef('');
+        setPartialPaidInput('');
+        form.setData('discount', 0);
+        scanRef.current?.focus();
+    };
+
+    // Keep scanner focused after modal dismissal & bind counter shortcuts
+    useEffect(() => {
+        if (!variantOf && !barcodeOf && !heldOpen && !returnOf) {
+            scanRef.current?.focus();
+        }
+    }, [variantOf, barcodeOf, heldOpen, returnOf]);
+
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === 'F2') {
+                e.preventDefault();
+                setMobilePane('catalog');
+                scanRef.current?.focus();
+                scanRef.current?.select();
+            } else if (e.key === 'F4') {
+                e.preventDefault();
+                setMobilePane('catalog');
+                queryRef.current?.focus();
+                queryRef.current?.select();
+            } else if (e.key === 'F8' && cart.length > 0 && !variantOf && !heldOpen && !returnOf) {
+                e.preventDefault();
+                handleHoldBill();
+            } else if ((e.key === 'F9' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) && !variantOf && !heldOpen && !returnOf) {
+                e.preventDefault();
+                complete();
+            } else if (e.key === 'Escape') {
+                if (variantOf) { setVariantOf(null); return; }
+                if (barcodeOf) { setBarcodeOf(null); return; }
+                if (heldOpen) { setHeldOpen(false); return; }
+                if (returnOf) { setReturnOf(null); return; }
+                if (custDropdownOpen) { setCustDropdownOpen(false); return; }
+                scanRef.current?.focus();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [cart.length, variantOf, barcodeOf, heldOpen, returnOf, custDropdownOpen, handleHoldBill, complete]);
+
+    const prevDue = Number(selectedCustomer?.previous_due) || 0;
+    const projectedTotalDue = prevDue + paymentSummary.remainingDue;
 
     return (
-        <AppLayout>
+        <AppLayout title={t('POS')}>
             <Head title={t('POS')} />
-            <div style={{ maxWidth: 1240, margin: '0 auto' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginBottom: 14 }}>
-                    <h3 style={{ fontSize: 24, margin: 0 }}>{t('POS - Counter Sale')}</h3>
-                    <div style={{ marginLeft: 'auto', background: '#F6F1FA', border: '1px solid #E7DEF0', borderRadius: 10, padding: '8px 14px', fontSize: 15 }}>
-                        {t("Today's counter sales")}: <b>{num(today.count)}</b> · <b>{tk(today.total)}</b>
-                    </div>
-                </div>
 
-                {sale && (
-                    <div style={{ background: '#EAF7EE', border: '2px solid #15803D', borderRadius: 14, padding: '18px 20px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-                        <div>
-                            <div style={{ fontSize: 22, fontWeight: 800, color: '#15803D' }}>{t('Sale completed')}</div>
-                            <div style={{ fontSize: 16 }}>{t('Invoice')} <b>{sale.invoice}</b> · {num(sale.items)} {t('items')} · <b>{tk(sale.total)}</b></div>
-                        </div>
-                        <div style={{ marginLeft: 'auto', display: 'flex', gap: 10 }}>
-                            <a className="btn" href={`/orders/${sale.id}/invoice`} target="_blank" rel="noreferrer" style={{ fontSize: 16, padding: '10px 18px' }}>{t('Print Receipt')}</a>
-                            <Link className="btn pri" href="/pos" style={{ fontSize: 16, padding: '10px 18px' }}>{t('New Sale')}</Link>
+            <div className="pos-pg">
+                {/* Counter Top Strip */}
+                <header className="pos-head">
+                    <div className="pos-head-left">
+                        <h1 className="page-h">{t('POS - Counter Sale')}</h1>
+                        <p className="page-sub" style={{ marginBottom: 0 }}>
+                            {t('Same inventory as online orders — scan barcode or tap items to bill in seconds.')}
+                        </p>
+                    </div>
+
+                    <div className="pos-head-right">
+                        <button
+                            type="button"
+                            className="sn-btn sn-btn-sm"
+                            onClick={toggleSound}
+                            title={soundOn ? t('Mute scan beep') : t('Unmute scan beep')}
+                        >
+                            {soundOn ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+                            <span>{soundOn ? t('Beep On') : t('Beep Off')}</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            className={`sn-btn sn-btn-sm ${heldList.length > 0 ? 'pos-held-active' : ''}`}
+                            onClick={() => setHeldOpen(true)}
+                        >
+                            <Archive size={14} aria-hidden="true" />
+                            <span>{t('Held')} ({num(heldList.length)})</span>
+                        </button>
+
+                        <Link href="/orders/pos" className="sn-btn sn-btn-sm">
+                            <Receipt size={14} aria-hidden="true" />
+                            <span>{t('POS Orders')}</span>
+                        </Link>
+
+                        <div className="pos-today-stat" title={t("Today's counter sales")}>
+                            <span className="pos-today-lbl">{t("Today's counter sales")}</span>
+                            <strong className="pos-today-val sn-num">
+                                {num(today.count)} · {tk(today.total)}
+                            </strong>
                         </div>
                     </div>
+                </header>
+
+                {/* Completed Sale Receipt Strip */}
+                {sale && (
+                    <section className="pos-sale-done" role="status" data-testid="pos-sale-banner">
+                        <div className="pos-sale-done-info">
+                            <span className="pos-sale-done-ic" aria-hidden="true">
+                                <CheckCircle2 size={22} strokeWidth={2.2} />
+                            </span>
+                            <div>
+                                <div className="pos-sale-done-title">{t('Sale completed')}</div>
+                                <div className="pos-sale-done-meta">
+                                    <span className="sn-mono" style={{ fontWeight: 700 }}>{sale.invoice}</span>
+                                    {' · '}
+                                    <span className="sn-num">{num(sale.items)} {t('items')}</span>
+                                    {' · '}
+                                    <strong className="sn-num">{tk(sale.total)}</strong>
+                                    {Number(sale.paid) > 0 && (
+                                        <>
+                                            {' · '}
+                                            <span className="sn-num">{t('Paid')}: {tk(sale.paid)}</span>
+                                        </>
+                                    )}
+                                    {Number(sale.due) > 0 && (
+                                        <>
+                                            {' · '}
+                                            <span className="pos-sale-due-chip sn-num">
+                                                {t('Due')}: {tk(sale.due)}
+                                            </span>
+                                        </>
+                                    )}
+                                </div>
+                                {Array.isArray(sale.payments) && sale.payments.length > 1 && (
+                                    <div className="pos-sale-split-meta sn-num">
+                                        {sale.payments.map((p, idx) => (
+                                            <span key={`${p.method}-${idx}`}>
+                                                {idx > 0 ? ' + ' : ''}
+                                                {t(p.method)} {tk(p.amount)}
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="pos-sale-done-acts">
+                            <a
+                                className="sn-btn sn-btn-sm"
+                                href={`/orders/${sale.id}/invoice?size=80mm`}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                <Printer size={14} aria-hidden="true" />
+                                <span>{t('Receipt 80mm')}</span>
+                            </a>
+                            <a
+                                className="sn-btn sn-btn-sm"
+                                href={`/orders/${sale.id}/invoice?size=58mm`}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                <Printer size={14} aria-hidden="true" />
+                                <span>{t('Receipt 58mm')}</span>
+                            </a>
+                            <a
+                                className="sn-btn sn-btn-sm"
+                                href={`/orders/${sale.id}/invoice`}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                <span>{t('Print Receipt')}</span>
+                            </a>
+                            <Link className="sn-btn sn-btn-sm" href={`/orders/${sale.id}`}>
+                                <span>{t('Open')}</span>
+                            </Link>
+                            <Link className="sn-btn sn-btn-pri sn-btn-sm" href="/pos">
+                                <RotateCcw size={14} aria-hidden="true" />
+                                <span>{t('New Sale')}</span>
+                            </Link>
+                        </div>
+                    </section>
                 )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,380px)', gap: 16, alignItems: 'start' }} className="pos-grid">
-                    <div>
-                        <div style={{ border: '2px solid #411550', background: '#F6F1FA', borderRadius: 14, padding: 12, marginBottom: 12 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#411550" strokeWidth="2" strokeLinecap="round"><path d="M4 7V5a2 2 0 0 1 2-2h2" /><path d="M16 3h2a2 2 0 0 1 2 2v2" /><path d="M20 17v2a2 2 0 0 1-2 2h-2" /><path d="M8 21H6a2 2 0 0 1-2-2v-2" /><line x1="7" y1="8" x2="7" y2="16" /><line x1="10.5" y1="8" x2="10.5" y2="16" /><line x1="14" y1="8" x2="14" y2="16" /><line x1="17" y1="8" x2="17" y2="16" /></svg>
+                {/* Tablet-first Two-Pane Counter Workspace */}
+                <div className={`pos-workspace ${mobilePane === 'bill' ? 'is-mobile-bill' : 'is-mobile-catalog'}`}>
+                    {/* Left Pane: Barcode + Search + Categories + Stock Tabs + Dense Catalog + Recent */}
+                    <section className="pos-catalog-pane" aria-label={t('Product catalog')}>
+                        {/* Always-Ready Barcode Scanner Box */}
+                        <div className="pos-scan-box">
+                            <div className="pos-scan-row">
+                                <span className="pos-scan-ic" aria-hidden="true">
+                                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                                        <path d="M4 7V5a2 2 0 0 1 2-2h2" />
+                                        <path d="M16 3h2a2 2 0 0 1 2 2v2" />
+                                        <path d="M20 17v2a2 2 0 0 1-2 2h-2" />
+                                        <path d="M8 21H6a2 2 0 0 1-2-2v-2" />
+                                        <line x1="7" y1="8" x2="7" y2="16" />
+                                        <line x1="10.5" y1="8" x2="10.5" y2="16" />
+                                        <line x1="14" y1="8" x2="14" y2="16" />
+                                        <line x1="17" y1="8" x2="17" y2="16" />
+                                    </svg>
+                                </span>
                                 <input
                                     ref={scanRef}
-                                    className="fld"
-                                    style={{ flex: 1, fontSize: 19, padding: '13px 14px', background: '#fff' }}
+                                    type="text"
+                                    className="pos-scan-inp sn-mono"
                                     placeholder={t('Scan barcode here...')}
+                                    aria-label={t('Scan barcode here...')}
                                     value={scan}
                                     onChange={(e) => setScan(e.target.value)}
-                                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); resolveScan(scan); setScan(''); } }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            resolveScan(scan);
+                                            setScan('');
+                                        }
+                                    }}
                                 />
+                                {scan && (
+                                    <button
+                                        type="button"
+                                        className="sn-icon-btn"
+                                        aria-label={t('Clear')}
+                                        onClick={() => { setScan(''); scanRef.current?.focus(); }}
+                                    >
+                                        <X size={15} />
+                                    </button>
+                                )}
+                                <kbd className="pos-kbd">F2</kbd>
                             </div>
-                            <div style={{ marginTop: 8, fontSize: 15, fontWeight: 600, minHeight: 22, color: scanMsg ? (scanMsg.kind === 'ok' ? '#15803D' : scanMsg.kind === 'error' ? '#B42318' : scanMsg.kind === 'warn' ? '#B54708' : '#411550') : 'var(--muted)' }}>
-                                {scanMsg ? scanMsg.text : t('Scanner ready - scan a product barcode, or type the code and press Enter.')}
+                            <div
+                                className={`pos-scan-status ${scanMsg ? `is-${scanMsg.kind}` : ''}`}
+                                aria-live="polite"
+                            >
+                                {scanMsg
+                                    ? scanMsg.text
+                                    : t('Scanner ready - scan a product barcode, or type the code and press Enter.')}
                             </div>
                         </div>
-                        <input
-                            className="fld"
-                            style={{ width: '100%', fontSize: 18, padding: '14px 16px', marginBottom: 14 }}
-                            placeholder={t('Search product by name or code...')}
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (resolveScan(query)) setQuery(''); } }}
-                        />
-                        {shown.length === 0 && (
-                            <div style={{ ...card, padding: 22, fontSize: 16, color: 'var(--muted)' }}>
-                                {products.length === 0 ? t('No products yet. Add products in Inventory first.') : t('No product matches your search.')}
+
+                        {/* Search + Category Filter + Stock Tabs */}
+                        <div className="pos-filter-bar">
+                            <div className="pos-search-wrap">
+                                <Search size={16} className="pos-search-ic" aria-hidden="true" />
+                                <input
+                                    ref={queryRef}
+                                    type="search"
+                                    className="sn-input pos-search-inp"
+                                    placeholder={t('Search product by name, SKU, or barcode...')}
+                                    aria-label={t('Search product by name or code...')}
+                                    value={query}
+                                    onChange={(e) => setQuery(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            const hit = resolveScanCode(products, query);
+                                            if (hit) {
+                                                handleAddProduct(hit.product, hit.variant);
+                                                setQuery('');
+                                            }
+                                        }
+                                    }}
+                                />
+                                <kbd className="pos-kbd pos-search-kbd">F4</kbd>
+                            </div>
+
+                            {/* Category Filter Bar */}
+                            {normalizedCategories.length > 0 && (
+                                <div className="pos-cat-strip" role="tablist" aria-label={t('Categories')} data-testid="pos-category-strip">
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={categoryFilter === 'all'}
+                                        className={`pos-cat-btn ${categoryFilter === 'all' ? 'is-on' : ''}`}
+                                        onClick={() => setCategoryFilter('all')}
+                                    >
+                                        <span>{t('All Categories')}</span>
+                                        <span className="pos-cat-cnt sn-num">{num(products.length)}</span>
+                                    </button>
+                                    {normalizedCategories.map((cat) => (
+                                        <button
+                                            key={cat.id}
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={String(categoryFilter) === String(cat.id)}
+                                            className={`pos-cat-btn ${String(categoryFilter) === String(cat.id) ? 'is-on' : ''}`}
+                                            onClick={() => setCategoryFilter(String(cat.id))}
+                                        >
+                                            <span>{cat.name}</span>
+                                            <span className="pos-cat-cnt sn-num">{num(cat.count)}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+
+                            <div className="sn-tabs pos-tabs" role="tablist" aria-label={t('Stock filter')}>
+                                {[
+                                    { key: 'all', label: t('All'), count: tabCounts.all },
+                                    { key: 'in_stock', label: t('In stock'), count: tabCounts.inStock },
+                                    { key: 'low_stock', label: t('Low Stock'), count: tabCounts.lowStock },
+                                    { key: 'out_of_stock', label: t('Out of stock'), count: tabCounts.outStock },
+                                ].map((tb) => (
+                                    <button
+                                        key={tb.key}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={stockTab === tb.key}
+                                        className={`sn-tab ${stockTab === tb.key ? 'act' : ''}`}
+                                        onClick={() => setStockTab(tb.key)}
+                                    >
+                                        <span>{tb.label}</span>
+                                        <span className="sn-tab-cnt sn-num">{num(tb.count)}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Product Grid or Honest Empty State */}
+                        {shown.length === 0 ? (
+                            <div className="sn-card pos-empty-card">
+                                <ShoppingBag size={28} strokeWidth={1.6} style={{ color: 'var(--mut2)' }} aria-hidden="true" />
+                                <div className="pos-empty-title">
+                                    {products.length === 0
+                                        ? t('No products yet. Add products in Inventory first.')
+                                        : t('No product matches your search.')}
+                                </div>
+                                <div className="pos-empty-acts">
+                                    {products.length === 0 ? (
+                                        <Link href="/inventory/products" className="sn-btn sn-btn-pri sn-btn-sm">
+                                            {t('Open Inventory')}
+                                        </Link>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="sn-btn sn-btn-sm"
+                                            onClick={() => { setQuery(''); setStockTab('all'); setCategoryFilter('all'); }}
+                                        >
+                                            {t('Reset')}
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="pos-prod-grid" data-testid="pos-product-grid">
+                                {shown.map((p) => (
+                                    <PosProductCard
+                                        key={p.id}
+                                        product={p}
+                                        inCartQty={cartQtyByProduct.get(p.id) || 0}
+                                        onTap={handleAddProduct}
+                                        onOpenBarcode={setBarcodeOf}
+                                    />
+                                ))}
                             </div>
                         )}
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(160px,1fr))', gap: 12 }}>
-                            {shown.map((p) => {
-                                const out = p.variants.length === 0 && p.available <= 0;
+
+                        {/* Today's Recent Counter Receipts */}
+                        <div className="sn-card pos-recent-card">
+                            <div className="pos-recent-head">
+                                <h3>{t("Today's sales")}</h3>
+                                <Link href="/orders/pos" className="auth-link" style={{ fontSize: 12.5 }}>
+                                    {t('View all')} →
+                                </Link>
+                            </div>
+                            {recent.length === 0 ? (
+                                <p className="pos-recent-empty">
+                                    {t('No counter receipts yet today. Completed POS sales will show here immediately.')}
+                                </p>
+                            ) : (
+                                <div className="pos-recent-list">
+                                    {recent.map((r) => (
+                                        <div key={r.id} className="pos-recent-row">
+                                            <div className="pos-recent-inv-wrap">
+                                                <Link href={`/orders/${r.id}`} className="pos-recent-inv sn-mono">
+                                                    {r.invoice}
+                                                </Link>
+                                                {r.payment_method && (
+                                                    <span className="pos-recent-pay-tag">{t(r.payment_method)}</span>
+                                                )}
+                                                {Number(r.due) > 0 && (
+                                                    <span className="pos-recent-due-tag sn-num">
+                                                        {t('Due')} {tk(r.due)}
+                                                    </span>
+                                                )}
+                                                {r.status && r.status !== 'Delivered' && (
+                                                    <span className="pos-recent-ret-tag">{t(r.status)}</span>
+                                                )}
+                                            </div>
+                                            <span className="pos-recent-items sn-num">
+                                                {num(r.items)} {t('items')}
+                                            </span>
+                                            <span className="pos-recent-time sn-num">{toLocaleDigits(r.at || '')}</span>
+                                            <strong className="pos-recent-total sn-num">{tk(r.total)}</strong>
+                                            <div className="pos-recent-acts">
+                                                <button
+                                                    type="button"
+                                                    className="pos-recent-print"
+                                                    title={t('Return & Exchange')}
+                                                    aria-label={`${t('Return & Exchange')} ${r.invoice}`}
+                                                    onClick={() => setReturnOf(r)}
+                                                >
+                                                    <ArrowLeftRight size={14} aria-hidden="true" />
+                                                </button>
+                                                <a
+                                                    href={`/orders/${r.id}/invoice?size=80mm`}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="pos-recent-print"
+                                                    title={t('Print Receipt')}
+                                                    aria-label={`${t('Print Receipt')} ${r.invoice}`}
+                                                >
+                                                    <Printer size={14} aria-hidden="true" />
+                                                </a>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </section>
+
+                    {/* Right Pane: Always-Visible Bill & Checkout */}
+                    <aside className="sn-card pos-bill-card" aria-label={t('Bill')}>
+                        <div className="pos-bill-head">
+                            <div className="pos-bill-title-wrap">
+                                <ShoppingCart size={18} strokeWidth={2} style={{ color: 'var(--sn-acc)' }} aria-hidden="true" />
+                                <h2 className="pos-bill-title">{t('Bill')}</h2>
+                                <span className="pos-bill-count sn-num">
+                                    {num(totals.itemCount)} {t('items')}
+                                </span>
+                            </div>
+
+                            <div className="pos-bill-head-acts">
+                                <button
+                                    type="button"
+                                    className="sn-btn sn-btn-sm"
+                                    disabled={cart.length === 0}
+                                    onClick={handleHoldBill}
+                                    title={`${t('Hold Bill')} (F8)`}
+                                >
+                                    <PauseCircle size={14} aria-hidden="true" />
+                                    <span>{t('Hold')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="sn-btn sn-btn-sm"
+                                    disabled={cart.length === 0}
+                                    onClick={handleClearCart}
+                                    title={t('Clear Bill')}
+                                >
+                                    <Trash2 size={14} aria-hidden="true" />
+                                    <span>{t('Clear')}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Cart Line Items */}
+                        <div className="pos-cart-list">
+                            {cart.length === 0 ? (
+                                <div className="pos-cart-empty">
+                                    <ShoppingCart size={24} strokeWidth={1.6} aria-hidden="true" />
+                                    <div>{t('Tap a product to add it to the bill.')}</div>
+                                    <small>{t('Or scan barcode with Enter key')}</small>
+                                </div>
+                            ) : (
+                                cart.map((l) => (
+                                    <div key={l.key} className="pos-cart-line">
+                                        <div className="pos-cart-line-top">
+                                            <div className="pos-cart-line-info">
+                                                <div className="pos-cart-line-name">
+                                                    {l.name}
+                                                    {l.variant_name ? ` - ${l.variant_name}` : ''}
+                                                </div>
+                                                <div className="pos-cart-line-meta sn-num">
+                                                    {l.sku ? `${l.sku} · ` : ''}
+                                                    {tk(l.price)} × {num(l.qty)}
+                                                </div>
+                                            </div>
+                                            <div className="pos-cart-line-right">
+                                                <strong className="pos-cart-line-tot sn-num">{tk(l.price * l.qty)}</strong>
+                                                <button
+                                                    type="button"
+                                                    className="pos-line-del"
+                                                    aria-label={`${t('Remove')} ${l.name}`}
+                                                    onClick={() => setQty(l.key, 0)}
+                                                >
+                                                    <X size={15} />
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div className="pos-cart-line-ctrl">
+                                            <div className="pos-stepper">
+                                                <button
+                                                    type="button"
+                                                    className="pos-step-btn"
+                                                    aria-label={`${t('Decrease quantity')} ${l.name}`}
+                                                    onClick={() => setQty(l.key, l.qty - 1)}
+                                                >
+                                                    −
+                                                </button>
+                                                <span className="pos-step-val sn-num">{num(l.qty)}</span>
+                                                <button
+                                                    type="button"
+                                                    className="pos-step-btn"
+                                                    disabled={l.qty >= l.max}
+                                                    aria-label={`${t('Increase quantity')} ${l.name}`}
+                                                    onClick={() => setQty(l.key, l.qty + 1)}
+                                                >
+                                                    +
+                                                </button>
+                                            </div>
+                                            {l.stockKnown && (
+                                                <span className="pos-line-stock sn-num">
+                                                    {t('Stock')}: {num(l.max)}
+                                                </span>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+
+                        {/* Customer Lookup + Discount + Split/Partial Payment + Totals Footer */}
+                        <div className="pos-bill-foot">
+                            {/* Customer Lookup by Phone / Name with Old Dues & Purchase History */}
+                            <div className="pos-cust-strip" data-testid="pos-customer-lookup">
+                                <div className="pos-cust-lbl">
+                                    <User size={13} aria-hidden="true" />
+                                    <span>
+                                        {selectedCustomer || form.data.customer_name || form.data.customer_phone
+                                            ? t('Customer')
+                                            : t('Walk-in Customer')}
+                                    </span>
+                                    {(selectedCustomer || form.data.customer_name || form.data.customer_phone) && (
+                                        <button
+                                            type="button"
+                                            className="pos-mini-reset"
+                                            onClick={resetCustomerToWalkIn}
+                                        >
+                                            {t('Reset to walk-in')}
+                                        </button>
+                                    )}
+                                </div>
+
+                                <div className="pos-cust-inputs">
+                                    <input
+                                        type="tel"
+                                        inputMode="tel"
+                                        className="sn-input sn-mono"
+                                        placeholder={t('Phone lookup (01XXXXXXXXX)')}
+                                        aria-label={t('Mobile (if any)')}
+                                        value={form.data.customer_phone}
+                                        onFocus={() => setCustDropdownOpen(true)}
+                                        onChange={(e) => {
+                                            setSelectedCustomer(null);
+                                            setCustDropdownOpen(true);
+                                            form.setData({ ...form.data, customer_phone: e.target.value });
+                                        }}
+                                    />
+                                    <input
+                                        type="text"
+                                        className="sn-input"
+                                        placeholder={t('Customer name (if any)')}
+                                        aria-label={t('Customer name (if any)')}
+                                        value={form.data.customer_name}
+                                        onFocus={() => setCustDropdownOpen(true)}
+                                        onChange={(e) => {
+                                            setSelectedCustomer(null);
+                                            setCustDropdownOpen(true);
+                                            form.setData({ ...form.data, customer_name: e.target.value });
+                                        }}
+                                    />
+                                </div>
+
+                                {/* Instant Customer Match Dropdown */}
+                                {custDropdownOpen && matchedCustomers.length > 0 && (
+                                    <div className="pos-cust-drop" role="listbox" aria-label={t('Matching customers')} data-testid="pos-customer-suggestions">
+                                        {matchedCustomers.map((c) => (
+                                            <button
+                                                key={c.id || c.phone}
+                                                type="button"
+                                                role="option"
+                                                className="pos-cust-opt"
+                                                onClick={() => selectCustomerRecord(c)}
+                                            >
+                                                <div className="pos-cust-opt-main">
+                                                    <b>{c.name}</b>
+                                                    <span className="sn-mono">{toLocaleDigits(c.phone)}</span>
+                                                </div>
+                                                <div className="pos-cust-opt-meta sn-num">
+                                                    <span>{num(c.total_orders || 0)} {t('orders')}</span>
+                                                    {Number(c.previous_due) > 0 ? (
+                                                        <span className="pos-cust-due-badge">
+                                                            {t('Old due')}: {tk(c.previous_due)}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="pos-cust-clear-badge">{t('No due')}</span>
+                                                    )}
+                                                </div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {/* Matched Customer Profile: Old Dues & Previous Purchases */}
+                                {selectedCustomer && (
+                                    <div className="pos-cust-card" data-testid="pos-customer-profile">
+                                        <div className="pos-cust-card-top">
+                                            <div className="pos-cust-stats sn-num">
+                                                <span>{num(selectedCustomer.total_orders || 0)} {t('orders')}</span>
+                                                <span aria-hidden="true">·</span>
+                                                <span>{t('Spent')}: {tk(selectedCustomer.total_spent || 0)}</span>
+                                            </div>
+                                            {Array.isArray(selectedCustomer.recent_orders) && selectedCustomer.recent_orders.length > 0 && (
+                                                <button
+                                                    type="button"
+                                                    className="pos-cust-hist-btn"
+                                                    onClick={() => setCustHistoryOpen((v) => !v)}
+                                                    data-testid="pos-customer-history-toggle"
+                                                >
+                                                    <History size={12} aria-hidden="true" />
+                                                    <span>{t('History')}</span>
+                                                    {custHistoryOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {prevDue > 0 && (
+                                            <div className="pos-cust-old-due" role="status" data-testid="pos-customer-old-due">
+                                                <AlertTriangle size={14} aria-hidden="true" />
+                                                <span>{t('Previous due balance')}</span>
+                                                <strong className="sn-num">{tk(prevDue)}</strong>
+                                            </div>
+                                        )}
+
+                                        {custHistoryOpen && Array.isArray(selectedCustomer.recent_orders) && (
+                                            <div className="pos-cust-history" data-testid="pos-customer-history-list">
+                                                {selectedCustomer.recent_orders.map((o) => (
+                                                    <div key={o.id || o.invoice} className="pos-cust-hist-row">
+                                                        <div>
+                                                            <div className="pos-cust-hist-inv sn-mono">
+                                                                {o.invoice} · <span className="sn-num">{toLocaleDigits(o.date || '')}</span>
+                                                            </div>
+                                                            {o.items_summary && (
+                                                                <div className="pos-cust-hist-sub">{o.items_summary}</div>
+                                                            )}
+                                                        </div>
+                                                        <div className="pos-cust-hist-amt sn-num">
+                                                            <strong>{tk(o.total)}</strong>
+                                                            {Number(o.due) > 0 && (
+                                                                <span className="pos-cust-due-badge">{t('Due')} {tk(o.due)}</span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Discount Row */}
+                            <div className="pos-discount-row">
+                                <label htmlFor="pos-discount-input" className="pos-discount-lbl">
+                                    {t('Discount')} (৳)
+                                </label>
+                                <input
+                                    id="pos-discount-input"
+                                    type="number"
+                                    min="0"
+                                    className="sn-input sn-num pos-discount-inp"
+                                    value={form.data.discount}
+                                    onChange={(e) => form.setData('discount', e.target.value)}
+                                />
+                            </div>
+
+                            {/* Payment Header + Split & Partial Due Toggles */}
+                            <div>
+                                <div className="pos-pay-head">
+                                    <span className="pos-pay-lbl" style={{ marginBottom: 0 }}>{t('Payment by')}</span>
+                                    <div className="pos-pay-toggles">
+                                        <button
+                                            type="button"
+                                            aria-pressed={splitMode}
+                                            className={`pos-mode-chip ${splitMode ? 'is-on' : ''}`}
+                                            onClick={toggleSplitMode}
+                                            data-testid="pos-split-toggle"
+                                        >
+                                            <Split size={12} aria-hidden="true" />
+                                            <span>{t('Split')}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            aria-pressed={allowPartial}
+                                            className={`pos-mode-chip ${allowPartial ? 'is-due-on' : ''}`}
+                                            onClick={togglePartialMode}
+                                            data-testid="pos-partial-toggle"
+                                        >
+                                            <Wallet size={12} aria-hidden="true" />
+                                            <span>{t('Partial / Due')}</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {!splitMode ? (
+                                    <>
+                                        <div className="pos-pay-grid" role="group" aria-label={t('Payment by')}>
+                                            {safeMethods.map((m) => (
+                                                <button
+                                                    key={m}
+                                                    type="button"
+                                                    aria-pressed={selectedMethod === m}
+                                                    className={`pos-pay-btn ${selectedMethod === m ? 'is-on' : ''}`}
+                                                    onClick={() => form.setData('payment_method', m)}
+                                                >
+                                                    {t(m)}
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        {!isCashMethod && totals.total > 0 && (
+                                            <div className="pos-ref-row">
+                                                <input
+                                                    type="text"
+                                                    className="sn-input sn-mono"
+                                                    placeholder={`${t(selectedMethod)} ${t('TrxID / Reference (optional)')}`}
+                                                    value={singleRef}
+                                                    onChange={(e) => setSingleRef(e.target.value)}
+                                                />
+                                            </div>
+                                        )}
+
+                                        {/* Partial Payment Box (Single Method) */}
+                                        {allowPartial && totals.total > 0 && (
+                                            <div className="pos-partial-box" data-testid="pos-partial-box">
+                                                <div className="pos-cash-top">
+                                                    <label htmlFor="pos-partial-in" className="pos-cash-lbl">
+                                                        {t('Paid now')} ({t(selectedMethod)})
+                                                    </label>
+                                                    <input
+                                                        id="pos-partial-in"
+                                                        type="number"
+                                                        min="0"
+                                                        max={totals.total}
+                                                        className="sn-input sn-num pos-cash-inp"
+                                                        value={partialPaidInput}
+                                                        onChange={(e) => setPartialPaidInput(e.target.value)}
+                                                    />
+                                                </div>
+                                                <div className="pos-cash-quick">
+                                                    <button
+                                                        type="button"
+                                                        className="pos-quick-note"
+                                                        onClick={() => setPartialPaidInput('0')}
+                                                    >
+                                                        {t('Full Due (৳0)')}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="pos-quick-note"
+                                                        onClick={() => setPartialPaidInput(String(Math.floor(totals.total / 2)))}
+                                                    >
+                                                        {t('Half')}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="pos-quick-note"
+                                                        onClick={() => setPartialPaidInput(String(totals.total))}
+                                                    >
+                                                        {t('Full')}
+                                                    </button>
+                                                </div>
+                                                <div className="pos-change-readout is-due" data-testid="pos-due-readout">
+                                                    <span>{t('Due left')}</span>
+                                                    <strong className="sn-num">{tk(paymentSummary.remainingDue)}</strong>
+                                                </div>
+                                                {prevDue > 0 && paymentSummary.remainingDue > 0 && (
+                                                    <div className="pos-total-due-note sn-num">
+                                                        {t('New total customer due')}: <strong>{tk(projectedTotalDue)}</strong>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        {/* Cash Received & Instant Change Calculator (when full payment) */}
+                                        {!allowPartial && isCashMethod && totals.total > 0 && (
+                                            <div className="pos-cash-box">
+                                                <div className="pos-cash-top">
+                                                    <label htmlFor="pos-cash-in" className="pos-cash-lbl">
+                                                        {t('Cash received')}
+                                                    </label>
+                                                    <input
+                                                        id="pos-cash-in"
+                                                        type="number"
+                                                        min="0"
+                                                        placeholder={String(totals.total)}
+                                                        className="sn-input sn-num pos-cash-inp"
+                                                        value={cashReceived}
+                                                        onChange={(e) => setCashReceived(e.target.value)}
+                                                    />
+                                                </div>
+                                                <div className="pos-cash-quick">
+                                                    <button
+                                                        type="button"
+                                                        className="pos-quick-note"
+                                                        onClick={() => setCashReceived(String(totals.total))}
+                                                    >
+                                                        {t('Exact')}
+                                                    </button>
+                                                    {[100, 500, 1000].map((amt) => (
+                                                        <button
+                                                            key={amt}
+                                                            type="button"
+                                                            className="pos-quick-note sn-num"
+                                                            onClick={() => setCashReceived(String((Number(cashReceived) || 0) + amt))}
+                                                        >
+                                                            +{tk(amt)}
+                                                        </button>
+                                                    ))}
+                                                    {cashReceived !== '' && (
+                                                        <button
+                                                            type="button"
+                                                            className="pos-quick-note"
+                                                            aria-label={t('Clear cash received')}
+                                                            onClick={() => setCashReceived('')}
+                                                        >
+                                                            <Delete size={12} aria-hidden="true" />
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                {cashInfo.hasInput && (
+                                                    <div className={`pos-change-readout ${cashInfo.short > 0 ? 'is-short' : 'is-ok'}`}>
+                                                        <span>{cashInfo.short > 0 ? t('Short') : t('Change due')}</span>
+                                                        <strong className="sn-num">
+                                                            {tk(cashInfo.short > 0 ? cashInfo.short : cashInfo.change)}
+                                                        </strong>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                    </>
+                                ) : (
+                                    /* Multi-Method Split Payment Panel */
+                                    <div className="pos-split-box" data-testid="pos-split-box">
+                                        {splitLines.map((line, idx) => {
+                                            const isCashLine = String(line.method).toLowerCase() === 'cash';
+                                            return (
+                                                <div key={line.id} className="pos-split-row">
+                                                    <div className="pos-split-row-top">
+                                                        <select
+                                                            className="sn-select pos-split-sel"
+                                                            aria-label={`${t('Payment method')} ${idx + 1}`}
+                                                            value={line.method}
+                                                            onChange={(e) => updateSplitLine(line.id, { method: e.target.value })}
+                                                        >
+                                                            {safeMethods.map((m) => (
+                                                                <option key={m} value={m}>{t(m)}</option>
+                                                            ))}
+                                                        </select>
+                                                        <input
+                                                            type="number"
+                                                            min="0"
+                                                            placeholder="0"
+                                                            className="sn-input sn-num pos-split-amt"
+                                                            aria-label={`${t('Amount')} ${idx + 1}`}
+                                                            value={line.amount}
+                                                            onChange={(e) => updateSplitLine(line.id, { amount: e.target.value })}
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            className="pos-quick-note"
+                                                            title={t('Fill remaining amount')}
+                                                            onClick={() => fillRemainingOnSplitLine(line.id)}
+                                                        >
+                                                            {t('Rem')}
+                                                        </button>
+                                                        {splitLines.length > 1 && (
+                                                            <button
+                                                                type="button"
+                                                                className="pos-line-del"
+                                                                aria-label={t('Remove')}
+                                                                onClick={() => removeSplitLine(line.id)}
+                                                            >
+                                                                <X size={14} />
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                    {!isCashLine && (
+                                                        <input
+                                                            type="text"
+                                                            className="sn-input sn-mono pos-split-ref"
+                                                            placeholder={`${t(line.method)} ${t('TrxID / Reference (optional)')}`}
+                                                            value={line.reference}
+                                                            onChange={(e) => updateSplitLine(line.id, { reference: e.target.value })}
+                                                        />
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+
+                                        {splitLines.length < safeMethods.length && (
+                                            <button
+                                                type="button"
+                                                className="pos-split-add"
+                                                onClick={addSplitLine}
+                                                data-testid="pos-split-add-line"
+                                            >
+                                                <Plus size={13} aria-hidden="true" />
+                                                <span>{t('Add payment method')}</span>
+                                            </button>
+                                        )}
+
+                                        {totals.total > 0 && (
+                                            <div className="pos-split-summary">
+                                                <div className="pos-tot-row">
+                                                    <span>{t('Paid total')}</span>
+                                                    <strong className="sn-num">{tk(paymentSummary.totalPaid)}</strong>
+                                                </div>
+                                                {paymentSummary.changeDue > 0 && (
+                                                    <div className="pos-change-readout is-ok">
+                                                        <span>{t('Change due')}</span>
+                                                        <strong className="sn-num">{tk(paymentSummary.changeDue)}</strong>
+                                                    </div>
+                                                )}
+                                                {paymentSummary.remainingDue > 0 && (
+                                                    <div className={`pos-change-readout ${allowPartial ? 'is-due' : 'is-short'}`} data-testid="pos-split-remaining">
+                                                        <span>{allowPartial ? t('Due left') : t('Remaining to allocate')}</span>
+                                                        <strong className="sn-num">{tk(paymentSummary.remainingDue)}</strong>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Totals Summary */}
+                            <div className="pos-totals">
+                                <div className="pos-tot-row">
+                                    <span>{t('Subtotal')}</span>
+                                    <strong className="sn-num">{tk(totals.subtotal)}</strong>
+                                </div>
+                                {totals.discount > 0 && (
+                                    <div className="pos-tot-row is-disc">
+                                        <span>{t('Discount')}</span>
+                                        <strong className="sn-num">− {tk(totals.discount)}</strong>
+                                    </div>
+                                )}
+                                <div className="pos-tot-row is-grand">
+                                    <span>{t('Total')}</span>
+                                    <span className="sn-num">{tk(totals.total)}</span>
+                                </div>
+                            </div>
+
+                            {/* Validation Guards: Points Zero or Due Without Customer */}
+                            {tokenGateBlocked && (
+                                <div className="pos-points-block" role="alert">
+                                    <AlertCircle size={16} strokeWidth={2} aria-hidden="true" />
+                                    <div className="pos-points-block-txt">
+                                        <strong>
+                                            {t('Points balance is')} {num(pointsBalance ?? 0)} — {t('POS checkout paused')}
+                                        </strong>
+                                        <Link href="/billing">{t('See Points & Billing')} →</Link>
+                                    </div>
+                                </div>
+                            )}
+
+                            {!tokenGateBlocked && submitGuard.reason === 'due_requires_customer' && (
+                                <div className="pos-due-warn" role="alert" data-testid="pos-due-customer-guard">
+                                    <AlertTriangle size={15} aria-hidden="true" />
+                                    <span>{t('Enter customer phone and name to leave a due balance.')}</span>
+                                </div>
+                            )}
+
+                            {!tokenGateBlocked && submitGuard.reason === 'payment_short' && (
+                                <div className="pos-due-warn" role="alert">
+                                    <AlertCircle size={15} aria-hidden="true" />
+                                    <span>{t('Payment is less than total. Enable Partial / Due to record a due balance.')}</span>
+                                </div>
+                            )}
+
+                            {/* Giant Emerald Counter Checkout CTA */}
+                            <button
+                                type="button"
+                                className="pos-complete-btn"
+                                disabled={!submitGuard.ok}
+                                onClick={complete}
+                                data-testid="pos-complete-btn"
+                            >
+                                <span>
+                                    {form.processing
+                                        ? t('Saving...')
+                                        : tokenGateBlocked
+                                            ? t('Top up points to complete sale')
+                                            : paymentSummary.remainingDue > 0 && allowPartial
+                                                ? `${t('Complete with Due')} · ${tk(paymentSummary.effectivePaid)} ${t('paid')}`
+                                                : `${t('Complete Sale')} · ${tk(totals.total)}`}
+                                </span>
+                                <kbd className="pos-cta-kbd">F9</kbd>
+                            </button>
+
+                            {form.errors.items && (
+                                <div className="pos-form-err" role="alert">{form.errors.items}</div>
+                            )}
+
+                            <div className="pos-shortcuts-hint">
+                                <span>F2 {t('Scan')}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>F4 {t('Search')}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>F8 {t('Hold')}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>F9 {t('Complete')}</span>
+                            </div>
+                        </div>
+                    </aside>
+                </div>
+
+                {/* Mobile Sticky Switch Bar (< 768px) */}
+                <div className="pos-mobile-dock">
+                    <button
+                        type="button"
+                        className={`pos-dock-tab ${mobilePane === 'catalog' ? 'is-on' : ''}`}
+                        onClick={() => setMobilePane('catalog')}
+                    >
+                        <ShoppingBag size={16} aria-hidden="true" />
+                        <span>{t('Products')} ({num(shown.length)})</span>
+                    </button>
+                    <button
+                        type="button"
+                        className={`pos-dock-tab is-bill ${mobilePane === 'bill' ? 'is-on' : ''}`}
+                        onClick={() => setMobilePane('bill')}
+                    >
+                        <ShoppingCart size={16} aria-hidden="true" />
+                        <span className="sn-num">
+                            {t('Bill')} ({num(totals.itemCount)}) · {tk(totals.total)}
+                        </span>
+                    </button>
+                </div>
+            </div>
+
+            {/* Variant Picker Modal */}
+            {variantOf && (
+                <div className="overlay" onClick={() => setVariantOf(null)}>
+                    <div
+                        className="modal sn-modal"
+                        style={{ maxWidth: 460, width: '94vw', padding: 0 }}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={variantOf.name}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="sn-modal-head">
+                            <div>
+                                <h3 className="sn-modal-title">{variantOf.name}</h3>
+                                <div className="sn-modal-sub">{t('Choose size / colour')}</div>
+                            </div>
+                            <button
+                                type="button"
+                                className="sn-icon-btn"
+                                aria-label={t('Close')}
+                                onClick={() => setVariantOf(null)}
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+
+                        <div className="sn-modal-body pos-variant-list">
+                            {(variantOf.variants || []).map((v) => {
+                                const vs = resolveStockState(v);
+                                const vOut = !vs.inStock;
                                 return (
                                     <button
-                                        key={p.id}
+                                        key={v.id}
                                         type="button"
-                                        disabled={out}
-                                        onClick={() => tapProduct(p)}
-                                        style={{
-                                            ...card, padding: 12, textAlign: 'left', cursor: out ? 'not-allowed' : 'pointer',
-                                            opacity: out ? 0.5 : 1, display: 'flex', flexDirection: 'column', gap: 6, minHeight: 150,
+                                        disabled={vOut}
+                                        className={`pos-variant-row ${vOut ? 'is-out' : ''}`}
+                                        onClick={() => {
+                                            handleAddProduct(variantOf, v);
+                                            setVariantOf(null);
                                         }}
                                     >
-                                        {p.image
-                                            ? <img src={p.image} alt="" style={{ width: '100%', height: 74, objectFit: 'cover', borderRadius: 8 }} />
-                                            : <div style={{ height: 74, borderRadius: 8, background: '#F6F1FA', color: '#411550', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 30, fontWeight: 800 }}>{(p.name || '?').slice(0, 1)}</div>}
-                                        <div style={{ fontWeight: 700, fontSize: 15, lineHeight: 1.25 }}>{p.name}</div>
-                                        <div style={{ fontSize: 19, fontWeight: 800, color: '#411550' }}>{tk(p.price)}</div>
-                                        <div style={{ fontSize: 13, color: out ? '#B42318' : 'var(--muted)', marginTop: 'auto' }}>
-                                            {p.variants.length > 0 ? t('Tap to choose size / colour') : out ? t('Out of stock') : `${t('Stock')}: ${num(p.available)}`}
+                                        <div className="pos-variant-left">
+                                            <b>{v.name}</b>
+                                            {v.sku && <span className="sn-mono">{v.sku}</span>}
+                                        </div>
+                                        <div className="pos-variant-right">
+                                            <strong className="sn-num">{tk(v.price)}</strong>
+                                            <span className={`sn-num ${vOut ? 'is-bad' : vs.low ? 'is-warn' : ''}`}>
+                                                {vOut
+                                                    ? t('Out of stock')
+                                                    : vs.known
+                                                        ? `${t('Stock')}: ${num(vs.qty)}`
+                                                        : t('In stock')}
+                                            </span>
                                         </div>
                                     </button>
                                 );
                             })}
                         </div>
 
-                        {recent.length > 0 && (
-                            <div style={{ ...card, padding: '14px 16px', marginTop: 16 }}>
-                                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 8 }}>{t("Today's sales")}</div>
-                                {recent.map((r) => (
-                                    <div key={r.id} style={{ display: 'flex', gap: 10, fontSize: 14.5, padding: '5px 0', borderTop: '1px solid var(--border, #EFEAF5)' }}>
-                                        <Link href={`/orders/${r.id}`} style={{ fontWeight: 600 }}>{r.invoice}</Link>
-                                        <span style={{ color: 'var(--muted)' }}>{num(r.items)} {t('items')}</span>
-                                        <span style={{ marginLeft: 'auto', fontWeight: 700 }}>{tk(r.total)}</span>
-                                        <span style={{ color: 'var(--muted)' }}>{r.at}</span>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
+                        <div className="sn-modal-foot">
+                            <button type="button" className="sn-btn" onClick={() => setVariantOf(null)}>
+                                {t('Cancel')}
+                            </button>
+                        </div>
                     </div>
+                </div>
+            )}
 
-                    <div style={{ ...card, padding: 16, position: 'sticky', top: 12, minWidth: 0 }}>
-                        <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 10 }}>{t('Bill')}</div>
-                        {cart.length === 0 && <div style={{ fontSize: 15, color: 'var(--muted)', padding: '10px 0 16px' }}>{t('Tap a product to add it to the bill.')}</div>}
-                        {cart.map((l) => (
-                            <div key={l.key} style={{ borderTop: '1px solid var(--border, #EFEAF5)', padding: '10px 0' }}>
-                                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-                                    <div style={{ flex: 1 }}>
-                                        <div style={{ fontWeight: 600, fontSize: 15, lineHeight: 1.3 }}>{l.name}{l.variant_name ? ` - ${l.variant_name}` : ''}</div>
-                                        <div style={{ fontSize: 13, color: 'var(--muted)' }}>{tk(l.price)} × {num(l.qty)}</div>
-                                    </div>
-                                    <div style={{ fontWeight: 800, fontSize: 16 }}>{tk(l.price * l.qty)}</div>
-                                    <button type="button" aria-label={t('Remove')} onClick={() => setQty(l.key, 0)} style={{ border: 'none', background: 'none', color: '#B42318', fontSize: 20, cursor: 'pointer', lineHeight: 1, padding: 2 }}>×</button>
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
-                                    <button type="button" onClick={() => setQty(l.key, l.qty - 1)} style={{ width: 44, height: 44, borderRadius: 10, border: '1px solid var(--border, #E7DEF0)', background: '#F6F1FA', fontSize: 24, fontWeight: 700, cursor: 'pointer' }}>−</button>
-                                    <div style={{ fontSize: 19, fontWeight: 800, minWidth: 34, textAlign: 'center' }}>{num(l.qty)}</div>
-                                    <button type="button" onClick={() => setQty(l.key, l.qty + 1)} disabled={l.qty >= l.max} style={{ width: 44, height: 44, borderRadius: 10, border: '1px solid var(--border, #E7DEF0)', background: '#F6F1FA', fontSize: 24, fontWeight: 700, cursor: l.qty >= l.max ? 'not-allowed' : 'pointer', opacity: l.qty >= l.max ? 0.4 : 1 }}>+</button>
-                                    <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>{t('Stock')}: {num(l.max)}</span>
-                                </div>
-                            </div>
-                        ))}
-
-                        <div style={{ borderTop: '2px solid var(--border, #E7DEF0)', marginTop: 12, paddingTop: 12, display: 'grid', gap: 10 }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 8 }}>
-                                <input className="fld" style={{ width: '100%', minWidth: 0, fontSize: 15, padding: '10px 12px' }} placeholder={t('Customer name (if any)')} value={form.data.customer_name} onChange={(e) => form.setData('customer_name', e.target.value)} />
-                                <input className="fld" style={{ width: '100%', minWidth: 0, fontSize: 15, padding: '10px 12px' }} placeholder={t('Mobile (if any)')} value={form.data.customer_phone} onChange={(e) => form.setData('customer_phone', e.target.value)} />
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <label style={{ fontSize: 15, flex: 1 }}>{t('Discount')}</label>
-                                <input className="fld" type="number" min="0" style={{ width: 120, fontSize: 15, padding: '10px 12px', textAlign: 'right' }} value={form.data.discount} onChange={(e) => form.setData('discount', e.target.value)} />
-                            </div>
+            {/* Held Bills Modal */}
+            {heldOpen && (
+                <div className="overlay" onClick={() => setHeldOpen(false)}>
+                    <div
+                        className="modal sn-modal"
+                        style={{ maxWidth: 500, width: '94vw', padding: 0 }}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={t('Held Bills')}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="sn-modal-head">
                             <div>
-                                <div style={{ fontSize: 14, color: 'var(--muted)', marginBottom: 6 }}>{t('Payment by')}</div>
-                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                    {paymentMethods.map((m) => (
-                                        <button
-                                            key={m}
-                                            type="button"
-                                            onClick={() => form.setData('payment_method', m)}
-                                            style={{
-                                                padding: '10px 16px', borderRadius: 999, fontSize: 15, fontWeight: 700, cursor: 'pointer',
-                                                border: form.data.payment_method === m ? '2px solid #411550' : '1px solid var(--border, #E7DEF0)',
-                                                background: form.data.payment_method === m ? '#411550' : '#fff',
-                                                color: form.data.payment_method === m ? '#fff' : 'inherit',
-                                            }}
-                                        >{t(m)}</button>
-                                    ))}
-                                </div>
+                                <h3 className="sn-modal-title">{t('Held Bills')}</h3>
+                                <div className="sn-modal-sub">{t('Paused counter bills stored on this terminal')}</div>
                             </div>
-                            <div style={{ display: 'flex', fontSize: 15 }}><span style={{ flex: 1, color: 'var(--muted)' }}>{t('Subtotal')}</span><b>{tk(subtotal)}</b></div>
-                            {discount > 0 && <div style={{ display: 'flex', fontSize: 15 }}><span style={{ flex: 1, color: 'var(--muted)' }}>{t('Discount')}</span><b>− {tk(discount)}</b></div>}
-                            <div style={{ display: 'flex', fontSize: 21, fontWeight: 800 }}><span style={{ flex: 1 }}>{t('Total')}</span><span>{tk(total)}</span></div>
                             <button
                                 type="button"
-                                disabled={cart.length === 0 || form.processing}
-                                onClick={complete}
-                                style={{
-                                    width: '100%', padding: '18px 12px', borderRadius: 12, border: 'none', fontSize: 20, fontWeight: 800,
-                                    background: cart.length === 0 ? '#C9C2D4' : '#15803D', color: '#fff',
-                                    cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
-                                }}
+                                className="sn-icon-btn"
+                                aria-label={t('Close')}
+                                onClick={() => setHeldOpen(false)}
                             >
-                                {form.processing ? t('Saving...') : `${t('Complete Sale')} · ${tk(total)}`}
+                                <X size={16} />
                             </button>
-                            {form.errors.items && <div style={{ fontSize: 14, color: '#B42318' }}>{form.errors.items}</div>}
                         </div>
-                    </div>
-                </div>
-            </div>
 
-            {variantOf && (
-                <div style={{ position: 'fixed', inset: 0, background: 'rgba(20,10,30,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 60, padding: 16 }} onClick={() => setVariantOf(null)}>
-                    <div style={{ ...card, padding: 18, width: 'min(440px, 100%)' }} onClick={(e) => e.stopPropagation()}>
-                        <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 4 }}>{variantOf.name}</div>
-                        <div style={{ fontSize: 14, color: 'var(--muted)', marginBottom: 12 }}>{t('Choose size / colour')}</div>
-                        <div style={{ display: 'grid', gap: 8 }}>
-                            {variantOf.variants.map((v) => (
-                                <button
-                                    key={v.id}
-                                    type="button"
-                                    disabled={v.available <= 0}
-                                    onClick={() => { addLine(variantOf, v); setVariantOf(null); }}
-                                    style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 16px', borderRadius: 10, border: '1px solid var(--border, #E7DEF0)', background: '#fff', fontSize: 16, cursor: v.available <= 0 ? 'not-allowed' : 'pointer', opacity: v.available <= 0 ? 0.5 : 1 }}
-                                >
-                                    <b style={{ flex: 1, textAlign: 'left' }}>{v.name}</b>
-                                    <span>{tk(v.price)}</span>
-                                    <span style={{ color: 'var(--muted)', fontSize: 13 }}>{v.available <= 0 ? t('Out of stock') : `${t('Stock')}: ${num(v.available)}`}</span>
-                                </button>
-                            ))}
+                        <div className="sn-modal-body">
+                            {heldList.length === 0 ? (
+                                <div className="pos-cart-empty" style={{ padding: '24px 12px' }}>
+                                    <Archive size={24} strokeWidth={1.6} aria-hidden="true" />
+                                    <div>{t('No held bills right now.')}</div>
+                                    <small>{t('Press Hold (F8) while billing to pause for the next customer.')}</small>
+                                </div>
+                            ) : (
+                                <div className="pos-held-list">
+                                    {heldList.map((h) => (
+                                        <div key={h.id} className="pos-held-row">
+                                            <div className="pos-held-info">
+                                                <b>{h.customer_name || t('Walk-in Customer')}</b>
+                                                <div className="sn-num">
+                                                    {toLocaleDigits(h.createdAt || '')} · {num(h.itemCount)} {t('items')} ·{' '}
+                                                    <strong>{tk(h.total)}</strong>
+                                                </div>
+                                            </div>
+                                            <div className="pos-held-acts">
+                                                <button
+                                                    type="button"
+                                                    className="sn-btn sn-btn-pri sn-btn-sm"
+                                                    onClick={() => resumeHeldBill(h)}
+                                                >
+                                                    <Play size={13} aria-hidden="true" />
+                                                    <span>{t('Resume')}</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="sn-icon-btn"
+                                                    aria-label={t('Delete')}
+                                                    onClick={() => setHeldList((prev) => prev.filter((x) => x.id !== h.id))}
+                                                >
+                                                    <Trash2 size={15} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
                         </div>
-                        <button type="button" className="btn" style={{ marginTop: 14, width: '100%', padding: '12px' }} onClick={() => setVariantOf(null)}>{t('Cancel')}</button>
+
+                        <div className="sn-modal-foot">
+                            <button type="button" className="sn-btn" onClick={() => setHeldOpen(false)}>
+                                {t('Close')}
+                            </button>
+                        </div>
                     </div>
                 </div>
+            )}
+
+            {/* POS Return & Exchange Modal */}
+            {returnOf && (
+                <PosReturnExchangeModal
+                    receipt={returnOf}
+                    products={products}
+                    paymentMethods={safeMethods}
+                    onClose={() => setReturnOf(null)}
+                    onCompleted={(res) => {
+                        flash(
+                            'ok',
+                            res.mode === 'exchange'
+                                ? `${t('Exchange recorded')} (${res.invoice})`
+                                : `${t('Return & refund recorded')} (${res.invoice})`,
+                        );
+                    }}
+                />
+            )}
+
+            {/* Real Inventory Barcode Label Modal */}
+            {barcodeOf && (
+                <BarcodeModal
+                    product={barcodeOf}
+                    variants={barcodeOf.variants || []}
+                    businessName={businessName}
+                    close={() => setBarcodeOf(null)}
+                />
             )}
         </AppLayout>
     );

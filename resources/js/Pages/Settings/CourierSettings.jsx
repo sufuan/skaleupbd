@@ -1,11 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { router } from '@inertiajs/react';
+import { Button, Card, EmptyState } from '@/Components/UI/DesignSystem';
+import { CourierChip } from '@/Components/Delivery/CourierBadge';
+import { fmt } from '@/Pages/Orders/ui';
+import {
+    dedupeConnectedCouriers,
+    normalizeCourierKey,
+    validateCourierCredentials,
+} from '@/Pages/Delivery/deliveryHelpers';
 import { confirmDialog } from '@/lib/confirm';
 import { t } from '@/lib/i18n';
+import { toLocaleDigits } from '@/lib/money';
+import { AlertTriangle, CheckCircle2, Plus, RefreshCw, Settings, Star, Trash2, Truck } from 'lucide-react';
 
-/** Credential fields per courier - only what the driver actually uses
- * (audited against each driver 2026-12-11). secret fields are never
- * shown back; a saved secret shows as dots. [key, label, kind, placeholder] */
+/** Credential fields per courier. */
 export const FIELD_DEFS = {
     PATHAO: [
         ['client_id', 'Client ID', null, 'From Pathao panel: Developer API'],
@@ -17,10 +25,6 @@ export const FIELD_DEFS = {
         ['api_key', 'API Key', 'secret', 'From Steadfast panel: API keys'],
         ['api_secret', 'Secret Key', 'secret', 'From Steadfast panel: API keys'],
     ],
-    REDX: [
-        ['access_token', 'Access Token', 'secret', 'From redx.com.bd/developer-api'],
-        ['pickup_store', 'Pickup Store ID', null, 'Your RedX pickup store ID'],
-    ],
     CARRYBEE: [
         ['client_id', 'Client ID', null, 'From Carrybee panel: API section'],
         ['client_secret', 'Client Secret', 'secret', 'From Carrybee panel: API section'],
@@ -28,61 +32,97 @@ export const FIELD_DEFS = {
         ['store_id', 'Store ID (optional)', null, 'Leave blank - Sync Stores fills this'],
         ['default_weight', 'Default Parcel Weight (kg)', null, 'e.g. 0.5'],
     ],
-    ECOURIER: [
-        ['api_key', 'API Key', 'secret', 'From eCourier panel: API credentials'],
-        ['api_secret', 'API Secret', 'secret', 'From eCourier panel: API credentials'],
-        ['user_id', 'User ID', null, 'From eCourier panel: API credentials'],
-    ],
     PAPERFLY: [
         ['username', 'Paperfly Username', null, 'Username you sign in to Paperfly with'],
         ['password', 'Paperfly Password', 'secret', 'Password you sign in to Paperfly with'],
         ['api_key', 'API Key (optional)', 'secret', 'Provide your API key (optional)'],
     ],
+    REDX: [
+        ['access_token', 'Access Token', 'secret', 'From redx.com.bd/developer-api'],
+        ['pickup_store', 'Pickup Store ID', null, 'Your RedX pickup store ID'],
+    ],
+    ECOURIER: [
+        ['api_key', 'API Key', 'secret', 'From eCourier panel: API credentials'],
+        ['api_secret', 'API Secret', 'secret', 'From eCourier panel: API credentials'],
+        ['user_id', 'User ID', null, 'From eCourier panel: API credentials'],
+    ],
     OTHERS: [],
 };
 
-/** Plain "how to get the API" guidance per courier (acquisition research 2026-11-17). */
 const GUIDE = {
-    STEADFAST: 'How to get these: register free at steadfast.com.bd/register, then in the merchant panel open API → Your API keys and copy the Api-Key and Secret-Key. There is no fee for API access.',
-    PATHAO: 'How to connect: sign in at merchant.pathao.com, open Developer API from the left menu, and copy the Client ID and Client Secret. Login Email and Password are the ones you sign in to Pathao with. Your pickup store is found automatically after saving.',
-    REDX: 'How to get this: open redx.com.bd/developer-api - your access token is shown on that page (sign in to your merchant account if it is blank). There is no fee for API access.',
-    CARRYBEE: 'How to get these: register free at merchant.carrybee.com/register, then open the API section in your merchant panel - the Client ID, Secret and Context are already generated there for your business, ready to copy. There is no fee for API access.',
-    ECOURIER: 'How to get these: register at ecourier.com.bd and wait for eCourier to activate your account, then copy the API-KEY, API-SECRET and USER-ID from the panel\'s API credentials section - or ask eCourier support. The fraud check needs eCourier support to switch it on.',
-    PAPERFLY: 'How to connect: enter the username and password you sign in to the Paperfly merchant panel (go.paperfly.com.bd) with - that is all booking, tracking and Smart Check need. The API Key is built in; leave it blank. There is no sandbox: every booking is a real parcel.',
-    OTHERS: 'A manual courier needs no credentials - staff book in the courier\'s own app or branch and write the CN number when sending.',
+    STEADFAST: 'How to get these: register free at steadfast.com.bd/register, then in the merchant panel open API → Your API keys and copy the Api-Key and Secret-Key.',
+    PATHAO: 'How to connect: sign in at merchant.pathao.com, open Developer API, and copy Client ID & Client Secret along with your login email and password.',
+    REDX: 'How to get this: open redx.com.bd/developer-api — your access token and pickup store ID are shown on that page.',
+    CARRYBEE: 'How to get these: register at merchant.carrybee.com/register and copy Client ID, Client Secret, and Client Context from the API section.',
+    ECOURIER: 'How to get these: copy API-KEY, API-SECRET and USER-ID from your eCourier merchant panel API credentials section.',
+    PAPERFLY: 'How to connect: enter your Paperfly merchant panel (go.paperfly.com.bd) username and password.',
+    OTHERS: 'A manual courier needs no credentials — staff book in the courier branch or app and record the CN number when sending.',
 };
 
-const TYPE_LABELS = { PATHAO: 'Pathao', STEADFAST: 'Steadfast', CARRYBEE: 'Carrybee', PAPERFLY: 'Paperfly', OTHERS: 'Manual (Other)' };
+const TYPE_LABELS = {
+    PATHAO: 'Pathao',
+    STEADFAST: 'Steadfast',
+    PAPERFLY: 'Paperfly',
+    CARRYBEE: 'Carrybee',
+    REDX: 'RedX',
+    OTHERS: 'Manual (Other)',
+};
 
-/** Couriers with a test server their driver can be pointed at from Settings. */
 const SANDBOX_TYPES = ['PATHAO', 'CARRYBEE', 'REDX'];
 
-function MethodModal({ method, onClose }) {
+function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFAST', onSaved, onClose }) {
     const isNew = !method?.id;
-    const [type, setType] = useState(method?.courier_type || 'STEADFAST');
+    const [type, setType] = useState(method?.courier_type || initialType || 'STEADFAST');
     const [name, setName] = useState(method?.name || '');
     const [inside, setInside] = useState(method?.charge_inside_dhaka ?? 60);
     const [outside, setOutside] = useState(method?.charge_outside_dhaka ?? 120);
     const [note, setNote] = useState(method?.default_shipping_note || '');
+    const [formError, setFormError] = useState('');
     const sandbox = !!method?.sandbox;
+
     const [creds, setCreds] = useState(() => {
         const out = {};
-        (FIELD_DEFS[method?.courier_type || 'STEADFAST'] || []).forEach(([key, , kind]) => {
+        (FIELD_DEFS[method?.courier_type || initialType || 'STEADFAST'] || []).forEach(([key, , kind]) => {
             const saved = method?.credentials?.[key];
             out[key] = kind === 'check' ? (saved?.value === 'yes') : (saved?.value ?? '');
         });
         return out;
     });
 
+    const isDuplicateChoice = isNew && type !== 'OTHERS' && connectedKeys.has(normalizeCourierKey(type));
+
     const switchType = (tp) => {
         setType(tp);
+        setFormError('');
         const out = {};
-        (FIELD_DEFS[tp] || []).forEach(([key, , kind]) => { out[key] = kind === 'check' ? false : ''; });
+        (FIELD_DEFS[tp] || []).forEach(([key, , kind]) => {
+            out[key] = kind === 'check' ? false : '';
+        });
         setCreds(out);
-        if (!name) setName(TYPE_LABELS[tp]);
+        if (!name || Object.values(TYPE_LABELS).includes(name)) {
+            setName(TYPE_LABELS[tp]);
+        }
     };
 
     const save = () => {
+        setFormError('');
+        if (isDuplicateChoice) {
+            setFormError(`${TYPE_LABELS[type]} is already connected — configure the existing row instead of creating a duplicate.`);
+            return;
+        }
+        const check = validateCourierCredentials(type, creds, method);
+        if (!check.valid) {
+            setFormError(check.message);
+            return;
+        }
+
+        const credentialPayload = Object.fromEntries(
+            (FIELD_DEFS[type] || []).map(([key, , kind]) => [
+                key,
+                kind === 'check' ? (creds[key] ? 'yes' : 'no') : (creds[key] ?? ''),
+            ]),
+        );
+
         const payload = {
             name: name || TYPE_LABELS[type],
             courier_type: type,
@@ -90,54 +130,130 @@ function MethodModal({ method, onClose }) {
             charge_outside_dhaka: Number(outside) || 0,
             default_shipping_note: note || null,
             sandbox: SANDBOX_TYPES.includes(type) ? sandbox : false,
-            credentials: Object.fromEntries((FIELD_DEFS[type] || []).map(([key, , kind]) => [
-                key, kind === 'check' ? (creds[key] ? 'yes' : 'no') : (creds[key] ?? ''),
-            ])),
+            credentials: credentialPayload,
         };
-        // A failed connect keeps the dialog open with everything typed,
-        // so the seller fixes one field instead of starting over.
-        const done = (page) => { if (!page.props.flash?.error) onClose(); };
-        if (isNew) router.post('/settings/couriers', payload, { onSuccess: done });
-        else router.patch(`/settings/couriers/${method.id}`, payload, { onSuccess: done });
+
+        const done = (page) => {
+            if (page?.props?.flash?.error) {
+                setFormError(page.props.flash.error);
+                return;
+            }
+            onSaved?.({
+                ...(method || {}),
+                id: method?.id || Date.now(),
+                name: payload.name,
+                label: TYPE_LABELS[type] || payload.name,
+                courier_type: type,
+                is_active: true,
+                charge_inside_dhaka: payload.charge_inside_dhaka,
+                charge_outside_dhaka: payload.charge_outside_dhaka,
+                default_shipping_note: payload.default_shipping_note,
+                stores: method?.stores || [],
+                credentials: Object.fromEntries(
+                    Object.entries(credentialPayload).map(([k, v]) => [
+                        k,
+                        { set: Boolean(String(v).trim()) || Boolean(method?.credentials?.[k]?.set) },
+                    ]),
+                ),
+            });
+            onClose();
+        };
+
+        if (isNew) {
+            router.post('/settings/couriers', payload, { onSuccess: done });
+        } else {
+            router.patch(`/settings/couriers/${method.id}`, payload, { onSuccess: done });
+        }
     };
 
     return (
         <div className="overlay" style={{ padding: 16, alignItems: 'center' }} onClick={onClose}>
-            <div className="modal" style={{ maxWidth: 560, maxHeight: 'calc(100dvh - 32px)', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }} onClick={(e) => e.stopPropagation()}>
-                <div style={{ overflowY: 'auto', padding: '22px 22px 6px' }}>
-                <h3 style={{ marginTop: 0 }}>{isNew ? t('Add Courier') : `${t('Configure')} - ${method.label}`}</h3>
-                {isNew && (
-                    <div className="frow"><label className="fl">{t('Courier')}</label>
-                        <select className="inp" value={type} onChange={(e) => switchType(e.target.value)}>
-                            {Object.entries(TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                        </select></div>
-                )}
-                {(FIELD_DEFS[type] || []).map(([key, label, kind, placeholder]) => (
-                    <div className="frow mt16" key={key}>
-                        <label className="fl">{t(label)}</label>
-                        {kind === 'check' ? (
-                            <input type="checkbox" checked={!!creds[key]} onChange={(e) => setCreds({ ...creds, [key]: e.target.checked })} />
-                        ) : (
-                            <input className="inp" type={kind === 'secret' ? 'password' : 'text'} autoComplete="new-password"
-                                value={creds[key] ?? ''}
-                                placeholder={method?.credentials?.[key]?.set
-                                    ? (kind === 'secret' ? `•••••••• ${t('Saved')} - ${t('leave blank to keep')}` : t(placeholder || ''))
-                                    : t(placeholder || '')}
-                                onChange={(e) => setCreds({ ...creds, [key]: e.target.value })} />
-                        )}
+            <div
+                className="modal"
+                style={{ maxWidth: 560, maxHeight: 'calc(100dvh - 32px)', display: 'flex', flexDirection: 'column', padding: 0, overflow: 'hidden' }}
+                onClick={(e) => e.stopPropagation()}
+            >
+                <div style={{ overflowY: 'auto', padding: '22px 22px 12px' }}>
+                    <h3 style={{ marginTop: 0 }}>{isNew ? t('Add Courier') : `${t('Configure')} — ${method.label}`}</h3>
+
+                    {formError && (
+                        <div className="dlv-alert is-bad mb-3 text-[12.5px]" role="alert">
+                            <span>{t(formError)}</span>
+                        </div>
+                    )}
+
+                    {isNew && (
+                        <div className="frow">
+                            <label className="fl">{t('Courier')}</label>
+                            <select className="sn-select" value={type} onChange={(e) => switchType(e.target.value)}>
+                                {Object.entries(TYPE_LABELS).map(([k, v]) => {
+                                    const already = k !== 'OTHERS' && connectedKeys.has(normalizeCourierKey(k));
+                                    return (
+                                        <option key={k} value={k} disabled={already}>
+                                            {t(v)}{already ? ` (${t('Already connected')})` : ''}
+                                        </option>
+                                    );
+                                })}
+                            </select>
+                        </div>
+                    )}
+
+                    {(FIELD_DEFS[type] || []).map(([key, label, kind, placeholder]) => (
+                        <div className="frow mt16" key={key}>
+                            <label className="fl">{t(label)}</label>
+                            {kind === 'check' ? (
+                                <input
+                                    type="checkbox"
+                                    checked={!!creds[key]}
+                                    onChange={(e) => setCreds({ ...creds, [key]: e.target.checked })}
+                                />
+                            ) : (
+                                <input
+                                    className="sn-input"
+                                    type={kind === 'secret' ? 'password' : 'text'}
+                                    autoComplete="new-password"
+                                    value={creds[key] ?? ''}
+                                    placeholder={method?.credentials?.[key]?.set
+                                        ? (kind === 'secret' ? `•••••••• ${t('Saved')} — ${t('leave blank to keep')}` : t(placeholder || ''))
+                                        : t(placeholder || '')}
+                                    onChange={(e) => setCreds({ ...creds, [key]: e.target.value })}
+                                />
+                            )}
+                        </div>
+                    ))}
+
+                    {GUIDE[type] && <p className="text-[12px] text-[var(--mut)] mt-3">{t(GUIDE[type])}</p>}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
+                        <div className="frow">
+                            <label className="fl">{t('Inside Dhaka Charge')}</label>
+                            <input className="sn-input sn-num" type="number" value={inside} onChange={(e) => setInside(e.target.value)} />
+                        </div>
+                        <div className="frow">
+                            <label className="fl">{t('Outside Dhaka Charge')}</label>
+                            <input className="sn-input sn-num" type="number" value={outside} onChange={(e) => setOutside(e.target.value)} />
+                        </div>
                     </div>
-                ))}
-                {GUIDE[type] && <p className="sm mut" style={{ marginTop: 10 }}>{t(GUIDE[type])}</p>}
-                <div className="frow mt16"><label className="fl">{t('Inside Dhaka Charge')}</label>
-                    <input className="inp" type="number" value={inside} onChange={(e) => setInside(e.target.value)} /></div>
-                <div className="frow mt16"><label className="fl">{t('Outside Dhaka Charge')}</label>
-                    <input className="inp" type="number" value={outside} onChange={(e) => setOutside(e.target.value)} /></div>
-                <div className="frow mt16"><label className="fl">{t('Default Shipping Note')}</label>
-                    <input className="inp" value={note} onChange={(e) => setNote(e.target.value)} /></div>
+
+                    <div className="frow mt16">
+                        <label className="fl">{t('Default Shipping Note')}</label>
+                        <input className="sn-input" value={note} onChange={(e) => setNote(e.target.value)} />
+                    </div>
                 </div>
-                <div className="frow" style={{ display: 'flex', gap: 8, padding: '14px 22px 18px', justifyContent: 'flex-end', borderTop: '1px solid var(--line, #eee)', flexShrink: 0 }}>
-                    <button className="btn" onClick={onClose}>{t('Cancel')}</button>
-                    <button className="btn pri" onClick={save}>{t('Save')}</button>
+
+                <div
+                    className="frow"
+                    style={{
+                        display: 'flex',
+                        gap: 8,
+                        padding: '14px 22px 18px',
+                        justifyContent: 'flex-end',
+                        borderTop: '1px solid var(--line)',
+                        flexShrink: 0,
+                    }}
+                >
+                    <Button variant="secondary" onClick={onClose}>{t('Cancel')}</Button>
+                    <Button variant="primary" disabled={isDuplicateChoice} onClick={save}>{t('Verify & Connect')}</Button>
                 </div>
             </div>
         </div>
@@ -146,8 +262,39 @@ function MethodModal({ method, onClose }) {
 
 export default function CourierSettings({ couriers }) {
     const { methods = [], rules = [], products = [] } = couriers || {};
-    const [editing, setEditing] = useState(null); // null | {} (new) | method
-    const [rule, setRule] = useState({ scope: 'district', product_id: '', category: '', district: '', area: '', courier_method_id: '', priority: 10 });
+    const [sessionMethods, setSessionMethods] = useState(methods);
+
+    useEffect(() => {
+        setSessionMethods(methods);
+    }, [methods]);
+
+    // Enforces strict rule: only truly connected couriers render — ZERO Off rows, ZERO duplicates.
+    const connectedMethods = useMemo(
+        () => dedupeConnectedCouriers(sessionMethods),
+        [sessionMethods],
+    );
+
+    const connectedKeys = useMemo(
+        () => new Set(connectedMethods.map((m) => m.key)),
+        [connectedMethods],
+    );
+
+    const unconnectedCore = useMemo(
+        () => ['PATHAO', 'STEADFAST', 'PAPERFLY', 'CARRYBEE', 'REDX']
+            .filter((tp) => !connectedKeys.has(normalizeCourierKey(tp))),
+        [connectedKeys],
+    );
+
+    const [editing, setEditing] = useState(null); // null | { initialType? } | method
+    const [rule, setRule] = useState({
+        scope: 'district',
+        product_id: '',
+        category: '',
+        district: '',
+        area: '',
+        courier_method_id: '',
+        priority: 10,
+    });
 
     const saveRule = () => {
         router.post('/settings/courier-rules', {
@@ -158,81 +305,297 @@ export default function CourierSettings({ couriers }) {
             area: rule.scope === 'area' ? rule.area : null,
             courier_method_id: Number(rule.courier_method_id),
             priority: Number(rule.priority) || 10,
-        }, { onSuccess: () => setRule({ scope: 'district', product_id: '', category: '', district: '', area: '', courier_method_id: '', priority: 10 }) });
+        }, {
+            onSuccess: () => setRule({
+                scope: 'district',
+                product_id: '',
+                category: '',
+                district: '',
+                area: '',
+                courier_method_id: '',
+                priority: 10,
+            }),
+        });
+    };
+
+    const disconnectMethod = async (m) => {
+        if (!(await confirmDialog(t('Disconnect and remove this courier connection?')))) return;
+        setSessionMethods((prev) => prev.filter((item) => item.id !== m.id));
+        router.delete(`/settings/couriers/${m.id}`);
     };
 
     return (
-        <div>
-            <div className="card">
-                <h3>{t('Courier Integration')}</h3>
-                <div className="card-sub">{t('Your own account with each courier - delivery charges live here, per courier. Only couriers switched on here appear in Send to Courier.')}</div>
-                {methods.map((m) => (
-                    <div className="conn-row" key={m.id}>
-                        <div style={{ flex: 1 }}>
-                            <div className="b">{m.name}
-                                {m.is_active
-                                    ? <span className="pill green" style={{ marginLeft: 8 }}>{t('Connected')}</span>
-                                    : <span className="pill" style={{ marginLeft: 8 }}>{t('Off')}</span>}
-                                {m.is_default && <span className="pill green" style={{ marginLeft: 8 }}>{t('Default')}</span>}
-                                {m.is_preferred && <span className="pill blue" style={{ marginLeft: 8 }}>{t('Fallback')}</span>}
+        <div className="space-y-4">
+            <Card
+                title={t('Courier Integration')}
+                subtitle={t('Only verified, connected courier accounts appear below (zero Off or duplicate rows). Delivery charges live here per courier.')}
+                action={(
+                    <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setEditing({ initialType: unconnectedCore[0] || 'OTHERS' })}
+                    >
+                        <Plus size={14} aria-hidden="true" />
+                        <span>{t('Add Courier')}</span>
+                    </Button>
+                )}
+            >
+                {connectedMethods.length === 0 ? (
+                    <EmptyState
+                        icon={Truck}
+                        title={t('No courier connected yet')}
+                        description={t('Connect Pathao, Steadfast, Paperfly, or Carrybee with valid API credentials to book parcels directly.')}
+                        action={(
+                            <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => setEditing({ initialType: 'PATHAO' })}
+                            >
+                                {t('Connect First Courier')}
+                            </Button>
+                        )}
+                    />
+                ) : (
+                    <div className="space-y-2.5">
+                        {connectedMethods.map((m) => (
+                            <div className="conn-row" key={m.key}>
+                                <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <CourierChip name={m.label} />
+                                        <span className="ord-chip is-ok">
+                                            <CheckCircle2 size={11} aria-hidden="true" />
+                                            <span>{t('Connected')}</span>
+                                        </span>
+                                        {m.is_default && (
+                                            <span className="ord-chip is-on">
+                                                <Star size={11} aria-hidden="true" />
+                                                <span>{t('Default')}</span>
+                                            </span>
+                                        )}
+                                        {m.is_preferred && <span className="ord-chip">{t('Fallback')}</span>}
+                                    </div>
+                                    <div className="text-[12px] text-[var(--mut)] mt-1.5 sn-num">
+                                        {t('Inside Dhaka')}: {fmt(m.charge_inside_dhaka)} · {t('Outside Dhaka')}: {fmt(m.charge_outside_dhaka)}
+                                        {(m.stores || []).length > 0 && ` · ${toLocaleDigits(m.stores.length)} ${t('pickup stores')}`}
+                                    </div>
+                                    {m.webhook_unverified && (
+                                        <div className="flex items-center gap-1.5 text-[12px] text-[var(--warn)] mt-1.5">
+                                            <AlertTriangle size={13} aria-hidden="true" />
+                                            <span>{t('No webhook secret saved — automatic delivery status updates for this courier are off.')}</span>
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <Button variant="secondary" size="sm" onClick={() => setEditing(m)}>
+                                        <Settings size={13} aria-hidden="true" />
+                                        <span>{t('Configure')}</span>
+                                    </Button>
+                                    {(m.courier_type === 'PATHAO' || m.courier_type === 'CARRYBEE') && (
+                                        <Button
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => router.post(`/settings/couriers/${m.id}/sync-stores`)}
+                                        >
+                                            <RefreshCw size={13} aria-hidden="true" />
+                                            <span>{t('Sync Stores')}</span>
+                                        </Button>
+                                    )}
+                                    {!m.is_default && (
+                                        <Button
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => {
+                                                setSessionMethods((prev) => prev.map((x) => ({ ...x, is_default: x.id === m.id })));
+                                                router.post(`/settings/couriers/${m.id}/default`);
+                                            }}
+                                        >
+                                            {t('Set Default')}
+                                        </Button>
+                                    )}
+                                    {!m.is_preferred && (
+                                        <Button
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={() => {
+                                                setSessionMethods((prev) => prev.map((x) => ({ ...x, is_preferred: x.id === m.id })));
+                                                router.post(`/settings/couriers/${m.id}/preferred`);
+                                            }}
+                                        >
+                                            {t('Set Fallback')}
+                                        </Button>
+                                    )}
+                                    <Button variant="danger" size="sm" onClick={() => disconnectMethod(m)}>
+                                        <Trash2 size={13} aria-hidden="true" />
+                                        <span>{t('Disconnect')}</span>
+                                    </Button>
+                                </div>
                             </div>
-                            <div className="sm mut">{m.label} · {t('Inside Dhaka')} ৳{m.charge_inside_dhaka} · {t('Outside Dhaka')} ৳{m.charge_outside_dhaka}
-                                {m.stores.length > 0 && <> · {m.stores.length} {t('pickup stores')}</>}</div>
-                            {m.webhook_unverified && (
-                                <div className="sm" style={{ color: 'var(--warn)', marginTop: 4 }}>{t('No webhook secret saved - automatic delivery status updates for this courier are off. Save the webhook secret to turn them on.')}</div>
-                            )}
-                        </div>
-                        <button className="btn" onClick={() => setEditing(m)}>{t('Configure')}</button>
-                        {(m.courier_type === 'PATHAO' || m.courier_type === 'CARRYBEE') && <button className="btn" onClick={() => router.post(`/settings/couriers/${m.id}/sync-stores`)}>{t('Sync Stores')}</button>}
-                        {!m.is_default && <button className="btn" onClick={() => router.post(`/settings/couriers/${m.id}/default`)}>{t('Set Default')}</button>}
-                        {!m.is_preferred && <button className="btn" onClick={() => router.post(`/settings/couriers/${m.id}/preferred`)}>{t('Set Fallback')}</button>}
-                        <button className="btn" onClick={() => router.post(`/settings/couriers/${m.id}/toggle`)}>{m.is_active ? t('Turn Off') : t('Turn On')}</button>
-                        <button className="btn" onClick={async () => { if (await confirmDialog(t('Remove this courier connection?'))) router.delete(`/settings/couriers/${m.id}`); }}>{t('Remove')}</button>
+                        ))}
                     </div>
-                ))}
-                {methods.length === 0 && <p className="mut sm">{t('No courier connected yet - add your first courier below.')}</p>}
-                <button className="btn pri" style={{ marginTop: 14 }} onClick={() => setEditing({})}>{t('Add Courier')}</button>
-            </div>
+                )}
 
-            <div className="card" style={{ marginTop: 16 }}>
-                <h3>{t('Which courier is suggested')}</h3>
-                <div className="card-sub">{t('Rules are checked in this order: a courier picked on the order itself, then these rules, then the Default courier, then the best success rate.')}</div>
-                {rules.map((r) => (
-                    <div className="conn-row" key={r.id}>
-                        <div style={{ flex: 1 }}>
-                            <span className="b">{t(r.scope === 'product' ? 'Product rule' : r.scope === 'category' ? 'Category rule' : r.scope === 'district' ? 'District rule' : 'Area rule')}</span>
-                            <span className="sm mut"> - {r.scope === 'product' ? (products.find((p) => p.id === r.product_id)?.name || r.product_id) : r.scope === 'category' ? r.category : r.scope === 'district' ? r.district : r.area} → {r.method_label} · {t('Priority')} {r.priority}</span>
+                {unconnectedCore.length > 0 && (
+                    <div className="ord-unconnected mt-4">
+                        <div className="ord-unconnected-lbl">{t('Available to connect')}:</div>
+                        <div className="ord-unconnected-list">
+                            {unconnectedCore.map((tp) => (
+                                <button
+                                    key={tp}
+                                    type="button"
+                                    className="ord-unconnected-link cursor-pointer"
+                                    onClick={() => setEditing({ initialType: tp })}
+                                >
+                                    <Plus size={12} aria-hidden="true" />
+                                    <span>{t(TYPE_LABELS[tp])}</span>
+                                </button>
+                            ))}
                         </div>
-                        <button className="btn" onClick={async () => { if (await confirmDialog(t('Remove this rule?'))) router.delete(`/settings/courier-rules/${r.id}`); }}>{t('Remove')}</button>
                     </div>
-                ))}
-                <div className="flex" style={{ gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-                    <select className="inp" style={{ maxWidth: 170 }} value={rule.scope} onChange={(e) => setRule({ ...rule, scope: e.target.value })}>
+                )}
+            </Card>
+
+            <Card
+                title={t('Which courier is suggested')}
+                subtitle={t('Rules are checked in order: order pick, matching rules below, Default courier, then highest connected success rate.')}
+            >
+                {(rules || []).length === 0 ? (
+                    <p className="text-[12.5px] text-[var(--mut)] mb-3">
+                        {t('No routing rules added yet — Default courier is used automatically.')}
+                    </p>
+                ) : (
+                    <div className="space-y-2 mb-3">
+                        {rules.map((r) => (
+                            <div className="conn-row" key={r.id}>
+                                <div className="flex-1 min-w-0">
+                                    <span className="font-bold text-[13px] text-[var(--ink)]">
+                                        {t(
+                                            r.scope === 'product'
+                                                ? 'Product rule'
+                                                : r.scope === 'category'
+                                                    ? 'Category rule'
+                                                    : r.scope === 'district'
+                                                        ? 'District rule'
+                                                        : 'Area rule',
+                                        )}
+                                    </span>
+                                    <span className="text-[12px] text-[var(--mut)]">
+                                        {' — '}
+                                        {r.scope === 'product'
+                                            ? (products.find((p) => p.id === r.product_id)?.name || r.product_id)
+                                            : r.scope === 'category'
+                                                ? r.category
+                                                : r.scope === 'district'
+                                                    ? r.district
+                                                    : r.area}
+                                        {' → '}
+                                        <strong className="text-[var(--ink)]">{r.method_label}</strong>
+                                        {' · '}
+                                        {t('Priority')} {toLocaleDigits(r.priority)}
+                                    </span>
+                                </div>
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={async () => {
+                                        if (await confirmDialog(t('Remove this rule?'))) {
+                                            router.delete(`/settings/courier-rules/${r.id}`);
+                                        }
+                                    }}
+                                >
+                                    {t('Remove')}
+                                </Button>
+                            </div>
+                        ))}
+                    </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                    <select
+                        className="sn-select"
+                        style={{ maxWidth: 165 }}
+                        value={rule.scope}
+                        onChange={(e) => setRule({ ...rule, scope: e.target.value })}
+                    >
                         <option value="product">{t('Product rule')}</option>
                         <option value="category">{t('Category rule')}</option>
                         <option value="district">{t('District rule')}</option>
                         <option value="area">{t('Area rule')}</option>
                     </select>
                     {rule.scope === 'product' && (
-                        <select className="inp" style={{ maxWidth: 220 }} value={rule.product_id} onChange={(e) => setRule({ ...rule, product_id: e.target.value })}>
+                        <select
+                            className="sn-select"
+                            style={{ maxWidth: 220 }}
+                            value={rule.product_id}
+                            onChange={(e) => setRule({ ...rule, product_id: e.target.value })}
+                        >
                             <option value="">{t('Pick the product')}</option>
                             {products.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.sku})</option>)}
                         </select>
                     )}
-                    {rule.scope === 'category' && <input className="inp" style={{ maxWidth: 200 }} placeholder={t('Category word in the product name')} value={rule.category} onChange={(e) => setRule({ ...rule, category: e.target.value })} />}
-                    {rule.scope === 'district' && <input className="inp" style={{ maxWidth: 180 }} placeholder={t('District')} value={rule.district} onChange={(e) => setRule({ ...rule, district: e.target.value })} />}
-                    {rule.scope === 'area' && <input className="inp" style={{ maxWidth: 180 }} placeholder={t('Area')} value={rule.area} onChange={(e) => setRule({ ...rule, area: e.target.value })} />}
-                    <select className="inp" style={{ maxWidth: 200 }} value={rule.courier_method_id} onChange={(e) => setRule({ ...rule, courier_method_id: e.target.value })}>
+                    {rule.scope === 'category' && (
+                        <input
+                            className="sn-input"
+                            style={{ maxWidth: 200 }}
+                            placeholder={t('Category word in the product name')}
+                            value={rule.category}
+                            onChange={(e) => setRule({ ...rule, category: e.target.value })}
+                        />
+                    )}
+                    {rule.scope === 'district' && (
+                        <input
+                            className="sn-input"
+                            style={{ maxWidth: 180 }}
+                            placeholder={t('District')}
+                            value={rule.district}
+                            onChange={(e) => setRule({ ...rule, district: e.target.value })}
+                        />
+                    )}
+                    {rule.scope === 'area' && (
+                        <input
+                            className="sn-input"
+                            style={{ maxWidth: 180 }}
+                            placeholder={t('Area')}
+                            value={rule.area}
+                            onChange={(e) => setRule({ ...rule, area: e.target.value })}
+                        />
+                    )}
+                    <select
+                        className="sn-select"
+                        style={{ maxWidth: 200 }}
+                        value={rule.courier_method_id}
+                        onChange={(e) => setRule({ ...rule, courier_method_id: e.target.value })}
+                    >
                         <option value="">{t('Send with courier')}</option>
-                        {methods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                        {connectedMethods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                     </select>
-                    <input className="inp" style={{ maxWidth: 90 }} type="number" title={t('Priority')} value={rule.priority} onChange={(e) => setRule({ ...rule, priority: e.target.value })} />
-                    <button className="btn pri" disabled={!rule.courier_method_id} onClick={saveRule}>{t('Add Rule')}</button>
+                    <input
+                        className="sn-input sn-num"
+                        style={{ maxWidth: 90 }}
+                        type="number"
+                        title={t('Priority')}
+                        value={rule.priority}
+                        onChange={(e) => setRule({ ...rule, priority: e.target.value })}
+                    />
+                    <Button variant="primary" size="sm" disabled={!rule.courier_method_id} onClick={saveRule}>
+                        {t('Add Rule')}
+                    </Button>
                 </div>
-            </div>
+            </Card>
 
             {editing !== null && (
-                <MethodModal method={editing.id ? editing : null} onClose={() => setEditing(null)} />
+                <MethodModal
+                    method={editing.id ? editing : null}
+                    initialType={editing.initialType || 'STEADFAST'}
+                    connectedKeys={connectedKeys}
+                    onSaved={(saved) => {
+                        setSessionMethods((prev) => {
+                            const exists = prev.some((x) => x.id === saved.id);
+                            if (exists) return prev.map((x) => (x.id === saved.id ? saved : x));
+                            return [...prev, saved];
+                        });
+                    }}
+                    onClose={() => setEditing(null)}
+                />
             )}
         </div>
     );

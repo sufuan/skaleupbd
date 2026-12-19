@@ -4,9 +4,22 @@ import axios from 'axios';
 import { Head, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
-import { answerIncoming, dialWithApp, ensurePhone, getPhoneState, hangupPhone, setPhoneAudio, subscribePhone, toggleMutePhone } from '@/lib/phone';
-import { AlertBox, Icon, Modal } from './Primitives';
-import { d, fmtTimer, isValidBdPhone, normalizeBdPhone } from './helpers';
+import {
+    answerIncoming,
+    clearPhoneCall,
+    dialWithApp,
+    ensurePhone,
+    getPhoneState,
+    hangupPhone,
+    sendDtmfPhone,
+    setPhoneAudio,
+    subscribePhone,
+    toggleMutePhone,
+} from '@/lib/phone';
+import { AlertBox, Icon } from './Primitives';
+import { d, isValidBdPhone, normalizeBdPhone } from './helpers';
+import { V5CallBar, V5DialPad, V5Fab, V5OrderModal } from './V5Phone';
+import { fmtClock } from '@/Components/CallPanel';
 
 const CallCenterCtx = createContext(null);
 
@@ -20,11 +33,17 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
     const [toasts, setToasts] = useState([]);
     const [padOpen, setPadOpen] = useState(false);
     const [padNum, setPadNum] = useState('');
-    const [activeCall, setActiveCall] = useState(null);
+    const [dialErr, setDialErr] = useState('');
     const [callBusy, setCallBusy] = useState(false);
-    const [orderPrompt, setOrderPrompt] = useState(null);
-    const [sipState, setSipState] = useState(() => getPhoneState());
+    const [minimized, setMinimized] = useState(false);
+    const [keysOpen, setKeysOpen] = useState(false);
+    const [modalOpen, setModalOpen] = useState(false);
+    const [resolved, setResolved] = useState(false);
+    const [customer, setCustomer] = useState(null);
+    const [recent, setRecent] = useState([]);
 
+    const [sipState, setSipState] = useState(() => getPhoneState());
+    const [mockCall, setMockCall] = useState(null);
     const ringTimerRef = useRef(null);
     const secTimerRef = useRef(null);
     const notifiedIncomingIdRef = useRef(null);
@@ -37,7 +56,6 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
         }, 3600);
     }, []);
 
-    // Owner Notification Banner state (Section 11.জ — browser Notification API).
     const [showNotifBanner, setShowNotifBanner] = useState(() => {
         if (!shell.is_owner || typeof window === 'undefined' || !('Notification' in window)) return false;
         if (window.Notification.permission === 'granted') return false;
@@ -74,14 +92,14 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
         setShowNotifBanner(false);
     };
 
-    // Subscribe to real production SIP transport when telephony_mode === 'sip'.
+    // Subscribe to real WebRTC/SIP telephony store
     useEffect(() => {
         if (shell.telephony_mode !== 'sip') return undefined;
         ensurePhone();
         return subscribePhone(setSipState);
     }, [shell.telephony_mode]);
 
-    // Trigger browser Notification on incoming SIP call when permitted.
+    // Trigger browser Notification on incoming call when permitted
     useEffect(() => {
         const inc = sipState?.pendingIncoming;
         if (!inc || !inc.id || notifiedIncomingIdRef.current === inc.id) return;
@@ -100,7 +118,50 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
         clearInterval(secTimerRef.current);
     }, []);
 
+    // Timer tick for SIP live call duration (counts ONLY after answer)
+    const liveTalking = shell.telephony_mode === 'sip' && sipState.phase === 'in_call' && !!sipState.answeredAt;
+    const [, setTick] = useState(0);
+    useEffect(() => {
+        if (!liveTalking) return undefined;
+        const id = setInterval(() => setTick((x) => x + 1), 500);
+        return () => clearInterval(id);
+    }, [liveTalking]);
+
+    // Recent calls sync from backend
+    useEffect(() => {
+        if (!padOpen) return;
+        fetch('/call-center/recent', { headers: { Accept: 'application/json' } })
+            .then((r) => (r.ok ? r.json() : { rows: [] }))
+            .then((b) => setRecent(b.rows || []))
+            .catch(() => {});
+    }, [padOpen]);
+
+    // Load customer + order lookup for active/incoming calls
+    const activePhone = mockCall?.phone || sipState.phone || sipState.pendingIncoming?.phone || '';
+    const activeOrderId = mockCall?.orderId || sipState.pendingIncoming?.order_id || null;
+    useEffect(() => {
+        if (!activePhone) return;
+        const q = new URLSearchParams({ phone: activePhone });
+        if (activeOrderId) q.set('order_id', activeOrderId);
+        fetch(`/call-center/incoming?${q}`, { headers: { Accept: 'application/json' } })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => { if (data) setCustomer(data); })
+            .catch(() => {});
+    }, [activePhone, activeOrderId, sipState.phase]);
+
+    // Auto-open Order Modal on answer/connect per v5 law
+    useEffect(() => {
+        if (liveTalking || mockCall?.state === 'talking') {
+            setModalOpen(true);
+        }
+    }, [liveTalking, mockCall?.state]);
+
     const startCall = useCallback(async ({ phone, name, orderId = null, invoice = '', missedCallbackId = null }) => {
+        const cleanPhone = normalizeBdPhone(phone);
+        if (!isValidBdPhone(cleanPhone)) {
+            notify(t('Enter a valid number'), true);
+            return;
+        }
         if (!shell.setup_done) {
             notify(t('Finish call setup first'), true);
             return;
@@ -109,33 +170,21 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
             notify(shell.block_reason, true);
             return;
         }
-        if (activeCall || callBusy) {
+        if (mockCall || callBusy) {
             notify(t('A call is in progress'), true);
-            return;
-        }
-
-        const cleanPhone = normalizeBdPhone(phone);
-        if (!isValidBdPhone(cleanPhone)) {
-            notify(t('Enter a valid number'), true);
             return;
         }
 
         setCallBusy(true);
         try {
             if (shell.telephony_mode === 'sip') {
-                const start = await dialWithApp({ phone: cleanPhone, orderId, name: name || '' });
-                setActiveCall({
-                    mode: 'sip',
-                    callId: start?.call_log_id || null,
-                    name: name || t('Unknown'),
-                    phone: cleanPhone,
-                    orderId,
-                    invoice,
-                    missedCallbackId,
-                    state: 'ringing',
-                    sec: 0,
-                    mute: false,
-                });
+                const r = await dialWithApp({ phone: cleanPhone, orderId, name: name || '' });
+                if (!r.ok) {
+                    notify(r.message || t('Unable to start call'), true);
+                    return;
+                }
+                setMinimized(false);
+                setResolved(false);
                 router.reload({ preserveScroll: true });
                 return;
             }
@@ -147,8 +196,7 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
                 customer_name: name || '',
             });
 
-            const callObj = {
-                mode: 'mock',
+            setMockCall({
                 callId: data.call_id,
                 name: name || t('Unknown'),
                 phone: cleanPhone,
@@ -156,24 +204,23 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
                 invoice,
                 missedCallbackId,
                 state: 'ringing',
+                answeredAt: null,
                 sec: 0,
                 mute: false,
-            };
-            setActiveCall(callObj);
+            });
+            setMinimized(false);
+            setResolved(false);
             router.reload({ preserveScroll: true });
 
-            // MockTelephonyProvider: 2.4s ring -> connected talking + live timer.
             ringTimerRef.current = setTimeout(async () => {
-                try {
-                    await axios.post(`/call-center/session/${data.call_id}/answered`);
-                } catch { /* ignore if already hung up */ }
-                setActiveCall((cur) => {
+                try { await axios.post(`/call-center/session/${data.call_id}/answered`); } catch { /* ignore */ }
+                setMockCall((cur) => {
                     if (!cur || cur.callId !== data.call_id || cur.state !== 'ringing') return cur;
                     clearInterval(secTimerRef.current);
                     secTimerRef.current = setInterval(() => {
-                        setActiveCall((c) => (c && c.state === 'talking' ? { ...c, sec: c.sec + 1 } : c));
+                        setMockCall((c) => (c && c.state === 'talking' ? { ...c, sec: c.sec + 1 } : c));
                     }, 1000);
-                    return { ...cur, state: 'talking' };
+                    return { ...cur, state: 'talking', answeredAt: Date.now() };
                 });
             }, 2400);
         } catch (err) {
@@ -182,20 +229,14 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
         } finally {
             setCallBusy(false);
         }
-    }, [activeCall, callBusy, notify, shell.block_reason, shell.setup_done, shell.telephony_mode]);
+    }, [shell.setup_done, shell.block_reason, shell.telephony_mode, mockCall, callBusy, notify]);
 
-    const finishMockOrSipCall = async (noAnswer = false) => {
-        if (!activeCall) return;
+    const finishMockCall = async (noAnswer = false) => {
+        if (!mockCall) return;
         clearTimeout(ringTimerRef.current);
         clearInterval(secTimerRef.current);
-        const snap = activeCall;
-        setActiveCall(null);
-
-        if (snap.mode === 'sip') {
-            hangupPhone();
-            router.reload({ preserveScroll: true });
-            return;
-        }
+        const snap = mockCall;
+        setMockCall(null);
 
         try {
             const { data } = await axios.post(`/call-center/session/${snap.callId}/hangup`, {
@@ -203,19 +244,8 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
                 elapsed_sec: snap.sec,
             });
             router.reload({ preserveScroll: true });
-
             if (!data.answered) {
                 notify(t('Customer did not answer'));
-                return;
-            }
-
-            if (snap.orderId && data.evidence_id) {
-                setOrderPrompt({
-                    orderId: snap.orderId,
-                    evidenceId: data.evidence_id,
-                    name: snap.name,
-                    invoice: snap.invoice,
-                });
             } else if (data.minutes_charged > 0) {
                 notify(`${d(data.minutes_charged)} ${t('min used')}`);
             }
@@ -224,38 +254,41 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
         }
     };
 
-    const submitOrderPrompt = (confirmed) => {
-        if (!orderPrompt) return;
-        const p = orderPrompt;
-        setOrderPrompt(null);
-        router.post(
-            `/call-center/orders/${p.orderId}/result`,
-            { evidence_id: p.evidenceId, confirmed },
-            { preserveScroll: true }
-        );
-    };
-
-    const dialFromPad = () => {
-        const clean = normalizeBdPhone(padNum);
+    const dialFromPad = (targetPhone) => {
+        const clean = normalizeBdPhone(targetPhone || padNum);
         if (!isValidBdPhone(clean)) {
+            setDialErr(t('Enter a valid number (01XXXXXXXXX)'));
             notify(t('Enter a valid number (01XXXXXXXXX)'), true);
             return;
         }
+        setDialErr('');
         setPadOpen(false);
         setPadNum('');
-        startCall({ phone: clean, name: t('Unknown') });
+        startCall({ phone: clean, name: '' });
     };
 
     const handlePayOverdue = () => {
-        if (onPayRenewal) {
-            onPayRenewal();
-        } else {
-            router.visit('/call-center/setup?pay=renew');
-        }
+        if (onPayRenewal) onPayRenewal();
+        else router.visit('/call-center/setup?pay=renew');
     };
 
-    // Sync SIP incoming / active bar when production SIP mode is active.
-    const sipIncoming = shell.telephony_mode === 'sip' && !activeCall ? sipState?.pendingIncoming : null;
+    const isSip = shell.telephony_mode === 'sip';
+    const v5InCall = isSip && ['dialing', 'ringing', 'in_call'].includes(sipState.phase);
+    const v5Ended = isSip && sipState.phase === 'ended';
+    const v5Incoming = isSip && !v5InCall ? sipState.pendingIncoming : (isSip && sipState.direction === 'in' && sipState.phase === 'ringing' ? sipState : null);
+    const hasPackage = Boolean(shell.setup_done || shell.package_name || shell.has_package);
+    const gateReason = shell.fee_overdue ? 'fee_overdue' : (shell.minutes_left === 0 && shell.setup_done ? 'no_minutes' : (!shell.setup_done ? 'setup_incomplete' : null));
+
+    const v5EndedSec = sipState.lastResult?.duration_sec || 0;
+    const timerText = mockCall
+        ? (mockCall.state === 'talking' ? fmtClock(mockCall.sec * 1000) : '0:00')
+        : (liveTalking ? fmtClock(Date.now() - sipState.answeredAt) : v5Ended && v5EndedSec > 0 ? fmtClock(v5EndedSec * 1000) : '0:00');
+
+    const closeAllCallUi = () => {
+        setModalOpen(false);
+        setKeysOpen(false);
+        clearPhoneCall();
+    };
 
     return (
         <CallCenterCtx.Provider value={{ startCall, notify, shell }}>
@@ -304,11 +337,11 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
                     {children}
                 </div>
 
-                {/* Floating DialPad, Active CallBar, Toasts & Order Outcome Dialog */}
                 <div className="cc2-portal">
                     {shell.telephony_mode === 'sip' ? (
                         <audio ref={(el) => setPhoneAudio(el)} autoPlay playsInline style={{ display: 'none' }} />
                     ) : null}
+
                     {toasts.length > 0 ? (
                         <div className="cc2-toast-stack" aria-live="polite">
                             {toasts.map((ts) => (
@@ -320,130 +353,158 @@ export default function CallCenterShell({ title, shell = {}, onPayRenewal, child
                         </div>
                     ) : null}
 
-                    {padOpen ? (
-                        <div className="cc2-pad" role="dialog" aria-label={t('Dial pad')}>
-                            <b>{t('Dial pad')}</b>
-                            <input
-                                className="cc2-inp"
-                                type="tel"
-                                style={{ marginTop: 8 }}
-                                value={padNum}
-                                onChange={(e) => setPadNum(e.target.value)}
-                                placeholder="01XXXXXXXXX"
-                                aria-label={t('Phone')}
+                    {hasPackage && !v5InCall && !v5Ended && !mockCall && (
+                        <>
+                            <V5Fab
+                                visible={hasPackage}
+                                connecting={shell.telephony_mode === 'sip' && !sipState.registered}
+                                blocked={gateReason === 'no_minutes' || gateReason === 'fee_overdue'}
+                                onClick={() => setPadOpen((v) => !v)}
+                                title={t('Phone')}
                             />
-                            <div className="cc2-keys">
-                                {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((k) => (
-                                    <button key={k} type="button" onClick={() => setPadNum((v) => v + k)}>
-                                        {k}
-                                    </button>
-                                ))}
-                            </div>
-                            <div className="cc2-row">
-                                <button
-                                    type="button"
-                                    className="cc2-btn out"
-                                    aria-label={t('Backspace')}
-                                    onClick={() => setPadNum((v) => v.slice(0, -1))}
-                                >
-                                    ⌫
-                                </button>
-                                <button type="button" className="cc2-btn" style={{ flex: 1 }} onClick={dialFromPad}>
-                                    {t('Call')}
-                                </button>
-                            </div>
-                        </div>
+                            <V5DialPad
+                                open={padOpen}
+                                onClose={() => setPadOpen(false)}
+                                registered={shell.telephony_mode !== 'sip' || sipState.registered}
+                                extension={sipState.extension || shell.extension || '101'}
+                                gateReason={gateReason}
+                                minutesLeft={shell.minutes_left}
+                                num={padNum}
+                                onNumChange={setPadNum}
+                                onDial={dialFromPad}
+                                dialing={callBusy}
+                                dialError={dialErr}
+                                recent={recent}
+                                onUpgradeClick={() => router.visit('/call-center/setup')}
+                            />
+                        </>
+                    )}
+
+                    {/* Incoming Call Bar */}
+                    {v5Incoming ? (
+                        <V5CallBar
+                            title={t('Incoming PBX Call')}
+                            extension={sipState.extension || shell.extension || '101'}
+                            who={`${v5Incoming.name ? `${v5Incoming.name} · ` : ''}${v5Incoming.phone || ''}`}
+                            stateLabel={sipState.answerQueued ? t('Connecting…') : t('Incoming')}
+                            stateCls="info"
+                            timerText="0:00"
+                            incoming
+                            ringing
+                            minimized={minimized}
+                            modalOpen={modalOpen}
+                            onAnswer={sipState.answerQueued ? undefined : () => {
+                                setResolved(false);
+                                answerIncoming();
+                            }}
+                            onEnd={hangupPhone}
+                            onAlerts={() => setModalOpen((v) => !v)}
+                            onMinimize={() => setMinimized((v) => !v)}
+                            endTitle={t('Decline')}
+                        />
                     ) : null}
 
-                    <button
-                        type="button"
-                        className="cc2-fab"
-                        title={t('Dial pad')}
-                        aria-label={t('Dial pad')}
-                        aria-expanded={padOpen}
-                        onClick={() => setPadOpen((v) => !v)}
-                    >
-                        <Icon name="phone" size={22} />
-                    </button>
-
-                    {sipIncoming ? (
-                        <div className="cc2-callbar" role="region" aria-label={t('Incoming call')}>
-                            <span className="cc2-pulse" />
-                            <div style={{ flex: 1, minWidth: 140 }}>
-                                <b>{sipIncoming.name || t('Unknown caller')}</b>
-                                <div className="cc2-xs" style={{ opacity: 0.75 }}>
-                                    {sipIncoming.phone} · {t('Incoming call')} · {shell.actor_name}
-                                </div>
-                            </div>
-                            <b style={{ fontSize: 17 }}>00:00</b>
-                            <button type="button" className="cc2-btn ok" onClick={() => answerIncoming()}>
-                                {t('Answer')}
-                            </button>
-                            <button type="button" className="cc2-btn des" onClick={() => hangupPhone()}>
-                                {t('Decline')}
-                            </button>
-                        </div>
-                    ) : null}
-
-                    {activeCall ? (
-                        <div className="cc2-callbar" role="region" aria-label={t('Active call')}>
-                            <span className="cc2-pulse" />
-                            <div style={{ flex: 1, minWidth: 140 }}>
-                                <b>{activeCall.name}</b>
-                                <div className="cc2-xs" style={{ opacity: 0.75 }}>
-                                    {activeCall.phone} · {activeCall.state === 'ringing' ? t('Ringing...') : t('Talking')} · {shell.actor_name}
-                                </div>
-                            </div>
-                            <b style={{ fontSize: 17 }}>{fmtTimer(activeCall.sec)}</b>
-                            {activeCall.state === 'ringing' ? (
-                                <>
-                                    {activeCall.mode === 'mock' ? (
-                                        <button
-                                            type="button"
-                                            className="cc2-btn dark-out"
-                                            onClick={() => finishMockOrSipCall(true)}
-                                        >
-                                            {t('Demo: no answer')}
-                                        </button>
-                                    ) : null}
-                                    <button type="button" className="cc2-btn des" onClick={() => finishMockOrSipCall(false)}>
-                                        {t('Hang up')}
-                                    </button>
-                                </>
-                            ) : (
-                                <>
-                                    <button
-                                        type="button"
-                                        className="cc2-btn dark-out"
-                                        onClick={() => {
-                                            if (activeCall.mode === 'sip') toggleMutePhone();
-                                            setActiveCall((c) => (c ? { ...c, mute: !c.mute } : c));
-                                        }}
-                                    >
-                                        {activeCall.mute ? t('Unmute') : t('Mute')}
-                                    </button>
-                                    <button type="button" className="cc2-btn des" onClick={() => finishMockOrSipCall(false)}>
-                                        {t('End call')}
-                                    </button>
-                                </>
+                    {/* Active or Ended SIP Call Bar + Order Modal */}
+                    {isSip && (v5InCall || v5Ended) && !v5Incoming ? (
+                        <>
+                            {modalOpen && customer && (
+                                <V5OrderModal
+                                    open={modalOpen}
+                                    customer={customer}
+                                    phone={sipState.phone}
+                                    extension={sipState.extension || shell.extension || '101'}
+                                    timerText={timerText}
+                                    talking={liveTalking}
+                                    callEnded={v5Ended}
+                                    endedDurationSec={v5EndedSec}
+                                    onClose={() => { setModalOpen(false); if (v5Ended) closeAllCallUi(); }}
+                                    onEnd={!v5Ended ? hangupPhone : undefined}
+                                    resolved={resolved}
+                                    onResolve={() => {
+                                        setResolved(true);
+                                        router.post('/call-center/log', { order_id: customer.order?.id || null, phone: sipState.phone, outcome: 'verified', minutes: 0 }, { preserveScroll: true });
+                                    }}
+                                    onStatusChange={(oId, nextStatus) => {
+                                        router.post('/orders/bulk-status', { ids: [oId], status: nextStatus }, { preserveScroll: true });
+                                    }}
+                                    onSaveOrderEdit={({ orderId: oId, address, delivery_area, delivery_charge, items }) => {
+                                        if (oId) {
+                                            router.post(`/orders/${oId}`, { address, delivery_area, delivery_charge, items }, { preserveScroll: true });
+                                        }
+                                    }}
+                                />
                             )}
-                        </div>
+                            {keysOpen && !v5Ended && (
+                                <div className="ccb-dtmf">
+                                    {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((k) => (
+                                        <button type="button" key={k} onClick={() => sendDtmfPhone(k)}>{k}</button>
+                                    ))}
+                                </div>
+                            )}
+                            <V5CallBar
+                                title={t('PBX Call')}
+                                extension={sipState.extension || shell.extension || '101'}
+                                who={`${sipState.name || customer?.name || ''}${(sipState.name || customer?.name) ? ' · ' : ''}${sipState.phone}`}
+                                stateLabel={v5Ended
+                                    ? (sipState.lastResult?.outcome === 'busy' ? t('Busy') : sipState.lastResult?.outcome === 'no_answer' ? t('No answer') : t('Call ended'))
+                                    : liveTalking ? t('Talking') : sipState.phase === 'ringing' ? t('Ringing') : t('Calling…')}
+                                stateCls={liveTalking ? 'ok' : v5Ended ? (sipState.lastResult?.outcome === 'verified' ? 'ok' : 'bad') : 'warn'}
+                                timerText={timerText}
+                                talking={liveTalking}
+                                ringing={sipState.phase === 'ringing' || sipState.phase === 'dialing'}
+                                ended={v5Ended}
+                                muted={sipState.muted}
+                                minimized={minimized}
+                                modalOpen={modalOpen}
+                                onMute={!v5Ended ? toggleMutePhone : undefined}
+                                onEnd={!v5Ended ? hangupPhone : closeAllCallUi}
+                                onKeypad={!v5Ended ? () => setKeysOpen((v) => !v) : undefined}
+                                onAlerts={() => setModalOpen((v) => !v)}
+                                onMinimize={() => setMinimized((v) => !v)}
+                                endTitle={v5Ended ? t('Close') : t('End call')}
+                            />
+                        </>
                     ) : null}
 
-                    {orderPrompt ? (
-                        <Modal
-                            title={t('What happened to the order?')}
-                            description={`${orderPrompt.name}${orderPrompt.invoice ? ` · ${orderPrompt.invoice}` : ''}`}
-                        >
-                            <div className="cc2-mact" style={{ justifyContent: 'stretch', flexDirection: 'column' }}>
-                                <button type="button" className="cc2-btn lg" onClick={() => submitOrderPrompt(true)}>
-                                    {t('Order confirmed')}
-                                </button>
-                                <button type="button" className="cc2-btn out lg" onClick={() => submitOrderPrompt(false)}>
-                                    {t('Call again later')}
-                                </button>
-                            </div>
-                        </Modal>
+                    {/* Backend non-SIP session mode */}
+                    {mockCall ? (
+                        <>
+                            {modalOpen && customer && (
+                                <V5OrderModal
+                                    open={modalOpen}
+                                    customer={customer}
+                                    phone={mockCall.phone}
+                                    extension={shell.extension || '101'}
+                                    timerText={timerText}
+                                    talking={mockCall.state === 'talking'}
+                                    onClose={() => setModalOpen(false)}
+                                    onEnd={() => finishMockCall(false)}
+                                    resolved={resolved}
+                                    onResolve={() => setResolved(true)}
+                                    onStatusChange={(oId, nextStatus) => router.post('/orders/bulk-status', { ids: [oId], status: nextStatus }, { preserveScroll: true })}
+                                />
+                            )}
+                            <V5CallBar
+                                title={t('PBX Call')}
+                                extension={shell.extension || '101'}
+                                who={`${mockCall.name} · ${mockCall.phone}`}
+                                stateLabel={mockCall.state === 'talking' ? t('Talking') : t('Ringing')}
+                                stateCls={mockCall.state === 'talking' ? 'ok' : 'warn'}
+                                timerText={timerText}
+                                talking={mockCall.state === 'talking'}
+                                ringing={mockCall.state === 'ringing'}
+                                muted={mockCall.mute}
+                                minimized={minimized}
+                                modalOpen={modalOpen}
+                                onMute={mockCall.state === 'talking' ? () => setMockCall((c) => (c ? { ...c, mute: !c.mute } : c)) : undefined}
+                                onEnd={() => finishMockCall(false)}
+                                onAlerts={() => setModalOpen((v) => !v)}
+                                onMinimize={() => setMinimized((v) => !v)}
+                                previewActions={mockCall.state === 'ringing' ? (
+                                    <button type="button" className="ccb-simpill ccb-hm" onClick={() => finishMockCall(true)}>{t('No answer')}</button>
+                                ) : null}
+                            />
+                        </>
                     ) : null}
                 </div>
             </AppLayout>

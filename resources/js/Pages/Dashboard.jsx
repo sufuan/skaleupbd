@@ -1,41 +1,170 @@
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
-import { Head, router } from '@inertiajs/react';
-import { useEffect, useRef, useState } from 'react';
+import { tk, toLocaleDigits } from '@/lib/money';
+import {
+    buildMorningTriage,
+    buildOrderStageBreakdown,
+    buildSellerSetupChecklist,
+    computeSellerHeroMetrics,
+    hasModulePermission,
+    reconcileHourlySeries,
+    reconcileSourcesSum,
+    shouldShowFirstTimeCreateStorefront,
+} from '@/lib/step15Modules';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import {
+    AlertTriangle,
+    ArrowUpRight,
+    Bot,
+    Calendar,
+    CheckCircle2,
+    ChevronLeft,
+    ChevronRight,
+    Circle,
+    Code2,
+    Coins,
+    Inbox,
+    Layers,
+    Package,
+    PhoneMissed,
+    RefreshCw,
+    ShoppingBag,
+    Store,
+    TrendingDown,
+    TrendingUp,
+    Truck,
+    Wallet,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import './Dashboard.css';
 
-const VIEWS = ['My Dashboard', 'Overview', 'Decision', 'Operations', 'Products', 'Marketing', 'Customers & Team', 'Activity'];
+const VIEWS = [
+    'My Dashboard',
+    'Overview',
+    'Operations',
+    'Products',
+    'Marketing',
+    'Customers & Team',
+    'Activity',
+    'Decision',
+];
 
-function Donut({ size = 190, stroke = 26, parts }) {
-    const r = (size - stroke) / 2, c = 2 * Math.PI * r, total = parts.reduce((a, p) => a + p.v, 0) || 1;
+const SRC_PALETTE = ['#411550', '#2563EB', '#12805C', '#D97706', '#DC2626', '#7C3AED', '#0891B2'];
+const HOURS = [
+    '12 AM', '1 AM', '2 AM', '3 AM', '4 AM', '5 AM',
+    '6 AM', '7 AM', '8 AM', '9 AM', '10 AM', '11 AM',
+    '12 PM', '1 PM', '2 PM', '3 PM', '4 PM', '5 PM',
+    '6 PM', '7 PM', '8 PM', '9 PM', '10 PM', '11 PM',
+];
+const BASIS_LABELS = {
+    approved: 'Approved date',
+    created: 'Web order date',
+    courier: 'Courier date',
+};
+
+const fmtNum = (n) => toLocaleDigits(Math.round(Number(n) || 0).toLocaleString('en-IN'));
+const fmtMoney = (n) => {
+    const val = Math.round(Number(n) || 0);
+    if (val < 0) return `-${tk(Math.abs(val))}`;
+    return tk(val);
+};
+
+function Donut({ size = 160, stroke = 24, parts }) {
+    const r = (size - stroke) / 2;
+    const c = 2 * Math.PI * r;
+    const total = parts.reduce((a, p) => a + Math.max(0, Number(p.v) || 0), 0);
     let off = 0;
     return (
-        <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
-            <circle cx={size / 2} cy={size / 2} r={r} fill="none" style={{ stroke: 'var(--donut-track, #efe9f8)' }} strokeWidth={stroke} />
-            {parts.map((p, i) => {
-                const frac = p.v / total, el = <circle key={i} cx={size / 2} cy={size / 2} r={r} fill="none" stroke={p.color} strokeWidth={stroke} strokeDasharray={`${frac * c} ${c}`} strokeDashoffset={-off * c} />;
-                off += frac; return el;
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)', flexShrink: 0 }}>
+            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--donut-track)" strokeWidth={stroke} />
+            {total > 0 && parts.map((p, i) => {
+                const v = Math.max(0, Number(p.v) || 0);
+                if (v <= 0) return null;
+                const frac = v / total;
+                const el = (
+                    <circle
+                        key={i}
+                        cx={size / 2}
+                        cy={size / 2}
+                        r={r}
+                        fill="none"
+                        stroke={p.color}
+                        strokeWidth={stroke}
+                        strokeDasharray={`${Math.max(0, frac * c - 1)} ${c}`}
+                        strokeDashoffset={-off * c}
+                    />
+                );
+                off += frac;
+                return el;
             })}
         </svg>
     );
 }
 
-const fmt = (n) => '৳' + Math.round(Number(n) || 0).toLocaleString('en-US');
+function RadialGauge({ pct, label, tone = 'var(--ok)' }) {
+    const size = 96;
+    const stroke = 9;
+    const r = (size - stroke) / 2;
+    const c = 2 * Math.PI * r;
+    const safePct = pct === null || pct === undefined ? 0 : Math.max(0, Math.min(100, Number(pct)));
+    const dash = (safePct / 100) * c;
 
-const CalSvg = ({ size = 11 }) => (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4" /><path d="M8 2v4" /><path d="M3 10h18" /></svg>
-);
+    return (
+        <div className="sdx-ring-wrap">
+            <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)' }}>
+                <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--donut-track)" strokeWidth={stroke} />
+                {pct !== null && pct !== undefined && (
+                    <circle
+                        cx={size / 2}
+                        cy={size / 2}
+                        r={r}
+                        fill="none"
+                        stroke={tone}
+                        strokeWidth={stroke}
+                        strokeLinecap="round"
+                        strokeDasharray={`${dash} ${c}`}
+                    />
+                )}
+            </svg>
+            <div className="sdx-ring-center">
+                <span className="sdx-ring-pct sdx-num">
+                    {pct === null || pct === undefined ? '—' : toLocaleDigits(`${safePct.toFixed(0)}%`)}
+                </span>
+                <span className="sdx-ring-lbl">{t(label)}</span>
+            </div>
+        </div>
+    );
+}
 
-/** Display-only day label (not a control). */
-const TodayPill = ({ label }) => (
-    <span className="today-pill"><span style={{ marginRight: 4, display: 'inline-flex' }}><CalSvg /></span>{label}</span>
-);
+function DeltaText({ k, money }) {
+    if (!k) return null;
+    if (k.pct === null || k.pct === undefined) {
+        return (
+            <span className="sdx-num">
+                {t('Previous')} {money ? fmtMoney(k.prev) : fmtNum(k.prev)}
+            </span>
+        );
+    }
+    const up = Number(k.pct) >= 0;
+    return (
+        <span className="sdx-num">
+            <span className={up ? 'pos' : 'neg'}>
+                {up ? '↗' : '↘'} {toLocaleDigits(Math.abs(Number(k.pct)).toFixed(1))}%
+            </span>{' '}
+            {t('vs prev')} {money ? fmtMoney(k.prev) : fmtNum(k.prev)}
+        </span>
+    );
+}
 
-const BASIS_LABELS = { approved: 'Approved date', created: 'Web order date', courier: 'Courier date' };
-
-/** The counting-basis switch: a real dropdown, applied server-side. */
 function BasisSelect({ basis, onBasis }) {
     return (
-        <select className="basis-sel" value={basis} onChange={(e) => onBasis(e.target.value)} title={t('Counted on')} aria-label={t('Counted on')}>
+        <select
+            className="sdx-select"
+            value={basis}
+            onChange={(e) => onBasis(e.target.value)}
+            title={t('Counted on')}
+            aria-label={t('Counted on')}
+        >
             <option value="approved">{t('Approved date')}</option>
             <option value="created">{t('Web order date')}</option>
             <option value="courier">{t('Courier date')}</option>
@@ -43,344 +172,998 @@ function BasisSelect({ basis, onBasis }) {
     );
 }
 
-/** Display-only chip naming the active counting basis on cards the switch drives. */
-const BasisChip = ({ basis }) => <span className="today-pill">{t(BASIS_LABELS[basis] || 'Approved date')}</span>;
-
-function Delta({ k, money }) {
-    if (k.pct === null) return <>{t('Previous')} {money ? fmt(k.prev) : String(Math.round(k.prev))}</>;
-    return <><span className={k.pct >= 0 ? 'up' : 'down'}>{k.pct >= 0 ? '↗' : '↘'} {Math.abs(k.pct).toFixed(1)}%</span> &nbsp;{t('Previous')} {money ? fmt(k.prev) : String(Math.round(k.prev))}</>;
-}
-
-function DashKpi({ label, k, money, pill, hint, basis, onBasis }) {
+function FirstTimeNoStoreView({ businessName }) {
     return (
-        <div className="card kpi">
-            <div className="kpi-top"><span className="kpi-lbl">{t(label)}</span>
-                <span className="kpi-controls"><BasisSelect basis={basis} onBasis={onBasis} /><TodayPill label={pill} /></span></div>
-            <div className="val">{money ? fmt(k.value) : String(Math.round(k.value))}</div>
-            <div className="sub"><Delta k={k} money={money} /></div>
-            {hint && <div className="sub" style={{ marginTop: 2 }}>{t(hint)}</div>}
+        <div className="sdx-shell">
+            <section className="sdx-onboard" aria-label={t('Create Storefront')}>
+                <div className="sdx-onboard-head">
+                    <div className="sdx-onboard-kicker">
+                        {businessName ? `${businessName} · ` : ''}
+                        {t('Store Setup')}
+                    </div>
+                    <h1 className="sdx-onboard-title">{t('Create Storefront to start taking orders')}</h1>
+                    <p className="sdx-onboard-sub">
+                        {t('Your shop is ready, but no store is connected yet. Launch your free Scalenow Bd storefront or connect your existing website to unlock orders, courier tracking, and live profit reports.')}
+                    </p>
+                </div>
+
+                <div className="sdx-onboard-grid">
+                    <Link href="/storefront/wizard" className="sdx-onboard-card is-primary">
+                        <span className="sdx-onboard-ic">
+                            <Store size={20} strokeWidth={2} aria-hidden="true" />
+                        </span>
+                        <h3>{t('Create Storefront')}</h3>
+                        <p>{t('Launch a mobile-ready Bangladeshi COD storefront with your own subdomain in 3 minutes.')}</p>
+                        <span className="sdx-onboard-go">
+                            <span>{t('Start Storefront Wizard')}</span>
+                            <ArrowUpRight size={15} aria-hidden="true" />
+                        </span>
+                    </Link>
+
+                    <Link href="/storefront/setup" className="sdx-onboard-card">
+                        <span className="sdx-onboard-ic">
+                            <Layers size={20} strokeWidth={2} aria-hidden="true" />
+                        </span>
+                        <h3>{t('Choose How You Sell')}</h3>
+                        <p>{t('Compare hosted storefront, WooCommerce 1-click plugin, or custom domain setup.')}</p>
+                        <span className="sdx-onboard-go">
+                            <span>{t('Open Store Setup')}</span>
+                            <ArrowUpRight size={15} aria-hidden="true" />
+                        </span>
+                    </Link>
+
+                    <Link href="/storefront/connect" className="sdx-onboard-card">
+                        <span className="sdx-onboard-ic">
+                            <Code2 size={20} strokeWidth={2} aria-hidden="true" />
+                        </span>
+                        <h3>{t('Connect Existing Website')}</h3>
+                        <p>{t('Already run WordPress / WooCommerce or Laravel? Sync live orders directly into Scalenow Bd.')}</p>
+                        <span className="sdx-onboard-go">
+                            <span>{t('Connect Store')}</span>
+                            <ArrowUpRight size={15} aria-hidden="true" />
+                        </span>
+                    </Link>
+                </div>
+            </section>
         </div>
     );
 }
 
-const SRC_PALETTE = ['#4f46e5', '#2563eb', '#16A34A', '#D97706', '#DC2626', '#7C3AED', '#0891B2'];
-const HOURS = ['12 AM', '1 AM', '2 AM', '3 AM', '4 AM', '5 AM', '6 AM', '7 AM', '8 AM', '9 AM', '10 AM', '11 AM', '12 PM', '1 PM', '2 PM', '3 PM', '4 PM', '5 PM', '6 PM', '7 PM', '8 PM', '9 PM', '10 PM', '11 PM'];
+function TriageIcon({ id }) {
+    if (id === 'calls') return <PhoneMissed size={16} strokeWidth={2} aria-hidden="true" />;
+    if (id === 'dispatch') return <Truck size={16} strokeWidth={2} aria-hidden="true" />;
+    if (id === 'ai') return <Bot size={16} strokeWidth={2} aria-hidden="true" />;
+    if (id === 'stock') return <Package size={16} strokeWidth={2} aria-hidden="true" />;
+    return <Inbox size={16} strokeWidth={2} aria-hidden="true" />;
+}
 
-function MyDashboard({ my, history, onBasis, onHourlyToday }) {
-    const pill = my.is_today ? t('Today') : my.day_short;
-    const [worTab, setWorTab] = useState('web');
-    const worVals = my.web_series.map((d) => (worTab === 'web' ? d.web : d.inc));
-    const worMax = Math.max(1, ...worVals);
-    const [srcMode, setSrcMode] = useState('Source');
-    const [srcView, setSrcView] = useState('chart');
-    const srcRows = srcMode === 'Source' ? my.sources : my.channels;
-    const srcTotal = srcRows.reduce((a, x) => a + x.count, 0);
-    const srcValue = srcRows.reduce((a, x) => a + x.value, 0);
-    const [range, setRange] = useState(30);
-    const slice = range === 30 ? my.counts30 : my.counts30.slice(-range);
-    const cMax = Math.max(1, ...slice.map((d) => Math.max(d.created, d.sent)));
-    const cSum = slice.reduce((a, d) => a + d.created, 0);
-    const sSum = slice.reduce((a, d) => a + d.sent, 0);
-    const [earn, setEarn] = useState(null);
-    const [earnBusy, setEarnBusy] = useState(false);
-    const loadEarn = () => {
-        setEarnBusy(true);
-        fetch('/dashboard/earnings', { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
-            .then((r) => r.json()).then((j) => { setEarn(j); setEarnBusy(false); })
-            .catch(() => setEarnBusy(false));
-    };
+function HourlySplineCard({ my, onHourlyToday }) {
     const [hMode, setHMode] = useState('combined');
     const [hDay, setHDay] = useState('day');
-    const hSeries = (hDay === 'day' ? my.hourly_day : my.hourly_prev)[hMode];
-    const hMax = Math.max(1, ...hSeries);
-    const hPoints = hSeries.map((v, h) => `${((h / 23) * 300).toFixed(1)},${(84 - (v / hMax) * 74).toFixed(1)}`).join(' ');
-    const topMax = Math.max(1, ...my.top_products.map((p) => p.qty));
+    const [hoverHour, setHoverHour] = useState(null);
+
+    const hourlyObj = hDay === 'day' ? my?.hourly_day : my?.hourly_prev;
+    const series = useMemo(() => reconcileHourlySeries(hourlyObj, hMode), [hourlyObj, hMode]);
+
+    const W = 560;
+    const H = 138;
+    const padX = 14;
+    const padTop = 14;
+    const baseY = 114;
+    const chartH = baseY - padTop;
+    const stepX = (W - padX * 2) / 23;
+
+    const coords = series.values.map((v, idx) => ({
+        h: idx,
+        v,
+        x: padX + idx * stepX,
+        y: baseY - (v / series.max) * chartH,
+    }));
+
+    const linePoints = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+    const areaPoints = `${padX},${baseY} ${linePoints} ${padX + 23 * stepX},${baseY}`;
+
+    const activeIdx = hoverHour !== null ? hoverHour : series.peakHour;
+    const activePoint = activeIdx !== null && activeIdx !== undefined ? coords[activeIdx] : null;
+
     return (
-        <>
-            <div className="kpi-grid">
-                <DashKpi label="Total Orders" k={my.kpis.orders} pill={pill} basis={my.basis} onBasis={onBasis} />
-                <DashKpi label="Revenue" k={my.kpis.revenue} money pill={pill} hint="Delivered orders only" basis={my.basis} onBasis={onBasis} />
-                <DashKpi label="Profit" k={my.kpis.profit} money pill={pill} basis={my.basis} onBasis={onBasis} />
-                <div className="card kpi">
-                    <div className="kpi-top"><span className="kpi-lbl">{t('Pending Web Orders')}</span>
-                        <span className="kpi-controls"><TodayPill label={pill} /></span></div>
-                    <div className="val">{my.pending_web}</div>
-                    <div className="sub">&nbsp;</div>
+        <section className="sdx-card" aria-label={t('Hourly Combined')}>
+            <div className="sdx-card-head">
+                <div>
+                    <h3>{t('Hourly Sales Velocity')}</h3>
+                    <p className="sdx-card-sub">
+                        {hDay === 'day' ? `${toLocaleDigits(my.from)} – ${toLocaleDigits(my.to)}` : `${toLocaleDigits(my.prev_from)} – ${toLocaleDigits(my.prev_to)}`}
+                        {' · '}
+                        {t('Total')} <strong className="sdx-num">{fmtNum(series.total)}</strong>
+                        {series.peakHour !== null && (
+                            <>
+                                {' · '}
+                                {t('Peak')}: <strong className="sdx-num">{toLocaleDigits(series.peakLabel)} ({fmtNum(series.peakCount)})</strong>
+                            </>
+                        )}
+                    </p>
                 </div>
-                <div className="card kpi">
-                    <div className="kpi-top"><span className="kpi-lbl">{t('Total Revenue')}</span>
-                        <span className="kpi-controls"><TodayPill label={t('All time')} /></span></div>
-                    <div className="val">{fmt(my.revenue_all_time)}</div>
-                    <div className="sub">{t('Delivered orders only')}</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <select
+                        className="sdx-select"
+                        style={{ height: 32, fontSize: 12 }}
+                        value={hMode}
+                        onChange={(e) => setHMode(e.target.value)}
+                        aria-label={t('Hourly stream')}
+                    >
+                        <option value="combined">{t('Combined')}</option>
+                        <option value="web">{t('Web Orders')}</option>
+                        <option value="inc">{t('Incomplete Orders')}</option>
+                    </select>
+                    <div className="sdx-preset-group">
+                        <button
+                            type="button"
+                            className={`sdx-preset-btn ${hDay === 'day' ? 'is-active' : ''}`}
+                            style={{ padding: '4px 9px', minHeight: 26, fontSize: 11.5 }}
+                            onClick={() => { setHDay('day'); onHourlyToday(); }}
+                        >
+                            {my?.is_today && my?.from === my?.to ? t('Today') : t(my?.range_short)}
+                        </button>
+                        <button
+                            type="button"
+                            className={`sdx-preset-btn ${hDay === 'prev' ? 'is-active' : ''}`}
+                            style={{ padding: '4px 9px', minHeight: 26, fontSize: 11.5 }}
+                            onClick={() => setHDay('prev')}
+                        >
+                            {my?.is_today && my?.from === my?.to ? t('Yesterday') : t(my?.prev_short)}
+                        </button>
+                    </div>
                 </div>
             </div>
 
-            {history && (
-                <div className="card" style={{ marginTop: 16, padding: '14px 18px' }}>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-                        <h3 style={{ margin: 0 }}>{t('Before Scalenow Bd')}</h3>
-                        <span className="sm mut">{t('Your store history from before connecting. The numbers above count only after connecting.')}</span>
-                    </div>
-                    <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap', marginTop: 12 }}>
-                        <div><div className="sm mut">{t('Total Orders')}</div><div className="b" style={{ fontSize: 18 }}>{history.orders.toLocaleString()}</div></div>
-                        <div><div className="sm mut">{t('Order Value')}</div><div className="b" style={{ fontSize: 18 }}>{fmt(history.booked_value)}</div></div>
-                        <div><div className="sm mut">{t('Delivered')}</div><div className="b" style={{ fontSize: 18 }}>{history.delivered.toLocaleString()}</div></div>
-                        <div><div className="sm mut">{t('Revenue')}</div><div className="b" style={{ fontSize: 18 }}>{fmt(history.revenue)}</div></div>
-                        <div><div className="sm mut">{t('Returned')}</div><div className="b" style={{ fontSize: 18 }}>{history.returned.toLocaleString()}</div></div>
-                        <div><div className="sm mut">{t('Cancelled')}</div><div className="b" style={{ fontSize: 18 }}>{history.cancelled.toLocaleString()}</div></div>
+            {!series.hasData ? (
+                <div className="dashed-empty" style={{ marginTop: 10 }}>
+                    <b>{t('No hourly orders yet')}</b>
+                    <br />
+                    {t('Hourly order velocity will appear here as orders enter.')}
+                </div>
+            ) : (
+                <div className="sdx-hourly-wrap">
+                    <svg className="sdx-hourly-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('Hourly Sales Velocity')}>
+                        <defs>
+                            <linearGradient id="sdxHourlyGrad" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="var(--acc)" stopOpacity="0.26" />
+                                <stop offset="100%" stopColor="var(--acc)" stopOpacity="0.02" />
+                            </linearGradient>
+                        </defs>
+                        {[0.25, 0.5, 0.75, 1].map((f) => {
+                            const y = baseY - f * chartH;
+                            return (
+                                <line
+                                    key={f}
+                                    x1={padX}
+                                    y1={y}
+                                    x2={W - padX}
+                                    y2={y}
+                                    stroke="var(--line)"
+                                    strokeDasharray="3 4"
+                                />
+                            );
+                        })}
+                        <line x1={padX} y1={baseY} x2={W - padX} y2={baseY} stroke="var(--line-strong)" />
+                        <polygon points={areaPoints} fill="url(#sdxHourlyGrad)" />
+                        <polyline points={linePoints} fill="none" stroke="var(--acc)" strokeWidth="2.5" strokeLinejoin="round" />
+
+                        {coords.map((c) => (
+                            <g
+                                key={c.h}
+                                style={{ cursor: 'pointer' }}
+                                onMouseEnter={() => setHoverHour(c.h)}
+                                onClick={() => setHoverHour(c.h)}
+                            >
+                                <rect
+                                    x={c.x - stepX / 2}
+                                    y={padTop}
+                                    width={stepX}
+                                    height={chartH + 10}
+                                    fill="transparent"
+                                />
+                                {activePoint?.h === c.h && (
+                                    <>
+                                        <line x1={c.x} y1={padTop} x2={c.x} y2={baseY} stroke="var(--acc)" strokeOpacity="0.45" />
+                                        <circle cx={c.x} cy={c.y} r="4.5" fill="var(--card)" stroke="var(--acc)" strokeWidth="2.5" />
+                                    </>
+                                )}
+                                {c.h % 4 === 0 && (
+                                    <text x={c.x} y={H - 5} textAnchor="middle" fontSize="10" fill="var(--mut2)">
+                                        {toLocaleDigits(HOURS[c.h])}
+                                    </text>
+                                )}
+                            </g>
+                        ))}
+                    </svg>
+
+                    {activePoint && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--mut)', marginTop: 6 }}>
+                            <span>
+                                {t('Selected hour')}: <strong style={{ color: 'var(--ink)' }}>{toLocaleDigits(HOURS[activePoint.h])}</strong>
+                            </span>
+                            <span className="sdx-num">
+                                <strong style={{ color: 'var(--ink)' }}>{fmtNum(activePoint.v)}</strong> {t('orders')}
+                            </span>
+                        </div>
+                    )}
+
+                    <div className="sdx-daypart-row">
+                        {series.dayparts.map((dp) => (
+                            <div key={dp.key} className="sdx-daypart-cell">
+                                <div className="sdx-daypart-lbl">{toLocaleDigits(dp.label)}</div>
+                                <div className="sdx-daypart-val sdx-num">{fmtNum(dp.count)}</div>
+                            </div>
+                        ))}
                     </div>
                 </div>
             )}
+        </section>
+    );
+}
 
-            <div className="dash-2col">
-                <div className="card">
-                    <div style={{ display: 'flex', alignItems: 'center' }}><h3>{t('Web Order Report')}</h3>
-                        <span style={{ marginLeft: 'auto' }}><TodayPill label={pill} /></span></div>
-                    <div style={{ background: 'var(--track-bg)', border: '1px solid var(--track-line)', borderRadius: 10, padding: '2px 12px', margin: '12px 0 14px' }}>
-                        <div className="ptabs" style={{ borderBottom: 'none', margin: 0 }}>
-                            <span className={`ptab ${worTab === 'web' ? 'act' : ''}`} onClick={() => setWorTab('web')}>{t('Web Orders')}</span>
-                            <span className={`ptab ${worTab === 'inc' ? 'act' : ''}`} onClick={() => setWorTab('inc')}>{t('Incomplete Orders')}</span>
-                        </div>
-                    </div>
-                    {worVals.every((v) => v === 0) ? (
-                        <div className="dashed-empty">
-                            <div><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M3 7h18" /><path d="M9 5V3.5A1.5 1.5 0 0 1 10.5 2h3A1.5 1.5 0 0 1 15 3.5V5" /></svg></div>
-                            <b style={{ color: 'var(--ink)' }}>{t('No web orders in this period')}</b><br />{t('The selected date range has no web orders to chart.')}
-                        </div>
-                    ) : (
-                        <>
-                            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 110, borderBottom: '1px solid var(--line)' }}>
-                                {my.web_series.map((d, i) => (
-                                    <div key={d.date} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', gap: 4, height: '100%' }}>
-                                        <span style={{ fontSize: 11, fontWeight: 700 }}>{worVals[i] || ''}</span>
-                                        {worVals[i] > 0 && <div title={d.date} style={{ width: '70%', background: '#2563eb', height: Math.max(3, Math.round((worVals[i] / worMax) * 84)), borderRadius: '3px 3px 0 0' }} />}
-                                    </div>
-                                ))}
-                            </div>
-                            <div style={{ display: 'flex', fontSize: 9.5, color: 'var(--mut2)', marginTop: 5 }}>
-                                {my.web_series.map((d, i) => <span key={d.date} style={{ flex: 1, textAlign: 'center' }}>{i % Math.max(1, Math.ceil(my.web_series.length / 10)) === 0 ? d.date : ''}</span>)}
-                            </div>
-                        </>
-                    )}
-                </div>
+function MorningCommandDesk({
+    my,
+    ov,
+    dc,
+    ops,
+    prod,
+    billing,
+    history,
+    hero,
+    triage,
+    stages,
+    checklist,
+    showFinance,
+    showOrders,
+    showReports,
+    showInventory,
+    onBasis,
+    onHourlyToday,
+}) {
+    const pill = (my?.is_today && my?.from === my?.to) ? t('Today') : t(my?.range_short || my?.day_short);
+    const [srcMode, setSrcMode] = useState('Source');
+    const [srcView, setSrcView] = useState('chart');
+    const srcRows = srcMode === 'Source' ? (my.sources || []) : (my.channels || []);
+    const srcTotals = useMemo(() => reconcileSourcesSum(srcRows), [srcRows]);
 
-                <div className="card">
-                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}><h3>{t('Orders by Source')}</h3>
-                        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                            <BasisChip basis={my.basis} />
-                            <TodayPill label={pill} />
-                        </span></div>
-                    <div style={{ display: 'flex', alignItems: 'center', margin: '12px 0', flexWrap: 'wrap' }}>
-                        <span className="seg-light" style={{ gap: 2, alignItems: 'center' }}>
-                            <span style={{ fontSize: 11, letterSpacing: '.08em', color: 'var(--mut2)', fontWeight: 700, padding: '0 6px 0 8px' }}>{t('VIEW')}</span>
-                            <span className="seg-light" style={{ background: 'transparent', padding: 0 }}>
-                                <button type="button" className={srcMode === 'Source' ? 'on' : ''} onClick={() => setSrcMode('Source')}>{t('Source')}</button>
-                                <button type="button" className={srcMode === 'Channel' ? 'on' : ''} onClick={() => setSrcMode('Channel')}>{t('Channel')}</button>
-                            </span>
-                            <span style={{ width: 1, alignSelf: 'stretch', background: '#E2E8F0', margin: '3px 3px' }} />
-                            <span className="seg-light" style={{ background: 'transparent', padding: 0 }}>
-                                <button type="button" className={srcView === 'chart' ? 'on' : ''} onClick={() => setSrcView('chart')}>{t('Chart')}</button>
-                                <button type="button" className={srcView === 'table' ? 'on' : ''} onClick={() => setSrcView('table')}>{t('Table')}</button>
-                            </span>
-                        </span>
-                    </div>
-                    {srcView === 'chart' ? (
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 24 }}>
-                            <div>
-                                <Donut size={170} stroke={26} parts={srcRows.map((x, i) => ({ v: x.count, color: SRC_PALETTE[i % SRC_PALETTE.length] }))} />
-                                <div style={{ textAlign: 'center', marginTop: 12 }}>
-                                    <b style={{ fontSize: 13.5 }}>{t('Total Orders')}: {srcTotal}</b><br />
-                                    <span style={{ fontSize: 12.5, color: 'var(--mut)' }}>{t('Total Value')}: {fmt(srcValue)}</span>
-                                </div>
-                            </div>
-                            <div style={{ fontSize: 13.5 }}>
-                                {srcRows.map((x, i) => (
-                                    <div key={x.label} style={{ marginBottom: 8 }}>
-                                        <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: SRC_PALETTE[i % SRC_PALETTE.length], marginRight: 7 }} />{x.label} ({x.count})<br />
-                                        <span style={{ color: 'var(--mut)', marginLeft: 17 }}>{fmt(x.value)}</span>
-                                    </div>
-                                ))}
-                                {srcRows.length === 0 && <span className="mut">{t('No orders in this period')}</span>}
-                            </div>
-                        </div>
-                    ) : (
-                        <table className="tbl">
-                            <thead><tr><th>{t('Source')}</th><th>{t('Orders')}</th><th>{t('Value')}</th></tr></thead>
-                            <tbody>
-                                {srcRows.map((x) => <tr key={x.label}><td>{x.label}</td><td>{x.count}</td><td>{fmt(x.value)}</td></tr>)}
-                                {srcRows.length === 0 && <tr><td colSpan="3" className="mut">{t('No orders in this period')}</td></tr>}
-                            </tbody>
-                        </table>
-                    )}
-                </div>
-            </div>
+    const [range, setRange] = useState(30);
+    const counts30 = Array.isArray(my.counts30) ? my.counts30 : [];
+    const slice = range === 30 ? counts30 : counts30.slice(-range);
+    const cMax = Math.max(1, ...slice.map((d) => Math.max(Number(d.created) || 0, Number(d.sent) || 0)));
+    const cSum = slice.reduce((a, d) => a + Number(d.created || 0), 0);
+    const sSum = slice.reduce((a, d) => a + Number(d.sent || 0), 0);
 
-            <div className="card" style={{ marginBottom: 18 }}>
-                <div style={{ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
-                    <div><h3>{t('Order Counts')}</h3><div className="card-sub" style={{ margin: '2px 0 0' }}>{t('Orders created vs sent to courier in the selected range')}</div></div>
-                    <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                        <select className="ctl-btn" value={range} onChange={(e) => setRange(Number(e.target.value))}>
-                            <option value={30}>{t('Last 30 days')}</option><option value={7}>{t('Last 7 days')}</option><option value={1}>{t('Today')}</option>
-                        </select>
-                        <span className="legend-big on"><span className="lb-lbl">{t('Created')}</span><span className="lb-num" style={{ color: '#2563EB' }}>{cSum}</span></span>
-                        <span className="legend-big"><span className="lb-lbl">{t('Sent to Courier')}</span><span className="lb-num" style={{ color: '#16a34a' }}>{sSum}</span></span>
-                    </span>
-                </div>
-                <div style={{ height: 14 }} />
-                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 110, borderBottom: '1px solid var(--line)' }}>
-                    {slice.map((d) => (
-                        <div key={d.date} title={`${d.date} - ${t('Created')} ${d.created} · ${t('Sent to Courier')} ${d.sent}`} style={{ flex: 1, display: 'flex', alignItems: 'flex-end', gap: 1, height: '100%' }}>
-                            <div style={{ flex: 1, background: d.created ? '#2563eb' : 'transparent', height: d.created ? `${Math.max(4, (d.created / cMax) * 100)}%` : 0, borderRadius: '3px 3px 0 0' }} />
-                            <div style={{ flex: 1, background: d.sent ? '#16a34a' : 'transparent', height: d.sent ? `${Math.max(4, (d.sent / cMax) * 100)}%` : 0, borderRadius: '3px 3px 0 0' }} />
-                        </div>
-                    ))}
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9.5, color: 'var(--mut2)', marginTop: 5 }}>
-                    {slice.map((d, i) => <span key={d.date} style={{ flex: 1, textAlign: 'center' }}>{i % 2 === 0 ? d.date : ''}</span>)}
-                </div>
-            </div>
+    const topProducts = Array.isArray(my.top_products) ? my.top_products : [];
+    const topMax = Math.max(1, ...topProducts.map((p) => Number(p.qty) || 0));
+    const lowRows = Array.isArray(prod?.low_rows) ? prod.low_rows : [];
 
-            <div className="card" style={{ marginBottom: 18 }}>
-                <div style={{ display: 'flex', alignItems: 'center' }}><h3>{t('Earning Reports')}</h3>
-                    <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                        <span className="today-pill">{t('Year')}</span>
-                    </span></div>
-                {!earn ? (
-                    <div className="dashed-empty" style={{ marginTop: 12 }}>
-                        {t('This report is loaded only when you ask for it. Press the button to load this year\'s earnings.')}<br /><br />
-                        <button type="button" className="ctl-btn" style={{ background: 'var(--acc)', color: '#fff', borderColor: 'var(--acc)', padding: '9px 16px' }} onClick={loadEarn} disabled={earnBusy}>
-                            {earnBusy ? t('Loading...') : t('Load Earning Reports')}
-                        </button>
-                    </div>
-                ) : (
-                    <table className="tbl" style={{ marginTop: 12 }}>
-                        <thead><tr><th>{t('Month')} {earn.year}</th><th>{t('Revenue')}</th><th>{t('Profit')}</th></tr></thead>
-                        <tbody>
-                            {earn.months.filter((m) => m.revenue > 0 || m.profit !== 0).map((m) => (
-                                <tr key={m.label}><td>{m.label}</td><td>{fmt(m.revenue)}</td><td>{fmt(m.profit)}</td></tr>
-                            ))}
-                            {earn.months.every((m) => m.revenue === 0 && m.profit === 0) && <tr><td colSpan="3" className="mut">{t('No earnings recorded this year yet.')}</td></tr>}
-                            <tr><td className="b">{t('Total')}</td><td className="b">{fmt(earn.months.reduce((a, m) => a + m.revenue, 0))}</td><td className="b">{fmt(earn.months.reduce((a, m) => a + m.profit, 0))}</td></tr>
-                        </tbody>
-                    </table>
-                )}
-            </div>
+    const [checklistExpanded, setChecklistExpanded] = useState(!checklist.allDone);
 
-            <div className="dash-2col">
-                <div className="card">
-                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}><h3>{t('Hourly Combined')}</h3></div>
-                    <div className="card-sub" style={{ margin: '2px 0 10px' }}>{hDay === 'day' ? `${my.from} – ${my.to}` : `${my.prev_from} – ${my.prev_to}`}{hDay === 'day' && my.until_hour < 23 ? ` · ${t('Today so far')} (${String(my.until_hour).padStart(2, '0')}:00)` : ''}</div>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <select className="ctl-btn" value={hMode} onChange={(e) => setHMode(e.target.value)}>
-                            <option value="combined">{t('Combined')}</option><option value="web">{t('Web Orders')}</option><option value="inc">{t('Incomplete Orders')}</option>
-                        </select>
-                        <span className="seg">
-                            <button type="button" className={hDay === 'day' ? 'on' : ''} onClick={() => { setHDay('day'); onHourlyToday(); }}>{my.is_today ? t('Today') : my.range_short}</button>
-                            <button type="button" className={hDay === 'prev' ? 'on' : ''} onClick={() => setHDay('prev')}>{my.is_today ? t('Yesterday') : my.prev_short}</button>
-                        </span>
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, marginTop: 12 }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', fontSize: 9.5, color: 'var(--mut2)', height: 86, padding: '1px 0' }}>
-                            {[4, 3, 2, 1, 0].map((i) => <span key={i}>{Math.round((hMax * i) / 4)}</span>)}
-                        </div>
-                        <div style={{ flex: 1, minWidth: 0 }}><svg viewBox="0 0 300 86" preserveAspectRatio="none" style={{ width: '100%', height: 86, display: 'block' }}>
-                            <line x1="0" y1="10" x2="300" y2="10" stroke="#eef2f7" /><line x1="0" y1="29" x2="300" y2="29" stroke="#eef2f7" />
-                            <line x1="0" y1="48" x2="300" y2="48" stroke="#eef2f7" /><line x1="0" y1="67" x2="300" y2="67" stroke="#eef2f7" />
-                            <line x1="0" y1="84" x2="300" y2="84" stroke="#e5e7eb" />
-                            <polyline points={hPoints} fill="none" stroke="#16a34a" strokeWidth="2" />
-                        </svg></div>
-                    </div>
-                    <div className="hour-labels" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 8.5, color: 'var(--mut2)', marginLeft: 16, overflow: 'hidden' }}>
-                        {HOURS.filter((_, i) => i % 3 === 0).map((h) => <span key={h} style={{ whiteSpace: 'nowrap' }}>{h}</span>)}
-                    </div>
-                </div>
-
-                <div className="card">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><h3>{t('Top Selling Products')}</h3>
-                        {my.top_products.length > 0 && <span className="pill grey">{t('Top')} {my.top_products.length}</span>}
-                        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-                            <BasisChip basis={my.basis} />
-                            <TodayPill label={pill} />
-                        </span></div>
-                    <div style={{ marginTop: 14 }}>
-                        {my.top_products.map((p, i) => (
-                            <div key={p.sku + p.name} style={{ border: '1px solid #E5E7EB', borderRadius: 12, padding: '14px 16px', marginBottom: 12 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                                    <span style={{ width: 26, height: 26, borderRadius: '50%', background: '#F1F5F9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12.5 }}>{i + 1}</span>
-                                    <span style={{ width: 44, height: 44, borderRadius: 8, background: '#F4EDF7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#7C3AED" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><path d="M3.3 7 12 12l8.7-5" /><path d="M12 22V12" /></svg>
+    return (
+        <>
+            {/* 1. Bento Morning Cockpit: Money & Profit + Courier Success & Order Pipeline */}
+            <section className="sdx-hero" aria-label={t('Morning overview')}>
+                <div className={`sdx-hero-money ${hero.isLoss && showFinance ? 'is-loss' : ''}`}>
+                    <div className="sdx-hero-top">
+                        <div>
+                            {showFinance ? (
+                                <>
+                                    <span className="sdx-hero-label">
+                                        {hero.isLoss ? t('Net Loss (Delivered)') : t('Delivered Net Profit')} · {pill}
                                     </span>
-                                    <span><b>{p.name}</b><br /><span style={{ fontSize: 12, color: 'var(--mut)' }}>SKU {p.sku} - {t('Return')} {Number(p.return_pct).toFixed(1)}%</span></span>
-                                    <span className="pill" style={{ marginLeft: 'auto', background: '#DBEAFE', color: '#1D4ED8' }}>{p.qty}</span>
-                                </div>
-                                <div style={{ height: 6, background: '#dbeafe', borderRadius: 99, marginTop: 10 }}>
-                                    <div style={{ width: `${Math.round((p.qty / topMax) * 100)}%`, height: '100%', background: '#2563eb', borderRadius: 99 }} />
+                                    <Link
+                                        href={showReports ? '/reports' : '/orders'}
+                                        className={`sdx-hero-figure sdx-num ${hero.isLoss ? 'is-loss' : ''}`}
+                                    >
+                                        {fmtMoney(hero.profit)}
+                                    </Link>
+                                    <div className="sdx-hero-delta">
+                                        <DeltaText k={my.kpis?.profit} money />
+                                        <span aria-hidden="true">·</span>
+                                        <span className="sdx-num">
+                                            {t('Margin')} {toLocaleDigits(`${hero.marginPct}%`)}
+                                        </span>
+                                    </div>
+                                </>
+                            ) : (
+                                <>
+                                    <span className="sdx-hero-label">{t('Total Orders')} · {pill}</span>
+                                    <Link href="/orders" className="sdx-hero-figure sdx-num">
+                                        {fmtNum(hero.orders)}
+                                    </Link>
+                                    <div className="sdx-hero-delta">
+                                        <DeltaText k={my.kpis?.orders} />
+                                    </div>
+                                </>
+                            )}
+                        </div>
+
+                        {showFinance && (
+                            <div className="sdx-hero-revbox">
+                                <span className="sdx-hero-label">{t('Delivered Revenue')}</span>
+                                <Link href={showReports ? '/reports/order' : '/orders?status=Delivered'} className="sdx-hero-revval sdx-num">
+                                    {fmtMoney(hero.revenue)}
+                                </Link>
+                                <div className="sdx-hero-revnote">
+                                    {t('Delivered orders only')}
                                 </div>
                             </div>
-                        ))}
-                        {my.top_products.length === 0 && <div className="mut">{t('No products sold in this period')}</div>}
+                        )}
+                    </div>
+
+                    <div className="sdx-hero-strip">
+                        <Link href={showOrders ? '/orders' : '#'} className="sdx-hero-cell">
+                            <span className="sdx-hero-cell-k">
+                                <span>{t('Total Orders')}</span>
+                                <ArrowUpRight size={12} aria-hidden="true" />
+                            </span>
+                            <span className="sdx-hero-cell-v sdx-num">{fmtNum(hero.orders)}</span>
+                            <span className="sdx-hero-cell-s">
+                                {my.kpis?.orders?.pct !== null && my.kpis?.orders?.pct !== undefined
+                                    ? `${my.kpis.orders.pct >= 0 ? '+' : ''}${toLocaleDigits(my.kpis.orders.pct)}%`
+                                    : t(BASIS_LABELS[my.basis] || 'Approved date')}
+                            </span>
+                        </Link>
+
+                        <Link href={showOrders ? '/orders?status=Pending' : '#'} className="sdx-hero-cell">
+                            <span className="sdx-hero-cell-k">
+                                <span>{t('Pending Web Orders')}</span>
+                                <ArrowUpRight size={12} aria-hidden="true" />
+                            </span>
+                            <span className="sdx-hero-cell-v sdx-num">{fmtNum(my.pending_web)}</span>
+                            <span className="sdx-hero-cell-s">{t('Needs confirmation')}</span>
+                        </Link>
+
+                        {triage.pendingCodAllowed ? (
+                            <Link href="/delivery/ledger" className="sdx-hero-cell">
+                                <span className="sdx-hero-cell-k">
+                                    <span>{t('Pending COD')}</span>
+                                    <ArrowUpRight size={12} aria-hidden="true" />
+                                </span>
+                                <span className="sdx-hero-cell-v sdx-num">{fmtMoney(hero.pendingCod)}</span>
+                                <span className="sdx-hero-cell-s">{t('Waiting with courier')}</span>
+                            </Link>
+                        ) : (
+                            <Link href="/delivery/parcels" className="sdx-hero-cell">
+                                <span className="sdx-hero-cell-k">
+                                    <span>{t('Shipped')}</span>
+                                    <ArrowUpRight size={12} aria-hidden="true" />
+                                </span>
+                                <span className="sdx-hero-cell-v sdx-num">{fmtNum(hero.shipped)}</span>
+                                <span className="sdx-hero-cell-s">{t('In transit')}</span>
+                            </Link>
+                        )}
+
+                        {triage.billingAllowed ? (
+                            <Link href="/billing" className="sdx-hero-cell">
+                                <span className="sdx-hero-cell-k">
+                                    <span>{t('Points Left')}</span>
+                                    <ArrowUpRight size={12} aria-hidden="true" />
+                                </span>
+                                <span className="sdx-hero-cell-v sdx-num">{fmtNum(hero.balance)}</span>
+                                <span className="sdx-hero-cell-s">
+                                    {hero.blocked ? t('Top up needed') : billing?.cycle_end ? toLocaleDigits(billing.cycle_end) : t('Active pack')}
+                                </span>
+                            </Link>
+                        ) : (
+                            <Link href="/orders?status=Delivered" className="sdx-hero-cell">
+                                <span className="sdx-hero-cell-k">
+                                    <span>{t('Delivered')}</span>
+                                    <ArrowUpRight size={12} aria-hidden="true" />
+                                </span>
+                                <span className="sdx-hero-cell-v sdx-num">{fmtNum(hero.delivered)}</span>
+                                <span className="sdx-hero-cell-s">{pill}</span>
+                            </Link>
+                        )}
                     </div>
                 </div>
+
+                <div className="sdx-hero-ops">
+                    <div className="sdx-ops-top">
+                        <RadialGauge
+                            pct={hero.successRate}
+                            label="Success"
+                            tone={hero.successRate !== null && hero.successRate < 75 ? 'var(--warn)' : 'var(--ok)'}
+                        />
+                        <div className="sdx-ops-meta">
+                            <h2>{t('Courier Success & Order Stages')}</h2>
+                            <p>
+                                {hero.successRate === null
+                                    ? t('No delivered or returned orders in this range yet.')
+                                    : `${fmtNum(hero.delivered)} ${t('Delivered')} · ${fmtNum(hero.returned)} ${t('Return')} · ${fmtNum(hero.cancelled)} ${t('Cancelled')}`}
+                            </p>
+                            {showReports && (
+                                <Link href="/reports/courier" className="sdx-link-inline" style={{ marginTop: 6 }}>
+                                    <span>{t('Courier Report')}</span>
+                                    <ArrowUpRight size={13} aria-hidden="true" />
+                                </Link>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="sdx-stage-bar" role="img" aria-label={t('Order status breakdown')}>
+                        {stages.stages.map((st) => (
+                            st.count > 0 && stages.total > 0 ? (
+                                <div
+                                    key={st.key}
+                                    style={{ width: `${(st.count / stages.total) * 100}%`, background: st.color }}
+                                    title={`${t(st.label)}: ${fmtNum(st.count)} (${toLocaleDigits(`${st.pct}%`)})`}
+                                />
+                            ) : null
+                        ))}
+                    </div>
+
+                    <div className="sdx-stage-grid">
+                        {stages.stages.map((st) => (
+                            <Link
+                                key={st.key}
+                                href={showOrders ? st.href : '#'}
+                                className="sdx-stage-link"
+                            >
+                                <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                    <span className="sdx-stage-dot" style={{ background: st.color }} aria-hidden="true" />
+                                    <span className="sdx-stage-name">{t(st.label)}</span>
+                                </span>
+                                <strong className="sdx-num">{fmtNum(st.count)}</strong>
+                            </Link>
+                        ))}
+                    </div>
+                </div>
+            </section>
+
+            {/* 2. Morning Priority Triage — Phone-First Action Queue (every tile clickable to exact page) */}
+            {triage.items.length > 0 && (
+                <section aria-label={t('Morning action queue')}>
+                    <div className="sdx-triage-grid">
+                        {triage.items.map((item) => (
+                            <Link key={item.id} href={item.href} className={`sdx-triage-card tone-${item.tone}`}>
+                                <div className="sdx-triage-head">
+                                    <span>{t(item.title)}</span>
+                                    <TriageIcon id={item.id} />
+                                </div>
+                                <div className="sdx-triage-val sdx-num">{fmtNum(item.primaryValue)}</div>
+                                <div className="sdx-triage-sub">{t(item.secondaryText)}</div>
+                            </Link>
+                        ))}
+                    </div>
+                </section>
+            )}
+
+            {/* 3. Package & Points + Setup Checklist */}
+            {(triage.billingAllowed || !checklist.allDone || checklistExpanded) && (
+                <section className="sdx-status-grid" aria-label={t('Package and setup status')}>
+                    {triage.billingAllowed && (
+                        <div className="sdx-card">
+                            <div className="sdx-card-head">
+                                <div>
+                                    <h3>{t('Points & Package')}</h3>
+                                    <p className="sdx-card-sub">
+                                        {t('1 point per unique order · never refunded')}
+                                    </p>
+                                </div>
+                                <Link href="/billing" className="sdx-link-inline">
+                                    <span>{t('Top up')}</span>
+                                    <ArrowUpRight size={14} aria-hidden="true" />
+                                </Link>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, flexWrap: 'wrap' }}>
+                                <div>
+                                    <div style={{ fontSize: 12, color: 'var(--mut)' }}>{t('Points left')}</div>
+                                    <div className="sdx-num" style={{ fontSize: 28, fontWeight: 800, color: hero.blocked ? 'var(--bad)' : hero.lowPoints ? 'var(--warn)' : 'var(--ink)' }}>
+                                        {fmtNum(billing?.balance ?? 0)}
+                                    </div>
+                                </div>
+                                <div>
+                                    <div style={{ fontSize: 12, color: 'var(--mut)' }}>{t('Status')}</div>
+                                    <div style={{ fontSize: 14, fontWeight: 700, color: hero.blocked ? 'var(--bad)' : hero.lowPoints ? 'var(--warn)' : 'var(--ok)' }}>
+                                        {hero.blocked ? t('Blocked (0 points)') : hero.lowPoints ? t('Low balance') : t('Active')}
+                                    </div>
+                                </div>
+                                {billing?.cycle_end && (
+                                    <div>
+                                        <div style={{ fontSize: 12, color: 'var(--mut)' }}>{t('Pack resets')}</div>
+                                        <div className="sdx-num" style={{ fontSize: 14, fontWeight: 600 }}>
+                                            {toLocaleDigits(billing.cycle_end)}
+                                        </div>
+                                    </div>
+                                )}
+                                {showFinance && (
+                                    <div style={{ marginLeft: 'auto', textAlign: 'right' }}>
+                                        <div style={{ fontSize: 12, color: 'var(--mut)' }}>{t('All-time Revenue')}</div>
+                                        <div className="sdx-num" style={{ fontSize: 16, fontWeight: 700 }}>
+                                            {fmtMoney(my.revenue_all_time)}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="sdx-card" style={!triage.billingAllowed ? { gridColumn: '1 / -1' } : undefined}>
+                        <div className="sdx-card-head">
+                            <div>
+                                <h3>
+                                    {t('Shop Setup Checklist')} · <span className="sdx-num">{toLocaleDigits(`${checklist.completed}/${checklist.total}`)}</span>
+                                </h3>
+                                <p className="sdx-card-sub">
+                                    {checklist.allDone
+                                        ? t('Your store essentials are connected and ready.')
+                                        : t('Complete remaining items to run smoothly.')}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                className="sdx-ctl"
+                                style={{ height: 30, fontSize: 12 }}
+                                onClick={() => setChecklistExpanded((v) => !v)}
+                            >
+                                {checklistExpanded ? t('Hide') : t('Show')}
+                            </button>
+                        </div>
+
+                        <div className="sdx-bar-track" style={{ marginBottom: checklistExpanded ? 12 : 0 }}>
+                            <div
+                                className="sdx-bar-fill"
+                                style={{
+                                    width: `${checklist.pct}%`,
+                                    background: checklist.allDone ? 'var(--ok)' : 'var(--acc)',
+                                }}
+                            />
+                        </div>
+
+                        {checklistExpanded && (
+                            <div className="sdx-checklist">
+                                {checklist.items.map((step) => (
+                                    <Link
+                                        key={step.key}
+                                        href={step.href}
+                                        className={`sdx-check-item ${step.done ? 'is-done' : ''}`}
+                                    >
+                                        <span className="sdx-check-ic">
+                                            {step.done
+                                                ? <CheckCircle2 size={16} strokeWidth={2.2} aria-hidden="true" />
+                                                : <Circle size={16} strokeWidth={2} aria-hidden="true" />}
+                                        </span>
+                                        <span style={{ flex: 1, minWidth: 0 }}>{t(step.label)}</span>
+                                        <ArrowUpRight size={13} style={{ flexShrink: 0, color: 'var(--mut)' }} aria-hidden="true" />
+                                    </Link>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </section>
+            )}
+
+            {/* 4. Hourly Velocity Spline + Order Sources & Channels */}
+            <div className="sdx-2col">
+                <HourlySplineCard my={my} onHourlyToday={onHourlyToday} />
+
+                <section className="sdx-card" aria-label={t('Orders by Source')}>
+                    <div className="sdx-card-head">
+                        <div>
+                            <h3>{t('Orders by Source')}</h3>
+                            <p className="sdx-card-sub">
+                                {t(BASIS_LABELS[my.basis] || 'Approved date')} · {pill}
+                            </p>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <div className="sdx-preset-group">
+                                <button
+                                    type="button"
+                                    className={`sdx-preset-btn ${srcMode === 'Source' ? 'is-active' : ''}`}
+                                    style={{ padding: '4px 9px', minHeight: 26, fontSize: 11.5 }}
+                                    onClick={() => setSrcMode('Source')}
+                                >
+                                    {t('Source')}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`sdx-preset-btn ${srcMode === 'Channel' ? 'is-active' : ''}`}
+                                    style={{ padding: '4px 9px', minHeight: 26, fontSize: 11.5 }}
+                                    onClick={() => setSrcMode('Channel')}
+                                >
+                                    {t('Channel')}
+                                </button>
+                            </div>
+                            <div className="sdx-preset-group">
+                                <button
+                                    type="button"
+                                    className={`sdx-preset-btn ${srcView === 'chart' ? 'is-active' : ''}`}
+                                    style={{ padding: '4px 9px', minHeight: 26, fontSize: 11.5 }}
+                                    onClick={() => setSrcView('chart')}
+                                >
+                                    {t('Chart')}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`sdx-preset-btn ${srcView === 'table' ? 'is-active' : ''}`}
+                                    style={{ padding: '4px 9px', minHeight: 26, fontSize: 11.5 }}
+                                    onClick={() => setSrcView('table')}
+                                >
+                                    {t('Table')}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {srcRows.length === 0 || srcTotals.totalCount === 0 ? (
+                        <div className="dashed-empty" style={{ marginTop: 10 }}>
+                            <b>{t('No orders in this period')}</b>
+                            <br />
+                            {t('Source and channel breakdown will chart here once orders arrive.')}
+                        </div>
+                    ) : srcView === 'chart' ? (
+                        <div className="sdx-src-layout">
+                            <div style={{ textAlign: 'center' }}>
+                                <Donut
+                                    size={156}
+                                    stroke={22}
+                                    parts={srcRows.map((x, i) => ({
+                                        v: x.count,
+                                        color: SRC_PALETTE[i % SRC_PALETTE.length],
+                                    }))}
+                                />
+                                <div style={{ marginTop: 8, fontSize: 12.5 }}>
+                                    <div className="sdx-num" style={{ fontWeight: 700 }}>
+                                        {t('Total')}: {fmtNum(srcTotals.totalCount)}
+                                    </div>
+                                    {showFinance && (
+                                        <div className="sdx-num" style={{ color: 'var(--mut)' }}>
+                                            {fmtMoney(srcTotals.totalValue)}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                            <div className="sdx-src-list">
+                                {srcRows.map((x, i) => (
+                                    <div key={x.label} className="sdx-src-row">
+                                        <span className="sdx-src-left">
+                                            <span
+                                                style={{
+                                                    width: 10,
+                                                    height: 10,
+                                                    borderRadius: '50%',
+                                                    background: SRC_PALETTE[i % SRC_PALETTE.length],
+                                                    flexShrink: 0,
+                                                }}
+                                            />
+                                            <span>{x.label}</span>
+                                        </span>
+                                        <span className="sdx-num" style={{ whiteSpace: 'nowrap' }}>
+                                            <strong>{fmtNum(x.count)}</strong>
+                                            {showFinance && (
+                                                <span style={{ color: 'var(--mut)', marginLeft: 6, fontSize: 12 }}>
+                                                    {fmtMoney(x.value)}
+                                                </span>
+                                            )}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="tbl-wrap">
+                            <table className="tbl">
+                                <thead>
+                                    <tr>
+                                        <th>{t('Source')}</th>
+                                        <th style={{ textAlign: 'right' }}>{t('Orders')}</th>
+                                        {showFinance && <th style={{ textAlign: 'right' }}>{t('Value')}</th>}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {srcRows.map((x) => (
+                                        <tr key={x.label}>
+                                            <td>{x.label}</td>
+                                            <td style={{ textAlign: 'right' }} className="sdx-num">{fmtNum(x.count)}</td>
+                                            {showFinance && <td style={{ textAlign: 'right' }} className="sdx-num">{fmtMoney(x.value)}</td>}
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </section>
             </div>
+
+            {/* 5. Top Selling Products + Low Stock Radar */}
+            <div className="sdx-2col">
+                <section className="sdx-card" aria-label={t('Top Selling Products')}>
+                    <div className="sdx-card-head">
+                        <div>
+                            <h3>{t('Top Selling Products')}</h3>
+                            <p className="sdx-card-sub">{t(BASIS_LABELS[my.basis] || 'Approved date')} · {pill}</p>
+                        </div>
+                        <Link href={showReports ? '/reports/product' : '/inventory/products'} className="sdx-link-inline">
+                            <span>{t('Product Report')}</span>
+                            <ArrowUpRight size={14} aria-hidden="true" />
+                        </Link>
+                    </div>
+                    {topProducts.length === 0 ? (
+                        <div className="dashed-empty">{t('No products sold in this period')}</div>
+                    ) : (
+                        <div className="sdx-prod-list">
+                            {topProducts.slice(0, 5).map((p, i) => (
+                                <Link
+                                    key={`${p.sku}-${p.name}`}
+                                    href={showInventory ? '/inventory/products' : '/reports/product'}
+                                    className="sdx-prod-row"
+                                >
+                                    <div className="sdx-prod-top">
+                                        <span className="sdx-prod-title">
+                                            {toLocaleDigits(i + 1)}. {p.name}
+                                        </span>
+                                        <strong className="sdx-num" style={{ whiteSpace: 'nowrap', color: 'var(--acc)' }}>
+                                            {fmtNum(p.qty)} {t('sold')}
+                                        </strong>
+                                    </div>
+                                    <div className="sdx-prod-meta">
+                                        <span>{String(p.sku || '').toUpperCase().startsWith('SKU') ? p.sku : `SKU ${p.sku}`}</span>
+                                        <span aria-hidden="true"> · </span>
+                                        <span>{t('Return')} {toLocaleDigits(`${Number(p.return_pct || 0).toFixed(1)}%`)}</span>
+                                    </div>
+                                    <div className="sdx-bar-track">
+                                        <div
+                                            className="sdx-bar-fill"
+                                            style={{ width: `${Math.max(4, Math.round((Number(p.qty || 0) / topMax) * 100))}%` }}
+                                        />
+                                    </div>
+                                </Link>
+                            ))}
+                        </div>
+                    )}
+                </section>
+
+                <section className="sdx-card" aria-label={t('Low And Dead Stock')}>
+                    <div className="sdx-card-head">
+                        <div>
+                            <h3>{t('Low Stock Alert')}</h3>
+                            <p className="sdx-card-sub">
+                                {fmtNum(prod?.low_count || 0)} {t('at or below alert level')} · {fmtNum(prod?.low_total_stock || 0)} {t('in stock')}
+                            </p>
+                        </div>
+                        <Link href={showInventory ? '/inventory/dashboard' : '/orders'} className="sdx-link-inline">
+                            <span>{t('Open Inventory')}</span>
+                            <ArrowUpRight size={14} aria-hidden="true" />
+                        </Link>
+                    </div>
+                    {lowRows.length === 0 ? (
+                        <div className="dashed-empty">{t('No low stock products')}</div>
+                    ) : (
+                        <div className="sdx-prod-list">
+                            {lowRows.slice(0, 5).map((r) => (
+                                <Link
+                                    key={r.name}
+                                    href={showInventory ? '/inventory/products' : '#'}
+                                    className="sdx-prod-row"
+                                >
+                                    <div className="sdx-prod-top">
+                                        <span className="sdx-prod-title">{r.name}</span>
+                                        <strong
+                                            className="sdx-num"
+                                            style={{
+                                                whiteSpace: 'nowrap',
+                                                color: Number(r.stock) <= 5 ? 'var(--bad)' : 'var(--warn)',
+                                            }}
+                                        >
+                                            {fmtNum(r.stock)} {t('left')}
+                                        </strong>
+                                    </div>
+                                    <div className="sdx-prod-meta">
+                                        {t('Total sold')}: {fmtNum(r.sold)}
+                                    </div>
+                                </Link>
+                            ))}
+                        </div>
+                    )}
+                </section>
+            </div>
+
+            {/* 6. Created vs Sent to Courier (Reconciled Bar Chart) */}
+            <section className="sdx-card" aria-label={t('Order Counts')}>
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Order Counts')}</h3>
+                        <p className="sdx-card-sub">{t('Orders created vs sent to courier in the selected range')}</p>
+                    </div>
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <select
+                            className="sdx-select"
+                            style={{ height: 32, fontSize: 12 }}
+                            value={range}
+                            onChange={(e) => setRange(Number(e.target.value))}
+                            aria-label={t('Order counts range')}
+                        >
+                            <option value={30}>{t('Last 30 days')}</option>
+                            <option value={7}>{t('Last 7 days')}</option>
+                            <option value={1}>{t('Today')}</option>
+                        </select>
+                        <span className="sdx-num" style={{ fontSize: 12.5, fontWeight: 700, color: '#2563EB' }}>
+                            {t('Created')}: {fmtNum(cSum)}
+                        </span>
+                        <span className="sdx-num" style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ok)' }}>
+                            {t('Sent to Courier')}: {fmtNum(sSum)}
+                        </span>
+                    </div>
+                </div>
+                {slice.length === 0 || (cSum === 0 && sSum === 0) ? (
+                    <div className="dashed-empty">{t('No orders recorded in this range yet.')}</div>
+                ) : (
+                    <>
+                        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 112, borderBottom: '1px solid var(--line)', marginTop: 8 }}>
+                            {slice.map((d) => (
+                                <div
+                                    key={d.date}
+                                    title={`${d.date} - ${t('Created')} ${d.created} · ${t('Sent to Courier')} ${d.sent}`}
+                                    style={{ flex: 1, display: 'flex', alignItems: 'flex-end', gap: 1, height: '100%' }}
+                                >
+                                    <div
+                                        style={{
+                                            flex: 1,
+                                            background: d.created ? '#2563EB' : 'transparent',
+                                            height: d.created ? `${Math.max(4, (d.created / cMax) * 100)}%` : 0,
+                                            borderRadius: '3px 3px 0 0',
+                                        }}
+                                    />
+                                    <div
+                                        style={{
+                                            flex: 1,
+                                            background: d.sent ? 'var(--ok)' : 'transparent',
+                                            height: d.sent ? `${Math.max(4, (d.sent / cMax) * 100)}%` : 0,
+                                            borderRadius: '3px 3px 0 0',
+                                        }}
+                                    />
+                                </div>
+                            ))}
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--mut2)', marginTop: 5 }}>
+                            {slice.map((d, i) => (
+                                <span key={d.date} style={{ flex: 1, textAlign: 'center', overflow: 'hidden' }}>
+                                    {i % Math.max(1, Math.ceil(slice.length / 8)) === 0 ? toLocaleDigits(d.date) : ''}
+                                </span>
+                            ))}
+                        </div>
+                    </>
+                )}
+            </section>
+
+            {/* 7. Separate Historical Card (NEVER mixed into current profit/revenue) */}
+            {history && (
+                <section className="sdx-history-band" aria-label={t('Before Scalenow Bd')}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+                        <div>
+                            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>{t('Before Scalenow Bd')}</h3>
+                            <p className="sdx-card-sub" style={{ marginTop: 2 }}>
+                                {t('Your store history from before connecting. Never mixed into profit or revenue above.')}
+                            </p>
+                        </div>
+                        <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--mut)' }}>
+                            {t('Historical archive only')}
+                        </span>
+                    </div>
+                    <div className="sdx-history-grid">
+                        <div>
+                            <div className="sdx-history-cell-lbl">{t('Total Orders')}</div>
+                            <div className="sdx-history-cell-val sdx-num">{fmtNum(history.orders)}</div>
+                        </div>
+                        {showFinance && (
+                            <div>
+                                <div className="sdx-history-cell-lbl">{t('Order Value')}</div>
+                                <div className="sdx-history-cell-val sdx-num">{fmtMoney(history.booked_value)}</div>
+                            </div>
+                        )}
+                        <div>
+                            <div className="sdx-history-cell-lbl">{t('Delivered')}</div>
+                            <div className="sdx-history-cell-val sdx-num">{fmtNum(history.delivered)}</div>
+                        </div>
+                        {showFinance && (
+                            <div>
+                                <div className="sdx-history-cell-lbl">{t('Revenue')}</div>
+                                <div className="sdx-history-cell-val sdx-num">{fmtMoney(history.revenue)}</div>
+                            </div>
+                        )}
+                        <div>
+                            <div className="sdx-history-cell-lbl">{t('Returned')}</div>
+                            <div className="sdx-history-cell-val sdx-num">{fmtNum(history.returned)}</div>
+                        </div>
+                        <div>
+                            <div className="sdx-history-cell-lbl">{t('Cancelled')}</div>
+                            <div className="sdx-history-cell-val sdx-num">{fmtNum(history.cancelled)}</div>
+                        </div>
+                    </div>
+                </section>
+            )}
         </>
     );
 }
 
-function OvKpi({ label, value, sub }) {
-    return (
-        <div className="card kpi">
-            <div className="kpi-top"><span className="kpi-lbl">{t(label)}</span></div>
-            <div className="val">{value}</div>
-            <div className="sub">{sub || <>&nbsp;</>}</div>
-        </div>
-    );
-}
-
-function Overview({ ov, dayLabel }) {
+function OverviewView({ ov, dayLabel, showFinance }) {
     const funnel = [
-        { label: 'Web Orders', v: ov.web, color: '#5b2a86' },
-        { label: 'Incomplete', v: ov.incomplete, color: '#a678d8' },
-        { label: 'Processing', v: ov.processing, color: '#7a4bb3' },
+        { label: 'Web Orders', v: ov.web || 0, color: '#5b2a86' },
+        { label: 'Incomplete', v: ov.incomplete || 0, color: '#a678d8' },
+        { label: 'Processing', v: ov.processing || 0, color: '#2563EB' },
     ];
     const fMax = Math.max(1, ...funnel.map((f) => f.v));
     const counts = [
-        { label: 'Created', v: ov.received, color: '#2563eb' },
-        { label: 'Sent to Courier', v: ov.sent, color: '#16a34a' },
+        { label: 'Created', v: ov.received || 0, color: '#2563eb' },
+        { label: 'Sent to Courier', v: ov.sent || 0, color: '#16a34a' },
     ];
     const cMax = Math.max(1, ...counts.map((c) => c.v));
-    const barRow = (f, max) => (
-        <div className="funnel-row" key={f.label}>
-            <span style={{ width: 130 }}>{t(f.label)}</span>
-            <div className="funnel-track"><div className="funnel-bar" style={{ width: `${(f.v / max) * 100}%`, background: f.color }} /></div>
-            <b>{f.v}</b>
-        </div>
-    );
+
+    const cards = [
+        { label: 'Orders Received', val: fmtNum(ov.received), sub: dayLabel, href: '/orders' },
+        { label: 'Approved Orders', val: fmtNum(ov.approved), sub: t('Processing + Shipped + Delivered'), href: '/orders' },
+        { label: 'Processing', val: fmtNum(ov.processing), href: '/orders?status=Processing' },
+        { label: 'Shipped', val: fmtNum(ov.shipped), href: '/delivery/parcels' },
+        { label: 'Delivered', val: fmtNum(ov.delivered), href: '/orders?status=Delivered' },
+        { label: 'Cancelled', val: fmtNum(ov.cancelled), sub: `${toLocaleDigits(ov.cancelled_pct || 0)}% ${t('of total')}`, href: '/orders?status=Cancelled' },
+        { label: 'Return', val: fmtNum(ov.returned), href: '/orders?status=Returned' },
+        ...(showFinance
+            ? [
+                { label: 'Revenue', val: fmtMoney(ov.revenue), sub: t('Delivered orders only'), href: '/reports/order' },
+                { label: 'Profit', val: fmtMoney(ov.profit), sub: t('Estimated'), negative: Number(ov.profit || 0) < 0, href: '/reports' },
+                { label: 'Ad Spend', val: fmtMoney(ov.ad_spend), href: '/ads' },
+                { label: 'Courier Cost', val: fmtMoney(ov.courier_cost), sub: dayLabel, href: '/delivery/ledger' },
+                { label: 'Pending COD', val: fmtMoney(ov.pending_cod), sub: t('COD receivable'), href: '/delivery/ledger' },
+            ]
+            : []),
+    ];
+
     return (
         <>
-            <div className="kpi-grid">
-                <OvKpi label="Orders Received" value={String(ov.received)} sub={dayLabel} />
-                <OvKpi label="Approved Orders" value={String(ov.approved)} sub={t('Processing + Shipped + Delivered')} />
-                <OvKpi label="Processing" value={String(ov.processing)} />
-                <OvKpi label="Shipped" value={String(ov.shipped)} />
-                <OvKpi label="Delivered" value={String(ov.delivered)} />
-                <OvKpi label="Cancelled" value={String(ov.cancelled)} sub={`${ov.cancelled_pct}% ${t('of total')}`} />
-                <OvKpi label="Return" value={String(ov.returned)} />
-                <OvKpi label="Revenue" value={fmt(ov.revenue)} sub={<Delta k={{ pct: ov.revenue_pct, prev: ov.revenue_prev }} money />} />
-                <OvKpi label="Profit" value={fmt(ov.profit)} sub={t('Estimated')} />
-                <OvKpi label="Ad Spend" value={fmt(ov.ad_spend)} sub={t('No ad accounts connected')} />
-                <OvKpi label="Courier Cost" value={fmt(ov.courier_cost)} sub={dayLabel} />
-                <OvKpi label="Pending COD" value={fmt(ov.pending_cod)} sub={t('COD receivable')} />
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: 12 }}>
+                {cards.map((c) => (
+                    <Link
+                        key={c.label}
+                        href={c.href}
+                        className="sdx-card"
+                        style={{ textDecoration: 'none', color: 'var(--ink)', display: 'flex', flexDirection: 'column', gap: 4 }}
+                    >
+                        <span style={{ fontSize: 12, color: 'var(--mut)', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>{t(c.label)}</span>
+                            <ArrowUpRight size={13} aria-hidden="true" />
+                        </span>
+                        <strong className="sdx-num" style={{ fontSize: 23, color: c.negative ? 'var(--bad)' : 'var(--ink)' }}>
+                            {c.val}
+                        </strong>
+                        <span style={{ fontSize: 11.5, color: 'var(--mut)' }}>{c.sub || '\u00A0'}</span>
+                    </Link>
+                ))}
             </div>
-            <div className="dash-2col">
-                <div className="card">
-                    <h3>{t('Order Funnel')}</h3>
-                    <div className="card-sub">{dayLabel} · {t('Web orders only')}</div>
-                    <div style={{ marginTop: 10 }}>{funnel.map((f) => barRow(f, fMax))}</div>
+
+            <div className="sdx-2col">
+                <div className="sdx-card">
+                    <h3 style={{ margin: '0 0 4px', fontSize: 15.5 }}>{t('Order Funnel')}</h3>
+                    <p className="sdx-card-sub">{dayLabel} · {t('Web orders only')}</p>
+                    <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        {funnel.map((f) => (
+                            <div key={f.label} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                                <span style={{ width: 110, flexShrink: 0 }}>{t(f.label)}</span>
+                                <div className="sdx-bar-track" style={{ flex: 1, height: 10 }}>
+                                    <div className="sdx-bar-fill" style={{ width: `${(f.v / fMax) * 100}%`, background: f.color }} />
+                                </div>
+                                <strong className="sdx-num">{fmtNum(f.v)}</strong>
+                            </div>
+                        ))}
+                    </div>
                 </div>
-                <div className="card">
-                    <h3>{t('Order Counts')}</h3>
-                    <div className="card-sub">{dayLabel}</div>
-                    <div style={{ marginTop: 10 }}>{counts.map((f) => barRow(f, cMax))}</div>
+
+                <div className="sdx-card">
+                    <h3 style={{ margin: '0 0 4px', fontSize: 15.5 }}>{t('Order Counts')}</h3>
+                    <p className="sdx-card-sub">{dayLabel}</p>
+                    <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        {counts.map((f) => (
+                            <div key={f.label} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                                <span style={{ width: 110, flexShrink: 0 }}>{t(f.label)}</span>
+                                <div className="sdx-bar-track" style={{ flex: 1, height: 10 }}>
+                                    <div className="sdx-bar-fill" style={{ width: `${(f.v / cMax) * 100}%`, background: f.color }} />
+                                </div>
+                                <strong className="sdx-num">{fmtNum(f.v)}</strong>
+                            </div>
+                        ))}
+                    </div>
                 </div>
             </div>
         </>
@@ -388,162 +1171,377 @@ function Overview({ ov, dayLabel }) {
 }
 
 function DecisionView({ dc }) {
-    const verdict = dc.verdict === 'major' ? 'Major rule breach: act now' : dc.verdict === 'some' ? 'Some rules need attention' : 'No major rule breach';
+    const verdict = dc?.verdict === 'major'
+        ? 'Major rule breach: act now'
+        : dc?.verdict === 'some'
+            ? 'Some rules need attention'
+            : 'No major rule breach';
+
     return (
-        <div className="card decision-box">
-            <h3>{t('Decision Box')}</h3>
-            <div className="conf-wrap">
-                <Donut size={150} stroke={16} parts={[{ v: dc.confidence, color: '#411550' }, { v: 100 - dc.confidence, color: '#e9d5ff' }]} />
-                <div className="conf-num">{dc.confidence}%</div>
+        <div className="sdx-card" style={{ textAlign: 'center', padding: '32px 20px' }}>
+            <h3 style={{ margin: '0 0 16px' }}>{t('Decision Box')}</h3>
+            <div style={{ display: 'inline-block', position: 'relative' }}>
+                <Donut
+                    size={150}
+                    stroke={16}
+                    parts={[
+                        { v: Number(dc?.confidence || 0), color: 'var(--sn-acc)' },
+                        { v: Math.max(0, 100 - Number(dc?.confidence || 0)), color: 'var(--donut-track)' },
+                    ]}
+                />
+                <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                    <span className="sdx-num" style={{ fontSize: 28, fontWeight: 800 }}>
+                        {toLocaleDigits(`${dc?.confidence ?? 0}%`)}
+                    </span>
+                    <span style={{ fontSize: 11, color: 'var(--mut)', fontWeight: 700 }}>{t('Confidence')}</span>
+                </div>
             </div>
-            <div className="conf-lbl">{t('Confidence')}</div>
-            <p style={{ marginTop: 12 }}>{t('How much of today\'s rules are working properly (orders, stock and courier together).')}</p>
-            <div className="verdict">{t(verdict)}</div>
-            <div className="sub" style={{ fontSize: 13, color: 'var(--mut)' }}>
-                {dc.breaching} / {dc.live_rules} {t('rules need attention')} · {dc.open_tasks} {t('open tasks')} · {dc.critical_open} {t('critical')}
+            <p style={{ marginTop: 14, color: 'var(--mut)', fontSize: 13.5 }}>
+                {t('How much of today\'s rules are working properly (orders, stock and courier together).')}
+            </p>
+            <div style={{ fontSize: 17, fontWeight: 700, margin: '8px 0 4px' }}>{t(verdict)}</div>
+            <div style={{ fontSize: 13, color: 'var(--mut)' }} className="sdx-num">
+                {fmtNum(dc?.breaching)} / {fmtNum(dc?.live_rules)} {t('rules need attention')} · {fmtNum(dc?.open_tasks)} {t('open tasks')} · {fmtNum(dc?.critical_open)} {t('critical')}
             </div>
-            <p style={{ marginTop: 16 }}><a className="btn pri" href="/work-inbox/control">{t('Open Work Inbox')}</a></p>
+            <div style={{ marginTop: 16 }}>
+                <Link className="btn pri" href="/work-inbox/control">{t('Open Work Inbox')}</Link>
+            </div>
         </div>
     );
 }
 
 function OperationsView({ ops }) {
-    const pillFor = (st) => st === 'Pending' ? 'amber' : st === 'Processing' ? 'blue' : '';
+    const stuck = Array.isArray(ops?.stuck) ? ops.stuck : [];
+    const courierRows = Array.isArray(ops?.courier_rows) ? ops.courier_rows : [];
+    const couriers = Array.isArray(ops?.couriers) ? ops.couriers : [];
+
     return (
         <>
-            <div className="card" style={{ marginBottom: 18 }}>
-                <h3>{t('Stuck Orders')}</h3>
-                <div className="card-sub">{t('Open a box to see the work in Work Inbox')}</div>
-                <div className="stuck-grid">
-                    {ops.stuck.map((s) => {
-                        const href = s.rules ? `/work-inbox/control?rule=${s.rules.join(',')}` : (s.assignee ? `/work-inbox/control?assignee=${s.assignee}` : '/work-inbox/control');
+            <div className="sdx-card">
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Stuck Orders')}</h3>
+                        <p className="sdx-card-sub">{t('Open a box to see the work in Work Inbox')}</p>
+                    </div>
+                    <Link href="/work-inbox/control" className="sdx-link-inline">
+                        <span>{t('Open Work Inbox')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                </div>
+                <div className="sdx-triage-grid">
+                    {stuck.map((s) => {
+                        const href = s.rules
+                            ? `/work-inbox/control?rule=${s.rules.join(',')}`
+                            : s.assignee
+                                ? `/work-inbox/control?assignee=${s.assignee}`
+                                : '/work-inbox/control';
                         return (
-                            <a key={s.label} className="stuck" href={href}>
-                                <span className="stuck-n">{s.count}</span>
-                                <span className="stuck-l">{t(s.label)}</span>
-                            </a>
+                            <Link key={s.label} className="sdx-triage-card tone-warn" href={href}>
+                                <div className="sdx-triage-head">
+                                    <span>{t(s.label)}</span>
+                                    <ArrowUpRight size={14} aria-hidden="true" />
+                                </div>
+                                <div className="sdx-triage-val sdx-num">{fmtNum(s.count)}</div>
+                            </Link>
                         );
                     })}
                 </div>
             </div>
-            <div className="card">
-                <h3>{t('Courier Table - Orders Not Sent To Courier')}</h3>
-                <div className="card-sub">{ops.not_sent_total} {t('orders waiting')}{ops.couriers.length > 0 ? ` · ${ops.couriers.join(', ')}` : ''}</div>
-                <table className="tbl">
-                    <thead><tr><th>{t('Invoice')}</th><th>{t('Customer')}</th><th>{t('Courier')}</th><th>{t('Status')}</th></tr></thead>
-                    <tbody>
-                        {ops.courier_rows.map((r) => (
-                            <tr key={r.invoice}><td className="b">{r.invoice}</td><td>{r.name}</td><td>{r.courier}</td><td><span className={`pill ${pillFor(r.status)}`}>{t(r.status)}</span></td></tr>
-                        ))}
-                        {ops.courier_rows.length === 0 && <tr><td colSpan="4" className="mut">{t('No orders are waiting')}</td></tr>}
-                    </tbody>
-                </table>
+
+            <div className="sdx-card">
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Courier Table - Orders Not Sent To Courier')}</h3>
+                        <p className="sdx-card-sub">
+                            {fmtNum(ops?.not_sent_total)} {t('orders waiting')}
+                            {couriers.length > 0 ? ` · ${couriers.join(', ')}` : ''}
+                        </p>
+                    </div>
+                    <Link href="/delivery/ready" className="sdx-link-inline">
+                        <span>{t('Ready to Ship')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                </div>
+                <div className="tbl-wrap">
+                    <table className="tbl">
+                        <thead>
+                            <tr>
+                                <th>{t('Invoice')}</th>
+                                <th>{t('Customer')}</th>
+                                <th>{t('Courier')}</th>
+                                <th>{t('Status')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {courierRows.map((r) => (
+                                <tr key={r.invoice}>
+                                    <td className="b sdx-mono">{r.invoice}</td>
+                                    <td>{r.name}</td>
+                                    <td>{r.courier}</td>
+                                    <td>{t(r.status)}</td>
+                                </tr>
+                            ))}
+                            {courierRows.length === 0 && (
+                                <tr>
+                                    <td colSpan="4" className="mut">{t('No orders are waiting')}</td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </>
     );
 }
 
 function ProductsView({ prod, rangeLabel }) {
-    const max = Math.max(1, ...prod.top.map((p) => p.qty));
+    const top = Array.isArray(prod?.top) ? prod.top : [];
+    const lowRows = Array.isArray(prod?.low_rows) ? prod.low_rows : [];
+    const max = Math.max(1, ...top.map((p) => Number(p.qty) || 0));
+
     return (
-        <div className="dash-2col">
-            <div className="card">
-                <h3>{t('Top Selling Products')}</h3>
-                <div className="card-sub">{rangeLabel}</div>
-                <div style={{ marginTop: 10 }}>
-                    {prod.top.map((p) => (
-                        <div className="bar-row" key={p.name}>
-                            <span className="bar-l">{p.name}</span>
-                            <span className="bar-track"><span className="bar-fill" style={{ width: `${Math.max(3, (p.qty / max) * 100)}%` }} /></span>
-                            <b>{p.qty}</b>
+        <div className="sdx-2col">
+            <div className="sdx-card">
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Top Selling Products')}</h3>
+                        <p className="sdx-card-sub">{rangeLabel}</p>
+                    </div>
+                    <Link href="/reports/product" className="sdx-link-inline">
+                        <span>{t('Product Report')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {top.map((p) => (
+                        <div key={p.name} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                            <span style={{ width: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+                            <div className="sdx-bar-track" style={{ flex: 1, height: 9 }}>
+                                <div className="sdx-bar-fill" style={{ width: `${Math.max(3, (Number(p.qty || 0) / max) * 100)}%` }} />
+                            </div>
+                            <strong className="sdx-num">{fmtNum(p.qty)}</strong>
                         </div>
                     ))}
-                    {prod.top.length === 0 && <div className="mut">{t('No products sold in this period')}</div>}
+                    {top.length === 0 && <div className="mut">{t('No products sold in this period')}</div>}
                 </div>
             </div>
-            <div className="card">
-                <h3>{t('Low And Dead Stock')}</h3>
-                <div className="card-sub">{prod.low_total_stock} {t('in stock')} · {prod.low_count} {t('at or below alert level')} · {prod.total_sold} {t('sold all time')}</div>
-                <table className="tbl" style={{ marginTop: 10 }}>
-                    <thead><tr><th>{t('Product')}</th><th>{t('Stock')}</th><th>{t('Sold')}</th></tr></thead>
-                    <tbody>
-                        {prod.low_rows.map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.stock}</td><td>{r.sold}</td></tr>)}
-                        {prod.low_rows.length === 0 && <tr><td colSpan="3" className="mut">{t('No low stock products')}</td></tr>}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    );
-}
 
-function MarketingView({ mkt }) {
-    const pMax = Math.max(1, ...mkt.profit_days.map((d) => Math.abs(d.profit)));
-    const hourLabel = (h) => `${((h + 11) % 12) + 1}${h < 12 ? 'a' : 'p'}`;
-    return (
-        <div className="dash-2col">
-            <div className="card">
-                <h3>{t('Ad Spend Vs Profit')}</h3>
-                <div className="card-sub">{t('No campaign data')}</div>
-                <div style={{ marginTop: 10 }}>
-                    {mkt.profit_days.map((d) => (
-                        <div className="bar-row" key={d.label}>
-                            <span className="bar-l">{d.label}</span>
-                            <span className="bar-track"><span className="bar-fill" style={{ width: `${Math.max(3, (Math.abs(d.profit) / pMax) * 100)}%` }} /></span>
-                            <b>{fmt(d.profit)}</b>
-                        </div>
-                    ))}
+            <div className="sdx-card">
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Low And Dead Stock')}</h3>
+                        <p className="sdx-card-sub">
+                            {fmtNum(prod?.low_total_stock)} {t('in stock')} · {fmtNum(prod?.low_count)} {t('at or below alert level')} · {fmtNum(prod?.total_sold)} {t('sold all time')}
+                        </p>
+                    </div>
+                    <Link href="/inventory/products" className="sdx-link-inline">
+                        <span>{t('Products')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
                 </div>
-                <div className="sub" style={{ fontSize: 13, color: 'var(--mut)', marginTop: 12 }}>
-                    {t('Ad Spend')} {fmt(mkt.ad_spend)} · {t('Revenue from ads')} {fmt(mkt.ad_revenue)} · {t('True ROAS')} -
-                </div>
-            </div>
-            <div className="card">
-                <h3>{t('Hourly Order Heatmap')}</h3>
-                <div className="card-sub">{t(mkt.heatmap_weekday)} · {t('orders per hour')}</div>
-                <div className="hm-grid">
-                    {mkt.heatmap_hours.map((n, h) => (
-                        <div key={h} className={`hm-cell ${n === 0 ? '' : n === 1 ? 'h1' : n <= 3 ? 'h2' : 'h3'}`}>{hourLabel(h)}{n > 0 ? ` · ${n}` : ''}</div>
-                    ))}
-                </div>
-            </div>
-        </div>
-    );
-}
-
-function TeamView({ team, rangeLabel }) {
-    const c = team.customers;
-    return (
-        <div className="dash-2col">
-            <div className="card">
-                <h3>{t('Agent Performance')}</h3>
-                <div className="card-sub">{rangeLabel}</div>
-                <div className="tbl-wrap" style={{ marginTop: 10 }}>
+                <div className="tbl-wrap">
                     <table className="tbl">
-                        <thead><tr><th>#</th><th>{t('Agent')}</th><th>{t('Processed')}</th><th>{t('Processing')}</th><th>{t('Revenue')}</th></tr></thead>
+                        <thead>
+                            <tr>
+                                <th>{t('Product')}</th>
+                                <th style={{ textAlign: 'right' }}>{t('Stock')}</th>
+                                <th style={{ textAlign: 'right' }}>{t('Sold')}</th>
+                            </tr>
+                        </thead>
                         <tbody>
-                            {team.agents.map((a) => (
-                                <tr key={a.rank + a.name}><td>{a.rank}</td><td>{a.name}</td><td>{a.processed}</td><td>{a.processing_pct}%</td><td>{fmt(a.revenue)}</td></tr>
+                            {lowRows.map((r) => (
+                                <tr key={r.name}>
+                                    <td>{r.name}</td>
+                                    <td style={{ textAlign: 'right', color: Number(r.stock) <= 5 ? 'var(--bad)' : 'inherit' }} className="sdx-num">{fmtNum(r.stock)}</td>
+                                    <td style={{ textAlign: 'right' }} className="sdx-num">{fmtNum(r.sold)}</td>
+                                </tr>
                             ))}
-                            {team.agents.length === 0 && <tr><td colSpan="5" className="mut">{t('No processed orders in this period')}</td></tr>}
+                            {lowRows.length === 0 && (
+                                <tr>
+                                    <td colSpan="3" className="mut">{t('No low stock products')}</td>
+                                </tr>
+                            )}
                         </tbody>
                     </table>
                 </div>
             </div>
-            <div className="card">
-                <h3>{t('Customer Details')}</h3>
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 24, marginTop: 12 }}>
-                    <Donut size={170} stroke={26} parts={[
-                        { v: c.repeat, color: '#411550' },
-                        { v: c.one, color: '#a855f7' },
-                        { v: c.none, color: '#e9d5ff' },
-                    ]} />
-                    <div style={{ fontSize: 13.5 }}>
-                        <div style={{ marginBottom: 8 }}><span className="legend-dot" style={{ background: '#411550' }} />{t('Repeat')} ({c.repeat})</div>
-                        <div style={{ marginBottom: 8 }}><span className="legend-dot" style={{ background: '#a855f7' }} />{t('One order')} ({c.one})</div>
-                        <div style={{ marginBottom: 14 }}><span className="legend-dot" style={{ background: '#e9d5ff' }} />{t('No orders yet')} ({c.none})</div>
-                        <div>{t('Repeat customers')} - {c.repeat}</div>
-                        <div style={{ marginTop: 4 }}>{t('Repeat rate')} - {c.repeat_rate}%</div>
-                        <div style={{ marginTop: 4 }}>{t('District')}: {c.district_label === 'Unknown' ? t('Unknown') : c.district_label} - {c.district_count}</div>
+        </div>
+    );
+}
+
+function MarketingView({ mkt, showFinance }) {
+    const profitDays = Array.isArray(mkt?.profit_days) ? mkt.profit_days : [];
+    const pMax = Math.max(1, ...profitDays.map((d) => Math.abs(Number(d.profit) || 0)));
+    const heatmapHours = Array.isArray(mkt?.heatmap_hours) ? mkt.heatmap_hours : [];
+    const hourLabel = (h) => `${((h + 11) % 12) + 1}${h < 12 ? 'a' : 'p'}`;
+
+    return (
+        <div className="sdx-2col">
+            <div className="sdx-card">
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Ad Spend Vs Profit')}</h3>
+                        <p className="sdx-card-sub">
+                            {showFinance
+                                ? `${t('Ad Spend')} ${fmtMoney(mkt?.ad_spend)} · ${t('Revenue from ads')} ${fmtMoney(mkt?.ad_revenue)}`
+                                : t('Daily trend')}
+                        </p>
+                    </div>
+                    <Link href="/ads/ad-profit" className="sdx-link-inline">
+                        <span>{t('Ad Profit')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    {profitDays.map((d) => {
+                        const neg = Number(d.profit || 0) < 0;
+                        return (
+                            <div key={d.label} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                                <span style={{ width: 64, flexShrink: 0 }}>{toLocaleDigits(d.label)}</span>
+                                <div className="sdx-bar-track" style={{ flex: 1, height: 9 }}>
+                                    <div
+                                        className="sdx-bar-fill"
+                                        style={{
+                                            width: `${Math.max(3, (Math.abs(Number(d.profit || 0)) / pMax) * 100)}%`,
+                                            background: neg ? 'var(--bad)' : 'var(--ok)',
+                                        }}
+                                    />
+                                </div>
+                                <strong className="sdx-num" style={{ color: neg ? 'var(--bad)' : 'var(--ink)' }}>
+                                    {fmtMoney(d.profit)}
+                                </strong>
+                            </div>
+                        );
+                    })}
+                    {profitDays.length === 0 && <div className="mut">{t('No campaign data')}</div>}
+                </div>
+            </div>
+
+            <div className="sdx-card">
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Hourly Order Heatmap')}</h3>
+                        <p className="sdx-card-sub">{t(mkt?.heatmap_weekday || 'Today')} · {t('orders per hour')}</p>
+                    </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6, marginTop: 8 }}>
+                    {heatmapHours.map((n, h) => (
+                        <div
+                            key={h}
+                            className="sdx-num"
+                            style={{
+                                borderRadius: 8,
+                                padding: '8px 4px',
+                                fontSize: 11,
+                                textAlign: 'center',
+                                border: '1px solid var(--line)',
+                                background: n === 0 ? 'var(--track-bg)' : n <= 4 ? 'var(--chip)' : n <= 11 ? 'var(--sn-acc-soft)' : 'var(--sn-acc)',
+                                color: n > 11 ? '#ffffff' : 'var(--ink)',
+                                fontWeight: n > 0 ? 700 : 400,
+                            }}
+                        >
+                            {toLocaleDigits(hourLabel(h))}
+                            {n > 0 ? ` · ${fmtNum(n)}` : ''}
+                        </div>
+                    ))}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function TeamView({ team, rangeLabel, showFinance }) {
+    const c = team?.customers || { repeat: 0, one: 0, none: 0, repeat_rate: 0, district_label: 'Unknown', district_count: 0 };
+    const agents = Array.isArray(team?.agents) ? team.agents : [];
+
+    return (
+        <div className="sdx-2col">
+            <div className="sdx-card">
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Agent Performance')}</h3>
+                        <p className="sdx-card-sub">{rangeLabel}</p>
+                    </div>
+                    <Link href="/reports/employee" className="sdx-link-inline">
+                        <span>{t('Employee Report')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                </div>
+                <div className="tbl-wrap">
+                    <table className="tbl">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>{t('Agent')}</th>
+                                <th style={{ textAlign: 'right' }}>{t('Processed')}</th>
+                                <th style={{ textAlign: 'right' }}>{t('Processing')}</th>
+                                {showFinance && <th style={{ textAlign: 'right' }}>{t('Revenue')}</th>}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {agents.map((a) => (
+                                <tr key={`${a.rank}-${a.name}`}>
+                                    <td className="sdx-num">{fmtNum(a.rank)}</td>
+                                    <td>{a.name}</td>
+                                    <td style={{ textAlign: 'right' }} className="sdx-num">{fmtNum(a.processed)}</td>
+                                    <td style={{ textAlign: 'right' }} className="sdx-num">{toLocaleDigits(`${a.processing_pct}%`)}</td>
+                                    {showFinance && <td style={{ textAlign: 'right' }} className="sdx-num">{fmtMoney(a.revenue)}</td>}
+                                </tr>
+                            ))}
+                            {agents.length === 0 && (
+                                <tr>
+                                    <td colSpan={showFinance ? 5 : 4} className="mut">{t('No processed orders in this period')}</td>
+                                </tr>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div className="sdx-card">
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Customer Details')}</h3>
+                        <p className="sdx-card-sub">{t('Repeat vs one-time buyers')}</p>
+                    </div>
+                    <Link href="/customers" className="sdx-link-inline">
+                        <span>{t('Customer List')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                </div>
+                <div className="sdx-src-layout">
+                    <Donut
+                        size={156}
+                        stroke={22}
+                        parts={[
+                            { v: c.repeat, color: '#411550' },
+                            { v: c.one, color: '#a855f7' },
+                            { v: c.none, color: 'var(--donut-track)' },
+                        ]}
+                    />
+                    <div className="sdx-src-list">
+                        <div className="sdx-src-row">
+                            <span>{t('Repeat')}</span>
+                            <strong className="sdx-num">{fmtNum(c.repeat)}</strong>
+                        </div>
+                        <div className="sdx-src-row">
+                            <span>{t('One order')}</span>
+                            <strong className="sdx-num">{fmtNum(c.one)}</strong>
+                        </div>
+                        <div className="sdx-src-row">
+                            <span>{t('No orders yet')}</span>
+                            <strong className="sdx-num">{fmtNum(c.none)}</strong>
+                        </div>
+                        <div className="sdx-src-row" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+                            <span>{t('Repeat rate')}</span>
+                            <strong className="sdx-num">{toLocaleDigits(`${c.repeat_rate}%`)}</strong>
+                        </div>
+                        <div className="sdx-src-row">
+                            <span>{t('Top District')}</span>
+                            <strong className="sdx-num">
+                                {c.district_label === 'Unknown' ? t('Unknown') : c.district_label} ({fmtNum(c.district_count)})
+                            </strong>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -551,49 +1549,122 @@ function TeamView({ team, rangeLabel }) {
     );
 }
 
-function ActivityView({ act, my }) {
+function ActivityView({ act, my, showFinance }) {
+    const [earn, setEarn] = useState(null);
+    const [earnBusy, setEarnBusy] = useState(false);
+
+    const loadEarn = () => {
+        setEarnBusy(true);
+        fetch('/dashboard/earnings', { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
+            .then((r) => r.json())
+            .then((j) => { setEarn(j); setEarnBusy(false); })
+            .catch(() => setEarnBusy(false));
+    };
+
+    const feed = Array.isArray(act?.feed) ? act.feed : [];
+
     return (
-        <div className="dash-2col">
-            <div className="card">
-                <h3>{t('Live Activity Feed')}</h3>
-                <div style={{ marginTop: 6 }}>
-                    {act.feed.map((a, i) => (
-                        <div className="feed-it" key={i}>
+        <div className="sdx-2col">
+            <div className="sdx-card">
+                <div className="sdx-card-head">
+                    <div>
+                        <h3>{t('Live Activity Feed')}</h3>
+                        <p className="sdx-card-sub">{t('Latest shop events and notes')}</p>
+                    </div>
+                    <Link href="/orders" className="sdx-link-inline">
+                        <span>{t('Order List')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                </div>
+                <div>
+                    {feed.map((a, i) => (
+                        <div key={i} style={{ padding: '10px 0', borderBottom: i === feed.length - 1 ? 'none' : '1px solid var(--line)', fontSize: 13.5 }}>
                             <div>{a.text}</div>
-                            <div className="feed-when">{a.invoice} · {a.when}</div>
+                            <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 2 }} className="sdx-mono">
+                                {a.invoice} · {a.when}
+                            </div>
                         </div>
                     ))}
-                    {act.feed.length === 0 && <div className="mut" style={{ padding: '10px 0' }}>{t('No activity yet')}</div>}
+                    {feed.length === 0 && <div className="mut">{t('No activity yet')}</div>}
                 </div>
             </div>
-            <div>
-                <div className="card" style={{ marginBottom: 18 }}>
-                    <h3>{t('Orders by Date Basis')}</h3>
-                    <div className="kpi" style={{ padding: '10px 0 0' }}>
-                        <div className="kpi-lbl">{t('Total Orders')}</div>
-                        <div className="val">{Math.round(my.kpis.orders.value)}</div>
-                        <div className="sub"><Delta k={my.kpis.orders} /></div>
-                        <div className="kpi-lbl" style={{ marginTop: 12 }}>{t('Total Sales')}</div>
-                        <div className="val">{fmt(my.kpis.revenue.value)}</div>
-                        <div className="sub"><Delta k={my.kpis.revenue} money /></div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div className="sdx-card">
+                    <div className="sdx-card-head">
+                        <div>
+                            <h3>{t('Earning Reports')}</h3>
+                            <p className="sdx-card-sub">{t('Monthly breakdown for this year')}</p>
+                        </div>
                     </div>
-                </div>
-                <div className="card" style={{ marginBottom: 18 }}>
-                    <h3>{t('Web Orders / Incomplete')}</h3>
-                    {act.web_day + act.inc_day === 0 ? (
-                        <div className="mut" style={{ marginTop: 8 }}>{t('No web orders in this period')}</div>
+                    {!earn ? (
+                        <div className="dashed-empty">
+                            <p style={{ margin: '0 0 12px' }}>
+                                {t('This report is loaded only when you ask for it. Press the button to load this year\'s earnings.')}
+                            </p>
+                            <button
+                                type="button"
+                                className="btn pri"
+                                onClick={loadEarn}
+                                disabled={earnBusy}
+                            >
+                                {earnBusy ? t('Loading...') : t('Load Earning Reports')}
+                            </button>
+                        </div>
                     ) : (
-                        <div style={{ marginTop: 8, fontSize: 13.5 }}>
-                            <div>{t('Web Orders')}: <b>{act.web_day}</b></div>
-                            <div style={{ marginTop: 4 }}>{t('Incomplete Orders')}: <b>{act.inc_day}</b></div>
+                        <div className="tbl-wrap">
+                            <table className="tbl">
+                                <thead>
+                                    <tr>
+                                        <th>{t('Month')} {toLocaleDigits(earn.year)}</th>
+                                        {showFinance && <th style={{ textAlign: 'right' }}>{t('Revenue')}</th>}
+                                        {showFinance && <th style={{ textAlign: 'right' }}>{t('Profit')}</th>}
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {(earn.months || []).filter((m) => m.revenue > 0 || m.profit !== 0).map((m) => (
+                                        <tr key={m.label}>
+                                            <td>{m.label}</td>
+                                            {showFinance && <td style={{ textAlign: 'right' }} className="sdx-num">{fmtMoney(m.revenue)}</td>}
+                                            {showFinance && (
+                                                <td style={{ textAlign: 'right', color: Number(m.profit) < 0 ? 'var(--bad)' : 'inherit' }} className="sdx-num">
+                                                    {fmtMoney(m.profit)}
+                                                </td>
+                                            )}
+                                        </tr>
+                                    ))}
+                                    {(earn.months || []).every((m) => m.revenue === 0 && m.profit === 0) && (
+                                        <tr><td colSpan={showFinance ? 3 : 1} className="mut">{t('No earnings recorded this year yet.')}</td></tr>
+                                    )}
+                                </tbody>
+                            </table>
                         </div>
                     )}
                 </div>
-                <div className="card">
-                    <h3>{t('Order Counts')}</h3>
-                    <div style={{ marginTop: 8 }}>
-                        <div className="bar-row"><span className="bar-l">{t('Created')}</span><b>{act.created_day}</b></div>
-                        <div className="bar-row"><span className="bar-l">{t('Sent to Courier')}</span><b>{act.sent_day}</b></div>
+
+                <div className="sdx-card">
+                    <h3 style={{ margin: '0 0 8px', fontSize: 15.5 }}>{t('Daily Snapshot')}</h3>
+                    <div className="sdx-src-list">
+                        <div className="sdx-src-row">
+                            <span>{t('Web Orders')}</span>
+                            <strong className="sdx-num">{fmtNum(act?.web_day || 0)}</strong>
+                        </div>
+                        <div className="sdx-src-row">
+                            <span>{t('Incomplete Orders')}</span>
+                            <strong className="sdx-num">{fmtNum(act?.inc_day || 0)}</strong>
+                        </div>
+                        <div className="sdx-src-row">
+                            <span>{t('Created')}</span>
+                            <strong className="sdx-num">{fmtNum(act?.created_day || 0)}</strong>
+                        </div>
+                        <div className="sdx-src-row">
+                            <span>{t('Sent to Courier')}</span>
+                            <strong className="sdx-num">{fmtNum(act?.sent_day || 0)}</strong>
+                        </div>
+                        <div className="sdx-src-row" style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+                            <span>{t('Total Orders')} ({t(BASIS_LABELS[my?.basis] || 'Approved date')})</span>
+                            <strong className="sdx-num">{fmtNum(my?.kpis?.orders?.value || 0)}</strong>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -601,174 +1672,394 @@ function ActivityView({ act, my }) {
     );
 }
 
-export default function Dashboard({ my, history, ov, dc, ops, prod, mkt, team, act, billing }) {
+export default function Dashboard({
+    my = {},
+    history = null,
+    ov = {},
+    dc = {},
+    ops = {},
+    prod = {},
+    mkt = {},
+    team = {},
+    act = {},
+    billing = null,
+}) {
+    const pageProps = usePage().props || {};
+    const authUser = pageProps.auth?.user || {};
+    const permissions = pageProps.auth?.permissions;
+    const isOwnerOrAdmin = Boolean(authUser.is_owner || authUser.is_platform_admin || pageProps.viewAs);
+    const showFinance = isOwnerOrAdmin || hasModulePermission(permissions, 'finance', false) || hasModulePermission(permissions, 'reports', false);
+    const showOrders = isOwnerOrAdmin || hasModulePermission(permissions, 'orders', false);
+    const showReports = isOwnerOrAdmin || hasModulePermission(permissions, 'reports', false);
+    const showInventory = isOwnerOrAdmin || hasModulePermission(permissions, 'inventory', false);
+
+    const noStoreYet = shouldShowFirstTimeCreateStorefront({
+        sfMenu: pageProps.sfMenu,
+        storeSetup: pageProps.storeSetup,
+    });
+
     const [view, setView] = useState('My Dashboard');
     const [refreshing, setRefreshing] = useState(false);
     const [clock, setClock] = useState('--:--:--');
+
     useEffect(() => {
-        const f = () => setClock(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Dhaka', hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }).format(new Date()));
-        f();
-        const id = setInterval(f, 1000);
+        const updateClock = () => setClock(
+            new Intl.DateTimeFormat('en-US', {
+                timeZone: 'Asia/Dhaka',
+                hour: 'numeric',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true,
+            }).format(new Date()),
+        );
+        updateClock();
+        const id = setInterval(updateClock, 1000);
         return () => clearInterval(id);
     }, []);
+
     const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
-    // One date picker for a range or a single day (owner order
-    // 2026-12-10): click a day, then another day for a range; click
-    // the same day twice for a single date.
-    const committedFrom = useRef(my.from);
-    const committedTo = useRef(my.to);
+    const safeFrom = my?.from || todayIso;
+    const safeTo = my?.to || todayIso;
+
+    const committedFrom = useRef(safeFrom);
+    const committedTo = useRef(safeTo);
     const [pickerOpen, setPickerOpen] = useState(false);
     const [pickStart, setPickStart] = useState(null);
-    const [calMonth, setCalMonth] = useState(my.to.slice(0, 7));
+    const [calMonth, setCalMonth] = useState(safeTo.slice(0, 7));
     const pickerRef = useRef(null);
+
     useEffect(() => {
-        committedFrom.current = my.from; committedTo.current = my.to;
-    }, [my.from, my.to]);
+        committedFrom.current = safeFrom;
+        committedTo.current = safeTo;
+    }, [safeFrom, safeTo]);
+
     useEffect(() => {
         if (!pickerOpen) return undefined;
         const onDoc = (e) => { if (pickerRef.current && !pickerRef.current.contains(e.target)) setPickerOpen(false); };
         const onKey = (e) => { if (e.key === 'Escape') setPickerOpen(false); };
         document.addEventListener('mousedown', onDoc);
         document.addEventListener('keydown', onKey);
-        return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+        return () => {
+            document.removeEventListener('mousedown', onDoc);
+            document.removeEventListener('keydown', onKey);
+        };
     }, [pickerOpen]);
-    const navRange = (f, t) => {
-        committedFrom.current = f; committedTo.current = t;
+
+    const navRange = (f, toDate) => {
+        committedFrom.current = f;
+        committedTo.current = toDate;
         setPickStart(null);
         setPickerOpen(false);
         router.get('/dashboard', {
-            from: f, to: t,
-            ...(my.basis !== 'approved' ? { basis: my.basis } : {}),
+            from: f,
+            to: toDate,
+            ...(my?.basis && my.basis !== 'approved' ? { basis: my.basis } : {}),
         }, { preserveScroll: true });
     };
+
     const pickDay = (iso) => {
-        if (!pickStart) { setPickStart(iso); return; }
-        const [f, t] = pickStart <= iso ? [pickStart, iso] : [iso, pickStart];
-        navRange(f, t);
+        if (!pickStart) {
+            setPickStart(iso);
+            return;
+        }
+        const [f, toDate] = pickStart <= iso ? [pickStart, iso] : [iso, pickStart];
+        navRange(f, toDate);
     };
-    const fmtDay = (iso) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
-        .format(new Date(`${iso}T00:00:00Z`));
-    const rangeLabel = my.from === my.to ? fmtDay(my.from) : `${fmtDay(my.from)} – ${fmtDay(my.to)}`;
+
+    const fmtDay = (iso) => new Intl.DateTimeFormat('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+    }).format(new Date(`${iso}T00:00:00Z`));
+
+    const rangeLabel = safeFrom === safeTo ? fmtDay(safeFrom) : `${fmtDay(safeFrom)} – ${fmtDay(safeTo)}`;
+
     const calCells = () => {
         const [y, m] = calMonth.split('-').map(Number);
         const first = new Date(Date.UTC(y, m - 1, 1));
-        const lead = (first.getUTCDay() + 6) % 7; // Monday first
+        const lead = (first.getUTCDay() + 6) % 7;
         const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
         const cells = [];
         for (let i = 0; i < lead; i++) cells.push(null);
         for (let d = 1; d <= days; d++) cells.push(`${calMonth}-${String(d).padStart(2, '0')}`);
         return cells;
     };
+
     const shiftMonth = (n) => {
         const [y, m] = calMonth.split('-').map(Number);
         const dt = new Date(Date.UTC(y, m - 1 + n, 1));
         setCalMonth(dt.toISOString().slice(0, 7));
     };
+
     const addDaysIso = (iso, n) => {
         const dt = new Date(`${iso}T00:00:00Z`);
         dt.setUTCDate(dt.getUTCDate() + n);
         return dt.toISOString().slice(0, 10);
     };
-    // The ‹ › buttons shift the whole range by its own length.
+
     const shiftRange = (dir) => {
-        const len = my.days;
+        const len = Number(my?.days || 1);
         let f = addDaysIso(committedFrom.current, dir * len);
-        let t = addDaysIso(committedTo.current, dir * len);
-        if (t > todayIso) { t = todayIso; f = addDaysIso(todayIso, -(len - 1)); }
-        if (f !== committedFrom.current || t !== committedTo.current) navRange(f, t);
+        let toDate = addDaysIso(committedTo.current, dir * len);
+        if (toDate > todayIso) {
+            toDate = todayIso;
+            f = addDaysIso(todayIso, -(len - 1));
+        }
+        if (f !== committedFrom.current || toDate !== committedTo.current) navRange(f, toDate);
     };
-    // Today is always computed fresh from the clock - never from the inputs.
+
     const goToday = () => navRange(todayIso, todayIso);
     const goLastDays = (n) => navRange(addDaysIso(todayIso, -(n - 1)), todayIso);
-    const isTodayRange = my.from === todayIso && my.to === todayIso;
-    const hourlyToday = () => { setPickStart(null); setPickerOpen(false); };
+    const isTodayRange = safeFrom === safeTo || (Boolean(my?.is_today) && safeFrom === safeTo);
+    const activePreset = isTodayRange ? '1d' : Number(my?.days) === 7 ? '7d' : Number(my?.days) >= 28 ? '30d' : 'custom';
+
     const navBasis = (b) => router.get('/dashboard', {
-        ...(!isTodayRange ? { from: my.from, to: my.to } : {}),
+        ...(!isTodayRange ? { from: safeFrom, to: safeTo } : {}),
         ...(b !== 'approved' ? { basis: b } : {}),
     }, { preserveScroll: true });
+
+    const hero = useMemo(() => computeSellerHeroMetrics({ my, ov, billing, prod }), [my, ov, billing, prod]);
+    const stages = useMemo(() => buildOrderStageBreakdown(ov), [ov]);
+    const triage = useMemo(() => buildMorningTriage({
+        my,
+        ov,
+        dc,
+        ops,
+        prod,
+        billing,
+        sidebarCounts: pageProps.sidebarCounts || {},
+        permissions,
+        isOwnerOrAdmin,
+    }), [my, ov, dc, ops, prod, billing, pageProps.sidebarCounts, permissions, isOwnerOrAdmin]);
+
+    const checklist = useMemo(() => buildSellerSetupChecklist({
+        sfMenu: pageProps.sfMenu,
+        storeSetup: pageProps.storeSetup,
+        ops,
+        billing,
+        ov,
+    }), [pageProps.sfMenu, pageProps.storeSetup, ops, billing, ov]);
+
+    const visibleViews = useMemo(() => {
+        return VIEWS.filter((v) => {
+            if (v === 'Marketing') return isOwnerOrAdmin || hasModulePermission(permissions, 'marketing', false) || hasModulePermission(permissions, 'ads', false);
+            if (v === 'Products') return isOwnerOrAdmin || showInventory || showOrders;
+            if (v === 'Customers & Team') return isOwnerOrAdmin || hasModulePermission(permissions, 'customers', false);
+            return true;
+        });
+    }, [isOwnerOrAdmin, permissions, showInventory, showOrders]);
+
     return (
-        <AppLayout>
+        <AppLayout title={t('Dashboard')}>
             <Head title={t('Dashboard')} />
-            {/* The blocked (zero-balance) banner is NOT repeated here:
-                the AppLayout top strip already shows it on every page,
-                with the same Points & Billing link. */}
-            {billing && !billing.blocked && (billing.low || billing.ending_soon) && (
-                <div style={{ background: '#FFF6E0', border: '1px solid #F0D48A', color: '#7A5200', borderRadius: 10, padding: '12px 14px', marginBottom: 12, fontSize: 14 }}>
-                    <b>{t('Points are running low')}</b>: {billing.balance} {t('points left')}{billing.cycle_end ? ` · ${t('pack resets')} ${billing.cycle_end}` : ''}{billing.wallet_expires_at ? ` · ${t('wallet ends')} ${billing.wallet_expires_at}` : ''}. <a href="/billing" style={{ fontWeight: 700, color: '#7A5200', textDecoration: 'underline' }}>{t('Top up')}</a>
+
+            {noStoreYet ? (
+                <FirstTimeNoStoreView businessName={pageProps.auth?.business?.name} />
+            ) : (
+                <div className="sdx-shell">
+                    {billing && !billing.blocked && (billing.low || billing.ending_soon) && triage.billingAllowed && (
+                        <div className="sdx-points-alert" role="status">
+                            <span>
+                                <AlertTriangle size={15} style={{ display: 'inline', verticalAlign: -2, marginRight: 6 }} aria-hidden="true" />
+                                <strong>{t('Points are running low')}</strong>: {fmtNum(billing.balance)} {t('points left')}
+                                {billing.cycle_end ? ` · ${t('pack resets')} ${toLocaleDigits(billing.cycle_end)}` : ''}
+                                {billing.wallet_expires_at ? ` · ${t('wallet ends')} ${toLocaleDigits(fmtDay(String(billing.wallet_expires_at).slice(0, 10)))}` : ''}
+                            </span>
+                            <Link href="/billing" className="sdx-points-alert-link">{t('Top up')}</Link>
+                        </div>
+                    )}
+
+                    {/* Top Command Header */}
+                    <header className="sdx-header">
+                        <div className="sdx-greet-wrap">
+                            <div className="sdx-eyebrow">
+                                <span className="sdx-shop-name">{pageProps.auth?.business?.name || t('My Shop')}</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="sdx-mono">{t('DHAKA')} {clock}</span>
+                            </div>
+                            <h1 className="sdx-title">{t('Morning Command Desk')}</h1>
+                        </div>
+
+                        <div className="sdx-controls">
+                            <div className="sdx-preset-group" role="group" aria-label={t('Date range presets')}>
+                                <button
+                                    type="button"
+                                    className={`sdx-preset-btn ${activePreset === '1d' ? 'is-active' : ''}`}
+                                    onClick={goToday}
+                                >
+                                    {t('Today')}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`sdx-preset-btn ${activePreset === '7d' ? 'is-active' : ''}`}
+                                    onClick={() => goLastDays(7)}
+                                >
+                                    {t('Last 7 days')}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`sdx-preset-btn ${activePreset === '30d' ? 'is-active' : ''}`}
+                                    onClick={() => goLastDays(30)}
+                                >
+                                    {t('Last 30 days')}
+                                </button>
+                            </div>
+
+                            <button
+                                type="button"
+                                className="sdx-ctl"
+                                title={t('Previous period')}
+                                aria-label={t('Previous period')}
+                                onClick={() => shiftRange(-1)}
+                            >
+                                <ChevronLeft size={15} aria-hidden="true" />
+                            </button>
+
+                            <span ref={pickerRef} style={{ position: 'relative', display: 'inline-flex' }}>
+                                <button
+                                    type="button"
+                                    className="sdx-ctl"
+                                    aria-label={t('Select date or date range')}
+                                    onClick={() => { setCalMonth(safeTo.slice(0, 7)); setPickStart(null); setPickerOpen((o) => !o); }}
+                                >
+                                    <Calendar size={14} aria-hidden="true" />
+                                    <span className="sdx-num">{toLocaleDigits(rangeLabel)}</span>
+                                </button>
+
+                                {pickerOpen && (
+                                    <div className="sdx-picker-pop">
+                                        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10, gap: 6 }}>
+                                            <button type="button" className="sdx-ctl" style={{ height: 30, padding: '0 8px' }} onClick={() => shiftMonth(-1)}>
+                                                <ChevronLeft size={14} />
+                                            </button>
+                                            <strong style={{ flex: 1, textAlign: 'center', fontSize: 13 }}>
+                                                {new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${calMonth}-01T00:00:00Z`))}
+                                            </strong>
+                                            <button type="button" className="sdx-ctl" style={{ height: 30, padding: '0 8px' }} disabled={calMonth >= todayIso.slice(0, 7)} onClick={() => shiftMonth(1)}>
+                                                <ChevronRight size={14} />
+                                            </button>
+                                        </div>
+                                        <div className="sdx-cal-grid">
+                                            {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => (
+                                                <span key={d} style={{ fontSize: 11, fontWeight: 700, color: 'var(--mut)', padding: '2px 0' }}>{d}</span>
+                                            ))}
+                                            {calCells().map((iso, i) => {
+                                                if (!iso) return <span key={`x${i}`} />;
+                                                const future = iso > todayIso;
+                                                const inRange = pickStart ? iso === pickStart : (iso >= safeFrom && iso <= safeTo);
+                                                const edge = pickStart ? iso === pickStart : (iso === safeFrom || iso === safeTo);
+                                                return (
+                                                    <button
+                                                        key={iso}
+                                                        type="button"
+                                                        disabled={future}
+                                                        onClick={() => pickDay(iso)}
+                                                        className={`sdx-cal-day ${inRange ? 'in-range' : ''} ${edge ? 'is-edge' : ''}`}
+                                                    >
+                                                        {toLocaleDigits(Number(iso.slice(8)))}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                        <p style={{ margin: '10px 0 0', textAlign: 'center', fontSize: 11.5, color: 'var(--mut)' }}>
+                                            {pickStart
+                                                ? `${t('From')} ${fmtDay(pickStart)} - ${t('now click the end day (same day = single date)')}`
+                                                : t('Click a day, then another day for a range. Same day twice = single date.')}
+                                        </p>
+                                    </div>
+                                )}
+                            </span>
+
+                            <button
+                                type="button"
+                                className="sdx-ctl"
+                                title={t('Next period')}
+                                aria-label={t('Next period')}
+                                disabled={safeTo >= todayIso}
+                                onClick={() => shiftRange(1)}
+                            >
+                                <ChevronRight size={15} aria-hidden="true" />
+                            </button>
+
+                            <BasisSelect basis={my?.basis || 'approved'} onBasis={navBasis} />
+
+                            <button
+                                type="button"
+                                className="sdx-ctl"
+                                title={t('Refresh')}
+                                aria-label={t('Refresh')}
+                                disabled={refreshing}
+                                aria-busy={refreshing}
+                                onClick={() => router.reload({ onStart: () => setRefreshing(true), onFinish: () => setRefreshing(false) })}
+                            >
+                                <RefreshCw size={14} className={refreshing ? 'spin' : ''} aria-hidden="true" />
+                            </button>
+                        </div>
+                    </header>
+
+                    {/* Workspace Tabs */}
+                    <nav className="sdx-tabs" aria-label={t('Dashboard views')}>
+                        {visibleViews.map((v) => (
+                            <button
+                                key={v}
+                                type="button"
+                                className={`sdx-tab ${view === v ? 'is-active' : ''}`}
+                                onClick={() => setView(v)}
+                            >
+                                {t(v)}
+                            </button>
+                        ))}
+                    </nav>
+
+                    {/* Active View Content */}
+                    {view === 'My Dashboard' && (
+                        <MorningCommandDesk
+                            my={my}
+                            ov={ov}
+                            dc={dc}
+                            ops={ops}
+                            prod={prod}
+                            billing={billing}
+                            history={history}
+                            hero={hero}
+                            triage={triage}
+                            stages={stages}
+                            checklist={checklist}
+                            showFinance={showFinance}
+                            showOrders={showOrders}
+                            showReports={showReports}
+                            showInventory={showInventory}
+                            onBasis={navBasis}
+                            onHourlyToday={() => { setPickStart(null); setPickerOpen(false); }}
+                        />
+                    )}
+                    {view === 'Overview' && (
+                        <OverviewView
+                            ov={ov}
+                            dayLabel={my?.is_today ? t('Today') : t(my?.range_label || rangeLabel)}
+                            showFinance={showFinance}
+                        />
+                    )}
+                    {view === 'Decision' && <DecisionView dc={dc} />}
+                    {view === 'Operations' && <OperationsView ops={ops} />}
+                    {view === 'Products' && (
+                        <ProductsView
+                            prod={prod}
+                            rangeLabel={my?.is_today ? t('Today') : t(my?.range_label || rangeLabel)}
+                        />
+                    )}
+                    {view === 'Marketing' && <MarketingView mkt={mkt} showFinance={showFinance} />}
+                    {view === 'Customers & Team' && (
+                        <TeamView
+                            team={team}
+                            rangeLabel={my?.is_today ? t('Today') : t(my?.range_label || rangeLabel)}
+                            showFinance={showFinance}
+                        />
+                    )}
+                    {view === 'Activity' && <ActivityView act={act} my={my} showFinance={showFinance} />}
                 </div>
             )}
-            <div className="dash-pg">
-                <div className="dash-head">
-                    <div className="ptabs" style={{ flex: 1, minWidth: 420, marginBottom: 0 }}>
-                        {VIEWS.map((v) => <span key={v} className={`ptab ${view === v ? 'act' : ''}`} onClick={() => setView(v)}>{t(v)}</span>)}
-                    </div>
-                    <div className="dash-tools">
-                        <div className="dhaka-box"><div className="dhaka-lbl">{t('DHAKA TIME')}</div><div className="dhaka-clock">{clock}</div></div>
-                        <button type="button" className="ctl-btn" title={t('Previous period')} onClick={() => shiftRange(-1)}>‹</button>
-                        <span ref={pickerRef} style={{ position: 'relative', display: 'inline-flex' }}>
-                            <button type="button" className="ctl-btn" aria-label={t('Select date or date range')}
-                                onClick={() => { setCalMonth(my.to.slice(0, 7)); setPickStart(null); setPickerOpen((o) => !o); }}>
-                                <span style={{ marginRight: 5, display: 'inline-flex', verticalAlign: -3 }}><CalSvg size={14} /></span>{rangeLabel}
-                            </button>
-                            {pickerOpen && (
-                                <div style={{ position: 'absolute', top: 'calc(100% + 8px)', right: 0, zIndex: 60, background: 'var(--card, #fff)', border: '1px solid var(--line)', borderRadius: 12, boxShadow: '0 12px 32px rgba(0,0,0,.18)', padding: 14, width: 280 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
-                                        <button type="button" className="ctl-btn" onClick={() => shiftMonth(-1)}>‹</button>
-                                        <b style={{ flex: 1, textAlign: 'center' }}>{new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${calMonth}-01T00:00:00Z`))}</b>
-                                        <button type="button" className="ctl-btn" disabled={calMonth >= todayIso.slice(0, 7)} onClick={() => shiftMonth(1)}>›</button>
-                                    </div>
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, textAlign: 'center' }}>
-                                        {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="sm mut" style={{ fontWeight: 700, padding: '2px 0' }}>{d}</span>)}
-                                        {calCells().map((iso, i) => {
-                                            if (!iso) return <span key={`x${i}`} />;
-                                            const future = iso > todayIso;
-                                            const inRange = pickStart
-                                                ? iso === pickStart
-                                                : iso >= my.from && iso <= my.to;
-                                            const edge = pickStart ? iso === pickStart : (iso === my.from || iso === my.to);
-                                            return (
-                                                <button key={iso} type="button" disabled={future} onClick={() => pickDay(iso)}
-                                                    style={{
-                                                        border: 'none', borderRadius: 8, padding: '6px 0', fontSize: 13,
-                                                        cursor: future ? 'default' : 'pointer',
-                                                        opacity: future ? 0.35 : 1,
-                                                        background: edge ? 'var(--acc)' : inRange ? 'var(--chip)' : 'transparent',
-                                                        color: edge ? '#fff' : 'inherit',
-                                                        fontWeight: edge || iso === todayIso ? 700 : 400,
-                                                    }}>
-                                                    {Number(iso.slice(8))}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                    <p className="sm mut" style={{ margin: '10px 0 0', textAlign: 'center' }}>
-                                        {pickStart
-                                            ? `${t('From')} ${fmtDay(pickStart)} - ${t('now click the end day (same day = single date)')}`
-                                            : t('Click a day, then another day for a range. Same day twice = single date.')}
-                                    </p>
-                                </div>
-                            )}
-                        </span>
-                        <button type="button" className="ctl-btn" title={t('Next period')} disabled={my.to >= todayIso} onClick={() => shiftRange(1)}>›</button>
-                        <button type="button" className="ctl-btn" onClick={goToday}>
-                            <span style={{ marginRight: 5, display: 'inline-flex', verticalAlign: -3 }}><CalSvg size={14} /></span>{t('Today')}
-                        </button>
-                        <button type="button" className="ctl-btn" onClick={() => goLastDays(7)}>{t('Last 7 days')}</button>
-                        <button type="button" className="ctl-btn" onClick={() => goLastDays(30)}>{t('Last 30 days')}</button>
-                        <button type="button" className="ctl-btn" title={t('Refresh')} disabled={refreshing} aria-busy={refreshing} onClick={() => router.reload({ onStart: () => setRefreshing(true), onFinish: () => setRefreshing(false) })}>
-                            <svg className={refreshing ? 'spin' : ''} width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>
-                        </button>
-                    </div>
-                </div>
-                {view === 'My Dashboard' && <MyDashboard my={my} history={history} onBasis={navBasis} onHourlyToday={hourlyToday} />}
-                {view === 'Overview' && <Overview ov={ov} dayLabel={my.is_today ? t('Today') : my.range_label} />}
-                {view === 'Decision' && <DecisionView dc={dc} />}
-                {view === 'Operations' && <OperationsView ops={ops} />}
-                {view === 'Products' && <ProductsView prod={prod} rangeLabel={my.is_today ? t('Today') : my.range_label} />}
-                {view === 'Marketing' && <MarketingView mkt={mkt} />}
-                {view === 'Customers & Team' && <TeamView team={team} rangeLabel={my.is_today ? t('Today') : my.range_label} />}
-                {view === 'Activity' && <ActivityView act={act} my={my} />}
-            </div>
         </AppLayout>
     );
 }

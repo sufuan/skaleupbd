@@ -18,9 +18,13 @@ class AuthenticatedSessionController extends Controller
      */
     public function create(): Response
     {
+        $branding = app(\App\Services\PlatformDynamicSettings::class)->section('branding');
+
         return Inertia::render('Auth/Login', [
             'canResetPassword' => Route::has('password.request'),
             'status' => session('status'),
+            'maintenance' => (bool) ($branding['maintenance_mode'] ?? false),
+            'registrationOpen' => (bool) ($branding['registration_open'] ?? true),
         ]);
     }
 

@@ -1,5 +1,6 @@
 import { useForm } from '@inertiajs/react';
 import { useRef, useState } from 'react';
+import { AlertTriangle, Trash2, X } from 'lucide-react';
 import { t } from '@/lib/i18n';
 
 export default function DeleteUserForm() {
@@ -22,119 +23,94 @@ export default function DeleteUserForm() {
         setConfirmingUserDeletion(true);
     };
 
+    const closeModal = () => {
+        setConfirmingUserDeletion(false);
+        clearErrors();
+        reset();
+    };
+
     const deleteUser = (e) => {
         e.preventDefault();
 
         destroy(route('profile.destroy'), {
             preserveScroll: true,
             onSuccess: () => closeModal(),
-            onError: () => passwordInput.current.focus(),
+            onError: () => passwordInput.current?.focus(),
             onFinish: () => reset(),
         });
     };
 
-    const closeModal = () => {
-        setConfirmingUserDeletion(false);
-
-        clearErrors();
-        reset();
-    };
-
     return (
-        <section className="card">
-            <h3>{t('Delete Account')}</h3>
-            <div className="card-sub">
-                {t('Once your account is deleted, all of its resources and data will be permanently deleted. Before deleting your account, please download any data or information that you wish to retain.')}
+        <section className="card prof-card prof-danger-card">
+            <div className="prof-card-head">
+                <AlertTriangle size={18} className="prof-danger-ico" />
+                <div>
+                    <h3>{t('Delete Account')}</h3>
+                    <p>
+                        {t('Once your account is deleted, all of its resources and data will be permanently deleted. Before deleting your account, please download any data or information that you wish to retain.')}
+                    </p>
+                </div>
             </div>
 
-            <button
-                className="btn"
-                style={{ color: 'var(--bad)', borderColor: '#f0caca' }}
-                onClick={confirmUserDeletion}
-            >
-                {t('Delete Account')}
-            </button>
+            <div>
+                <button type="button" className="btn prof-danger-btn" onClick={confirmUserDeletion}>
+                    <Trash2 size={15} />
+                    <span>{t('Delete Account')}</span>
+                </button>
+            </div>
 
             {confirmingUserDeletion && (
-                <div className="overlay" onClick={closeModal}>
-                    <div
-                        className="modal"
+                <div className="sn-modal-backdrop" onClick={closeModal}>
+                    <form
+                        className="sn-modal prof-delete-modal"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={t('Delete Account')}
                         onClick={(e) => e.stopPropagation()}
+                        onSubmit={deleteUser}
                     >
-                        <form onSubmit={deleteUser}>
-                            <h3 style={{ fontSize: 17, marginBottom: 6 }}>
-                                {t('Are you sure you want to delete your account?')}
-                            </h3>
-                            <p
-                                style={{
-                                    fontSize: 13.5,
-                                    color: 'var(--mut)',
-                                    lineHeight: 1.6,
-                                    margin: '0 0 14px',
-                                }}
+                        <div className="prof-del-head">
+                            <h4>{t('Are you sure you want to delete your account?')}</h4>
+                            <button
+                                type="button"
+                                className="btn sm"
+                                onClick={closeModal}
+                                aria-label={t('Close')}
                             >
-                                {t('Once your account is deleted, all of its resources and data will be permanently deleted. Please enter your password to confirm you would like to permanently delete your account.')}
-                            </p>
+                                <X size={16} />
+                            </button>
+                        </div>
 
-                            <div className="frow">
-                                <label className="fl" htmlFor="password">
-                                    {t('Password')}
-                                </label>
-                                <input
-                                    id="password"
-                                    type="password"
-                                    name="password"
-                                    ref={passwordInput}
-                                    className="inp"
-                                    value={data.password}
-                                    onChange={(e) =>
-                                        setData('password', e.target.value)
-                                    }
-                                    autoFocus
-                                    placeholder={t('Password')}
-                                />
-                                {errors.password && (
-                                    <div
-                                        style={{
-                                            color: 'var(--bad)',
-                                            fontSize: 12.5,
-                                            marginTop: 4,
-                                        }}
-                                    >
-                                        {errors.password}
-                                    </div>
-                                )}
-                            </div>
+                        <p className="prof-del-copy">
+                            {t('Once your account is deleted, all of its resources and data will be permanently deleted. Please enter your password to confirm you would like to permanently delete your account.')}
+                        </p>
 
-                            <div
-                                style={{
-                                    display: 'flex',
-                                    justifyContent: 'flex-end',
-                                    gap: 10,
-                                    marginTop: 18,
-                                }}
-                            >
-                                <button
-                                    type="button"
-                                    className="btn"
-                                    onClick={closeModal}
-                                >
-                                    {t('Cancel')}
-                                </button>
-                                <button
-                                    className="btn"
-                                    style={{
-                                        background: 'var(--bad)',
-                                        borderColor: 'var(--bad)',
-                                        color: '#fff',
-                                    }}
-                                    disabled={processing}
-                                >
-                                    {t('Delete Account')}
-                                </button>
-                            </div>
-                        </form>
-                    </div>
+                        <div className="prof-field">
+                            <label htmlFor="delete_account_password">{t('Password')}</label>
+                            <input
+                                id="delete_account_password"
+                                type="password"
+                                name="password"
+                                ref={passwordInput}
+                                className="inp"
+                                value={data.password}
+                                onChange={(e) => setData('password', e.target.value)}
+                                autoFocus
+                                placeholder={t('Password')}
+                            />
+                            {errors.password && <div className="prof-err">{errors.password}</div>}
+                        </div>
+
+                        <div className="prof-del-foot">
+                            <button type="button" className="btn" onClick={closeModal}>
+                                {t('Cancel')}
+                            </button>
+                            <button type="submit" className="btn prof-danger-solid" disabled={processing}>
+                                <Trash2 size={14} />
+                                <span>{t('Delete Account')}</span>
+                            </button>
+                        </div>
+                    </form>
                 </div>
             )}
         </section>

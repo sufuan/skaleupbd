@@ -1,111 +1,285 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, router, useForm, usePage } from '@inertiajs/react';
+import {
+    AlertTriangle,
+    ArrowLeft,
+    Ban,
+    BarChart3,
+    Bot,
+    CheckCircle2,
+    Clock,
+    Inbox as InboxIcon,
+    MessageSquare,
+    Package,
+    Search,
+    Send,
+    Settings,
+    ShieldAlert,
+    ShieldCheck,
+    ShoppingBag,
+    Sparkles,
+    User,
+    UserCheck,
+    X,
+} from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import Spinner from '@/Components/Spinner';
+import ProductThumb from '@/Components/Inventory/ProductThumb';
+import {
+    Button,
+    CopyText,
+    EmptyState,
+    Money,
+    PageHeader,
+    StatCard,
+    StatusBadge,
+} from '@/Components/UI/DesignSystem';
 import { t } from '@/lib/i18n';
+import {
+    buildProductReplyText,
+    canCreateOrderFromChat,
+    countConversationTabs,
+    evaluateDraftMoneyGuard,
+    filterConversations,
+    formatSuccessVerdict,
+    getSavedReplies,
+    isProductOutOfStock,
+} from './messagesHelpers';
 
-// Inbox - copied from the prototype messages.html msg-inbox panel:
-// Inbox/Report toggle, 3-pane inbox (list · chat · customer panel).
 const CH = {
-    facebook: { label: 'Messenger', bg: '#dbeafe', tx: '#1d4ed8', avatar: '#411550' },
-    whatsapp: { label: 'WhatsApp', bg: '#dcfce7', tx: '#065f46', avatar: '#065f46' },
-    instagram: { label: 'Instagram', bg: '#fce7f3', tx: '#be185d', avatar: '#be185d' },
+    facebook: { label: 'Messenger', tone: 'info', avatar: '#411550' },
+    whatsapp: { label: 'WhatsApp', tone: 'ok', avatar: '#065f46' },
+    instagram: { label: 'Instagram', tone: 'plum', avatar: '#be185d' },
 };
-const BTN = { background: 'var(--acc-fill)', color: '#fff', border: 'none', padding: '9px 16px', borderRadius: 8, fontWeight: 600, cursor: 'pointer', fontSize: 13.5 };
-const BTN2 = { background: 'var(--card)', color: 'var(--acc-ink)', border: '1px solid var(--line)', padding: '9px 14px', borderRadius: 8, fontWeight: 600, cursor: 'pointer', fontSize: 13.5 };
-const BUB_C = { alignSelf: 'flex-start', background: 'var(--sel-bg)', borderRadius: 14, padding: '10px 13px', maxWidth: '75%', fontSize: 13.5, whiteSpace: 'pre-wrap' };
-const BUB_B = { alignSelf: 'flex-end', background: 'var(--acc-fill)', color: '#fff', borderRadius: 14, padding: '10px 13px', maxWidth: '75%', fontSize: 13.5, whiteSpace: 'pre-wrap' };
-const CAP = { alignSelf: 'flex-end', fontSize: 11.5, color: 'var(--note-ink)', marginTop: -4 };
-const PILL = (bg, tx) => ({ display: 'inline-block', fontSize: 11, fontWeight: 700, borderRadius: 99, padding: '2px 9px', background: bg, color: tx });
 
-// Approving/rejecting a draft changes the sidebar Inbox badge count;
-// the layout listens for this event and refetches /sidebar-counts at
-// once instead of waiting for its next poll.
 const refreshCounts = () => window.dispatchEvent(new Event('skaleup:counts-refresh'));
 
-function DraftCard({ draft, isNewest }) {
+function DraftCard({ draft, isNewest, product }) {
     const [editing, setEditing] = useState(false);
     const [body, setBody] = useState(draft.body);
     const [busy, setBusy] = useState(false);
+
+    useEffect(() => {
+        setBody(draft.body);
+    }, [draft.id, draft.body]);
+
     const isOrder = draft.kind === 'order_summary';
-    // After an approve/reject the card must leave the screen at once
-    // (Round 2 finding 4): reload the thread props from the response
-    // instead of waiting for the 8-second poll or a manual reload.
+    const outOfStock = isProductOutOfStock(product);
+    const moneyGuard = evaluateDraftMoneyGuard(draft, product);
+    const blockApproveOrder = isOrder && outOfStock;
+
     const afterAction = () => {
         refreshCounts();
         router.reload({ only: ['conversations', 'selected', 'report'], preserveState: true, preserveScroll: true });
     };
-    const approve = () => { setBusy(true); router.post(`/messages/drafts/${draft.id}/approve`, editing ? { body } : {}, { preserveScroll: true, onSuccess: afterAction, onFinish: () => setBusy(false) }); };
-    const reject = () => { setBusy(true); router.post(`/messages/drafts/${draft.id}/reject`, {}, { preserveScroll: true, onSuccess: afterAction, onFinish: () => setBusy(false) }); };
+
+    const approve = () => {
+        if (blockApproveOrder) return;
+        setBusy(true);
+        router.post(
+            `/messages/drafts/${draft.id}/approve`,
+            editing ? { body } : {},
+            { preserveScroll: true, onSuccess: afterAction, onFinish: () => setBusy(false) },
+        );
+    };
+
+    const reject = () => {
+        setBusy(true);
+        router.post(
+            `/messages/drafts/${draft.id}/reject`,
+            {},
+            { preserveScroll: true, onSuccess: afterAction, onFinish: () => setBusy(false) },
+        );
+    };
+
     return (
-        <div style={{
-            background: 'var(--note-bg)', borderRadius: 12, padding: 13, marginTop: 10,
-            border: isNewest ? '2px solid var(--acc-fill)' : '1px solid var(--note-line)',
-            boxShadow: isNewest ? '0 0 0 3px var(--sel-bg)' : 'none',
-        }}>
-            <b style={{ fontSize: 13.5 }}>{isOrder ? t('AI Order Summary') : t('AI Suggested Reply')}</b>{' '}
-            {isNewest && <span style={PILL('#16a34a', '#ffffff')}>{t('New')}</span>}{' '}
-            {draft.status === 'flagged'
-                ? <span style={PILL('#fee2e2', '#dc2626')}>{t('Money figures did not match - check before sending')}</span>
-                : <span style={PILL('#fef3c7', '#92400e')}>{t('Needs your approval')}</span>}
-            {editing
-                ? <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={4} style={{ width: '100%', padding: '9px 11px', border: '1px solid var(--field-line)', borderRadius: 9, fontSize: 13.5, margin: '8px 0' }} />
-                : <p style={{ fontSize: 13.5, margin: '8px 0', whiteSpace: 'pre-wrap' }}>{draft.body}</p>}
-            <div style={{ fontSize: 12, color: 'var(--note-ink)', marginBottom: 9 }}>
-                {draft.time && <>{draft.time} · </>}
-                {draft.no_rule
-                    ? <>{t('No rule matched - the AI drafted this from the product description. Check it before sending.')}</>
-                    : <>{t('Rule')}: {draft.rule}{draft.ladder_step ? ` - ${t('ladder step')} ${draft.ladder_step}` : ''} · <Link href="/settings?group=ai" style={{ color: 'var(--note-ink)', fontWeight: 700 }}>{t('Change the rule in Settings')}</Link></>}
+        <div
+            className={`msg-draft-card ${isNewest ? 'is-newest' : ''} ${moneyGuard.flagged ? 'is-flagged' : ''}`.trim()}
+        >
+            <div className="flex flex-wrap items-center gap-2">
+                <Bot size={15} strokeWidth={2} style={{ color: moneyGuard.flagged ? 'var(--bad)' : 'var(--sn-acc)' }} aria-hidden="true" />
+                <strong className="text-[13.5px] text-[var(--ink)]">
+                    {isOrder ? t('AI Order Summary') : t('AI Suggested Reply')}
+                </strong>
+                {isNewest && <StatusBadge label={t('New')} tone="ok" dot={false} />}
+                {moneyGuard.flagged ? (
+                    <StatusBadge label={t('Money figures did not match - check before sending')} tone="bad" />
+                ) : (
+                    <StatusBadge label={t('Needs your approval')} tone="warn" />
+                )}
             </div>
-            <button type="button" style={BTN} onClick={approve} disabled={busy}>{busy && <Spinner color="#fff" />}{isOrder ? t('Approve & Create Order') : t('Approve & Send')}</button>{' '}
-            {!isOrder && <><button type="button" style={BTN2} onClick={() => setEditing(!editing)} disabled={busy}>{t('Edit')}</button>{' '}</>}
-            <button type="button" style={BTN2} onClick={reject} disabled={busy}>{t('Reject')}</button>
+
+            {moneyGuard.flagged && (
+                <div className="msg-guard-alert">
+                    <ShieldAlert size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+                    <div>
+                        {t('Money Guard blocked auto-send')}:{' '}
+                        {moneyGuard.expectedTotal !== null
+                            ? `${t('Expected')} ৳${moneyGuard.expectedTotal.toLocaleString('en-IN')} vs ${t('Draft')} ৳${moneyGuard.listedTotal.toLocaleString('en-IN')}`
+                            : t('Money figures did not match - check before sending')}
+                    </div>
+                </div>
+            )}
+
+            {isOrder && draft.order_summary && (
+                <div className="msg-order-summary-box">
+                    <div>
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mut)]">{t('Customer')}</span>
+                        <div className="font-bold text-[var(--ink)]">{draft.order_summary.customer_name} · {draft.order_summary.customer_phone}</div>
+                        <div className="text-[11.5px] text-[var(--mut)]">{draft.order_summary.customer_address}</div>
+                    </div>
+                    <div>
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--mut)]">{t('Order total')}</span>
+                        <div className="font-bold text-[var(--ink)]">
+                            {draft.order_summary.product_name} <span className="whitespace-nowrap">× {draft.order_summary.qty}</span>
+                        </div>
+                        <div className="text-[12px] text-[var(--mut)] sn-num">
+                            <Money value={draft.order_summary.subtotal} /> + {t('Delivery')} <Money value={draft.order_summary.delivery_charge} /> = <strong className="text-[var(--ink)]"><Money value={draft.order_summary.total} /></strong>
+                        </div>
+                    </div>
+                    <div className="col-span-full flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--ok)]">
+                        <CheckCircle2 size={13} aria-hidden="true" />
+                        <span>{t('Customer confirmed - ready for seller approval')}</span>
+                    </div>
+                </div>
+            )}
+
+            {editing ? (
+                <textarea
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    rows={4}
+                    className="sn-input my-2 !h-auto"
+                    aria-label={t('Edit draft reply')}
+                />
+            ) : (
+                <p className="my-2 whitespace-pre-wrap text-[13.5px] leading-relaxed text-[var(--ink)]">
+                    {draft.body}
+                </p>
+            )}
+
+            <div className="mb-2.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--mut)]">
+                {draft.time && <span>{draft.time} ·</span>}
+                {draft.no_rule ? (
+                    <span>{t('No rule matched - the AI drafted this from the product description. Check it before sending.')}</span>
+                ) : (
+                    <span>
+                        {t('Rule')}: <strong className="text-[var(--ink)]">{draft.rule}</strong>
+                        {draft.ladder_step ? ` · ${t('ladder step')} ${draft.ladder_step}` : ''} ·{' '}
+                        <Link href="/settings?group=ai" className="font-bold text-[var(--acc-ink)] hover:underline">
+                            {t('Change the rule in Settings')}
+                        </Link>
+                    </span>
+                )}
+            </div>
+
+            {blockApproveOrder && (
+                <div className="mb-2.5 flex items-center gap-2 rounded-lg border border-[var(--bad-line)] bg-[var(--bad-bg)] px-2.5 py-2 text-[12px] font-bold text-[var(--bad)]">
+                    <Ban size={14} aria-hidden="true" />
+                    <span>{t('Stock is 0 — order blocked until restocked')}</span>
+                </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+                <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={approve}
+                    disabled={busy || blockApproveOrder}
+                    loading={busy}
+                >
+                    {blockApproveOrder
+                        ? t('Order Blocked (Stock 0)')
+                        : isOrder
+                            ? t('Approve & Create Order')
+                            : t('Approve & Send')}
+                </Button>
+                {!isOrder && (
+                    <Button variant="secondary" size="sm" onClick={() => setEditing(!editing)} disabled={busy}>
+                        {editing ? t('Done editing') : t('Edit')}
+                    </Button>
+                )}
+                <Button variant="ghost" size="sm" onClick={reject} disabled={busy}>
+                    {t('Reject')}
+                </Button>
+            </div>
         </div>
     );
 }
 
-export default function Inbox({ conversations, selected, report, aiMode, aiPanic, listTruncated }) {
-    // "Pause all AI" flips the platform-global panic switch, so the
-    // control belongs to platform admins only (the server refuses
-    // everyone else); sellers see the status pill but no button.
-    const isPlatformAdmin = !!usePage().props.auth?.user?.is_platform_admin;
-    // Z4-L6: creating an order is an edit-tick act (orders.store) -
-    // staff without it are not offered the Create Order entry point,
-    // the same adaptation Y1-F6 made on the order detail page.
-    const canCreateOrder = !!usePage().props.auth?.permission_ticks?.orders?.edit;
+export default function Inbox({ conversations = [], selected, report = {}, aiMode, aiPanic, listTruncated }) {
+    const pageProps = usePage().props;
+    const isPlatformAdmin = !!pageProps.auth?.user?.is_platform_admin;
+    const canCreateOrder = pageProps.auth?.permission_ticks?.orders?.edit !== undefined
+        ? !!pageProps.auth.permission_ticks.orders.edit
+        : true;
+    const locale = pageProps.locale === 'bn' ? 'bn' : 'en';
+
     const [view, setView] = useState('main');
+    const [statusFilter, setStatusFilter] = useState('all');
     const [channel, setChannel] = useState('all');
     const [search, setSearch] = useState('');
     const [detailOpen, setDetailOpen] = useState(false);
+    const [savedOpen, setSavedOpen] = useState(false);
+    const [mobilePane, setMobilePane] = useState(() => {
+        if (typeof window === 'undefined') return 'list';
+        const srcUrl = window.__PREVIEW_URL__ || window.location.search || '';
+        const q = srcUrl.includes('?') ? srcUrl.split('?')[1] : srcUrl.replace(/^\?/, '');
+        return new URLSearchParams(q).has('c') ? 'thread' : 'list';
+    });
+    const composerRef = useRef(null);
     const reply = useForm({ body: '' });
+
+    const channelsPresent = useMemo(
+        () => [...new Set((conversations || []).map((c) => c.channel).filter(Boolean))],
+        [conversations],
+    );
+
+    const filterCounts = useMemo(
+        () => countConversationTabs(conversations, channel),
+        [conversations, channel],
+    );
+
+    const list = useMemo(
+        () => filterConversations(conversations, { filterKey: statusFilter, channel, search }),
+        [conversations, statusFilter, channel, search],
+    );
+
     const ch = selected ? (CH[selected.channel] || CH.facebook) : null;
-    // Y1-F3: "Create Order" carries the conversation's context into
-    // the New Order form - the customer name, phone and address from
-    // the pane beside this thread, plus the product the conversation
-    // is about - instead of opening a blank form.
-    const createOrderHref = selected ? '/orders/create?' + new URLSearchParams({
-        customer_name: selected.customer_name || '',
-        customer_phone: selected.customer_phone || '',
-        customer_address: selected.customer_address || '',
-        ...(selected.product ? { product_id: String(selected.product.id) } : {}),
-    }).toString() : '/orders/create';
-    const q = search.toLowerCase();
-    const list = conversations.filter((c) => (channel === 'all' || c.channel === channel) && (c.customer_name.toLowerCase().includes(q) || (c.phone || '').toLowerCase().includes(q) || (c.snippet || '').toLowerCase().includes(q)));
+    const productOut = selected?.product ? isProductOutOfStock(selected.product) : false;
+    const orderGate = canCreateOrderFromChat(selected?.product, canCreateOrder);
+    const deliveryCharge = Number(selected?.delivery_charge ?? 60);
+    const savedReplies = useMemo(
+        () => getSavedReplies(selected?.product, deliveryCharge, locale),
+        [selected?.product, deliveryCharge, locale],
+    );
+    const successVerdict = formatSuccessVerdict(selected?.stats?.success);
+
+    const createOrderHref = selected
+        ? '/orders/create?' + new URLSearchParams({
+            customer_name: selected.customer_name || '',
+            customer_phone: selected.customer_phone || '',
+            customer_address: selected.customer_address || '',
+            ...(selected.product ? { product_id: String(selected.product.id) } : {}),
+        }).toString()
+        : '/orders/create';
 
     const sendReply = (e) => {
         e.preventDefault();
-        reply.post(`/messages/conversations/${selected.id}/reply`, { preserveScroll: true, onSuccess: () => reply.reset() });
+        if (!selected || !reply.data.body.trim()) return;
+        reply.post(`/messages/conversations/${selected.id}/reply`, {
+            preserveScroll: true,
+            onSuccess: () => reply.reset(),
+        });
     };
 
-    // Live thread: pull the fresh conversation list + open chat every few
-    // seconds so a new customer message appears on its own - the same way
-    // the sidebar badges update - with no page refresh. It must NOT skip
-    // while the tab reports hidden: the badge poll never checks that, and
-    // a seller who leaves the inbox open in a background tab (or a browser
-    // that reports the page occluded) would otherwise never see a new
-    // conversation arrive until a manual reload. Skips only while a reply
-    // is being sent or a poll is already in flight; typed text is kept
-    // (state is preserved across the partial reload).
+    const insertText = (text) => {
+        if (!text) return;
+        reply.setData('body', text);
+        setSavedOpen(false);
+        setTimeout(() => composerRef.current?.focus(), 20);
+    };
+
     const sendingRef = useRef(false);
     sendingRef.current = reply.processing;
     const pollingRef = useRef(false);
@@ -117,204 +291,761 @@ export default function Inbox({ conversations, selected, report, aiMode, aiPanic
                 only: ['conversations', 'selected', 'report'],
                 preserveState: true,
                 preserveScroll: true,
-                onFinish: () => { pollingRef.current = false; },
+                onFinish: () => {
+                    pollingRef.current = false;
+                },
             });
         }, 8000);
         return () => clearInterval(id);
     }, []);
 
-    // Phone only: the panes stack, so a newly opened conversation sits below
-    // the whole list - bring its card into view. Fires only when the open
-    // conversation actually changes, never on the 8-second poll reload.
-    const threadRef = useRef(null);
-    const prevSelRef = useRef(null);
+    const prevSelRef = useRef(selected?.id ?? null);
     useEffect(() => {
         const selId = selected?.id ?? null;
-        if (selId === prevSelRef.current) return;
-        prevSelRef.current = selId;
-        if (selId && window.matchMedia('(max-width: 900px)').matches) {
-            const tm = setTimeout(() => threadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
-            return () => clearTimeout(tm);
+        if (selId !== prevSelRef.current) {
+            prevSelRef.current = selId;
+            setSavedOpen(false);
+            setDetailOpen(false);
         }
     }, [selected?.id]);
 
-    const toggleBtn = (active) => ({ background: active ? 'var(--acc-fill)' : 'var(--tgl-bg)', color: active ? '#fff' : 'var(--tgl-ink)', border: 'none', padding: '8px 18px', borderRadius: 99, fontWeight: 700, cursor: 'pointer', fontSize: 13 });
-    const chip = (active) => ({ display: 'inline-block', fontSize: 11, fontWeight: 700, borderRadius: 99, background: active ? 'var(--acc-fill)' : 'var(--tgl-bg)', color: active ? '#fff' : 'var(--tgl-ink)', cursor: 'pointer', padding: '5px 12px' });
+    const sortedDrafts = useMemo(() => {
+        if (!selected?.drafts?.length) return [];
+        return [...selected.drafts].sort(
+            (a, b) => (Number(b.kind === 'order_summary') - Number(a.kind === 'order_summary')) || (a.id - b.id),
+        );
+    }, [selected?.drafts]);
+
+    const newestDraftId = useMemo(
+        () => (sortedDrafts.length > 1 ? Math.max(...sortedDrafts.map((x) => x.id)) : null),
+        [sortedDrafts],
+    );
+
+    const statusFilters = [
+        { key: 'all', label: t('All'), count: filterCounts.all },
+        { key: 'unread', label: t('Unread'), count: filterCounts.unread },
+        { key: 'ai_handled', label: t('AI Handled'), count: filterCounts.ai_handled },
+        { key: 'needs_human', label: t('Needs Human'), count: filterCounts.needs_human },
+        { key: 'order_taken', label: t('Order Taken'), count: filterCounts.order_taken },
+    ];
 
     return (
         <AppLayout title={t('Inbox')}>
             <div className="msg-pg">
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-                <button type="button" style={toggleBtn(view === 'main')} onClick={() => setView('main')}>{t('Inbox')}</button>
-                <button type="button" style={toggleBtn(view === 'report')} onClick={() => setView('report')}>{t('Report')}</button>
-            </div>
-
-            {view === 'report' && (
-                <div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 14, marginBottom: 16 }}>
-                        <div className="card kpi"><div className="lbl">{t('CONVERSATIONS')}</div><div className="val">{report.conversations}</div><div className="sub">{t('All channels')}</div></div>
-                        <div className="card kpi"><div className="lbl">{t('AI REPLIES')}</div><div className="val">{report.ai_replies}</div><div className="sub">{report.ai_approved} {t('approved by staff')}</div></div>
-                        <div className="card kpi"><div className="lbl">{t('DRAFTS WAITING')}</div><div className="val">{report.drafts_waiting}</div><div className="sub">{t('AI made them - you send')}</div></div>
-                        <div className="card kpi"><div className="lbl">{t('ORDERS FROM CHAT')}</div><div className="val">{report.orders_from_chat}</div><div className="sub">৳{Number(report.orders_revenue).toLocaleString()} {t('revenue')}</div></div>
-                    </div>
-                    <div className="card">
-                        <h3 style={{ fontSize: 16, marginBottom: 10 }}>{t('Which rule ran how many times')}</h3>
-                        <table className="tbl"><thead><tr><th>{t('Rule')}</th><th>{t('Times run')}</th><th>{t('Last ran')}</th><th></th></tr></thead>
-                            <tbody>
-                                {report.rule_stats.map((r) => (
-                                    <tr key={r.name}><td>{r.name}</td><td>{r.count}</td><td>{r.last}</td><td><Link href="/settings?group=ai" style={{ color: 'var(--acc-ink)', fontWeight: 600 }}>{t('See the rule in Settings')}</Link></td></tr>
-                                ))}
-                                {report.rule_stats.length === 0 && <tr><td colSpan={4} className="mut">{t('No rules yet')}</td></tr>}
-                            </tbody></table>
-                    </div>
-                </div>
-            )}
-
-            {view === 'main' && (
-                <>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
-                        <h3 style={{ fontSize: 19 }}>{t('Inbox')}</h3>
-                        {aiPanic
-                            ? <span style={PILL('#fee2e2', '#dc2626')}>{t('AI is paused - Pause all AI is on')}</span>
-                            : <span style={PILL('#dcfce7', '#15803d')}>{aiMode === 'auto' || aiMode === 'full_auto' ? t('AI is on · Auto - safe replies go by themselves') : t('AI is on · Draft only - AI writes, you send')}</span>}
-                        <span style={{ fontSize: 12.5, color: 'var(--mut-ink)' }}>{t('First-week rule - a wrong answer must not reach the customer')}</span>
-                        {isPlatformAdmin && <button type="button" onClick={() => router.post('/messages/panic', {}, { preserveScroll: true })} style={{ ...BTN2, marginLeft: 'auto' }}>{aiPanic ? t('Resume AI') : t('Pause all AI')}</button>}
-                    </div>
-
-                    <div className="msg-panes">
-                        <div className="card msg-list" style={{ padding: 10 }}>
-                            <input placeholder={t('Search conversations...')} value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: '100%', padding: '9px 11px', border: '1px solid var(--field-line)', borderRadius: 8, marginBottom: 9, background: 'var(--field-bg)', color: 'var(--ink)' }} />
-                            <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
-                                {[['all', 'All'], ['facebook', 'Messenger'], ['whatsapp', 'WhatsApp'], ['instagram', 'Instagram']].map(([v, l]) => (
-                                    <span key={v} style={chip(channel === v)} onClick={() => setChannel(v)}>{t(l)}</span>
-                                ))}
+                <PageHeader
+                    title={t('Inbox')}
+                    subtitle={t('Facebook Page inbox with live inventory, AI replies, and seller takeover')}
+                    action={
+                        <>
+                            <div className="inline-flex rounded-[10px] border border-[var(--line)] bg-[var(--track-bg)] p-1">
+                                <button
+                                    type="button"
+                                    className={`rounded-[7px] px-3 py-1.5 text-[12.5px] font-bold transition ${
+                                        view === 'main'
+                                            ? 'bg-[var(--sn-acc)] text-white'
+                                            : 'text-[var(--mut)] hover:text-[var(--ink)]'
+                                    }`}
+                                    onClick={() => setView('main')}
+                                >
+                                    {t('Inbox')}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`rounded-[7px] px-3 py-1.5 text-[12.5px] font-bold transition ${
+                                        view === 'report'
+                                            ? 'bg-[var(--sn-acc)] text-white'
+                                            : 'text-[var(--mut)] hover:text-[var(--ink)]'
+                                    }`}
+                                    onClick={() => setView('report')}
+                                >
+                                    {t('Report')}
+                                </button>
                             </div>
-                            <div className="msg-list-scroll">
-                                {list.map((c) => {
-                                    const cc = CH[c.channel] || CH.facebook;
-                                    return (
-                                        <Link key={c.id} href={`/messages/inbox?c=${c.id}`} style={{ display: 'block', padding: 10, borderRadius: 10, cursor: 'pointer', background: selected && selected.id === c.id ? 'var(--sel-bg)' : '', textDecoration: 'none', color: 'inherit' }}>
-                                            <div style={{ display: 'flex', justifyContent: 'space-between' }}><b>{c.customer_name}</b><span style={{ fontSize: 11, color: 'var(--faint-ink)' }}>{c.time}</span></div>
-                                            <div style={{ fontSize: 12, color: 'var(--mut-ink)' }}>{c.snippet}</div>
-                                            <span style={PILL(cc.bg, cc.tx)}>{cc.label}</span>{' '}
-                                            {c.has_draft && <span style={PILL('#fef3c7', '#92400e')}>{t('Draft ready')}</span>}
-                                            {c.ai_replied && <span style={PILL('#dcfce7', '#15803d')}>{t('AI replied')}</span>}
-                                            {c.needs_human && <span style={PILL('#fee2e2', '#dc2626')}>{t('Needs a human')}</span>}
-                                            {c.unread > 0 && <span style={PILL('var(--acc-fill)', '#fff')}>{c.unread}</span>}
-                                        </Link>
-                                    );
-                                })}
-                                {list.length === 0 && <div style={{ fontSize: 13, color: 'var(--mut-ink)', padding: 8 }}>{t('No conversations')}</div>}
-                            </div>
-                            {listTruncated && <div style={{ fontSize: 12, color: 'var(--mut-ink)', padding: '6px 8px 2px' }}>{t('Showing the latest 100 conversations')}</div>}
+                            <Link href="/messages/activity" className="sn-btn sn-btn-sm">
+                                <Bot size={14} aria-hidden="true" />
+                                <span>{t('AI Activity')}</span>
+                            </Link>
+                            <Link href="/settings?group=ai" className="sn-btn sn-btn-sm">
+                                <Settings size={14} aria-hidden="true" />
+                                <span>{t('AI Auto Reply')}</span>
+                            </Link>
+                        </>
+                    }
+                />
+
+                {view === 'report' && (
+                    <div className="space-y-4">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <StatCard
+                                label={t('CONVERSATIONS')}
+                                value={Number(report.conversations || 0).toLocaleString('en-IN')}
+                                sub={t('All channels')}
+                                icon={InboxIcon}
+                            />
+                            <StatCard
+                                label={t('AI REPLIES')}
+                                value={Number(report.ai_replies || 0).toLocaleString('en-IN')}
+                                sub={`${Number(report.ai_approved || 0).toLocaleString('en-IN')} ${t('approved by staff')}`}
+                                icon={Bot}
+                            />
+                            <StatCard
+                                label={t('DRAFTS WAITING')}
+                                value={Number(report.drafts_waiting || 0).toLocaleString('en-IN')}
+                                sub={t('AI made them - you send')}
+                                icon={Clock}
+                            />
+                            <StatCard
+                                label={t('ORDERS FROM CHAT')}
+                                value={Number(report.orders_from_chat || 0).toLocaleString('en-IN')}
+                                sub={<><Money value={report.orders_revenue || 0} /> {t('revenue')}</>}
+                                icon={ShoppingBag}
+                            />
                         </div>
 
-                        {selected && list.length > 0 && (
-                            <div className="card msg-thread" ref={threadRef} style={{ flex: 1, minWidth: 0, padding: 18 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
-                                    <b style={{ fontSize: 15.5 }}>{selected.customer_name}</b>
-                                    <span style={PILL(ch.bg, ch.tx)}>{ch.label}</span>
-                                    <span style={selected.window_open ? PILL('var(--tgl-bg)', 'var(--tgl-ink)') : PILL('#fee2e2', '#dc2626')}>{selected.window_open ? t('24h window: Open') : t('24h window: Closed')}</span>
-                                    <span style={{ ...PILL('var(--tgl-bg)', 'var(--tgl-ink)'), marginLeft: 'auto' }}>{selected.ai_paused ? t('AI: Off for this chat') : t('AI: On for this chat')}</span>
-                                    <button type="button" className="msg-detail-toggle" style={{ ...BTN2, padding: '7px 13px' }} onClick={() => setDetailOpen(true)}>{t('Customer details')}</button>
-                                    {canCreateOrder && <Link href={createOrderHref} style={{ ...BTN, padding: '7px 13px', textDecoration: 'none' }}>{t('Create Order')}</Link>}
-                                </div>
-                                <div className="msg-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 9, padding: '12px 2px' }}>
-                                    {selected.thread_truncated && <div style={{ alignSelf: 'center', fontSize: 12, color: 'var(--mut-ink)' }}>{t('Showing the latest 300 messages')}</div>}
-                                    {selected.messages.map((m) => (
-                                        <div key={m.id} style={{ display: 'contents' }}>
-                                            <div style={m.direction === 'in' ? BUB_C : BUB_B}>
-                                                {m.attachment_type === 'image' && m.attachment_path && (
-                                                    <img src={'/storage/' + m.attachment_path} alt="" style={{ maxWidth: 220, borderRadius: 8, display: 'block', marginBottom: m.body ? 6 : 0 }} />
-                                                )}
-                                                {(m.attachment_type === 'audio' || m.attachment_type === 'voice') && (
-                                                    <div style={{ fontSize: 12.5, opacity: 0.85, marginBottom: m.body ? 4 : 0 }}>{t('Voice message')}{m.transcript ? ' - ' + m.transcript : ''}</div>
-                                                )}
-                                                {m.body ? <div>{m.body}</div> : null}
-                                            </div>
-                                            {m.direction === 'out' && m.send_status === 'failed' && (
-                                                <div style={{ ...CAP, color: '#dc2626' }}>{t('Failed to send - Meta did not accept it')}</div>
-                                            )}
-                                            {m.direction === 'out' && m.sender === 'ai' && m.rule && (
-                                                <div style={CAP}>{t('Rule')}: {m.rule} · <Link href="/settings?group=ai" style={{ color: 'var(--note-ink)', fontWeight: 700 }}>{t('Settings')}</Link></div>
-                                            )}
-                                        </div>
-                                    ))}
-                                    {selected.messages.length === 0 && <div style={{ color: 'var(--mut-ink)', fontSize: 13 }}>{t('No messages yet')}</div>}
-                                </div>
-                                <div>
-                                    {/* Order Summary cards pin to the TOP of the stack (finding 2):
-                                        the most important card was buried under ordinary drafts.
-                                        The newest pending draft is marked so a fresh card is never
-                                        confused with a stale one (finding 1). */}
-                                    {[...selected.drafts]
-                                        .sort((a, b) => ((b.kind === 'order_summary') - (a.kind === 'order_summary')) || (a.id - b.id))
-                                        .map((d) => <DraftCard key={d.id} draft={d} isNewest={selected.drafts.length > 1 && d.id === Math.max(...selected.drafts.map((x) => x.id))} />)}
-                                </div>
-                                <form onSubmit={sendReply} style={{ display: 'flex', gap: 9, marginTop: 10 }}>
-                                    <input placeholder={t('Type a message...')} value={reply.data.body} onChange={(e) => reply.setData('body', e.target.value)} style={{ flex: 1, minWidth: 0, padding: '10px 12px', border: '1px solid var(--field-line)', borderRadius: 9, background: 'var(--field-bg)', color: 'var(--ink)' }} />
-                                    <button type="submit" style={BTN} disabled={reply.processing}>{reply.processing && <Spinner color="#fff" />}{t('Send')}</button>
-                                </form>
+                        <div className="sn-card">
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                <h3 className="m-0 flex items-center gap-2 text-[15px] font-bold">
+                                    <BarChart3 size={16} aria-hidden="true" />
+                                    <span>{t('Which rule ran how many times')}</span>
+                                </h3>
+                                <Link href="/settings?group=ai" className="text-[12.5px] font-bold text-[var(--acc-ink)] hover:underline">
+                                    {t('See the rule in Settings')}
+                                </Link>
                             </div>
-                        )}
+                            <div className="overflow-x-auto">
+                                <table className="tbl">
+                                    <thead>
+                                        <tr>
+                                            <th>{t('Rule')}</th>
+                                            <th>{t('Times run')}</th>
+                                            <th>{t('Last ran')}</th>
+                                            <th></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {(report.rule_stats || []).map((r) => (
+                                            <tr key={r.name}>
+                                                <td className="font-semibold">{r.name}</td>
+                                                <td className="sn-num font-bold">{r.count}</td>
+                                                <td className="text-[var(--mut)]">{r.last}</td>
+                                                <td className="text-right">
+                                                    <Link href="/settings?group=ai" className="font-semibold text-[var(--acc-ink)] hover:underline">
+                                                        {t('See the rule in Settings')}
+                                                    </Link>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                        {(!report.rule_stats || report.rule_stats.length === 0) && (
+                                            <tr>
+                                                <td colSpan={4} className="py-6 text-center text-[var(--mut)]">{t('No rules yet')}</td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                )}
 
-                        {selected && list.length > 0 && detailOpen && (
-                            <div className="msg-detail-backdrop" onClick={() => setDetailOpen(false)} />
-                        )}
+                {view === 'main' && (
+                    <>
+                        {/* Always-visible Shop AI Status Bar */}
+                        <div className="msg-status-bar">
+                            <div className="msg-status-left">
+                                {aiPanic ? (
+                                    <StatusBadge label={t('AI is paused - Pause all AI is on')} tone="bad" />
+                                ) : aiMode === 'auto' || aiMode === 'full_auto' ? (
+                                    <StatusBadge label={t('AI is on · Auto - safe replies go by themselves')} tone="ok" />
+                                ) : (
+                                    <StatusBadge label={t('AI is on · Draft only - AI writes, you send')} tone="warn" />
+                                )}
+                                <span className="text-[12px] text-[var(--mut)]">
+                                    {t('Prices & stock always come live from inventory. Nothing enters the Rule Brain without your approval.')}
+                                </span>
+                            </div>
+                            <div className="msg-status-right">
+                                <Link href="/settings?group=ai" className="text-[12px] font-bold text-[var(--acc-ink)] hover:underline">
+                                    {t('Configure AI in Settings')}
+                                </Link>
+                                {isPlatformAdmin && (
+                                    <Button
+                                        variant={aiPanic ? 'primary' : 'danger'}
+                                        size="sm"
+                                        onClick={() => router.post('/messages/panic', {}, { preserveScroll: true })}
+                                    >
+                                        {aiPanic ? t('Resume AI') : t('Pause all AI')}
+                                    </Button>
+                                )}
+                            </div>
+                        </div>
 
-                        {selected && list.length > 0 && (
-                            <div className={"card msg-detail" + (detailOpen ? " open" : "")} style={{ padding: 16 }}>
-                                <div style={{ textAlign: 'right' }}>
-                                    <button type="button" className="msg-detail-close" style={{ ...BTN2, padding: '4px 11px' }} onClick={() => setDetailOpen(false)}>✕</button>
+                        <div className={`msg-panes ${mobilePane === 'thread' && selected ? 'is-mobile-thread' : 'is-mobile-list'}`}>
+                            {/* LEFT PANE — Calm Conversation List */}
+                            <div className="sn-card msg-list !p-3">
+                                <div className="relative mb-2.5">
+                                    <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--mut)]" aria-hidden="true" />
+                                    <input
+                                        type="search"
+                                        placeholder={t('Search name, phone, product...')}
+                                        aria-label={t('Search conversations')}
+                                        value={search}
+                                        onChange={(e) => setSearch(e.target.value)}
+                                        className="sn-input !pl-8 !min-h-[36px] !text-[12.5px]"
+                                    />
                                 </div>
-                                <div style={{ textAlign: 'center', marginBottom: 10 }}>
-                                    <div style={{ width: 52, height: 52, borderRadius: '50%', background: ch.avatar, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 19 }}>{selected.customer_name.replace('+', '').charAt(0).toUpperCase()}</div>
-                                    <div style={{ fontWeight: 700, marginTop: 6 }}>{selected.customer_name}</div>
-                                    <div style={{ fontSize: 12, color: 'var(--mut-ink)' }}>{[selected.customer_phone, selected.customer_address].filter(Boolean).join(' · ')}</div>
+
+                                <div className="msg-filter-pills mb-2.5" role="tablist" aria-label={t('Filter conversations')}>
+                                    {statusFilters.map((f) => (
+                                        <button
+                                            key={f.key}
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={statusFilter === f.key}
+                                            className={`msg-filter-btn ${statusFilter === f.key ? 'is-act' : ''}`}
+                                            onClick={() => setStatusFilter(f.key)}
+                                        >
+                                            <span>{f.label}</span>
+                                            <span className="msg-filter-cnt sn-num">{f.count}</span>
+                                        </button>
+                                    ))}
                                 </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center', borderTop: '1px solid #eef2f7', borderBottom: '1px solid #eef2f7', padding: '10px 0' }}>
-                                    <div><b>{selected.stats.orders}</b><div style={{ fontSize: 11, color: 'var(--mut-ink)' }}>{t('Orders')}</div></div>
-                                    <div><b style={{ color: '#16a34a' }}>{selected.stats.success !== null ? selected.stats.success + '%' : t('New')}</b><div style={{ fontSize: 11, color: 'var(--mut-ink)' }}>{t('Success rate')}</div></div>
-                                    <div><b>৳{Number(selected.stats.ltv).toLocaleString()}</b><div style={{ fontSize: 11, color: 'var(--mut-ink)' }}>{t('Lifetime value')}</div></div>
-                                </div>
-                                {selected.product && selected.ladder.length > 1 && (
-                                    <div style={{ marginTop: 12 }}>
-                                        <b style={{ fontSize: 13 }}>{t('Negotiation - where the bargaining stands')}</b>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 9, flexWrap: 'wrap' }}>
-                                            {selected.ladder.map((rung, i) => {
-                                                const isFloor = i === selected.ladder.length - 1;
-                                                const isNow = selected.neg_offer !== null && Math.abs(rung - selected.neg_offer) < 0.01;
+
+                                {channelsPresent.length > 1 && (
+                                    <div className="mb-2 flex flex-wrap gap-1.5">
+                                        {['all', ...channelsPresent].map((cKey) => (
+                                            <button
+                                                key={cKey}
+                                                type="button"
+                                                onClick={() => setChannel(cKey)}
+                                                className={`rounded-md px-2 py-0.5 text-[11px] font-bold border transition ${
+                                                    channel === cKey
+                                                        ? 'border-[var(--sn-acc)] bg-[var(--sn-acc-soft)] text-[var(--acc-ink)]'
+                                                        : 'border-[var(--line)] bg-transparent text-[var(--mut)]'
+                                                }`}
+                                            >
+                                                {cKey === 'all' ? t('All channels') : (CH[cKey]?.label || cKey)}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+
+                                <div className="msg-list-scroll">
+                                    {list.length > 0 ? (
+                                        <div className="msg-conv-list">
+                                            {list.map((c) => {
+                                                const cc = CH[c.channel] || CH.facebook;
+                                                const isSel = selected && Number(selected.id) === Number(c.id);
                                                 return (
-                                                    <span key={i} style={{ display: 'contents' }}>
-                                                        {i > 0 && <span>→</span>}
-                                                        <span style={{ background: isNow ? 'var(--acc-fill)' : isFloor ? '#fee2e2' : 'var(--tgl-bg)', color: isNow ? '#fff' : isFloor ? '#dc2626' : 'inherit', borderRadius: 8, padding: '5px 9px', fontSize: 12.5, fontWeight: isNow || isFloor ? 700 : 400 }}>৳{Number(rung).toLocaleString()}{i === 0 ? ` ${t('price')}` : isNow ? ` ${t('now')}` : isFloor ? ` ${t('floor')}` : ''}</span>
-                                                    </span>
+                                                    <Link
+                                                        key={c.id}
+                                                        href={`/messages/inbox?c=${c.id}`}
+                                                        onClick={() => setMobilePane('thread')}
+                                                        className={`msg-conv-row ${isSel ? 'is-sel' : ''} ${c.unread > 0 ? 'is-unread' : ''}`.trim()}
+                                                    >
+                                                        <div className="msg-conv-top">
+                                                            <span className="msg-conv-name">{c.customer_name}</span>
+                                                            <span className="msg-conv-time">{c.time}</span>
+                                                        </div>
+                                                        <div className="msg-conv-snip">{c.snippet}</div>
+                                                        {c.product_name && (
+                                                            <div className="truncate text-[11px] font-semibold text-[var(--acc-ink)]">
+                                                                {c.product_name}
+                                                            </div>
+                                                        )}
+                                                        <div className="msg-conv-meta">
+                                                            <StatusBadge label={cc.label} tone={cc.tone} dot={false} />
+                                                            {c.needs_human && <StatusBadge label={t('Needs a human')} tone="bad" dot={false} />}
+                                                            {c.has_draft && !c.needs_human && <StatusBadge label={t('Draft ready')} tone="warn" dot={false} />}
+                                                            {c.order_taken && <StatusBadge label={t('Order taken')} tone="ok" dot={false} />}
+                                                            {c.ai_replied && !c.order_taken && !c.needs_human && (
+                                                                <StatusBadge label={t('AI replied')} tone="plum" dot={false} />
+                                                            )}
+                                                            {c.unread > 0 && <span className="msg-unread-dot sn-num">{c.unread}</span>}
+                                                        </div>
+                                                    </Link>
                                                 );
                                             })}
                                         </div>
-                                        <div style={{ fontSize: 12, color: 'var(--mut-ink)', marginTop: 7 }}>{t('The AI never goes below the floor - held back by code.')}</div>
+                                    ) : (
+                                        <div className="py-6">
+                                            <EmptyState
+                                                icon={MessageSquare}
+                                                title={t('No conversations')}
+                                                description={search || statusFilter !== 'all'
+                                                    ? t('No chats match your current search or filter.')
+                                                    : t('Incoming Facebook Page messages will appear here.')}
+                                                action={
+                                                    (search || statusFilter !== 'all') && (
+                                                        <Button
+                                                            size="sm"
+                                                            onClick={() => {
+                                                                setSearch('');
+                                                                setStatusFilter('all');
+                                                            }}
+                                                        >
+                                                            {t('Show all chats')}
+                                                        </Button>
+                                                    )
+                                                }
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+
+                                {listTruncated && conversations.length > 0 && (
+                                    <div className="mt-2 border-t border-[var(--line)] pt-2 text-[11.5px] text-[var(--mut)]">
+                                        {t('Showing the latest 100 conversations')}
                                     </div>
                                 )}
-                                {selected.orders.length > 0 && (
-                                    <div style={{ marginTop: 12 }}>
-                                        <b style={{ fontSize: 13 }}>{t('Previous orders')}</b>
-                                        <div style={{ fontSize: 12.5, color: 'var(--tgl-ink)', marginTop: 6 }}>
-                                            {selected.orders.map((o) => <div key={o.invoice}>{o.invoice} · {o.status} · ৳{Number(o.total).toLocaleString()}</div>)}
+                            </div>
+
+                            {/* CENTER PANE — Active Thread */}
+                            {selected && conversations.length > 0 ? (
+                                <div className="sn-card msg-thread flex-1 min-w-0 !p-4">
+                                    <div className="msg-thread-head">
+                                        <div className="msg-thread-title">
+                                            <Button
+                                                variant="secondary"
+                                                size="sm"
+                                                className="msg-back-mobile"
+                                                onClick={() => setMobilePane('list')}
+                                                aria-label={t('Back to inbox list')}
+                                            >
+                                                <ArrowLeft size={14} aria-hidden="true" />
+                                                <span>{t('Chats')}</span>
+                                            </Button>
+                                            <strong className="text-[15.5px] text-[var(--ink)]">{selected.customer_name}</strong>
+                                            <StatusBadge label={ch.label} tone={ch.tone} dot={false} />
+                                            <StatusBadge
+                                                label={selected.window_open
+                                                    ? (selected.window_hours_left
+                                                        ? `${t('24h window: Open')} (${selected.window_hours_left}h)`
+                                                        : t('24h window: Open'))
+                                                    : t('24h window: Closed')}
+                                                tone={selected.window_open ? 'ok' : 'bad'}
+                                            />
+                                            <StatusBadge
+                                                label={selected.ai_paused ? t('AI: Off for this chat') : t('AI: On for this chat')}
+                                                tone={selected.ai_paused ? 'warn' : 'plum'}
+                                            />
+                                        </div>
+
+                                        <div className="msg-thread-actions">
+                                            <Button
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => router.post(`/messages/conversations/${selected.id}/toggle-ai`, {}, { preserveScroll: true })}
+                                            >
+                                                {selected.ai_paused ? t('Give back to AI') : t('Take over chat')}
+                                            </Button>
+                                            <Button
+                                                variant="secondary"
+                                                size="sm"
+                                                className="msg-detail-toggle"
+                                                onClick={() => setDetailOpen(true)}
+                                            >
+                                                {t('Customer details')}
+                                            </Button>
+                                            {canCreateOrder && (
+                                                orderGate.allowed ? (
+                                                    <Link href={createOrderHref} className="sn-btn sn-btn-pri sn-btn-sm">
+                                                        {t('Create Order')}
+                                                    </Link>
+                                                ) : (
+                                                    <Button
+                                                        variant="danger"
+                                                        size="sm"
+                                                        disabled
+                                                        title={t('Stock 0 means no order, ever')}
+                                                    >
+                                                        <Ban size={13} aria-hidden="true" />
+                                                        <span>{t('Stock 0 · No Order')}</span>
+                                                    </Button>
+                                                )
+                                            )}
                                         </div>
                                     </div>
-                                )}
-                                <button type="button" onClick={() => router.post(`/messages/conversations/${selected.id}/toggle-ai`, {}, { preserveScroll: true })} style={{ ...BTN2, width: '100%', marginTop: 14 }}>{selected.ai_paused ? t('Give the chat back to AI') : t('Take over chat')}</button>
-                            </div>
-                        )}
 
-                        {list.length === 0 && (
-                            <div className="card" style={{ flex: 1, minWidth: 0, padding: 18 }}>
-                                <div style={{ fontSize: 13.5, color: 'var(--mut-ink)', padding: 8 }}>{t('No conversations')}</div>
-                            </div>
-                        )}
-                    </div>
-                </>
-            )}
+                                    {/* Live Inventory Product Card inside Chat */}
+                                    {selected.product && (
+                                        <div className={`msg-prod-bar ${productOut ? 'is-out' : ''}`.trim()}>
+                                            <div className="msg-prod-info">
+                                                <ProductThumb
+                                                    src={selected.product.image}
+                                                    alt={selected.product.name}
+                                                    size={40}
+                                                    statusTone={productOut ? 'bad' : Number(selected.product.available ?? selected.product.stock) <= 5 ? 'warn' : null}
+                                                />
+                                                <div className="min-w-0">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <strong className="truncate text-[13px] text-[var(--ink)]">{selected.product.name}</strong>
+                                                        {selected.product.sku && (
+                                                            <span className="sn-mono text-[11px] text-[var(--mut)]">{selected.product.sku}</span>
+                                                        )}
+                                                    </div>
+                                                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px]">
+                                                        <span className="font-bold text-[var(--ink)]">
+                                                            {t('Live price')}: <Money value={selected.product.price} />
+                                                        </span>
+                                                        <span
+                                                            className={`font-bold sn-num ${
+                                                                productOut
+                                                                    ? 'text-[var(--bad)]'
+                                                                    : Number(selected.product.available ?? selected.product.stock) <= 5
+                                                                        ? 'text-[var(--warn)]'
+                                                                        : 'text-[var(--ok)]'
+                                                            }`}
+                                                        >
+                                                            {productOut
+                                                                ? t('Stock: 0 (Order blocked)')
+                                                                : `${t('Live stock')}: ${selected.product.available ?? selected.product.stock}`}
+                                                        </span>
+                                                        <span className="text-[var(--mut)]">
+                                                            · {t('Delivery')}: <Money value={deliveryCharge} />
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div className="msg-prod-actions">
+                                                <Button
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    onClick={() => insertText(buildProductReplyText(selected.product, deliveryCharge, locale))}
+                                                >
+                                                    <Package size={13} aria-hidden="true" />
+                                                    <span>{t('Send Product')}</span>
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {!selected.window_open && (
+                                        <div className="msg-window-bar" role="status">
+                                            <AlertTriangle size={15} className="shrink-0" aria-hidden="true" />
+                                            <span>{t('24-hour Facebook window is closed — customer must message first or send a Meta-approved follow-up.')}</span>
+                                        </div>
+                                    )}
+
+                                    {/* Thread Messages */}
+                                    <div className="msg-scroll flex flex-col gap-3 py-3 pr-1">
+                                        {selected.thread_truncated && (
+                                            <div className="self-center text-[11.5px] text-[var(--mut)]">
+                                                {t('Showing the latest 300 messages')}
+                                            </div>
+                                        )}
+
+                                        {(selected.messages || []).map((m) => {
+                                            const role = m.direction === 'in'
+                                                ? 'customer'
+                                                : (m.sender === 'ai' ? 'ai' : 'seller');
+
+                                            return (
+                                                <div key={m.id} className={`msg-row is-${role}`}>
+                                                    <div className="msg-sender-cap">
+                                                        {role === 'customer' && (
+                                                            <>
+                                                                <User size={11} aria-hidden="true" />
+                                                                <span>{selected.customer_name}</span>
+                                                            </>
+                                                        )}
+                                                        {role === 'ai' && (
+                                                            <>
+                                                                <Bot size={11} style={{ color: 'var(--sn-acc)' }} aria-hidden="true" />
+                                                                <span className="text-[var(--acc-ink)]">{t('AI Reply')}</span>
+                                                            </>
+                                                        )}
+                                                        {role === 'seller' && (
+                                                            <>
+                                                                <UserCheck size={11} style={{ color: 'var(--sn-acc)' }} aria-hidden="true" />
+                                                                <span>{t('Seller')}</span>
+                                                            </>
+                                                        )}
+                                                        {m.time && <span className="font-normal">· {m.time}</span>}
+                                                    </div>
+
+                                                    <div className={`msg-bub msg-bub-${role}`}>
+                                                        {m.attachment_type === 'image' && m.attachment_path && (
+                                                            <img
+                                                                src={'/storage/' + m.attachment_path}
+                                                                alt=""
+                                                                className="mb-1.5 block max-w-[220px] rounded-lg"
+                                                            />
+                                                        )}
+                                                        {(m.attachment_type === 'audio' || m.attachment_type === 'voice') && (
+                                                            <div className="mb-1 text-[12px] opacity-85">
+                                                                {t('Voice message')}{m.transcript ? ` - ${m.transcript}` : ''}
+                                                            </div>
+                                                        )}
+                                                        {m.body ? <div>{m.body}</div> : null}
+                                                    </div>
+
+                                                    {m.direction === 'out' && m.send_status === 'failed' && (
+                                                        <div className="text-[11.5px] font-semibold text-[var(--bad)]">
+                                                            {t('Failed to send - Meta did not accept it')}
+                                                        </div>
+                                                    )}
+
+                                                    {role === 'ai' && m.rule && (
+                                                        <div className="msg-ai-rule-note">
+                                                            <ShieldCheck size={11} style={{ color: 'var(--ok)' }} aria-hidden="true" />
+                                                            <span>{t('Rule')}: {m.rule}</span>
+                                                            <span>·</span>
+                                                            <Link href="/settings?group=ai">{t('Settings')}</Link>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+
+                                        {(!selected.messages || selected.messages.length === 0) && sortedDrafts.length === 0 && (
+                                            <div className="py-6 text-center text-[13px] text-[var(--mut)]">
+                                                {t('No messages yet')}
+                                            </div>
+                                        )}
+
+                                        {/* Draft Queue Stack (scrolls seamlessly with thread so composer stays pinned) */}
+                                        {sortedDrafts.length > 0 && (
+                                            <div className="pt-1">
+                                                {sortedDrafts.map((d) => (
+                                                    <DraftCard
+                                                        key={d.id}
+                                                        draft={d}
+                                                        product={selected.product}
+                                                        isNewest={newestDraftId !== null && d.id === newestDraftId}
+                                                    />
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Composer */}
+                                    <div className="msg-composer-wrap">
+                                        {savedOpen && (
+                                            <div className="msg-popover" role="dialog" aria-label={t('Saved replies')}>
+                                                <div className="mb-1.5 flex items-center justify-between px-1">
+                                                    <span className="text-[12px] font-bold text-[var(--ink)]">{t('Saved replies (one-tap insert)')}</span>
+                                                    <button
+                                                        type="button"
+                                                        className="icon-btn !w-6 !h-6"
+                                                        onClick={() => setSavedOpen(false)}
+                                                        aria-label={t('Close')}
+                                                    >
+                                                        <X size={13} />
+                                                    </button>
+                                                </div>
+                                                {savedReplies.map((sr) => (
+                                                    <button
+                                                        key={sr.id}
+                                                        type="button"
+                                                        className="msg-reply-opt"
+                                                        onClick={() => insertText(sr.body)}
+                                                    >
+                                                        <div className="text-[12.5px] font-bold text-[var(--acc-ink)]">{sr.label}</div>
+                                                        <div className="text-[12px] text-[var(--mut)] line-clamp-2">{sr.body}</div>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        <div className="msg-composer-tools">
+                                            <Button
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => setSavedOpen((o) => !o)}
+                                            >
+                                                <Sparkles size={13} aria-hidden="true" />
+                                                <span>{t('Saved replies')}</span>
+                                            </Button>
+                                            {selected.product && (
+                                                <Button
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    onClick={() => insertText(buildProductReplyText(selected.product, deliveryCharge, locale))}
+                                                >
+                                                    <Package size={13} aria-hidden="true" />
+                                                    <span>{t('Insert product info')}</span>
+                                                </Button>
+                                            )}
+                                        </div>
+
+                                        <form onSubmit={sendReply} className="flex items-end gap-2">
+                                            <textarea
+                                                ref={composerRef}
+                                                rows={2}
+                                                placeholder={selected.window_open ? t('Type a message...') : t('24h window closed - write follow-up carefully...')}
+                                                aria-label={t('Message reply')}
+                                                value={reply.data.body}
+                                                onChange={(e) => reply.setData('body', e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter' && !e.shiftKey) {
+                                                        e.preventDefault();
+                                                        sendReply(e);
+                                                    }
+                                                }}
+                                                className="sn-input flex-1 min-w-0 !min-h-[42px] resize-none"
+                                            />
+                                            <Button
+                                                type="submit"
+                                                variant="primary"
+                                                disabled={reply.processing || !reply.data.body.trim()}
+                                                loading={reply.processing}
+                                            >
+                                                <Send size={14} aria-hidden="true" />
+                                                <span>{t('Send')}</span>
+                                            </Button>
+                                        </form>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="sn-card msg-thread flex-1 min-w-0 items-center justify-center !p-8">
+                                    <EmptyState
+                                        icon={InboxIcon}
+                                        title={t('No conversation selected')}
+                                        description={t('Select a customer chat from the list to view live inventory prices, AI drafts, and courier record.')}
+                                    />
+                                </div>
+                            )}
+
+                            {selected && conversations.length > 0 && detailOpen && (
+                                <div className="msg-detail-backdrop" onClick={() => setDetailOpen(false)} />
+                            )}
+
+                            {/* RIGHT PANE — Customer Intelligence, Courier Success Rate, Delivery & Orders */}
+                            {selected && conversations.length > 0 && (
+                                <div className={`sn-card msg-detail !p-4 ${detailOpen ? 'open' : ''}`.trim()}>
+                                    <div className="flex justify-end">
+                                        <button
+                                            type="button"
+                                            className="msg-detail-close icon-btn"
+                                            onClick={() => setDetailOpen(false)}
+                                            aria-label={t('Close customer details')}
+                                        >
+                                            <X size={16} />
+                                        </button>
+                                    </div>
+
+                                    <div className="text-center">
+                                        <div
+                                            className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full text-[18px] font-extrabold text-white"
+                                            style={{ background: ch.avatar }}
+                                        >
+                                            {selected.customer_name.replace('+', '').charAt(0).toUpperCase()}
+                                        </div>
+                                        <div className="mt-2 text-[14.5px] font-bold text-[var(--ink)]">{selected.customer_name}</div>
+                                        {selected.customer_phone && (
+                                            <div className="mt-1 flex justify-center">
+                                                <CopyText text={selected.customer_phone} />
+                                            </div>
+                                        )}
+                                        <div className="mt-1 text-[12px] text-[var(--mut)]">
+                                            {selected.customer_address || t('No delivery address collected yet')}
+                                        </div>
+                                    </div>
+
+                                    <div className="msg-cust-stats">
+                                        <div>
+                                            <strong className="block text-[15px] text-[var(--ink)] sn-num">{selected.stats?.orders ?? 0}</strong>
+                                            <span className="text-[11px] text-[var(--mut)]">{t('Orders')}</span>
+                                        </div>
+                                        <div>
+                                            <strong
+                                                className={`block text-[15px] sn-num ${
+                                                    successVerdict.tone === 'ok'
+                                                        ? 'text-[var(--ok)]'
+                                                        : successVerdict.tone === 'warn'
+                                                            ? 'text-[var(--warn)]'
+                                                            : successVerdict.tone === 'bad'
+                                                                ? 'text-[var(--bad)]'
+                                                                : 'text-[var(--mut)]'
+                                                }`}
+                                            >
+                                                {selected.stats?.success !== null && selected.stats?.success !== undefined
+                                                    ? `${selected.stats.success}%`
+                                                    : t('New')}
+                                            </strong>
+                                            <span className="text-[11px] text-[var(--mut)]">{t('Success rate')}</span>
+                                        </div>
+                                        <div>
+                                            <strong className="block text-[15px] text-[var(--ink)]">
+                                                <Money value={selected.stats?.ltv ?? 0} />
+                                            </strong>
+                                            <span className="text-[11px] text-[var(--mut)]">{t('Lifetime value')}</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex items-center justify-between rounded-lg border border-[var(--line)] bg-[var(--track-bg)] px-2.5 py-2 text-[12px]">
+                                        <span className="text-[var(--mut)]">{t('Delivery charge')}</span>
+                                        <strong className="text-[var(--ink)]"><Money value={deliveryCharge} /></strong>
+                                    </div>
+
+                                    {selected.product && selected.ladder && selected.ladder.length > 1 && (
+                                        <div className="mt-3.5">
+                                            <div className="text-[12.5px] font-bold text-[var(--ink)]">{t('Negotiation - where the bargaining stands')}</div>
+                                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                                {selected.ladder.map((rung, i) => {
+                                                    const isFloor = i === selected.ladder.length - 1;
+                                                    const isNow = selected.neg_offer !== null && selected.neg_offer !== undefined && Math.abs(rung - selected.neg_offer) < 0.01;
+                                                    return (
+                                                        <span key={i} className="inline-flex items-center gap-1">
+                                                            {i > 0 && <span className="text-[var(--mut)]">→</span>}
+                                                            <span className={`msg-ladder-chip sn-num ${isNow ? 'is-now' : isFloor ? 'is-floor' : ''}`.trim()}>
+                                                                ৳{Number(rung).toLocaleString('en-IN')}
+                                                                {i === 0 ? ` ${t('price')}` : isNow ? ` ${t('now')}` : isFloor ? ` ${t('floor')}` : ''}
+                                                            </span>
+                                                        </span>
+                                                    );
+                                                })}
+                                            </div>
+                                            <div className="mt-1.5 text-[11.5px] text-[var(--mut)]">
+                                                {t('The AI never goes below the floor - held back by code.')}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    <div className="mt-3.5">
+                                        <div className="text-[12.5px] font-bold text-[var(--ink)]">{t('Previous orders')}</div>
+                                        {selected.orders && selected.orders.length > 0 ? (
+                                            <div className="mt-1.5 space-y-1.5">
+                                                {selected.orders.map((o) => (
+                                                    <div key={o.invoice} className="flex items-center justify-between rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[12px]">
+                                                        <span className="sn-mono font-bold text-[var(--ink)]">{o.invoice}</span>
+                                                        <StatusBadge label={t(o.status)} tone={o.status === 'Delivered' ? 'ok' : o.status === 'Returned' || o.status === 'Cancelled' ? 'bad' : 'info'} dot={false} />
+                                                        <Money value={o.total} className="font-bold text-[var(--ink)]" />
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <div className="mt-1 text-[12px] text-[var(--mut)]">{t('No previous orders yet')}</div>
+                                        )}
+                                    </div>
+
+                                    <div className="mt-4 space-y-2 border-t border-[var(--line)] pt-3">
+                                        <Button
+                                            variant={selected.ai_paused ? 'primary' : 'secondary'}
+                                            className="w-full"
+                                            onClick={() => router.post(`/messages/conversations/${selected.id}/toggle-ai`, {}, { preserveScroll: true })}
+                                        >
+                                            {selected.ai_paused ? t('Give the chat back to AI') : t('Take over chat')}
+                                        </Button>
+
+                                        {canCreateOrder && (
+                                            orderGate.allowed ? (
+                                                <Link href={createOrderHref} className="sn-btn sn-btn-pri w-full justify-center">
+                                                    {t('Create Order')}
+                                                </Link>
+                                            ) : (
+                                                <Button variant="danger" className="w-full" disabled>
+                                                    <Ban size={14} aria-hidden="true" />
+                                                    <span>{t('Order Blocked (Stock 0)')}</span>
+                                                </Button>
+                                            )
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </>
+                )}
             </div>
         </AppLayout>
     );

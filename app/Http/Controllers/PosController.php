@@ -40,14 +40,13 @@ class PosController extends Controller
 
     public function __construct(private readonly PosService $pos) {}
 
-    public function index(Request $request): Response
+
+    /** The counter catalogue, one shape for POS and POS Orders (exchange). */
+    public static function catalogueFor(int $biz): array
     {
-        $biz = (int) ShopContext::id($request);
+        $categoryNames = ProductCategory::where('business_id', $biz)->pluck('name', 'id');
 
-        $categories = ProductCategory::where('business_id', $biz)->orderBy('name')->get();
-        $categoryNames = $categories->pluck('name', 'id');
-
-        $products = Product::where('business_id', $biz)
+        return Product::where('business_id', $biz)
             ->where('is_active', true)
             ->orderBy('name')
             ->with(['variants' => fn ($q) => $q->orderBy('name')])
@@ -70,6 +69,14 @@ class PosController extends Controller
                     'available' => $v->available(),
                 ])->all(),
             ])->all();
+    }
+
+    public function index(Request $request): Response
+    {
+        $biz = (int) ShopContext::id($request);
+
+        $categories = ProductCategory::where('business_id', $biz)->orderBy('name')->get();
+        $products = self::catalogueFor($biz);
 
         $counts = collect($products)->countBy('category_id');
 

@@ -1,149 +1,580 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { Link } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
-import { fmt } from '@/Pages/Orders/ui';
+import { Card, EmptyState, Money, PageHeader, Tabs } from '@/Components/UI/DesignSystem';
+import { CopyButton, fmt, fmtInt } from '@/Pages/Orders/ui';
+import { CourierChip } from '@/Components/Delivery/CourierBadge';
+import {
+    calcSettlementBreakdown,
+    dedupeConnectedCouriers,
+    filterAgeBuckets,
+    summarizeLedger,
+} from './deliveryHelpers';
 import { t } from '@/lib/i18n';
+import { toLocaleDigits } from '@/lib/money';
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, Scale, Truck, Upload } from 'lucide-react';
 
 const TABS = ['Overview', 'COD Receivable', 'Differences', 'Reconciliation', 'Rate Card', 'Issues'];
-const ISSUE_TYPES = ['COD Difference', 'Charge Mismatch', 'Duplicate Tracking', 'Invoice Line Missing', 'Charge Overcharge'];
+const ISSUE_TYPES = [
+    'COD Difference',
+    'Charge Mismatch',
+    'Duplicate Tracking',
+    'Invoice Line Missing',
+    'Charge Overcharge',
+];
 
-export default function Ledger({ rows, total, ratecard, receivables, buckets, differences }) {
+export default function Ledger({
+    rows = [],
+    total = {},
+    ratecard = [],
+    receivables = [],
+    buckets = {},
+    differences = [],
+}) {
     const [tab, setTab] = useState('Overview');
 
-    const recon = {};
-    receivables.forEach((r) => {
-        const k = r.courier || '-';
-        recon[k] = recon[k] || { expected: 0, settled: 0 };
-        recon[k].expected += r.expected; recon[k].settled += r.settled;
-    });
-    const issueCounts = {};
-    differences.forEach((d) => { issueCounts[d.type] = (issueCounts[d.type] || 0) + 1; });
+    const connectedRows = useMemo(
+        () => dedupeConnectedCouriers(
+            (rows || []).map((r) => ({ ...r, label: r.company || r.courier })),
+        ),
+        [rows],
+    );
+
+    const connectedRatecard = useMemo(
+        () => dedupeConnectedCouriers(
+            (ratecard || []).map((m) => ({ ...m, courier_type: m.courier_type || m.label })),
+        ),
+        [ratecard],
+    );
+
+    const summary = useMemo(
+        () => summarizeLedger(connectedRows, total),
+        [connectedRows, total],
+    );
+
+    const bucketList = useMemo(() => filterAgeBuckets(buckets), [buckets]);
+
+    const recon = useMemo(() => {
+        const out = {};
+        (receivables || []).forEach((r) => {
+            const k = r.courier || '—';
+            out[k] = out[k] || { cod: 0, charge: 0, expected: 0, settled: 0 };
+            const b = calcSettlementBreakdown(r);
+            out[k].cod += b.cod;
+            out[k].charge += b.charge;
+            out[k].expected += b.payable;
+            out[k].settled += b.paid;
+        });
+        return out;
+    }, [receivables]);
+
+    const issueCounts = useMemo(() => {
+        const out = {};
+        (differences || []).forEach((d) => {
+            out[d.type] = (out[d.type] || 0) + 1;
+        });
+        return out;
+    }, [differences]);
+
+    const tabItems = TABS.map((key) => ({
+        key,
+        label: t(key),
+        count: key === 'Differences'
+            ? toLocaleDigits((differences || []).length)
+            : key === 'COD Receivable'
+                ? toLocaleDigits((receivables || []).length)
+                : undefined,
+    }));
 
     return (
         <AppLayout title={t('Courier Ledger')}>
-            <div className="led-pg">
-                <div className="page-head">
-                    <div>
-                        <h1>{t('Courier Ledger')}</h1>
-                        <p>{t('COD collected, settled to you and still with the courier - per courier')}</p>
+            <div className="dlv-pg">
+                <PageHeader
+                    title={t('Courier Ledger')}
+                    subtitle={t('Clear money tracking per connected courier: COD collected, delivery charge, net payable, paid, and still with courier')}
+                    action={(
+                        <Link href="/delivery/invoice" className="sn-btn sn-btn-pri sn-btn-sm">
+                            <Upload size={14} aria-hidden="true" />
+                            <span>{t('Update Courier Payment')}</span>
+                        </Link>
+                    )}
+                />
+
+                {/* 4-Card Settlement Money Clarity Strip */}
+                <div className="dlv-money-strip">
+                    <div className="dlv-money-box is-cod">
+                        <span className="dlv-money-lbl">{t('COD Collected')}</span>
+                        <span className="dlv-money-val"><Money value={summary.cod} /></span>
+                        <span className="dlv-money-sub">{t('Cash couriers collected from your customers')}</span>
+                    </div>
+                    <div className="dlv-money-box is-charge">
+                        <span className="dlv-money-lbl">{t('Courier Charges')}</span>
+                        <span className="dlv-money-val"><Money value={summary.charge} /></span>
+                        <span className="dlv-money-sub">{t('Delivery fees kept by couriers')}</span>
+                    </div>
+                    <div className="dlv-money-box is-payable">
+                        <span className="dlv-money-lbl">{t('Net Payable')}</span>
+                        <span className="dlv-money-val"><Money value={summary.payable} /></span>
+                        <span className="dlv-money-sub">{t('COD minus delivery charges')}</span>
+                    </div>
+                    <div className="dlv-money-box is-paid">
+                        <span className="dlv-money-lbl">{t('Paid to You')}</span>
+                        <span className="dlv-money-val"><Money value={summary.paid} /></span>
+                        <span className="dlv-money-sub">
+                            {t('Still with courier')}: <strong className="sn-num text-[var(--ink)]">{fmt(summary.outstanding)}</strong>
+                        </span>
                     </div>
                 </div>
 
-                <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3,1fr)' }}>
-                    <div className="card kpi"><div className="lbl">{t('Collected by courier')}</div><div className="val">{fmt(total.collected)}</div><div className="sub">{t('Cash couriers collected from your customers')}</div></div>
-                    <div className="card kpi"><div className="lbl">{t('Settled to you')}</div><div className="val">{fmt(total.settled)}</div><div className="sub">{t('Money already paid to you')}</div><div className="sub">{t('Courier charges')}: {fmt(total.charges || 0)} - {t('Kept by the courier as delivery charges')}</div></div>
-                    <div className="card kpi"><div className="lbl">{t('Still with courier')}</div><div className="val">{fmt(total.still)}</div><div className="sub">{t('Collected, but not paid to you yet')}</div></div>
-                </div>
-
-                <div className="ptabs">
-                    {TABS.map((x) => <span key={x} className={`ptab ${tab === x ? 'act' : ''}`} onClick={() => setTab(x)}>{t(x)}</span>)}
-                </div>
+                <Tabs items={tabItems} active={tab} onChange={setTab} />
 
                 {tab === 'Overview' && (
-                    <div className="card" style={{ padding: 24 }}>
-                        <div className="tbl-wrap"><table className="tbl">
-                            <thead><tr><th>{t('Courier')}</th><th>{t('Delivered')}</th><th>{t('Collected')}</th><th>{t('Courier charges')}</th><th>{t('Settled to you')}</th><th>{t('Still with courier')}</th><th>{t('Status')}</th></tr></thead>
-                            <tbody>
-                                {rows.map((r) => (
-                                    <tr key={r.courier}>
-                                        <td className="b">{r.company}{r.manual && <span className="muted-sm"> ({t('manual')})</span>}</td>
-                                        <td>{r.delivered}</td><td>{fmt(r.collected)}</td><td>{fmt(r.charges || 0)}</td><td>{fmt(r.settled)}</td><td>{fmt(r.still)}</td>
-                                        <td>{differences.some((d) => d.courier === r.courier)
-                                            ? <span className="pill amber">{t('Difference Found')}</span>
-                                            : r.still <= 0.01
-                                                ? <span className="pill green">{t('Settled')}</span>
-                                                : <span className="muted-sm">-</span>}</td>
-                                    </tr>
-                                ))}
-                                {rows.length === 0 && <tr><td colSpan={7} style={{ textAlign: 'center', padding: 26 }} className="mut">{t('No couriers configured yet')}</td></tr>}
-                            </tbody>
-                        </table></div>
-                        <p className="empty-note" style={{ marginTop: 12 }}>{t('Committed charge is estimated from the rate card: zone Dhaka means Inside, anything else Outside; weight assumed up to 0.5 kg. Issue types tracked: COD Difference, Charge Mismatch, Duplicate Tracking, Invoice Line Missing, Charge Overcharge.')}</p>
-                    </div>
+                    <Card
+                        title={t('Settlement Overview')}
+                        subtitle={t('Deduplicated connected couriers with exact COD → Charge → Payable → Paid accounting')}
+                    >
+                        {connectedRows.length === 0 ? (
+                            <EmptyState
+                                icon={Truck}
+                                title={t('No couriers configured yet')}
+                                description={t('Connect a courier and mark delivered parcels to see settlement totals here.')}
+                                action={(
+                                    <Link href="/settings?group=courier" className="sn-btn sn-btn-pri sn-btn-sm">
+                                        {t('Open Courier Settings')}
+                                    </Link>
+                                )}
+                            />
+                        ) : (
+                            <div className="space-y-4">
+                                <div className="ord-table-wrap">
+                                    <table className="ord-tbl">
+                                        <thead>
+                                            <tr>
+                                                <th>{t('Courier')}</th>
+                                                <th>{t('Delivered')}</th>
+                                                <th>{t('COD')}</th>
+                                                <th>{t('Charge')}</th>
+                                                <th>{t('Payable')}</th>
+                                                <th>{t('Paid')}</th>
+                                                <th>{t('Still with courier')}</th>
+                                                <th>{t('Status')}</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {connectedRows.map((r) => {
+                                                const b = calcSettlementBreakdown(r);
+                                                const hasDiff = (differences || []).some((d) => d.courier === r.courier);
+                                                return (
+                                                    <tr key={r.key}>
+                                                        <td>
+                                                            <div className="flex items-center gap-1.5">
+                                                                <CourierChip name={r.company || r.courier} />
+                                                                {r.manual && <span className="ord-chip">{t('manual')}</span>}
+                                                            </div>
+                                                        </td>
+                                                        <td className="sn-num font-semibold">{fmtInt(r.delivered)}</td>
+                                                        <td className="sn-num font-bold">{fmt(b.cod)}</td>
+                                                        <td className="sn-num text-[var(--mut)]">{fmt(b.charge)}</td>
+                                                        <td className="sn-num font-bold text-[var(--sn-acc)]">{fmt(b.payable)}</td>
+                                                        <td className="sn-num font-bold text-[var(--ok)]">{fmt(b.paid)}</td>
+                                                        <td className="sn-num font-extrabold">{fmt(b.outstanding)}</td>
+                                                        <td>
+                                                            {hasDiff ? (
+                                                                <span className="ord-chip is-warn">{t('Difference Found')}</span>
+                                                            ) : b.outstanding <= 0.01 ? (
+                                                                <span className="ord-chip is-ok">{t('Settled')}</span>
+                                                            ) : (
+                                                                <span className="ord-chip">{t('Due')}</span>
+                                                            )}
+                                                        </td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                <div className="ord-mobile-list">
+                                    {connectedRows.map((r) => {
+                                        const b = calcSettlementBreakdown(r);
+                                        const hasDiff = (differences || []).some((d) => d.courier === r.courier);
+                                        return (
+                                            <article key={r.key} className={`ord-mcard ${hasDiff ? 'is-st-pending' : b.outstanding <= 0.01 ? 'is-st-delivered' : 'is-st-shipped'}`}>
+                                                <div className="ord-mcard-head">
+                                                    <CourierChip name={r.company || r.courier} />
+                                                    {hasDiff ? (
+                                                        <span className="ord-chip is-warn">{t('Difference Found')}</span>
+                                                    ) : b.outstanding <= 0.01 ? (
+                                                        <span className="ord-chip is-ok">{t('Settled')}</span>
+                                                    ) : (
+                                                        <span className="ord-chip">{t('Due')}</span>
+                                                    )}
+                                                </div>
+                                                <div className="ord-mcard-body">
+                                                    <div className="ord-mcard-grid">
+                                                        <div>
+                                                            <div className="text-[11px] font-bold text-[var(--mut)]">{t('COD')}</div>
+                                                            <div className="text-[14px] font-extrabold sn-num">{fmt(b.cod)}</div>
+                                                        </div>
+                                                        <div>
+                                                            <div className="text-[11px] font-bold text-[var(--mut)]">{t('Charge')}</div>
+                                                            <div className="text-[14px] font-extrabold sn-num">{fmt(b.charge)}</div>
+                                                        </div>
+                                                        <div>
+                                                            <div className="text-[11px] font-bold text-[var(--mut)]">{t('Payable')}</div>
+                                                            <div className="text-[14px] font-extrabold sn-num text-[var(--sn-acc)]">{fmt(b.payable)}</div>
+                                                        </div>
+                                                        <div>
+                                                            <div className="text-[11px] font-bold text-[var(--mut)]">{t('Paid')}</div>
+                                                            <div className="text-[14px] font-extrabold sn-num text-[var(--ok)]">{fmt(b.paid)}</div>
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex items-center justify-between text-[12.5px] pt-1">
+                                                        <span className="text-[var(--mut)]">{t('Still with courier')}</span>
+                                                        <strong className="sn-num text-[var(--ink)]">{fmt(b.outstanding)}</strong>
+                                                    </div>
+                                                </div>
+                                            </article>
+                                        );
+                                    })}
+                                </div>
+
+                                <p className="text-[12px] text-[var(--mut)]">
+                                    {t('Committed charge is estimated from the rate card: zone Dhaka means Inside, anything else Outside; weight assumed up to 0.5 kg.')}
+                                </p>
+                            </div>
+                        )}
+                    </Card>
                 )}
 
                 {tab === 'COD Receivable' && (
-                    <div className="card" style={{ padding: 24 }}>
-                        <div className="card-sub">{t('Money the couriers have collected on delivered parcels but not paid you yet, by how long it has been waiting')}</div>
-                        <div className="flex" style={{ gap: 22, flexWrap: 'wrap', margin: '10px 0 16px' }}>
-                            {Object.entries(buckets).map(([k, v]) => (
-                                <div key={k}><div className="b" style={{ fontSize: 20 }}>{fmt(v)}</div><div className="sm mut">{k} {t('days')}</div></div>
-                            ))}
-                        </div>
-                        <div className="tbl-wrap"><table className="tbl">
-                            <thead><tr><th>{t('Invoice')}</th><th>{t('Courier')}</th><th>{t('COD')}</th><th>{t('Committed Charge')}</th><th>{t('Expected')}</th><th>{t('Settled')}</th><th>{t('Difference')}</th><th>{t('Age')}</th></tr></thead>
-                            <tbody>
-                                {receivables.map((r, i) => (
-                                    <tr key={i}><td className="b">{r.invoice}</td><td>{r.courier}</td><td>{fmt(r.cod)}</td><td>{fmt(r.committed_charge)}</td>
-                                        <td>{fmt(r.expected)}</td><td>{fmt(r.settled)}</td>
-                                        <td style={{ color: r.difference < 0 ? 'var(--bad)' : 'inherit' }}>{fmt(r.difference)}</td><td>{r.bucket}</td></tr>
+                    <Card
+                        title={t('COD Receivable')}
+                        subtitle={t('Money couriers have collected on delivered parcels but not paid yet, grouped by waiting age')}
+                    >
+                        {bucketList.length > 0 && (
+                            <div className="dlv-bucket-grid">
+                                {bucketList.map(([k, v]) => (
+                                    <div key={k} className="dlv-bucket-card">
+                                        <b className="sn-num">{fmt(v)}</b>
+                                        <span className="sn-num">{toLocaleDigits(k)} {t('days')}</span>
+                                    </div>
                                 ))}
-                                {receivables.length === 0 && <tr><td colSpan={8} style={{ textAlign: 'center', padding: 22 }} className="mut">{t('Nothing is owed right now')}</td></tr>}
-                            </tbody>
-                        </table></div>
-                    </div>
+                            </div>
+                        )}
+
+                        {(receivables || []).length === 0 ? (
+                            <EmptyState
+                                icon={CheckCircle2}
+                                title={t('Nothing is owed right now')}
+                                description={t('All delivered parcels have been fully settled.')}
+                            />
+                        ) : (
+                            <>
+                                <div className="ord-table-wrap">
+                                    <table className="ord-tbl">
+                                        <thead>
+                                            <tr>
+                                                <th>{t('Invoice')}</th>
+                                                <th>{t('Courier')}</th>
+                                                <th>{t('COD')}</th>
+                                                <th>{t('Charge')}</th>
+                                                <th>{t('Payable')}</th>
+                                                <th>{t('Paid')}</th>
+                                                <th>{t('Difference')}</th>
+                                                <th>{t('Age')}</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {receivables.map((r, i) => (
+                                                <tr key={`${r.invoice}-${i}`}>
+                                                    <td className="sn-mono font-bold">
+                                                        <span className="inline-flex items-center gap-1">
+                                                            {r.invoice}
+                                                            <CopyButton value={r.invoice} compact />
+                                                        </span>
+                                                    </td>
+                                                    <td><CourierChip name={r.courier} compact /></td>
+                                                    <td className="sn-num">{fmt(r.cod)}</td>
+                                                    <td className="sn-num text-[var(--mut)]">{fmt(r.committed_charge)}</td>
+                                                    <td className="sn-num font-bold">{fmt(r.expected)}</td>
+                                                    <td className="sn-num font-bold text-[var(--ok)]">{fmt(r.settled)}</td>
+                                                    <td className={`sn-num font-bold ${r.difference < 0 ? 'text-[var(--bad)]' : ''}`}>
+                                                        {fmt(r.difference)}
+                                                    </td>
+                                                    <td><span className="dlv-age-pill sn-num">{toLocaleDigits(r.bucket)} {t('days')}</span></td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                <div className="ord-mobile-list">
+                                    {receivables.map((r, i) => (
+                                        <div key={`${r.invoice}-${i}`} className="ord-mob-card">
+                                            <div className="ord-mcard-top">
+                                                <div>
+                                                    <div className="sn-mono font-extrabold text-[13.5px]">{r.invoice}</div>
+                                                    <div className="mt-1"><CourierChip name={r.courier} compact /></div>
+                                                </div>
+                                                <span className="dlv-age-pill sn-num">{toLocaleDigits(r.bucket)}d</span>
+                                            </div>
+                                            <div className="ord-mcard-grid">
+                                                <div>
+                                                    <div className="text-[11px] font-bold text-[var(--mut)]">{t('COD')}</div>
+                                                    <div className="text-[13px] font-bold sn-num">{fmt(r.cod)}</div>
+                                                </div>
+                                                <div>
+                                                    <div className="text-[11px] font-bold text-[var(--mut)]">{t('Charge')}</div>
+                                                    <div className="text-[13px] font-bold sn-num">{fmt(r.committed_charge)}</div>
+                                                </div>
+                                                <div>
+                                                    <div className="text-[11px] font-bold text-[var(--mut)]">{t('Payable')}</div>
+                                                    <div className="text-[13px] font-bold sn-num">{fmt(r.expected)}</div>
+                                                </div>
+                                                <div>
+                                                    <div className="text-[11px] font-bold text-[var(--mut)]">{t('Paid')}</div>
+                                                    <div className="text-[13px] font-bold sn-num text-[var(--ok)]">{fmt(r.settled)}</div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </>
+                        )}
+                    </Card>
                 )}
 
                 {tab === 'Differences' && (
-                    <div className="card" style={{ padding: 24 }}>
-                        <div className="card-sub">{t('Parcels that were paid less than expected. If a difference is still unresolved after 3 days, it raises a task in the Work Inbox.')}</div>
-                        <div className="tbl-wrap"><table className="tbl">
-                            <thead><tr><th>{t('Invoice')}</th><th>{t('Courier')}</th><th>{t('Type')}</th><th>{t('Severity')}</th><th>{t('Expected')}</th><th>{t('Actual')}</th><th>{t('Difference')}</th><th>{t('Status')}</th></tr></thead>
-                            <tbody>
-                                {differences.map((d, i) => (
-                                    <tr key={i}><td className="b">{d.invoice}</td><td>{d.courier}</td><td>{t(d.type)}</td>
-                                        <td><span className={`pill ${d.severity === 'High' ? 'red' : d.severity === 'Medium' ? 'amber' : ''}`}>{t(d.severity)}</span></td>
-                                        <td>{fmt(d.expected)}</td><td>{fmt(d.actual)}</td><td style={{ color: 'var(--bad)' }}>{fmt(d.difference)}</td>
-                                        <td>{d.state === 'Disputed' ? <span className="pill red">{t('Disputed')}</span> : <span className="muted-sm">{t(d.state || 'Still open')}</span>}</td></tr>
-                                ))}
-                                {differences.length === 0 && <tr><td colSpan={8} style={{ textAlign: 'center', padding: 22 }} className="mut">{t('No differences - every parcel matches')}</td></tr>}
-                            </tbody>
-                        </table></div>
-                    </div>
+                    <Card
+                        title={t('Differences')}
+                        subtitle={t('Parcels paid less than expected. Differences open after 3 days appear in the Work Inbox.')}
+                    >
+                        {(differences || []).length === 0 ? (
+                            <EmptyState
+                                icon={CheckCircle2}
+                                title={t('No differences — every parcel matches')}
+                                description={t('All courier settlements match committed rate-card charges.')}
+                            />
+                        ) : (
+                            <>
+                                <div className="ord-table-wrap">
+                                    <table className="ord-tbl">
+                                        <thead>
+                                            <tr>
+                                                <th>{t('Invoice')}</th>
+                                                <th>{t('Courier')}</th>
+                                                <th>{t('Type')}</th>
+                                                <th>{t('Severity')}</th>
+                                                <th>{t('Payable')}</th>
+                                                <th>{t('Paid')}</th>
+                                                <th>{t('Difference')}</th>
+                                                <th>{t('Status')}</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {differences.map((d, i) => (
+                                                <tr key={`${d.invoice}-${i}`}>
+                                                    <td className="sn-mono font-bold">{d.invoice}</td>
+                                                    <td><CourierChip name={d.courier} compact /></td>
+                                                    <td>{t(d.type)}</td>
+                                                    <td>
+                                                        <span className={`ord-chip ${d.severity === 'High' ? 'is-bad' : d.severity === 'Medium' ? 'is-warn' : ''}`}>
+                                                            {t(d.severity)}
+                                                        </span>
+                                                    </td>
+                                                    <td className="sn-num font-bold">{fmt(d.expected)}</td>
+                                                    <td className="sn-num">{fmt(d.actual)}</td>
+                                                    <td className="sn-num font-bold text-[var(--bad)]">{fmt(d.difference)}</td>
+                                                    <td>
+                                                        <span className={`ord-chip ${d.state === 'Disputed' ? 'is-bad' : 'is-warn'}`}>
+                                                            {t(d.state || 'Still open')}
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                <div className="ord-mobile-list">
+                                    {differences.map((d, i) => (
+                                        <div key={`${d.invoice}-${i}`} className="ord-mcard is-st-returned">
+                                            <div className="ord-mcard-head">
+                                                <div>
+                                                    <div className="sn-mono font-extrabold text-[13.5px]">{d.invoice}</div>
+                                                    <div className="mt-1"><CourierChip name={d.courier} compact /></div>
+                                                </div>
+                                                <span className={`ord-chip ${d.severity === 'High' ? 'is-bad' : 'is-warn'}`}>{t(d.severity)}</span>
+                                            </div>
+                                            <div className="ord-mcard-body">
+                                                <div className="text-[12.5px] font-semibold">{t(d.type)}</div>
+                                                <div className="ord-mcard-grid">
+                                                    <div>
+                                                        <div className="text-[11px] text-[var(--mut)]">{t('Payable')}</div>
+                                                        <div className="font-bold sn-num">{fmt(d.expected)}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[11px] text-[var(--mut)]">{t('Paid')}</div>
+                                                        <div className="font-bold sn-num">{fmt(d.actual)}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[11px] text-[var(--mut)]">{t('Difference')}</div>
+                                                        <div className="font-bold sn-num text-[var(--bad)]">{fmt(d.difference)}</div>
+                                                    </div>
+                                                    <div>
+                                                        <div className="text-[11px] text-[var(--mut)]">{t('Status')}</div>
+                                                        <div className="font-bold">{t(d.state || 'Still open')}</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </>
+                        )}
+                    </Card>
                 )}
 
                 {tab === 'Reconciliation' && (
-                    <div className="card" style={{ padding: 24 }}>
-                        <div className="card-sub">{t('Expected uses the rate card in Settings (Dhaka → Inside charge, anywhere else → Outside charge, weight up to 0.5 kg)')}</div>
-                        <div className="tbl-wrap"><table className="tbl">
-                            <thead><tr><th>{t('Courier')}</th><th>{t('Expected')}</th><th>{t('Settled')}</th><th>{t('Difference')}</th></tr></thead>
-                            <tbody>
-                                {Object.entries(recon).map(([k, v]) => (
-                                    <tr key={k}><td className="b">{k}</td><td>{fmt(v.expected)}</td><td>{fmt(v.settled)}</td>
-                                        <td style={{ color: v.settled - v.expected < 0 ? 'var(--bad)' : 'inherit' }}>{fmt(v.settled - v.expected)}</td></tr>
-                                ))}
-                                {Object.keys(recon).length === 0 && <tr><td colSpan={4} style={{ textAlign: 'center', padding: 22 }} className="mut">{t('Nothing to reconcile yet')}</td></tr>}
-                            </tbody>
-                        </table></div>
-                    </div>
+                    <Card
+                        title={t('Reconciliation')}
+                        subtitle={t('Expected payable uses the Settings rate card (Inside Dhaka vs Outside Dhaka, up to 0.5 kg)')}
+                    >
+                        {Object.keys(recon).length === 0 ? (
+                            <EmptyState
+                                icon={Scale}
+                                title={t('Nothing to reconcile yet')}
+                                description={t('Reconciliation rows appear as courier settlements arrive.')}
+                            />
+                        ) : (
+                            <div className="ord-table-wrap">
+                                <table className="ord-tbl">
+                                    <thead>
+                                        <tr>
+                                            <th>{t('Courier')}</th>
+                                            <th>{t('COD')}</th>
+                                            <th>{t('Charge')}</th>
+                                            <th>{t('Payable')}</th>
+                                            <th>{t('Paid')}</th>
+                                            <th>{t('Difference')}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {Object.entries(recon).map(([k, v]) => (
+                                            <tr key={k}>
+                                                <td><CourierChip name={k} compact /></td>
+                                                <td className="sn-num">{fmt(v.cod)}</td>
+                                                <td className="sn-num text-[var(--mut)]">{fmt(v.charge)}</td>
+                                                <td className="sn-num font-bold">{fmt(v.expected)}</td>
+                                                <td className="sn-num font-bold text-[var(--ok)]">{fmt(v.settled)}</td>
+                                                <td className={`sn-num font-bold ${v.settled - v.expected < 0 ? 'text-[var(--bad)]' : ''}`}>
+                                                    {fmt(v.settled - v.expected)}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </Card>
                 )}
 
                 {tab === 'Rate Card' && (
-                    <div className="card" style={{ padding: 24 }}>
-                        <div className="card-sub">{t('The delivery charge each courier takes, from Settings → Courier. The committed charge on a parcel is estimated from this card.')}</div>
-                        <div className="tbl-wrap"><table className="tbl">
-                            <thead><tr><th>{t('Courier')}</th><th>{t('Class')}</th><th>{t('Inside Dhaka')}</th><th>{t('Outside Dhaka')}</th></tr></thead>
-                            <tbody>
-                                {ratecard.map((m) => (
-                                    <tr key={m.id}><td className="b">{m.label}</td><td>{m.class}</td><td>{fmt(m.charge_inside)}</td><td>{fmt(m.charge_outside)}</td></tr>
-                                ))}
-                                {ratecard.length === 0 && <tr><td colSpan={4} style={{ textAlign: 'center', padding: 22 }} className="mut">{t('No couriers configured yet')}</td></tr>}
-                            </tbody>
-                        </table></div>
-                    </div>
+                    <Card
+                        title={t('Rate Card')}
+                        subtitle={t('The delivery charge each connected courier takes, synced from Settings → Courier')}
+                    >
+                        {connectedRatecard.length === 0 ? (
+                            <EmptyState
+                                icon={FileSpreadsheet}
+                                title={t('No couriers configured yet')}
+                                description={t('Add a courier connection in Settings to set Inside and Outside Dhaka delivery charges.')}
+                            />
+                        ) : (
+                            <>
+                                <div className="ord-table-wrap">
+                                    <table className="ord-tbl">
+                                        <thead>
+                                            <tr>
+                                                <th>{t('Courier')}</th>
+                                                <th>{t('Class')}</th>
+                                                <th>{t('Inside Dhaka')}</th>
+                                                <th>{t('Outside Dhaka')}</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {connectedRatecard.map((m) => (
+                                                <tr key={m.key}>
+                                                    <td><CourierChip name={m.label} /></td>
+                                                    <td><span className="ord-chip">{m.class || '—'}</span></td>
+                                                    <td className="sn-num font-bold">{fmt(m.charge_inside)}</td>
+                                                    <td className="sn-num font-bold">{fmt(m.charge_outside)}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+
+                                <div className="ord-mobile-list">
+                                    {connectedRatecard.map((m) => (
+                                        <div key={m.key} className="ord-mob-card">
+                                            <div className="ord-mcard-top">
+                                                <CourierChip name={m.label} />
+                                                <span className="ord-chip">{t('Class')} {m.class || '—'}</span>
+                                            </div>
+                                            <div className="ord-mcard-grid">
+                                                <div>
+                                                    <div className="text-[11px] font-bold text-[var(--mut)]">{t('Inside Dhaka')}</div>
+                                                    <div className="text-[14px] font-extrabold sn-num">{fmt(m.charge_inside)}</div>
+                                                </div>
+                                                <div>
+                                                    <div className="text-[11px] font-bold text-[var(--mut)]">{t('Outside Dhaka')}</div>
+                                                    <div className="text-[14px] font-extrabold sn-num">{fmt(m.charge_outside)}</div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </>
+                        )}
+                    </Card>
                 )}
 
                 {tab === 'Issues' && (
-                    <div className="card" style={{ padding: 24 }}>
-                        <div className="card-sub">{t('Open money issues with the couriers, grouped by type. The details are in the Differences tab.')}</div>
-                        <div className="tbl-wrap"><table className="tbl">
-                            <thead><tr><th>{t('Issue Type')}</th><th>{t('Open')}</th></tr></thead>
-                            <tbody>
-                                {ISSUE_TYPES.map((x) => (
-                                    <tr key={x}><td className="b">{t(x)}</td><td>{issueCounts[x] || 0}</td></tr>
-                                ))}
-                            </tbody>
-                        </table></div>
-                    </div>
+                    <Card
+                        title={t('Issues')}
+                        subtitle={t('Open settlement discrepancies grouped by issue type')}
+                    >
+                        <div className="ord-table-wrap">
+                            <table className="ord-tbl">
+                                <thead>
+                                    <tr>
+                                        <th>{t('Issue Type')}</th>
+                                        <th>{t('Open')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {ISSUE_TYPES.map((x) => {
+                                        const count = issueCounts[x] || 0;
+                                        return (
+                                            <tr key={x}>
+                                                <td className="font-semibold flex items-center gap-2">
+                                                    <AlertTriangle size={14} className={count > 0 ? 'text-[var(--warn)]' : 'text-[var(--mut)]'} aria-hidden="true" />
+                                                    <span>{t(x)}</span>
+                                                </td>
+                                                <td>
+                                                    <span className={`ord-chip sn-num ${count > 0 ? 'is-warn' : ''}`}>
+                                                        {fmtInt(count)}
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    </Card>
                 )}
             </div>
         </AppLayout>

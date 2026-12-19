@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { t } from '@/lib/i18n';
 import { ago, d, isBn, money } from '@/Components/CallCenter/helpers';
+import { findDuplicateTrxIds, hasAmountMismatch } from '@/Components/CallCenter/callCenterLogic';
 import AdminShell, { Alert, Badge, Empty, Modal, PageHeader, Tabs, Who, useCcaToast, useWrite } from './AdminShell';
 
 const KIND_LABEL = { package: 'Package', number: 'Own number', minutes: 'Minutes', renewal: 'Renewal' };
@@ -43,6 +44,7 @@ export default function Approvals({ counts = {}, payments = [] }) {
     const write = useWrite();
     const notify = useCcaToast();
 
+    const dupSet = useMemo(() => new Set(findDuplicateTrxIds(payments)), [payments]);
     const pendingCount = payments.filter((p) => p.status === 'pending').length;
     const rows = useMemo(() => payments
         .filter((p) => (status === 'all' || p.status === status) && (kind === 'all' || p.kind === kind))
@@ -79,7 +81,8 @@ export default function Approvals({ counts = {}, payments = [] }) {
         });
     };
 
-    const mismatch = review && Number(review.amount) !== Number(review.expected);
+    const mismatch = review && hasAmountMismatch({ paid: review.amount, expected: review.expected });
+    const isDuplicateReview = review && (review.duplicate || dupSet.has(String(review.trx || '').trim().toUpperCase()));
 
     return (
         <AdminShell page="approvals" counts={counts}>
@@ -111,7 +114,8 @@ export default function Approvals({ counts = {}, payments = [] }) {
                         <tbody>
                             {rows.map((p) => {
                                 const [label, tone] = STATUS[p.status] || [p.status, 'mu'];
-                                const differs = p.status === 'pending' && Number(p.amount) !== Number(p.expected);
+                                const differs = p.status === 'pending' && hasAmountMismatch({ paid: p.amount, expected: p.expected });
+                                const isDup = p.duplicate || dupSet.has(String(p.trx || '').trim().toUpperCase());
                                 return (
                                     <tr key={p.id}>
                                         <td data-label={t('Seller')}><Who shop={p.shop} sub={p.owner} /></td>
@@ -136,7 +140,7 @@ export default function Approvals({ counts = {}, payments = [] }) {
                                                         {differs
                                                             ? <Badge tone="er">{t('Amount differs')}</Badge>
                                                             : <Badge tone="ok">{t('Amount OK')}</Badge>}
-                                                        {p.duplicate ? <Badge tone="er">{t('Duplicate TrxID')}</Badge> : null}
+                                                        {isDup ? <Badge tone="er">{t('Duplicate TrxID')}</Badge> : null}
                                                     </div>
                                                 ) : null}
                                             </div>
@@ -175,7 +179,7 @@ export default function Approvals({ counts = {}, payments = [] }) {
                     </div>
                     <div style={{ marginTop: 12 }}>
                         {mismatch ? <Alert>{t('Amount does not match. Check in the bKash/Nagad app.')}</Alert> : null}
-                        {review.duplicate ? <Alert>{t('This TrxID was used before.')}</Alert> : null}
+                        {isDuplicateReview ? <Alert>{t('This TrxID was used before.')}</Alert> : null}
                     </div>
                     <p className="cca-sm">{effectText(review, bonus)}</p>
                     {review.kind === 'number' ? (

@@ -10,9 +10,9 @@ export function d(val) {
     return isBn() ? str.replace(/\d/g, (x) => BN_DIGITS[Number(x)]) : str;
 }
 
-/** Money formatter matching prototype: '৳' + comma-grouped digits (or Bengali digits when bn? Prototype uses '৳'+Number(n).toLocaleString('en-US')). */
+/** Money formatter matching active locale digits. */
 export function money(val) {
-    return '৳' + Math.round(Number(val) || 0).toLocaleString('en-US');
+    return d('৳' + Math.round(Number(val) || 0).toLocaleString('en-US'));
 }
 
 export function hrs(minutes) {

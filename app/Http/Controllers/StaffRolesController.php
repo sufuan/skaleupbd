@@ -36,15 +36,35 @@ class StaffRolesController extends Controller
 {
     private function biz(Request $request): int
     {
-        return (int) $request->user()->business_id;
+        // Own shop, or the viewed shop in view-as (never the request body).
+        return \App\Support\ShopContext::id($request);
     }
 
-    /** Staff & Roles management is the owner's alone. */
+    /**
+     * Staff & Roles management: the shop owner alone (marked owner OR
+     * legacy shop-admin role - an is_owner user whose role string is
+     * not 'admin' used to get a blank page), plus a platform admin
+     * inside view-as with full power (owner rule). Audit rows keep the
+     * real actor ($request->user()->id), never the viewed owner.
+     */
     private function canManage(Request $request): bool
     {
         $u = $request->user();
+        if (! $u || $this->biz($request) === 0) {
+            return false;
+        }
+        if (\App\Support\ShopContext::isViewMode($request)) {
+            return true; // platform admin in a shop: full power
+        }
 
-        return $u && $u->business_id && $u->role === 'admin';
+        return (int) $u->business_id === $this->biz($request)
+            && ($u->isShopOwner() || $u->role === 'admin');
+    }
+
+    /** Owner row inside the shop, either spelling. */
+    private function isOwnerRow(User $u): bool
+    {
+        return $u->isShopOwner() || $u->role === 'admin';
     }
 
     private function deny(): RedirectResponse
@@ -56,10 +76,10 @@ class StaffRolesController extends Controller
     public function pageData(Request $request): ?array
     {
         $user = $request->user();
-        if (! $user || ! $user->business_id) {
+        $biz = $this->biz($request);
+        if (! $user || $biz === 0) {
             return null;
         }
-        $biz = (int) $user->business_id;
         $canManage = $this->canManage($request);
 
         $roles = Role::where('business_id', $biz)->orderBy('name')->withCount('users')->get()
@@ -75,9 +95,9 @@ class StaffRolesController extends Controller
                 'id' => $u->id,
                 'name' => $u->name,
                 'email' => $u->email,
-                'is_owner' => $u->role === 'admin',
+                'is_owner' => $this->isOwnerRow($u),
                 'role_id' => $u->role_id,
-                'role_name' => $u->role === 'admin'
+                'role_name' => $this->isOwnerRow($u)
                     ? 'Owner'
                     : ($u->staffRole?->name ?? Permissions::roles()[(string) $u->role] ?? (string) $u->role),
                 'view_modules' => $u->effectivePermissions(),
@@ -180,7 +200,7 @@ class StaffRolesController extends Controller
                 }
             }
         }
-        $exceeds = RolePermissions::exceedsGrantable($request->user(), $ticks);
+        $exceeds = $this->canManage($request) ? [] : RolePermissions::exceedsGrantable($request->user(), $ticks);
         if ($exceeds !== []) {
             return back()->with('error', __('You cannot give a permission you do not have yourself.'));
         }
@@ -242,7 +262,7 @@ class StaffRolesController extends Controller
         ]);
         $active = $data['staff_active'] ?? true;
 
-        if ($user->role === 'admin') {
+        if ($this->isOwnerRow($user)) {
             // The owner's access is never edited from here: no role
             // assignment, ever. Deactivation is refused for oneself
             // and for the shop's last active owner; name and salary
@@ -263,7 +283,7 @@ class StaffRolesController extends Controller
         $user->monthly_salary = $data['monthly_salary'] ?? 0;
         $user->staff_active = $active;
         $passwordChanged = false;
-        if ($user->role !== 'admin') {
+        if (! $this->isOwnerRow($user)) {
             $role = ! empty($data['role_id']) ? Role::find($data['role_id']) : null;
             $user->role_id = $role?->id;
             $user->permissions = null;
@@ -295,7 +315,7 @@ class StaffRolesController extends Controller
     /** True when deactivating this user would leave the shop with no active owner. */
     private function isLastActiveOwner(User $user): bool
     {
-        if ($user->role !== 'admin') {
+        if (! $this->isOwnerRow($user)) {
             return false;
         }
 

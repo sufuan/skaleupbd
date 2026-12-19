@@ -37,8 +37,8 @@ export default function PaymentGatewayForm({ title, subtitle, data, action, save
         <div className="card">
             <h4 style={{ fontSize: 15.5, margin: '2px 0 4px' }}>{title}</h4>
             <p style={{ fontSize: 13.5, color: 'var(--muted)', margin: '0 0 6px' }}>{subtitle}</p>
-            <style>{`.pg-form .lbl { display:block; font-size:13px; font-weight:600; margin-top:10px; }
-.pg-form .fld { display:block; width:100%; height:40px; border-radius:8px; font-size:14px; border:1px solid #D9CDE4; background:#fff; padding:0 12px; margin-top:5px; font-family:inherit; color:var(--ink); box-sizing:border-box; }
+            <style>{`.pg-form .lbl { display:block; font-size:13px; font-weight:600; margin-top:10px; color:var(--ink); }
+.pg-form .fld { display:block; width:100%; height:40px; border-radius:8px; font-size:14px; border:1px solid var(--line, #D9CDE4); background:var(--bg, #ffffff); padding:0 12px; margin-top:5px; font-family:inherit; color:var(--ink); box-sizing:border-box; }
 .pg-form textarea.fld { height:auto; padding:8px 12px; }`}</style>
             <form onSubmit={submit} className="pg-form">
                 {numberRow(t('bKash number (Personal)'), 'bkash_number', 'bkash_enabled')}

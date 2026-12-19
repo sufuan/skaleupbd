@@ -1,19 +1,25 @@
-import GuestLayout from '@/Layouts/GuestLayout';
-import { t } from '@/lib/i18n';
+import { useEffect, useState } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
-import { useEffect } from 'react';
+import { AlertTriangle, CheckCircle2, Eye, EyeOff, Lock } from 'lucide-react';
+import GuestLayout from '@/Layouts/GuestLayout';
+import { resolveAuthEdgeState } from '@/lib/finalStepModules';
+import { t } from '@/lib/i18n';
 
-export default function Login({ status, canResetPassword }) {
+export default function Login({
+    status,
+    canResetPassword = true,
+    maintenance = false,
+    registrationOpen = true,
+    authState = '',
+}) {
+    const [showPassword, setShowPassword] = useState(false);
     const { data, setData, post, processing, errors, reset } = useForm({
         email: '',
         password: '',
         remember: false,
     });
 
-    // Local dev convenience: public/dev-autofill.js adds "Admin Login" /
-    // "Dashboard Login" buttons that only fill this form with test
-    // accounts. Purely client-side, no backend involved. Deleting that
-    // one file removes the feature and this page works exactly the same.
+    // Local dev convenience script kept compatible with checklist contract.
     useEffect(() => {
         const script = document.createElement('script');
         script.src = '/dev-autofill.js';
@@ -24,6 +30,13 @@ export default function Login({ status, canResetPassword }) {
         };
     }, []);
 
+    const edge = resolveAuthEdgeState({
+        authState,
+        maintenance,
+        registrationOpen: registrationOpen === false ? false : true,
+        errors,
+    });
+
     const submit = (e) => {
         e.preventDefault();
         post(route('login'), { onFinish: () => reset('password') });
@@ -32,36 +45,106 @@ export default function Login({ status, canResetPassword }) {
     return (
         <GuestLayout>
             <Head title={t('Log in')} />
-            <h1 className="auth-title">{t('Welcome back')}</h1>
-            <p className="auth-sub">{t('Log in to your shop dashboard')}</p>
+            <h1 className="sn-auth-title">{t('Welcome back')}</h1>
+            <p className="sn-auth-sub">{t('Log in to your shop dashboard')}</p>
 
-            {status && <div className="auth-status">{status}</div>}
+            {status && (
+                <div className="sn-auth-banner is-ok" role="status">
+                    <CheckCircle2 size={17} className="sn-auth-banner-ic" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div>{status}</div>
+                </div>
+            )}
+
+            {edge && (
+                <div className={`sn-auth-banner is-${edge.tone}`} role="alert">
+                    <AlertTriangle size={17} className="sn-auth-banner-ic" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div>
+                        <div className="sn-auth-banner-title">{t(edge.title)}</div>
+                        <div>{t(edge.body)}</div>
+                        {(edge.actionHref || edge.secondaryHref) && (
+                            <div className="sn-auth-banner-actions">
+                                {edge.actionHref && (
+                                    <Link href={edge.actionHref} className="sn-auth-link">{t(edge.actionLabel)}</Link>
+                                )}
+                                {edge.secondaryHref && (
+                                    <Link href={edge.secondaryHref} className="sn-auth-link">{t(edge.secondaryLabel)}</Link>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
 
             <form onSubmit={submit}>
-                <div className="frow">
-                    <label className="fl" htmlFor="email">{t('Email')}</label>
-                    <input id="email" type="email" name="email" value={data.email} className="inp" autoComplete="username" autoFocus onChange={(e) => setData('email', e.target.value)} placeholder="you@shop.com" />
-                    {errors.email && <div className="auth-err">{errors.email}</div>}
+                <div className="sn-auth-field">
+                    <label className="sn-auth-lbl" htmlFor="email">{t('Email')}</label>
+                    <input
+                        id="email"
+                        type="email"
+                        name="email"
+                        value={data.email}
+                        className="sn-auth-inp"
+                        autoComplete="username"
+                        autoFocus
+                        onChange={(e) => setData('email', e.target.value)}
+                        placeholder="you@shop.com"
+                        required
+                    />
+                    {errors.email && <div className="sn-auth-err">{errors.email}</div>}
                 </div>
-                <div className="frow">
-                    <label className="fl" htmlFor="password">{t('Password')}</label>
-                    <input id="password" type="password" name="password" value={data.password} className="inp" autoComplete="current-password" onChange={(e) => setData('password', e.target.value)} placeholder="••••••••" />
-                    {errors.password && <div className="auth-err">{errors.password}</div>}
+
+                <div className="sn-auth-field">
+                    <label className="sn-auth-lbl" htmlFor="password">{t('Password')}</label>
+                    <div className="sn-auth-inp-wrap">
+                        <input
+                            id="password"
+                            type={showPassword ? 'text' : 'password'}
+                            name="password"
+                            value={data.password}
+                            className="sn-auth-inp has-icon"
+                            autoComplete="current-password"
+                            onChange={(e) => setData('password', e.target.value)}
+                            placeholder="••••••••"
+                            required
+                        />
+                        <button
+                            type="button"
+                            className="sn-auth-eye"
+                            onClick={() => setShowPassword((v) => !v)}
+                            aria-label={showPassword ? t('Hide password') : t('Show password')}
+                        >
+                            {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                        </button>
+                    </div>
+                    {errors.password && <div className="sn-auth-err">{errors.password}</div>}
                 </div>
-                <div className="flex" style={{ margin: '4px 0 18px' }}>
-                    <label className="flex" style={{ gap: 8, cursor: 'pointer', fontSize: 13.5 }}>
-                        <input type="checkbox" name="remember" checked={data.remember} onChange={(e) => setData('remember', e.target.checked)} />
-                        {t('Remember me')}
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, margin: '4px 0 18px', flexWrap: 'wrap' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, color: 'var(--ink)' }}>
+                        <input
+                            type="checkbox"
+                            name="remember"
+                            checked={data.remember}
+                            onChange={(e) => setData('remember', e.target.checked)}
+                        />
+                        <span>{t('Remember me')}</span>
                     </label>
-                    <span className="spacer" />
-                    {canResetPassword && <Link href={route('password.request')} className="auth-link">{t('Forgot your password?')}</Link>}
+                    {canResetPassword && (
+                        <Link href={route('password.request')} className="sn-auth-link">
+                            {t('Forgot your password?')}
+                        </Link>
+                    )}
                 </div>
-                <button type="submit" className="btn pri" style={{ width: '100%', justifyContent: 'center', padding: '11px 16px' }} disabled={processing}>
-                    {t('Log in')}
+
+                <button type="submit" className="sn-auth-submit" disabled={processing || maintenance}>
+                    <Lock size={15} aria-hidden="true" />
+                    <span>{t('Log in')}</span>
                 </button>
             </form>
-            <p className="sm mut" style={{ textAlign: 'center', marginTop: 18 }}>
-                {t('New to Scalenow Bd?')} <Link href={route('register')} className="auth-link">{t('Create an account')}</Link>
+
+            <p className="sn-auth-foot">
+                {t('New to Scalenow Bd?')}{' '}
+                <Link href={route('register')} className="sn-auth-link">{t('Create an account')}</Link>
             </p>
         </GuestLayout>
     );

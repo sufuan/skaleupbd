@@ -386,7 +386,40 @@ class CallCenterController extends Controller
             'shell' => $this->shellProps($request, $biz),
             'report' => $this->callReports->staffReport($biz, $request->user()),
             'review_tags' => OrderCallService::REVIEW_TAGS,
+            // The shop's saved rules, or null = the page's own defaults.
+            // Rules only: no score is computed or invented here.
+            'scoring_rules' => $biz > 0 ? $this->settings->get("callcenter.{$biz}.scoring_rules") : null,
         ]);
+    }
+
+    /**
+     * Save the shop's AI scoring RULES (weights/on-off) as shop settings
+     * JSON. Storing rules invents no scores: scoring itself stays
+     * unbuilt until recording/transcription exist. NOTE: the redesign
+     * Save button currently only toasts and never posts here (design
+     * problems list) - the endpoint is ready for the fixed button.
+     */
+    public function saveScoringRules(Request $request): RedirectResponse
+    {
+        // ShopContext directly, not biz(): no admin fallback shop for a write.
+        $biz = ShopContext::id($request);
+        abort_unless($biz > 0, 403);
+        $this->requireOwner($request, $biz);
+        $data = $request->validate([
+            'rules' => ['required', 'array', 'min:1', 'max:20'],
+            'rules.*.id' => ['required', 'string', 'max:60'],
+            'rules.*.label' => ['required', 'string', 'max:160'],
+            'rules.*.desc' => ['nullable', 'string', 'max:300'],
+            'rules.*.weight' => ['required', 'numeric', 'min:0', 'max:50'],
+            'rules.*.enabled' => ['boolean'],
+        ]);
+        $rules = collect($data['rules'])->unique('id')->map(fn ($r) => [
+            'id' => $r['id'], 'label' => $r['label'], 'desc' => $r['desc'] ?? '',
+            'weight' => (float) $r['weight'], 'enabled' => (bool) ($r['enabled'] ?? false),
+        ])->values()->all();
+        $this->settings->set("callcenter.{$biz}.scoring_rules", $rules, $request->user()->id);
+
+        return back()->with('success', __('Scoring rules updated'));
     }
 
     // Legacy URL redirects so old bookmarks resolve cleanly.

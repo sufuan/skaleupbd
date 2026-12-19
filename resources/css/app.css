@@ -1,4 +1,5 @@
 @import './skaleup.css';
+@import './design-system.css';
 
 @tailwind base;
 @tailwind components;

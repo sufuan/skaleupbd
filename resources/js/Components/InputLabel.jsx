@@ -8,7 +8,7 @@ export default function InputLabel({
         <label
             {...props}
             className={
-                `block text-sm font-medium text-gray-700 ` +
+                `sn-label block text-[13px] font-semibold ` +
                 className
             }
         >

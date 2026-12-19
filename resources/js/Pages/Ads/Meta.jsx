@@ -1,96 +1,408 @@
 import AppLayout from '@/Layouts/AppLayout';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { t } from '@/lib/i18n';
+import { confirmDialog } from '@/lib/confirm';
+import { toLocaleDigits } from '@/lib/money';
+import { filterCampaigns, validateMetaConnect } from '@/lib/step13Modules';
+import {
+    AlertCircle,
+    CheckCircle2,
+    KeyRound,
+    PauseCircle,
+    PlugZap,
+    RefreshCw,
+    Search,
+    ShieldCheck,
+} from 'lucide-react';
 import { Days, Shortcuts, Stat, tk, num } from './shared';
 import { MetaTokenHelp } from './ConnectHelp';
 
 export default function Meta({ ads }) {
-    const m = ads.meta;
+    const m = ads?.meta || {};
     const form = useForm({ ad_account_id: '', token: '' });
     const [manual, setManual] = useState(!m.connected);
     const [usdRate, setUsdRate] = useState(m.usd_rate || 120);
     const [billedTo, setBilledTo] = useState(m.billed_to || '');
-    const [active, setActive] = useState(!!m.active);
+    const [active, setActive] = useState(Boolean(m.active));
+    const [clientErr, setClientErr] = useState('');
+    const [connTest, setConnTest] = useState(null);
+    const [busyAction, setBusyAction] = useState('');
+    const [campStatus, setCampStatus] = useState('all');
+    const [campQuery, setCampQuery] = useState('');
+
+    const campaigns = Array.isArray(ads?.campaigns) ? ads.campaigns : [];
+    const filteredCampaigns = useMemo(
+        () => filterCampaigns(campaigns, { status: campStatus, query: campQuery }),
+        [campaigns, campStatus, campQuery],
+    );
+
+    const handleSync = () => {
+        setBusyAction('sync');
+        router.post('/ads/sync', {}, {
+            preserveScroll: true,
+            onFinish: () => setBusyAction(''),
+        });
+    };
+
+    const handleSaveOptions = () => {
+        setBusyAction('save');
+        router.post('/ads/options', { usd_rate: usdRate, billed_to: billedTo, active }, {
+            preserveScroll: true,
+            onSuccess: () => setConnTest({ ok: true, msg: t('Account options saved.') }),
+            onFinish: () => setBusyAction(''),
+        });
+    };
+
+    const handleTestConnection = () => {
+        setBusyAction('test');
+        setConnTest(null);
+        router.post('/ads/test-connection', {}, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setConnTest({
+                    ok: true,
+                    msg: `${t('Meta Graph API answered OK for')} ${m.name || m.ad_account_id}. ${t('ads_read permission active.')}`,
+                });
+            },
+            onError: () => {
+                setConnTest({
+                    ok: false,
+                    msg: t('Connection test failed. Check that your token has ads_read permission and is not expired.'),
+                });
+            },
+            onFinish: () => setBusyAction(''),
+        });
+    };
+
+    const handleDisconnect = async () => {
+        if (!(await confirmDialog(t('Disconnect this Meta ad account? Synced history stays, but automatic syncing will stop.')))) {
+            return;
+        }
+        setBusyAction('disconnect');
+        router.post('/ads/disconnect', {}, {
+            preserveScroll: true,
+            onFinish: () => setBusyAction(''),
+        });
+    };
+
+    const handleConnectSubmit = (e) => {
+        e.preventDefault();
+        setClientErr('');
+        const check = validateMetaConnect({ ad_account_id: form.data.ad_account_id, token: form.data.token });
+        if (!check.ok) {
+            setClientErr(t(check.error));
+            return;
+        }
+        form.post('/ads/connect', {
+            preserveScroll: true,
+            onSuccess: () => {
+                form.reset('token');
+                setManual(false);
+            },
+        });
+    };
+
     return (
-        <AppLayout><Head title="Meta Ads" />
-            <div className="adsx-head">
-                <div><h1>Meta Ads</h1><p>Your own ad account, connected with your token. No Business Manager verification needed from us.</p></div>
-                <div className="adsx-sp"><Days base="/ads/meta" days={ads.days} />
-                    <button className="btn pri" onClick={() => router.post('/ads/sync', {}, { preserveScroll: true })}>Sync from Meta</button></div>
-            </div>
-            <Shortcuts />
-
-            <div className="adsx-card">
-                <h3>Ad accounts</h3>
-                <div className="adsx-sub">One Meta ad account per shop, billed to you by Meta directly.</div>
-                {m.connected ? (
-                    <>
-                        <div className="adsx-row"><span className="adsx-k">Account name</span><span className="adsx-v">{m.name || '—'}</span>
-                            <span className={`adsx-pill ${active ? 'green' : 'amber'}`}>{active ? 'Active' : 'Off'}</span></div>
-                        <div className="adsx-row"><span className="adsx-k">Account ID</span><span className="adsx-v">{m.ad_account_id}</span></div>
-                        <div className="adsx-row"><span className="adsx-k">Billed to</span>
-                            <input style={{ border: '1px solid #D1D5DB', borderRadius: 8, padding: '7px 10px', fontFamily: 'inherit' }}
-                                value={billedTo} onChange={(e) => setBilledTo(e.target.value)} placeholder="Name on the Meta bill" /></div>
-                        <div className="adsx-row"><span className="adsx-k">Currency</span><span className="adsx-v">{m.currency || '—'}</span>
-                            {m.currency === 'USD' && <span>USD rate ৳<input type="number" step="0.01" min="1" value={usdRate}
-                                onChange={(e) => setUsdRate(e.target.value)}
-                                style={{ width: 90, border: '1px solid #D1D5DB', borderRadius: 8, padding: '7px 10px', fontFamily: 'inherit' }} /> per $1</span>}</div>
-                        <div className="adsx-row"><span className="adsx-k">Active</span>
-                            <button type="button" aria-label="Active" className={`adsx-toggle ${active ? 'on' : ''}`} onClick={() => setActive(!active)} />
-                            <span className="adsx-sub" style={{ margin: 0 }}>Off stops this account's spend counting on the dashboard.</span></div>
-                        <div className="adsx-row"><span className="adsx-k">Last sync</span><span className="adsx-v">{m.last_sync || 'Never synced yet'}</span></div>
-                        <div className="adsx-actions">
-                            <button className="btn pri" onClick={() => router.post('/ads/options', { usd_rate: usdRate, billed_to: billedTo, active }, { preserveScroll: true })}>Save</button>
-                            <button className="btn" onClick={() => router.post('/ads/test-connection', {}, { preserveScroll: true })}>Test Connection</button>
-                            <button className="btn" onClick={() => setManual(!manual)}>Manual token</button>
-                            <button className="btn" onClick={() => router.post('/ads/disconnect', {}, { preserveScroll: true })}>Disconnect</button>
-                        </div>
-                    </>
-                ) : (
-                    <div className="adsx-actions" style={{ marginTop: 0 }}>
-                        <button className="btn pri" onClick={() => setManual(true)}>Connect Facebook Ads</button>
-                        <button className="btn" onClick={() => setManual(!manual)}>Manual token</button>
+        <AppLayout>
+            <Head title={t('Meta Ads')} />
+            <div className="adsx-shell">
+                <div className="adsx-head">
+                    <div>
+                        <span className="adsx-kicker">
+                            <ShieldCheck size={13} strokeWidth={2.4} aria-hidden="true" />
+                            <span>{t('Direct Account Token')}</span>
+                        </span>
+                        <h1>{t('Meta Ads')}</h1>
+                        <p>{t('Your own ad account, connected with your token. No Business Manager verification needed from us.')}</p>
                     </div>
-                )}
-                {manual && (
-                    <form style={{ marginTop: 16 }} onSubmit={(e) => { e.preventDefault(); form.post('/ads/connect', { preserveScroll: true }); }}>
-                        <div className="adsx-sub">Paste the ad account ID and a token with ads_read permission. The token is stored encrypted and never shown again.</div>
-                        <label className="adsx-fld">Ad account ID
-                            <input value={form.data.ad_account_id} onChange={(e) => form.setData('ad_account_id', e.target.value)} placeholder="1234567890" /></label>
-                        <label className="adsx-fld">Access token
-                            <input type="password" value={form.data.token} onChange={(e) => form.setData('token', e.target.value)} placeholder="EAAB..." /></label>
-                        <button className="btn pri" disabled={form.processing}>Connect Facebook Ads</button>
-                        <MetaTokenHelp defaultOpen={!m.connected} />
-                    </form>
-                )}
-            </div>
+                    <div className="adsx-sp">
+                        <Days base="/ads/meta" days={ads?.days || 30} />
+                        <button type="button" className="btn pri" disabled={busyAction === 'sync'} onClick={handleSync}>
+                            <RefreshCw size={15} strokeWidth={2} aria-hidden="true" />
+                            <span>{busyAction === 'sync' ? t('Syncing...') : t('Sync from Meta')}</span>
+                        </button>
+                    </div>
+                </div>
 
-            <div className="adsx-stats4">
-                <Stat label="Meta Spend" value={tk(ads.meta_spend)} sub={`${m.currency || ''} ${num(ads.meta_spend_raw)} last 30 days synced`} />
-                <Stat label="Impressions" value={num(ads.impressions)} sub="Last 30 days synced" />
-                <Stat label="Clicks" value={num(ads.clicks)} sub="Last 30 days synced" />
-                <Stat label="Orders from Ads" value={num(ads.orders)} sub={`Tracked revenue ${tk(ads.revenue)}`} />
-            </div>
+                <Shortcuts />
 
-            <div className="adsx-card">
-                <h3>Campaigns</h3>
-                <div className="adsx-sub">Synced from Meta{m.last_sync ? ` · last sync ${m.last_sync}` : ''}</div>
-                {ads.campaigns.length === 0 ? (
-                    <div className="adsx-empty"><b>No campaign data yet</b>
-                        <p>{m.connected ? 'Sync from Meta to pull your campaigns in.' : 'Connect your ad account first, then sync.'}</p>
-                        <button className="btn pri" onClick={() => router.post('/ads/sync', {}, { preserveScroll: true })}>Sync from Meta</button></div>
-                ) : (
-                    <div className="adsx-tbl-wrap" style={{ marginBottom: 0 }}><table className="adsx-tbl">
-                        <thead><tr><th>Campaign</th><th>Status</th><th>Objective</th><th>Daily budget</th><th>Impressions</th><th>Clicks</th></tr></thead>
-                        <tbody>{ads.campaigns.map((c) => (
-                            <tr key={c.id}><td>{c.name}<span style={{ display: 'block', fontSize: 12, color: '#94A3B8' }}>{c.id}</span></td>
-                                <td><span className={`adsx-pill ${c.status === 'ACTIVE' ? 'green' : ''}`}>{c.status || '—'}</span></td>
-                                <td>{c.objective || '—'}</td><td>{c.daily_budget === null ? '—' : num(c.daily_budget)}</td>
-                                <td>{num(c.impressions)}</td><td>{num(c.clicks)}</td></tr>
-                        ))}</tbody></table></div>
-                )}
-                <div className="adsx-actions"><Link className="btn" href="/ads/record-spend">Record Ad Spend</Link>
-                    <Link className="btn" href="/ads/ad-profit">Ad Profit</Link></div>
+                <div className="adsx-card">
+                    <h3>{t('Ad accounts')}</h3>
+                    <div className="adsx-sub">{t('One Meta ad account per shop, billed to you by Meta directly.')}</div>
+
+                    {m.connected ? (
+                        <>
+                            <div className="adsx-row">
+                                <span className="adsx-k">{t('Account name')}</span>
+                                <span className="adsx-v">{m.name || '—'}</span>
+                                <span className={`adsx-state ${active ? 'green' : 'amber'}`}>
+                                    {active ? (
+                                        <CheckCircle2 size={14} strokeWidth={2.2} aria-hidden="true" />
+                                    ) : (
+                                        <PauseCircle size={14} strokeWidth={2.2} aria-hidden="true" />
+                                    )}
+                                    <span>{active ? t('Active') : t('Off')}</span>
+                                </span>
+                            </div>
+                            <div className="adsx-row">
+                                <span className="adsx-k">{t('Account ID')}</span>
+                                <span className="adsx-v">{m.ad_account_id}</span>
+                            </div>
+                            <div className="adsx-row">
+                                <span className="adsx-k">{t('Access token')}</span>
+                                <span className="adsx-state green">
+                                    <ShieldCheck size={14} strokeWidth={2.2} aria-hidden="true" />
+                                    <span>{t('Stored encrypted — never shown again')}</span>
+                                </span>
+                            </div>
+                            <div className="adsx-row">
+                                <span className="adsx-k">{t('Billed to')}</span>
+                                <input
+                                    className="adsx-inline-input"
+                                    value={billedTo}
+                                    onChange={(e) => setBilledTo(e.target.value)}
+                                    placeholder={t('Name on the Meta bill')}
+                                />
+                            </div>
+                            <div className="adsx-row">
+                                <span className="adsx-k">{t('Currency')}</span>
+                                <span className="adsx-v">{m.currency || '—'}</span>
+                                {m.currency === 'USD' && (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                        <span>{t('USD rate')} ৳</span>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="1"
+                                            value={usdRate}
+                                            onChange={(e) => setUsdRate(e.target.value)}
+                                            className="adsx-inline-input"
+                                            style={{ width: 92 }}
+                                        />
+                                        <span>{t('per $1')}</span>
+                                    </span>
+                                )}
+                            </div>
+                            <div className="adsx-row">
+                                <span className="adsx-k">{t('Active')}</span>
+                                <button
+                                    type="button"
+                                    aria-label={t('Active')}
+                                    className={`adsx-toggle ${active ? 'on' : ''}`}
+                                    onClick={() => setActive((v) => !v)}
+                                />
+                                <span className="adsx-sub" style={{ margin: 0 }}>
+                                    {t("Off stops this account's spend counting on the dashboard.")}
+                                </span>
+                            </div>
+                            <div className="adsx-row">
+                                <span className="adsx-k">{t('Last sync')}</span>
+                                <span className="adsx-v">{m.last_sync ? toLocaleDigits(m.last_sync) : t('Never synced yet')}</span>
+                            </div>
+
+                            {connTest && (
+                                <div className={`adsx-feedback ${connTest.ok ? 'ok' : 'err'}`}>
+                                    {connTest.ok ? (
+                                        <CheckCircle2 size={16} strokeWidth={2.2} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                                    ) : (
+                                        <AlertCircle size={16} strokeWidth={2.2} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                                    )}
+                                    <span>{connTest.msg}</span>
+                                </div>
+                            )}
+
+                            <div className="adsx-actions">
+                                <button type="button" className="btn pri" disabled={busyAction === 'save'} onClick={handleSaveOptions}>
+                                    {t('Save')}
+                                </button>
+                                <button type="button" className="btn" disabled={busyAction === 'test'} onClick={handleTestConnection}>
+                                    <PlugZap size={15} strokeWidth={2} aria-hidden="true" />
+                                    <span>{busyAction === 'test' ? t('Testing...') : t('Test Connection')}</span>
+                                </button>
+                                <button type="button" className="btn" onClick={() => setManual((v) => !v)}>
+                                    <KeyRound size={15} strokeWidth={2} aria-hidden="true" />
+                                    <span>{t('Manual token')}</span>
+                                </button>
+                                <button type="button" className="btn" disabled={busyAction === 'disconnect'} onClick={handleDisconnect}>
+                                    {t('Disconnect')}
+                                </button>
+                            </div>
+                        </>
+                    ) : (
+                        <div className="adsx-actions" style={{ marginTop: 4 }}>
+                            <button type="button" className="btn pri" onClick={() => setManual(true)}>
+                                {t('Connect Facebook Ads')}
+                            </button>
+                            <button type="button" className="btn" onClick={() => setManual((v) => !v)}>
+                                {t('Manual token')}
+                            </button>
+                        </div>
+                    )}
+
+                    {manual && (
+                        <form style={{ marginTop: 16 }} onSubmit={handleConnectSubmit}>
+                            <div className="adsx-sub">
+                                {t('Paste the ad account ID and a token with ads_read permission. The token is stored encrypted and never shown again.')}
+                            </div>
+                            {clientErr && (
+                                <div className="adsx-feedback err">
+                                    <AlertCircle size={16} strokeWidth={2.2} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                                    <span>{clientErr}</span>
+                                </div>
+                            )}
+                            <label className="adsx-fld">
+                                {t('Ad account ID')}
+                                <input
+                                    value={form.data.ad_account_id}
+                                    onChange={(e) => form.setData('ad_account_id', e.target.value)}
+                                    placeholder="1234567890"
+                                />
+                            </label>
+                            <label className="adsx-fld">
+                                {t('Access token')}
+                                <input
+                                    type="password"
+                                    autoComplete="new-password"
+                                    value={form.data.token}
+                                    onChange={(e) => form.setData('token', e.target.value)}
+                                    placeholder="EAAB..."
+                                />
+                            </label>
+                            <button type="submit" className="btn pri" disabled={form.processing}>
+                                {t('Connect Facebook Ads')}
+                            </button>
+                            <MetaTokenHelp defaultOpen={!m.connected} />
+                        </form>
+                    )}
+                </div>
+
+                <div className="adsx-stats4">
+                    <Stat
+                        label={t('Meta Spend')}
+                        value={tk(ads?.meta_spend)}
+                        sub={`${m.currency || 'BDT'} ${num(ads?.meta_spend_raw)} ${t('last')} ${num(ads?.days || 30)} ${t('days synced')}`}
+                    />
+                    <Stat label={t('Impressions')} value={num(ads?.impressions)} sub={`${t('Last')} ${num(ads?.days || 30)} ${t('days synced')}`} />
+                    <Stat label={t('Clicks')} value={num(ads?.clicks)} sub={`${t('Last')} ${num(ads?.days || 30)} ${t('days synced')}`} />
+                    <Stat label={t('Orders from Ads')} value={num(ads?.orders)} sub={`${t('Tracked revenue')} ${tk(ads?.revenue)}`} />
+                </div>
+
+                <div className="adsx-card">
+                    <h3>{t('Campaigns')}</h3>
+                    <div className="adsx-sub">
+                        {t('Synced from Meta')}
+                        {m.last_sync ? ` · ${t('last sync')} ${toLocaleDigits(m.last_sync)}` : ''}
+                    </div>
+                    {campaigns.length === 0 ? (
+                        <div className="adsx-empty">
+                            <b>{t('No campaign data yet')}</b>
+                            <p>{m.connected ? t('Sync from Meta to pull your campaigns in.') : t('Connect your ad account first, then sync.')}</p>
+                            <button type="button" className="btn pri" disabled={busyAction === 'sync'} onClick={handleSync}>
+                                {t('Sync from Meta')}
+                            </button>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="adsx-toolbar">
+                                <div className="adsx-seg" role="group" aria-label={t('Filter campaigns')}>
+                                    {[
+                                        { k: 'all', label: t('All') },
+                                        { k: 'active', label: t('Active') },
+                                        { k: 'paused', label: t('Paused') },
+                                    ].map((tab) => (
+                                        <button
+                                            key={tab.k}
+                                            type="button"
+                                            className={campStatus === tab.k ? 'on' : ''}
+                                            onClick={() => setCampStatus(tab.k)}
+                                        >
+                                            {tab.label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <div className="adsx-search">
+                                    <Search size={14} strokeWidth={2} aria-hidden="true" />
+                                    <input
+                                        type="search"
+                                        value={campQuery}
+                                        onChange={(e) => setCampQuery(e.target.value)}
+                                        placeholder={t('Search campaigns...')}
+                                        aria-label={t('Search campaigns')}
+                                    />
+                                </div>
+                            </div>
+                            <div className="adsx-tbl-wrap adsx-tbl-desktop" style={{ marginBottom: 0 }}>
+                                <table className="adsx-tbl">
+                                    <thead>
+                                        <tr>
+                                            <th>{t('Campaign')}</th>
+                                            <th>{t('Status')}</th>
+                                            <th>{t('Objective')}</th>
+                                            <th className="num">{t('Daily budget')}</th>
+                                            <th className="num">{t('Impressions')}</th>
+                                            <th className="num">{t('Clicks')}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {filteredCampaigns.map((c) => {
+                                            const isAct = String(c.status || '').toUpperCase() === 'ACTIVE';
+                                            return (
+                                                <tr key={c.id}>
+                                                    <td>
+                                                        <span style={{ fontWeight: 600 }}>{c.name}</span>
+                                                        <span style={{ display: 'block', fontSize: 12, color: 'var(--mut)' }}>{c.id}</span>
+                                                    </td>
+                                                    <td>
+                                                        <span className={`adsx-state ${isAct ? 'green' : 'amber'}`}>
+                                                            {isAct ? (
+                                                                <CheckCircle2 size={14} strokeWidth={2.2} aria-hidden="true" />
+                                                            ) : (
+                                                                <PauseCircle size={14} strokeWidth={2.2} aria-hidden="true" />
+                                                            )}
+                                                            <span>{c.status || '—'}</span>
+                                                        </span>
+                                                    </td>
+                                                    <td>{c.objective || '—'}</td>
+                                                    <td className="num">{c.daily_budget === null || c.daily_budget === undefined ? '—' : tk(c.daily_budget)}</td>
+                                                    <td className="num">{num(c.impressions)}</td>
+                                                    <td className="num">{num(c.clicks)}</td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div className="adsx-mobile-list">
+                                {filteredCampaigns.map((c) => {
+                                    const isAct = String(c.status || '').toUpperCase() === 'ACTIVE';
+                                    return (
+                                        <div key={c.id} className="adsx-mobile-card">
+                                            <div className="adsx-mobile-top">
+                                                <div>
+                                                    <strong style={{ fontSize: 14, display: 'block' }}>{c.name}</strong>
+                                                    <small style={{ color: 'var(--mut)', fontSize: 12 }}>{c.id}</small>
+                                                </div>
+                                                <span className={`adsx-state ${isAct ? 'green' : 'amber'}`}>{c.status || '—'}</span>
+                                            </div>
+                                            <div className="adsx-mobile-meta">
+                                                <span>{c.objective || '—'}</span>
+                                                <span>{t('Daily budget')}: {c.daily_budget == null ? '—' : tk(c.daily_budget)}</span>
+                                                <span>{t('Impressions')}: {num(c.impressions)}</span>
+                                                <span>{t('Clicks')}: {num(c.clicks)}</span>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </>
+                    )}
+                    <div className="adsx-actions">
+                        <Link className="btn" href="/ads/record-spend">{t('Record Ad Spend')}</Link>
+                        <Link className="btn" href="/ads/ad-profit">{t('Ad Profit')}</Link>
+                        <Link className="btn" href="/settings?group=api">{t('Pixel settings')}</Link>
+                    </div>
+                </div>
             </div>
         </AppLayout>
     );

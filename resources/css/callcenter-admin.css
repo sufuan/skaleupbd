@@ -1,11 +1,12 @@
 /* Call Center Admin — prototype CSS (call-center-admin__1.html) copied exactly,
    every class prefixed cca- and scoped under .cca to avoid app collisions.
    Demo strip / fake sidebar / topbar chrome excluded (real AppLayout). */
-.cca,.cca .cca-portal{--cca-bg:#faf9fc;--cca-fg:#19141f;--cca-card:#fff;--cca-muted:#f4f2f8;--cca-mfg:#6f6980;--cca-bd:#e8e5ef;--cca-pri:#3b0f58;--cca-prif:#fff;--cca-acc:#f1ecfa;--cca-accf:#4c1d95;--cca-ring:rgba(109,40,217,.32);
+.cca,.cca .cca-portal{--cca-bg:#faf9fc;--cca-fg:#19141f;--cca-card:#fff;--cca-muted:#f4f2f8;--cca-mfg:#6f6980;--cca-bd:#e8e5ef;--cca-pri:#411550;--cca-prif:#fff;--cca-acc:#f3edf7;--cca-accf:#411550;--cca-ring:rgba(65,21,80,.28);
 --cca-ok:#15803d;--cca-okb:#f0fdf4;--cca-okr:#bbf7d0;--cca-wr:#b45309;--cca-wrb:#fffbeb;--cca-wrr:#fde68a;--cca-in:#1d4ed8;--cca-inb:#eff6ff;--cca-inr:#bfdbfe;--cca-er:#b91c1c;--cca-erb:#fef2f2;--cca-err:#fecaca;--cca-bar:#c9b8ea;
 --cca-font:"Noto Sans Bengali","Noto Sans",Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
-:root[data-theme="dark"] .cca,:root[data-theme="dark"] .cca-portal{--cca-bg:#120e1c;--cca-fg:#f3effa;--cca-card:#1a1426;--cca-muted:#241c35;--cca-mfg:#a59cbb;--cca-bd:#2f2644;--cca-pri:#8b5cf6;--cca-acc:#2a2145;--cca-accf:#d8ccff;--cca-bar:#4b3b78;
+:root[data-theme="dark"] .cca,:root[data-theme="dark"] .cca-portal{--cca-bg:#120e1c;--cca-fg:#f3effa;--cca-card:#1a1426;--cca-muted:#241c35;--cca-mfg:#a59cbb;--cca-bd:#2f2644;--cca-pri:#9d5bd2;--cca-acc:#2a2145;--cca-accf:#d8ccff;--cca-bar:#4b3b78;
 --cca-ok:#4ade80;--cca-okb:#0f2a1a;--cca-okr:#14532d;--cca-wr:#fbbf24;--cca-wrb:#2e2108;--cca-wrr:#713f12;--cca-in:#93c5fd;--cca-inb:#0f1f3d;--cca-inr:#1e3a8a;--cca-er:#f87171;--cca-erb:#2e1010;--cca-err:#7f1d1d}
+.cca .cca-stat .cca-sv,.cca .cca-pl .cca-big,.cca .cca-tbl td,.cca .cca-kv{font-variant-numeric:tabular-nums}
 .cca h1,.cca h2,.cca h3,.cca h4,.cca p{margin:0}
 .cca button,.cca input,.cca select,.cca textarea{font:inherit;color:inherit}
 .cca .cca-ic{flex:none;vertical-align:middle}

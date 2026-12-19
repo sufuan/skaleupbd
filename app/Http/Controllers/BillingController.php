@@ -48,11 +48,29 @@ class BillingController extends Controller
         ];
     }
 
-    public function index(Request $request): Response
+    /** Shop in scope: own shop, or the viewed shop for a platform admin in view-as (full power). 0 = none. */
+    private function biz(Request $request): int
+    {
+        return \App\Support\ShopContext::id($request);
+    }
+
+    /** Audit a claim a platform admin acted on inside view-as; points still move only on claim approval. */
+    private function auditViewAs(Request $request, int $biz, string $action, ?int $claimId = null): void
+    {
+        if (\App\Support\ShopContext::isViewMode($request)) {
+            \App\Models\PlatformViewLog::record((int) $request->user()->id, $biz, $action, $request, ['claim_id' => $claimId]);
+        }
+    }
+
+    public function index(Request $request): Response|RedirectResponse
     {
         $user = $request->user();
-        abort_unless($user && $user->business_id, 403);
-        $biz = (int) $user->business_id;
+        $biz = $this->biz($request);
+        if ($user?->isPlatformAdmin() && $biz === 0) {
+            // No shop in scope: the admin's billing home is the claims queue.
+            return redirect('/admin/claims');
+        }
+        abort_unless($user && $biz > 0, 403);
         $wallet = $this->tokens->ensureWallet($biz);
 
         $ledger = TokenLedger::where('business_id', $biz)->latest('id')->paginate(25);
@@ -129,14 +147,15 @@ class BillingController extends Controller
     /** Start a pack purchase: creates the pending payment claim. */
     public function storeClaim(Request $request): RedirectResponse
     {
-        $user = $request->user();
-        abort_unless($user && $user->business_id, 403);
+        $biz = $this->biz($request);
+        abort_unless($request->user() && $biz > 0, 403);
         $data = $request->validate([
             'pack_id' => ['required', 'exists:point_packs,id'],
         ]);
         $pack = PointPack::findOrFail((int) $data['pack_id']);
         try {
-            $this->claims->createClaim((int) $user->business_id, $pack);
+            $claim = $this->claims->createClaim($biz, $pack);
+            $this->auditViewAs($request, $biz, 'billing.claim_created', $claim->id);
         } catch (\DomainException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -155,23 +174,25 @@ class BillingController extends Controller
     public function payPage(Request $request, SellerPaymentClaim $claim): Response|RedirectResponse
     {
         $user = $request->user();
-        abort_unless($user && $user->business_id, 403);
-        abort_unless((int) $claim->business_id === (int) $user->business_id, 404);
+        $biz = $this->biz($request);
+        abort_unless($user && $biz > 0, 403);
+        abort_unless((int) $claim->business_id === $biz, 404);
         if ($claim->status !== SellerPaymentClaim::PENDING_PAYMENT) {
             return redirect('/billing')->with('error', __('This payment is no longer waiting for payment.'));
         }
 
         return Inertia::render('Billing/PaySimulation', [
             'claim' => $this->claimView($claim),
-            'shopName' => $user->business?->name,
+            'shopName' => Business::find($biz)?->name,
         ]);
     }
 
     public function payComplete(Request $request, SellerPaymentClaim $claim): RedirectResponse
     {
         $user = $request->user();
-        abort_unless($user && $user->business_id, 403);
-        abort_unless((int) $claim->business_id === (int) $user->business_id, 404);
+        $biz = $this->biz($request);
+        abort_unless($user && $biz > 0, 403);
+        abort_unless((int) $claim->business_id === $biz, 404);
         $data = $request->validate([
             'wallet_number' => ['required', 'regex:/^01[3-9]\d{8}$/'],
         ], [
@@ -180,6 +201,7 @@ class BillingController extends Controller
         $trxId = 'SIM'.strtoupper(\Illuminate\Support\Str::random(7));
         try {
             $this->claims->submitPayment($claim, 'bKash', $data['wallet_number'], $trxId);
+            $this->auditViewAs($request, $biz, 'billing.claim_paid', $claim->id);
         } catch (\DomainException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -191,8 +213,9 @@ class BillingController extends Controller
     public function submitClaim(Request $request, SellerPaymentClaim $claim): RedirectResponse
     {
         $user = $request->user();
-        abort_unless($user && $user->business_id, 403);
-        abort_unless((int) $claim->business_id === (int) $user->business_id, 404);
+        $biz = $this->biz($request);
+        abort_unless($user && $biz > 0, 403);
+        abort_unless((int) $claim->business_id === $biz, 404);
         $data = $request->validate([
             'method' => ['required', 'in:bKash,Nagad'],
             'sender_number' => ['required', 'string', 'max:30'],
@@ -200,6 +223,7 @@ class BillingController extends Controller
         ]);
         try {
             $this->claims->submitPayment($claim, $data['method'], $data['sender_number'], $data['trx_id']);
+            $this->auditViewAs($request, $biz, 'billing.claim_submitted', $claim->id);
         } catch (\DomainException $e) {
             return back()->with('error', $e->getMessage());
         }

@@ -332,6 +332,10 @@ class OrderController extends Controller
                 'status' => $o->status,
             ]),
             'summary' => $summary,
+            // Exchange/return and due collection on this page need the
+            // shop's real catalogue and the real till methods.
+            'products' => \App\Http\Controllers\PosController::catalogueFor($biz),
+            'paymentMethods' => \App\Http\Controllers\PosController::PAYMENT_METHODS,
             'filters' => ['search' => $search, 'from' => $from, 'to' => $to, 'per_page' => $perPage],
             'pagination' => ['current' => $page->currentPage(), 'last' => $page->lastPage(), 'total' => $page->total()],
         ]);
@@ -372,8 +376,18 @@ class OrderController extends Controller
         if ($source = $request->query('source')) {
             $query->where('source', $source);
         }
-        if ($by = $request->query('processed_by')) {
-            $query->where('processed_by', (int) $by);
+        if ($by = trim((string) $request->query('processed_by', ''))) {
+            // The redesign select sends the staff NAME; older links send
+            // the id. A name resolves only inside this shop (exact match,
+            // case-insensitive); an unknown name matches nothing, never
+            // everything.
+            if (ctype_digit($by)) {
+                $query->where('processed_by', (int) $by);
+            } else {
+                $ids = User::where('business_id', $this->businessId($request))
+                    ->whereRaw('LOWER(name) = ?', [mb_strtolower($by)])->pluck('id');
+                $query->whereIn('processed_by', $ids->all() ?: [0]);
+            }
         }
         if ($code = trim((string) $request->query('product_code', ''))) {
             $query->whereHas('items', fn ($q) => $q->where('sku', 'like', "%{$code}%")->orWhere('name', 'like', "%{$code}%"));
@@ -383,7 +397,9 @@ class OrderController extends Controller
         }
         // Call Center chips: Not Called / Tried 1x / Tried 2x /
         // Tried 3+ / Talked - counted on this order's own PBX call logs.
-        $call = (string) $request->query('call', '');
+        // Redesign chips: tried_1/tried_2/tried_3p; old links tried1/2/3.
+        $call = ['tried_1' => 'tried1', 'tried_2' => 'tried2', 'tried_3p' => 'tried3'][(string) $request->query('call', '')]
+            ?? (string) $request->query('call', '');
         $countSub = '(select count(*) from call_logs where call_logs.order_id = orders.id)';
         if ($call === 'not_called') {
             $query->whereRaw("{$countSub} = 0");
@@ -404,7 +420,17 @@ class OrderController extends Controller
         $status = $request->query('status', 'All');
         $search = trim((string) $request->query('search', ''));
         $query = Order::where('business_id', $biz)->with(['items', 'processor'])->latest();
-        $this->applyListFilters($query, $request, is_string($status) ? $status : 'All', $search);
+        // Export Selected (ids=1,2,3 or ids[]=): exactly those orders of
+        // THIS shop, capped; list filters do not silently widen or drop
+        // the selection. No ids = the filtered list, as before.
+        $rawIds = $request->query('ids');
+        $ids = collect(is_array($rawIds) ? $rawIds : explode(',', (string) $rawIds))
+            ->map(fn ($i) => (int) trim((string) $i))->filter()->unique()->take(5000)->values();
+        if ($ids->isNotEmpty()) {
+            $query->whereIn('id', $ids->all());
+        } else {
+            $this->applyListFilters($query, $request, is_string($status) ? $status : 'All', $search);
+        }
         $orders = $query->limit(5000)->get();
 
         return response()->streamDownload(function () use ($orders) {
@@ -422,8 +448,20 @@ class OrderController extends Controller
 
     public function next(Request $request): RedirectResponse
     {
-        $next = Order::where('business_id', $this->businessId($request))
-            ->where('status', 'Pending')->oldest()->first();
+        // ?from=<status> (redesign tab): oldest working order in that
+        // status. Unknown/All/Archived falls back to Pending; POS counter
+        // sales and archived orders are never the next working order.
+        $from = (string) $request->query('from', 'Pending');
+        if (! in_array($from, array_merge(Order::STATUSES, Order::EXTRA_STATUSES), true)) {
+            $from = 'Pending';
+        }
+        $q = Order::where('business_id', $this->businessId($request))
+            ->where('status', $from)
+            ->where(fn ($w) => $w->where('source', '!=', 'POS')->orWhereNull('source'));
+        if (\Illuminate\Support\Facades\Schema::hasColumn('orders', 'archived_at')) {
+            $q->whereNull('archived_at');
+        }
+        $next = $q->oldest()->first();
         if (! $next) {
             return redirect()->route('orders.index')->with('success', __('No pending orders left'));
         }

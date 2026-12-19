@@ -1,156 +1,458 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
+import {
+    Bot,
+    CheckCheck,
+    ExternalLink,
+    Eye,
+    EyeOff,
+    MessageCircle,
+    MessageSquarePlus,
+    Search,
+    Settings,
+    ShieldAlert,
+    Sparkles,
+    ThumbsUp,
+    Trash2,
+} from 'lucide-react';
 import { confirmDialog } from '@/lib/confirm';
 import AppLayout from '@/Layouts/AppLayout';
+import {
+    Button,
+    EmptyState,
+    PageHeader,
+    SelectInput,
+    StatCard,
+    StatusBadge,
+} from '@/Components/UI/DesignSystem';
 import { t } from '@/lib/i18n';
+import { filterComments } from './messagesHelpers';
 
-// Comments - copied from the prototype messages.html msg-comments panel.
-// One list for Facebook + Instagram comments; no bargaining in public —
-// a price question gets the fixed public answer + one private reply.
 const CH = {
-    facebook: { label: 'Facebook', bg: '#dbeafe', tx: '#1d4ed8', avatar: '#411550' },
-    instagram: { label: 'Instagram', bg: '#fce7f3', tx: '#be185d', avatar: '#be185d' },
+    facebook: { label: 'Facebook', tone: 'info', avatar: '#411550' },
+    instagram: { label: 'Instagram', tone: 'plum', avatar: '#be185d' },
 };
+
 const STATUS = {
-    awaiting: { label: 'Awaiting reply', bg: '#FEF3C7', tx: '#92400E' },
-    replied: { label: 'Replied', bg: '#dcfce7', tx: '#15803d' },
-    private_sent: { label: 'Private reply sent', bg: '#DBEAFE', tx: '#1D4ED8' },
-    hidden: { label: 'Hidden', bg: '#E5E7EB', tx: '#374151' },
-    done: { label: 'No reply needed', bg: '#f3f4f6', tx: '#374151' },
+    awaiting: { label: 'Awaiting reply', tone: 'warn' },
+    replied: { label: 'Replied', tone: 'ok' },
+    private_sent: { label: 'Private reply sent', tone: 'info' },
+    hidden: { label: 'Hidden', tone: 'neutral' },
+    done: { label: 'No reply needed', tone: 'neutral' },
 };
-const PILL = (bg, tx) => ({ display: 'inline-block', fontSize: 11, fontWeight: 700, borderRadius: 99, padding: '2px 9px', background: bg, color: tx });
-const chip = (active) => ({ display: 'inline-block', fontSize: 12, fontWeight: 700, borderRadius: 99, padding: '5px 13px', background: active ? '#411550' : '#f3f4f6', color: active ? '#fff' : '#374151', cursor: 'pointer' });
+
+function DraftReply({ reply }) {
+    const [editing, setEditing] = useState(false);
+    const [body, setBody] = useState(reply.body);
+    const isFlagged = reply.status === 'flagged';
+
+    return (
+        <div className={`msg-draft-card ${isFlagged ? 'is-flagged' : ''}`.trim()}>
+            <div className="flex flex-wrap items-center gap-2">
+                <Bot size={14} style={{ color: isFlagged ? 'var(--bad)' : 'var(--sn-acc)' }} aria-hidden="true" />
+                <strong className="text-[13px] text-[var(--ink)]">{t('AI Draft')}</strong>
+                {isFlagged ? (
+                    <StatusBadge label={t('Money figures did not match - check before sending')} tone="bad" />
+                ) : (
+                    <StatusBadge label={t('Draft ready')} tone="warn" />
+                )}
+            </div>
+
+            {isFlagged && (
+                <div className="msg-guard-alert">
+                    <ShieldAlert size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{t('Money Guard blocked auto-reply on this comment — verify price before sending publicly.')}</span>
+                </div>
+            )}
+
+            {editing ? (
+                <textarea
+                    rows={3}
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    className="sn-input my-2 !h-auto"
+                    aria-label={t('Edit comment reply')}
+                />
+            ) : (
+                <p className="my-2 text-[13.5px] leading-relaxed text-[var(--ink)]">{reply.body}</p>
+            )}
+
+            <div className="mb-2.5 text-[12px] text-[var(--mut)]">
+                {t('Rule')}: <strong className="text-[var(--ink)]">{reply.rule}</strong> ·{' '}
+                {t('comments are a public place - check before sending')} ·{' '}
+                <Link href="/settings?group=ai" className="font-bold text-[var(--acc-ink)] hover:underline">
+                    {t('Settings')}
+                </Link>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+                <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => router.post(`/messages/comment-replies/${reply.id}/approve`, editing ? { body } : {}, { preserveScroll: true })}
+                >
+                    {t('Approve & Send')}
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => setEditing(!editing)}>
+                    {editing ? t('Done editing') : t('Edit')}
+                </Button>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => router.post(`/messages/comment-replies/${reply.id}/reject`, {}, { preserveScroll: true })}
+                >
+                    {t('Reject')}
+                </Button>
+            </div>
+        </div>
+    );
+}
 
 function CommentCard({ c, shop_name }) {
     const [replyOpen, setReplyOpen] = useState(false);
     const [replyText, setReplyText] = useState('');
     const ch = CH[c.channel] || CH.facebook;
     const st = STATUS[c.status] || STATUS.awaiting;
-    const drafts = c.replies.filter((r) => r.status === 'draft' || r.status === 'flagged');
-    const sent = c.replies.filter((r) => r.status === 'sent');
+    const drafts = (c.replies || []).filter((r) => r.status === 'draft' || r.status === 'flagged');
+    const sent = (c.replies || []).filter((r) => r.status === 'sent');
     const post = (url, data = {}) => router.post(url, data, { preserveScroll: true });
 
     return (
-        <div className="card" style={{ padding: '14px 16px', marginBottom: 12, opacity: c.status === 'hidden' ? 0.55 : 1 }}>
-            <div style={{ display: 'flex', gap: 11 }}>
-                <div style={{ width: 38, height: 38, borderRadius: '50%', background: ch.avatar, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 15, flexShrink: 0 }}>{c.author_name.charAt(0)}</div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <b style={{ fontSize: 14 }}>{c.author_name}</b>
-                        <span style={PILL(ch.bg, ch.tx)}>{ch.label}</span>
-                        <span style={{ fontSize: 12, color: '#64748B' }}>{c.post_label} · {c.time}</span>
-                        <span style={{ marginLeft: 'auto' }}><span style={PILL(st.bg, st.tx)}>{t(st.label)}</span></span>
+        <article className={`sn-card transition ${c.status === 'hidden' ? 'opacity-65' : ''}`.trim()}>
+            <div className="flex items-start gap-3">
+                <div
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[14px] font-extrabold text-white"
+                    style={{ background: ch.avatar }}
+                >
+                    {c.author_name.charAt(0).toUpperCase()}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <strong className="text-[14px] text-[var(--ink)]">{c.author_name}</strong>
+                        <StatusBadge label={ch.label} tone={ch.tone} dot={false} />
+                        <span className="text-[12px] text-[var(--mut)]">{c.post_label} · {c.time}</span>
+                        <span className="ml-auto">
+                            <StatusBadge label={t(st.label)} tone={st.tone} />
+                        </span>
                     </div>
-                    <p style={{ fontSize: 14, margin: '7px 0 0', color: '#1E293B' }}>"{c.body}"</p>
+
+                    <p className="mt-2 text-[14px] leading-relaxed text-[var(--ink)]">"{c.body}"</p>
 
                     {sent.map((r) => (
-                        <div key={r.id} style={{ marginTop: 10, background: '#F4EDF7', borderRadius: 10, padding: '9px 12px', fontSize: 13.5 }}>
-                            <b>{shop_name}</b> <span style={{ color: '#64748B', fontSize: 12 }}>({t('your Page')})</span><br />{r.body}
-                            {r.rule && <div style={{ fontSize: 12, color: '#92400e', marginTop: 6 }}>{t('Rule')}: {r.rule} · <Link href="/settings?group=ai" style={{ color: '#92400e', fontWeight: 700 }}>{t('See the rule in Settings')}</Link></div>}
+                        <div key={r.id} className="msg-comment-reply">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <strong>{shop_name}</strong>
+                                <span className="text-[11.5px] text-[var(--mut)]">({t('your Page')})</span>
+                                {r.rule && (
+                                    <StatusBadge label={t('AI replied')} tone="plum" dot={false} />
+                                )}
+                            </div>
+                            <div className="mt-1">{r.body}</div>
+                            {r.rule && (
+                                <div className="mt-1.5 text-[11.5px] text-[var(--mut)]">
+                                    {t('Rule')}: <strong className="text-[var(--ink)]">{r.rule}</strong> ·{' '}
+                                    <Link href="/settings?group=ai" className="font-bold text-[var(--acc-ink)] hover:underline">
+                                        {t('See the rule in Settings')}
+                                    </Link>
+                                </div>
+                            )}
                         </div>
                     ))}
+
                     {c.private_reply_body && (
-                        <div style={{ fontSize: 12, color: '#1d4ed8', marginTop: 8 }}>{t('Private reply sent')} - "{c.private_reply_body}"</div>
+                        <div className="msg-comment-private">
+                            <span>
+                                {t('Private reply sent')} · "{c.private_reply_body}"
+                            </span>
+                            <Link
+                                href={c.conversation_id ? `/messages/inbox?c=${c.conversation_id}` : '/messages/inbox'}
+                                className="inline-flex items-center gap-1 font-bold underline"
+                            >
+                                <span>{t('Open in Inbox')}</span>
+                                <ExternalLink size={12} aria-hidden="true" />
+                            </Link>
+                        </div>
                     )}
+
                     {c.hidden_by_ai && (
-                        <div style={{ fontSize: 12, color: '#92400e', marginTop: 8 }}>{t('The AI hid this - spam pattern matched · unhide it if it is wrong')} · <Link href="/messages/activity" style={{ color: '#92400e', fontWeight: 700 }}>{t('See it in AI Activity')}</Link></div>
+                        <div className="mt-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-bg)] px-3 py-2 text-[12px] font-semibold text-[var(--warn)]">
+                            {t('The AI hid this - spam pattern matched · unhide it if it is wrong')} ·{' '}
+                            <Link href="/messages/activity" className="underline font-bold">
+                                {t('See it in AI Activity')}
+                            </Link>
+                        </div>
                     )}
 
                     {drafts.map((r) => (
                         <DraftReply key={r.id} reply={r} />
                     ))}
 
-                    <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 10 }}>
+                    <div className="mt-3 flex flex-wrap gap-2">
                         {c.status === 'awaiting' && drafts.length === 0 && (
-                            <button type="button" className="ctl-btn pri" onClick={() => post(`/messages/comments/${c.id}/ai-draft`)}>{t('AI Draft')}</button>
+                            <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => post(`/messages/comments/${c.id}/ai-draft`)}
+                            >
+                                <Sparkles size={13} aria-hidden="true" />
+                                <span>{t('AI Draft')}</span>
+                            </Button>
                         )}
-                        <button type="button" className="ctl-btn" onClick={() => setReplyOpen(!replyOpen)}>{t('Reply')}</button>
-                        {c.private_reply_at
-                            ? <button type="button" className="ctl-btn" disabled>{t('Private reply sent')}</button>
-                            : <button type="button" className="ctl-btn" onClick={() => post(`/messages/comments/${c.id}/private-reply`)}>{t('Private Reply')}</button>}
-                        <button type="button" className="ctl-btn" onClick={() => post(`/messages/comments/${c.id}/like`)}>{c.liked ? t('Liked') : t('Like')}</button>
-                        <button type="button" className="ctl-btn" onClick={() => post(`/messages/comments/${c.id}/hide`)}>{c.status === 'hidden' ? t('Unhide') : t('Hide')}</button>
-                        <button type="button" className="ctl-btn" onClick={async () => { if (await confirmDialog(t('Delete this comment?'))) router.delete(`/messages/comments/${c.id}`, { preserveScroll: true }); }}>{t('Delete')}</button>
-                        <button type="button" className="ctl-btn" onClick={() => post(`/messages/comments/${c.id}/done`)}>{t('Done - no reply needed')}</button>
+                        <Button variant="secondary" size="sm" onClick={() => setReplyOpen(!replyOpen)}>
+                            <MessageSquarePlus size={13} aria-hidden="true" />
+                            <span>{t('Reply')}</span>
+                        </Button>
+                        {c.private_reply_at ? (
+                            <Button variant="secondary" size="sm" disabled>
+                                {t('Private reply sent')}
+                            </Button>
+                        ) : (
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => post(`/messages/comments/${c.id}/private-reply`)}
+                            >
+                                {t('Private Reply')}
+                            </Button>
+                        )}
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => post(`/messages/comments/${c.id}/like`)}
+                        >
+                            <ThumbsUp size={13} aria-hidden="true" />
+                            <span>{c.liked ? t('Liked') : t('Like')}</span>
+                        </Button>
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => post(`/messages/comments/${c.id}/hide`)}
+                        >
+                            {c.status === 'hidden' ? <Eye size={13} aria-hidden="true" /> : <EyeOff size={13} aria-hidden="true" />}
+                            <span>{c.status === 'hidden' ? t('Unhide') : t('Hide')}</span>
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={async () => {
+                                if (await confirmDialog(t('Delete this comment?'))) {
+                                    router.delete(`/messages/comments/${c.id}`, { preserveScroll: true });
+                                }
+                            }}
+                        >
+                            <Trash2 size={13} aria-hidden="true" />
+                            <span>{t('Delete')}</span>
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => post(`/messages/comments/${c.id}/done`)}
+                        >
+                            <CheckCheck size={13} aria-hidden="true" />
+                            <span>{t('Done - no reply needed')}</span>
+                        </Button>
                     </div>
+
                     {replyOpen && (
-                        <div style={{ marginTop: 10 }}>
-                            <textarea rows={2} value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder={t('Write your reply...')} style={{ width: '100%', padding: '9px 11px', border: '1px solid #d1d5db', borderRadius: 9, fontSize: 13.5 }} />
-                            <div style={{ marginTop: 7, display: 'flex', gap: 7 }}>
-                                <button type="button" className="ctl-btn pri" onClick={() => { post(`/messages/comments/${c.id}/reply`, { body: replyText }); setReplyOpen(false); setReplyText(''); }}>{t('Send reply')}</button>
-                                <button type="button" className="ctl-btn" onClick={() => setReplyOpen(false)}>{t('Cancel')}</button>
+                        <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--track-bg)] p-3">
+                            <textarea
+                                rows={2}
+                                value={replyText}
+                                onChange={(e) => setReplyText(e.target.value)}
+                                placeholder={t('Write your reply...')}
+                                aria-label={t('Public comment reply')}
+                                className="sn-input !h-auto"
+                            />
+                            <div className="mt-2 flex flex-wrap gap-2">
+                                <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => {
+                                        if (!replyText.trim()) return;
+                                        post(`/messages/comments/${c.id}/reply`, { body: replyText });
+                                        setReplyOpen(false);
+                                        setReplyText('');
+                                    }}
+                                >
+                                    {t('Send reply')}
+                                </Button>
+                                <Button variant="ghost" size="sm" onClick={() => setReplyOpen(false)}>
+                                    {t('Cancel')}
+                                </Button>
                             </div>
                         </div>
                     )}
                 </div>
             </div>
-        </div>
+        </article>
     );
 }
 
-function DraftReply({ reply }) {
-    const [editing, setEditing] = useState(false);
-    const [body, setBody] = useState(reply.body);
-    return (
-        <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 12, padding: 12, marginTop: 10 }}>
-            <b style={{ fontSize: 13 }}>AI Draft</b>{' '}
-            {reply.status === 'flagged'
-                ? <span style={PILL('#fee2e2', '#dc2626')}>{t('Money figures did not match - check before sending')}</span>
-                : <span style={PILL('#fef3c7', '#92400e')}>{t('Draft ready')}</span>}
-            {editing
-                ? <textarea rows={3} value={body} onChange={(e) => setBody(e.target.value)} style={{ width: '100%', padding: '9px 11px', border: '1px solid #d1d5db', borderRadius: 9, fontSize: 13.5, margin: '7px 0' }} />
-                : <p style={{ fontSize: 13.5, margin: '7px 0' }}>{reply.body}</p>}
-            <div style={{ fontSize: 12, color: '#92400e', marginBottom: 9 }}>{t('Rule')}: {reply.rule} · {t('comments are a public place - check before sending')} · <Link href="/settings?group=ai" style={{ color: '#92400e', fontWeight: 700 }}>{t('Settings')}</Link></div>
-            <button type="button" className="ctl-btn pri" onClick={() => router.post(`/messages/comment-replies/${reply.id}/approve`, editing ? { body } : {}, { preserveScroll: true })}>{t('Approve & Send')}</button>{' '}
-            <button type="button" className="ctl-btn" onClick={() => setEditing(!editing)}>{t('Edit')}</button>{' '}
-            <button type="button" className="ctl-btn" onClick={() => router.post(`/messages/comment-replies/${reply.id}/reject`, {}, { preserveScroll: true })}>{t('Reject')}</button>
-        </div>
-    );
-}
-
-export default function Comments({ comments, counts, posts, shop_name }) {
+export default function Comments({ comments = [], counts = {}, posts = [], shop_name }) {
     const [channel, setChannel] = useState('all');
     const [status, setStatus] = useState('all');
     const [post, setPost] = useState('all');
-    const list = comments.filter((c) => (channel === 'all' || c.channel === channel) && (status === 'all' || c.status === status) && (post === 'all' || c.post_label === post));
+    const [search, setSearch] = useState('');
+
+    const list = useMemo(
+        () => filterComments(comments, { channel, status, post, search }),
+        [comments, channel, status, post, search],
+    );
+
+    const statusOptions = [
+        ['all', t('All')],
+        ['awaiting', t('Awaiting reply')],
+        ['replied', t('Replied')],
+        ['private_sent', t('Private reply sent')],
+        ['hidden', t('Hidden')],
+        ['done', t('No reply needed')],
+    ];
 
     return (
         <AppLayout title={t('Comments')}>
             <div className="msg-pg">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6, flexWrap: 'wrap' }}>
-                    <h3 style={{ fontSize: 19 }}>{t('Comments')}</h3>
-                    <span style={{ fontSize: 12.5, color: '#64748B' }}>{t('Today')} {counts.today} {t('comments came in')} · {t('reply left')} {counts.awaiting} · {counts.ai_handled} {t('handled by AI')}</span>
-                </div>
-                <p style={{ fontSize: 12.5, color: '#64748B', margin: '0 0 14px' }}>{t('All Facebook and Instagram post comments in one place. No bargaining in public comments - a price question gets the fixed answer and is brought to the Inbox by Private Reply, bargaining happens there.')}</p>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10, marginBottom: 14 }}>
-                    {[[t('Today'), counts.today], [t('Awaiting reply'), counts.awaiting], [t('Handled by AI'), counts.ai_handled]].map(([l, v]) => (
-                        <div key={l} className="card" style={{ padding: '12px 14px' }}>
-                            <div style={{ fontSize: 22, fontWeight: 800, color: '#411550' }}>{v}</div>
-                            <div style={{ fontSize: 12, color: '#64748B', fontWeight: 600 }}>{l}</div>
+                <PageHeader
+                    title={t('Comments')}
+                    subtitle={t('All Facebook and Instagram post comments in one place. No bargaining in public comments - a price question gets the fixed answer and is brought to the Inbox by Private Reply, bargaining happens there.')}
+                    action={
+                        <>
+                            <Link href="/messages/inbox" className="sn-btn sn-btn-sm">
+                                <MessageCircle size={14} aria-hidden="true" />
+                                <span>{t('Inbox')}</span>
+                            </Link>
+                            <Link href="/messages/activity" className="sn-btn sn-btn-sm">
+                                <Bot size={14} aria-hidden="true" />
+                                <span>{t('AI Activity')}</span>
+                            </Link>
+                            <Link href="/settings?group=ai" className="sn-btn sn-btn-pri sn-btn-sm">
+                                <Settings size={14} aria-hidden="true" />
+                                <span>{t('AI Auto Reply')}</span>
+                            </Link>
+                        </>
+                    }
+                />
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <StatCard
+                        label={t('Today')}
+                        value={Number(counts.today || 0).toLocaleString('en-IN')}
+                        sub={t('comments came in')}
+                        icon={MessageCircle}
+                    />
+                    <StatCard
+                        label={t('Awaiting reply')}
+                        value={Number(counts.awaiting || 0).toLocaleString('en-IN')}
+                        sub={t('reply left')}
+                        icon={Sparkles}
+                    />
+                    <StatCard
+                        label={t('Handled by AI')}
+                        value={Number(counts.ai_handled || 0).toLocaleString('en-IN')}
+                        sub={t('handled by AI')}
+                        icon={Bot}
+                    />
+                    <Link
+                        href="/settings?group=ai"
+                        className="sn-stat group border-[var(--line)] transition hover:border-[var(--sn-acc)] no-underline"
+                    >
+                        <div className="sn-stat-top">
+                            <span className="sn-stat-lbl">{t('Rule Brain')}</span>
+                            <Settings size={16} className="text-[var(--acc-ink)]" aria-hidden="true" />
                         </div>
-                    ))}
-                    <Link href="/settings?group=ai" className="card" style={{ padding: '12px 14px', textDecoration: 'none', display: 'block' }}>
-                        <div style={{ fontSize: 14, fontWeight: 800, color: '#6d28d9' }}>{t('AI Auto Reply')}</div>
-                        <div style={{ fontSize: 12, color: '#64748B', fontWeight: 600 }}>{t('Rule Brain settings - what the AI answers')}</div>
+                        <div className="mt-1 text-[16px] font-extrabold text-[var(--acc-ink)] group-hover:underline">
+                            {t('AI Auto Reply')}
+                        </div>
+                        <div className="sn-stat-sub">{t('Rule Brain settings - what the AI answers')}</div>
                     </Link>
                 </div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
-                    {[['all', t('All')], ['facebook', 'Facebook'], ['instagram', 'Instagram']].map(([v, l]) => (
-                        <span key={v} style={chip(channel === v)} onClick={() => setChannel(v)}>{l}</span>
-                    ))}
-                    <select value={post} onChange={(e) => setPost(e.target.value)} style={{ marginLeft: 'auto', width: 240, maxWidth: '100%', padding: '8px 10px', border: '1px solid #d1d5db', borderRadius: 9, fontSize: 13 }}>
-                        <option value="all">{t('All posts')}</option>
-                        {posts.map((p) => <option key={p} value={p}>{p}</option>)}
-                    </select>
+
+                {/* Filters */}
+                <div className="sn-card !p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="msg-filter-pills">
+                            {[['all', t('All')], ['facebook', 'Facebook'], ['instagram', 'Instagram']].map(([v, l]) => (
+                                <button
+                                    key={v}
+                                    type="button"
+                                    className={`msg-filter-btn ${channel === v ? 'is-act' : ''}`}
+                                    onClick={() => setChannel(v)}
+                                >
+                                    {l}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="relative flex-1 min-w-[200px]">
+                            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--mut)]" aria-hidden="true" />
+                            <input
+                                type="search"
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                placeholder={t('Search comments or author...')}
+                                aria-label={t('Search comments')}
+                                className="sn-input !pl-8 !min-h-[36px] !text-[12.5px]"
+                            />
+                        </div>
+
+                        <SelectInput
+                            value={post}
+                            onChange={(e) => setPost(e.target.value)}
+                            aria-label={t('Filter by post')}
+                            className="!w-auto min-w-[200px] max-w-full !min-h-[36px]"
+                        >
+                            <option value="all">{t('All posts')}</option>
+                            {posts.map((p) => (
+                                <option key={p} value={p}>{p}</option>
+                            ))}
+                        </SelectInput>
+                    </div>
+
+                    <div className="msg-filter-pills">
+                        {statusOptions.map(([v, l]) => (
+                            <button
+                                key={v}
+                                type="button"
+                                className={`msg-filter-btn ${status === v ? 'is-act' : ''}`}
+                                onClick={() => setStatus(v)}
+                            >
+                                {l}
+                            </button>
+                        ))}
+                    </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
-                    {[['all', t('All')], ['awaiting', t('Awaiting reply')], ['replied', t('Replied')], ['private_sent', t('Private reply sent')], ['hidden', t('Hidden')], ['done', t('No reply needed')]].map(([v, l]) => (
-                        <span key={v} style={chip(status === v)} onClick={() => setStatus(v)}>{l}</span>
+
+                {/* Comment Cards */}
+                <div className="space-y-3">
+                    {list.map((c) => (
+                        <CommentCard key={c.id} c={c} shop_name={shop_name} />
                     ))}
-                </div>
-                <div>
-                    {list.map((c) => <CommentCard key={c.id} c={c} shop_name={shop_name} />)}
-                    {list.length === 0 && <div className="card" style={{ padding: 22, textAlign: 'center', color: '#64748B', fontSize: 13.5 }}>{t('No comments in this filter.')}</div>}
+                    {list.length === 0 && (
+                        <div className="sn-card">
+                            <EmptyState
+                                icon={MessageCircle}
+                                title={t('No comments in this filter.')}
+                                description={comments.length === 0
+                                    ? t('Comments from your connected Facebook and Instagram posts will appear here.')
+                                    : t('Try clearing the status or post filter to see all comments.')}
+                                action={
+                                    (status !== 'all' || channel !== 'all' || post !== 'all' || search) && (
+                                        <Button
+                                            size="sm"
+                                            onClick={() => {
+                                                setChannel('all');
+                                                setStatus('all');
+                                                setPost('all');
+                                                setSearch('');
+                                            }}
+                                        >
+                                            {t('Reset filters')}
+                                        </Button>
+                                    )
+                                }
+                            />
+                        </div>
+                    )}
                 </div>
             </div>
         </AppLayout>

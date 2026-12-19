@@ -1,96 +1,282 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import AppLayout from '@/Layouts/AppLayout';
+import { useState } from 'react';
+import { Banknote, Calendar, Clock, Lock, Plus, Save, Trash2 } from 'lucide-react';
 import { confirmDialog } from '@/lib/confirm';
+import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
 
 const DAYS = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
 
-export default function Settings({ settings, holidays, can_manage }) {
+function ToggleSwitch({ checked, onChange, disabled, label }) {
+    return (
+        <button
+            type="button"
+            role="switch"
+            aria-checked={checked}
+            aria-label={label}
+            disabled={disabled}
+            className={`hrm-switch${checked ? ' on' : ''}`}
+            onClick={() => !disabled && onChange(!checked)}
+        >
+            <span className="hrm-switch-knob" />
+        </button>
+    );
+}
+
+export default function Settings({ settings = {}, holidays = [], can_manage = false }) {
+    const [savedMsg, setSavedMsg] = useState('');
     const form = useForm({
-        late_grace: settings.late_grace,
-        max_break: settings.max_break,
-        weekly_off: settings.weekly_off,
-        require_checkin: settings.require_checkin,
-        auto_checkout: settings.auto_checkout,
-        payroll_enabled: settings.payroll_enabled,
+        late_grace: settings.late_grace ?? 15,
+        max_break: settings.max_break ?? 60,
+        weekly_off: settings.weekly_off || 'Friday',
+        require_checkin: Boolean(settings.require_checkin),
+        auto_checkout: Boolean(settings.auto_checkout),
+        payroll_enabled: Boolean(settings.payroll_enabled),
     });
     const hol = useForm({ date: '', name: '' });
-    const delHoliday = async (id) => { if (await confirmDialog(t('Delete this holiday?'))) router.delete(`/hrm/holidays/${id}`, { preserveScroll: true }); };
+
+    const delHoliday = async (id) => {
+        if (await confirmDialog(t('Delete this holiday?'))) {
+            router.delete(`/hrm/holidays/${id}`, { preserveScroll: true });
+        }
+    };
+
+    const submitSettings = (e) => {
+        e.preventDefault();
+        form.post('/hrm/settings', {
+            preserveScroll: true,
+            onSuccess: () => {
+                setSavedMsg(t('HR settings saved.'));
+                setTimeout(() => setSavedMsg(''), 2500);
+            },
+        });
+    };
 
     return (
         <AppLayout title={t('HR Settings')}>
             <Head title={t('HR Settings')} />
-            <div className="hrm">
-                <div className="x-head">
-                    <h3>{t('HR Settings')}</h3>
-                    <p>{t('The attendance rules change from here. Only an Admin can change this page.')}</p>
+            <div className="sn-page hrm-page">
+                <div className="sn-page-head">
+                    <div>
+                        <h1 className="sn-page-title">{t('HR Settings')}</h1>
+                        <p className="sn-page-sub">{t('The attendance rules change from here. Only an Admin can change this page.')}</p>
+                    </div>
                 </div>
 
-                <form onSubmit={(e) => { e.preventDefault(); form.post('/hrm/settings', { preserveScroll: true }); }}>
-                    <div className="x-card">
-                        <h4>{t('Attendance rules')}</h4>
-                        <div className="form-grid">
-                            <div className="fld"><label className="lbl">{t('Late grace (minutes)')}</label>
-                                <input className="inp" type="number" min="0" max="120" value={form.data.late_grace} onChange={(e) => form.setData('late_grace', e.target.value)} disabled={!can_manage} required />
-                                <span className="x-note" style={{ marginTop: 2 }}>{t('Coming within this time after the Shift starts is not counted as late.')}</span></div>
-                            <div className="fld"><label className="lbl">{t('Maximum Break (minutes)')}</label>
-                                <input className="inp" type="number" min="0" max="480" value={form.data.max_break} onChange={(e) => form.setData('max_break', e.target.value)} disabled={!can_manage} required /></div>
-                            <div className="fld"><label className="lbl">{t('Weekly off')}</label>
-                                <select className="inp" value={form.data.weekly_off} onChange={(e) => form.setData('weekly_off', e.target.value)} disabled={!can_manage}>
+                {!can_manage && (
+                    <div className="hrm-policy-banner warn">
+                        <Lock size={16} strokeWidth={2} />
+                        <div>
+                            <b>{t('Read-only view')}</b>
+                            <div>{t('Only the shop owner / admin can update attendance rules and holidays.')}</div>
+                        </div>
+                    </div>
+                )}
+
+                {savedMsg && <div className="hrm-inline-ok">{savedMsg}</div>}
+
+                <form onSubmit={submitSettings} className="hrm-stack">
+                    <div className="sn-card hrm-section-card">
+                        <div className="hrm-card-head">
+                            <div className="hrm-dept-title-wrap">
+                                <span className="hrm-dept-ic"><Clock size={16} strokeWidth={1.9} /></span>
+                                <div>
+                                    <h4>{t('Attendance rules')}</h4>
+                                    <p>{t('Grace period, break limits, and weekly holiday for your shop.')}</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="hrm-form-grid three">
+                            <div className="hrm-fld">
+                                <label>{t('Late grace (minutes)')}</label>
+                                <input
+                                    className="sn-input"
+                                    type="number"
+                                    min="0"
+                                    max="120"
+                                    value={form.data.late_grace}
+                                    onChange={(e) => form.setData('late_grace', e.target.value)}
+                                    disabled={!can_manage}
+                                    required
+                                />
+                                <span className="hrm-fld-hint">
+                                    {t('Coming within this time after the Shift starts is not counted as late.')}
+                                </span>
+                            </div>
+                            <div className="hrm-fld">
+                                <label>{t('Maximum Break (minutes)')}</label>
+                                <input
+                                    className="sn-input"
+                                    type="number"
+                                    min="0"
+                                    max="480"
+                                    value={form.data.max_break}
+                                    onChange={(e) => form.setData('max_break', e.target.value)}
+                                    disabled={!can_manage}
+                                    required
+                                />
+                            </div>
+                            <div className="hrm-fld">
+                                <label>{t('Weekly off')}</label>
+                                <select
+                                    className="sn-input"
+                                    value={form.data.weekly_off}
+                                    onChange={(e) => form.setData('weekly_off', e.target.value)}
+                                    disabled={!can_manage}
+                                >
                                     {DAYS.map((d) => <option key={d} value={d}>{t(d)}</option>)}
-                                </select></div>
-                        </div>
-                        <div className="switch-row">
-                            <div>
-                                <b style={{ fontSize: 14 }}>{t('Work blocked without Check-in')}</b>
-                                <div style={{ fontSize: 13, color: '#64748B' }}>{t('When on, staff cannot open any other page until they Check-in today. This rule does not apply to Admins.')}</div>
+                                </select>
                             </div>
-                            <input type="checkbox" checked={form.data.require_checkin} onChange={(e) => form.setData('require_checkin', e.target.checked)} disabled={!can_manage} style={{ width: 20, height: 20 }} />
                         </div>
-                        <div className="switch-row">
-                            <div>
-                                <b style={{ fontSize: 14 }}>{t('Auto Check-out')}</b>
-                                <div style={{ fontSize: 13, color: '#64748B' }}>{t('If there is still no Check-out 10 minutes after the Shift ends, the system checks out on its own.')}</div>
+
+                        <div className="hrm-switch-list">
+                            <div className="hrm-switch-item">
+                                <div>
+                                    <b>{t('Work blocked without Check-in')}</b>
+                                    <p>{t('When on, staff cannot open any other page until they Check-in today. This rule does not apply to Admins.')}</p>
+                                </div>
+                                <ToggleSwitch
+                                    checked={form.data.require_checkin}
+                                    onChange={(v) => form.setData('require_checkin', v)}
+                                    disabled={!can_manage}
+                                    label={t('Work blocked without Check-in')}
+                                />
                             </div>
-                            <input type="checkbox" checked={form.data.auto_checkout} onChange={(e) => form.setData('auto_checkout', e.target.checked)} disabled={!can_manage} style={{ width: 20, height: 20 }} />
+
+                            <div className="hrm-switch-item">
+                                <div>
+                                    <b>{t('Auto Check-out')}</b>
+                                    <p>{t('If there is still no Check-out 10 minutes after the Shift ends, the system checks out on its own.')}</p>
+                                </div>
+                                <ToggleSwitch
+                                    checked={form.data.auto_checkout}
+                                    onChange={(v) => form.setData('auto_checkout', v)}
+                                    disabled={!can_manage}
+                                    label={t('Auto Check-out')}
+                                />
+                            </div>
                         </div>
-                        {can_manage && <button className="btn-p" type="submit" disabled={form.processing} style={{ marginTop: 12 }}>{t('Save')}</button>}
+
+                        {can_manage && (
+                            <div className="hrm-form-actions">
+                                <button className="sn-btn sn-btn-primary" type="submit" disabled={form.processing}>
+                                    <Save size={15} strokeWidth={2} /> {t('Save')}
+                                </button>
+                            </div>
+                        )}
                     </div>
 
-                    <div className="x-card">
-                        <h4>{t('Payroll - salary accounts')}</h4>
-                        <div className="switch-row" style={{ borderBottom: 'none', padding: 0 }}>
-                            <div>
-                                <b style={{ fontSize: 14 }}>{t('Turn on Payroll')}</b>
-                                <div style={{ fontSize: 13, color: '#64748B' }}>{t('It is off now. Turning it on brings the Payroll menu into the sidebar - there, every month the salary account is made from Attendance, and the total becomes an expense in Finance. While off, salary keeps running through Finance expense entries as before.')}</div>
+                    <div className="sn-card hrm-section-card">
+                        <div className="hrm-card-head">
+                            <div className="hrm-dept-title-wrap">
+                                <span className="hrm-dept-ic green"><Banknote size={16} strokeWidth={1.9} /></span>
+                                <div>
+                                    <h4>{t('Payroll - salary accounts')}</h4>
+                                    <p>{t('Connect monthly attendance directly to staff salary payout.')}</p>
+                                </div>
                             </div>
-                            <input type="checkbox" checked={form.data.payroll_enabled} onChange={(e) => form.setData('payroll_enabled', e.target.checked)} disabled={!can_manage} style={{ width: 20, height: 20 }} />
                         </div>
-                        {can_manage && <button className="btn-p" type="submit" disabled={form.processing} style={{ marginTop: 12 }}>{t('Save')}</button>}
+                        <div className="hrm-switch-item no-border">
+                            <div>
+                                <b>{t('Turn on Payroll')}</b>
+                                <p>
+                                    {t('It is off now. Turning it on brings the Payroll menu into the sidebar - there, every month the salary account is made from Attendance, and the total becomes an expense in Finance. While off, salary keeps running through Finance expense entries as before.')}
+                                </p>
+                            </div>
+                            <ToggleSwitch
+                                checked={form.data.payroll_enabled}
+                                onChange={(v) => form.setData('payroll_enabled', v)}
+                                disabled={!can_manage}
+                                label={t('Turn on Payroll')}
+                            />
+                        </div>
+                        {can_manage && (
+                            <div className="hrm-form-actions">
+                                <button className="sn-btn sn-btn-primary" type="submit" disabled={form.processing}>
+                                    <Save size={15} strokeWidth={2} /> {t('Save')}
+                                </button>
+                            </div>
+                        )}
                     </div>
                 </form>
 
-                <div className="x-card">
-                    <h4>{t('Holidays (of the year)')}</h4>
-                    {holidays.length === 0 && <p style={{ fontSize: 13.5, color: '#94A3B8' }}>{t('No holiday added yet.')}</p>}
-                    {holidays.map((h) => (
-                        <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid #F1F5F9' }}>
-                            <span style={{ fontSize: 13.5 }}><b>{h.name}</b> · {h.date}</span>
-                            {can_manage && <button type="button" className="btn-mini danger" onClick={() => delHoliday(h.id)}>{t('Delete')}</button>}
+                <div className="sn-card hrm-section-card">
+                    <div className="hrm-card-head">
+                        <div className="hrm-dept-title-wrap">
+                            <span className="hrm-dept-ic blue"><Calendar size={16} strokeWidth={1.9} /></span>
+                            <div>
+                                <h4>{t('Holidays (of the year)')}</h4>
+                                <p>{t('Public and shop holidays are excluded from monthly working days automatically.')}</p>
+                            </div>
                         </div>
-                    ))}
+                    </div>
+
+                    {holidays.length === 0 ? (
+                        <p className="hrm-muted" style={{ fontSize: 13.5, margin: '8px 0 14px' }}>{t('No holiday added yet.')}</p>
+                    ) : (
+                        <div className="hrm-holiday-list">
+                            {holidays.map((h) => (
+                                <div key={h.id} className="hrm-holiday-row">
+                                    <div className="hrm-holiday-info">
+                                        <span className="hrm-holiday-date sn-mono">{h.date}</span>
+                                        <b>{h.name}</b>
+                                    </div>
+                                    {can_manage && (
+                                        <button
+                                            type="button"
+                                            className="sn-btn sn-btn-sm hrm-btn-bad"
+                                            onClick={() => delHoliday(h.id)}
+                                        >
+                                            <Trash2 size={13} /> {t('Delete')}
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
                     {can_manage && Object.keys(hol.errors).length > 0 && (
-                        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" style={{ marginTop: 12 }}>
+                        <div className="hrm-policy-banner red" style={{ marginTop: 12 }}>
                             {Object.values(hol.errors)[0]}
                         </div>
                     )}
+
                     {can_manage && (
-                        <form className="form-grid" style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); hol.post('/hrm/holidays', { preserveScroll: true, onSuccess: () => hol.reset() }); }}>
-                            <div className="fld"><label className="lbl">{t('Date')}</label>
-                                <input className="inp" type="date" value={hol.data.date} onChange={(e) => hol.setData('date', e.target.value)} required /></div>
-                            <div className="fld"><label className="lbl">{t('Day name')}</label>
-                                <input className="inp" value={hol.data.name} onChange={(e) => hol.setData('name', e.target.value)} placeholder={t('e.g. Eid-ul-Fitr')} required /></div>
-                            <button className="btn-p" type="submit" disabled={hol.processing}>{t('Add')}</button>
+                        <form
+                            className="hrm-leave-form"
+                            style={{ marginTop: 16 }}
+                            onSubmit={(e) => {
+                                e.preventDefault();
+                                hol.post('/hrm/holidays', {
+                                    preserveScroll: true,
+                                    onSuccess: () => hol.reset(),
+                                });
+                            }}
+                        >
+                            <div className="hrm-fld">
+                                <label>{t('Date')}</label>
+                                <input
+                                    className="sn-input"
+                                    type="date"
+                                    value={hol.data.date}
+                                    onChange={(e) => hol.setData('date', e.target.value)}
+                                    required
+                                />
+                            </div>
+                            <div className="hrm-fld hrm-fld-grow">
+                                <label>{t('Day name')}</label>
+                                <input
+                                    className="sn-input"
+                                    value={hol.data.name}
+                                    onChange={(e) => hol.setData('name', e.target.value)}
+                                    placeholder={t('e.g. Eid-ul-Fitr')}
+                                    required
+                                />
+                            </div>
+                            <button className="sn-btn sn-btn-primary" type="submit" disabled={hol.processing}>
+                                <Plus size={15} /> {t('Add')}
+                            </button>
                         </form>
                     )}
                 </div>

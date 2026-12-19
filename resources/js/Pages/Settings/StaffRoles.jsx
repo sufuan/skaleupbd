@@ -22,7 +22,7 @@ function TickGrid({ modules, actions, ticks, onToggle }) {
                             {actions.map((a) => (
                                 <td key={a} style={{ textAlign: 'center' }}>
                                     {m.owner_only
-                                        ? <span style={{ fontSize: 12, color: '#94A3B8' }}>{t('Owner only')}</span>
+                                        ? <span style={{ fontSize: 12, color: 'var(--mut)' }}>{t('Owner only')}</span>
                                         : <input type="checkbox" checked={!!ticks?.[m.key]?.[a]} onChange={() => onToggle(m.key, a)} />}
                                 </td>
                             ))}
@@ -91,10 +91,10 @@ function StaffRow({ person, roles, moduleLabels }) {
             <tr>
                 <td>
                     <b>{person.name}</b>
-                    <div style={{ fontSize: 12, color: '#94A3B8' }}>{person.email}</div>
+                    <div style={{ fontSize: 12, color: 'var(--mut)' }}>{person.email}</div>
                 </td>
                 <td>{person.is_owner ? t('Owner') : person.role_name}</td>
-                <td style={{ maxWidth: 300, fontSize: 12.5, color: '#64748B' }}>{seen.join(', ') || '-'}</td>
+                <td style={{ maxWidth: 300, fontSize: 12.5, color: 'var(--mut)' }}>{seen.join(', ') || '-'}</td>
                 <td>{person.monthly_salary ? `৳${Number(person.monthly_salary).toLocaleString('en-IN')}` : '-'}</td>
                 <td>{person.staff_active
                     ? <span className="pill green">{t('On')}</span>
@@ -103,7 +103,7 @@ function StaffRow({ person, roles, moduleLabels }) {
             </tr>
             {editing && (
                 <tr>
-                    <td colSpan={6} style={{ background: '#FAF8FC' }}>
+                    <td colSpan={6} style={{ background: 'var(--bg)' }}>
                         <form onSubmit={save}>
                             <div className="frow">
                                 <label className="fl">{t('Name')}</label>
@@ -150,7 +150,10 @@ function StaffRow({ person, roles, moduleLabels }) {
 }
 
 export default function StaffRoles({ data }) {
-    const { roles, staff, modules, actions } = data;
+    const roles = Array.isArray(data?.roles) ? data.roles : [];
+    const staff = Array.isArray(data?.staff) ? data.staff : [];
+    const modules = Array.isArray(data?.modules) ? data.modules : [];
+    const actions = Array.isArray(data?.actions) ? data.actions : ['view', 'edit', 'delete', 'export'];
     const [editingRole, setEditingRole] = useState(null);
     const [showNewRole, setShowNewRole] = useState(false);
     const moduleLabels = {};
@@ -234,7 +237,7 @@ export default function StaffRoles({ data }) {
                 </div>
                 {roles.length === 0 && <p className="sm mut">{t('No roles yet. Make the first one below.')}</p>}
                 {roles.map((r) => (
-                    <div key={r.id} style={{ borderTop: '1px solid #EDE9F2', padding: '10px 0' }}>
+                    <div key={r.id} style={{ borderTop: '1px solid var(--card-line)', padding: '10px 0' }}>
                         <div className="flex" style={{ alignItems: 'center', gap: 8 }}>
                             <b>{r.name}</b>
                             <span className="sm mut">{r.staff_count} {t('staff')}</span>

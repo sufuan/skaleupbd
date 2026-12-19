@@ -301,13 +301,46 @@ function Step2Numbers({ account, availableNumbers, installFee, pending, rejected
 }
 
 function Step3Staff({ staff, hrmCandidates, limit, setupDone, onNextStep }) {
+    const { notify } = useCallCenter();
     const [userId, setUserId] = useState('');
     const [phone, setPhone] = useState('');
     const [err, setErr] = useState('');
     const [busy, setBusy] = useState(false);
     const [removing, setRemoving] = useState(null);
+    const [ringMode, setRingMode] = useState(() => {
+        try { return localStorage.getItem('cc2_ring_mode') || 'ring_all'; } catch { return 'ring_all'; }
+    });
+    const [orderIds, setOrderIds] = useState(() => staff.map((s) => s.id));
+
+    useEffect(() => {
+        setOrderIds((prev) => {
+            const existing = prev.filter((id) => staff.some((s) => s.id === id));
+            const added = staff.filter((s) => !existing.includes(s.id)).map((s) => s.id);
+            return [...existing, ...added];
+        });
+    }, [staff]);
+
+    const orderedStaff = orderIds.length > 0
+        ? orderIds.map((id) => staff.find((s) => s.id === id)).filter(Boolean)
+        : staff;
 
     const full = staff.length >= limit;
+
+    const changeRingMode = (nextMode) => {
+        setRingMode(nextMode);
+        try { localStorage.setItem('cc2_ring_mode', nextMode); } catch { /* ignore */ }
+        notify(t('Call group updated'));
+    };
+
+    const movePriority = (idx, dir) => {
+        const nextIdx = idx + dir;
+        if (nextIdx < 0 || nextIdx >= orderedStaff.length) return;
+        const copy = orderedStaff.map((s) => s.id);
+        const [item] = copy.splice(idx, 1);
+        copy.splice(nextIdx, 0, item);
+        setOrderIds(copy);
+        notify(t('Call group order updated'));
+    };
 
     const handleAdd = () => {
         if (!userId) {
@@ -359,24 +392,81 @@ function Step3Staff({ staff, hrmCandidates, limit, setupDone, onNextStep }) {
                 </span>
             </div>
 
+            {staff.length > 1 ? (
+                <div className="cc2-rc" style={{ cursor: 'default', margin: '12px 0' }}>
+                    <div className="cc2-b6" style={{ fontSize: 13.5, marginBottom: 8 }}>
+                        {t('Call group ring order')}
+                    </div>
+                    <div className="cc2-row" style={{ gap: 10, flexWrap: 'wrap' }}>
+                        <label className="cc2-row" style={{ cursor: 'pointer' }}>
+                            <input
+                                type="radio"
+                                name="cc2_ring_mode"
+                                checked={ringMode === 'ring_all'}
+                                onChange={() => changeRingMode('ring_all')}
+                            />
+                            <span className="cc2-sm">{t('Ring all phones together')}</span>
+                        </label>
+                        <label className="cc2-row" style={{ cursor: 'pointer' }}>
+                            <input
+                                type="radio"
+                                name="cc2_ring_mode"
+                                checked={ringMode === 'one_by_one'}
+                                onChange={() => changeRingMode('one_by_one')}
+                            />
+                            <span className="cc2-sm">{t('Ring one by one, in order')}</span>
+                        </label>
+                    </div>
+                </div>
+            ) : null}
+
             <div style={{ margin: '10px 0' }}>
-                {staff.length > 0 ? staff.map((x) => (
+                {orderedStaff.length > 0 ? orderedStaff.map((x, idx) => (
                     <div key={x.id} className="cc2-li">
                         <span className="cc2-row">
                             <span className="cc2-av">{(x.name || '?')[0]}</span>
                             <span>
-                                <b>{x.name}</b>
-                                <div className="cc2-xs cc2-mut">{x.phone}</div>
+                                <b>{x.name}</b>{' '}
+                                {ringMode === 'one_by_one' ? (
+                                    <Badge tone="in">#{d(idx + 1)}</Badge>
+                                ) : null}
+                                <div className="cc2-xs cc2-mut">
+                                    {x.phone}{x.extension ? ` · Ext ${d(x.extension)}` : ''}
+                                </div>
                             </span>
                         </span>
-                        <button
-                            type="button"
-                            className="cc2-btn sm2 out"
-                            aria-label={`${t('Remove staff')} ${x.name}`}
-                            onClick={() => setRemoving(x)}
-                        >
-                            <Icon name="trash" size={14} />
-                        </button>
+                        <span className="cc2-row">
+                            {ringMode === 'one_by_one' && orderedStaff.length > 1 ? (
+                                <>
+                                    <button
+                                        type="button"
+                                        className="cc2-btn sm2 out"
+                                        disabled={idx === 0}
+                                        aria-label={`${t('Move up')} ${x.name}`}
+                                        onClick={() => movePriority(idx, -1)}
+                                    >
+                                        ↑
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="cc2-btn sm2 out"
+                                        disabled={idx === orderedStaff.length - 1}
+                                        aria-label={`${t('Move down')} ${x.name}`}
+                                        onClick={() => movePriority(idx, 1)}
+                                    >
+                                        ↓
+                                    </button>
+                                </>
+                            ) : null}
+                            <button
+                                type="button"
+                                className="cc2-btn sm2 out"
+                                aria-label={`${t('Remove staff')} ${x.name}`}
+                                onClick={() => setRemoving(x)}
+                            >
+                                <Icon name="trash" size={14} />
+                            </button>
+                        </span>
                     </div>
                 )) : (
                     <div className="cc2-sm cc2-mut">{t('No staff added yet.')}</div>

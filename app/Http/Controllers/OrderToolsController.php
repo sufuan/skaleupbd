@@ -29,23 +29,49 @@ class OrderToolsController extends Controller
     }
 
     // ---------- Auto Pick ----------
+
+    /**
+     * The ONE Auto Pick queue definition, counts and next-order alike
+     * (they used to drift): this shop, Pending/Incomplete, never POS
+     * counter sales, never archived, never imported history. No claim
+     * lock yet - orders has no picked_by/picked_at column, and adding
+     * one with expiry rules is a migration round of its own (documented
+     * pending); two staff can still open the same order.
+     */
+    private function autopickQueue(int $biz, string $status)
+    {
+        $q = Order::where('business_id', $biz)->whereIn('status', ['Pending', 'Incomplete'])
+            ->where(fn ($w) => $w->where('source', '!=', 'POS')->orWhereNull('source'));
+        if (\Illuminate\Support\Facades\Schema::hasColumn('orders', 'archived_at')) {
+            $q->whereNull('archived_at');
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('orders', 'is_history')) {
+            $q->where(fn ($w) => $w->where('is_history', false)->orWhereNull('is_history'));
+        }
+        $status === 'Processing'
+            ? $q->where(fn ($x) => $x->whereNull('processing_status')->orWhere('processing_status', 'Processing'))
+            : $q->where('processing_status', $status);
+
+        return $q;
+    }
+
     public function autopick(Request $request): Response
     {
         $biz = $this->biz($request);
         $queues = [];
         foreach (Order::PROCESSING_STATUSES as $s) {
-            $q = Order::where('business_id', $biz)->whereIn('status', ['Pending', 'Incomplete']);
-            $count = $s === 'Processing'
-                ? $q->where(fn ($x) => $x->whereNull('processing_status')->orWhere('processing_status', 'Processing'))->count()
-                : $q->where('processing_status', $s)->count();
-            $queues[] = ['status' => $s, 'count' => $count];
+            $queues[] = ['status' => $s, 'count' => $this->autopickQueue($biz, $s)->count()];
         }
         // Approvals are counted from the status history — the one
         // canonical record of an approval since the duplicate activity
         // row was removed (Round 2 finding 8).
         $today = \App\Models\OrderStatusHistory::whereIn('order_id', Order::where('business_id', $biz)->select('id'))
             ->where('note', 'Approved')->where('to_status', 'Processing')->whereDate('created_at', today())
-            ->where('actor_name', $request->user()->name)->count();
+            // By user id (two staff can share a name); legacy rows with no
+            // actor_id still count by their stamped name.
+            ->where(fn ($w) => $w->where('actor_id', $request->user()->id)
+                ->orWhere(fn ($x) => $x->whereNull('actor_id')->where('actor_name', $request->user()->name)))
+            ->count();
 
         return Inertia::render('Orders/AutoPick', [
             'queues' => $queues,
@@ -56,14 +82,8 @@ class OrderToolsController extends Controller
 
     public function autopickNext(Request $request, string $status): RedirectResponse
     {
-        $biz = $this->biz($request);
-        $q = Order::where('business_id', $biz)->whereIn('status', ['Pending', 'Incomplete'])->oldest();
-        if ($status === 'Processing') {
-            $q->where(fn ($x) => $x->whereNull('processing_status')->orWhere('processing_status', 'Processing'));
-        } else {
-            $q->where('processing_status', $status);
-        }
-        $order = $q->first();
+        abort_unless(in_array($status, Order::PROCESSING_STATUSES, true), 404);
+        $order = $this->autopickQueue($this->biz($request), $status)->oldest()->first();
         if (! $order) {
             return back()->with('success', __('That queue is empty'));
         }

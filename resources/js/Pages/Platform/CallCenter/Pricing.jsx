@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '@/lib/i18n';
 import { d, money } from '@/Components/CallCenter/helpers';
+import { isValidTollNumber096 } from '@/Components/CallCenter/callCenterLogic';
 import AdminShell, { Badge, PageHeader, Switch, useCcaToast, useWrite } from './AdminShell';
 
 const num = (v, min = 0) => {
@@ -38,7 +39,7 @@ export default function Pricing({ counts = {}, packages = [], packs = [], settin
     };
 
     const changeShared = (value) => {
-        if (!/^096\d{8}$/.test(value.trim())) {
+        if (!isValidTollNumber096(value)) {
             notify(t('Enter 11 digits starting with 096'), true);
             setSet((s) => ({ ...s, shared: settings.shared || '' }));
             return;

@@ -173,6 +173,10 @@ class HandleInertiaRequests extends Middleware
                     'seconds_left' => $viewState['seconds_left'],
                 ] : null;
             })() : null,
+            // Simulation toolbar (simulation.scalenowbd.com only):
+            // null unless SIMULATION_MODE=true and signed in, so the
+            // production browser never loads the toolbar.
+            'simulation' => \App\Support\Simulation::prop($request),
             'locale' => $locale,
             'translations' => $translations,
             'translations_version' => file_exists($langPath) ? md5_file($langPath) : null,

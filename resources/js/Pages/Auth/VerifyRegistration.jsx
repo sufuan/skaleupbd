@@ -1,6 +1,8 @@
+import OtpBoxes from '@/Components/Auth/OtpBoxes';
 import GuestLayout from '@/Layouts/GuestLayout';
 import { t } from '@/lib/i18n';
 import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { AlertCircle, CheckCircle2, MailCheck, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 export default function VerifyRegistration({ shopName = '', channels = 'email', maskedEmail = '', maskedPhone = '', cooldown = 0 }) {
@@ -38,56 +40,84 @@ export default function VerifyRegistration({ shopName = '', channels = 'email', 
     return (
         <GuestLayout>
             <Head title={t('Enter your code')} />
-            <h1 className="auth-title">{t('Enter your code')}</h1>
-            <p className="auth-sub">
-                {shopName ? t('One last step for :shop - check that the shop is really yours.', { shop: shopName }) : t('One last step - check that the account is really yours.')}
+            <h1 className="sn-auth-title">{t('Enter your code')}</h1>
+            <p className="sn-auth-sub">
+                {shopName
+                    ? t('One last step for :shop - check that the shop is really yours.', { shop: shopName })
+                    : t('One last step - check that the account is really yours.')}
             </p>
-            <p style={{ fontSize: 14.5, marginBottom: 16 }}>{sentTo}</p>
 
-            {flash?.success && <div style={{ background: '#E9F7EE', color: '#166534', borderRadius: 8, padding: '10px 12px', fontSize: 14, marginBottom: 14 }}>{flash.success}</div>}
-            {flash?.error && <div style={{ background: '#FDECEC', color: '#B91C1C', borderRadius: 8, padding: '10px 12px', fontSize: 14, marginBottom: 14 }}>{flash.error}</div>}
+            <div className="sn-auth-banner is-info">
+                <MailCheck size={17} className="sn-auth-banner-ic" style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>{sentTo}</div>
+            </div>
+
+            {flash?.success && (
+                <div className="sn-auth-banner is-ok" role="status">
+                    <CheckCircle2 size={17} className="sn-auth-banner-ic" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div>{flash.success}</div>
+                </div>
+            )}
+            {flash?.error && (
+                <div className="sn-auth-banner is-bad" role="alert">
+                    <AlertCircle size={17} className="sn-auth-banner-ic" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div>{flash.error}</div>
+                </div>
+            )}
 
             <form onSubmit={submit}>
-                <div className="frow">
-                    <label className="fl" htmlFor="code">{t('Code from the message')}</label>
-                    <input
-                        id="code"
-                        type="text"
-                        name="code"
+                <div className="sn-auth-field">
+                    <label className="sn-auth-lbl" htmlFor="code">{t('Code from the message')}</label>
+                    <OtpBoxes
+                        idPrefix="code"
                         value={data.code}
-                        className="inp"
-                        autoComplete="one-time-code"
-                        inputMode="numeric"
-                        autoFocus
-                        maxLength={6}
-                        placeholder="------"
-                        style={{ fontSize: 24, letterSpacing: 8, textAlign: 'center', padding: '13px 12px', fontWeight: 700 }}
-                        onChange={(e) => setData('code', e.target.value.replace(/\D/g, ''))}
+                        onChange={(val) => setData('code', val)}
+                        length={6}
                     />
-                    {errors.code && <div className="auth-err">{errors.code}</div>}
+                    {errors.code && <div className="sn-auth-err">{errors.code}</div>}
                 </div>
-                <button type="submit" className="btn pri" style={{ width: '100%', justifyContent: 'center', padding: '13px 16px', minHeight: 48, marginTop: 6, fontSize: 15.5 }} disabled={processing || data.code.length !== 6}>
-                    {t('Verify and continue')}
+
+                <button
+                    type="submit"
+                    className="sn-auth-submit"
+                    disabled={processing || data.code.length !== 6}
+                >
+                    <ShieldCheck size={17} />
+                    <span>{processing ? t('Verifying...') : t('Verify and continue')}</span>
                 </button>
             </form>
 
             <div style={{ textAlign: 'center', marginTop: 18 }}>
                 {wait > 0 ? (
-                    <span className="sm mut">{t('You can ask for a new code in :count seconds.', { count: wait })}</span>
+                    <span className="sm mut">
+                        {t('You can ask for a new code in :count seconds.', { count: wait })}
+                    </span>
                 ) : (
-                    <button type="button" className="auth-link" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 14.5, minHeight: 44, padding: '10px 14px' }} onClick={resend} disabled={resending}>
-                        {t('Send a new code')}
+                    <button
+                        type="button"
+                        className="sn-auth-link"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 40, padding: '6px 12px' }}
+                        onClick={resend}
+                        disabled={resending}
+                    >
+                        <RefreshCw size={14} />
+                        <span>{resending ? t('Sending...') : t('Send a new code')}</span>
                     </button>
                 )}
             </div>
-            <p className="sm mut" style={{ textAlign: 'center', marginTop: 8 }}>
+
+            <p className="sn-auth-foot" style={{ marginTop: 8 }}>
                 {t('The code works for 10 minutes. Never share it with anyone.')}
             </p>
-            <div style={{ textAlign: 'center', marginTop: 14 }}>
-                <button type="button" className="auth-link" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 13.5 }} onClick={() => router.post(route('logout'))}>
+            <p className="sn-auth-foot" style={{ marginTop: 12 }}>
+                <button
+                    type="button"
+                    className="sn-auth-link"
+                    onClick={() => router.post(route('logout'))}
+                >
                     {t('Log out')}
                 </button>
-            </div>
+            </p>
         </GuestLayout>
     );
 }

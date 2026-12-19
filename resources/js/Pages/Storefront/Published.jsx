@@ -1,37 +1,87 @@
-import { useState } from 'react';
 import { Head, Link } from '@inertiajs/react';
+import { CheckCircle2, Copy, Eye, FileText, Paintbrush, Share2 } from 'lucide-react';
+import { useState } from 'react';
+import { CustomerShopModal } from '@/Components/Storefront/StorefrontBuilderFrame';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
 
-export default function Published({ url }) {
-    const shopUrl = url;
+export default function Published({ sf = {}, url = '' }) {
     const [copied, setCopied] = useState(false);
-    const copy = async () => {
-        try { await navigator.clipboard.writeText(shopUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* clipboard unavailable */ }
+    const [shopPreviewOpen, setShopPreviewOpen] = useState(false);
+
+    const liveUrl = url || sf.customDomainUrl || sf.subdomainUrl || 'https://ruposhi-fashion.scalenowbd.com';
+
+    const copyLink = async () => {
+        try {
+            await navigator.clipboard.writeText(liveUrl);
+        } catch {
+            // ignore
+        }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1800);
     };
-    const wa = `https://wa.me/?text=${encodeURIComponent(shopUrl)}`;
+
+    const whatsappHref = `https://wa.me/?text=${encodeURIComponent(`${t('Visit our online shop')}: ${liveUrl}`)}`;
 
     return (
         <AppLayout>
-            <Head title={t('Your store is live')} />
-            <div className="card" style={{ textAlign: 'center', padding: '34px 20px' }}>
-                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" style={{ margin: '0 auto 10px', display: 'block' }}>
-                    <circle cx="12" cy="12" r="11" fill="#15803d" />
-                    <path d="M7 12.5l3.2 3L17 9" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <h3 style={{ fontSize: 22, margin: '0 0 6px' }}>{t('Your store is live!')}</h3>
-                <p style={{ color: 'var(--muted)', fontSize: 14.5, margin: '0 0 16px' }}>{t('Share this link with your customers - on Facebook, Messenger, anywhere.')}</p>
-                <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span style={{ fontWeight: 700, fontSize: 16, wordBreak: 'break-all', background: '#F7F2FA', border: '1px solid #E7DEF0', borderRadius: 8, padding: '9px 14px' }}>{shopUrl}</span>
-                    <button className="btn" onClick={copy}>{copied ? t('Copied!') : t('Copy link')}</button>
-                    <a className="btn pri" href={wa} target="_blank" rel="noreferrer">{t('Share on WhatsApp')}</a>
-                </div>
-                <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 22, flexWrap: 'wrap' }}>
-                    <a className="btn" href={shopUrl} target="_blank" rel="noreferrer">{t('View shop')}</a>
-                    <Link className="btn" href="/storefront/pages">{t('My Pages')}</Link>
-                    <Link className="btn" href="/storefront">{t('Overview')}</Link>
-                </div>
+            <Head title={t('Your shop is live')} />
+
+            <div className="sf-page sf-published-wrap">
+                <section className="sn-card sf-published-card">
+                    <div className="sf-published-mark" aria-hidden="true">
+                        <CheckCircle2 size={30} strokeWidth={2.1} />
+                    </div>
+                    <h1 className="sf-title" style={{ textAlign: 'center' }}>{t('Your shop is live')}</h1>
+                    <p className="sf-sub" style={{ textAlign: 'center', maxWidth: 480, marginInline: 'auto' }}>
+                        {t('Share your link on Facebook, WhatsApp, and Instagram. Orders arrive straight into your Scalenow Bd dashboard using the same live inventory.')}
+                    </p>
+
+                    <div className="sf-live-url-box">
+                        <code dir="ltr">{liveUrl}</code>
+                        <button type="button" className="sn-btn sn-btn-primary sn-btn-sm" onClick={copyLink}>
+                            <Copy size={14} strokeWidth={2} aria-hidden="true" />
+                            <span>{copied ? t('Copied') : t('Copy link')}</span>
+                        </button>
+                    </div>
+
+                    <div className="sf-published-actions">
+                        <button type="button" className="sn-btn sn-btn-preview" onClick={() => setShopPreviewOpen(true)}>
+                            <Eye size={15} strokeWidth={1.9} aria-hidden="true" />
+                            <span>{t('Customer preview')}</span>
+                        </button>
+                        <a href={whatsappHref} target="_blank" rel="noreferrer" className="sn-btn sn-btn-publish">
+                            <Share2 size={15} strokeWidth={1.9} aria-hidden="true" />
+                            <span>{t('Share on WhatsApp')}</span>
+                        </a>
+                        <Link href="/storefront/pages/1/edit" className="sn-btn sn-btn-primary">
+                            <Paintbrush size={15} strokeWidth={1.9} aria-hidden="true" />
+                            <span>{t('Edit design')}</span>
+                        </Link>
+                    </div>
+
+                    <div className="sf-published-links">
+                        <Link href="/storefront/pages" className="sf-link-btn">
+                            <FileText size={14} strokeWidth={1.9} aria-hidden="true" />
+                            <span>{t('My Pages')}</span>
+                        </Link>
+                        <Link href="/storefront" className="sf-link-btn">
+                            <span>{t('Go to Storefront Overview')}</span>
+                        </Link>
+                        <Link href="/storefront/settings" className="sf-link-btn">
+                            <span>{t('Add custom domain & Pixel')}</span>
+                        </Link>
+                    </div>
+                </section>
             </div>
+
+            <CustomerShopModal
+                open={shopPreviewOpen}
+                onClose={() => setShopPreviewOpen(false)}
+                storeName={sf.subdomain || 'Ruposhi Fashion BD'}
+                storeUrl={liveUrl}
+                slug={sf.subdomain || 'ruposhi-fashion'}
+            />
         </AppLayout>
     );
 }

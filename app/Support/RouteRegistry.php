@@ -115,6 +115,8 @@ class RouteRegistry
         // Call Center, Ads, Support). The route itself whitelists the
         // slugs; any signed-in user may open a shell, as today.
         'module' => ['account', null, 'view'],
+        'support.redirect' => ['account', null, 'view'],
+        'account.redirect' => ['account', null, 'view'],
 
         // ------------------------------------------------ platform
         'platform.dashboard' => ['platform', null, 'view'],
@@ -326,6 +328,8 @@ class RouteRegistry
         'callcenter.dashboard' => ['shop', 'callcenter', 'view'],
         'callcenter.orders' => ['shop', 'callcenter', 'view'],
         'callcenter.report' => ['shop', 'callcenter', 'view'],
+        'callcenter.agents' => ['shop', 'callcenter', 'view'],
+        'callcenter.report.scoringRules' => ['shop', 'callcenter', 'edit'],
         'callcenter.auto' => ['shop', 'callcenter', 'view'],
         'callcenter.missed' => ['shop', 'callcenter', 'view'],
         'callcenter.history' => ['shop', 'callcenter', 'view'],
@@ -387,6 +391,7 @@ class RouteRegistry
         'delivery.ready' => ['shop', 'delivery', 'view'],
         'delivery.send' => ['shop', 'delivery', 'edit'],
         'delivery.sendBulk' => ['shop', 'delivery', 'edit'],
+        'delivery.sendOne' => ['shop', 'delivery', 'edit'],
         'delivery.retry' => ['shop', 'delivery', 'edit'],
         'delivery.changeCourier' => ['shop', 'delivery', 'edit'],
         'delivery.cancelBooking' => ['shop', 'delivery', 'edit'],
@@ -518,6 +523,7 @@ class RouteRegistry
 
         // ------------------------------------------------ shop: inventory
         'inventory.dashboard' => ['shop', 'inventory', 'view'],
+        'inventory.redirect' => ['shop', 'inventory', 'view'],
         'inventory.products' => ['shop', 'inventory', 'view'],
         'inventory.products.create' => ['shop', 'inventory', 'view'],
         'inventory.products.store' => ['shop', 'inventory', 'edit'],

@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { router } from '@inertiajs/react';
+import { useMemo, useState } from 'react';
+import { Link, router } from '@inertiajs/react';
 import CallCenterShell from '@/Components/CallCenter/CallCenterShell';
-import { Badge, Card, EmptyState, Icon, Modal, PageHeader, Tabs } from '@/Components/CallCenter/Primitives';
+import { Badge, Card, EmptyState, PageHeader, Tabs } from '@/Components/CallCenter/Primitives';
+import { InlinePlaybar } from '@/Components/CallCenter/V5Phone';
 import { ago, d, dur } from '@/Components/CallCenter/helpers';
 import { t } from '@/lib/i18n';
 
@@ -12,7 +13,7 @@ export default function History({
     rows = [],
     pagination = { current: 1, last: 1, total: 0 },
 }) {
-    const [playingUrl, setPlayingUrl] = useState(null);
+    const [search, setSearch] = useState('');
 
     const applyFilter = (next) => {
         router.get(
@@ -26,6 +27,17 @@ export default function History({
         );
     };
 
+    const visibleRows = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        if (!q) return rows;
+        return rows.filter((x) => (
+            (x.customer_name || '').toLowerCase().includes(q)
+            || (x.customer_phone || '').toLowerCase().includes(q)
+            || (x.invoice || '').toLowerCase().includes(q)
+            || (x.staff_name || '').toLowerCase().includes(q)
+        ));
+    }, [rows, search]);
+
     return (
         <CallCenterShell title={t('Call History')} shell={shell}>
             <PageHeader
@@ -33,40 +45,52 @@ export default function History({
                 subtitle={t('Every call: who, when, how long.')}
             />
 
-            <div className="cc2-row" style={{ marginBottom: 14 }}>
-                <Tabs
-                    style={{ margin: 0 }}
-                    value={filters.status}
-                    onChange={(status) => applyFilter({ status, page: 1 })}
-                    items={[
-                        ['all', t('All')],
-                        ['answered', t('Answered')],
-                        ['missed', t('Missed')],
-                    ]}
-                />
+            <div className="cc2-row cc2-spb" style={{ marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
+                <div className="cc2-row" style={{ flexWrap: 'wrap', gap: 10 }}>
+                    <Tabs
+                        style={{ margin: 0 }}
+                        value={filters.status}
+                        onChange={(status) => applyFilter({ status, page: 1 })}
+                        items={[
+                            ['all', t('All')],
+                            ['answered', t('Answered')],
+                            ['missed', t('Missed')],
+                        ]}
+                    />
 
-                {shell.is_owner ? (
-                    <select
-                        className="cc2-inp"
-                        style={{ maxWidth: 200 }}
-                        aria-label={t('All staff')}
-                        value={filters.staff}
-                        onChange={(e) => applyFilter({ staff: e.target.value, page: 1 })}
-                    >
-                        <option value="all">{t('All staff')}</option>
-                        {staff_options.map((opt) => (
-                            <option key={opt.value} value={opt.value}>{opt.label}</option>
-                        ))}
-                    </select>
-                ) : null}
+                    {shell.is_owner ? (
+                        <select
+                            className="cc2-inp"
+                            style={{ maxWidth: 200 }}
+                            aria-label={t('All staff')}
+                            value={filters.staff}
+                            onChange={(e) => applyFilter({ staff: e.target.value, page: 1 })}
+                        >
+                            <option value="all">{t('All staff')}</option>
+                            {staff_options.map((opt) => (
+                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                            ))}
+                        </select>
+                    ) : null}
+                </div>
+
+                <input
+                    type="search"
+                    className="cc2-inp"
+                    style={{ maxWidth: 250 }}
+                    aria-label={t('Search calls')}
+                    placeholder={t('Search name, phone, invoice…')}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                />
             </div>
 
-            {rows.length === 0 ? (
+            {visibleRows.length === 0 ? (
                 <Card>
                     <EmptyState
                         icon="history"
-                        title={t('No calls yet')}
-                        description={t('Calls will be listed here.')}
+                        title={search.trim() ? t('No matching calls') : t('No calls yet')}
+                        description={search.trim() ? t('Try another name, phone, or invoice.') : t('Calls will be listed here.')}
                     />
                 </Card>
             ) : (
@@ -81,11 +105,11 @@ export default function History({
                                     <th>{t('Time')}</th>
                                     <th>{t('Duration')}</th>
                                     <th>{t('Status')}</th>
-                                    <th />
+                                    <th>{t('Recording')}</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {rows.map((x) => (
+                                {visibleRows.map((x) => (
                                     <tr key={x.id}>
                                         <td data-label={t('Customer')}>
                                             <span>
@@ -93,16 +117,29 @@ export default function History({
                                                 <br />
                                                 <span className="cc2-xs cc2-mut">
                                                     {x.customer_phone}
-                                                    {x.invoice ? ` · ${x.invoice}` : ''}
+                                                    {x.invoice ? (
+                                                        <>
+                                                            {' · '}
+                                                            {x.order_id ? (
+                                                                <Link href={`/orders/${x.order_id}`} style={{ color: 'inherit' }}>
+                                                                    {x.invoice}
+                                                                </Link>
+                                                            ) : x.invoice}
+                                                        </>
+                                                    ) : ''}
                                                 </span>
                                             </span>
                                         </td>
                                         <td data-label={t('Staff')}>{x.staff_name}</td>
                                         <td data-label={t('Type')}>
-                                            {x.direction === 'in' ? t('Incoming') : t('Outgoing')}
+                                            <Badge tone={x.direction === 'in' ? 'in' : 'mu'}>
+                                                {x.direction === 'in' ? t('Incoming') : t('Outgoing')}
+                                            </Badge>
                                         </td>
                                         <td data-label={t('Time')}>{ago(x.ago_minutes)}</td>
-                                        <td data-label={t('Duration')}>{dur(x.duration_seconds)}</td>
+                                        <td data-label={t('Duration')} style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                            {dur(x.duration_seconds)}
+                                        </td>
                                         <td data-label={t('Status')}>
                                             {x.status === 'answered' ? (
                                                 <Badge tone="ok">{t('Answered')}</Badge>
@@ -110,16 +147,16 @@ export default function History({
                                                 <Badge tone="er">{t('Missed')}</Badge>
                                             )}
                                         </td>
-                                        <td className="cc2-tr" data-label="">
-                                            {x.recording_url ? (
-                                                <button
-                                                    type="button"
-                                                    className="cc2-btn sm2 out"
-                                                    onClick={() => setPlayingUrl(x.recording_url)}
-                                                >
-                                                    <Icon name="play" size={13} /> {t('Play')}
-                                                </button>
-                                            ) : null}
+                                        <td data-label={t('Recording')}>
+                                            {x.recording_url || x.has_recording ? (
+                                                <InlinePlaybar
+                                                    recId={x.id}
+                                                    durationSec={x.duration_seconds || 18}
+                                                    src={x.recording_url}
+                                                />
+                                            ) : (
+                                                <span className="cc2-xs cc2-mut">—</span>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}
@@ -152,17 +189,6 @@ export default function History({
                     </div>
                 </>
             )}
-
-            {playingUrl ? (
-                <Modal title={t('Call recording')} onClose={() => setPlayingUrl(null)}>
-                    <audio controls autoPlay src={playingUrl} style={{ width: '100%', marginTop: 8 }} />
-                    <div className="cc2-mact">
-                        <button type="button" className="cc2-btn out" onClick={() => setPlayingUrl(null)}>
-                            {t('Close')}
-                        </button>
-                    </div>
-                </Modal>
-            ) : null}
         </CallCenterShell>
     );
 }

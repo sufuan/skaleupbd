@@ -98,7 +98,36 @@ class DeliveryController extends Controller
             'pickup_store_id' => 'nullable|integer',
         ]);
         $order = Order::where('business_id', $this->biz($request))->findOrFail($data['order_id']);
-        $result = $this->booking->send($order, $data['method_id'] ?? null, $data['cn'] ?? null, $data['pickup_store_id'] ?? null, $request->user());
+
+        return $this->sendOrder($request, $order, $data['method_id'] ?? null, $data['cn'] ?? null, $data['pickup_store_id'] ?? null);
+    }
+
+    /**
+     * Redesign SendCourierModal shape (2026-12-19): POST
+     * /delivery/{order}/send {method_id, pickup_store_id, tracking_id,
+     * method_label, invoice}. Same BookingService path as send();
+     * tracking_id is the manual CN, label/invoice are display-only and
+     * never read (server truth only). Own shop via ShopContext, so a
+     * platform admin in view-as has full power and nobody else's order
+     * or courier account can be reached (BookingService scopes the
+     * method to the order's shop).
+     */
+    public function sendOne(Request $request, Order $order)
+    {
+        abort_unless($order->business_id === $this->biz($request), 404);
+        $data = $request->validate([
+            'method_id' => 'nullable|integer',
+            'tracking_id' => 'nullable|string|max:120',
+            'cn' => 'nullable|string|max:120',
+            'pickup_store_id' => 'nullable|integer',
+        ]);
+
+        return $this->sendOrder($request, $order, $data['method_id'] ?? null, $data['tracking_id'] ?? $data['cn'] ?? null, $data['pickup_store_id'] ?? null);
+    }
+
+    private function sendOrder(Request $request, Order $order, ?int $methodId, ?string $cn, ?int $pickupStoreId)
+    {
+        $result = $this->booking->send($order, $methodId, $cn, $pickupStoreId, $request->user());
         if (! $result['ok']) {
             return back()->with('error', $result['error']);
         }

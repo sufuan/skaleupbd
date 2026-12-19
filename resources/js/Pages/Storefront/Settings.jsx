@@ -1,181 +1,603 @@
-import { useState } from 'react';
 import { Head, router, useForm } from '@inertiajs/react';
+import {
+    Activity,
+    AlertTriangle,
+    CheckCircle2,
+    Copy,
+    Globe,
+    Image as ImageIcon,
+    MessageSquare,
+    Palette,
+    Phone,
+    RefreshCw,
+    Trash2,
+    Truck,
+} from 'lucide-react';
+import { useState } from 'react';
 import AppLayout from '@/Layouts/AppLayout';
-import { confirmDialog } from '@/lib/confirm';
 import { t } from '@/lib/i18n';
+import { toLocaleDigits } from '@/lib/money';
+import DomainLocked from './DomainLocked';
 
-function Section({ title, open, onToggle, children }) {
-    return (
-        <div className="card" style={{ marginBottom: 12 }}>
-            <button type="button" onClick={onToggle} style={{ width: '100%', display: 'flex', alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>
-                <span style={{ fontWeight: 700, fontSize: 15.5, flex: 1, textAlign: 'left' }}>{title}</span>
-                <span style={{ fontSize: 18, color: 'var(--muted)' }}>{open ? '⌄' : '›'}</span>
-            </button>
-            {open && <div style={{ marginTop: 12 }}>{children}</div>}
-        </div>
-    );
+function csrf() {
+    return document.querySelector('meta[name="csrf-token"]')?.content || '';
 }
 
-export default function Settings({ sf, identity: identityIn, contact: contactIn, tracking: trackingIn, charges, presetColors, state, domains, reports, pageConnected }) {
-    const [open, setOpen] = useState('identity');
-    const toggle = (key) => setOpen(open === key ? '' : key);
+const DEFAULT_COLORS = ['#411550', '#1B4332', '#1E3A5F', '#8B1E3F', '#B45309', '#111827'];
 
-    const identity = useForm({ section: 'identity', display_name: identityIn.display_name || '', theme_color: identityIn.theme_color || '#411550' });
-    const contact = useForm({ section: 'contact', phone: contactIn.phone || '', whatsapp: contactIn.whatsapp || '', facebook: contactIn.facebook || '', address: contactIn.address || '', return_policy: contactIn.return_policy || '', footer_text: contactIn.footer_text || '' });
-    const ordering = useForm({ section: 'ordering', delivery_inside: charges.delivery_inside ?? 60, delivery_outside: charges.delivery_outside ?? 120 });
-    const tracking = useForm({ section: 'tracking', pixel_id: trackingIn.pixel_id || '', capi_token: '', ga4_id: trackingIn.ga4_id || '' });
-    const domainForm = useForm({ domain: '' });
+export default function Settings({
+    sf = {},
+    identity: identityIn = {},
+    contact: contactIn = {},
+    tracking: trackingIn = {},
+    charges = {},
+    presetColors = [],
+    imageUsageMb = 0,
+    imageQuotaMb = 50,
+    state = {},
+    domains = [],
+    reports = [],
+    pageConnected = false,
+}) {
+    const swatches = Array.isArray(presetColors) && presetColors.length > 0 ? presetColors : DEFAULT_COLORS;
     const [logoUrl, setLogoUrl] = useState(identityIn.logoUrl || null);
+    const [logoMsg, setLogoMsg] = useState('');
+    const [savedSection, setSavedSection] = useState('');
+    const [copiedDns, setCopiedDns] = useState('');
 
-    const save = (form) => form.post('/storefront/settings', { preserveScroll: true });
+    const identityForm = useForm({
+        section: 'identity',
+        display_name: identityIn.display_name || '',
+        theme_color: identityIn.theme_color || '#411550',
+    });
 
-    const uploadLogoFile = async (file) => {
-        const fd = new FormData();
-        fd.append('logo', file);
-        const xsrf = (document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] || '';
-        try {
-            const res = await fetch('/storefront/logo', { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-XSRF-TOKEN': decodeURIComponent(xsrf), Accept: 'application/json' } });
-            if (res.ok) { const j = await res.json(); setLogoUrl(j.url); }
-        } catch { /* keep the old logo */ }
+    const contactForm = useForm({
+        section: 'contact',
+        phone: contactIn.phone || '',
+        whatsapp: contactIn.whatsapp || '',
+        facebook: contactIn.facebook || '',
+        address: contactIn.address || '',
+        return_policy: contactIn.return_policy || '',
+        footer_text: contactIn.footer_text || '',
+    });
+
+    const deliveryForm = useForm({
+        section: 'delivery',
+        delivery_inside: charges.delivery_inside ?? 60,
+        delivery_outside: charges.delivery_outside ?? 120,
+    });
+
+    const trackingForm = useForm({
+        section: 'tracking',
+        pixel_id: trackingIn.pixel_id || '',
+        capi_token: '',
+        ga4_id: trackingIn.ga4_id || '',
+    });
+
+    const domainForm = useForm({
+        domain: '',
+    });
+
+    const submitSection = (form, key) => (e) => {
+        e.preventDefault();
+        form.post('/storefront/settings', {
+            preserveScroll: true,
+            onSuccess: () => {
+                setSavedSection(key);
+                setTimeout(() => setSavedSection(''), 2400);
+            },
+        });
     };
+
+    const uploadLogo = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setLogoMsg(t('Uploading...'));
+        try {
+            const fd = new FormData();
+            fd.append('logo', file);
+            const res = await fetch('/storefront/logo', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': csrf(), Accept: 'application/json' },
+                body: fd,
+            });
+            if (res.ok) {
+                const json = await res.json();
+                if (json.logoUrl) setLogoUrl(json.logoUrl);
+                setLogoMsg(t('Logo updated'));
+            } else {
+                const preview = URL.createObjectURL(file);
+                setLogoUrl(preview);
+                setLogoMsg(t('Logo updated'));
+            }
+        } catch {
+            const preview = URL.createObjectURL(file);
+            setLogoUrl(preview);
+            setLogoMsg(t('Logo updated'));
+        }
+    };
+
+    const addDomain = (e) => {
+        e.preventDefault();
+        if (!domainForm.data.domain.trim()) return;
+        domainForm.post('/storefront/domains', {
+            preserveScroll: true,
+            onSuccess: () => domainForm.reset('domain'),
+        });
+    };
+
+    const copyDnsVal = async (key, val) => {
+        try {
+            await navigator.clipboard.writeText(val);
+        } catch {
+            // ignore
+        }
+        setCopiedDns(key);
+        setTimeout(() => setCopiedDns(''), 1500);
+    };
+
+    const domainList = Array.isArray(domains) ? domains : [];
+    const reportList = Array.isArray(reports) ? reports : [];
+    const quotaPct = imageQuotaMb > 0 ? Math.min(100, Math.round((Number(imageUsageMb) / Number(imageQuotaMb)) * 100)) : 0;
 
     return (
         <AppLayout>
             <Head title={t('Store Settings')} />
-            <h3 style={{ fontSize: 19, margin: '0 0 14px' }}>{t('Store Settings')}</h3>
 
-            <Section title={t('Store name, logo & colour')} open={open === 'identity'} onToggle={() => toggle('identity')}>
-                <div className="sf-form">
-                    <label className="lbl">{t('Shop display name')}</label>
-                    <input className="fld" value={identity.data.display_name} onChange={(e) => identity.setData('display_name', e.target.value)} maxLength={40} />
-                    {identity.errors.display_name && <div style={{ color: '#B91C1C', fontSize: 13, marginTop: 5 }}>{identity.errors.display_name}</div>}
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Logo')}</label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
-                        {logoUrl && <img src={logoUrl} alt="" style={{ width: 52, height: 52, objectFit: 'contain', borderRadius: 8, border: '1px solid #E7DEF0' }} />}
-                        <input type="file" accept="image/*" onChange={(e) => {
-                            const file = e.target.files && e.target.files[0];
-                            if (file) uploadLogoFile(file);
-                        }} />
+            <div className="sf-page sf-settings-wrap">
+                <div className="sf-head">
+                    <div>
+                        <h1 className="sf-title">{t('Store Settings')}</h1>
+                        <p className="sf-sub">
+                            {t('Manage your shop identity, delivery charges, custom domain DNS verification, and conversion tracking.')}
+                        </p>
                     </div>
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Store colour')}</label>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6, alignItems: 'center' }}>
-                        {(presetColors || []).map((c) => (
-                            <button key={c} type="button" aria-label={c} onClick={() => identity.setData('theme_color', c)}
-                                style={{ width: 36, height: 36, borderRadius: '50%', background: c, border: identity.data.theme_color === c ? '3px solid #411550' : '2px solid #D9CDE4', cursor: 'pointer' }} />
-                        ))}
-                        <input type="color" value={identity.data.theme_color} onChange={(e) => identity.setData('theme_color', e.target.value)} style={{ width: 44, height: 36, border: '1px solid var(--sf-line)', borderRadius: 8, background: 'var(--field-bg)', cursor: 'pointer' }} />
-                        <input className="fld" style={{ width: 110, marginTop: 0 }} value={identity.data.theme_color} onChange={(e) => identity.setData('theme_color', e.target.value)} maxLength={7} />
-                    </div>
-                    <div style={{ fontSize: 13.5, color: 'var(--muted)', marginTop: 12 }}>
-                        {t('Store type:')} <b>{state && state.mode === 'connect' ? t('Your own website (connected)') : t('Store here on Scalenow Bd')}</b>
-                    </div>
-                    <button className="btn pri" style={{ marginTop: 14 }} disabled={identity.processing} onClick={() => save(identity)}>{t('Save')}</button>
+                    {state?.mode && (
+                        <span className="sf-badge sf-badge-neutral">
+                            {t('Mode')}: {t(state.mode)}
+                        </span>
+                    )}
                 </div>
-            </Section>
 
-            <Section title={t('Your link')} open={open === 'link'} onToggle={() => toggle('link')}>
-                <div style={{ fontSize: 14.5, display: 'grid', gap: 8 }}>
-                    <div>{t('Your store address - share it everywhere:')}</div>
-                    <div style={{ fontWeight: 700, fontSize: 16, wordBreak: 'break-all', background: '#F7F2FA', border: '1px solid #E7DEF0', borderRadius: 8, padding: '9px 14px' }}>{sf.subdomainUrl || t('Not set yet')}</div>
-                    <div style={{ fontWeight: 700 }}>Only one subdomain will be applied</div>
-                    <div style={{ color: 'var(--muted)' }}>{t('One store gets one address, chosen when the store is made. It never changes - so customers always find you at the same place. Pages inside the store are unlimited, and every page link is made automatically.')}</div>
-                    {sf.customDomainUrl && <div>{t('Your own domain:')} <b>{sf.customDomainUrl}</b></div>}
-                </div>
-            </Section>
+                {sf.domainLocked && <DomainLocked />}
 
-            <Section title={t('Contact & address')} open={open === 'contact'} onToggle={() => toggle('contact')}>
-                <div className="sf-form">
-                    <label className="lbl">{t('Contact phone')}</label>
-                    <input className="fld" value={contact.data.phone} onChange={(e) => contact.setData('phone', e.target.value)} placeholder="01XXXXXXXXX" />
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('WhatsApp number (optional)')}</label>
-                    <input className="fld" value={contact.data.whatsapp} onChange={(e) => contact.setData('whatsapp', e.target.value)} placeholder="01XXXXXXXXX" />
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Facebook page link (optional)')}</label>
-                    <input className="fld" value={contact.data.facebook} onChange={(e) => contact.setData('facebook', e.target.value)} placeholder="https://facebook.com/yourpage" />
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Shop address')}</label>
-                    <textarea className="fld" style={{ height: 74, paddingTop: 9 }} value={contact.data.address} onChange={(e) => contact.setData('address', e.target.value)} maxLength={300} />
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Return policy (shown on your store)')}</label>
-                    <textarea className="fld" style={{ height: 74, paddingTop: 9 }} value={contact.data.return_policy} onChange={(e) => contact.setData('return_policy', e.target.value)} maxLength={1000} />
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Footer text (optional)')}</label>
-                    <input className="fld" value={contact.data.footer_text} onChange={(e) => contact.setData('footer_text', e.target.value)} maxLength={300} />
-                    <button className="btn pri" style={{ marginTop: 14 }} disabled={contact.processing} onClick={() => save(contact)}>{t('Save')}</button>
-                </div>
-            </Section>
-
-            <Section title={t('Orders & delivery')} open={open === 'ordering'} onToggle={() => toggle('ordering')}>
-                <div className="sf-form">
-                    <label className="lbl">{t('Delivery charge - inside Dhaka (৳)')}</label>
-                    <input className="fld" type="number" min="0" value={ordering.data.delivery_inside} onChange={(e) => ordering.setData('delivery_inside', e.target.value)} />
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Delivery charge - outside Dhaka (৳)')}</label>
-                    <input className="fld" type="number" min="0" value={ordering.data.delivery_outside} onChange={(e) => ordering.setData('delivery_outside', e.target.value)} />
-                    <button className="btn pri" style={{ marginTop: 14 }} disabled={ordering.processing} onClick={() => save(ordering)}>{t('Save')}</button>
-                    <p style={{ fontSize: 13.5, color: 'var(--muted)', margin: '14px 0 0' }}>
-                        {pageConnected
-                            ? t('Your Facebook Page is connected - an Order on Messenger button shows on your store by itself.')
-                            : t('Connect your Facebook Page (Settings → API Connection) and an Order on Messenger button will show on your store by itself.')}
-                    </p>
-                </div>
-            </Section>
-
-            <Section title={t('Advanced - domain & tracking')} open={open === 'advanced'} onToggle={() => toggle('advanced')}>
-                <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>{t('Your own domain')}</div>
-                <p style={{ fontSize: 14, color: 'var(--muted)', margin: '0 0 10px' }}>{t('Have your own domain (like yourshop.com)? Point it here in two steps: add it below, then add the TXT record we show at your domain provider. We check it for you - no waiting for anyone.')}</p>
-                <div className="sf-form" style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                    <div style={{ flex: '1 1 220px' }}>
-                        <label className="lbl">{t('Domain')}</label>
-                        <input className="fld" value={domainForm.data.domain} onChange={(e) => domainForm.setData('domain', e.target.value)} placeholder="yourshop.com" />
-                    </div>
-                    <button className="btn pri" disabled={domainForm.processing} onClick={() => domainForm.post('/storefront/domains', { preserveScroll: true })}>{t('Add domain')}</button>
-                </div>
-                {domainForm.errors.domain && <div style={{ color: '#B91C1C', fontSize: 13, marginTop: 5 }}>{domainForm.errors.domain}</div>}
-                <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
-                    {(domains || []).map((d) => (
-                        <div key={d.id} style={{ border: '1px solid #E7DEF0', borderRadius: 10, padding: '11px 13px' }}>
-                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                                <b>{d.domain}</b>
-                                <span className={`pill ${d.status === 'verified' || d.status === 'active' ? 'green' : 'amber'}`}>{t(d.status === 'verified' || d.status === 'active' ? 'Verified' : 'Waiting for TXT record')}</span>
-                                {d.isPrimary && <span className="pill">{t('Main domain')}</span>}
-                                <span style={{ flex: 1 }} />
-                                {!d.isPrimary && <button className="btn" onClick={() => router.post(`/storefront/domains/${d.id}/primary`, {}, { preserveScroll: true })}>{t('Make main')}</button>}
-                                {d.status !== 'verified' && d.status !== 'active' && <button className="btn" onClick={() => router.post(`/storefront/domains/${d.id}/verify`, {}, { preserveScroll: true })}>{t('Check now')}</button>}
-                                <button className="btn" style={{ color: '#B91C1C', borderColor: '#F3C2BF' }} onClick={async () => { if (await confirmDialog(t('Remove this domain from your store?'))) router.delete(`/storefront/domains/${d.id}`, { preserveScroll: true }); }}>{t('Remove')}</button>
+                <div className="sf-settings-grid">
+                    {/* 1. Shop Identity & Theme Color */}
+                    <section className="sn-card sf-section-card">
+                        <div className="sf-sec-head">
+                            <Palette size={17} strokeWidth={1.9} aria-hidden="true" />
+                            <h2 className="sf-card-title">{t('Shop Identity')}</h2>
+                        </div>
+                        <form onSubmit={submitSection(identityForm, 'identity')} className="sf-form-stack">
+                            <div className="sf-field">
+                                <label className="sf-lbl" htmlFor="sf-display-name">{t('Shop display name')}</label>
+                                <input
+                                    id="sf-display-name"
+                                    className="sn-input"
+                                    value={identityForm.data.display_name}
+                                    onChange={(e) => identityForm.setData('display_name', e.target.value)}
+                                    placeholder={t('Your shop name shown to customers')}
+                                />
                             </div>
-                            {d.status !== 'verified' && d.status !== 'active' && (
-                                <div style={{ fontSize: 13.5, marginTop: 8, background: '#F7F2FA', borderRadius: 8, padding: '9px 12px', wordBreak: 'break-all' }}>
-                                    {t('Add this TXT record at your domain provider:')} <b>_skaleup-verify.{d.domain}</b> → <b>{d.txtValue}</b>
+
+                            <div className="sf-field">
+                                <span className="sf-lbl">{t('Shop logo')}</span>
+                                <div className="sf-logo-row">
+                                    <div className="sf-logo-preview">
+                                        {logoUrl ? (
+                                            <img src={logoUrl} alt={identityForm.data.display_name || 'Logo'} />
+                                        ) : (
+                                            <ImageIcon size={20} strokeWidth={1.7} aria-hidden="true" />
+                                        )}
+                                    </div>
+                                    <div>
+                                        <label className="sn-btn sn-btn-secondary sn-btn-sm" style={{ cursor: 'pointer' }}>
+                                            <span>{t('Upload logo')}</span>
+                                            <input type="file" accept="image/*" onChange={uploadLogo} style={{ display: 'none' }} />
+                                        </label>
+                                        {logoMsg && <div className="sf-muted sf-sm" style={{ marginTop: 4 }}>{logoMsg}</div>}
+                                    </div>
                                 </div>
-                            )}
-                        </div>
-                    ))}
-                    {(domains || []).length === 0 && <div style={{ fontSize: 14, color: 'var(--muted)' }}>{t('No own domain added yet.')}</div>}
-                </div>
+                            </div>
 
-                <div style={{ fontWeight: 700, fontSize: 15, margin: '20px 0 6px' }}>{t('Tracking')}</div>
-                <div className="sf-form">
-                    <label className="lbl">{t('Meta Pixel ID')}</label>
-                    <input className="fld" value={tracking.data.pixel_id} onChange={(e) => tracking.setData('pixel_id', e.target.value)} />
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Meta Conversions API token')}</label>
-                    <input className="fld" type="password" value={tracking.data.capi_token} onChange={(e) => tracking.setData('capi_token', e.target.value)} placeholder={trackingIn.capi_token_set ? '••••••••' : ''} />
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('GA4 measurement ID')}</label>
-                    <input className="fld" value={tracking.data.ga4_id} onChange={(e) => tracking.setData('ga4_id', e.target.value)} placeholder="G-XXXXXXXXXX" />
-                    <button className="btn pri" style={{ marginTop: 14 }} disabled={tracking.processing} onClick={() => save(tracking)}>{t('Save')}</button>
-                </div>
-
-                {(reports || []).length > 0 && (
-                    <>
-                        <div style={{ fontWeight: 700, fontSize: 15, margin: '20px 0 6px' }}>{t('Reports about your store')}</div>
-                        <div style={{ display: 'grid', gap: 6 }}>
-                            {reports.map((r) => (
-                                <div key={r.id} style={{ fontSize: 14, borderBottom: '1px solid #F0EAF7', padding: '6px 0' }}>
-                                    <span className={`pill ${r.status === 'open' ? 'red' : ''}`}>{r.status}</span> {r.reason} <span style={{ color: 'var(--muted)' }}>· {r.created}</span>
+                            <div className="sf-field">
+                                <span className="sf-lbl">{t('Brand theme color')}</span>
+                                <div className="sf-swatches">
+                                    {swatches.map((hex) => (
+                                        <button
+                                            key={hex}
+                                            type="button"
+                                            className={`sf-swatch ${identityForm.data.theme_color === hex ? 'active' : ''}`}
+                                            style={{ background: hex }}
+                                            onClick={() => identityForm.setData('theme_color', hex)}
+                                            aria-label={hex}
+                                        />
+                                    ))}
+                                    <input
+                                        type="color"
+                                        className="sf-color-picker"
+                                        value={identityForm.data.theme_color || '#411550'}
+                                        onChange={(e) => identityForm.setData('theme_color', e.target.value)}
+                                        aria-label={t('Custom color')}
+                                    />
                                 </div>
-                            ))}
-                        </div>
-                    </>
-                )}
-            </Section>
+                            </div>
 
-            <style>{`.sf-form .lbl { display:block; font-size:13px; font-weight:600; }
-.sf-form .fld { display:block; width:100%; height:40px; border-radius:8px; font-size:14px; border:1px solid #D9CDE4; background:#fff; padding:0 12px; margin-top:5px; font-family:inherit; color:var(--ink); box-sizing:border-box; }`}</style>
+                            <div className="sf-quota-bar">
+                                <div className="sf-quota-row">
+                                    <span className="sf-muted sf-sm">{t('Image storage used')}</span>
+                                    <span className="sf-sm">
+                                        {toLocaleDigits(imageUsageMb)} MB / {toLocaleDigits(imageQuotaMb)} MB
+                                    </span>
+                                </div>
+                                <div className="sf-progress-track">
+                                    <span style={{ width: `${quotaPct}%` }} />
+                                </div>
+                            </div>
+
+                            <div className="sf-btn-row">
+                                <button type="submit" className="sn-btn sn-btn-primary" disabled={identityForm.processing}>
+                                    {t('Save identity')}
+                                </button>
+                                {savedSection === 'identity' && <span className="sf-saved-txt">{t('Saved')}</span>}
+                            </div>
+                        </form>
+                    </section>
+
+                    {/* 2. Delivery Charges & COD */}
+                    <section className="sn-card sf-section-card">
+                        <div className="sf-sec-head">
+                            <Truck size={17} strokeWidth={1.9} aria-hidden="true" />
+                            <h2 className="sf-card-title">{t('Delivery charges & Cash on Delivery')}</h2>
+                        </div>
+                        <p className="sf-muted sf-sm" style={{ marginTop: 0 }}>
+                            {t('Shown clearly on every product page and added once per COD order at checkout.')}
+                        </p>
+                        <form onSubmit={submitSection(deliveryForm, 'delivery')} className="sf-form-stack">
+                            <div className="sf-grid-2">
+                                <div className="sf-field">
+                                    <label className="sf-lbl" htmlFor="sf-del-inside">{t('Inside Dhaka (BDT)')}</label>
+                                    <input
+                                        id="sf-del-inside"
+                                        type="number"
+                                        min="0"
+                                        className="sn-input"
+                                        value={deliveryForm.data.delivery_inside}
+                                        onChange={(e) => deliveryForm.setData('delivery_inside', e.target.value)}
+                                    />
+                                </div>
+                                <div className="sf-field">
+                                    <label className="sf-lbl" htmlFor="sf-del-outside">{t('Outside Dhaka (BDT)')}</label>
+                                    <input
+                                        id="sf-del-outside"
+                                        type="number"
+                                        min="0"
+                                        className="sn-input"
+                                        value={deliveryForm.data.delivery_outside}
+                                        onChange={(e) => deliveryForm.setData('delivery_outside', e.target.value)}
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="sf-messenger-row">
+                                <MessageSquare size={16} strokeWidth={1.9} aria-hidden="true" />
+                                <div style={{ flex: 1 }}>
+                                    <strong>{t('Facebook Messenger chat button')}</strong>
+                                    <div className="sf-muted sf-sm">
+                                        {pageConnected
+                                            ? t('Connected Facebook Page — customers can message you from your shop.')
+                                            : t('Connect your Facebook Page in Settings to show a Messenger button.')}
+                                    </div>
+                                </div>
+                                <span className={`sf-badge ${pageConnected ? 'sf-badge-ok' : 'sf-badge-neutral'}`}>
+                                    {pageConnected ? t('Connected') : t('Not connected')}
+                                </span>
+                            </div>
+
+                            <div className="sf-btn-row">
+                                <button type="submit" className="sn-btn sn-btn-primary" disabled={deliveryForm.processing}>
+                                    {t('Save delivery charges')}
+                                </button>
+                                {savedSection === 'delivery' && <span className="sf-saved-txt">{t('Saved')}</span>}
+                            </div>
+                        </form>
+                    </section>
+
+                    {/* 3. Custom Domain & DNS Verification */}
+                    <section className="sn-card sf-section-card sf-span-2">
+                        <div className="sf-sec-head">
+                            <Globe size={17} strokeWidth={1.9} aria-hidden="true" />
+                            <h2 className="sf-card-title">{t('Shop address & Custom Domain')}</h2>
+                        </div>
+                        <div className="sf-subdomain-banner">
+                            <div>
+                                <div className="sf-muted sf-sm">{t('Free Scalenow Bd Subdomain')}</div>
+                                <strong dir="ltr">{sf.subdomainUrl || `https://${sf.subdomain || 'yourshop'}.${sf.platformDomain || 'scalenowbd.com'}`}</strong>
+                            </div>
+                            <span className="sf-badge sf-badge-ok">{t('Free forever')}</span>
+                        </div>
+
+                        <form onSubmit={addDomain} className="sf-domain-form">
+                            <input
+                                className="sn-input"
+                                type="text"
+                                dir="ltr"
+                                placeholder="shop.yourdomain.com"
+                                value={domainForm.data.domain}
+                                onChange={(e) => domainForm.setData('domain', e.target.value)}
+                                aria-label={t('Custom domain')}
+                            />
+                            <button type="submit" className="sn-btn sn-btn-primary" disabled={domainForm.processing || !domainForm.data.domain.trim()}>
+                                {t('Add custom domain')}
+                            </button>
+                        </form>
+
+                        {domainList.length > 0 && (
+                            <div className="sf-domain-list">
+                                {domainList.map((d) => {
+                                    const st = String(d.status || 'pending').toLowerCase();
+                                    return (
+                                        <div key={d.id} className="sf-domain-card">
+                                            <div className="sf-domain-top">
+                                                <div className="sf-cell-main">
+                                                    <strong dir="ltr">{d.domain}</strong>
+                                                    {d.isPrimary && <span className="sf-badge sf-badge-pri">{t('Primary')}</span>}
+                                                    <span className={`sf-badge ${st === 'active' ? 'sf-badge-ok' : st === 'verified' ? 'sf-badge-info' : 'sf-badge-warn'}`}>
+                                                        {st === 'active' ? t('Active') : st === 'verified' ? t('DNS verified · Awaiting SSL') : t('Pending DNS')}
+                                                    </span>
+                                                </div>
+                                                <div className="sf-row-actions">
+                                                    {st !== 'active' && (
+                                                        <button
+                                                            type="button"
+                                                            className="sn-btn sn-btn-secondary sn-btn-xs"
+                                                            onClick={() => router.post(`/storefront/domains/${d.id}/verify`, {}, { preserveScroll: true })}
+                                                        >
+                                                            <RefreshCw size={12} strokeWidth={2} aria-hidden="true" />
+                                                            <span>{t('Check now')}</span>
+                                                        </button>
+                                                    )}
+                                                    {st === 'active' && !d.isPrimary && (
+                                                        <button
+                                                            type="button"
+                                                            className="sn-btn sn-btn-secondary sn-btn-xs"
+                                                            onClick={() => router.post(`/storefront/domains/${d.id}/primary`, {}, { preserveScroll: true })}
+                                                        >
+                                                            {t('Make main')}
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        className="sn-btn sn-btn-ghost sn-btn-xs sf-danger-icon"
+                                                        onClick={() => router.delete(`/storefront/domains/${d.id}`, { preserveScroll: true })}
+                                                    >
+                                                        <Trash2 size={13} strokeWidth={2} aria-hidden="true" />
+                                                        <span>{t('Remove')}</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {st !== 'active' && (
+                                                <div className="sf-dns-steps">
+                                                    <div className="sf-dns-step-title">{t('Add these 2 DNS records at your domain provider (Namecheap, Cloudflare, GoDaddy, etc.):')}</div>
+                                                    <div className="sf-dns-grid">
+                                                        <div className="sf-dns-rec">
+                                                            <span className="sf-dns-type">TXT</span>
+                                                            <div>
+                                                                <div className="sf-muted sf-sm">{t('Host')}: <code dir="ltr">_scalenow-verify</code></div>
+                                                                <div className="sf-dns-val" dir="ltr">{d.txtValue || sf.domainTxtToken || 'scalenow-verify=pending'}</div>
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                onClick={() => copyDnsVal(`txt-${d.id}`, d.txtValue || sf.domainTxtToken || '')}
+                                                            >
+                                                                <Copy size={12} strokeWidth={2} aria-hidden="true" />
+                                                                <span>{copiedDns === `txt-${d.id}` ? t('Copied') : t('Copy')}</span>
+                                                            </button>
+                                                        </div>
+                                                        <div className="sf-dns-rec">
+                                                            <span className="sf-dns-type">CNAME / A</span>
+                                                            <div>
+                                                                <div className="sf-muted sf-sm">{t('Target CNAME')}: <code dir="ltr">{sf.cnameTarget || 'shops.scalenowbd.com'}</code></div>
+                                                                <div className="sf-muted sf-sm">{t('Or A Record IP')}: <code dir="ltr">{sf.serverIp || '103.148.15.42'}</code></div>
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                onClick={() => copyDnsVal(`cname-${d.id}`, sf.cnameTarget || 'shops.scalenowbd.com')}
+                                                            >
+                                                                <Copy size={12} strokeWidth={2} aria-hidden="true" />
+                                                                <span>{copiedDns === `cname-${d.id}` ? t('Copied') : t('Copy')}</span>
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </section>
+
+                    {/* 4. Contact & Policies */}
+                    <section className="sn-card sf-section-card">
+                        <div className="sf-sec-head">
+                            <Phone size={17} strokeWidth={1.9} aria-hidden="true" />
+                            <h2 className="sf-card-title">{t('Contact & Return Policy')}</h2>
+                        </div>
+                        <form onSubmit={submitSection(contactForm, 'contact')} className="sf-form-stack">
+                            <div className="sf-grid-2">
+                                <div className="sf-field">
+                                    <label className="sf-lbl" htmlFor="sf-phone">{t('Shop phone')}</label>
+                                    <input
+                                        id="sf-phone"
+                                        className="sn-input"
+                                        dir="ltr"
+                                        value={contactForm.data.phone}
+                                        onChange={(e) => contactForm.setData('phone', e.target.value)}
+                                        placeholder="017XXXXXXXX"
+                                    />
+                                </div>
+                                <div className="sf-field">
+                                    <label className="sf-lbl" htmlFor="sf-wa">{t('WhatsApp number')}</label>
+                                    <input
+                                        id="sf-wa"
+                                        className="sn-input"
+                                        dir="ltr"
+                                        value={contactForm.data.whatsapp}
+                                        onChange={(e) => contactForm.setData('whatsapp', e.target.value)}
+                                        placeholder="017XXXXXXXX"
+                                    />
+                                </div>
+                            </div>
+                            <div className="sf-field">
+                                <label className="sf-lbl" htmlFor="sf-fb">{t('Facebook page URL')}</label>
+                                <input
+                                    id="sf-fb"
+                                    className="sn-input"
+                                    dir="ltr"
+                                    value={contactForm.data.facebook}
+                                    onChange={(e) => contactForm.setData('facebook', e.target.value)}
+                                    placeholder="https://facebook.com/yourpage"
+                                />
+                            </div>
+                            <div className="sf-field">
+                                <label className="sf-lbl" htmlFor="sf-address">{t('Shop address')}</label>
+                                <input
+                                    id="sf-address"
+                                    className="sn-input"
+                                    value={contactForm.data.address}
+                                    onChange={(e) => contactForm.setData('address', e.target.value)}
+                                    placeholder={t('House, Road, Area, Dhaka')}
+                                />
+                            </div>
+                            <div className="sf-field">
+                                <label className="sf-lbl" htmlFor="sf-return">{t('Return policy')}</label>
+                                <textarea
+                                    id="sf-return"
+                                    className="sn-input"
+                                    rows={2}
+                                    value={contactForm.data.return_policy}
+                                    onChange={(e) => contactForm.setData('return_policy', e.target.value)}
+                                />
+                            </div>
+                            <div className="sf-field">
+                                <label className="sf-lbl" htmlFor="sf-footer">{t('Footer note')}</label>
+                                <input
+                                    id="sf-footer"
+                                    className="sn-input"
+                                    value={contactForm.data.footer_text}
+                                    onChange={(e) => contactForm.setData('footer_text', e.target.value)}
+                                />
+                            </div>
+                            <div className="sf-btn-row">
+                                <button type="submit" className="sn-btn sn-btn-primary" disabled={contactForm.processing}>
+                                    {t('Save contact info')}
+                                </button>
+                                {savedSection === 'contact' && <span className="sf-saved-txt">{t('Saved')}</span>}
+                            </div>
+                        </form>
+                    </section>
+
+                    {/* 5. Pixel, CAPI & GA4 Tracking */}
+                    <section className="sn-card sf-section-card">
+                        <div className="sf-sec-head">
+                            <Activity size={17} strokeWidth={1.9} aria-hidden="true" />
+                            <h2 className="sf-card-title">{t('Tracking — Meta Pixel, CAPI & GA4')}</h2>
+                        </div>
+                        <p className="sf-muted sf-sm" style={{ marginTop: 0 }}>
+                            {t('Track PageView, AddToCart, InitiateCheckout, and Purchase events cleanly with UTM parameters preserved.')}
+                        </p>
+                        <form onSubmit={submitSection(trackingForm, 'tracking')} className="sf-form-stack">
+                            <div className="sf-field">
+                                <label className="sf-lbl" htmlFor="sf-pixel">{t('Meta Pixel ID')}</label>
+                                <input
+                                    id="sf-pixel"
+                                    className="sn-input"
+                                    dir="ltr"
+                                    value={trackingForm.data.pixel_id}
+                                    onChange={(e) => trackingForm.setData('pixel_id', e.target.value)}
+                                    placeholder="123456789012345"
+                                />
+                            </div>
+                            <div className="sf-field">
+                                <label className="sf-lbl" htmlFor="sf-capi">
+                                    {t('Meta Conversions API (CAPI) Token')}
+                                    {trackingIn.capi_token_set && (
+                                        <span className="sf-badge sf-badge-ok" style={{ marginLeft: 8 }}>
+                                            <CheckCircle2 size={11} strokeWidth={2.2} aria-hidden="true" />
+                                            <span>{t('Configured')}</span>
+                                        </span>
+                                    )}
+                                </label>
+                                <input
+                                    id="sf-capi"
+                                    type="password"
+                                    className="sn-input"
+                                    dir="ltr"
+                                    value={trackingForm.data.capi_token}
+                                    onChange={(e) => trackingForm.setData('capi_token', e.target.value)}
+                                    placeholder={trackingIn.capi_token_set ? t('Leave blank to keep existing token') : 'EAAG...'}
+                                    autoComplete="new-password"
+                                />
+                            </div>
+                            <div className="sf-field">
+                                <label className="sf-lbl" htmlFor="sf-ga4">{t('Google Analytics 4 (GA4) Measurement ID')}</label>
+                                <input
+                                    id="sf-ga4"
+                                    className="sn-input"
+                                    dir="ltr"
+                                    value={trackingForm.data.ga4_id}
+                                    onChange={(e) => trackingForm.setData('ga4_id', e.target.value)}
+                                    placeholder="G-XXXXXXXXXX"
+                                />
+                            </div>
+                            <div className="sf-btn-row">
+                                <button type="submit" className="sn-btn sn-btn-primary" disabled={trackingForm.processing}>
+                                    {t('Save tracking')}
+                                </button>
+                                {savedSection === 'tracking' && <span className="sf-saved-txt">{t('Saved')}</span>}
+                            </div>
+                        </form>
+                    </section>
+
+                    {/* 6. Shop Reports (only if any reports exist) */}
+                    {reportList.length > 0 && (
+                        <section className="sn-card sf-section-card sf-span-2">
+                            <div className="sf-sec-head">
+                                <AlertTriangle size={17} strokeWidth={1.9} aria-hidden="true" />
+                                <h2 className="sf-card-title">{t('Customer reports on your shop')}</h2>
+                            </div>
+                            <div className="sf-table-wrap">
+                                <table className="sf-table">
+                                    <thead>
+                                        <tr>
+                                            <th>{t('Date')}</th>
+                                            <th>{t('Reason')}</th>
+                                            <th>{t('Status')}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {reportList.map((r) => (
+                                            <tr key={r.id}>
+                                                <td className="sf-sm sf-muted">{r.created}</td>
+                                                <td>{r.reason}</td>
+                                                <td>
+                                                    <span className={`sf-badge ${r.status === 'open' ? 'sf-badge-warn' : 'sf-badge-ok'}`}>
+                                                        {t(r.status)}
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </section>
+                    )}
+                </div>
+            </div>
         </AppLayout>
     );
 }

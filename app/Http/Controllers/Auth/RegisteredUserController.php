@@ -60,6 +60,9 @@ class RegisteredUserController extends Controller
             // by SMS, and shows the "we will send a code" note.
             'verifyEnabled' => app(RegistrationVerificationService::class)->enabled(),
             'verifyChannel' => app(RegistrationVerificationService::class)->channel(),
+            'maintenance' => (bool) (app(\App\Services\PlatformDynamicSettings::class)->section('branding')['maintenance_mode'] ?? false),
+            'registrationOpen' => (bool) (app(\App\Services\PlatformDynamicSettings::class)->section('branding')['registration_open'] ?? true),
+            'paymentInstructions' => app(TokenService::class)->paymentInstructions(),
         ]);
     }
 

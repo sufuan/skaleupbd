@@ -1,4 +1,5 @@
 import { Link, useForm, usePage } from '@inertiajs/react';
+import { CheckCircle2, MailWarning, Save, User } from 'lucide-react';
 import { t } from '@/lib/i18n';
 
 export default function UpdateProfileInformation({
@@ -7,66 +8,55 @@ export default function UpdateProfileInformation({
     shopName,
     roleLabel,
 }) {
-    const user = usePage().props.auth.user;
+    const user = usePage().props.auth?.user || { name: '', email: '', email_verified_at: null };
 
-    const { data, setData, patch, errors, processing, recentlySuccessful } =
-        useForm({
-            name: user.name,
-            email: user.email,
-        });
+    const { data, setData, patch, errors, processing, recentlySuccessful } = useForm({
+        name: user.name || '',
+        email: user.email || '',
+    });
 
     const submit = (e) => {
         e.preventDefault();
-
         patch(route('profile.update'));
     };
 
-    const err = (msg) =>
-        msg ? (
-            <div style={{ color: 'var(--bad)', fontSize: 12.5, marginTop: 4 }}>
-                {msg}
-            </div>
-        ) : null;
-
     return (
-        <section className="card">
-            <h3>{t('Profile Information')}</h3>
-            <div className="card-sub">
-                {t("Update your account's profile information and email address.")}
+        <section className="card prof-card">
+            <div className="prof-card-head">
+                <User size={18} className="prof-head-ico" />
+                <div>
+                    <h3>{t('Profile Information')}</h3>
+                    <p>{t("Update your account's display name and sign-in email address.")}</p>
+                </div>
             </div>
 
-            <div style={{ marginBottom: 16 }}>
-                <div className="kv">
+            <div className="prof-kv-strip">
+                <div className="prof-kv-box">
                     <span>{t('Shop')}</span>
                     <b>{shopName || t('Platform')}</b>
                 </div>
-                <div className="kv">
+                <div className="prof-kv-box">
                     <span>{t('Role')}</span>
-                    <b>{roleLabel ? t(roleLabel) : ''}</b>
+                    <b>{roleLabel ? t(roleLabel) : '—'}</b>
                 </div>
             </div>
 
-            <form onSubmit={submit}>
-                <div className="frow">
-                    <label className="fl" htmlFor="name">
-                        {t('Name')}
-                    </label>
+            <form onSubmit={submit} className="prof-form">
+                <div className="prof-field">
+                    <label htmlFor="name">{t('Name')}</label>
                     <input
                         id="name"
                         className="inp"
                         value={data.name}
                         onChange={(e) => setData('name', e.target.value)}
                         required
-                        autoFocus
                         autoComplete="name"
                     />
-                    {err(errors.name)}
+                    {errors.name && <div className="prof-err">{errors.name}</div>}
                 </div>
 
-                <div className="frow mt16">
-                    <label className="fl" htmlFor="email">
-                        {t('Email')}
-                    </label>
+                <div className="prof-field">
+                    <label htmlFor="email">{t('Email')}</label>
                     <input
                         id="email"
                         type="email"
@@ -76,54 +66,42 @@ export default function UpdateProfileInformation({
                         required
                         autoComplete="username"
                     />
-                    {err(errors.email)}
+                    {errors.email && <div className="prof-err">{errors.email}</div>}
                 </div>
 
                 {mustVerifyEmail && user.email_verified_at === null && (
-                    <div style={{ marginTop: 12, fontSize: 13.5 }}>
-                        {t('Your email address is unverified.')}{' '}
-                        <Link
-                            href={route('verification.send')}
-                            method="post"
-                            as="button"
-                            className="mini-link"
-                        >
-                            {t('Click here to re-send the verification email.')}
-                        </Link>
-                        {status === 'verification-link-sent' && (
-                            <div
-                                style={{
-                                    marginTop: 6,
-                                    fontWeight: 600,
-                                    color: 'var(--ok)',
-                                }}
-                            >
-                                {t('A new verification link has been sent to your email address.')}
+                    <div className="prof-verify-box">
+                        <MailWarning size={16} />
+                        <div>
+                            <div>
+                                {t('Your email address is unverified.')}{' '}
+                                <Link
+                                    href={route('verification.send')}
+                                    method="post"
+                                    as="button"
+                                    className="prof-verify-link"
+                                >
+                                    {t('Click here to re-send the verification email.')}
+                                </Link>
                             </div>
-                        )}
+                            {status === 'verification-link-sent' && (
+                                <div className="prof-verify-sent">
+                                    {t('A new verification link has been sent to your email address.')}
+                                </div>
+                            )}
+                        </div>
                     </div>
                 )}
 
-                <div
-                    style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 12,
-                        marginTop: 18,
-                    }}
-                >
-                    <button className="btn pri" disabled={processing}>
-                        {t('Save')}
+                <div className="prof-form-foot">
+                    <button type="submit" className="btn pri" disabled={processing}>
+                        <Save size={15} />
+                        <span>{t('Save')}</span>
                     </button>
                     {recentlySuccessful && (
-                        <span
-                            style={{
-                                fontSize: 13.5,
-                                fontWeight: 600,
-                                color: 'var(--ok)',
-                            }}
-                        >
-                            {t('Saved.')}
+                        <span className="prof-saved-msg">
+                            <CheckCircle2 size={15} />
+                            <span>{t('Saved.')}</span>
                         </span>
                     )}
                 </div>

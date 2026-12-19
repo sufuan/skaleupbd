@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { t } from '@/lib/i18n';
 import { d, isBn, money } from '@/Components/CallCenter/helpers';
+import { validateMinuteAdjustment, validatePackageChangeStaffLimit } from '@/Components/CallCenter/callCenterLogic';
 import AdminShell, { AIcon, Badge, Confirm, Empty, Modal, PageHeader, Stat, Tabs, Who, useWrite } from './AdminShell';
 
 const STEP_LABELS = ['Package', 'Number', 'Staff', 'Minutes', 'Test call'];
@@ -50,22 +51,28 @@ export default function Sellers({ counts = {}, sellers = [], packages = [] }) {
         });
 
     const saveAdjust = () => {
-        const mins = parseInt(adjMinutes, 10);
         const errors = {};
-        if (!Number.isFinite(mins) || mins === 0 || String(mins) !== String(adjMinutes).trim().replace(/^\+/, '')) {
-            errors.minutes = t('Enter a non-zero number');
-        } else if ((Number(seller.minutes) || 0) + mins < 0) {
-            errors.minutes = t('Balance would go negative');
+        const res = validateMinuteAdjustment(seller.minutes, adjMinutes);
+        if (!res.ok) {
+            errors.minutes = res.reason === 'Resulting minutes cannot be negative'
+                ? t('Balance would go negative')
+                : t('Enter a non-zero number');
         }
-        if (!adjReason.trim()) errors.reason = t('Add a reason');
-        setAdjErrors(errors);
-        if (Object.keys(errors).length) return;
-        act('adjust-minutes', { minutes: mins, reason: adjReason.trim() }, 'Balance updated');
+        if (!adjReason.trim()) {
+            errors.reason = t('Add a reason');
+        }
+        if (Object.keys(errors).length > 0) {
+            setAdjErrors(errors);
+            return;
+        }
+        setAdjErrors({});
+        act('adjust-minutes', { minutes: Number(adjMinutes), reason: adjReason.trim() }, 'Balance updated');
     };
 
     const savePackage = () => {
         const pkg = packages.find((p) => p.id === chosenPkg);
-        if (pkg && Number(seller.staff) > Number(pkg.staffLimit)) {
+        const res = validatePackageChangeStaffLimit(seller.staff, pkg?.staffLimit);
+        if (!res.ok) {
             setPkgError(isBn()
                 ? `এই সেলারের ${d(seller.staff)} জন স্টাফ আছে, এই প্যাকেজে সীমা ${d(pkg.staffLimit)}`
                 : t('Seller has more staff than this package allows'));

@@ -1,71 +1,115 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, router, useForm, usePage } from '@inertiajs/react';
-import { confirmDialog } from '@/lib/confirm';
+import {
+    AlertTriangle,
+    ArrowUpDown,
+    CheckCircle2,
+    Download,
+    MoreHorizontal,
+    Package,
+    Plus,
+    QrCode,
+    RefreshCw,
+    Search,
+    Star,
+    Tag,
+    Upload,
+    X,
+    XOctagon,
+} from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import { confirmDialog } from '@/lib/confirm';
+import { EmptyState, PageHeader, StatCard, Tabs } from '@/Components/UI/DesignSystem';
+import { CopyButton, fmt, fmtInt } from '@/Pages/Orders/ui';
+import ProductThumb from '@/Components/Inventory/ProductThumb';
+import StockBadge from '@/Components/Inventory/StockBadge';
+import BarcodeModal from '@/Components/Inventory/BarcodeModal';
+import { calcMarginSummary, getStockHealth, normalizeBarcodeValue } from './inventoryHelpers';
+import ProductFields from './ProductFields';
 import { t } from '@/lib/i18n';
-import ProductFields, { BTN_OUTLINE, BTN_PRIMARY, INPUT } from './ProductFields';
+import { toLocaleDigits } from '@/lib/money';
 
-// Products page - structure copied from the prototype's inv-products panel:
-// header actions, 4 stat chips, 6 tabs, toolbar + data table + pagination.
 const TABS = ['Products', 'Inactive Products', 'Combo Products', 'Wraps', 'Variations', 'Categories & Brands'];
-const money = (n) => '৳' + Number(n || 0).toLocaleString('en-IN');
-
-const TAB_BTN = (active) => `inline-flex items-center justify-center text-sm font-medium ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 group relative h-full whitespace-nowrap rounded-md border px-3 py-1.5 transition-colors duration-200 ${active ? 'border-primary/30 bg-primary/10 text-primary' : 'border-transparent bg-background text-muted-foreground hover:text-foreground/80'}`;
-const TH = 'h-12 px-4 text-left align-middle font-medium text-muted-foreground';
-const TD = 'p-4 align-middle';
-
-// Product thumbnail: a stored path whose file is missing used to render a
-// blank white box - fall back to the same IMG placeholder as no-image.
-function Thumb({ src }) {
-    const [bad, setBad] = useState(false);
-    if (!src || bad) {
-        return <div className="flex items-center justify-center border border-gray-200 bg-gray-50 h-10 w-10 rounded-md text-gray-400 text-xs">IMG</div>;
-    }
-    return <img src={src.startsWith('http') || src.startsWith('/') ? src : '/storage/' + src} alt="" className="h-10 w-10 rounded-md border object-cover" onError={() => setBad(true)} />;
-}
-
-function Pill({ on }) {
-    return <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${on ? 'border-green-200 bg-green-50 text-green-700' : 'border-red-200 bg-red-50 text-red-700'}`}>{on ? 'ON' : 'OFF'}</span>;
-}
 
 function Switch({ checked, onClick, label }) {
     return (
-        <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={onClick}
-            className={`inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${checked ? 'bg-primary' : 'invx-switch-off'}`}>
-            <span className={`pointer-events-none block h-5 w-5 rounded-full bg-background shadow-lg ring-0 transition-transform ${checked ? 'translate-x-5' : 'translate-x-0'}`} />
+        <button
+            type="button"
+            role="switch"
+            aria-checked={checked}
+            aria-label={label}
+            onClick={onClick}
+            className={`inv-switch ${checked ? 'is-on' : ''}`}
+        >
+            <span className="inv-switch-knob" />
         </button>
     );
 }
 
-export default function Products({ products, summary, inactive, combos, wraps, variants, categories, brands, filters, allProducts = [] }) {
+export default function Products({
+    products = { data: [], from: 0, to: 0, total: 0, links: [] },
+    summary = {},
+    inactive = [],
+    combos = [],
+    wraps = [],
+    variants = {},
+    categories = [],
+    brands = [],
+    filters = {},
+    allProducts = [],
+}) {
     const [tab, setTab] = useState('Products');
     const [search, setSearch] = useState(filters.search || '');
-    // Row action menu: rendered in a portal with fixed positioning - the
-    // table wrapper's overflow-x-auto clipped an in-table absolute menu.
-    const [menu, setMenu] = useState(null); // { p, right, top } | { p, right, bottom }
+    const [stockFilter, setStockFilter] = useState('all'); // all | out | low
+    const [catFilter, setCatFilter] = useState('');
+    const [picked, setPicked] = useState([]);
+    const [menu, setMenu] = useState(null);
     const [editFor, setEditFor] = useState(null);
     const [adjustFor, setAdjustFor] = useState(null);
+    const [barcodeFor, setBarcodeFor] = useState(null);
     const [ioOpen, setIoOpen] = useState(false);
-    const allRows = products.data;
 
-    // Round 3 fix batch: the page adapts to the viewer's staff ticks -
-    // the same permission_ticks map the server gate enforces with.
-    // View-only staff used to see every write control on this page
-    // (Add Product, Sync, Import / Export, the stock steppers, the
-    // Active switch) and only met the refusal after clicking; the
-    // server refused the writes, but the controls should never have
-    // been offered. They now render only for the tick that can use
-    // them (delete behind the delete tick, export behind export).
-    const ticks = usePage().props.auth?.permission_ticks || {};
-    const canEdit = !!ticks.inventory?.edit;
-    const canDelete = !!ticks.inventory?.delete;
-    const canExport = !!ticks.inventory?.export;
+    const allRows = products?.data || [];
+    const pageProps = usePage().props;
+    const ticks = pageProps.auth?.permission_ticks || {};
+    const canEdit = ticks.inventory ? !!ticks.inventory.edit : true;
+    const canDelete = ticks.inventory ? !!ticks.inventory.delete : true;
+    const canExport = ticks.inventory ? !!ticks.inventory.export : true;
+
+    const outCount = useMemo(
+        () => allRows.filter((p) => { const s = getStockHealth(p).state; return s === 'out' || s === 'negative'; }).length,
+        [allRows],
+    );
+    const lowCount = useMemo(
+        () => allRows.filter((p) => { const s = getStockHealth(p).state; return s === 'low' || s === 'critical'; }).length,
+        [allRows],
+    );
+
+    const shownRows = useMemo(() => {
+        return allRows.filter((p) => {
+            if (stockFilter !== 'all') {
+                const st = getStockHealth(p).state;
+                if (stockFilter === 'out' && st !== 'out' && st !== 'negative') return false;
+                if (stockFilter === 'low' && st !== 'low' && st !== 'critical') return false;
+            }
+            if (catFilter && String(p.category_id) !== String(catFilter)) return false;
+            if (search.trim()) {
+                const q = search.trim().toLowerCase();
+                const hit = [p.name, p.sku, p.barcode].some((v) => String(v || '').toLowerCase().includes(q));
+                if (!hit) return false;
+            }
+            return true;
+        });
+    }, [allRows, stockFilter, catFilter, search]);
 
     const openMenu = (e, p) => {
-        if (menu && menu.p.id === p.id) { setMenu(null); return; }
+        if (menu && menu.p.id === p.id) {
+            setMenu(null);
+            return;
+        }
         const r = e.currentTarget.getBoundingClientRect();
-        const MENU_H = 168; // 4 rows + padding, matches the menu markup below
+        const MENU_H = 195;
         const right = Math.max(8, window.innerWidth - r.right);
         if (r.bottom + MENU_H + 8 > window.innerHeight) {
             setMenu({ p, right, bottom: window.innerHeight - r.top + 4 });
@@ -77,9 +121,7 @@ export default function Products({ products, summary, inactive, combos, wraps, v
     useEffect(() => {
         if (!menu) return undefined;
         const openedAt = Date.now();
-        // Ignore the focus-scroll the browser fires right as the button is
-        // clicked (it would close the menu the instant it opens).
-        const close = () => { if (Date.now() - openedAt > 300) setMenu(null); };
+        const close = () => { if (Date.now() - openedAt > 250) setMenu(null); };
         const onKey = (e) => { if (e.key === 'Escape') close(); };
         const onDown = (e) => { if (!e.target.closest('[data-row-menu]') && !e.target.closest('[data-row-menu-btn]')) close(); };
         window.addEventListener('scroll', close, true);
@@ -94,15 +136,12 @@ export default function Products({ products, summary, inactive, combos, wraps, v
         };
     }, [menu]);
 
-    const doSearch = (e) => { e.preventDefault(); router.get('/inventory/products', { search }, { preserveState: true }); };
+    const doSearch = (e) => {
+        e.preventDefault();
+        router.get('/inventory/products', { search }, { preserveState: true });
+    };
     const toggle = (p, field) => router.post(`/inventory/products/${p.id}/toggle`, { field }, { preserveScroll: true });
-    // Z4-L2: the stepper used to fire one Inertia visit per click -
-    // the displayed number only moved on a full reload, and clicks
-    // inside one tick cancelled each other's visits, collapsing into
-    // a single +1. Now clicks accumulate into a pending delta that
-    // the row displays immediately (server stock + pending), and one
-    // visit carries the whole accumulated delta once the clicking
-    // pauses; the fresh props then confirm the true figure.
+
     const [pending, setPending] = useState({});
     const pendingRef = useRef({});
     const flushTimers = useRef({});
@@ -119,236 +158,688 @@ export default function Products({ products, summary, inactive, combos, wraps, v
         clearTimeout(flushTimers.current[p.id]);
         flushTimers.current[p.id] = setTimeout(() => flushAdjust(p), 500);
     };
-    // Click-to-type stock entry (owner order 2026-12-09): clicking the
-    // stock number turns it into a field where the seller types the
-    // exact quantity (5000 in one go) instead of clicking + thousands
-    // of times. The typed value is the TARGET stock: the pending delta
-    // is replaced with whatever lands the server figure exactly on it
-    // (any unflushed stepper clicks are subsumed), and the same adjust
-    // endpoint carries it - so the Stock Ledger and the below-zero /
-    // into-reserved floor rules apply exactly as for the stepper.
+
     const [editStockId, setEditStockId] = useState(null);
     const [editStockVal, setEditStockVal] = useState('');
     const editCancelRef = useRef(false);
     const beginEditStock = (p) => {
         editCancelRef.current = false;
         setEditStockId(p.id);
-        setEditStockVal(String(p.stock_qty + (pendingRef.current[p.id] || 0)));
+        setEditStockVal(String((p.stock_qty || 0) + (pendingRef.current[p.id] || 0)));
     };
     const commitEditStock = (p) => {
-        // Escape cancels: the input unmounts on the state change and
-        // its blur would otherwise land here with a stale closure and
-        // commit the very edit the seller just cancelled.
         if (editCancelRef.current) { editCancelRef.current = false; return; }
         if (editStockId !== p.id) return;
         setEditStockId(null);
         const target = Math.floor(Number(editStockVal));
         if (editStockVal === '' || Number.isNaN(target)) return;
-        const want = Math.max(0, target) - p.stock_qty;
+        const want = Math.max(0, target) - (p.stock_qty || 0);
         if (want === (pendingRef.current[p.id] || 0)) return;
         pendingRef.current[p.id] = want;
         setPending((s) => ({ ...s, [p.id]: want }));
         clearTimeout(flushTimers.current[p.id]);
         flushTimers.current[p.id] = setTimeout(() => flushAdjust(p), 400);
     };
-    const nameOf = (id) => (allRows.find((r) => r.id === id)?.name) || (combos.find((r) => r.id === id)?.name) || (wraps.find((r) => r.id === id)?.name) || ('#' + id);
 
-    const table = (rows, emptyText) => (
-        <div className="rounded-md border overflow-x-auto">
-            <table className="w-full caption-bottom text-sm">
-                <thead>
-                    <tr className="border-b transition-colors hover:bg-muted/50">
-                        <th className={TH}></th><th className={TH}>{t('Code')}</th><th className={TH}>{t('Product')}</th>
-                        <th className={TH}>{t('Manage Stock')}</th><th className={TH}>{t('Cost Price')}</th><th className={TH}>{t('Stock Qty')}</th>
-                        <th className={TH}>{t('Selling Price')}</th><th className={TH}>{t('Active')}</th><th className={TH}>{t('Actions')}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {rows.map((p) => (
-                        <tr key={p.id} className="border-b transition-colors hover:bg-muted/50">
-                            <td className={TD}><span className="block h-4 w-4 rounded-sm border border-primary" /></td>
-                            <td className={TD}><div className="font-medium inv-sku">{p.sku}</div></td>
-                            <td className={TD}>
-                                <div className="flex items-start gap-3">
-                                    <Thumb src={p.image} />
-                                    <div className="min-w-0 space-y-1">
-                                        <div className="block max-w-[260px] truncate font-medium">{p.name}</div>
-                                        {p.featured && <span className="text-[11px] text-amber-600">★ {t('Featured')}</span>}
-                                        {typeof p.ai_score === 'number' && <span title={t('How ready this product is for the AI to sell it - photo, price, description, other names and stock')} className={`block text-[11px] ${p.ai_score >= 80 ? 'text-emerald-600' : p.ai_score >= 50 ? 'text-amber-600' : 'text-red-500'}`}>{t('AI ready')} {p.ai_score}%</span>}
+    const nameOf = (id) => (
+        allRows.find((r) => r.id === id)?.name
+        || combos.find((r) => r.id === id)?.name
+        || wraps.find((r) => r.id === id)?.name
+        || ('#' + id)
+    );
+    const catName = (cid) => categories.find((c) => String(c.id) === String(cid))?.name || '';
+    const togglePick = (id) => setPicked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    const toggleAll = (rows) => {
+        const ids = rows.map((r) => r.id);
+        const allPicked = ids.length > 0 && ids.every((id) => picked.includes(id));
+        setPicked(allPicked ? [] : ids);
+    };
+
+    const renderStockCell = (p, mobile = false) => {
+        const h = getStockHealth(p);
+        const displayQty = (p.stock_qty || 0) + (pending[p.id] || 0);
+        const derivedOnly = p.type === 'combo' || p.has_variants;
+
+        return (
+            <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                    <StockBadge item={{ ...p, stock_qty: displayQty, available: derivedOnly ? p.available : Math.max(0, displayQty - (p.reserved_qty || 0)) }} compact={mobile} />
+                    {!derivedOnly && canEdit && (
+                        <div className="inv-stepper">
+                            <button type="button" aria-label={t('Decrease Stock')} className="inv-step-btn" onClick={() => adjust(p, -1)}>−</button>
+                            {editStockId === p.id ? (
+                                <input
+                                    type="number"
+                                    min="0"
+                                    autoFocus
+                                    aria-label={t('Stock Qty')}
+                                    className="inv-step-inp sn-num"
+                                    value={editStockVal}
+                                    onChange={(e) => setEditStockVal(e.target.value)}
+                                    onFocus={(e) => e.target.select()}
+                                    onBlur={() => commitEditStock(p)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') { e.preventDefault(); commitEditStock(p); }
+                                        if (e.key === 'Escape') { editCancelRef.current = true; setEditStockId(null); }
+                                    }}
+                                />
+                            ) : (
+                                <button
+                                    type="button"
+                                    title={t('Click to type the stock quantity')}
+                                    className="inv-step-val sn-num"
+                                    onClick={() => beginEditStock(p)}
+                                >
+                                    {toLocaleDigits(displayQty)}
+                                </button>
+                            )}
+                            <button type="button" aria-label={t('Increase Stock')} className="inv-step-btn" onClick={() => adjust(p, 1)}>+</button>
+                        </div>
+                    )}
+                    {!derivedOnly && canEdit && (
+                        <button
+                            type="button"
+                            className="text-xs font-bold cursor-pointer"
+                            style={{ color: 'var(--sn-acc)', background: 'none', border: 'none', padding: 0 }}
+                            onClick={() => setAdjustFor(p)}
+                        >
+                            {t('Adjust')}
+                        </button>
+                    )}
+                </div>
+                <div className="sn-num" style={{ fontSize: 11, color: 'var(--mut)' }}>
+                    {t('Reserved')}: {toLocaleDigits(p.reserved_qty || 0)} · {t('Available')}: <b style={{ color: h.tone === 'bad' ? 'var(--bad)' : 'var(--ink)' }}>{toLocaleDigits(p.available ?? 0)}</b>
+                </div>
+            </div>
+        );
+    };
+
+    const renderCatalogTable = (rows, emptyTitle, emptyDesc) => {
+        if (rows.length === 0) {
+            return (
+                <div className="sn-card p-6">
+                    <EmptyState
+                        icon={Package}
+                        title={emptyTitle}
+                        description={emptyDesc}
+                        action={canEdit ? (
+                            <Link href="/inventory/products/create" className="sn-btn sn-btn-pri">
+                                <Plus size={14} aria-hidden="true" />
+                                <span>{t('Add Product')}</span>
+                            </Link>
+                        ) : null}
+                    />
+                </div>
+            );
+        }
+
+        const allSelected = rows.length > 0 && rows.every((r) => picked.includes(r.id));
+
+        return (
+            <>
+                {/* Desktop dense catalog table */}
+                <div className="ord-desk-wrap sn-card p-0 overflow-hidden">
+                    <div className="sn-table-wrap">
+                        <table className="sn-table">
+                            <thead>
+                                <tr>
+                                    <th style={{ width: 38 }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={allSelected}
+                                            onChange={() => toggleAll(rows)}
+                                            aria-label={t('Select all')}
+                                        />
+                                    </th>
+                                    <th>{t('Code')}</th>
+                                    <th>{t('Product')}</th>
+                                    <th>{t('Stock Qty')}</th>
+                                    <th>{t('Cost Price')}</th>
+                                    <th>{t('Selling Price')}</th>
+                                    <th>{t('Manage Stock')}</th>
+                                    <th>{t('Active')}</th>
+                                    <th style={{ textAlign: 'right' }}>{t('Actions')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {rows.map((p) => {
+                                    const health = getStockHealth(p);
+                                    const pVars = variants[p.id] || [];
+                                    const margin = calcMarginSummary(p.price, p.cost);
+                                    const rowCls = (health.state === 'out' || health.state === 'negative')
+                                        ? 'inv-row-out'
+                                        : (health.state === 'low' || health.state === 'critical')
+                                            ? 'inv-row-low'
+                                            : '';
+                                    const barcodeVal = normalizeBarcodeValue(p.barcode, p.sku);
+
+                                    return (
+                                        <tr key={p.id} className={rowCls}>
+                                            <td>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={picked.includes(p.id)}
+                                                    onChange={() => togglePick(p.id)}
+                                                    aria-label={p.name}
+                                                />
+                                            </td>
+                                            <td>
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="inv-mono sn-num font-bold text-xs" style={{ color: 'var(--ink)' }}>{p.sku || '—'}</span>
+                                                    <CopyButton value={p.sku} label={t('Copy SKU')} compact />
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
+                                                    style={{ color: 'var(--sn-acc)', background: 'none', border: 'none', padding: 0 }}
+                                                    onClick={() => setBarcodeFor(p)}
+                                                    title={barcodeVal}
+                                                >
+                                                    <QrCode size={11} aria-hidden="true" />
+                                                    <span className="inv-mono">{p.barcode || t('Barcode')}</span>
+                                                </button>
+                                            </td>
+                                            <td>
+                                                <div className="flex items-start gap-2.5">
+                                                    <ProductThumb
+                                                        src={p.image}
+                                                        alt={p.name}
+                                                        size={42}
+                                                        statusTone={health.tone === 'bad' ? 'bad' : health.tone === 'warn' ? 'warn' : null}
+                                                    />
+                                                    <div className="min-w-0">
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            <span className="font-bold text-sm" style={{ color: 'var(--ink)' }}>{p.name}</span>
+                                                            {p.featured && (
+                                                                <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold" style={{ background: 'var(--warn-bg)', color: 'var(--warn)' }}>
+                                                                    <Star size={9} fill="currentColor" aria-hidden="true" />
+                                                                    {t('Featured')}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {catName(p.category_id) && (
+                                                            <div className="text-[11px]" style={{ color: 'var(--mut)' }}>{catName(p.category_id)}</div>
+                                                        )}
+                                                        {pVars.length > 0 && (
+                                                            <div className="inv-var-chip-row">
+                                                                {pVars.map((v) => {
+                                                                    const vAvail = (Number(v.stock_qty) || 0) - (Number(v.reserved_qty) || 0);
+                                                                    return (
+                                                                        <span key={v.id} className={`inv-var-chip ${vAvail <= 0 ? 'is-out' : ''}`}>
+                                                                            <span>{v.name}</span>
+                                                                            <b className="sn-num">{toLocaleDigits(vAvail)}</b>
+                                                                        </span>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td>{renderStockCell(p, false)}</td>
+                                            <td>
+                                                {p.cost !== null && p.cost !== undefined && Number(p.cost) > 0 ? (
+                                                    <div>
+                                                        <div className="sn-num font-bold">{fmt(p.cost)}</div>
+                                                        <div style={{ fontSize: 10.5, color: 'var(--mut)' }}>{t('Weighted Avg')}</div>
+                                                    </div>
+                                                ) : (
+                                                    <span className="sn-num" style={{ color: 'var(--mut)' }}>—</span>
+                                                )}
+                                            </td>
+                                            <td>
+                                                <div className="sn-num font-extrabold" style={{ color: 'var(--ink)' }}>{fmt(p.price)}</div>
+                                                {margin.marginPct !== null && (
+                                                    <div className="sn-num" style={{ fontSize: 11, fontWeight: 700, color: margin.marginPct >= 15 ? 'var(--ok)' : 'var(--warn)' }}>
+                                                        {toLocaleDigits(margin.marginPct)}% {t('margin')}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td>
+                                                {canEdit ? (
+                                                    <Switch
+                                                        checked={!!p.manage_stock}
+                                                        label={t('Manage Stock')}
+                                                        onClick={() => toggle(p, 'manage_stock')}
+                                                    />
+                                                ) : (
+                                                    <span className={`sn-badge ${p.manage_stock ? 'ok' : 'neutral'}`}>{p.manage_stock ? t('ON') : t('OFF')}</span>
+                                                )}
+                                            </td>
+                                            <td>
+                                                {canEdit ? (
+                                                    <Switch
+                                                        checked={!!p.is_active}
+                                                        label={t('Active')}
+                                                        onClick={() => toggle(p, 'is_active')}
+                                                    />
+                                                ) : (
+                                                    <span className={`sn-badge ${p.is_active ? 'ok' : 'bad'}`}>{p.is_active ? t('ON') : t('OFF')}</span>
+                                                )}
+                                            </td>
+                                            <td style={{ textAlign: 'right' }}>
+                                                <div className="inline-flex items-center gap-1">
+                                                    <button
+                                                        type="button"
+                                                        className="sn-icon-btn"
+                                                        aria-label={t('Print Barcode Labels')}
+                                                        onClick={() => setBarcodeFor(p)}
+                                                    >
+                                                        <QrCode size={14} aria-hidden="true" />
+                                                    </button>
+                                                    {(canEdit || canDelete) && (
+                                                        <button
+                                                            type="button"
+                                                            data-row-menu-btn
+                                                            className="sn-icon-btn"
+                                                            aria-label={t('Actions')}
+                                                            onClick={(e) => openMenu(e, p)}
+                                                        >
+                                                            <MoreHorizontal size={15} aria-hidden="true" />
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                {/* Phone & Tablet cards (<= 1024px) */}
+                <div className="ord-mobile-list">
+                    {rows.map((p) => {
+                        const health = getStockHealth(p);
+                        const pVars = variants[p.id] || [];
+                        const margin = calcMarginSummary(p.price, p.cost);
+                        const isSel = picked.includes(p.id);
+
+                        return (
+                            <div key={p.id} className={`ord-mcard ${health.stripeClass} ${isSel ? 'is-sel' : ''}`}>
+                                <div className="ord-mcard-head">
+                                    <div className="ord-mcard-id">
+                                        <input
+                                            type="checkbox"
+                                            className="ord-mcard-chk"
+                                            checked={isSel}
+                                            onChange={() => togglePick(p.id)}
+                                            aria-label={p.name}
+                                        />
+                                        <ProductThumb
+                                            src={p.image}
+                                            alt={p.name}
+                                            size={44}
+                                            statusTone={health.tone === 'bad' ? 'bad' : health.tone === 'warn' ? 'warn' : null}
+                                        />
+                                        <div className="min-w-0">
+                                            <div className="font-bold text-sm" style={{ color: 'var(--ink)' }}>{p.name}</div>
+                                            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                                                <span className="inv-mono sn-num text-xs font-bold" style={{ color: 'var(--mut)' }}>{p.sku}</span>
+                                                <CopyButton value={p.sku} label={t('Copy SKU')} compact />
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="ord-mcard-amt">
+                                        <div className="sn-num font-extrabold text-sm" style={{ color: 'var(--ink)' }}>{fmt(p.price)}</div>
+                                        {p.cost > 0 && (
+                                            <div className="sn-num text-[11px]" style={{ color: 'var(--mut)' }}>
+                                                {t('Cost')}: {fmt(p.cost)}
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
-                            </td>
-                            <td className={TD}><div className="flex justify-center">{canEdit
-                                ? <button type="button" onClick={() => toggle(p, 'manage_stock')}><Pill on={p.manage_stock} /></button>
-                                : <Pill on={p.manage_stock} />}</div></td>
-                            <td className={TD}><div className="font-medium">{Number(p.cost || 0).toLocaleString('en-IN')}</div></td>
-                            <td className={TD}>
-                                {(p.type === 'combo' || p.has_variants) ? (
-                                    // Round 3 fix batch: a combo's or a variant
-                                    // product's own stock row carries no sellable
-                                    // units (combos are made from their parts,
-                                    // variant stock lives on the variants), so
-                                    // the row's stock figure is the derived
-                                    // Available - the same figure the order
-                                    // pickers show - not a misleading 0 with a
-                                    // stepper that adjusts a number nothing
-                                    // reads.
-                                    <div className="font-medium">{p.available}</div>
-                                ) : canEdit ? (
-                                    <div className="flex items-center gap-2">
-                                        <div className="flex items-center rounded-full bg-slate-100 p-0.5 shadow-sm">
-                                            <button type="button" aria-label={t('Decrease Stock')} className="inline-flex items-center justify-center h-6 w-6 rounded-full hover:bg-white text-sm" onClick={() => adjust(p, -1)}>−</button>
-                                            {editStockId === p.id ? (
-                                                <input type="number" min="0" autoFocus aria-label={t('Stock Qty')}
-                                                    className="w-16 rounded-full border border-primary bg-white px-1 text-center font-medium outline-none"
-                                                    value={editStockVal}
-                                                    onChange={(e) => setEditStockVal(e.target.value)}
-                                                    onFocus={(e) => e.target.select()}
-                                                    onBlur={() => commitEditStock(p)}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === 'Enter') { e.preventDefault(); commitEditStock(p); }
-                                                        if (e.key === 'Escape') { editCancelRef.current = true; setEditStockId(null); }
-                                                    }} />
-                                            ) : (
-                                                <button type="button" title={t('Click to type the stock quantity')}
-                                                    className="min-w-[2rem] rounded-full px-1 text-center font-medium hover:bg-white"
-                                                    onClick={() => beginEditStock(p)}>{p.stock_qty + (pending[p.id] || 0)}</button>
-                                            )}
-                                            <button type="button" aria-label={t('Increase Stock')} className="inline-flex items-center justify-center h-6 w-6 rounded-full hover:bg-white text-sm" onClick={() => adjust(p, 1)}>+</button>
+
+                                <div className="ord-mcard-body">
+                                    {renderStockCell(p, true)}
+
+                                    {pVars.length > 0 && (
+                                        <div className="inv-var-chip-row">
+                                            {pVars.map((v) => {
+                                                const vAvail = (Number(v.stock_qty) || 0) - (Number(v.reserved_qty) || 0);
+                                                return (
+                                                    <span key={v.id} className={`inv-var-chip ${vAvail <= 0 ? 'is-out' : ''}`}>
+                                                        <span>{v.name}</span>
+                                                        <b className="sn-num">{toLocaleDigits(vAvail)}</b>
+                                                    </span>
+                                                );
+                                            })}
                                         </div>
-                                        <button type="button" className="text-xs text-primary font-medium" onClick={() => setAdjustFor(p)}>{t('Adjust')}</button>
+                                    )}
+
+                                    {margin.marginPct !== null && (
+                                        <div className="flex items-center justify-between text-xs pt-2 border-t" style={{ borderColor: 'var(--line)' }}>
+                                            <span style={{ color: 'var(--mut)' }}>{t('Gross Margin')}</span>
+                                            <b className="sn-num" style={{ color: margin.marginPct >= 15 ? 'var(--ok)' : 'var(--warn)' }}>
+                                                {fmt(margin.profit)} ({toLocaleDigits(margin.marginPct)}%)
+                                            </b>
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="ord-mcard-foot">
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-xs font-semibold" style={{ color: 'var(--mut)' }}>{t('Active')}</span>
+                                        {canEdit ? (
+                                            <Switch checked={!!p.is_active} label={t('Active')} onClick={() => toggle(p, 'is_active')} />
+                                        ) : (
+                                            <span className={`sn-badge ${p.is_active ? 'ok' : 'bad'}`}>{p.is_active ? t('ON') : t('OFF')}</span>
+                                        )}
                                     </div>
-                                ) : (
-                                    <div className="font-medium">{p.stock_qty}</div>
-                                )}
-                                <div className="text-[11px] text-muted-foreground">{t('Reserved')}: {p.reserved_qty} · {t('Available')}: {p.available}</div>
-                            </td>
-                            <td className={TD}><div className="font-medium">{Number(p.price || 0).toLocaleString('en-IN')}</div></td>
-                            <td className={TD}>{canEdit
-                                ? <Switch checked={p.is_active} label={t('Active')} onClick={() => toggle(p, 'is_active')} />
-                                : <Pill on={p.is_active} />}</td>
-                            <td className={TD}>
-                                {(canEdit || canDelete) && (
-                                    <button type="button" data-row-menu-btn className={BTN_OUTLINE + ' h-8 px-2'} onClick={(e) => openMenu(e, p)}>•••</button>
-                                )}
-                            </td>
-                        </tr>
-                    ))}
-                    {rows.length === 0 && (
-                        <tr><td colSpan="9" className="p-8 text-center text-muted-foreground">{emptyText}</td></tr>
-                    )}
-                </tbody>
-            </table>
-        </div>
-    );
+                                    <div className="flex items-center gap-1.5">
+                                        <button type="button" className="sn-btn sm" onClick={() => setBarcodeFor(p)}>
+                                            <QrCode size={12} aria-hidden="true" />
+                                            <span>{t('Barcode')}</span>
+                                        </button>
+                                        {canEdit && (
+                                            <button type="button" className="sn-btn sm" onClick={() => setEditFor(p)}>
+                                                {t('Edit')}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            </>
+        );
+    };
 
     return (
         <AppLayout title={t('Products')}>
-            <div className="invx">
-                <div className="container mx-auto px-2 sm:px-6 py-4 sm:py-6 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <h1 className="text-2xl font-semibold tracking-tight">{t('Products')}</h1>
-                            <p className="text-sm text-muted-foreground">{t('Manage your product catalog, combos, and inventory')}</p>
+            <div className="dlv-page inv-page">
+                <PageHeader
+                    title={t('Products')}
+                    subtitle={t('Manage your product catalog, combos, variations, and real weighted cost inventory')}
+                    action={(
+                        <>
+                            {canEdit && (
+                                <button type="button" className="sn-btn" onClick={() => router.reload({ preserveScroll: true })}>
+                                    <RefreshCw size={14} aria-hidden="true" />
+                                    <span>{t('Sync Products')}</span>
+                                </button>
+                            )}
+                            {(canEdit || canExport) && (
+                                <button type="button" className="sn-btn" onClick={() => setIoOpen(true)}>
+                                    <Upload size={14} aria-hidden="true" />
+                                    <span>{t('Import / Export')}</span>
+                                </button>
+                            )}
+                            {canEdit && (
+                                <Link href="/inventory/products/create" className="sn-btn sn-btn-pri">
+                                    <Plus size={14} aria-hidden="true" />
+                                    <span>{t('Add Product')}</span>
+                                </Link>
+                            )}
+                        </>
+                    )}
+                />
+
+                {/* Unmistakable Out-of-Stock / Low-Stock Alert Strip */}
+                {(outCount > 0 || lowCount > 0) && (
+                    <div className={`dlv-alert ${outCount > 0 ? 'is-bad' : 'is-warn'}`}>
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                            {outCount > 0 ? <XOctagon size={17} aria-hidden="true" /> : <AlertTriangle size={17} aria-hidden="true" />}
+                            <span>
+                                {outCount > 0 && (
+                                    <>
+                                        <b>{toLocaleDigits(outCount)}</b> {t('products are at 0 stock (Out of Stock)')}
+                                        {lowCount > 0 ? ' · ' : ''}
+                                    </>
+                                )}
+                                {lowCount > 0 && (
+                                    <>
+                                        <b>{toLocaleDigits(lowCount)}</b> {t('products are Low Stock')}
+                                    </>
+                                )}
+                            </span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <span className={BTN_OUTLINE + ' h-9 px-3'}>{t('Guide')}</span>
-                            {canEdit && <button type="button" className={BTN_OUTLINE + ' h-9 px-3'} onClick={() => router.reload({ preserveScroll: true })}>{t('Sync Products')}</button>}
-                            {(canEdit || canExport) && <button type="button" className={BTN_OUTLINE + ' h-9 px-3'} onClick={() => setIoOpen(true)}>{t('Import / Export')}</button>}
-                            {canEdit && <Link href="/inventory/products/create" className={BTN_PRIMARY + ' h-9 px-3'}>{t('Add Product')}</Link>}
+                        <div className="flex items-center gap-2">
+                            {outCount > 0 && (
+                                <button
+                                    type="button"
+                                    className="sn-btn sm"
+                                    onClick={() => { setTab('Products'); setStockFilter(stockFilter === 'out' ? 'all' : 'out'); }}
+                                >
+                                    {stockFilter === 'out' ? t('Show All') : t('Show Stock 0')}
+                                </button>
+                            )}
+                            <Link href="/purchases/create" className="sn-btn sm pri">
+                                {t('Restock Purchase')}
+                            </Link>
                         </div>
                     </div>
+                )}
 
-                    <div className="flex gap-1 overflow-x-auto pb-1" role="tablist">
-                        {TABS.map((name) => (
-                            <button key={name} role="tab" aria-selected={tab === name} className={TAB_BTN(tab === name)} onClick={() => setTab(name)}>
-                                <span className="transition-colors">{t(name)}</span>
-                            </button>
-                        ))}
-                    </div>
+                <Tabs
+                    items={TABS.map((name) => ({
+                        key: name,
+                        label: t(name),
+                        count: name === 'Products'
+                            ? allRows.length
+                            : name === 'Inactive Products'
+                                ? inactive.length
+                                : name === 'Combo Products'
+                                    ? combos.length
+                                    : name === 'Wraps'
+                                        ? wraps.length
+                                        : name === 'Categories & Brands'
+                                            ? categories.length + brands.length
+                                            : undefined,
+                    }))}
+                    active={tab}
+                    onChange={setTab}
+                />
 
-                    {tab === 'Products' && (
-                        <div className="space-y-2 sm:space-y-4">
-                            <div className="bg-card grid w-full grid-cols-2 gap-2 rounded-xl border p-2 text-sm sm:gap-3 sm:p-3 xl:grid-cols-4">
-                                <div className="bg-muted/40 w-full rounded-lg px-3 py-2 sm:px-4 sm:py-3"><span className="text-muted-foreground text-xs">{t('Products')}</span><div className="font-semibold">{summary.products}</div></div>
-                                <div className="bg-muted/40 w-full rounded-lg px-3 py-2 sm:px-4 sm:py-3"><span className="text-muted-foreground text-xs">{t('Stock')}</span><div className="font-semibold">{summary.total_stock}</div></div>
-                                <div className="bg-muted/40 w-full rounded-lg px-3 py-2 sm:px-4 sm:py-3"><span className="text-muted-foreground text-xs">{t('Sell Value')}</span><div className="font-semibold text-emerald-600">{money(summary.sell_value)}</div></div>
-                                <div className="bg-muted/40 w-full rounded-lg px-3 py-2 sm:px-4 sm:py-3"><span className="text-muted-foreground text-xs">{t('Cost Value')}</span><div className="font-semibold text-amber-600">{money(summary.cost_value)}</div></div>
-                            </div>
-                            <div className="border-border/70 flex flex-col gap-3 border-b pb-3">
-                                <form className="flex flex-wrap items-start gap-2" onSubmit={doSearch}>
-                                    <div className="relative w-full sm:w-64">
-                                        <input aria-label={t('Search products')} className={INPUT + ' h-9 rounded-md pr-7 pl-8 text-sm'} placeholder={t('Search products by SKU or name...')} value={search} onChange={(e) => setSearch(e.target.value)} />
-                                    </div>
-                                    <button type="submit" className={BTN_OUTLINE + ' h-9 px-3'}>{t('Filter')}</button>
-                                    <button type="button" className={BTN_OUTLINE + ' h-9 px-3'} onClick={() => { setSearch(''); router.get('/inventory/products', {}, { preserveState: true }); }}>{t('Clear')}</button>
-                                </form>
-                            </div>
-                            {table(allRows, t('No products found'))}
-                            <div className="flex items-center justify-between text-sm">
-                                <span className="text-muted-foreground">{products.from || 0} – {products.to || 0} / {products.total}</span>
-                                <div className="flex gap-1">
-                                    {products.links.map((l, i) => (
-                                        <button key={i} type="button" disabled={!l.url} onClick={() => l.url && router.get(l.url, {}, { preserveState: true })}
-                                            className={`h-8 min-w-8 rounded-md border px-2 ${l.active ? 'bg-primary text-primary-foreground' : 'bg-background'} disabled:opacity-40`}
-                                            dangerouslySetInnerHTML={{ __html: l.label }} />
+                {tab === 'Products' && (
+                    <div className="space-y-4">
+                        <div className="dlv-kpi-grid">
+                            <StatCard label={t('Products')} value={fmtInt(summary.products || 0)} tone="plum" />
+                            <StatCard
+                                label={t('Total Stock')}
+                                value={fmtInt(summary.total_stock || 0)}
+                                sub={outCount > 0 ? `${toLocaleDigits(outCount)} ${t('out of stock')}` : t('Units on hand')}
+                                tone={outCount > 0 ? 'bad' : 'ok'}
+                            />
+                            <StatCard label={t('Sell Value')} value={fmt(summary.sell_value || 0)} tone="ok" />
+                            <StatCard label={t('Cost Value')} value={fmt(summary.cost_value || 0)} sub={t('Weighted Avg Basis')} tone="warn" />
+                        </div>
+
+                        <div className="ord-toolbar">
+                            <form className="flex flex-wrap items-center gap-2 flex-1" onSubmit={doSearch}>
+                                <div className="ord-search-wrap">
+                                    <Search size={15} className="ord-search-ic" aria-hidden="true" />
+                                    <input
+                                        aria-label={t('Search products')}
+                                        className="sn-input ord-search-inp"
+                                        placeholder={t('Search by product name, SKU or barcode...')}
+                                        value={search}
+                                        onChange={(e) => setSearch(e.target.value)}
+                                    />
+                                </div>
+                                <select
+                                    className="sn-select"
+                                    style={{ maxWidth: 200 }}
+                                    value={catFilter}
+                                    onChange={(e) => setCatFilter(e.target.value)}
+                                    aria-label={t('Category')}
+                                >
+                                    <option value="">{t('All categories')}</option>
+                                    {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                </select>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                    {[
+                                        ['all', t('All')],
+                                        ['out', `${t('Out of Stock')} (${toLocaleDigits(outCount)})`],
+                                        ['low', `${t('Low Stock')} (${toLocaleDigits(lowCount)})`],
+                                    ].map(([k, lbl]) => (
+                                        <button
+                                            key={k}
+                                            type="button"
+                                            className={`sn-btn sm ${stockFilter === k ? 'pri' : ''}`}
+                                            onClick={() => setStockFilter(k)}
+                                        >
+                                            {lbl}
+                                        </button>
                                     ))}
                                 </div>
+                                <button type="submit" className="sn-btn">{t('Filter')}</button>
+                                {(search || stockFilter !== 'all' || catFilter) && (
+                                    <button
+                                        type="button"
+                                        className="sn-btn"
+                                        onClick={() => {
+                                            setSearch('');
+                                            setStockFilter('all');
+                                            setCatFilter('');
+                                            router.get('/inventory/products', {}, { preserveState: true });
+                                        }}
+                                    >
+                                        {t('Clear')}
+                                    </button>
+                                )}
+                            </form>
+                        </div>
+
+                        {renderCatalogTable(shownRows, t('No products found'), t('Try clearing your search or add a new product to start tracking stock.'))}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                            <span className="sn-num" style={{ color: 'var(--mut)' }}>
+                                {toLocaleDigits(products.from || 0)} – {toLocaleDigits(products.to || 0)} / {toLocaleDigits(products.total || 0)}
+                            </span>
+                            <div className="flex gap-1">
+                                {(products.links || []).map((l, i) => (
+                                    <button
+                                        key={i}
+                                        type="button"
+                                        disabled={!l.url}
+                                        onClick={() => l.url && router.get(l.url, {}, { preserveState: true })}
+                                        className={`sn-page-btn ${l.active ? 'act' : ''}`}
+                                        dangerouslySetInnerHTML={{ __html: l.label }}
+                                    />
+                                ))}
                             </div>
                         </div>
-                    )}
+                    </div>
+                )}
 
-                    {tab === 'Inactive Products' && table(inactive, t('No inactive products'))}
+                {tab === 'Inactive Products' && renderCatalogTable(inactive, t('No inactive products'), t('Deactivated products will appear here if you pause storefront listings.'))}
 
-                    {tab === 'Combo Products' && (
+                {tab === 'Combo Products' && (
+                    combos.length === 0 ? (
+                        <div className="sn-card p-6">
+                            <EmptyState
+                                icon={Package}
+                                title={t('No combo products yet')}
+                                description={t('Set a product type to Combo when creating or editing.')}
+                            />
+                        </div>
+                    ) : (
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                             {combos.map((c) => (
-                                <div key={c.id} className="rounded-xl border bg-card p-4 space-y-2">
-                                    <div className="font-semibold">{c.name}</div>
-                                    <div className="text-xs text-muted-foreground">{c.sku} · {money(c.price)}</div>
-                                    <div className="text-sm">{t('Available')}: <b>{c.available}</b> {t('combos can be made from the parts in stock')}</div>
-                                    <div className="text-sm space-y-1">
-                                        {c.components.map((comp, i) => <div key={i} className="flex justify-between"><span>{nameOf(comp.product_id)}</span><span>× {comp.qty}</span></div>)}
-                                        {c.components.length === 0 && <div className="text-muted-foreground">{t('No components yet')}</div>}
+                                <div key={c.id} className="sn-card p-4 space-y-3">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div>
+                                            <div className="font-bold text-sm" style={{ color: 'var(--ink)' }}>{c.name}</div>
+                                            <div className="inv-mono text-xs" style={{ color: 'var(--mut)' }}>{c.sku} · {fmt(c.price)}</div>
+                                        </div>
+                                        <StockBadge item={{ stock_qty: c.available, available: c.available, alert_qty: 5 }} compact />
+                                    </div>
+                                    <div className="text-xs" style={{ color: 'var(--mut)' }}>
+                                        {t('Available')}: <b style={{ color: 'var(--ink)' }}>{toLocaleDigits(c.available)}</b> {t('combos can be made from the parts in stock')}
+                                    </div>
+                                    <div className="rounded-lg border p-2.5 space-y-1.5 text-xs" style={{ borderColor: 'var(--line)', background: 'var(--track-bg)' }}>
+                                        {c.components.map((comp, i) => (
+                                            <div key={i} className="flex justify-between gap-2">
+                                                <span className="font-semibold">{nameOf(comp.product_id)}</span>
+                                                <span className="sn-num font-bold">× {toLocaleDigits(comp.qty)}</span>
+                                            </div>
+                                        ))}
+                                        {c.components.length === 0 && <div style={{ color: 'var(--mut)' }}>{t('No components yet')}</div>}
                                     </div>
                                 </div>
                             ))}
-                            {combos.length === 0 && <div className="text-muted-foreground text-sm">{t('No combo products yet. Set a product type to Combo when creating or editing.')}</div>}
                         </div>
-                    )}
+                    )
+                )}
 
-                    {tab === 'Wraps' && table(wraps, t('No wraps yet'))}
+                {tab === 'Wraps' && renderCatalogTable(wraps, t('No wraps yet'), t('Add gift wrap or packaging items with type Wrap to track wrapping stock.'))}
 
-                    {tab === 'Variations' && <Variations allRows={allRows} variants={variants} canEdit={canEdit} canDelete={canDelete} />}
+                {tab === 'Variations' && <Variations allRows={allRows} variants={variants} canEdit={canEdit} canDelete={canDelete} onBarcode={(p) => setBarcodeFor(p)} />}
 
-                    {tab === 'Categories & Brands' && <Taxonomy categories={categories} brands={brands} canEdit={canEdit} canDelete={canDelete} />}
-                </div>
+                {tab === 'Categories & Brands' && <Taxonomy categories={categories} brands={brands} canEdit={canEdit} canDelete={canDelete} />}
             </div>
 
             {menu && createPortal((
-                <div data-row-menu className="fixed z-50 w-44 rounded-md border bg-white p-1 shadow-md text-sm"
-                    style={{ right: menu.right, top: menu.top, bottom: menu.bottom }}>
-                    {canEdit && <button type="button" className="block w-full rounded px-2 py-1.5 text-left hover:bg-accent" onClick={() => { setEditFor(menu.p); setMenu(null); }}>{t('Edit')}</button>}
-                    {canEdit && <button type="button" className="block w-full rounded px-2 py-1.5 text-left hover:bg-accent" onClick={() => { router.post(`/inventory/products/${menu.p.id}/copy`, {}, { preserveScroll: true }); setMenu(null); }}>{t('Copy')}</button>}
-                    {canEdit && <button type="button" className="block w-full rounded px-2 py-1.5 text-left hover:bg-accent" onClick={() => { setTab('Variations'); setMenu(null); }}>{t('Variant')}</button>}
-                    {canDelete && <button type="button" className="block w-full rounded px-2 py-1.5 text-left text-red-600 hover:bg-red-50" onClick={async () => { const p = menu.p; setMenu(null); if (await confirmDialog(t('Delete this product?'))) router.delete(`/inventory/products/${p.id}`, { preserveScroll: true }); }}>{t('Delete')}</button>}
+                <div
+                    data-row-menu
+                    className="fixed z-50 w-48 rounded-xl border p-1.5 shadow-lg text-sm"
+                    style={{ right: menu.right, top: menu.top, bottom: menu.bottom, background: 'var(--card)', borderColor: 'var(--line)', color: 'var(--ink)' }}
+                >
+                    {canEdit && (
+                        <button type="button" className="block w-full rounded-lg px-2.5 py-2 text-left font-medium hover:bg-black/5 cursor-pointer" onClick={() => { setEditFor(menu.p); setMenu(null); }}>
+                            {t('Edit')}
+                        </button>
+                    )}
+                    {canEdit && (
+                        <button type="button" className="block w-full rounded-lg px-2.5 py-2 text-left font-medium hover:bg-black/5 cursor-pointer" onClick={() => { router.post(`/inventory/products/${menu.p.id}/copy`, {}, { preserveScroll: true }); setMenu(null); }}>
+                            {t('Copy')}
+                        </button>
+                    )}
+                    {canEdit && (
+                        <button type="button" className="block w-full rounded-lg px-2.5 py-2 text-left font-medium hover:bg-black/5 cursor-pointer" onClick={() => { setTab('Variations'); setMenu(null); }}>
+                            {t('Variant')}
+                        </button>
+                    )}
+                    <button type="button" className="block w-full rounded-lg px-2.5 py-2 text-left font-medium hover:bg-black/5 cursor-pointer" onClick={() => { setBarcodeFor(menu.p); setMenu(null); }}>
+                        {t('Print Barcode Labels')}
+                    </button>
+                    {canDelete && (
+                        <button
+                            type="button"
+                            className="block w-full rounded-lg px-2.5 py-2 text-left font-semibold cursor-pointer"
+                            style={{ color: 'var(--bad)' }}
+                            onClick={async () => {
+                                const p = menu.p;
+                                setMenu(null);
+                                if (await confirmDialog(t('Delete this product?'))) {
+                                    router.delete(`/inventory/products/${p.id}`, { preserveScroll: true });
+                                }
+                            }}
+                        >
+                            {t('Delete')}
+                        </button>
+                    )}
                 </div>
             ), document.body)}
 
-            {editFor && <EditModal product={editFor} categories={categories} brands={brands} allProducts={allProducts}
-                productVariants={variants[editFor.id] || []}
-                initialComponents={(combos.find((c) => c.id === editFor.id) || {}).components || []} close={() => setEditFor(null)} />}
+            {editFor && (
+                <EditModal
+                    product={editFor}
+                    categories={categories}
+                    brands={brands}
+                    allProducts={allProducts}
+                    productVariants={variants[editFor.id] || []}
+                    initialComponents={(combos.find((c) => c.id === editFor.id) || {}).components || []}
+                    close={() => setEditFor(null)}
+                />
+            )}
             {adjustFor && <AdjustModal product={adjustFor} close={() => setAdjustFor(null)} />}
+            {barcodeFor && (
+                <BarcodeModal
+                    product={barcodeFor}
+                    variants={variants[barcodeFor.id] || []}
+                    close={() => setBarcodeFor(null)}
+                />
+            )}
             {ioOpen && <ImportExportModal close={() => setIoOpen(false)} canEdit={canEdit} canExport={canExport} />}
         </AppLayout>
     );
 }
 
 function VariantRow({ v, canEdit = true, canDelete = true }) {
-    // Z4-M1: an existing variant can be corrected in place - name and
-    // price are plain field saves; a stock correction is sent as a
-    // delta and booked in the Stock Ledger by the server (never a
-    // silent overwrite), so a variant with orders stays correctable.
     const [editing, setEditing] = useState(false);
     const [name, setName] = useState(v.name);
     const [price, setPrice] = useState(v.price ?? '');
@@ -365,55 +856,112 @@ function VariantRow({ v, canEdit = true, canDelete = true }) {
             reason: 'Manual Adjustment',
         }, { preserveScroll: true, onSuccess: () => setEditing(false) });
     };
+    const avail = (Number(v.stock_qty) || 0) - (Number(v.reserved_qty) || 0);
+
     return (
-        <div className="border-t pt-2">
-            <div className="flex items-center justify-between text-sm">
-                <span>{v.name}</span>
-                <span className="text-muted-foreground">{v.sku || ''} · {v.price ? money(v.price) : ''} · {t('Stock')}: {v.stock_qty} · {t('Reserved')}: {v.reserved_qty} · {t('Available')}: {v.stock_qty - v.reserved_qty}</span>
-                <span className="flex items-center gap-3">
-                    {canEdit && <button type="button" className="text-xs text-primary font-medium" onClick={open}>{t('Edit')}</button>}
-                    {canDelete && <button type="button" className="text-xs text-red-600" onClick={() => router.delete(`/inventory/variants/${v.id}`, { preserveScroll: true })}>{t('Delete')}</button>}
-                </span>
+        <div className="border-t pt-2.5" style={{ borderColor: 'var(--line)' }}>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold" style={{ color: 'var(--ink)' }}>{v.name}</span>
+                    {v.sku && <span className="inv-mono text-xs" style={{ color: 'var(--mut)' }}>{v.sku}</span>}
+                </div>
+                <div className="flex items-center gap-3 flex-wrap">
+                    <StockBadge item={{ stock_qty: v.stock_qty, reserved_qty: v.reserved_qty, available: avail, alert_qty: 5 }} compact />
+                    {v.price && <b className="sn-num">{fmt(v.price)}</b>}
+                    <span className="flex items-center gap-2">
+                        {canEdit && (
+                            <button type="button" className="text-xs font-bold cursor-pointer" style={{ color: 'var(--sn-acc)', background: 'none', border: 'none', padding: 0 }} onClick={open}>
+                                {t('Edit')}
+                            </button>
+                        )}
+                        {canDelete && (
+                            <button type="button" className="text-xs font-semibold cursor-pointer" style={{ color: 'var(--bad)', background: 'none', border: 'none', padding: 0 }} onClick={() => router.delete(`/inventory/variants/${v.id}`, { preserveScroll: true })}>
+                                {t('Delete')}
+                            </button>
+                        )}
+                    </span>
+                </div>
             </div>
             {editing && canEdit && (
-                <div className="mt-2 space-y-2">
+                <div className="mt-2.5 space-y-2 rounded-lg border p-3" style={{ borderColor: 'var(--line)', background: 'var(--track-bg)' }}>
                     <div className="flex flex-wrap gap-2">
-                        <input className={INPUT + ' flex-1 min-w-[160px]'} placeholder={t('e.g. Size: L / Color: Red')} value={name} onChange={(e) => setName(e.target.value)} />
-                        <input className={INPUT + ' w-28'} type="number" placeholder={t('Price')} value={price} onChange={(e) => setPrice(e.target.value)} />
-                        <input className={INPUT + ' w-28'} type="number" placeholder="+5 / -3" value={delta} onChange={(e) => setDelta(e.target.value)} />
-                        <button type="button" className={BTN_PRIMARY + ' h-10'} onClick={save}>{t('Save')}</button>
-                        <button type="button" className={BTN_OUTLINE + ' h-10'} onClick={() => setEditing(false)}>{t('Cancel')}</button>
+                        <input className="sn-input flex-1 min-w-[160px]" placeholder={t('e.g. Size: L / Color: Red')} value={name} onChange={(e) => setName(e.target.value)} />
+                        <input className="sn-input w-28 sn-num" type="number" placeholder={t('Price')} value={price} onChange={(e) => setPrice(e.target.value)} />
+                        <input className="sn-input w-28 sn-num" type="number" placeholder="+5 / -3" value={delta} onChange={(e) => setDelta(e.target.value)} />
+                        <button type="button" className="sn-btn sn-btn-pri" onClick={save}>{t('Save')}</button>
+                        <button type="button" className="sn-btn" onClick={() => setEditing(false)}>{t('Cancel')}</button>
                     </div>
-                    <div className="text-xs text-muted-foreground">{t('Use + for stock in, − for stock out. Every adjustment is written to the Stock Ledger.')}</div>
+                    <div className="text-xs" style={{ color: 'var(--mut)' }}>{t('Use + for stock in, − for stock out. Every adjustment is written to the Stock Ledger.')}</div>
                 </div>
             )}
         </div>
     );
 }
 
-function Variations({ allRows, variants, canEdit = true, canDelete = true }) {
+function Variations({ allRows, variants, canEdit = true, canDelete = true, onBarcode }) {
     const [formFor, setFormFor] = useState(null);
     const [vname, setVname] = useState('');
     const [vprice, setVprice] = useState('');
     const [vstock, setVstock] = useState(0);
+
+    if (allRows.length === 0) {
+        return (
+            <div className="sn-card p-6">
+                <EmptyState icon={Tag} title={t('No products yet')} description={t('Add a product first to manage size and color variants.')} />
+            </div>
+        );
+    }
+
     return (
         <div className="space-y-3">
             {allRows.map((p) => (
-                <div key={p.id} className="rounded-xl border bg-card p-4 space-y-2">
-                    <div className="flex items-center justify-between">
-                        <div className="font-semibold text-sm">{p.name} <span className="text-muted-foreground font-normal">({p.sku})</span></div>
-                        {canEdit && <button type="button" className="text-xs text-primary font-medium" onClick={() => setFormFor(formFor === p.id ? null : p.id)}>+ {t('Add Variant')}</button>}
+                <div key={p.id} className="sn-card p-4 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                            <ProductThumb src={p.image} alt={p.name} size={34} />
+                            <div>
+                                <div className="font-bold text-sm" style={{ color: 'var(--ink)' }}>{p.name}</div>
+                                <div className="inv-mono text-xs" style={{ color: 'var(--mut)' }}>{p.sku}</div>
+                            </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <button type="button" className="sn-btn sm" onClick={() => onBarcode(p)}>
+                                <QrCode size={12} aria-hidden="true" />
+                                <span>{t('Barcode')}</span>
+                            </button>
+                            {canEdit && (
+                                <button type="button" className="sn-btn sm pri" onClick={() => setFormFor(formFor === p.id ? null : p.id)}>
+                                    <Plus size={12} aria-hidden="true" />
+                                    <span>{t('Add Variant')}</span>
+                                </button>
+                            )}
+                        </div>
                     </div>
                     {(variants[p.id] || []).map((v) => (
                         <VariantRow key={v.id} v={v} canEdit={canEdit} canDelete={canDelete} />
                     ))}
-                    {(variants[p.id] || []).length === 0 && <div className="text-xs text-muted-foreground">{t('No variants')}</div>}
+                    {(variants[p.id] || []).length === 0 && (
+                        <div className="text-xs pt-1" style={{ color: 'var(--mut)' }}>{t('No variants')}</div>
+                    )}
                     {formFor === p.id && canEdit && (
-                        <div className="flex flex-wrap gap-2 border-t pt-3">
-                            <input className={INPUT + ' flex-1 min-w-[160px]'} placeholder={t('e.g. Size: L / Color: Red')} value={vname} onChange={(e) => setVname(e.target.value)} />
-                            <input className={INPUT + ' w-28'} type="number" placeholder={t('Price')} value={vprice} onChange={(e) => setVprice(e.target.value)} />
-                            <input className={INPUT + ' w-24'} type="number" placeholder={t('Stock')} value={vstock} onChange={(e) => setVstock(e.target.value)} />
-                            <button type="button" className={BTN_PRIMARY + ' h-10'} onClick={() => { if (vname.trim()) { router.post(`/inventory/products/${p.id}/variants`, { name: vname.trim(), price: vprice || null, stock_qty: vstock }, { preserveScroll: true }); setVname(''); setVprice(''); setVstock(0); } }}>{t('Add')}</button>
+                        <div className="flex flex-wrap gap-2 border-t pt-3" style={{ borderColor: 'var(--line)' }}>
+                            <input className="sn-input flex-1 min-w-[160px]" placeholder={t('e.g. Size: L / Color: Red')} value={vname} onChange={(e) => setVname(e.target.value)} />
+                            <input className="sn-input w-28 sn-num" type="number" placeholder={t('Price')} value={vprice} onChange={(e) => setVprice(e.target.value)} />
+                            <input className="sn-input w-24 sn-num" type="number" placeholder={t('Stock')} value={vstock} onChange={(e) => setVstock(e.target.value)} />
+                            <button
+                                type="button"
+                                className="sn-btn sn-btn-pri"
+                                onClick={() => {
+                                    if (vname.trim()) {
+                                        router.post(`/inventory/products/${p.id}/variants`, { name: vname.trim(), price: vprice || null, stock_qty: vstock }, { preserveScroll: true });
+                                        setVname('');
+                                        setVprice('');
+                                        setVstock(0);
+                                    }
+                                }}
+                            >
+                                {t('Add')}
+                            </button>
                         </div>
                     )}
                 </div>
@@ -425,35 +973,91 @@ function Variations({ allRows, variants, canEdit = true, canDelete = true }) {
 function Taxonomy({ categories, brands, canEdit = true, canDelete = true }) {
     const [cat, setCat] = useState('');
     const [brand, setBrand] = useState('');
+
     return (
         <div className="grid gap-4 sm:grid-cols-2">
-            <div className="rounded-xl border bg-card p-4 space-y-3">
-                <div className="font-semibold">{t('Categories')} ({categories.length})</div>
+            <div className="sn-card p-4 space-y-3">
+                <div className="font-bold text-sm" style={{ color: 'var(--ink)' }}>
+                    {t('Categories')} ({toLocaleDigits(categories.length)})
+                </div>
+                {categories.length === 0 && <div className="text-xs" style={{ color: 'var(--mut)' }}>{t('No categories yet')}</div>}
                 {categories.map((c) => (
-                    <div key={c.id} className="flex items-center justify-between text-sm border-t pt-2">
-                        <span>{c.name}</span>
-                        {canDelete && <button type="button" className="text-xs text-red-600" onClick={async () => { if (await confirmDialog(t('Delete this category?'))) router.delete(`/inventory/categories/${c.id}`, { preserveScroll: true }); }}>{t('Delete')}</button>}
+                    <div key={c.id} className="flex items-center justify-between text-sm border-t pt-2.5" style={{ borderColor: 'var(--line)' }}>
+                        <span className="font-medium">{c.name}</span>
+                        {canDelete && (
+                            <button
+                                type="button"
+                                className="text-xs font-semibold cursor-pointer"
+                                style={{ color: 'var(--bad)', background: 'none', border: 'none', padding: 0 }}
+                                onClick={async () => {
+                                    if (await confirmDialog(t('Delete this category?'))) {
+                                        router.delete(`/inventory/categories/${c.id}`, { preserveScroll: true });
+                                    }
+                                }}
+                            >
+                                {t('Delete')}
+                            </button>
+                        )}
                     </div>
                 ))}
                 {canEdit && (
-                    <div className="flex gap-2">
-                        <input className={INPUT} placeholder={t('New category')} value={cat} onChange={(e) => setCat(e.target.value)} />
-                        <button type="button" className={BTN_PRIMARY + ' h-10'} onClick={() => { if (cat.trim()) { router.post('/inventory/categories', { name: cat.trim() }, { preserveScroll: true }); setCat(''); } }}>{t('Add')}</button>
+                    <div className="flex gap-2 pt-2 border-t" style={{ borderColor: 'var(--line)' }}>
+                        <input className="sn-input flex-1" placeholder={t('New category')} value={cat} onChange={(e) => setCat(e.target.value)} />
+                        <button
+                            type="button"
+                            className="sn-btn sn-btn-pri"
+                            onClick={() => {
+                                if (cat.trim()) {
+                                    router.post('/inventory/categories', { name: cat.trim() }, { preserveScroll: true });
+                                    setCat('');
+                                }
+                            }}
+                        >
+                            {t('Add')}
+                        </button>
                     </div>
                 )}
             </div>
-            <div className="rounded-xl border bg-card p-4 space-y-3">
-                <div className="font-semibold">{t('Brands')} ({brands.length})</div>
+
+            <div className="sn-card p-4 space-y-3">
+                <div className="font-bold text-sm" style={{ color: 'var(--ink)' }}>
+                    {t('Brands')} ({toLocaleDigits(brands.length)})
+                </div>
+                {brands.length === 0 && <div className="text-xs" style={{ color: 'var(--mut)' }}>{t('No brands yet')}</div>}
                 {brands.map((b) => (
-                    <div key={b.id} className="flex items-center justify-between text-sm border-t pt-2">
-                        <span>{b.name}</span>
-                        {canDelete && <button type="button" className="text-xs text-red-600" onClick={async () => { if (await confirmDialog(t('Delete this brand?'))) router.delete(`/inventory/brands/${b.id}`, { preserveScroll: true }); }}>{t('Delete')}</button>}
+                    <div key={b.id} className="flex items-center justify-between text-sm border-t pt-2.5" style={{ borderColor: 'var(--line)' }}>
+                        <span className="font-medium">{b.name}</span>
+                        {canDelete && (
+                            <button
+                                type="button"
+                                className="text-xs font-semibold cursor-pointer"
+                                style={{ color: 'var(--bad)', background: 'none', border: 'none', padding: 0 }}
+                                onClick={async () => {
+                                    if (await confirmDialog(t('Delete this brand?'))) {
+                                        router.delete(`/inventory/brands/${b.id}`, { preserveScroll: true });
+                                    }
+                                }}
+                            >
+                                {t('Delete')}
+                            </button>
+                        )}
                     </div>
                 ))}
                 {canEdit && (
-                    <div className="flex gap-2">
-                        <input className={INPUT} placeholder={t('New brand')} value={brand} onChange={(e) => setBrand(e.target.value)} />
-                        <button type="button" className={BTN_PRIMARY + ' h-10'} onClick={() => { if (brand.trim()) { router.post('/inventory/brands', { name: brand.trim() }, { preserveScroll: true }); setBrand(''); } }}>{t('Add')}</button>
+                    <div className="flex gap-2 pt-2 border-t" style={{ borderColor: 'var(--line)' }}>
+                        <input className="sn-input flex-1" placeholder={t('New brand')} value={brand} onChange={(e) => setBrand(e.target.value)} />
+                        <button
+                            type="button"
+                            className="sn-btn sn-btn-pri"
+                            onClick={() => {
+                                if (brand.trim()) {
+                                    router.post('/inventory/brands', { name: brand.trim() }, { preserveScroll: true });
+                                    setBrand('');
+                                }
+                            }}
+                        >
+                            {t('Add')}
+                        </button>
                     </div>
                 )}
             </div>
@@ -462,28 +1066,24 @@ function Taxonomy({ categories, brands, canEdit = true, canDelete = true }) {
 }
 
 function VariantPriceRow({ v }) {
-    // Z4-M1: the product Edit form loads the product's variants and
-    // saves a corrected price per row (its own PATCH - the product
-    // form itself carries no variant fields). Stock is not editable
-    // here: corrections go through the Variations tab's ledger path.
     const [price, setPrice] = useState(v.price ?? '');
     const dirty = String(price) !== String(v.price ?? '');
     const save = () => router.patch(`/inventory/variants/${v.id}`, {
         name: v.name, sku: v.sku || null, price: price === '' ? null : price, cost: v.cost ?? null,
     }, { preserveScroll: true });
+
     return (
         <div className="flex items-center gap-2 text-sm">
-            <span className="flex-1">{v.name} <span className="text-muted-foreground">· {t('Stock')}: {v.stock_qty}</span></span>
-            <input className={INPUT + ' w-28'} type="number" placeholder={t('Price')} value={price} onChange={(e) => setPrice(e.target.value)} />
-            <button type="button" className={BTN_OUTLINE + ' h-9 px-3'} disabled={!dirty} onClick={save}>{t('Save')}</button>
+            <span className="flex-1">
+                {v.name} <span style={{ color: 'var(--mut)' }}>· {t('Stock')}: {toLocaleDigits(v.stock_qty)}</span>
+            </span>
+            <input className="sn-input w-28 sn-num" type="number" placeholder={t('Price')} value={price} onChange={(e) => setPrice(e.target.value)} />
+            <button type="button" className="sn-btn sm" disabled={!dirty} onClick={save}>{t('Save')}</button>
         </div>
     );
 }
 
 function EditModal({ product, categories, brands, close, allProducts = [], initialComponents = [], productVariants = [] }) {
-    // NOTE: submit via POST + _method spoofing - PHP cannot parse a
-    // multipart/form-data body on a real PATCH request (the name field
-    // would arrive empty), so forceFormData must go through POST.
     const { data, setData, post, processing, errors } = useForm({
         _method: 'PATCH',
         name: product.name, sku: product.sku, barcode: product.barcode || '', price: product.price, cost: product.cost || '',
@@ -495,37 +1095,55 @@ function EditModal({ product, categories, brands, close, allProducts = [], initi
         shipping_note: product.shipping_note || '', admin_note: product.admin_note || '',
         warranty_policy: product.warranty_policy || '', warranty_coverage: product.warranty_coverage || '',
         gallery: product.gallery || [], image: null, remove_image: false,
-        // Combo recipe editing (K-M3): seeded from the combo's stored
-        // components; components_present tells the server this submit
-        // carries the recipe (an empty list then really means "clear").
         components: initialComponents.map((c) => ({ product_id: c.product_id, qty: c.qty })), components_present: 1,
     });
-    const submit = (e) => { e.preventDefault(); post(`/inventory/products/${product.id}`, { forceFormData: true, onSuccess: close }); };
+    const submit = (e) => {
+        e.preventDefault();
+        post(`/inventory/products/${product.id}`, { forceFormData: true, onSuccess: close });
+    };
+
     return (
         <div className="overlay" onClick={close}>
-            <div className="modal invx" style={{ maxWidth: 980, width: '94vw', maxHeight: '92vh', overflowY: 'auto', padding: 0 }} onClick={(e) => e.stopPropagation()}>
-                <div className="flex items-center justify-between px-5 py-4 border-b">
-                    <div className="text-lg font-semibold">{t('Edit Product')} - {product.name}</div>
-                    <button type="button" className="text-xl leading-none" onClick={close}>×</button>
+            <div className="modal sn-modal" style={{ maxWidth: 980, width: '94vw', maxHeight: '92vh', padding: 0 }} onClick={(e) => e.stopPropagation()}>
+                <div className="sn-modal-head">
+                    <div>
+                        <h3 className="sn-modal-title">{t('Edit Product')}</h3>
+                        <div className="sn-modal-sub">{product.name} ({product.sku})</div>
+                    </div>
+                    <button type="button" className="sn-icon-btn" onClick={close} aria-label={t('Close')}>
+                        <X size={16} aria-hidden="true" />
+                    </button>
                 </div>
-                <form onSubmit={submit} className="p-5">
+                <form onSubmit={submit} className="sn-modal-body space-y-4">
                     {Object.keys(errors).length > 0 && (
-                        <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                            {Object.values(errors)[0]}
-                        </div>
+                        <div className="dlv-alert is-bad">{Object.values(errors)[0]}</div>
                     )}
-                    <ProductFields data={data} setData={setData} categories={categories} brands={brands} forEdit readiness={{ score: product.ai_score, missing: product.ai_missing }}
-                        allProducts={allProducts} components={data.components} setComponents={(v) => setData('components', v)} selfId={product.id} currentImage={product.image} />
+                    <ProductFields
+                        data={data}
+                        setData={setData}
+                        categories={categories}
+                        brands={brands}
+                        forEdit
+                        readiness={{ score: product.ai_score, missing: product.ai_missing }}
+                        allProducts={allProducts}
+                        components={data.components}
+                        setComponents={(v) => setData('components', v)}
+                        selfId={product.id}
+                        currentImage={product.image}
+                    />
                     {productVariants.length > 0 && (
-                        <div className="mt-5 border-t pt-4 space-y-2">
-                            <div className="font-semibold text-sm">{t('Variants')}</div>
+                        <div className="sn-card p-4 space-y-2.5">
+                            <div className="font-bold text-sm">{t('Variants')}</div>
                             {productVariants.map((v) => <VariantPriceRow key={v.id} v={v} />)}
-                            <div className="text-xs text-muted-foreground">{t('To correct a variant stock, use the Variations tab - stock changes are written to the Stock Ledger.')}</div>
+                            <div className="text-xs" style={{ color: 'var(--mut)' }}>{t('To correct a variant stock, use the Variations tab - stock changes are written to the Stock Ledger.')}</div>
                         </div>
                     )}
-                    <div className="flex items-center justify-end gap-2 mt-5">
-                        <button type="button" className={BTN_OUTLINE} onClick={close}>{t('Cancel')}</button>
-                        <button type="submit" className={BTN_PRIMARY} disabled={processing}>{t('Save Changes')}</button>
+                    <div className="flex items-center justify-end gap-2 pt-2">
+                        <button type="button" className="sn-btn" onClick={close}>{t('Cancel')}</button>
+                        <button type="submit" className="sn-btn sn-btn-pri" disabled={processing}>
+                            <CheckCircle2 size={14} aria-hidden="true" />
+                            <span>{t('Save Changes')}</span>
+                        </button>
                     </div>
                 </form>
             </div>
@@ -535,31 +1153,51 @@ function EditModal({ product, categories, brands, close, allProducts = [], initi
 
 function ImportExportModal({ close, canEdit = true, canExport = true }) {
     const { data, setData, post, processing, errors } = useForm({ file: null });
-    const submit = (e) => { e.preventDefault(); post('/inventory/products/import', { forceFormData: true, onSuccess: close }); };
+    const submit = (e) => {
+        e.preventDefault();
+        post('/inventory/products/import', { forceFormData: true, onSuccess: close });
+    };
+
     return (
         <div className="overlay" onClick={close}>
-            <div className="modal invx" style={{ maxWidth: 560, width: '94vw', maxHeight: '92vh', overflowY: 'auto', padding: 0 }} onClick={(e) => e.stopPropagation()}>
-                <div className="flex items-center justify-between px-5 py-4 border-b">
-                    <div className="text-lg font-semibold">{t('Import / Export')}</div>
-                    <button type="button" className="text-xl leading-none" onClick={close}>×</button>
+            <div className="modal sn-modal" style={{ maxWidth: 560, width: '94vw', padding: 0 }} onClick={(e) => e.stopPropagation()}>
+                <div className="sn-modal-head">
+                    <h3 className="sn-modal-title">{t('Import / Export')}</h3>
+                    <button type="button" className="sn-icon-btn" onClick={close} aria-label={t('Close')}>
+                        <X size={16} aria-hidden="true" />
+                    </button>
                 </div>
-                <div className="p-5 space-y-5">
+                <div className="sn-modal-body space-y-5">
                     {canEdit && (
                         <form onSubmit={submit} className="space-y-3">
-                            <div className="font-semibold text-sm">{t('Import products')}</div>
-                            <input type="file" accept=".xlsx,.xls,.csv" className={INPUT} onChange={(e) => setData('file', e.target.files[0] || null)} />
-                            {errors.file && <div className="text-sm text-red-600">{errors.file}</div>}
-                            <div className="text-sm text-muted-foreground">{t('Name your product photos by SKU (like SP-001.jpg) and upload them all at once to the import-images folder on your server. Then either paste the photo link in the sheet, or leave it blank - the photo is matched by SKU on its own. Extra photos: SP-001_1.jpg, SP-001_2.jpg.')}</div>
-                            <button type="submit" className={BTN_PRIMARY + ' h-9 px-3'} disabled={processing || !data.file}>{t('Import')}</button>
+                            <div className="font-bold text-sm">{t('Import products')}</div>
+                            <input type="file" accept=".xlsx,.xls,.csv" className="sn-input" onChange={(e) => setData('file', e.target.files[0] || null)} />
+                            {errors.file && <div className="text-sm" style={{ color: 'var(--bad)' }}>{errors.file}</div>}
+                            <div className="text-xs leading-relaxed" style={{ color: 'var(--mut)' }}>
+                                {t('Name your product photos by SKU (like SP-001.jpg) and upload them all at once to the import-images folder on your server. Then either paste the photo link in the sheet, or leave it blank - the photo is matched by SKU on its own. Extra photos: SP-001_1.jpg, SP-001_2.jpg.')}
+                            </div>
+                            <button type="submit" className="sn-btn sn-btn-pri" disabled={processing || !data.file}>
+                                <Upload size={14} aria-hidden="true" />
+                                <span>{t('Import')}</span>
+                            </button>
                         </form>
                     )}
                     {canExport && (
-                        <div className="border-t pt-4 space-y-2">
-                            <div className="font-semibold text-sm">{t('Export & template')}</div>
+                        <div className="border-t pt-4 space-y-2.5" style={{ borderColor: 'var(--line)' }}>
+                            <div className="font-bold text-sm">{t('Export & template')}</div>
                             <div className="flex flex-wrap gap-2">
-                                <a className={BTN_OUTLINE + ' h-9 px-3 inline-flex items-center'} href="/inventory/products/export?format=xlsx">{t('Export Excel')}</a>
-                                <a className={BTN_OUTLINE + ' h-9 px-3 inline-flex items-center'} href="/inventory/products/export?format=csv">{t('Export CSV')}</a>
-                                <a className={BTN_OUTLINE + ' h-9 px-3 inline-flex items-center'} href="/inventory/products/template">{t('Download template')}</a>
+                                <a className="sn-btn" href="/inventory/products/export?format=xlsx">
+                                    <Download size={13} aria-hidden="true" />
+                                    <span>{t('Export Excel')}</span>
+                                </a>
+                                <a className="sn-btn" href="/inventory/products/export?format=csv">
+                                    <Download size={13} aria-hidden="true" />
+                                    <span>{t('Export CSV')}</span>
+                                </a>
+                                <a className="sn-btn" href="/inventory/products/template">
+                                    <Download size={13} aria-hidden="true" />
+                                    <span>{t('Download template')}</span>
+                                </a>
                             </div>
                         </div>
                     )}
@@ -573,27 +1211,51 @@ function AdjustModal({ product, close }) {
     const [delta, setDelta] = useState('');
     const [reason, setReason] = useState('Manual Adjustment');
     const [note, setNote] = useState('');
+    const dNum = parseInt(delta, 10);
+    const afterStock = Number.isNaN(dNum) ? (product.stock_qty || 0) : Math.max(0, (product.stock_qty || 0) + dNum);
+
     const submit = () => {
-        const d = parseInt(delta, 10);
-        if (!d) return;
-        router.post(`/inventory/products/${product.id}/adjust`, { delta: d, reason, note }, { preserveScroll: true, onSuccess: close });
+        if (!dNum) return;
+        router.post(`/inventory/products/${product.id}/adjust`, { delta: dNum, reason, note }, { preserveScroll: true, onSuccess: close });
     };
+
     return (
         <div className="overlay" onClick={close}>
-            <div className="modal invx" style={{ maxWidth: 440, width: '92vw', padding: 0 }} onClick={(e) => e.stopPropagation()}>
-                <div className="flex items-center justify-between px-5 py-4 border-b">
-                    <div className="text-lg font-semibold">{t('Adjust Stock')} - {product.name}</div>
-                    <button type="button" className="text-xl leading-none" onClick={close}>×</button>
-                </div>
-                <div className="p-5 space-y-3">
-                    <div className="text-sm text-muted-foreground">{t('Current stock')}: <b className="text-foreground">{product.stock_qty}</b> · {t('Use + for stock in, − for stock out. Every adjustment is written to the Stock Ledger.')}</div>
-                    <input className={INPUT} type="number" placeholder="+10 / -5" value={delta} onChange={(e) => setDelta(e.target.value)} />
-                    <input className={INPUT} placeholder={t('Reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
-                    <input className={INPUT} placeholder={t('Note')} value={note} onChange={(e) => setNote(e.target.value)} />
-                    <div className="flex items-center justify-end gap-2">
-                        <button type="button" className={BTN_OUTLINE} onClick={close}>{t('Cancel')}</button>
-                        <button type="button" className={BTN_PRIMARY} onClick={submit}>{t('Save Adjustment')}</button>
+            <div className="modal sn-modal" style={{ maxWidth: 460, width: '92vw', padding: 0 }} onClick={(e) => e.stopPropagation()}>
+                <div className="sn-modal-head">
+                    <div className="flex items-center gap-2">
+                        <span className="inv-modal-ic"><ArrowUpDown size={16} aria-hidden="true" /></span>
+                        <div>
+                            <h3 className="sn-modal-title">{t('Adjust Stock')}</h3>
+                            <div className="sn-modal-sub">{product.name}</div>
+                        </div>
                     </div>
+                    <button type="button" className="sn-icon-btn" onClick={close} aria-label={t('Close')}>
+                        <X size={16} aria-hidden="true" />
+                    </button>
+                </div>
+                <div className="sn-modal-body space-y-3">
+                    <div className="rounded-lg border p-3 flex items-center justify-between text-xs" style={{ borderColor: 'var(--line)', background: 'var(--track-bg)' }}>
+                        <span>{t('Current stock')}: <b className="sn-num text-sm">{toLocaleDigits(product.stock_qty)}</b></span>
+                        <span>{t('After adjustment')}: <b className="sn-num text-sm" style={{ color: afterStock === 0 ? 'var(--bad)' : 'var(--ok)' }}>{toLocaleDigits(afterStock)}</b></span>
+                    </div>
+                    <div className="text-xs" style={{ color: 'var(--mut)' }}>{t('Use + for stock in, − for stock out. Every adjustment is written to the Stock Ledger.')}</div>
+                    <div className="inv-field">
+                        <label className="inv-label">{t('Quantity Change')}</label>
+                        <input className="sn-input sn-num" type="number" placeholder="+10 / -5" value={delta} onChange={(e) => setDelta(e.target.value)} />
+                    </div>
+                    <div className="inv-field">
+                        <label className="inv-label">{t('Reason')}</label>
+                        <input className="sn-input" placeholder={t('Reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
+                    </div>
+                    <div className="inv-field">
+                        <label className="inv-label">{t('Note')}</label>
+                        <input className="sn-input" placeholder={t('Note')} value={note} onChange={(e) => setNote(e.target.value)} />
+                    </div>
+                </div>
+                <div className="sn-modal-foot">
+                    <button type="button" className="sn-btn" onClick={close}>{t('Cancel')}</button>
+                    <button type="button" className="sn-btn sn-btn-pri" disabled={!dNum} onClick={submit}>{t('Save Adjustment')}</button>
                 </div>
             </div>
         </div>

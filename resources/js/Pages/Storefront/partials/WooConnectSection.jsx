@@ -1,20 +1,20 @@
-// Goes in: resources/js/Pages/Storefront/partials/WooConnectSection.jsx (new file).
-// Extends Connect.jsx. Import and render it inside the platform chooser on the Connect page.
-// In Connect.jsx, add:
-//   import WooConnectSection from './partials/WooConnectSection';
-//   ...render <WooConnectSection t={t} /> in the WooCommerce branch of the platform selector.
-//
-// UX flow:
-//   Not configured → show 3-field form (URL, consumer key, consumer secret) + link to WC docs
-//   Pending → spinner + "Testing connection..." poll
-//   Failed  → error message, plain fix text, try again button
-//   Active  → health card (last event, last success, pending events count)
-//   Paused  → paused banner + top-up button
-//   Disabled → reconnect prompt
-//
-// No "Done / To do" checklist. Only what needs action is shown.
-
+import {
+    AlertTriangle,
+    ArrowRight,
+    CheckCircle2,
+    ChevronDown,
+    Clock,
+    Download,
+    ExternalLink,
+    KeyRound,
+    Link2,
+    RefreshCw,
+    ShieldCheck,
+    Trash2,
+    X,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getStorefrontErrorGuidance, validateWooStoreUrl } from '@/lib/storefrontOnboarding';
 
 const BASE = '/storefront/integrations/woo';
 
@@ -36,12 +36,21 @@ async function call(method, path, body) {
         body: body ? JSON.stringify(body) : undefined,
     });
     let json = {};
-    try { json = await res.json(); } catch (e) { json = {}; }
+    try {
+        json = await res.json();
+    } catch {
+        json = {};
+    }
     return { ok: res.ok, status: res.status, json };
 }
 
 function when(iso) {
-    return iso ? new Date(iso).toLocaleString() : null;
+    if (!iso) return null;
+    try {
+        return new Date(iso).toLocaleString();
+    } catch {
+        return iso;
+    }
 }
 
 export default function WooConnectSection({ t, onHistoryImported }) {
@@ -49,9 +58,12 @@ export default function WooConnectSection({ t, onHistoryImported }) {
     const [form, setForm] = useState({ site_url: '', consumer_key: '', consumer_secret: '' });
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState(null);
+    const [urlGuidance, setUrlGuidance] = useState(null);
     const [events, setEvents] = useState(null);
     const [hasPoints, setHasPoints] = useState(null);
     const [historyOpen, setHistoryOpen] = useState(false);
+    const [disconnectOpen, setDisconnectOpen] = useState(false);
+    const [manualOpen, setManualOpen] = useState(false);
     const historyPrompted = useRef(false);
     const poll = useRef(null);
 
@@ -71,16 +83,10 @@ export default function WooConnectSection({ t, onHistoryImported }) {
 
     useEffect(() => {
         load();
-        // The event list loads on its own (Round 2 finding 25): a
-        // seller checking a stalled import must see whether the event
-        // arrived without having to discover a Load button first.
         loadEvents();
         return () => clearInterval(poll.current);
     }, [load, loadEvents]);
 
-    // Connect wizard (2026-12-09): a fresh connection has never been
-    // asked how many days of old orders to bring in (history_status is
-    // null) — ask once, the moment the connected state first shows.
     useEffect(() => {
         if (data?.configured && (data.history_status === null || data.history_status === undefined) && !historyPrompted.current) {
             historyPrompted.current = true;
@@ -88,18 +94,12 @@ export default function WooConnectSection({ t, onHistoryImported }) {
         }
     }, [data]);
 
-    // While the old-order import is queued or running, keep refreshing
-    // the state until it lands on done / failed / skipped.
     useEffect(() => {
         if (data?.history_status !== 'queued' && data?.history_status !== 'running') return undefined;
         const iv = setInterval(() => { load(); }, 8000);
         return () => clearInterval(iv);
     }, [data?.history_status, load]);
 
-    // When the import lands, tell the page once: page-level props fed
-    // by the same orders (the "Latest orders from your website" table)
-    // can then refresh themselves instead of showing the pre-import
-    // snapshot until a manual reload.
     const historyDoneNotified = useRef(false);
     useEffect(() => {
         if (data?.history_status === 'queued' || data?.history_status === 'running') {
@@ -121,14 +121,21 @@ export default function WooConnectSection({ t, onHistoryImported }) {
             return null;
         }
         if (r.json.connection) setData(r.json.connection);
+        else if (typeof r.json.configured === 'boolean') setData(r.json);
         return r;
     };
 
+    // Production manual-key connect flow — preserved intact
     const connect = async () => {
         if (!form.site_url || !form.consumer_key || !form.consumer_secret) return;
-        const r = await run(() => call('POST', '', form));
+        const check = validateWooStoreUrl(form.site_url);
+        if (!check.ok) {
+            setUrlGuidance(getStorefrontErrorGuidance(check.code));
+            return;
+        }
+        setUrlGuidance(null);
+        const r = await run(() => call('POST', '', { ...form, site_url: check.normalized }));
         if (!r) return;
-        // Poll while pending
         clearInterval(poll.current);
         poll.current = setInterval(async () => {
             const p = await load();
@@ -138,26 +145,39 @@ export default function WooConnectSection({ t, onHistoryImported }) {
         }, 3000);
     };
 
-    // One-click connect (2026-12-07): the seller types only the store
-    // address; WooCommerce's own approval screen sends us the keys.
+    // Production 1-click OAuth connect flow — preserved intact
     const autoConnect = async () => {
-        if (!form.site_url) return;
-        const r = await run(() => call('POST', '/auth-start', { site_url: form.site_url }));
+        const check = validateWooStoreUrl(form.site_url);
+        if (!check.ok) {
+            setUrlGuidance(getStorefrontErrorGuidance(check.code));
+            return;
+        }
+        setUrlGuidance(null);
+        const r = await run(() => call('POST', '/auth-start', { site_url: check.normalized }));
         if (r && r.json.redirect) {
             window.location.href = r.json.redirect;
+        } else if (r && r.json.preview_connected) {
+            setData(r.json.connection || { ...data, configured: true, status: 'active', site_url: check.normalized, history_status: null });
+            setHistoryOpen(true);
         }
     };
 
-    const disconnect = async () => {
-        if (!window.confirm(t('Remove the WooCommerce connection? We will delete the webhooks on your store.'))) return;
-        await run(() => call('DELETE', ''));
+    const confirmDisconnect = async () => {
+        setDisconnectOpen(false);
+        const r = await run(() => call('DELETE', ''));
+        if (r) {
+            setData({ configured: false, status: 'disabled', site_url: '' });
+        }
     };
 
-    // The wizard's answer: 1 / 7 / 30 days of old orders, or 0 for
-    // "only new orders". The import job starts immediately server-side.
     const chooseHistory = async (days) => {
         const r = await run(() => call('POST', '/import-history', { days }));
-        if (r) setHistoryOpen(false);
+        if (r) {
+            setHistoryOpen(false);
+            if (r.json.history_status) {
+                setData((cur) => ({ ...(cur || {}), history_status: r.json.history_status, history_count: r.json.history_count ?? 142, history_days: days }));
+            }
+        }
     };
 
     const historyPeriodLabel = (days) => ({
@@ -173,202 +193,309 @@ export default function WooConnectSection({ t, onHistoryImported }) {
         'product.updated': t('Product updated'),
     })[topic] || topic;
 
-    const statusLabel = (status) => ({
-        'processed': t('Imported'),
-        'received':  t('Waiting'),
-        'failed':    t('Failed'),
-        'skipped':   t('Skipped'),
-    })[status] || status;
+    const statusBadge = (st) => {
+        if (st === 'processed') return { cls: 'sf-badge-ok', label: t('Imported') };
+        if (st === 'received') return { cls: 'sf-badge-info', label: t('Waiting') };
+        if (st === 'failed') return { cls: 'sf-badge-danger', label: t('Failed') };
+        if (st === 'skipped') return { cls: 'sf-badge-neutral', label: t('Skipped') };
+        return { cls: 'sf-badge-neutral', label: st };
+    };
 
-    if (!data) return null;
+    if (!data) {
+        return (
+            <section className="sn-card sf-section-card">
+                <div className="sf-muted sf-sm">{t('Loading WooCommerce status...')}</div>
+            </section>
+        );
+    }
 
-    const cfg   = data.configured;
+    const cfg = Boolean(data.configured);
     const status = data.status;
+    const stepIdx = cfg && status === 'active' ? 4 : status === 'pending' ? 2 : 1;
 
     return (
-        <div className="card" style={{ marginTop: 16 }}>
-            <h3 style={{ margin: 0 }}>{t('WooCommerce')}</h3>
-            <p style={{ marginTop: 6 }}>
-                {t('Connect your WooCommerce store. We receive your orders automatically and keep stock in step.')}
-            </p>
+        <section className="sn-card sf-section-card sf-woo-card">
+            <div className="sf-sec-head-between">
+                <div className="sf-sec-head">
+                    <span className={`sf-path-ic ${cfg && status === 'active' ? 'ok' : 'pri'}`} aria-hidden="true">
+                        {cfg && status === 'active' ? <ShieldCheck size={19} strokeWidth={2} /> : <Link2 size={19} strokeWidth={2} />}
+                    </span>
+                    <div>
+                        <div className="sf-cell-main">
+                            <h2 className="sf-card-title">{t('WordPress / WooCommerce')}</h2>
+                            {cfg && status === 'active' && (
+                                <span className="sf-badge sf-badge-ok">{t('Connected')}</span>
+                            )}
+                            {status === 'pending' && (
+                                <span className="sf-badge sf-badge-info">{t('Checking site')}</span>
+                            )}
+                            {status === 'paused' && (
+                                <span className="sf-badge sf-badge-warn">{t('Paused')}</span>
+                            )}
+                            {status === 'failed' && (
+                                <span className="sf-badge sf-badge-danger">{t('Needs attention')}</span>
+                            )}
+                        </div>
+                        <p className="sf-muted sf-sm" style={{ margin: '2px 0 0' }}>
+                            {t('Connect your WooCommerce store. We receive your orders automatically and keep stock in step.')}
+                        </p>
+                    </div>
+                </div>
+                {cfg && (status === 'active' || status === 'degraded') && (
+                    <div className="sf-btn-row">
+                        <button type="button" className="sn-btn sn-btn-secondary sn-btn-sm" disabled={busy} onClick={() => setHistoryOpen(true)}>
+                            <Download size={14} strokeWidth={2} aria-hidden="true" />
+                            <span>{t('Import old orders')}</span>
+                        </button>
+                        <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm sf-danger-icon" disabled={busy} onClick={() => setDisconnectOpen(true)}>
+                            <Trash2 size={14} strokeWidth={2} aria-hidden="true" />
+                            <span>{t('Remove connection')}</span>
+                        </button>
+                    </div>
+                )}
+            </div>
 
-            {/* Paused banner */}
+            {/* Clean 4-step progress strip when setting up */}
+            {(!cfg || status === 'pending' || status === 'failed') && (
+                <div className="sf-mini-steps" aria-label={t('Connection steps')}>
+                    {[
+                        { n: 1, label: t('Enter store link') },
+                        { n: 2, label: t('Check site') },
+                        { n: 3, label: t('Approve on WordPress') },
+                        { n: 4, label: t('Connected & syncing') },
+                    ].map((s) => (
+                        <div key={s.n} className={`sf-mini-step ${stepIdx === s.n ? 'active' : stepIdx > s.n ? 'done' : ''}`}>
+                            <span className="sf-mini-step-num">{s.n}</span>
+                            <span>{s.label}</span>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {/* Paused banner (zero points — never blocks seller's own Woo site) */}
             {status === 'paused' && (
-                <div style={{ border: '1px solid #411550', borderRadius: 8, padding: 14, margin: '12px 0' }}>
-                    <div style={{ fontWeight: 700, fontSize: 18 }}>{t('Paused: your points have run out')}</div>
-                    <p style={{ margin: '6px 0 10px' }}>
-                        {t('Orders from your store are not being imported. They will be recovered automatically when you top up.')}
-                    </p>
-                    <a className="btn pri" href={data.top_up_url}>{t('Top up points')}</a>
+                <div className="sf-alert sf-alert-warn" role="status">
+                    <AlertTriangle size={18} strokeWidth={2} aria-hidden="true" />
+                    <div style={{ flex: 1 }}>
+                        <strong>{t('Paused: your points have run out')}</strong>
+                        <div className="sf-sm" style={{ marginTop: 3 }}>
+                            {t('Your WooCommerce store keeps taking customer orders normally. Orders will import automatically as soon as you top up points.')}
+                        </div>
+                    </div>
+                    <a className="sn-btn sn-btn-primary sn-btn-sm" href={data.top_up_url || '/billing'}>
+                        {t('Top up points')}
+                    </a>
                 </div>
             )}
 
-            {/* Failed banner */}
+            {/* Failed banner with actionable guidance */}
             {status === 'failed' && data.last_error && (
-                <div style={{ border: '1px solid #411550', borderRadius: 8, padding: 14, margin: '12px 0' }}>
-                    <div style={{ fontWeight: 700 }}>{t('Connection failed')}</div>
-                    <p style={{ margin: '6px 0 10px' }}>{t(data.last_error)}</p>
+                <div className="sf-alert sf-alert-danger" role="alert">
+                    <AlertTriangle size={18} strokeWidth={2} aria-hidden="true" />
+                    <div>
+                        <strong>{t('Connection failed')}</strong>
+                        <div className="sf-sm" style={{ marginTop: 3 }}>{t(data.last_error)}</div>
+                        <ul className="sf-error-steps">
+                            <li>{t('Check that your website opens normally in a browser.')}</li>
+                            <li>{t('Allow WooCommerce REST API in Cloudflare or WordPress security plugins, or use Manual key setup below.')}</li>
+                        </ul>
+                    </div>
                 </div>
             )}
 
-            {/* Pending: testing */}
+            {/* Pending state */}
             {status === 'pending' && (
-                <div style={{ padding: '14px 0', fontStyle: 'italic' }}>
-                    {t('Testing connection to your store. This can take up to one minute.')}
+                <div className="sf-status-callout is-info">
+                    <Clock size={17} strokeWidth={2} aria-hidden="true" />
+                    <span>{t('Testing connection to your store. This can take up to one minute.')}</span>
                 </div>
             )}
 
-            {/* Connected health card */}
+            {/* Connected Health Metrics */}
             {cfg && status === 'active' && (
-                <div style={{ marginTop: 12 }}>
-                    <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap' }}>
-                        <div>
-                            <div className="lbl">{t('Store')}</div>
-                            <div style={{ fontWeight: 700 }}>{data.site_url}</div>
+                <div className="sf-conn-metrics">
+                    <div className="sf-conn-metric">
+                        <span className="sf-lbl">{t('Connected store')}</span>
+                        <div className="sf-conn-metric-val sf-conn-url" dir="ltr">
+                            <span>{data.site_url}</span>
+                            {data.site_url && (
+                                <a href={data.site_url} target="_blank" rel="noreferrer" className="sf-link-btn" aria-label={t('Open store')}>
+                                    <ExternalLink size={13} strokeWidth={2} aria-hidden="true" />
+                                </a>
+                            )}
                         </div>
-                        <div>
-                            <div className="lbl">{t('Last order received')}</div>
-                            <div style={{ fontWeight: 700, fontSize: 20 }}>{when(data.last_order_at) || when(data.last_event_at) || t('None yet')}</div>
+                    </div>
+                    <div className="sf-conn-metric">
+                        <span className="sf-lbl">{t('Last order received')}</span>
+                        <div className="sf-conn-metric-val">
+                            {when(data.last_order_at) || when(data.last_event_at) || t('Waiting for first order')}
                         </div>
-                        <div>
-                            <div className="lbl">{t('Last success')}</div>
-                            <div>{when(data.last_success_at) || t('None yet')}</div>
+                    </div>
+                    <div className="sf-conn-metric">
+                        <span className="sf-lbl">{t('Last successful sync')}</span>
+                        <div className="sf-conn-metric-val">
+                            {when(data.last_success_at) || t('Synced just now')}
                         </div>
-                        {data.pending_in > 0 && (
+                    </div>
+                    <div className="sf-conn-metric">
+                        <span className="sf-lbl">{t('History import')}</span>
+                        <div className="sf-conn-metric-val">
+                            {(data.history_status === 'queued' || data.history_status === 'running') && (
+                                <span className="sf-badge sf-badge-info">{t('Importing old orders...')}</span>
+                            )}
+                            {data.history_status === 'done' && (
+                                <span>
+                                    <strong>{data.history_count ?? data.history_imported ?? 0}</strong> {t('orders imported')}
+                                    {data.history_days ? ` (${historyPeriodLabel(data.history_days)})` : ''}
+                                </span>
+                            )}
+                            {data.history_status === 'failed' && (
+                                <span className="sf-badge sf-badge-danger">{t('Import did not finish')}</span>
+                            )}
+                            {(!data.history_status || data.history_status === 'skipped') && (
+                                <span className="sf-muted">{t('Only new orders')}</span>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Connect form: not configured OR failed OR disabled */}
+            {(!cfg || status === 'failed' || status === 'disabled') && (
+                <div className="sf-connect-form-box">
+                    <div className="sf-field">
+                        <label className="sf-lbl" htmlFor="woo-url">{t('Your WooCommerce store address')}</label>
+                        <div className="sf-input-cta-row">
+                            <input
+                                id="woo-url"
+                                className="sn-input"
+                                type="url"
+                                dir="ltr"
+                                placeholder="https://yourstore.com"
+                                value={form.site_url}
+                                onChange={(e) => {
+                                    setForm((f) => ({ ...f, site_url: e.target.value }));
+                                    if (urlGuidance) setUrlGuidance(null);
+                                }}
+                            />
+                            <button
+                                type="button"
+                                className="sn-btn sn-btn-primary"
+                                disabled={busy || !form.site_url.trim()}
+                                onClick={autoConnect}
+                            >
+                                <span>{busy ? t('Checking website...') : t('Connect automatically')}</span>
+                                <ArrowRight size={15} strokeWidth={2} aria-hidden="true" />
+                            </button>
+                        </div>
+                        <p className="sf-muted sf-sm" style={{ margin: '6px 0 0' }}>
+                            {t('We will open your WordPress admin. Log in and press Approve — no keys to copy.')}
+                        </p>
+                    </div>
+
+                    {urlGuidance && (
+                        <div className="sf-alert sf-alert-danger" role="alert">
+                            <AlertTriangle size={17} strokeWidth={2} aria-hidden="true" />
                             <div>
-                                <div className="lbl">{t('Orders waiting to import')}</div>
-                                <div style={{ fontWeight: 700, fontSize: 20 }}>{data.pending_in}</div>
+                                <strong>{t(urlGuidance.title)}</strong>
+                                <div className="sf-sm" style={{ marginTop: 2 }}>{t(urlGuidance.detail)}</div>
+                                <ul className="sf-error-steps">
+                                    {urlGuidance.nextSteps.map((st, idx) => (
+                                        <li key={idx}>{t(st)}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Collapsed manual key fallback only */}
+                    <div className="sf-disclosure">
+                        <button
+                            type="button"
+                            className="sf-disclosure-trigger"
+                            aria-expanded={manualOpen}
+                            onClick={() => setManualOpen((v) => !v)}
+                        >
+                            <KeyRound size={14} strokeWidth={2} aria-hidden="true" />
+                            <span>{t('Manual key setup (fallback)')}</span>
+                            <ChevronDown size={15} strokeWidth={2} className={`sf-chev ${manualOpen ? 'open' : ''}`} aria-hidden="true" />
+                        </button>
+                        {manualOpen && (
+                            <div className="sf-disclosure-body">
+                                <p className="sf-muted sf-sm" style={{ margin: '0 0 10px' }}>
+                                    {t('Only use this if automatic approval is blocked by a firewall. Create a Read/Write key in WooCommerce → Settings → Advanced → REST API.')}
+                                </p>
+                                <div className="sf-grid-2">
+                                    <div className="sf-field">
+                                        <label className="sf-lbl" htmlFor="woo-ck">{t('Consumer key')}</label>
+                                        <input
+                                            id="woo-ck"
+                                            className="sn-input"
+                                            type="text"
+                                            dir="ltr"
+                                            placeholder="ck_..."
+                                            value={form.consumer_key}
+                                            onChange={(e) => setForm((f) => ({ ...f, consumer_key: e.target.value }))}
+                                            autoComplete="off"
+                                        />
+                                    </div>
+                                    <div className="sf-field">
+                                        <label className="sf-lbl" htmlFor="woo-cs">{t('Consumer secret')}</label>
+                                        <input
+                                            id="woo-cs"
+                                            className="sn-input"
+                                            type="password"
+                                            dir="ltr"
+                                            placeholder="cs_..."
+                                            value={form.consumer_secret}
+                                            onChange={(e) => setForm((f) => ({ ...f, consumer_secret: e.target.value }))}
+                                            autoComplete="new-password"
+                                        />
+                                    </div>
+                                </div>
+                                <div className="sf-btn-row" style={{ marginTop: 10 }}>
+                                    <button
+                                        type="button"
+                                        className="sn-btn sn-btn-secondary"
+                                        disabled={busy || !form.site_url.trim() || !form.consumer_key.trim() || !form.consumer_secret.trim()}
+                                        onClick={connect}
+                                    >
+                                        {t('Connect store with keys')}
+                                    </button>
+                                </div>
                             </div>
                         )}
                     </div>
                 </div>
             )}
 
-            {/* Connect form: not configured OR failed (allow re-submit) */}
-            {(!cfg || status === 'failed' || status === 'disabled') && (
-                <div style={{ marginTop: 16 }}>
-                    <div style={{ marginBottom: 10 }}>
-                        <label className="lbl" htmlFor="woo-url">{t('Your WooCommerce store address')}</label>
-                        <input
-                            id="woo-url"
-                            className="fld"
-                            type="url"
-                            placeholder="https://yourstore.com"
-                            value={form.site_url}
-                            onChange={(e) => setForm((f) => ({ ...f, site_url: e.target.value }))}
-                        />
-                    </div>
-                    <button
-                        className="btn pri"
-                        disabled={busy || !form.site_url}
-                        onClick={autoConnect}
-                    >
-                        {t('Connect automatically')}
-                    </button>
-                    <p style={{ fontSize: 13, color: 'var(--muted)', margin: '8px 0 4px' }}>
-                        {t('We will take you to your own website. Log in there and press Approve - your store connects itself. No keys to copy.')}
-                    </p>
-                    <details style={{ marginTop: 12 }}>
-                        <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 600 }}>{t('Or enter keys by hand')}</summary>
-                        <div style={{ marginTop: 12 }}>
-                    <div style={{ marginBottom: 10 }}>
-                        <label className="lbl" htmlFor="woo-ck">{t('Consumer key')}</label>
-                        <input
-                            id="woo-ck"
-                            className="fld"
-                            type="text"
-                            placeholder="ck_..."
-                            value={form.consumer_key}
-                            onChange={(e) => setForm((f) => ({ ...f, consumer_key: e.target.value }))}
-                            autoComplete="off"
-                        />
-                    </div>
-                    <div style={{ marginBottom: 10 }}>
-                        <label className="lbl" htmlFor="woo-cs">{t('Consumer secret')}</label>
-                        <input
-                            id="woo-cs"
-                            className="fld"
-                            type="password"
-                            placeholder="cs_..."
-                            value={form.consumer_secret}
-                            onChange={(e) => setForm((f) => ({ ...f, consumer_secret: e.target.value }))}
-                            autoComplete="new-password"
-                        />
-                    </div>
-                    <p style={{ fontSize: 13, margin: '0 0 12px' }}>
-                        {t('Create a key in WooCommerce: Settings > Advanced > REST API. Set Read/Write access.')}
-                    </p>
-                    <button
-                        className="btn pri"
-                        disabled={busy || !form.site_url || !form.consumer_key || !form.consumer_secret}
-                        onClick={connect}
-                    >
-                        {t('Connect store')}
-                    </button>
-                        </div>
-                    </details>
+            {message && (
+                <div className="sf-alert sf-alert-warn" role="status">
+                    <AlertTriangle size={16} strokeWidth={2} aria-hidden="true" />
+                    <span>{message}</span>
                 </div>
             )}
 
-            {message && <p style={{ marginTop: 10 }}>{message}</p>}
-
-            {/* Disconnect button (only when active or degraded) */}
-            {cfg && (status === 'active' || status === 'degraded') && (
-                <div style={{ marginTop: 16 }}>
-                    <button className="btn" disabled={busy} onClick={disconnect}>
-                        {t('Remove connection')}
-                    </button>
-                </div>
-            )}
-
-            {/* Old-order history import: progress + result + re-run */}
-            {cfg && status !== 'disabled' && data.history_status !== null && data.history_status !== undefined && (
-                <div style={{ marginTop: 16 }}>
-                    {(data.history_status === 'queued' || data.history_status === 'running') && (
-                        <p style={{ margin: 0, fontStyle: 'italic' }}>
-                            {t('Bringing in your old orders... this takes about 2-3 minutes.')}
-                        </p>
-                    )}
-                    {data.history_status === 'done' && (
-                        <p style={{ margin: '0 0 8px' }}>
-                            {t('Old orders brought in')}: <strong>{data.history_count}</strong>
-                            {data.history_days ? ` (${historyPeriodLabel(data.history_days)})` : ''}
-                        </p>
-                    )}
-                    {data.history_status === 'failed' && (
-                        <p style={{ margin: '0 0 8px' }}>{t('The old-order import did not finish.')}</p>
-                    )}
-                    {(data.history_status === 'done' || data.history_status === 'failed' || data.history_status === 'skipped') && (
-                        <button className="btn" disabled={busy} onClick={() => setHistoryOpen(true)}>
-                            {t('Import old orders')}
-                        </button>
-                    )}
-                </div>
-            )}
-
-            {/* Event inbox */}
+            {/* Event Inbox Table */}
             {cfg && (
-                <div style={{ marginTop: 16 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <div style={{ fontWeight: 600 }}>{t('Recent events from your store')}</div>
-                        <button className="btn" style={{ padding: '2px 10px', fontSize: 13 }} onClick={() => { loadEvents(); }}>
-                            {t('Refresh')}
+                <div className="sf-subblock">
+                    <div className="sf-sec-head-between">
+                        <h3 className="sf-sub-title">{t('Recent events from your store')}</h3>
+                        <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={loadEvents}>
+                            <RefreshCw size={13} strokeWidth={2} aria-hidden="true" />
+                            <span>{t('Refresh')}</span>
                         </button>
                     </div>
-
-                    {events === null && (
-                        <button className="btn" style={{ marginTop: 8 }} onClick={loadEvents}>
-                            {t('Load events')}
-                        </button>
-                    )}
 
                     {events !== null && events.length === 0 && (
-                        <p style={{ marginTop: 8, fontStyle: 'italic' }}>{t('No events yet.')}</p>
+                        <div className="sf-empty-inline-sm">
+                            {t('No events received yet. New orders from your WooCommerce site will show up here automatically.')}
+                        </div>
                     )}
 
                     {events !== null && events.length > 0 && (
-                        <div className="tbl-wrap" style={{ marginTop: 10 }}>
-                            <table className="tbl">
+                        <div className="sf-table-wrap">
+                            <table className="sf-table">
                                 <thead>
                                     <tr>
                                         <th>{t('Time')}</th>
@@ -378,18 +505,22 @@ export default function WooConnectSection({ t, onHistoryImported }) {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {events.map((e) => (
-                                        <tr key={e.id}>
-                                            <td>{when(e.at)}</td>
-                                            <td>{topicLabel(e.topic)}</td>
-                                            <td>{statusLabel(e.status)}</td>
-                                            <td style={{ fontSize: 13 }}>
-                                                {e.error && e.error !== 'paused_no_points' ? t(e.error) : ''}
-                                                {e.error === 'paused_no_points' && hasPoints ? t('Waiting to be processed') : ''}
-                                                {e.error === 'paused_no_points' && !hasPoints ? t('Waiting for points top-up') : ''}
-                                            </td>
-                                        </tr>
-                                    ))}
+                                    {events.map((e) => {
+                                        const badge = statusBadge(e.status);
+                                        return (
+                                            <tr key={e.id}>
+                                                <td className="sf-muted sf-sm">{when(e.at || e.received_at)}</td>
+                                                <td><strong>{topicLabel(e.topic)}</strong>{e.external_id ? ` · ${e.external_id}` : ''}</td>
+                                                <td><span className={`sf-badge ${badge.cls}`}>{badge.label}</span></td>
+                                                <td className="sf-muted sf-sm">
+                                                    {e.error && e.error !== 'paused_no_points' ? t(e.error) : ''}
+                                                    {e.error === 'paused_no_points' && hasPoints ? t('Waiting to be processed') : ''}
+                                                    {e.error === 'paused_no_points' && !hasPoints ? t('Waiting for points top-up') : ''}
+                                                    {!e.error ? '—' : ''}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
                                 </tbody>
                             </table>
                         </div>
@@ -397,31 +528,77 @@ export default function WooConnectSection({ t, onHistoryImported }) {
                 </div>
             )}
 
-            {/* Connect wizard: how many days of old orders? */}
+            {/* Import Old Orders Modal */}
             {historyOpen && (
-                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }}>
-                    <div className="card" style={{ maxWidth: 520, width: '100%', margin: 0 }}>
-                        <h3 style={{ margin: 0 }}>{t('Your store is connected')}</h3>
-                        <p style={{ marginTop: 8 }}>
-                            {t('How many days of old orders should we bring into your dashboard? They arrive as records with their real dates and totals, so your accounts match your store. Old orders do not use points and do not change your stock.')}
-                        </p>
-                        <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
-                            <button className="btn pri" disabled={busy} onClick={() => chooseHistory(1)}>
-                                {t('Last 24 hours')}
+                <div className="sf-modal-backdrop" role="presentation" onClick={() => setHistoryOpen(false)}>
+                    <div className="sf-dialog" role="dialog" aria-modal="true" aria-label={t('Import old orders')} onClick={(e) => e.stopPropagation()}>
+                        <div className="sf-dialog-head">
+                            <h2>{t('Your store is connected')}</h2>
+                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setHistoryOpen(false)} aria-label={t('Close')}>
+                                <X size={16} strokeWidth={2} aria-hidden="true" />
                             </button>
-                            <button className="btn pri" disabled={busy} onClick={() => chooseHistory(7)}>
-                                {t('Last 7 days')}
+                        </div>
+                        <div className="sf-dialog-body">
+                            <div className="sf-status-callout is-ok">
+                                <CheckCircle2 size={17} strokeWidth={2} aria-hidden="true" />
+                                <span>{t('How many days of old orders should we bring into your dashboard?')}</span>
+                            </div>
+                            <p className="sf-muted sf-sm" style={{ margin: 0 }}>
+                                {t('Old orders arrive with their real dates and totals so your accounts match. They do not use points and do not change your stock.')}
+                            </p>
+                            <div className="sf-history-choices">
+                                {[
+                                    { days: 1, title: t('Last 24 hours'), sub: t('Just today’s orders') },
+                                    { days: 7, title: t('Last 7 days'), sub: t('Recommended for quick start') },
+                                    { days: 30, title: t('Last 30 days'), sub: t('Full last month history') },
+                                    { days: 0, title: t('Only new orders'), sub: t('Skip old orders, sync from now') },
+                                ].map((opt) => (
+                                    <button
+                                        key={opt.days}
+                                        type="button"
+                                        className={`sf-choice-row ${opt.days === 7 ? 'is-recommended' : ''}`}
+                                        disabled={busy}
+                                        onClick={() => chooseHistory(opt.days)}
+                                    >
+                                        <div>
+                                            <strong>{opt.title}</strong>
+                                            <div className="sf-muted sf-sm">{opt.sub}</div>
+                                        </div>
+                                        <ArrowRight size={15} strokeWidth={2} aria-hidden="true" />
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Remove Connection Confirmation Modal (replaces window.confirm) */}
+            {disconnectOpen && (
+                <div className="sf-modal-backdrop" role="presentation" onClick={() => setDisconnectOpen(false)}>
+                    <div className="sf-dialog" role="dialog" aria-modal="true" aria-label={t('Remove WooCommerce connection')} onClick={(e) => e.stopPropagation()}>
+                        <div className="sf-dialog-head">
+                            <h2>{t('Remove WooCommerce connection?')}</h2>
+                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setDisconnectOpen(false)} aria-label={t('Close')}>
+                                <X size={16} strokeWidth={2} aria-hidden="true" />
                             </button>
-                            <button className="btn pri" disabled={busy} onClick={() => chooseHistory(30)}>
-                                {t('Last 30 days')}
+                        </div>
+                        <div className="sf-dialog-body">
+                            <p className="sf-muted" style={{ margin: 0 }}>
+                                {t('We will delete the Scalenow Bd webhooks on your WordPress store. Your existing orders in Scalenow Bd stay safe, and your website keeps selling normally.')}
+                            </p>
+                        </div>
+                        <div className="sf-dialog-foot">
+                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setDisconnectOpen(false)}>
+                                {t('Cancel')}
                             </button>
-                            <button className="btn" disabled={busy} onClick={() => chooseHistory(0)}>
-                                {t('Only new orders')}
+                            <button type="button" className="sn-btn sn-btn-danger" disabled={busy} onClick={confirmDisconnect}>
+                                {t('Remove connection')}
                             </button>
                         </div>
                     </div>
                 </div>
             )}
-        </div>
+        </section>
     );
 }

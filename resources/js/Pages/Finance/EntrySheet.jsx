@@ -1,132 +1,285 @@
+import React, { useEffect, useMemo, useState } from 'react';
 import { useForm } from '@inertiajs/react';
-import { useEffect, useState } from 'react';
-import Modal from '@/Components/Modal';
+import {
+    X,
+    ArrowUpRight,
+    ArrowDownLeft,
+    ArrowLeftRight,
+    Landmark,
+    Wallet,
+    UserPlus,
+    UserMinus,
+    Truck,
+    Plus,
+    AlertCircle,
+} from 'lucide-react';
 import { t } from '@/lib/i18n';
-
-export const fmt = (n) => '৳' + Number(Math.round(Number(n) || 0)).toLocaleString('en-IN');
-export const fmtSigned = (n, dir) => {
-    const v = Number(n) || 0;
-    return v === 0 ? fmt(0) : (dir === 'in' ? '+ ' : '− ') + fmt(Math.abs(v));
-};
-export const fmtMoney = (n) => (Number(n) < 0 ? '− ' : '') + fmt(Math.abs(Number(n) || 0));
+import { validateFinanceEntry } from '@/lib/step12Modules';
 
 const KINDS = [
-    { key: 'expense', label: 'Expense' },
-    { key: 'income', label: 'Income' },
-    { key: 'transfer', label: 'Transfer' },
-    { key: 'deposit', label: 'Deposit' },
-    { key: 'withdrawal', label: 'Withdrawal' },
-    { key: 'owner_in', label: 'Owner deposit' },
-    { key: 'owner_out', label: 'Owner withdrawal' },
-    { key: 'courier_payout', label: 'Courier payout' },
+    { v: 'expense', label: 'Expense', icon: ArrowUpRight, tone: 'bad' },
+    { v: 'income', label: 'Income', icon: ArrowDownLeft, tone: 'ok' },
+    { v: 'transfer', label: 'Transfer between accounts', icon: ArrowLeftRight, tone: 'neutral' },
+    { v: 'deposit', label: 'Deposit to bank', icon: Landmark, tone: 'neutral' },
+    { v: 'withdrawal', label: 'Withdraw from bank', icon: Wallet, tone: 'neutral' },
+    { v: 'owner_in', label: 'Owner puts money in', icon: UserPlus, tone: 'ok' },
+    { v: 'owner_out', label: 'Owner takes money out', icon: UserMinus, tone: 'bad' },
+    { v: 'courier_payout', label: 'Courier payout received', icon: Truck, tone: 'ok' },
 ];
 
-// Today as a Dhaka calendar date (Y-m-d). toISOString() is the UTC date —
-// before 6 AM in Dhaka it still says yesterday, while every Finance
-// figure on the server is kept in Dhaka dates.
-const dhakaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
+export default function EntrySheet({ open, initialKind = 'expense', accounts = [], categories = [], onClose }) {
+    const activeAccounts = useMemo(() => accounts.filter((a) => a.active !== false), [accounts]);
+    const defaultFrom = activeAccounts[0]?.id || accounts[0]?.id || '';
+    const defaultTo = activeAccounts[1]?.id || activeAccounts[0]?.id || '';
 
-export default function EntrySheet({ open, kind, setKind, accounts = [], categories = [], onClose }) {
     const form = useForm({
-        kind: kind || 'expense', amount: '', account_id: accounts[0]?.id || '',
-        to_account_id: accounts[1]?.id || accounts[0]?.id || '', category_id: '', note: '',
-        txn_date: dhakaToday(),
+        kind: initialKind,
+        amount: '',
+        account_id: defaultFrom,
+        to_account_id: defaultTo,
+        category_id: '',
+        note: '',
+        txn_date: new Date().toISOString().slice(0, 10),
     });
 
-    useEffect(() => { if (open) { form.setData((d) => ({ ...d, kind: kind || 'expense', txn_date: dhakaToday() })); } }, [open, kind]); // eslint-disable-line
-    useEffect(() => {
-        if (!form.data.account_id && accounts[0]) form.setData('account_id', accounts[0].id);
-    }, [accounts]); // eslint-disable-line
+    const [clientError, setClientError] = useState('');
 
-    const k = form.data.kind;
-    const cats = categories.filter((c) => (k === 'income' ? c.kind === 'income' : c.kind === 'expense'));
-    const needsCategory = k === 'income' || k === 'expense';
+    useEffect(() => {
+        if (!open) return;
+        setClientError('');
+        form.setData((d) => ({
+            ...d,
+            kind: initialKind,
+            account_id: d.account_id || defaultFrom,
+            to_account_id: d.to_account_id || defaultTo,
+            category_id: '',
+        }));
+    }, [open, initialKind, defaultFrom, defaultTo]);
+
+    if (!open) return null;
+
+    const needsTo = ['transfer', 'deposit', 'withdrawal'].includes(form.data.kind);
+    const needsCat = ['expense', 'income'].includes(form.data.kind);
+    const cats = categories.filter((c) => c.kind === (form.data.kind === 'income' ? 'income' : 'expense'));
 
     const submit = (e) => {
         e.preventDefault();
-        form.post('/finance/transactions', { onSuccess: () => { form.reset('amount', 'note'); onClose && onClose(); } });
+        const check = validateFinanceEntry(form.data);
+        if (!check.valid) {
+            setClientError(check.error);
+            return;
+        }
+        setClientError('');
+        form.post('/finance/transactions', {
+            preserveScroll: true,
+            onSuccess: () => {
+                form.reset('amount', 'note');
+                setClientError('');
+                onClose();
+            },
+        });
     };
 
+    const currentKindMeta = KINDS.find((k) => k.v === form.data.kind) || KINDS[0];
+
     return (
-        <Modal show={open} onClose={onClose} maxWidth="md">
-            {/* The Modal portals out of the .fin page scope, so the .fin
-                .cat-chips/.lbl rules never reach it - the type buttons and
-                category chips rendered jammed. Own scoped copies here. */}
-            <style>{`
-                .entry-sheet .cat-chips{display:flex;gap:8px;flex-wrap:wrap}
-                .entry-sheet .cat-chips button{border:1px solid #E7EAF0;background:#fff;border-radius:99px;padding:7px 14px;font-size:13.5px;cursor:pointer}
-                .entry-sheet .cat-chips button.on{background:#411550;color:#fff;border-color:#411550}
-                .entry-sheet .lbl{display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:5px}
-                .entry-sheet .btn-p{background:#411550;color:#fff;border:none;padding:8px 14px;border-radius:8px;font-weight:600;cursor:pointer;font-size:13.5px;font-family:inherit;white-space:nowrap}
-                .entry-sheet .btn-p:disabled{opacity:.55;cursor:not-allowed}
-                .entry-sheet .btn-s{background:#fff;color:#411550;border:1px solid #D8CBE3;padding:8px 14px;border-radius:8px;font-weight:600;cursor:pointer;font-size:13.5px;font-family:inherit;white-space:nowrap}
-            `}</style>
-            <form className="entry-sheet" onSubmit={submit} style={{ padding: 20 }}>
-                <h3 style={{ fontSize: 17, marginBottom: 12 }}>{t('New transaction')}</h3>
-                <div className="cat-chips" style={{ marginBottom: 14 }}>
-                    {KINDS.map((x) => (
-                        <button type="button" key={x.key} className={k === x.key ? 'on' : ''}
-                            onClick={() => { form.setData('kind', x.key); setKind && setKind(x.key); }}>{t(x.label)}</button>
-                    ))}
-                </div>
-                <label className="lbl">{t('Amount (৳)')}</label>
-                <input className="inp" type="number" min="0" step="any" autoFocus placeholder="0"
-                    value={form.data.amount} onChange={(e) => form.setData('amount', e.target.value)} required
-                    style={{ fontSize: 20, fontWeight: 700 }} />
-                {needsCategory && (
-                    <>
-                        <label className="lbl" style={{ marginTop: 12 }}>{t('Category')}</label>
-                        <div className="cat-chips">
-                            {cats.map((c) => (
-                                <button type="button" key={c.id} className={String(form.data.category_id) === String(c.id) ? 'on' : ''}
-                                    onClick={() => form.setData('category_id', c.id)}>{c.name}</button>
-                            ))}
-                        </div>
-                    </>
-                )}
-                <div style={{ display: 'grid', gridTemplateColumns: k === 'transfer' ? '1fr 1fr' : '1fr 1fr', gap: 10, marginTop: 12 }}>
+        <div
+            className="overlay fin-modal-overlay"
+            role="presentation"
+            onClick={(e) => {
+                if (e.target === e.currentTarget) onClose();
+            }}
+        >
+            <div className="modal fin-entry-modal" role="dialog" aria-modal="true" aria-labelledby="fin-entry-title">
+                <div className="fin-modal-head">
                     <div>
-                        <label className="lbl">{k === 'transfer' ? t('From which account') : t('Account')}</label>
-                        <select className="inp" value={form.data.account_id} onChange={(e) => form.setData('account_id', e.target.value)}>
-                            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                        </select>
+                        <h3 id="fin-entry-title" className="fin-modal-title">{t('Record money entry')}</h3>
+                        <p className="fin-modal-sub">{t('Cash, mobile wallet, bank, or courier COD payout')}</p>
                     </div>
-                    {k === 'transfer' && (
-                        <div>
-                            <label className="lbl">{t('To which account')}</label>
-                            <select className="inp" value={form.data.to_account_id} onChange={(e) => form.setData('to_account_id', e.target.value)}>
-                                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                            </select>
+                    <button type="button" className="btn ghost sm fin-icon-btn" onClick={onClose} aria-label={t('Close')}>
+                        <X size={16} strokeWidth={2} />
+                    </button>
+                </div>
+
+                <form onSubmit={submit} className="fin-entry-form">
+                    <div className="fin-kind-grid" role="radiogroup" aria-label={t('Transaction type')}>
+                        {KINDS.map((k) => {
+                            const Icon = k.icon;
+                            const active = form.data.kind === k.v;
+                            return (
+                                <button
+                                    key={k.v}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    className={`fin-kind-btn ${active ? `active tone-${k.tone}` : ''}`}
+                                    onClick={() => {
+                                        setClientError('');
+                                        form.setData((d) => ({
+                                            ...d,
+                                            kind: k.v,
+                                            category_id: '',
+                                        }));
+                                    }}
+                                >
+                                    <Icon size={15} strokeWidth={2} aria-hidden="true" />
+                                    <span>{t(k.label)}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {(clientError || Object.keys(form.errors || {}).length > 0) && (
+                        <div className="fin-inline-alert bad" role="alert">
+                            <AlertCircle size={15} strokeWidth={2} aria-hidden="true" />
+                            <span>{t(clientError || Object.values(form.errors)[0])}</span>
                         </div>
                     )}
-                    <div>
-                        <label className="lbl">{t('Date')}</label>
-                        <input className="inp" type="date" value={form.data.txn_date} onChange={(e) => form.setData('txn_date', e.target.value)} />
+
+                    <div className="fin-form-grid">
+                        <div className="fin-field">
+                            <label htmlFor="fin-amount">{t('Amount')} (৳)</label>
+                            <input
+                                id="fin-amount"
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                required
+                                autoFocus
+                                placeholder="0"
+                                value={form.data.amount}
+                                onChange={(e) => {
+                                    setClientError('');
+                                    form.setData('amount', e.target.value);
+                                }}
+                            />
+                        </div>
+
+                        <div className="fin-field">
+                            <label htmlFor="fin-date">{t('Date')}</label>
+                            <input
+                                id="fin-date"
+                                type="date"
+                                value={form.data.txn_date}
+                                onChange={(e) => form.setData('txn_date', e.target.value)}
+                            />
+                        </div>
+
+                        <div className="fin-field">
+                            <label htmlFor="fin-account">{needsTo ? t('From account') : t('Account')}</label>
+                            <select
+                                id="fin-account"
+                                value={form.data.account_id}
+                                onChange={(e) => {
+                                    setClientError('');
+                                    form.setData('account_id', e.target.value);
+                                }}
+                                required
+                            >
+                                {activeAccounts.map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                        {a.name} ({fmtMoney(a.balance)})
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        {needsTo && (
+                            <div className="fin-field">
+                                <label htmlFor="fin-to-account">{t('To account')}</label>
+                                <select
+                                    id="fin-to-account"
+                                    value={form.data.to_account_id}
+                                    onChange={(e) => {
+                                        setClientError('');
+                                        form.setData('to_account_id', e.target.value);
+                                    }}
+                                    required
+                                >
+                                    {activeAccounts.map((a) => (
+                                        <option key={a.id} value={a.id}>
+                                            {a.name} ({fmtMoney(a.balance)})
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+
+                        {needsCat && (
+                            <div className="fin-field">
+                                <label htmlFor="fin-category">{t('Category')}</label>
+                                <select
+                                    id="fin-category"
+                                    value={form.data.category_id}
+                                    onChange={(e) => {
+                                        setClientError('');
+                                        form.setData('category_id', e.target.value);
+                                    }}
+                                    required
+                                >
+                                    <option value="">{t('Choose category...')}</option>
+                                    {cats.map((c) => (
+                                        <option key={c.id} value={c.id}>{c.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+
+                        <div className="fin-field fin-field-full">
+                            <label htmlFor="fin-note">{t('Note')}</label>
+                            <input
+                                id="fin-note"
+                                type="text"
+                                placeholder={t('Short note — e.g. Facebook ads bill, courier payout ID, supplier name')}
+                                value={form.data.note}
+                                onChange={(e) => form.setData('note', e.target.value)}
+                            />
+                        </div>
                     </div>
-                </div>
-                <label className="lbl" style={{ marginTop: 12 }}>{t('Note')}</label>
-                <input className="inp" value={form.data.note} onChange={(e) => form.setData('note', e.target.value)} placeholder={t('What it is for (optional)')} />
-                {form.errors.amount && <div style={{ color: '#DC2626', fontSize: 13, marginTop: 6 }}>{form.errors.amount}</div>}
-                <div style={{ display: 'flex', gap: 8, marginTop: 16, justifyContent: 'flex-end' }}>
-                    <button type="button" className="btn-s" onClick={onClose}>{t('Discard')}</button>
-                    <button type="submit" className="btn-p" disabled={form.processing || !(Number(form.data.amount) > 0)}>{t('Save')}</button>
-                </div>
-            </form>
-        </Modal>
+
+                    <div className="fin-modal-foot">
+                        <span className="fin-foot-hint">{t(currentKindMeta.label)}</span>
+                        <div className="fin-foot-btns">
+                            <button type="button" className="btn ghost" onClick={onClose}>{t('Cancel')}</button>
+                            <button type="submit" className="btn primary" disabled={form.processing}>
+                                <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
+                                <span>{t('Save entry')}</span>
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
     );
 }
 
-export function FinActions({ accounts, categories }) {
-    const [open, setOpen] = useState(false);
-    const [kind, setKind] = useState('expense');
+export function FinActions({ onOpen }) {
     return (
-        <>
-            <div className="fin-actions">
-                <button className="btn-p" onClick={() => { setKind('expense'); setOpen(true); }}>+ {t('Expense')}</button>
-                <button className="btn-p" onClick={() => { setKind('income'); setOpen(true); }}>+ {t('Income')}</button>
-                <button className="btn-s" onClick={() => { setKind('transfer'); setOpen(true); }}>⇄ {t('Transfer')}</button>
-            </div>
-            <EntrySheet open={open} kind={kind} setKind={setKind} accounts={accounts} categories={categories} onClose={() => setOpen(false)} />
-        </>
+        <div className="fin-actions">
+            <button type="button" className="btn primary" onClick={() => onOpen('expense')}>
+                <ArrowUpRight size={15} strokeWidth={2.2} aria-hidden="true" />
+                <span>{t('Add expense')}</span>
+            </button>
+            <button type="button" className="btn ghost" onClick={() => onOpen('income')}>
+                <ArrowDownLeft size={15} strokeWidth={2.2} aria-hidden="true" />
+                <span>{t('Add income')}</span>
+            </button>
+            <button type="button" className="btn ghost" onClick={() => onOpen('transfer')}>
+                <ArrowLeftRight size={15} strokeWidth={2} aria-hidden="true" />
+                <span>{t('Transfer')}</span>
+            </button>
+        </div>
     );
 }
+
+export const fmt = (n) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+export const fmtSigned = (n) => {
+    const v = Number(n || 0);
+    if (v > 0) return '+৳' + fmt(v);
+    if (v < 0) return '−৳' + fmt(Math.abs(v));
+    return '৳0';
+};
+export const fmtMoney = (n) => {
+    const v = Number(n || 0);
+    return (v < 0 ? '−৳' : '৳') + fmt(Math.abs(v));
+};

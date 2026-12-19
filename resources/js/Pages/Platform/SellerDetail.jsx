@@ -1,18 +1,27 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
+import { AlertTriangle, CheckCircle2, Eye, ShieldCheck, Sparkles } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { confirmDialog } from '@/lib/confirm';
+import {
+    canApproveClaim,
+    getClaimDuplicateInfo,
+    getRegistrationApprovalCredit,
+} from '@/lib/finalStepModules';
 import { t } from '@/lib/i18n';
-import { tk } from '@/lib/money';
+import { tk, toLocaleDigits } from '@/lib/money';
+import './PlatformAdmin.css';
 
-const num = (n) => Number(n || 0).toLocaleString('en-IN');
+const num = (n) => toLocaleDigits(Number(n || 0).toLocaleString('en-IN'));
 
-function ClaimActions({ c }) {
+function ClaimActions({ c, allClaims }) {
     const reject = useForm({ admin_note: '' });
     const [showReject, setShowReject] = useState(false);
+    const guard = canApproveClaim(c, allClaims);
+    const dupInfo = getClaimDuplicateInfo(c, allClaims);
+
     const approve = async () => {
-        // State the balance replacement BEFORE confirming: a monthly
-        // pack swaps the whole current balance for the pack points.
+        if (!guard.allowed) return;
         const balNote = c.validity_type === 'monthly'
             ? ` ${t('Their current balance of')} ${num(c.current_balance)} ${t('points will be replaced by the pack points - leftover points do not carry over.')}`
             : ` ${t('Their current balance is')} ${num(c.current_balance)} ${t('points.')}`;
@@ -23,66 +32,232 @@ function ClaimActions({ c }) {
             router.post(`/admin/claims/${c.id}/approve`, {}, { preserveScroll: true });
         }
     };
-    const doReject = (e) => { e.preventDefault(); reject.post(`/admin/claims/${c.id}/reject`, { preserveScroll: true }); };
-    return (
-        <span style={{ display: 'inline-flex', gap: 6, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            <button className="btn pri" onClick={approve}>{c.seller_pending ? t('Approve payment & activate seller') : t('Approve')}</button>
-            <button className="btn" style={{ color: '#B91C1C' }} onClick={() => setShowReject((s) => !s)}>{t('Reject')}</button>
-            {showReject && (
-                <form onSubmit={doReject} style={{ display: 'flex', gap: 6 }}>
-                    <input style={{ height: 38, border: '1px solid #D9CDE4', borderRadius: 8, padding: '0 10px', fontSize: 13.5, fontFamily: 'inherit', width: 200 }} placeholder={t('Why? The seller sees this note')} value={reject.data.admin_note} onChange={(e) => reject.setData('admin_note', e.target.value)} required />
-                    <button className="btn" style={{ color: '#B91C1C' }} disabled={reject.processing}>{t('Confirm reject')}</button>
-                </form>
-            )}
-        </span>
-    );
-}
 
-function ApprovalCard({ seller }) {
-    const reject = useForm({ status_note: '' });
-    const [showReject, setShowReject] = useState(false);
-    const approve = async () => {
-        if (await confirmDialog(`${t('Approve this seller? Their full dashboard opens right away.')}`)) {
-            router.post(`/admin/sellers/${seller.id}/approve`, {}, { preserveScroll: true });
-        }
+    const doReject = (e) => {
+        e.preventDefault();
+        if (!reject.data.admin_note.trim()) return;
+        reject.post(`/admin/claims/${c.id}/reject`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                reject.reset();
+                setShowReject(false);
+            },
+        });
     };
-    const doReject = (e) => { e.preventDefault(); reject.post(`/admin/sellers/${seller.id}/reject`, { preserveScroll: true }); };
-    const st = seller.approval_status || 'approved';
+
     return (
-        <div className="card" style={{ marginTop: 12, borderColor: st === 'pending' ? '#F0D9A8' : undefined }}>
-            <h4 style={{ fontSize: 15, marginBottom: 8 }}>{t('Account approval')}</h4>
-            <div style={{ fontSize: 14 }}>
-                {st === 'approved' && <><span className="pill green">{t('Approved')}</span>{seller.approved_at && <span style={{ color: 'var(--muted)', marginLeft: 8 }}>{seller.approved_at}</span>}</>}
-                {st === 'pending' && <span className="pill amber">{t('Pending approval')}</span>}
-                {st === 'rejected' && <><span className="pill red">{t('Rejected')}</span>{seller.status_note && <div style={{ color: 'var(--muted)', marginTop: 6 }}>{seller.status_note}</div>}</>}
-                {seller.previously_rejected && <span className="pill red" style={{ marginLeft: 8 }}>{t('Previously rejected')}</span>}
+        <div>
+            <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                    type="button"
+                    className="btn pri"
+                    disabled={!guard.allowed}
+                    title={!guard.allowed ? t('Duplicate TrxID detected. Reject instead of double-crediting.') : ''}
+                    onClick={approve}
+                >
+                    {c.seller_pending ? t('Approve payment & activate seller') : t('Approve')}
+                </button>
+                <button
+                    type="button"
+                    className="pa-btn-danger"
+                    onClick={() => setShowReject((s) => !s)}
+                >
+                    {t('Reject')}
+                </button>
             </div>
-            <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-                {st !== 'approved' && <button className="btn pri" onClick={approve}>{t('Approve seller')}</button>}
-                <button className="btn" style={{ color: '#B91C1C' }} onClick={() => setShowReject((s) => !s)}>{st === 'approved' ? t('Suspend seller') : t('Reject')}</button>
-                {showReject && (
-                    <form onSubmit={doReject} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <input style={{ height: 38, border: '1px solid #D9CDE4', borderRadius: 8, padding: '0 10px', fontSize: 13.5, fontFamily: 'inherit', width: 260 }} placeholder={t('Why? The seller sees this note')} value={reject.data.status_note} onChange={(e) => reject.setData('status_note', e.target.value)} required />
-                        <button className="btn" style={{ color: '#B91C1C' }} disabled={reject.processing}>{st === 'approved' ? t('Confirm suspend') : t('Confirm reject')}</button>
-                    </form>
-                )}
-            </div>
-            {st === 'approved' && (
-                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 8 }}>{t('Suspending stops their dashboard, storefront and API until you approve them again.')}</div>
+            {dupInfo.isDuplicate && (
+                <div className="pa-muted" style={{ color: 'var(--bad)', marginTop: 4 }}>
+                    {dupInfo.alreadyApproved
+                        ? t('Blocked: TrxID was already approved earlier.')
+                        : t('Warning: Duplicate TrxID found in another claim.')}
+                </div>
+            )}
+            {showReject && (
+                <form onSubmit={doReject} className="pa-reject-form">
+                    <input
+                        className="pa-fld pa-fld-sm"
+                        placeholder={t('Why? The seller sees this note')}
+                        value={reject.data.admin_note}
+                        onChange={(e) => reject.setData('admin_note', e.target.value)}
+                        required
+                    />
+                    <button
+                        type="submit"
+                        className="pa-btn-danger"
+                        disabled={reject.processing || !reject.data.admin_note.trim()}
+                    >
+                        {t('Confirm reject')}
+                    </button>
+                </form>
             )}
         </div>
     );
 }
 
-export default function SellerDetail({ seller, purchaseHistory = [], payments, packages, customers, wallet, tokenLedger, claims }) {
-    const profile = useForm({ name: seller.name, owner_name: seller.owner_name || '', phone: seller.phone || '', email: seller.email || '', address: seller.address || '' });
-    const sub = useForm({ package_id: packages[0]?.id || '', amount: '', method: 'bKash', note: '' });
+function ApprovalCard({ seller, regCredit }) {
+    const reject = useForm({ status_note: '' });
+    const [showReject, setShowReject] = useState(false);
+    const st = seller.approval_status || 'approved';
+
+    const approve = async () => {
+        const creditText = regCredit.hasPackage && regCredit.credits > 0
+            ? ` ${t('It also credits')} ${num(regCredit.credits)} ${t('points from')} ${regCredit.packName} ${t('in one click.')}`
+            : '';
+        const msg = st === 'rejected'
+            ? `${t('Restore this seller? Their full dashboard opens right away.')}`
+            : `${t('Approve this seller? Their full dashboard opens right away.')}${creditText}`;
+        if (await confirmDialog(msg)) {
+            router.post(`/admin/sellers/${seller.id}/approve`, {}, { preserveScroll: true });
+        }
+    };
+
+    const doReject = (e) => {
+        e.preventDefault();
+        if (!reject.data.status_note.trim()) return;
+        reject.post(`/admin/sellers/${seller.id}/reject`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                reject.reset();
+                setShowReject(false);
+            },
+        });
+    };
+
+    return (
+        <div
+            className="pa-card pa-card-pad"
+            style={st === 'pending' ? { borderColor: 'var(--warn-line)' } : st === 'rejected' ? { borderColor: 'var(--bad-line)' } : undefined}
+        >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                <h2 className="pa-card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <ShieldCheck size={17} aria-hidden="true" />
+                    <span>{t('Account approval')}</span>
+                </h2>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {st === 'approved' && <span className="pill green">{t('Approved')}</span>}
+                    {st === 'pending' && <span className="pill amber">{t('Pending approval')}</span>}
+                    {st === 'rejected' && <span className="pill red">{t('Suspended')}</span>}
+                    {seller.previously_rejected && <span className="pill red">{t('Previously rejected')}</span>}
+                </div>
+            </div>
+
+            {st === 'approved' && seller.approved_at && (
+                <div className="pa-muted" style={{ marginTop: 6 }}>{t('Approved on')}: {seller.approved_at}</div>
+            )}
+            {st === 'rejected' && seller.status_note && (
+                <div className="pa-alert is-bad" style={{ marginTop: 10 }}>
+                    <div className="pa-alert-main">
+                        <AlertTriangle size={16} className="pa-alert-ic" aria-hidden="true" />
+                        <span>{seller.status_note}</span>
+                    </div>
+                </div>
+            )}
+
+            {/* Clear 1-click registration package points rule */}
+            <div className="pa-rule-box">
+                <Sparkles size={17} aria-hidden="true" style={{ color: 'var(--sn-acc)', flexShrink: 0, marginTop: 2 }} />
+                <div>
+                    <strong>{t('One-click approval rule')}:</strong>{' '}
+                    {regCredit.hasPackage && regCredit.credits > 0 ? (
+                        <>
+                            {t('Approving a new seller activates the account and credits')}{' '}
+                            <strong className="sn-num">{num(regCredit.credits)} {t('points')}</strong>{' '}
+                            {t('from their registration package')} (<strong>{regCredit.packName}</strong>
+                            {regCredit.price > 0 ? ` · ${tk(regCredit.price)}` : ''}) {t('in a single click.')}
+                        </>
+                    ) : (
+                        t('Approving a new seller activates the account and credits the selected registration package points in a single click.')
+                    )}
+                </div>
+            </div>
+
+            <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                {st !== 'approved' && (
+                    <button type="button" className="btn pri" onClick={approve}>
+                        <CheckCircle2 size={15} aria-hidden="true" />
+                        <span>
+                            {st === 'rejected'
+                                ? t('Restore seller')
+                                : regCredit.credits > 0
+                                    ? `${t('Approve seller')} (+${num(regCredit.credits)} ${t('points')})`
+                                    : t('Approve seller')}
+                        </span>
+                    </button>
+                )}
+                <button
+                    type="button"
+                    className="pa-btn-danger"
+                    onClick={() => setShowReject((s) => !s)}
+                >
+                    {st === 'approved' ? t('Suspend seller') : st === 'rejected' ? t('Update suspension note') : t('Reject')}
+                </button>
+            </div>
+
+            {showReject && (
+                <form onSubmit={doReject} className="pa-reject-form">
+                    <input
+                        className="pa-fld pa-fld-sm"
+                        style={{ minWidth: 240 }}
+                        placeholder={t('Why? The seller sees this note')}
+                        value={reject.data.status_note}
+                        onChange={(e) => reject.setData('status_note', e.target.value)}
+                        required
+                    />
+                    <button
+                        type="submit"
+                        className="pa-btn-danger"
+                        disabled={reject.processing || !reject.data.status_note.trim()}
+                    >
+                        {st === 'approved' ? t('Confirm suspend') : t('Confirm reject')}
+                    </button>
+                </form>
+            )}
+
+            {st === 'approved' && (
+                <div className="pa-muted" style={{ marginTop: 8 }}>
+                    {t('Suspending stops their dashboard, storefront and API until you approve them again.')}
+                </div>
+            )}
+        </div>
+    );
+}
+
+export default function SellerDetail({
+    seller = {},
+    purchaseHistory = [],
+    payments = [],
+    packages = [],
+    customers = [],
+    wallet = {},
+    tokenLedger = [],
+    claims = [],
+}) {
+    const profile = useForm({
+        name: seller.name || '',
+        owner_name: seller.owner_name || '',
+        phone: seller.phone || '',
+        email: seller.email || '',
+        address: seller.address || '',
+    });
+    const sub = useForm({
+        package_id: packages[0]?.id || '',
+        amount: '',
+        method: 'bKash',
+        note: '',
+    });
     const pay = useForm({ amount: '', method: 'bKash', note: '' });
     const credit = useForm({ amount: '', note: '' });
 
-    const saveProfile = (e) => { e.preventDefault(); profile.patch(`/admin/sellers/${seller.id}`, { preserveScroll: true }); };
-    // The confirm states the balance replacement BEFORE it happens: a
-    // monthly pack swaps the whole current balance for the pack points.
+    const regCredit = useMemo(
+        () => getRegistrationApprovalCredit(seller, packages),
+        [seller, packages],
+    );
+
+    const saveProfile = (e) => {
+        e.preventDefault();
+        profile.patch(`/admin/sellers/${seller.id}`, { preserveScroll: true });
+    };
+
     const doSubscribe = async (e) => {
         e.preventDefault();
         const pack = packages.find((x) => String(x.id) === String(sub.data.package_id));
@@ -90,177 +265,396 @@ export default function SellerDetail({ seller, purchaseHistory = [], payments, p
         const msg = pack?.validity_type === 'monthly'
             ? `${t('Record this purchase? It credits')} ${num(pack.credits)} ${t('points and replaces the current balance of')} ${bal} ${t('points - leftover points do not carry over.')}`
             : `${t('Record this purchase? It credits')} ${num(pack?.credits || 0)} ${t('points. Current balance:')} ${bal} ${t('points.')}`;
-        if (await confirmDialog(msg)) sub.post(`/admin/sellers/${seller.id}/subscribe`, { preserveScroll: true, onSuccess: () => sub.reset('amount', 'note') });
+        if (await confirmDialog(msg)) {
+            sub.post(`/admin/sellers/${seller.id}/subscribe`, {
+                preserveScroll: true,
+                onSuccess: () => sub.reset('amount', 'note'),
+            });
+        }
     };
-    const doCredit = (e) => { e.preventDefault(); credit.post(`/admin/sellers/${seller.id}/points`, { preserveScroll: true, onSuccess: () => credit.reset() }); };
-    const doPay = (e) => { e.preventDefault(); pay.post(`/admin/sellers/${seller.id}/payments`, { preserveScroll: true, onSuccess: () => pay.reset() }); };
-    const doRefund = async () => { if (await confirmDialog(t('Refund this seller\'s first purchase? Their points go to zero and the money rows are reversed. This can be done only once.'))) router.post(`/admin/sellers/${seller.id}/refund-first-purchase`, {}, { preserveScroll: true }); };
+
+    const doCredit = (e) => {
+        e.preventDefault();
+        credit.post(`/admin/sellers/${seller.id}/points`, {
+            preserveScroll: true,
+            onSuccess: () => credit.reset(),
+        });
+    };
+
+    const doPay = (e) => {
+        e.preventDefault();
+        pay.post(`/admin/sellers/${seller.id}/payments`, {
+            preserveScroll: true,
+            onSuccess: () => pay.reset(),
+        });
+    };
+
+    const doRefund = async () => {
+        if (await confirmDialog(t("Refund this seller's first purchase? Their points go to zero and the money rows are reversed. This can be done only once."))) {
+            router.post(`/admin/sellers/${seller.id}/refund-first-purchase`, {}, { preserveScroll: true });
+        }
+    };
+
     const pkgPrice = packages.find((p) => String(p.id) === String(sub.data.package_id))?.price;
+    const isSuspended = seller.approval_status === 'rejected';
 
     return (
         <AppLayout>
-            <Head title={seller.name} />
-            <style>{`.sd-pg .lbl { display:block; font-size:13px; font-weight:600; margin-top:12px; }
-.sd-pg .fld { display:block; width:100%; height:40px; border-radius:8px; font-size:14px; border:1px solid #D9CDE4; background:#fff; padding:0 12px; margin-top:5px; font-family:inherit; color:var(--ink); box-sizing:border-box; }
-.sd-pg textarea.fld { height:auto; padding:8px 12px; }`}</style>
-            <div className="sd-pg">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <Link href="/admin/sellers" className="btn-ghost">← {t('Sellers')}</Link>
-                <h3 style={{ fontSize: 19 }}>{seller.name}</h3>
-                <button type="button" className="btn-ghost" onClick={() => router.post(`/admin/sellers/${seller.id}/view`)}>{t('View shop')}</button>
-                {seller.status === 'active' ? <span className="pill green">{t('Active')}</span> : seller.status === 'expired' ? <span className="pill red">{t('Expired')}</span> : <span className="pill amber">{t('No package')}</span>}
-            </div>
-
-            <div className="plat-kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 12, margin: '14px 0' }}>
-                <div className="card"><div style={{ fontSize: 11, letterSpacing: '.06em', color: 'var(--muted)' }}>{t('POINTS BALANCE')}</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{num(wallet?.balance ?? 0)}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{wallet?.pack ? `${wallet.pack} · ${wallet.cycle_end ? `${t('resets')} ${wallet.cycle_end}` : wallet.wallet_expires_at ? `${t('until')} ${wallet.wallet_expires_at}` : ''}` : t('No pack yet')}</div></div>
-                <div className="card"><div style={{ fontSize: 11, letterSpacing: '.06em', color: 'var(--muted)' }}>{t('PAID TO US')}</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{tk(seller.paid_total)}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('All time')}</div></div>
-                <div className="card"><div style={{ fontSize: 11, letterSpacing: '.06em', color: 'var(--muted)' }}>{t('SHOP BOOKED ORDER VALUE')}</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{tk(seller.revenue)} · {seller.orders} {t('orders')}</div></div>
-                <div className="card"><div style={{ fontSize: 11, letterSpacing: '.06em', color: 'var(--muted)' }}>{t('SHOP CUSTOMERS')}</div><div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{seller.customers}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{t('People who buy from this shop')}</div></div>
-            </div>
-
-            <ApprovalCard seller={seller} />
-
-            <div className="plat-2col" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, alignItems: 'start', marginTop: 12 }}>
-                <div className="card">
-                    <h4 style={{ fontSize: 15, marginBottom: 10 }}>{t('Seller details')}</h4>
-                    <form onSubmit={saveProfile}>
-                        <label className="lbl">{t('Shop name')}</label>
-                        <input className="fld" value={profile.data.name} onChange={(e) => profile.setData('name', e.target.value)} required />
-                        <label className="lbl">{t('Owner name')}</label>
-                        <input className="fld" value={profile.data.owner_name} onChange={(e) => profile.setData('owner_name', e.target.value)} />
-                        <label className="lbl">{t('Phone')}</label>
-                        <input className="fld" value={profile.data.phone} onChange={(e) => profile.setData('phone', e.target.value)} />
-                        <label className="lbl">{t('Email')}</label>
-                        <input className="fld" value={profile.data.email} onChange={(e) => profile.setData('email', e.target.value)} />
-                        <label className="lbl">{t('Address')}</label>
-                        <input className="fld" value={profile.data.address} onChange={(e) => profile.setData('address', e.target.value)} />
-                        <button className="btn-primary" disabled={profile.processing} style={{ marginTop: 14 }}>{t('Save')}</button>
-                    </form>
-                </div>
-
-                <div>
-                    <div className="card" style={{ marginBottom: 12 }}>
-                        <h4 style={{ fontSize: 15, marginBottom: 10 }}>{t('Record a pack purchase')}</h4>
-                        <form onSubmit={doSubscribe}>
-                            <label className="lbl">{t('Pack')}</label>
-                            <select className="fld" value={sub.data.package_id} onChange={(e) => sub.setData('package_id', e.target.value)}>
-                                {packages.map((p) => <option key={p.id} value={p.id}>{p.name} - {tk(p.price)} · {num(p.credits)} {t('points')} · {p.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}</option>)}
-                            </select>
-                            <label className="lbl">{t('Amount received')} ({t('blank = pack price')}{pkgPrice ? ` ${tk(pkgPrice)}` : ''})</label>
-                            <input className="fld" type="number" min="0" value={sub.data.amount} onChange={(e) => sub.setData('amount', e.target.value)} placeholder={pkgPrice || ''} />
-                            <label className="lbl">{t('Payment method')}</label>
-                            <select className="fld" value={sub.data.method} onChange={(e) => sub.setData('method', e.target.value)}>
-                                <option>bKash</option><option>Nagad</option><option>Bank</option><option>Cash</option>
-                            </select>
-                            <label className="lbl">{t('Note')}</label>
-                            <input className="fld" value={sub.data.note} onChange={(e) => sub.setData('note', e.target.value)} />
-                            <button className="btn-primary" disabled={sub.processing} style={{ marginTop: 14 }}>{t('Credit points + record payment')}</button>
-                        </form>
-                        {wallet?.first_purchase_at && (
-                            <div style={{ marginTop: 12, fontSize: 12.5, color: 'var(--muted)' }}>
-                                {t('First purchase')}: {wallet.first_purchase_at}
-                                {wallet.refunded_at && <> · {t('Refunded')}: {wallet.refunded_at}</>}
-                            </div>
-                        )}
-                        {wallet?.refund_eligible && (
-                            <button className="btn" style={{ color: '#B91C1C', marginTop: 10 }} onClick={doRefund}>{t('Refund first purchase (7-day)')}</button>
-                        )}
+            <Head title={seller.name || t('Seller')} />
+            <div className="pa-page">
+                <div className="pa-head">
+                    <div className="pa-head-left">
+                        <div className="pa-title-row">
+                            <Link href="/admin/sellers" className="btn-ghost">{t('Back to Sellers')}</Link>
+                            <h1 className="pa-title">{seller.name}</h1>
+                            {isSuspended
+                                ? <span className="pill red">{t('Suspended')}</span>
+                                : seller.status === 'active'
+                                    ? <span className="pill green">{t('Active')}</span>
+                                    : seller.status === 'expired'
+                                        ? <span className="pill red">{t('Expired')}</span>
+                                        : <span className="pill amber">{t('No package')}</span>}
+                        </div>
+                        <p className="pa-sub">
+                            {seller.owner_name || '—'} · <span dir="ltr">{seller.phone || '—'}</span> · {t('Joined')} {seller.joined || '—'}
+                        </p>
                     </div>
-                    <div className="card">
-                        <h4 style={{ fontSize: 15, marginBottom: 10 }}>{t('Record a payment')}</h4>
-                        <form onSubmit={doPay}>
-                            <label className="lbl">{t('Amount')}</label>
-                            <input className="fld" type="number" min="1" value={pay.data.amount} onChange={(e) => pay.setData('amount', e.target.value)} required />
-                            <label className="lbl">{t('Payment method')}</label>
-                            <select className="fld" value={pay.data.method} onChange={(e) => pay.setData('method', e.target.value)}>
-                                <option>bKash</option><option>Nagad</option><option>Bank</option><option>Cash</option>
-                            </select>
-                            <label className="lbl">{t('Note')}</label>
-                            <input className="fld" value={pay.data.note} onChange={(e) => pay.setData('note', e.target.value)} />
-                            <button className="btn-primary" disabled={pay.processing} style={{ marginTop: 14 }}>{t('Record payment')}</button>
-                        </form>
-                    </div>
-                    <div className="card">
-                        <h4 style={{ fontSize: 15, marginBottom: 10 }}>{t('Add points')}</h4>
-                        <form onSubmit={doCredit}>
-                            <label className="lbl">{t('Amount')}</label>
-                            <input className="fld" type="number" min="1" step="1" value={credit.data.amount} onChange={(e) => credit.setData('amount', e.target.value)} required />
-                            <label className="lbl">{t('Note')}</label>
-                            <input className="fld" value={credit.data.note} onChange={(e) => credit.setData('note', e.target.value)} required />
-                            <button className="btn-primary" disabled={credit.processing} style={{ marginTop: 14 }}>{t('Add points')}</button>
-                        </form>
+                    <div className="pa-actions">
+                        <button
+                            type="button"
+                            className="btn pri"
+                            onClick={() => router.post(`/admin/sellers/${seller.id}/view`)}
+                        >
+                            <Eye size={15} aria-hidden="true" />
+                            <span>{t('View shop')}</span>
+                        </button>
                     </div>
                 </div>
 
-                <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-                    <h4 style={{ fontSize: 15, padding: '14px 14px 6px' }}>{t('Package history')}</h4>
-                    <div className="tbl-wrap"><table className="tbl">
-                        <thead><tr><th>{t('Package')}</th><th>{t('Amount')}</th><th>{t('Method')}</th><th>{t('When')}</th></tr></thead>
-                        <tbody>
-                            {purchaseHistory.map((p) => <tr key={p.id}><td style={{ fontWeight: 600 }}>{p.label}</td><td>{tk(p.amount)}</td><td>{p.method || ''}</td><td style={{ whiteSpace: 'nowrap' }}>{p.when}</td></tr>)}
-                            {purchaseHistory.length === 0 && <tr><td colSpan={4} style={{ textAlign: 'center', padding: 20, color: 'var(--muted)' }}>{t('No purchases yet')}</td></tr>}
-                        </tbody>
-                    </table></div>
+                <div className="pa-kpi-grid">
+                    <div className="pa-kpi">
+                        <div className="pa-kpi-lbl">{t('POINTS BALANCE')}</div>
+                        <div className="pa-kpi-val">{num(wallet?.balance ?? 0)}</div>
+                        <div className="pa-kpi-sub">
+                            {wallet?.pack
+                                ? `${wallet.pack} · ${wallet.cycle_end ? `${t('resets')} ${wallet.cycle_end}` : wallet.wallet_expires_at ? `${t('until')} ${wallet.wallet_expires_at}` : ''}`
+                                : t('No pack yet')}
+                        </div>
+                    </div>
+                    <div className="pa-kpi">
+                        <div className="pa-kpi-lbl">{t('PAID TO US')}</div>
+                        <div className="pa-kpi-val">{tk(seller.paid_total)}</div>
+                        <div className="pa-kpi-sub">{t('All time')}</div>
+                    </div>
+                    <div className="pa-kpi">
+                        <div className="pa-kpi-lbl">{t('SHOP BOOKED ORDER VALUE')}</div>
+                        <div className="pa-kpi-val">{tk(seller.revenue)}</div>
+                        <div className="pa-kpi-sub sn-num">{toLocaleDigits(seller.orders)} {t('orders')}</div>
+                    </div>
+                    <div className="pa-kpi">
+                        <div className="pa-kpi-lbl">{t('SHOP CUSTOMERS')}</div>
+                        <div className="pa-kpi-val">{toLocaleDigits(seller.customers)}</div>
+                        <div className="pa-kpi-sub">{t('People who buy from this shop')}</div>
+                    </div>
                 </div>
 
-                <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-                    <h4 style={{ fontSize: 15, padding: '14px 14px 6px' }}>{t('Payments from this seller')}</h4>
-                    <div className="tbl-wrap"><table className="tbl">
-                        <thead><tr><th>{t('When')}</th><th>{t('Amount')}</th><th>{t('Method')}</th><th>{t('Note')}</th></tr></thead>
-                        <tbody>
-                            {payments.map((p) => <tr key={p.id}><td>{p.when}</td><td style={{ fontWeight: 600 }}>{tk(p.amount)}</td><td>{p.method}</td><td>{p.note || ''}</td></tr>)}
-                            {payments.length === 0 && <tr><td colSpan={4} style={{ textAlign: 'center', padding: 20, color: 'var(--muted)' }}>{t('No payments yet')}</td></tr>}
-                        </tbody>
-                    </table></div>
-                </div>
-            </div>
+                <ApprovalCard seller={seller} regCredit={regCredit} />
 
-            {(claims || []).length > 0 && (
-                <div className="card" style={{ padding: 0, overflow: 'hidden', marginTop: 12 }}>
-                    <h4 style={{ fontSize: 15, padding: '14px 14px 6px' }}>{t('Payment claims')}</h4>
-                    <div className="tbl-wrap"><table className="tbl">
-                        <thead><tr><th>{t('When')}</th><th>{t('Pack')}</th><th>{t('Total')}</th><th>{t('Payment')}</th><th>{t('Status')}</th><th></th></tr></thead>
-                        <tbody>
-                            {claims.map((c) => (
-                                <tr key={c.id}>
-                                    <td style={{ whiteSpace: 'nowrap' }}>{c.when}</td>
-                                    <td><div style={{ fontWeight: 600 }}>{c.pack_name}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{num(c.pack_credits)} {t('points')}</div></td>
-                                    <td style={{ fontWeight: 700 }}>{tk(c.total_bdt)}</td>
-                                    <td>{c.method ? <><div>{c.method}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{c.sender_number} · TrxID {c.trx_id}</div></> : '-'}</td>
-                                    <td>{c.status === 'approved' ? <span className="pill green">{t('Approved')}</span> : c.status === 'rejected' ? <span className="pill red">{t('Rejected')}</span> : c.status === 'pending_review' ? <span className="pill amber">{t('Waiting for review')}</span> : <span className="pill amber">{t('Waiting for payment')}</span>}
-                                        {c.status === 'rejected' && c.admin_note && <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{c.admin_note}</div>}
-                                    </td>
-                                    <td style={{ whiteSpace: 'nowrap' }}>
-                                        {c.status === 'pending_review' && <ClaimActions c={c} />}
-                                    </td>
+                <div className="pa-2col">
+                    <div className="pa-card pa-card-pad">
+                        <h2 className="pa-card-title" style={{ marginBottom: 12 }}>{t('Seller details')}</h2>
+                        <form onSubmit={saveProfile}>
+                            <label className="pa-lbl">{t('Shop name')}</label>
+                            <input className="pa-fld" name="name" value={profile.data.name} onChange={(e) => profile.setData('name', e.target.value)} required />
+                            <label className="pa-lbl">{t('Owner name')}</label>
+                            <input className="pa-fld" name="owner_name" value={profile.data.owner_name} onChange={(e) => profile.setData('owner_name', e.target.value)} />
+                            <label className="pa-lbl">{t('Phone')}</label>
+                            <input className="pa-fld" name="phone" value={profile.data.phone} onChange={(e) => profile.setData('phone', e.target.value)} />
+                            <label className="pa-lbl">{t('Email')}</label>
+                            <input className="pa-fld" name="email" type="email" value={profile.data.email} onChange={(e) => profile.setData('email', e.target.value)} />
+                            <label className="pa-lbl">{t('Address')}</label>
+                            <input className="pa-fld" name="address" value={profile.data.address} onChange={(e) => profile.setData('address', e.target.value)} />
+                            <button type="submit" className="btn-primary" disabled={profile.processing} style={{ marginTop: 14 }}>
+                                {t('Save')}
+                            </button>
+                        </form>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div className="pa-card pa-card-pad">
+                            <h2 className="pa-card-title" style={{ marginBottom: 10 }}>{t('Record a pack purchase')}</h2>
+                            <form onSubmit={doSubscribe}>
+                                <label className="pa-lbl">{t('Pack')}</label>
+                                <select className="pa-fld" name="package_id" value={sub.data.package_id} onChange={(e) => sub.setData('package_id', e.target.value)}>
+                                    {packages.map((p) => (
+                                        <option key={p.id} value={p.id}>
+                                            {p.name} - {tk(p.price)} · {num(p.credits)} {t('points')} · {p.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
+                                        </option>
+                                    ))}
+                                </select>
+                                <label className="pa-lbl">
+                                    {t('Amount received')} ({t('blank = pack price')}{pkgPrice ? ` ${tk(pkgPrice)}` : ''})
+                                </label>
+                                <input className="pa-fld" name="amount" type="number" min="0" value={sub.data.amount} onChange={(e) => sub.setData('amount', e.target.value)} placeholder={pkgPrice || ''} />
+                                <label className="pa-lbl">{t('Payment method')}</label>
+                                <select className="pa-fld" name="method" value={sub.data.method} onChange={(e) => sub.setData('method', e.target.value)}>
+                                    <option>bKash</option>
+                                    <option>Nagad</option>
+                                    <option>Bank</option>
+                                    <option>Cash</option>
+                                </select>
+                                <label className="pa-lbl">{t('Note')}</label>
+                                <input className="pa-fld" name="note" value={sub.data.note} onChange={(e) => sub.setData('note', e.target.value)} />
+                                <button type="submit" className="btn-primary" disabled={sub.processing} style={{ marginTop: 14 }}>
+                                    {t('Credit points + record payment')}
+                                </button>
+                            </form>
+                            {wallet?.first_purchase_at && (
+                                <div className="pa-muted" style={{ marginTop: 12 }}>
+                                    {t('First purchase')}: {wallet.first_purchase_at}
+                                    {wallet.refunded_at && <> · {t('Refunded')}: {wallet.refunded_at}</>}
+                                </div>
+                            )}
+                            {wallet?.refund_eligible && (
+                                <button type="button" className="pa-btn-danger" style={{ marginTop: 10 }} onClick={doRefund}>
+                                    {t('Refund first purchase (7-day)')}
+                                </button>
+                            )}
+                        </div>
+
+                        <div className="pa-card pa-card-pad">
+                            <h2 className="pa-card-title" style={{ marginBottom: 10 }}>{t('Record a payment')}</h2>
+                            <form onSubmit={doPay}>
+                                <label className="pa-lbl">{t('Amount')}</label>
+                                <input className="pa-fld" name="amount" type="number" min="1" value={pay.data.amount} onChange={(e) => pay.setData('amount', e.target.value)} required />
+                                <label className="pa-lbl">{t('Payment method')}</label>
+                                <select className="pa-fld" name="method" value={pay.data.method} onChange={(e) => pay.setData('method', e.target.value)}>
+                                    <option>bKash</option>
+                                    <option>Nagad</option>
+                                    <option>Bank</option>
+                                    <option>Cash</option>
+                                </select>
+                                <label className="pa-lbl">{t('Note')}</label>
+                                <input className="pa-fld" name="note" value={pay.data.note} onChange={(e) => pay.setData('note', e.target.value)} />
+                                <button type="submit" className="btn-primary" disabled={pay.processing} style={{ marginTop: 14 }}>
+                                    {t('Record payment')}
+                                </button>
+                            </form>
+                        </div>
+
+                        <div className="pa-card pa-card-pad">
+                            <h2 className="pa-card-title" style={{ marginBottom: 10 }}>{t('Add points')}</h2>
+                            <form onSubmit={doCredit}>
+                                <label className="pa-lbl">{t('Amount')}</label>
+                                <input className="pa-fld" name="amount" type="number" min="1" step="1" value={credit.data.amount} onChange={(e) => credit.setData('amount', e.target.value)} required />
+                                <label className="pa-lbl">{t('Note')}</label>
+                                <input className="pa-fld" name="note" value={credit.data.note} onChange={(e) => credit.setData('note', e.target.value)} required />
+                                <button type="submit" className="btn-primary" disabled={credit.processing} style={{ marginTop: 14 }}>
+                                    {t('Add points')}
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <div className="pa-card">
+                        <div className="pa-card-head">
+                            <h2 className="pa-card-title">{t('Package history')}</h2>
+                        </div>
+                        <div className="pa-table-wrap">
+                            <table className="pa-table">
+                                <thead>
+                                    <tr>
+                                        <th>{t('Package')}</th>
+                                        <th>{t('Amount')}</th>
+                                        <th>{t('Method')}</th>
+                                        <th>{t('When')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {purchaseHistory.map((p) => (
+                                        <tr key={p.id}>
+                                            <td style={{ fontWeight: 700 }}>{p.label}</td>
+                                            <td className="sn-num">{tk(p.amount)}</td>
+                                            <td>{p.method || '—'}</td>
+                                            <td className="pa-muted" style={{ whiteSpace: 'nowrap' }}>{p.when}</td>
+                                        </tr>
+                                    ))}
+                                    {purchaseHistory.length === 0 && (
+                                        <tr><td colSpan={4} className="pa-empty">{t('No purchases yet')}</td></tr>
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div className="pa-card">
+                        <div className="pa-card-head">
+                            <h2 className="pa-card-title">{t('Payments from this seller')}</h2>
+                        </div>
+                        <div className="pa-table-wrap">
+                            <table className="pa-table">
+                                <thead>
+                                    <tr>
+                                        <th>{t('When')}</th>
+                                        <th>{t('Amount')}</th>
+                                        <th>{t('Method')}</th>
+                                        <th>{t('Note')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {payments.map((p) => (
+                                        <tr key={p.id}>
+                                            <td className="pa-muted" style={{ whiteSpace: 'nowrap' }}>{p.when}</td>
+                                            <td className="sn-num" style={{ fontWeight: 700 }}>{tk(p.amount)}</td>
+                                            <td>{p.method}</td>
+                                            <td>{p.note || '—'}</td>
+                                        </tr>
+                                    ))}
+                                    {payments.length === 0 && (
+                                        <tr><td colSpan={4} className="pa-empty">{t('No payments yet')}</td></tr>
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                {(claims || []).length > 0 && (
+                    <div className="pa-card">
+                        <div className="pa-card-head">
+                            <h2 className="pa-card-title">{t('Payment claims')}</h2>
+                        </div>
+                        <div className="pa-table-wrap">
+                            <table className="pa-table">
+                                <thead>
+                                    <tr>
+                                        <th>{t('When')}</th>
+                                        <th>{t('Pack')}</th>
+                                        <th>{t('Total')}</th>
+                                        <th>{t('Payment')}</th>
+                                        <th>{t('Status')}</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {claims.map((c) => {
+                                        const dupInfo = getClaimDuplicateInfo(c, claims);
+                                        return (
+                                            <tr key={c.id} className={dupInfo.isDuplicate ? 'pa-row-dup' : c.status === 'pending_review' ? 'pa-row-pending' : ''}>
+                                                <td className="pa-muted" style={{ whiteSpace: 'nowrap' }}>{c.when}</td>
+                                                <td>
+                                                    <div style={{ fontWeight: 700 }}>{c.pack_name}</div>
+                                                    <div className="pa-muted sn-num">{num(c.pack_credits)} {t('points')}</div>
+                                                </td>
+                                                <td className="sn-num" style={{ fontWeight: 800 }}>{tk(c.total_bdt)}</td>
+                                                <td>
+                                                    {c.method ? (
+                                                        <>
+                                                            <div>{c.method}</div>
+                                                            <div className="pa-muted sn-num" dir="ltr">{c.sender_number}</div>
+                                                            <div className="pa-mono">TrxID {c.trx_id}</div>
+                                                        </>
+                                                    ) : '—'}
+                                                </td>
+                                                <td>
+                                                    {c.status === 'approved'
+                                                        ? <span className="pill green">{t('Approved')}</span>
+                                                        : c.status === 'rejected'
+                                                            ? <span className="pill red">{t('Rejected')}</span>
+                                                            : c.status === 'pending_review'
+                                                                ? <span className="pill amber">{t('Waiting for review')}</span>
+                                                                : <span className="pill amber">{t('Waiting for payment')}</span>}
+                                                    {dupInfo.isDuplicate && (
+                                                        <div style={{ marginTop: 4 }}>
+                                                            <span className="pill red">{t('Duplicate TrxID')}</span>
+                                                        </div>
+                                                    )}
+                                                    {c.status === 'rejected' && c.admin_note && (
+                                                        <div className="pa-muted" style={{ marginTop: 4 }}>{c.admin_note}</div>
+                                                    )}
+                                                </td>
+                                                <td style={{ whiteSpace: 'nowrap' }}>
+                                                    {c.status === 'pending_review' && <ClaimActions c={c} allClaims={claims} />}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                )}
+
+                <div className="pa-card">
+                    <div className="pa-card-head">
+                        <h2 className="pa-card-title">{t('Points history')}</h2>
+                    </div>
+                    <div className="pa-table-wrap">
+                        <table className="pa-table">
+                            <thead>
+                                <tr>
+                                    <th>{t('When')}</th>
+                                    <th>{t('Kind')}</th>
+                                    <th>{t('Points')}</th>
+                                    <th>{t('Balance')}</th>
+                                    <th>{t('Note')}</th>
                                 </tr>
-                            ))}
-                        </tbody>
-                    </table></div>
+                            </thead>
+                            <tbody>
+                                {(tokenLedger || []).map((r) => (
+                                    <tr key={r.id}>
+                                        <td className="pa-muted" style={{ whiteSpace: 'nowrap' }}>{r.when}</td>
+                                        <td>{t(r.kind)}</td>
+                                        <td className={`sn-num ${Number(r.amount) < 0 ? 'pa-neg' : 'pa-pos'}`}>
+                                            {Number(r.amount) > 0 ? '+' : ''}{num(r.amount)}
+                                        </td>
+                                        <td className="sn-num">{num(r.balance_after)}</td>
+                                        <td>{r.invoice ? `${t('Order')} ${r.invoice}` : (r.note || '—')}</td>
+                                    </tr>
+                                ))}
+                                {(!tokenLedger || tokenLedger.length === 0) && (
+                                    <tr><td colSpan={5} className="pa-empty">{t('No points activity yet')}</td></tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
-            )}
 
-            <div className="card" style={{ padding: 0, overflow: 'hidden', marginTop: 12 }}>
-                <h4 style={{ fontSize: 15, padding: '14px 14px 6px' }}>{t('Points history')}</h4>
-                <div className="tbl-wrap"><table className="tbl">
-                    <thead><tr><th>{t('When')}</th><th>{t('Kind')}</th><th>{t('Points')}</th><th>{t('Balance')}</th><th>{t('Note')}</th></tr></thead>
-                    <tbody>
-                        {(tokenLedger || []).map((r) => <tr key={r.id}><td style={{ whiteSpace: 'nowrap' }}>{r.when}</td><td>{t(r.kind)}</td><td style={{ fontWeight: 700, color: r.amount < 0 ? '#B91C1C' : '#15803D' }}>{r.amount > 0 ? '+' : ''}{num(r.amount)}</td><td>{num(r.balance_after)}</td><td>{r.invoice ? `${t('Order')} ${r.invoice}` : (r.note || '')}</td></tr>)}
-                        {(!tokenLedger || tokenLedger.length === 0) && <tr><td colSpan={5} style={{ textAlign: 'center', padding: 20, color: 'var(--muted)' }}>{t('No points activity yet')}</td></tr>}
-                    </tbody>
-                </table></div>
-            </div>
-
-            <div className="card" style={{ padding: 0, overflow: 'hidden', marginTop: 12 }}>
-                <h4 style={{ fontSize: 15, padding: '14px 14px 6px' }}>{t("This seller's customers")}</h4>
-                <div className="tbl-wrap"><table className="tbl">
-                    <thead><tr><th>{t('Customer')}</th><th>{t('Phone')}</th><th>{t('Orders')}</th><th>{t('Total Spent')}</th><th>{t('Last Order')}</th></tr></thead>
-                    <tbody>
-                        {customers.map((c) => <tr key={c.id}><td><div style={{ fontWeight: 600 }}>{c.name || '-'}</div><div style={{ fontSize: 12, color: 'var(--muted)' }}>{c.address || ''}</div></td><td>{c.phone}</td><td>{c.delivered} / {c.orders}</td><td style={{ fontWeight: 600 }}>{tk(c.spent)}</td><td>{c.last_order || '-'}</td></tr>)}
-                        {customers.length === 0 && <tr><td colSpan={5} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>{t('This seller has no customers yet')}</td></tr>}
-                    </tbody>
-                </table></div>
-            </div>
+                <div className="pa-card">
+                    <div className="pa-card-head">
+                        <h2 className="pa-card-title">{t("This seller's customers")}</h2>
+                    </div>
+                    <div className="pa-table-wrap">
+                        <table className="pa-table">
+                            <thead>
+                                <tr>
+                                    <th>{t('Customer')}</th>
+                                    <th>{t('Phone')}</th>
+                                    <th>{t('Orders')}</th>
+                                    <th>{t('Total Spent')}</th>
+                                    <th>{t('Last Order')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {customers.map((c) => (
+                                    <tr key={c.id}>
+                                        <td>
+                                            <div style={{ fontWeight: 700 }}>{c.name || '—'}</div>
+                                            <div className="pa-muted">{c.address || ''}</div>
+                                        </td>
+                                        <td className="sn-num" dir="ltr">{c.phone}</td>
+                                        <td className="sn-num">{toLocaleDigits(c.delivered)} / {toLocaleDigits(c.orders)}</td>
+                                        <td className="sn-num" style={{ fontWeight: 700 }}>{tk(c.spent)}</td>
+                                        <td className="pa-muted">{c.last_order || '—'}</td>
+                                    </tr>
+                                ))}
+                                {customers.length === 0 && (
+                                    <tr><td colSpan={5} className="pa-empty">{t('This seller has no customers yet')}</td></tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
         </AppLayout>
     );

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import CallCenterShell, { useCallCenter } from '@/Components/CallCenter/CallCenterShell';
 import { AlertBox, Badge, Card, ConfirmDialog, EmptyState, Icon, PageHeader, Switch, Tabs } from '@/Components/CallCenter/Primitives';
 import { ago, d } from '@/Components/CallCenter/helpers';
@@ -30,6 +30,13 @@ function noteForOrder(row) {
     return t('Customer did not answer');
 }
 
+function actionBadgeLabel(action) {
+    if (action === 'confirm') return t('Order will be confirmed');
+    if (action === 'tag') return t('Only add a tag');
+    if (action === 'agent') return t('Transfer to staff');
+    return t('Do nothing');
+}
+
 function AutoCallTab({ auto, orders }) {
     const { shell, notify } = useCallCenter();
     const canCall = !shell.block_reason;
@@ -37,6 +44,9 @@ function AutoCallTab({ auto, orders }) {
     const [selectedIds, setSelectedIds] = useState([]);
     const [confirmBatch, setConfirmBatch] = useState(false);
     const [busyBatch, setBusyBatch] = useState(false);
+    const [liveRun, setLiveRun] = useState(null); // { queue: [...], cursor: 0, phase: 'calling'|'key'|'done' }
+    const [recentRuns, setRecentRuns] = useState(() => auto.recent_runs || []);
+    const [repOverride, setRepOverride] = useState(null);
 
     const waitingOrders = useMemo(
         () => orders.filter((o) => o.state !== 'done' && o.state !== 'owner'),
@@ -85,7 +95,7 @@ function AutoCallTab({ auto, orders }) {
         );
     };
 
-    const rep = auto.today_report || { total: 0, talked: 0, confirmed: 0, retry: 0 };
+    const rep = repOverride || auto.today_report || { total: 0, talked: 0, confirmed: 0, retry: 0 };
 
     return (
         <>
@@ -111,9 +121,11 @@ function AutoCallTab({ auto, orders }) {
                     ['auto_key1_action', d(1), auto.key1_action],
                     ['auto_key2_action', d(2), auto.key2_action],
                 ].map(([field, digitLabel, currentVal]) => (
-                    <div key={field} className="cc2-row" style={{ margin: '8px 0' }}>
+                    <div key={field} className="cc2-row" style={{ margin: '10px 0' }}>
                         <span>{t('Customer')}</span>
-                        <b>{digitLabel}</b>
+                        <span className="cc2-key-pill">
+                            <Icon name="phone" size={11} /> {t('Key')} {digitLabel}
+                        </span>
                         <span>{t('presses')} →</span>
                         <select
                             className="cc2-inp"
@@ -158,6 +170,42 @@ function AutoCallTab({ auto, orders }) {
                 </div>
             </Card>
 
+            {liveRun ? (
+                <Card
+                    title={liveRun.phase === 'done' ? t('Auto-call run finished') : t('Auto-calling in progress')}
+                    description={`${d(liveRun.queue.filter((x) => x.stepStatus === 'done').length)}/${d(liveRun.queue.length)} ${t('completed')}`}
+                    action={liveRun.phase === 'done' ? (
+                        <button type="button" className="cc2-btn sm2 out" onClick={() => setLiveRun(null)}>
+                            {t('Close')}
+                        </button>
+                    ) : null}
+                >
+                    {liveRun.queue.map((item) => (
+                        <div key={item.id} className={`cc2-run-step ${item.stepStatus === 'calling' ? 'active' : ''}`}>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                                <div className="cc2-row">
+                                    <b>{item.customer_name}</b>
+                                    <Badge tone="mu">{item.invoice}</Badge>
+                                    <span className="cc2-xs cc2-mut">{item.customer_phone}</span>
+                                </div>
+                                {item.stepStatus === 'done' ? (
+                                    <div className="cc2-xs cc2-mut" style={{ marginTop: 4 }}>
+                                        {t('Pressed Key')} {d(item.keyPressed)} → <b>{item.resultText}</b>
+                                    </div>
+                                ) : null}
+                            </div>
+                            {item.stepStatus === 'calling' ? (
+                                <Badge tone="in">{t('Calling…')}</Badge>
+                            ) : item.stepStatus === 'done' ? (
+                                <Badge tone="ok">{t('Done')}</Badge>
+                            ) : (
+                                <Badge tone="mu">{t('Queued')}</Badge>
+                            )}
+                        </div>
+                    ))}
+                </Card>
+            ) : null}
+
             <Card
                 title={t('Auto-call selected orders')}
                 description={t('Pick orders; calls go one by one.')}
@@ -183,7 +231,10 @@ function AutoCallTab({ auto, orders }) {
                                         onChange={(e) => toggleOne(o.id, e.target.checked)}
                                     />
                                     <span>
-                                        <b>{o.customer_name}</b> <Badge tone="mu">{o.invoice}</Badge>
+                                        <b>{o.customer_name}</b>{' '}
+                                        <Link href={`/orders/${o.id}`} onClick={(e) => e.stopPropagation()} style={{ textDecoration: 'none' }}>
+                                            <Badge tone="mu">{o.invoice}</Badge>
+                                        </Link>
                                         <div className="cc2-xs cc2-mut">{o.customer_phone} · {o.source}</div>
                                     </span>
                                 </span>
@@ -196,7 +247,7 @@ function AutoCallTab({ auto, orders }) {
                 )}
             </Card>
 
-            <details className="cc2-card">
+            <details className="cc2-card" open={recentRuns.length > 0}>
                 <summary className="cc2-cc cc2-b6" style={{ cursor: 'pointer' }}>
                     {t('Today auto-call report')}
                 </summary>
@@ -209,10 +260,23 @@ function AutoCallTab({ auto, orders }) {
                     ].map(([lbl, val]) => (
                         <div key={lbl}>
                             <div className="cc2-sm cc2-mut">{lbl}</div>
-                            <div className="cc2-b6" style={{ fontSize: 22 }}>{d(val)}</div>
+                            <div className="cc2-b6" style={{ fontSize: 22, fontVariantNumeric: 'tabular-nums' }}>{d(val)}</div>
                         </div>
                     ))}
                 </div>
+                {recentRuns.length > 0 ? (
+                    <div className="cc2-cc" style={{ borderTop: '1px solid var(--cc-bd)', paddingTop: 12 }}>
+                        <div className="cc2-sm cc2-b6" style={{ marginBottom: 8 }}>{t('Recent Auto-Call Runs')}</div>
+                        {recentRuns.map((run) => (
+                            <div key={run.id} className="cc2-li">
+                                <span className="cc2-sm">
+                                    <b>{d(run.count)} {t('calls')}</b> · {ago(run.ago_minutes ?? 0)}
+                                </span>
+                                <Badge tone="ok">{d(run.confirmed)} {t('Confirmed')}</Badge>
+                            </div>
+                        ))}
+                    </div>
+                ) : null}
             </details>
 
             {selectedIds.length > 0 ? (
@@ -289,7 +353,9 @@ function OrderListTab({ orders, initialFilter, isOwner }) {
                                 <div key={o.id} className="cc2-list-row cc2-row cc2-spb">
                                     <div>
                                         <b>{o.customer_name}</b>{' '}
-                                        <Badge tone="mu">{o.invoice}</Badge>{' '}
+                                        <Link href={`/orders/${o.id}`} style={{ textDecoration: 'none' }}>
+                                            <Badge tone="mu">{o.invoice}</Badge>
+                                        </Link>{' '}
                                         <Badge tone={o.tone}>{statusLabelForOrder(o)}</Badge>{' '}
                                         {o.late && o.state === 'done' ? (
                                             <Badge tone="er">{t('Late call')}</Badge>
@@ -333,8 +399,9 @@ function OrderListTab({ orders, initialFilter, isOwner }) {
     );
 }
 
-export default function Orders({ shell, initial_tab = 'list', initial_filter = 'all', orders = [], auto = null }) {
+export default function Orders({ shell, initial_tab = 'list', initial_filter = 'all', orders: propOrders = [], auto = null }) {
     const [tab, setTab] = useState(shell.is_owner ? initial_tab : 'list');
+    const orders = propOrders;
 
     return (
         <CallCenterShell title={t('Order Calls')} shell={shell}>

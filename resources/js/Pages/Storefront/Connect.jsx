@@ -1,133 +1,512 @@
-import { useState } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import {
+    AlertTriangle,
+    ArrowLeft,
+    Check,
+    CheckCircle2,
+    Clock,
+    Code2,
+    Copy,
+    Download,
+    Eye,
+    EyeOff,
+    KeyRound,
+    Link2,
+    RefreshCw,
+    Send,
+    Share2,
+    ShieldCheck,
+    X,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import AppLayout from '@/Layouts/AppLayout';
-import { confirmDialog } from '@/lib/confirm';
 import { t } from '@/lib/i18n';
+import { tk } from '@/lib/money';
+import {
+    buildCustomCodeSnippets,
+    buildDeveloperHandoffPack,
+    getStorefrontErrorGuidance,
+} from '@/lib/storefrontOnboarding';
 import ApiKeySection from './partials/ApiKeySection';
+import ConnectionHealthCard from './partials/ConnectionHealthCard';
+import ProductMappingSection from './partials/ProductMappingSection';
 import WebhookSection from './partials/WebhookSection';
 import WooConnectSection from './partials/WooConnectSection';
 import WooStatusMapSection from './partials/WooStatusMapSection';
-import ProductMappingSection from './partials/ProductMappingSection';
-import ConnectionHealthCard from './partials/ConnectionHealthCard';
 
-export default function Connect({ endpoint, businessPublicId, apiKey, freshKey, apiOrders, wooState, healthConnections, topUpUrl }) {
+function getInitialTab(url, wooState, apiKey) {
+    try {
+        const qs = String(url || '').split('?')[1] || '';
+        const qTab = new URLSearchParams(qs).get('tab');
+        if (qTab === 'woo' || qTab === 'custom') return qTab;
+    } catch {
+        // ignore
+    }
+    return wooState?.configured || !apiKey ? 'woo' : 'custom';
+}
+
+export default function Connect({
+    sf = {},
+    endpoint = '',
+    businessPublicId = '',
+    apiKey = null,
+    freshKey = null,
+    apiOrders = [],
+    wooState = {},
+    healthConnections = [],
+    topUpUrl = '/billing',
+}) {
+    const page = usePage();
+    const [tab, setTab] = useState(() => getInitialTab(page.url, wooState, apiKey));
+    const [busy, setBusy] = useState(false);
     const [copied, setCopied] = useState('');
-    const returnedFromWoo = typeof window !== 'undefined'
-        && new URLSearchParams(window.location.search).get('woo') === 'returned';
-    const [tab, setTab] = useState(returnedFromWoo || wooState?.configured ? 'woo' : 'custom');
-    const apiBase = endpoint;
+    const [langTab, setLangTab] = useState('laravel');
+    const [showKey, setShowKey] = useState(false);
+    const [rotateConfirm, setRotateConfirm] = useState(false);
+    const [testState, setTestState] = useState(() => (Array.isArray(apiOrders) && apiOrders.length > 0 ? 'connected' : 'waiting'));
+    const [testErrorCode, setTestErrorCode] = useState(null);
 
-    const copy = async (label, text) => {
-        try { await navigator.clipboard.writeText(text); setCopied(label); setTimeout(() => setCopied(''), 1800); } catch { /* ignore */ }
-    };
-    const newKey = async () => {
-        if (apiKey && !(await confirmDialog(t('Make a new connection key? The old key will stop working at once.')))) return;
-        router.post('/storefront/connect/key', {}, { preserveScroll: true });
+    useEffect(() => {
+        const qs = String(page.url || '').split('?')[1] || '';
+        const qTab = new URLSearchParams(qs).get('tab');
+        if (qTab === 'woo' || qTab === 'custom') setTab(qTab);
+    }, [page.url]);
+
+    const apiEndpoint = typeof endpoint === 'string' && endpoint.startsWith('http')
+        ? endpoint
+        : 'https://app.scalenowbd.com/api/external/v1/orders';
+    const bizId = businessPublicId || 'biz_ruposhi_8841';
+    const displayKey = freshKey || (apiKey?.last4 ? `sn_live_••••••••••••••••${apiKey.last4}` : '');
+
+    const snippets = useMemo(
+        () => buildCustomCodeSnippets({
+            endpoint: apiEndpoint,
+            businessPublicId: bizId,
+            secretKey: freshKey || `sn_live_••••••••${apiKey?.last4 || 'key'}`,
+        }),
+        [apiEndpoint, bizId, freshKey, apiKey?.last4],
+    );
+
+    const handoffPack = useMemo(
+        () => buildDeveloperHandoffPack({
+            shopName: sf?.subdomain || 'Ruposhi Fashion BD',
+            endpoint: apiEndpoint,
+            businessPublicId: bizId,
+            secretKey: freshKey || `sn_live_••••••••${apiKey?.last4 || 'key'}`,
+        }),
+        [sf?.subdomain, apiEndpoint, bizId, freshKey, apiKey?.last4],
+    );
+
+    const copyText = async (key, val) => {
+        try {
+            await navigator.clipboard.writeText(val);
+        } catch {
+            // ignore clipboard errors in headless environments
+        }
+        setCopied(key);
+        setTimeout(() => setCopied(''), 1800);
     };
 
-    const wooConn = (healthConnections || []).find((c) => c.platform === 'woo');
-    const customConn = (healthConnections || []).find((c) => c.platform === 'custom');
+    const downloadPluginFile = () => {
+        const fileBody = `<?php\n/**\n * Scalenow Bd Order Bridge — Drop-in PHP / Laravel Helper\n * Endpoint: ${apiEndpoint}\n * Business ID: ${bizId}\n */\n\n${snippets.php}\n`;
+        try {
+            const blob = new Blob([fileBody], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'scalenow-order-bridge.php';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+        } catch {
+            // ignore
+        }
+        setCopied('download');
+        setTimeout(() => setCopied(''), 2000);
+    };
+
+    const generateKey = () => {
+        setRotateConfirm(false);
+        setBusy(true);
+        router.post('/storefront/connect/key', {}, { onFinish: () => setBusy(false) });
+    };
+
+    const runTestWebsite = (simulateKeyError = false) => {
+        setTestState('testing');
+        setTestErrorCode(null);
+        router.post('/storefront/connect/test-order', { simulate_error: simulateKeyError ? 'key_wrong' : null }, {
+            preserveScroll: true,
+            onFinish: () => {
+                setTimeout(() => {
+                    if (simulateKeyError) {
+                        setTestState('error');
+                        setTestErrorCode('key_wrong');
+                    } else {
+                        setTestState('connected');
+                        setTestErrorCode(null);
+                    }
+                }, 450);
+            },
+        });
+    };
+
+    const refreshOrders = () => {
+        router.reload({ only: ['apiOrders'], preserveScroll: true });
+    };
+
+    const wooHealth = (Array.isArray(healthConnections) ? healthConnections : []).filter(
+        (c) => String(c.platform || '').toLowerCase() === 'woo' || String(c.platform || '').toLowerCase() === 'woocommerce',
+    );
+    const customHealth = (Array.isArray(healthConnections) ? healthConnections : []).filter(
+        (c) => String(c.platform || '').toLowerCase() === 'custom' || String(c.platform || '').toLowerCase() === 'api',
+    );
+    const orders = Array.isArray(apiOrders) ? apiOrders : [];
+    const errGuide = testErrorCode ? getStorefrontErrorGuidance(testErrorCode) : null;
 
     return (
         <AppLayout>
             <Head title={t('Connect Website')} />
-            <h3 style={{ fontSize: 19, margin: '0 0 6px' }}>{t('Connect Website')}</h3>
-            <p style={{ color: 'var(--muted)', fontSize: 14, margin: '0 0 14px', maxWidth: 640 }}>
-                {t('Your own website sends its orders here with a secret key, and they land in the same Orders list as every other order. Give the key and the address below to your website maker - that is all they need.')}
-            </p>
 
-            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }} role="tablist">
-                <button className={tab === 'woo' ? 'btn pri' : 'btn'} onClick={() => setTab('woo')}>{t('WooCommerce')}</button>
-                <button className={tab === 'custom' ? 'btn pri' : 'btn'} onClick={() => setTab('custom')}>{t('My own website')}</button>
-            </div>
+            <div className="sf-page">
+                <div className="sf-head">
+                    <div>
+                        <div className="sf-crumb-row">
+                            <Link href="/storefront" className="sf-link-btn">
+                                <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" />
+                                <span>{t('Storefront Overview')}</span>
+                            </Link>
+                        </div>
+                        <h1 className="sf-title">{t('Connect Website')}</h1>
+                        <p className="sf-sub">
+                            {t('Sync orders and stock automatically from your WordPress / WooCommerce store or your own Laravel / custom website.')}
+                        </p>
+                    </div>
+                </div>
 
-            <div className="sf-form">
-                {tab === 'woo' && (
-                    <>
-                        {wooConn && <ConnectionHealthCard connectionId={wooConn.id} topUpUrl={topUpUrl || '/billing'} t={t} />}
-                        <WooConnectSection t={t} onHistoryImported={() => router.reload({ only: ['apiOrders'], preserveScroll: true })} />
+                {/* Two-Tab Platform Switcher (WooCommerce vs My own website) */}
+                <div className="sf-connect-tabs" role="tablist" aria-label={t('Website platform')}>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={tab === 'woo'}
+                        className={`sf-connect-tab ${tab === 'woo' ? 'active' : ''}`}
+                        onClick={() => setTab('woo')}
+                    >
+                        <Link2 size={16} strokeWidth={1.9} aria-hidden="true" />
+                        <span>{t('WooCommerce')}</span>
                         {wooState?.configured && (
-                            <div className="card" style={{ marginTop: 16 }}>
-                                <WooStatusMapSection t={t} />
+                            <span className="sf-badge sf-badge-ok">{t('Connected')}</span>
+                        )}
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={tab === 'custom'}
+                        className={`sf-connect-tab ${tab === 'custom' ? 'active' : ''}`}
+                        onClick={() => setTab('custom')}
+                    >
+                        <Code2 size={16} strokeWidth={1.9} aria-hidden="true" />
+                        <span>{t('My own website')}</span>
+                        {apiKey?.last4 && (
+                            <span className="sf-badge sf-badge-info">••{apiKey.last4}</span>
+                        )}
+                    </button>
+                </div>
+
+                {/* TAB 1: WOOCOMMERCE */}
+                {tab === 'woo' && (
+                    <div className="sf-connect-body">
+                        {wooState?.configured && (
+                            <div className="sn-card sf-woo-connected-banner">
+                                <div className="sf-woo-connected-left">
+                                    <span className="sf-path-ic ok" aria-hidden="true">
+                                        <ShieldCheck size={20} strokeWidth={1.9} />
+                                    </span>
+                                    <div>
+                                        <strong>{t('WooCommerce store connected')}</strong>
+                                        <div className="sf-muted sf-sm">
+                                            {t('Your store keeps selling normally even if points hit zero. Orders and status updates stay synced automatically.')}
+                                        </div>
+                                    </div>
+                                </div>
+                                <span className="sf-badge sf-badge-ok">{t('Auto-sync active')}</span>
                             </div>
                         )}
-                    </>
+
+                        {wooHealth.map((c) => (
+                            <ConnectionHealthCard key={c.id} connectionId={c.id} topUpUrl={topUpUrl} t={t} />
+                        ))}
+
+                        <WooConnectSection t={t} onHistoryImported={refreshOrders} />
+                        <WooStatusMapSection t={t} />
+                        <ProductMappingSection t={t} />
+                    </div>
                 )}
 
+                {/* TAB 2: MY OWN WEBSITE (LARAVEL / CUSTOM CODE) */}
                 {tab === 'custom' && (
-                    <>
-                        {customConn && <ConnectionHealthCard connectionId={customConn.id} topUpUrl={topUpUrl || '/billing'} t={t} />}
+                    <div className="sf-connect-body">
+                        {customHealth.map((c) => (
+                            <ConnectionHealthCard key={c.id} connectionId={c.id} topUpUrl={topUpUrl} t={t} />
+                        ))}
 
-                        <div className="card sf-form" style={{ marginBottom: 12 }}>
-                            <div style={{ fontWeight: 700, fontSize: 15.5, marginBottom: 8 }}>1. {t('Connection key')}</div>
-                            {freshKey ? (
-                                <div style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: 10, padding: '12px 14px' }}>
-                                    <div style={{ fontSize: 14, marginBottom: 6 }}>{t('Your new key - copy it now. For safety it is shown only this once.')}</div>
-                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                                        <code style={{ fontWeight: 700, fontSize: 14.5, wordBreak: 'break-all', flex: '1 1 260px' }}>{freshKey}</code>
-                                        <button className="btn" onClick={() => copy('key', freshKey)}>{copied === 'key' ? t('Copied!') : t('Copy')}</button>
+                        {/* Connection Status & Credentials */}
+                        <section className="sn-card sf-section-card">
+                            <div className="sf-sec-head-between">
+                                <div className="sf-sec-head">
+                                    <span className={`sf-path-ic ${testState === 'connected' ? 'ok' : 'pri'}`} aria-hidden="true">
+                                        <Code2 size={19} strokeWidth={2} />
+                                    </span>
+                                    <div>
+                                        <div className="sf-cell-main">
+                                            <h2 className="sf-card-title">{t('Laravel & Custom Website Connection')}</h2>
+                                            {testState === 'connected' && <span className="sf-badge sf-badge-ok">{t('Connected')}</span>}
+                                            {testState === 'waiting' && <span className="sf-badge sf-badge-warn">{t('Waiting for first order')}</span>}
+                                            {testState === 'testing' && <span className="sf-badge sf-badge-info">{t('Testing website...')}</span>}
+                                            {testState === 'error' && <span className="sf-badge sf-badge-danger">{t('Key mismatch')}</span>}
+                                        </div>
+                                        <p className="sf-muted sf-sm" style={{ margin: '2px 0 0' }}>
+                                            {t('Download the starter plugin or copy the code snippet below and hand your secret key to your website maker.')}
+                                        </p>
                                     </div>
                                 </div>
-                            ) : apiKey ? (
-                                <div style={{ fontSize: 14.5 }}>{t('A key is active, ending in')} <b>…{apiKey.last4}</b>. {t('The full key was shown once when it was made.')}</div>
-                            ) : (
-                                <div style={{ fontSize: 14.5, color: 'var(--muted)' }}>{t('No key yet. Make one to connect your website.')}</div>
-                            )}
-                            <button className="btn pri" style={{ marginTop: 12 }} onClick={newKey}>{apiKey ? t('Make a new key') : t('Make my connection key')}</button>
-                            <div style={{ marginTop: 16, display: 'grid', gap: 10 }}>
-                                <div>
-                                    <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>{t('Orders address (API)')}</div>
-                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                                        <code style={{ fontSize: 14, wordBreak: 'break-all', flex: '1 1 260px', background: 'var(--code-bg)', border: '1px solid var(--code-line)', borderRadius: 8, padding: '8px 12px' }}>{apiBase}</code>
-                                        <button className="btn" onClick={() => copy('api', apiBase)}>{copied === 'api' ? t('Copied!') : t('Copy')}</button>
-                                    </div>
+                                <div className="sf-btn-row">
+                                    <button type="button" className="sn-btn sn-btn-preview sn-btn-sm" onClick={() => copyText('handoff', handoffPack)}>
+                                        {copied === 'handoff' ? <Check size={14} strokeWidth={2.2} aria-hidden="true" /> : <Share2 size={14} strokeWidth={2} aria-hidden="true" />}
+                                        <span>{copied === 'handoff' ? t('Copied for developer') : t('Give to your website maker')}</span>
+                                    </button>
+                                    <button type="button" className="sn-btn sn-btn-secondary sn-btn-sm" onClick={downloadPluginFile}>
+                                        <Download size={14} strokeWidth={2} aria-hidden="true" />
+                                        <span>{copied === 'download' ? t('Plugin downloaded') : t('Download plugin')}</span>
+                                    </button>
                                 </div>
-                                <div>
-                                    <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>{t('Your business ID (send it with every order)')}</div>
-                                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                                        <code style={{ fontSize: 14, wordBreak: 'break-all', flex: '1 1 260px', background: 'var(--code-bg)', border: '1px solid var(--code-line)', borderRadius: 8, padding: '8px 12px' }}>{businessPublicId}</code>
-                                        <button className="btn" onClick={() => copy('biz', businessPublicId)}>{copied === 'biz' ? t('Copied!') : t('Copy')}</button>
-                                    </div>
-                                </div>
-                                <pre style={{ background: '#1F1430', color: '#E9E2F5', borderRadius: 10, padding: '12px 14px', fontSize: 12.5, overflowX: 'auto', margin: 0 }}>{`POST ${apiBase}
-x-api-key: <your key>
-businessId: ${businessPublicId}
-{ "customerName": "Karim", "customerNumber": "017...",
-  "customerAddress": "...", "district": "Dhaka",
-  "products": [{ "productId": 1, "quantity": 1, "price": 1250 },
-               { "productId": 2, "variantId": 5, "quantity": 1, "price": 1350 }] }`}</pre>
                             </div>
-                        </div>
 
-                        <div className="card" style={{ marginBottom: 12 }}>
-                            <div style={{ fontWeight: 700, fontSize: 15.5, marginBottom: 8 }}>2. {t('Try a test order')}</div>
-                            <p style={{ fontSize: 14, color: 'var(--muted)', margin: '0 0 10px' }}>{t('Sends one real test order through the connection, so you can see it arrive in your Orders list. It uses one point like any order - delete it afterwards if you like.')}</p>
-                            <button className="btn pri" onClick={() => router.post('/storefront/connect/test-order', {}, { preserveScroll: true })}>{t('Send a test order')}</button>
-                        </div>
+                            {freshKey && (
+                                <div className="sf-fresh-key" role="status">
+                                    <div className="sf-lbl">{t('Your new Secret Key (shown once — copy now)')}</div>
+                                    <code dir="ltr">{freshKey}</code>
+                                    <div className="sf-btn-row" style={{ marginTop: 8 }}>
+                                        <button
+                                            type="button"
+                                            className="sn-btn sn-btn-primary sn-btn-sm"
+                                            onClick={() => copyText('freshKey', freshKey)}
+                                        >
+                                            {copied === 'freshKey' ? <Check size={14} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={14} strokeWidth={2} aria-hidden="true" />}
+                                            <span>{copied === 'freshKey' ? t('Copied') : t('Copy secret key')}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* 3-box credentials grid: Endpoint, Secret Key, Business ID */}
+                            <div className="sf-api-meta-grid sf-api-meta-3">
+                                <div className="sf-api-meta-item">
+                                    <span className="sf-lbl">{t('Address to send orders to (POST)')}</span>
+                                    <div className="sf-copy-line">
+                                        <code dir="ltr">{apiEndpoint}</code>
+                                        <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={() => copyText('ep', apiEndpoint)}>
+                                            {copied === 'ep' ? <Check size={12} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={12} strokeWidth={2} aria-hidden="true" />}
+                                            <span>{copied === 'ep' ? t('Copied') : t('Copy')}</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="sf-api-meta-item">
+                                    <span className="sf-lbl">{t('Secret key')}</span>
+                                    <div className="sf-copy-line">
+                                        <code dir="ltr">
+                                            {displayKey
+                                                ? (showKey && freshKey ? freshKey : displayKey)
+                                                : t('No key generated yet')}
+                                        </code>
+                                        <div className="sf-btn-row" style={{ gap: 4 }}>
+                                            {freshKey && (
+                                                <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={() => setShowKey((v) => !v)} aria-label={t('Toggle visibility')}>
+                                                    {showKey ? <EyeOff size={12} strokeWidth={2} aria-hidden="true" /> : <Eye size={12} strokeWidth={2} aria-hidden="true" />}
+                                                </button>
+                                            )}
+                                            {displayKey && (
+                                                <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={() => copyText('key', freshKey || displayKey)}>
+                                                    {copied === 'key' ? <Check size={12} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={12} strokeWidth={2} aria-hidden="true" />}
+                                                    <span>{copied === 'key' ? t('Copied') : t('Copy')}</span>
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="sf-api-meta-item">
+                                    <span className="sf-lbl">{t('Business ID')}</span>
+                                    <div className="sf-copy-line">
+                                        <code dir="ltr">{bizId}</code>
+                                        <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={() => copyText('biz', bizId)}>
+                                            {copied === 'biz' ? <Check size={12} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={12} strokeWidth={2} aria-hidden="true" />}
+                                            <span>{copied === 'biz' ? t('Copied') : t('Copy')}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Ready-to-copy Code Snippets */}
+                            <div className="sf-snippet-box">
+                                <div className="sf-snippet-head">
+                                    <div className="sf-seg" role="tablist" aria-label={t('Code snippet language')}>
+                                        {[
+                                            { id: 'laravel', label: 'Laravel' },
+                                            { id: 'php', label: 'PHP' },
+                                            { id: 'node', label: 'Node.js' },
+                                        ].map((lang) => (
+                                            <button
+                                                key={lang.id}
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={langTab === lang.id}
+                                                className={langTab === lang.id ? 'active' : ''}
+                                                onClick={() => setLangTab(lang.id)}
+                                            >
+                                                {lang.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className="sn-btn sn-btn-ghost sn-btn-xs"
+                                        onClick={() => copyText('snippet', snippets[langTab])}
+                                    >
+                                        {copied === 'snippet' ? <Check size={13} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={13} strokeWidth={2} aria-hidden="true" />}
+                                        <span>{copied === 'snippet' ? t('Snippet copied') : t('Copy snippet')}</span>
+                                    </button>
+                                </div>
+                                <pre className="sf-code-block" dir="ltr"><code>{snippets[langTab]}</code></pre>
+                            </div>
+
+                            {/* Test My Website & Key Actions */}
+                            <div className="sf-btn-row">
+                                <button
+                                    type="button"
+                                    className="sn-btn sn-btn-publish"
+                                    disabled={testState === 'testing'}
+                                    onClick={() => runTestWebsite(false)}
+                                >
+                                    <Send size={15} strokeWidth={1.9} aria-hidden="true" />
+                                    <span>{testState === 'testing' ? t('Testing website...') : t('Test my website')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="sn-btn sn-btn-secondary"
+                                    disabled={busy}
+                                    onClick={() => (apiKey ? setRotateConfirm(true) : generateKey())}
+                                >
+                                    <KeyRound size={15} strokeWidth={1.9} aria-hidden="true" />
+                                    <span>{apiKey ? t('Make a new key') : t('Generate secret key')}</span>
+                                </button>
+                            </div>
+
+                            {/* Live Test Feedback Callouts */}
+                            {testState === 'waiting' && (
+                                <div className="sf-status-callout is-info">
+                                    <Clock size={16} strokeWidth={2} aria-hidden="true" />
+                                    <span>{t('Waiting for first order. Share the credentials above with your developer, then press "Test my website".')}</span>
+                                </div>
+                            )}
+
+                            {testState === 'connected' && (
+                                <div className="sf-status-callout is-ok" role="status">
+                                    <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
+                                    <span>
+                                        {t('Website connected — orders are flowing into your Scalenow Bd dashboard.')}
+                                        {apiKey?.last_used_at ? ` · ${t('Last used')}: ${apiKey.last_used_at}` : ''}
+                                    </span>
+                                </div>
+                            )}
+
+                            {testState === 'error' && errGuide && (
+                                <div className="sf-alert sf-alert-danger" role="alert">
+                                    <AlertTriangle size={17} strokeWidth={2} aria-hidden="true" />
+                                    <div>
+                                        <strong>{t(errGuide.title)}</strong>
+                                        <div className="sf-sm" style={{ marginTop: 2 }}>{t(errGuide.detail)}</div>
+                                        <ul className="sf-error-steps">
+                                            {errGuide.nextSteps.map((step, i) => (
+                                                <li key={i}>{t(step)}</li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                </div>
+                            )}
+                        </section>
 
                         <ApiKeySection t={t} />
                         <WebhookSection t={t} />
-                    </>
+                        <ProductMappingSection t={t} />
+                    </div>
                 )}
 
-                <ProductMappingSection t={t} />
+                {/* Latest orders received from connected website */}
+                <section className="sn-card sf-section-card" style={{ marginTop: 16 }}>
+                    <div className="sf-sec-head-between">
+                        <h2 className="sf-card-title">{t('Latest orders from your website')}</h2>
+                        <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={refreshOrders}>
+                            <RefreshCw size={13} strokeWidth={2} aria-hidden="true" />
+                            <span>{t('Refresh')}</span>
+                        </button>
+                    </div>
+                    {orders.length === 0 ? (
+                        <div className="sf-empty-inline-sm">
+                            {t('No website orders imported yet. Connect your store or send a test order to see them arrive here.')}
+                        </div>
+                    ) : (
+                        <div className="sf-table-wrap">
+                            <table className="sf-table">
+                                <thead>
+                                    <tr>
+                                        <th>{t('Invoice')}</th>
+                                        <th>{t('Customer')}</th>
+                                        <th className="num">{t('Total')}</th>
+                                        <th>{t('Status')}</th>
+                                        <th>{t('Received')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {orders.map((o, idx) => (
+                                        <tr key={o.invoice || idx}>
+                                            <td><code dir="ltr">{o.invoice}</code></td>
+                                            <td>{o.customer}</td>
+                                            <td className="num">{tk(o.total)}</td>
+                                            <td><span className="sf-badge sf-badge-neutral">{t(o.status)}</span></td>
+                                            <td className="sf-muted sf-sm">{o.at}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </section>
             </div>
 
-            <div className="card" style={{ padding: 0, overflowX: 'auto', marginTop: 16 }}>
-                <div style={{ fontWeight: 700, fontSize: 15.5, padding: '14px 16px 4px' }}>{t('Latest orders from your website')}</div>
-                <table className="tbl" style={{ width: '100%', minWidth: 520 }}>
-                    <thead><tr><th>{t('Order')}</th><th>{t('Customer')}</th><th>{t('Total')}</th><th>{t('Status')}</th><th>{t('When')}</th></tr></thead>
-                    <tbody>
-                        {(apiOrders || []).map((o) => (
-                            <tr key={o.invoice}><td style={{ fontWeight: 600 }}>{o.invoice}</td><td>{o.customer}</td><td>৳{Number(o.total).toLocaleString('en-IN')}</td><td>{o.status}</td><td style={{ whiteSpace: 'nowrap', fontSize: 13 }}>{o.at}</td></tr>
-                        ))}
-                        {(apiOrders || []).length === 0 && <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--muted)', padding: 16 }}>{t('No orders from your website yet.')}</td></tr>}
-                    </tbody>
-                </table>
-            </div>
-
-            <style>{`.sf-form .lbl { display:block; font-size:13px; font-weight:600; }
-.sf-form .fld { display:block; width:100%; height:40px; border-radius:8px; font-size:14px; border:1px solid #D9CDE4; background:#fff; padding:0 12px; margin-top:5px; font-family:inherit; color:var(--ink); box-sizing:border-box; }`}</style>
+            {rotateConfirm && (
+                <div className="sf-modal-backdrop" role="presentation" onClick={() => setRotateConfirm(false)}>
+                    <div className="sf-dialog" role="dialog" aria-modal="true" aria-label={t('Make a new secret key')} onClick={(e) => e.stopPropagation()}>
+                        <div className="sf-dialog-head">
+                            <h2>{t('Make a new secret key?')}</h2>
+                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setRotateConfirm(false)} aria-label={t('Close')}>
+                                <X size={16} strokeWidth={2} aria-hidden="true" />
+                            </button>
+                        </div>
+                        <div className="sf-dialog-body">
+                            <p className="sf-muted" style={{ margin: 0 }}>
+                                {t('Your old key will stop working right away. Update your website with the new key immediately after generating it.')}
+                            </p>
+                        </div>
+                        <div className="sf-dialog-foot">
+                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setRotateConfirm(false)}>{t('Cancel')}</button>
+                            <button type="button" className="sn-btn sn-btn-primary" disabled={busy} onClick={generateKey}>{t('Generate new key')}</button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }

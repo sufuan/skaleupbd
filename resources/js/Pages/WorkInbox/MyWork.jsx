@@ -1,13 +1,24 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
+import {
+    CheckCheck,
+    CheckCircle2,
+    Plus,
+    Search,
+    Settings2,
+    SlidersHorizontal,
+    Users,
+} from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
+import { filterWorkInboxTasks } from '@/lib/step11Modules';
 import { DoneModal, NewTaskModal, TaskCard } from './parts';
 
-// My Work - my own tasks (prototype panel wi-my). The page exists but
-// stays OFF until the shop enables it in Work Inbox Settings; the
-// controller redirects here only when the flag is on.
-export default function MyWork({ kpis, tasks, staff, sources }) {
+export default function MyWork({ kpis = {}, tasks = [], staff = [], sources = {} }) {
+    const safeTasks = Array.isArray(tasks) ? tasks : [];
+    const safeSources = sources && typeof sources === 'object' && !Array.isArray(sources) ? sources : {};
+    const safeStaff = Array.isArray(staff) ? staff : [];
+
     const [doneTask, setDoneTask] = useState(null);
     const [newOpen, setNewOpen] = useState(false);
     const [tab, setTab] = useState('open');
@@ -16,78 +27,222 @@ export default function MyWork({ kpis, tasks, staff, sources }) {
     const [due, setDue] = useState('');
     const [checked, setChecked] = useState({});
 
-    const visible = useMemo(() => tasks.filter((task) => {
-        const statusOk = tab === 'open' ? task.status === 'open'
-            : tab === 'progress' ? task.status === 'in_progress'
-            : (task.status === 'done' || task.status === 'auto_closed');
-        if (!statusOk) return false;
-        if (source && task.source !== source) return false;
-        if (due === 'today' && !(task.due && !task.is_overdue)) return false;
-        if (due === 'overdue' && !task.is_overdue) return false;
-        if (q && !(task.title + ' ' + (task.source_label || '')).toLowerCase().includes(q.toLowerCase())) return false;
-        return true;
-    }), [tasks, tab, source, due, q]);
+    const visible = useMemo(
+        () => filterWorkInboxTasks(safeTasks, { tab, source, due, q }),
+        [safeTasks, tab, source, due, q],
+    );
 
-    const checkedIds = Object.entries(checked).filter(([, v]) => v).map(([k]) => Number(k));
-    const bulkDone = () => router.post('/work-inbox/tasks/bulk-done', { ids: checkedIds }, {
-        preserveScroll: true, onSuccess: () => setChecked({}),
-    });
+    const counts = useMemo(
+        () => ({
+            open: safeTasks.filter((tk) => tk.status === 'open').length,
+            progress: safeTasks.filter((tk) => tk.status === 'in_progress').length,
+            done: safeTasks.filter((tk) => tk.status === 'done' || tk.status === 'auto_closed').length,
+        }),
+        [safeTasks],
+    );
+
+    const checkedIds = Object.entries(checked)
+        .filter(([, v]) => v)
+        .map(([k]) => Number(k));
+
+    const bulkDone = () => {
+        if (checkedIds.length === 0) return;
+        router.post(
+            '/work-inbox/tasks/bulk-done',
+            { ids: checkedIds },
+            {
+                preserveScroll: true,
+                onSuccess: () => setChecked({}),
+            },
+        );
+    };
+
+    const hasFilters = Boolean(q.trim() || source || due);
+    const clearFilters = () => {
+        setQ('');
+        setSource('');
+        setDue('');
+    };
 
     return (
         <AppLayout>
             <Head title={t('My Work')} />
-            <div className="wi">
-                <div className="wi-head">
-                    <div>
-                        <h3 style={{ fontSize: 20 }}>{t('My Work')}</h3>
-                        <p style={{ color: '#64748B', fontSize: 13.5, marginTop: 3 }}>সিস্টেম যেসব জায়গায় তোমার হাত চায়, সব এখানে। একটার পর একটা শেষ করো - কিছুই হারাবে না।</p>
+
+            <div className="wi-page">
+                <header className="sn-page-head">
+                    <div className="sn-page-head-left">
+                        <h1 className="sn-page-title">{t('My Work')}</h1>
+                        <p className="sn-page-sub">
+                            {t('Every order call, courier issue, Woo sync problem, and stock alert needing your attention — one clear queue.')}
+                        </p>
                     </div>
-                    <button className="btn-p" onClick={() => setNewOpen(true)}>{t('+ New Task')}</button>
-                </div>
+                    <div className="sn-page-head-actions">
+                        <Link href="/work-inbox/control" className="btn">
+                            <Users size={15} />
+                            <span>{t('Work Control')}</span>
+                        </Link>
+                        <Link href="/work-inbox/settings" className="btn">
+                            <Settings2 size={15} />
+                            <span>{t('Rules')}</span>
+                        </Link>
+                        <button type="button" className="btn pri" onClick={() => setNewOpen(true)}>
+                            <Plus size={15} />
+                            <span>{t('New Task')}</span>
+                        </button>
+                    </div>
+                </header>
 
-                <div className="wi-kpis">
-                    <div className="wi-kpi"><b>{kpis.open}</b><span>খোলা কাজ</span></div>
-                    <div className="wi-kpi red"><b>{kpis.overdue}</b><span>Overdue (সময় পার)</span></div>
-                    <div className="wi-kpi amber"><b>{kpis.due_today}</b><span>আজকের মধ্যে</span></div>
-                    <div className="wi-kpi red"><b>{kpis.critical}</b><span>খুব জরুরি</span></div>
-                    <div className="wi-kpi"><b>{kpis.done_today}</b><span>আজ শেষ করেছি</span></div>
-                </div>
+                <section className="wi-kpis" aria-label={t('Work summary')}>
+                    <div className="card wi-kpi">
+                        <span className="wi-kpi-lbl">{t('Open tasks')}</span>
+                        <b className="wi-kpi-val">{kpis.open ?? 0}</b>
+                    </div>
+                    <div className="card wi-kpi wi-kpi-red">
+                        <span className="wi-kpi-lbl">{t('Overdue')}</span>
+                        <b className="wi-kpi-val">{kpis.overdue ?? 0}</b>
+                    </div>
+                    <div className="card wi-kpi wi-kpi-amber">
+                        <span className="wi-kpi-lbl">{t('Due today')}</span>
+                        <b className="wi-kpi-val">{kpis.due_today ?? 0}</b>
+                    </div>
+                    <div className="card wi-kpi wi-kpi-red">
+                        <span className="wi-kpi-lbl">{t('Very urgent')}</span>
+                        <b className="wi-kpi-val">{kpis.critical ?? 0}</b>
+                    </div>
+                    <div className="card wi-kpi wi-kpi-green">
+                        <span className="wi-kpi-lbl">{t('Finished today')}</span>
+                        <b className="wi-kpi-val">{kpis.done_today ?? 0}</b>
+                    </div>
+                </section>
 
-                <div className="wi-tools">
-                    <input type="text" placeholder="Invoice, customer বা phone দিয়ে খোঁজো" style={{ flex: 1, minWidth: 200 }} value={q} onChange={(e) => setQ(e.target.value)} />
-                    <select value={source} onChange={(e) => setSource(e.target.value)}>
-                        <option value="">সব উৎস</option>
-                        {Object.entries(sources).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                    </select>
-                    <select value={due} onChange={(e) => setDue(e.target.value)}>
-                        <option value="">সব সময়</option>
-                        <option value="today">আজকের</option>
-                        <option value="overdue">Overdue</option>
-                    </select>
-                    {checkedIds.length > 0 && (
-                        <button className="btn-s" onClick={bulkDone}>{t('Complete selected')}</button>
-                    )}
-                </div>
+                <section className="card wi-toolbar-card">
+                    <div className="wi-tabs-row" role="tablist" aria-label={t('Task status')}>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={tab === 'open'}
+                            className={`wi-tab${tab === 'open' ? ' active' : ''}`}
+                            onClick={() => setTab('open')}
+                        >
+                            <span>{t('Open')}</span>
+                            <span className="wi-tab-count">{counts.open}</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={tab === 'progress'}
+                            className={`wi-tab${tab === 'progress' ? ' active' : ''}`}
+                            onClick={() => setTab('progress')}
+                        >
+                            <span>{t('In progress')}</span>
+                            <span className="wi-tab-count">{counts.progress}</span>
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={tab === 'done'}
+                            className={`wi-tab${tab === 'done' ? ' active' : ''}`}
+                            onClick={() => setTab('done')}
+                        >
+                            <span>{t('Done')}</span>
+                            <span className="wi-tab-count">{counts.done}</span>
+                        </button>
 
-                <div className="wi-tabs">
-                    <button className={`ptab${tab === 'open' ? ' act' : ''}`} onClick={() => setTab('open')}>{t('Open')}</button>
-                    <button className={`ptab${tab === 'progress' ? ' act' : ''}`} onClick={() => setTab('progress')}>চলছে</button>
-                    <button className={`ptab${tab === 'done' ? ' act' : ''}`} onClick={() => setTab('done')}>{t('Done')}</button>
-                </div>
+                        {checkedIds.length > 0 && (
+                            <button type="button" className="btn pri sm wi-bulk-btn" onClick={bulkDone}>
+                                <CheckCheck size={14} />
+                                <span>
+                                    {t('Complete selected')} ({checkedIds.length})
+                                </span>
+                            </button>
+                        )}
+                    </div>
 
-                <div>
+                    <div className="wi-filters-row">
+                        <div className="wi-search-box">
+                            <Search size={15} className="wi-search-ico" />
+                            <input
+                                type="text"
+                                placeholder={t('Search invoice, customer, or phone')}
+                                value={q}
+                                onChange={(e) => setQ(e.target.value)}
+                            />
+                        </div>
+
+                        <select
+                            className="wi-select"
+                            value={source}
+                            onChange={(e) => setSource(e.target.value)}
+                            aria-label={t('Filter by source')}
+                        >
+                            <option value="">{t('All sources')}</option>
+                            {Object.entries(safeSources).map(([k, v]) => (
+                                <option key={k} value={k}>
+                                    {t(v)}
+                                </option>
+                            ))}
+                        </select>
+
+                        <select
+                            className="wi-select"
+                            value={due}
+                            onChange={(e) => setDue(e.target.value)}
+                            aria-label={t('Filter by due time')}
+                        >
+                            <option value="">{t('Any time')}</option>
+                            <option value="today">{t('Due today')}</option>
+                            <option value="overdue">{t('Overdue')}</option>
+                        </select>
+
+                        {hasFilters && (
+                            <button type="button" className="btn sm" onClick={clearFilters}>
+                                <SlidersHorizontal size={13} />
+                                <span>{t('Reset')}</span>
+                            </button>
+                        )}
+                    </div>
+                </section>
+
+                <section className="wi-list" aria-live="polite">
                     {visible.map((task) => (
-                        <TaskCard key={task.id} task={task} onDone={setDoneTask} selectable
+                        <TaskCard
+                            key={task.id}
+                            task={task}
+                            onDone={setDoneTask}
+                            selectable
                             checked={!!checked[task.id]}
-                            onCheck={(id, v) => setChecked((p) => ({ ...p, [id]: v }))} />
+                            onCheck={(id, v) => setChecked((p) => ({ ...p, [id]: v }))}
+                        />
                     ))}
+
                     {visible.length === 0 && (
-                        <div className="tk"><div className="tk-main"><div className="tk-title">এখানে কোনো কাজ নেই</div></div></div>
+                        <div className="card wi-relief-empty">
+                            <div className="wi-relief-icon">
+                                <CheckCircle2 size={30} />
+                            </div>
+                            <h3>
+                                {hasFilters
+                                    ? t('No matching tasks found')
+                                    : tab === 'done'
+                                        ? t('No completed tasks in this view yet')
+                                        : t('All caught up — nothing waiting here')}
+                            </h3>
+                            <p>
+                                {hasFilters
+                                    ? t('Try clearing your search or source filter to see all remaining tasks.')
+                                    : t('Everything is handled right now. Take a breath — new order calls, courier alerts, or stock warnings will show up here automatically.')}
+                            </p>
+                            {hasFilters && (
+                                <button type="button" className="btn sm" onClick={clearFilters}>
+                                    {t('Show all tasks')}
+                                </button>
+                            )}
+                        </div>
                     )}
-                </div>
+                </section>
 
                 <DoneModal task={doneTask} onClose={() => setDoneTask(null)} />
-                {newOpen && <NewTaskModal staff={staff} onClose={() => setNewOpen(false)} />}
+                {newOpen && <NewTaskModal staff={safeStaff} onClose={() => setNewOpen(false)} />}
             </div>
         </AppLayout>
     );

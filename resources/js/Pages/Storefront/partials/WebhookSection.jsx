@@ -1,10 +1,4 @@
-// Goes in: resources/js/Pages/Storefront/partials/WebhookSection.jsx (new file).
-// Extends Connect.jsx. In Connect.jsx add:
-//   import WebhookSection from './partials/WebhookSection';
-//   ...and render <WebhookSection t={t} /> below the API key area.
-// If Connect.jsx already has a webhook URL field, remove it: this section replaces it and keeps
-// api_keys.webhook_url in step on the server.
-
+import { AlertTriangle, Check, ChevronDown, Copy, KeyRound, Power, Send, Webhook, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 const BASE = '/storefront/integrations/webhook';
@@ -29,14 +23,19 @@ async function call(method, path, body) {
     let json = {};
     try {
         json = await res.json();
-    } catch (e) {
+    } catch {
         json = {};
     }
     return { ok: res.ok, status: res.status, json };
 }
 
 function when(iso) {
-    return iso ? new Date(iso).toLocaleString() : null;
+    if (!iso) return null;
+    try {
+        return new Date(iso).toLocaleString();
+    } catch {
+        return iso;
+    }
 }
 
 export default function WebhookSection({ t }) {
@@ -46,6 +45,8 @@ export default function WebhookSection({ t }) {
     const [message, setMessage] = useState(null);
     const [secret, setSecret] = useState(null);
     const [copied, setCopied] = useState(false);
+    const [devOpen, setDevOpen] = useState(false);
+    const [rotateOpen, setRotateOpen] = useState(false);
     const poll = useRef(null);
 
     const load = useCallback(async () => {
@@ -73,11 +74,11 @@ export default function WebhookSection({ t }) {
             'webhook.test': t('Test update'),
         })[topic] || topic;
 
-    const resultText = (d) => {
-        if (d.outcome === 'delivered') return t('Delivered');
-        const code = d.http_status ? ' (' + d.http_status + ')' : '';
-        if (d.next_retry_at) return t('Failed, will try again at') + ' ' + when(d.next_retry_at) + code;
-        return (d.outcome === 'blocked' ? t('Blocked') : t('Failed')) + code;
+    const resultBadge = (d) => {
+        if (d.outcome === 'delivered') return { cls: 'sf-badge-ok', text: t('Delivered') };
+        const code = d.http_status ? ` (${d.http_status})` : '';
+        if (d.next_retry_at) return { cls: 'sf-badge-warn', text: `${t('Retrying')}${code}` };
+        return { cls: 'sf-badge-danger', text: `${d.outcome === 'blocked' ? t('Blocked') : t('Failed')}${code}` };
     };
 
     const run = async (fn) => {
@@ -102,120 +103,143 @@ export default function WebhookSection({ t }) {
     const sendTest = async () => {
         const r = await run(() => call('POST', '/test'));
         if (!r) return;
-        setMessage(t('Test sent. It can take up to one minute to arrive.'));
+        setMessage(t('Test update sent. It can take up to one minute to arrive.'));
         let tries = 0;
         clearInterval(poll.current);
         poll.current = setInterval(async () => {
             tries += 1;
             await load();
-            if (tries >= 15) clearInterval(poll.current);
+            if (tries >= 10) clearInterval(poll.current);
         }, 4000);
     };
 
-    const newSecret = () => {
-        if (!window.confirm(t('Make a new secret? The old one stops working, so you must update your website right away.'))) return;
-        run(() => call('POST', '/secret'));
+    const confirmNewSecret = async () => {
+        setRotateOpen(false);
+        await run(() => call('POST', '/secret'));
     };
 
     const copySecret = async () => {
         try {
             await navigator.clipboard.writeText(secret);
             setCopied(true);
-        } catch (e) {
+        } catch {
             setCopied(false);
         }
     };
 
     if (!data) return null;
 
-    const configured = data.configured;
+    const configured = Boolean(data.configured);
     const status = data.status;
 
     return (
-        <div className="card" style={{ marginTop: 16 }}>
-            <h3 style={{ margin: 0 }}>{t('Order updates to your website')}</h3>
-            <p style={{ marginTop: 6 }}>
-                {t('When an order changes here, we send a message to your website so it can show the new status and the tracking number.')}
-            </p>
+        <section className="sn-card sf-section-card">
+            <div className="sf-sec-head-between">
+                <div className="sf-sec-head">
+                    <Webhook size={17} strokeWidth={1.9} aria-hidden="true" />
+                    <div>
+                        <div className="sf-cell-main">
+                            <h2 className="sf-card-title">{t('Order updates to your website')}</h2>
+                            {configured && status === 'active' && <span className="sf-badge sf-badge-ok">{t('Active')}</span>}
+                            {status === 'paused' && <span className="sf-badge sf-badge-warn">{t('Paused')}</span>}
+                            {status === 'disabled' && <span className="sf-badge sf-badge-neutral">{t('Off')}</span>}
+                        </div>
+                        <p className="sf-muted sf-sm" style={{ margin: '2px 0 0' }}>
+                            {t('When an order changes here, we notify your website with the new status and courier tracking number.')}
+                        </p>
+                    </div>
+                </div>
+            </div>
 
             {status === 'paused' && (
-                <div style={{ border: '1px solid #411550', borderRadius: 8, padding: 14, margin: '12px 0' }}>
-                    <div style={{ fontWeight: 700, fontSize: 18 }}>{t('Paused: your points have run out')}</div>
-                    <p style={{ margin: '6px 0 10px' }}>
-                        {t('Your website keeps selling normally, but we have stopped sending it updates. They start again by themselves as soon as you top up.')}
-                    </p>
-                    {data.waiting > 0 && (
-                        <p style={{ margin: '0 0 10px' }}>
-                            {t('Updates waiting to be sent')}: <strong>{data.waiting}</strong>
-                        </p>
-                    )}
-                    <a className="btn pri" href={data.top_up_url}>
+                <div className="sf-alert sf-alert-warn" role="status">
+                    <AlertTriangle size={17} strokeWidth={2} aria-hidden="true" />
+                    <div style={{ flex: 1 }}>
+                        <strong>{t('Paused: your points have run out')}</strong>
+                        <div className="sf-sm" style={{ marginTop: 2 }}>
+                            {t('Your website keeps selling normally, and queued updates will resume automatically when you top up.')}
+                            {data.waiting > 0 ? ` (${data.waiting} ${t('waiting')})` : ''}
+                        </div>
+                    </div>
+                    <a className="sn-btn sn-btn-primary sn-btn-sm" href={data.top_up_url || '/billing'}>
                         {t('Top up points')}
                     </a>
                 </div>
             )}
 
             {status === 'disabled' && (
-                <div style={{ border: '1px solid #411550', borderRadius: 8, padding: 14, margin: '12px 0' }}>
-                    <div style={{ fontWeight: 700, fontSize: 18 }}>{t('Updates are turned off')}</div>
-                    {data.last_error && <p style={{ margin: '6px 0 10px' }}>{t(data.last_error)}</p>}
-                    <button className="btn pri" disabled={busy} onClick={() => run(() => call('POST', '/enable'))}>
+                <div className="sf-alert sf-alert-warn" role="status">
+                    <AlertTriangle size={17} strokeWidth={2} aria-hidden="true" />
+                    <div style={{ flex: 1 }}>
+                        <strong>{t('Updates are turned off')}</strong>
+                        {data.last_error && <div className="sf-sm">{t(data.last_error)}</div>}
+                    </div>
+                    <button type="button" className="sn-btn sn-btn-primary sn-btn-sm" disabled={busy} onClick={() => run(() => call('POST', '/enable'))}>
                         {t('Turn updates on')}
                     </button>
                 </div>
             )}
 
             {status === 'degraded' && data.last_error && (
-                <div style={{ border: '1px solid #411550', borderRadius: 8, padding: 14, margin: '12px 0' }}>
-                    <div style={{ fontWeight: 700 }}>{t('Your website is not accepting some updates')}</div>
-                    <p style={{ margin: '6px 0 0' }}>{t(data.last_error)}</p>
+                <div className="sf-alert sf-alert-danger" role="alert">
+                    <AlertTriangle size={17} strokeWidth={2} aria-hidden="true" />
+                    <div>
+                        <strong>{t('Your website is not accepting some updates')}</strong>
+                        <div className="sf-sm">{t(data.last_error)}</div>
+                    </div>
                 </div>
             )}
 
-            <label className="lbl" htmlFor="webhook-url">
-                {t('Address on your website that receives updates')}
-            </label>
-            <input
-                id="webhook-url"
-                className="fld"
-                type="url"
-                value={url}
-                placeholder="https://yourwebsite.com/skale/webhook"
-                onChange={(e) => setUrl(e.target.value)}
-            />
-            <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                <button className="btn pri" disabled={busy || !url.trim()} onClick={save}>
-                    {configured ? t('Save address') : t('Turn on updates')}
-                </button>
-                {configured && status !== 'disabled' && (
-                    <>
-                        <button className="btn" disabled={busy || status === 'paused'} onClick={sendTest}>
-                            {t('Send a test update')}
-                        </button>
-                        <button className="btn" disabled={busy} onClick={newSecret}>
-                            {t('Make a new secret')}
-                        </button>
-                        <button className="btn" disabled={busy} onClick={() => run(() => call('POST', '/disable'))}>
-                            {t('Turn updates off')}
-                        </button>
-                    </>
-                )}
+            <div className="sf-field">
+                <label className="sf-lbl" htmlFor="webhook-url">{t('Address on your website that receives updates')}</label>
+                <div className="sf-input-cta-row">
+                    <input
+                        id="webhook-url"
+                        className="sn-input"
+                        type="url"
+                        dir="ltr"
+                        value={url}
+                        placeholder="https://yourwebsite.com/api/scalenow/webhook"
+                        onChange={(e) => setUrl(e.target.value)}
+                    />
+                    <button type="button" className="sn-btn sn-btn-primary" disabled={busy || !url.trim()} onClick={save}>
+                        {configured ? t('Save address') : t('Turn on updates')}
+                    </button>
+                </div>
             </div>
 
-            {message && <p style={{ marginTop: 10 }}>{message}</p>}
+            {configured && status !== 'disabled' && (
+                <div className="sf-btn-row">
+                    <button type="button" className="sn-btn sn-btn-secondary sn-btn-sm" disabled={busy || status === 'paused'} onClick={sendTest}>
+                        <Send size={14} strokeWidth={1.9} aria-hidden="true" />
+                        <span>{t('Send a test update')}</span>
+                    </button>
+                    <button type="button" className="sn-btn sn-btn-secondary sn-btn-sm" disabled={busy} onClick={() => setRotateOpen(true)}>
+                        <KeyRound size={14} strokeWidth={1.9} aria-hidden="true" />
+                        <span>{t('Make a new secret')}</span>
+                    </button>
+                    <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" disabled={busy} onClick={() => run(() => call('POST', '/disable'))}>
+                        <Power size={14} strokeWidth={1.9} aria-hidden="true" />
+                        <span>{t('Turn updates off')}</span>
+                    </button>
+                </div>
+            )}
+
+            {message && <div className="sf-status-callout is-info">{message}</div>}
 
             {secret && (
-                <div style={{ border: '1px solid #411550', borderRadius: 8, padding: 14, marginTop: 14 }}>
-                    <div className="lbl">{t('Your signing secret')}</div>
-                    <code style={{ display: 'block', wordBreak: 'break-all', fontSize: 15, margin: '6px 0 10px' }}>{secret}</code>
-                    <p style={{ margin: '0 0 10px' }}>
+                <div className="sf-fresh-key" role="status">
+                    <div className="sf-lbl">{t('Your signing secret (shown once)')}</div>
+                    <code dir="ltr">{secret}</code>
+                    <p className="sf-muted sf-sm" style={{ margin: '6px 0 10px' }}>
                         {t('Copy it now and give it to your developer. For your safety we cannot show it again.')}
                     </p>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                        <button className="btn pri" onClick={copySecret}>
-                            {copied ? t('Copied') : t('Copy secret')}
+                    <div className="sf-btn-row">
+                        <button type="button" className="sn-btn sn-btn-primary sn-btn-sm" onClick={copySecret}>
+                            {copied ? <Check size={14} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={14} strokeWidth={2} aria-hidden="true" />}
+                            <span>{copied ? t('Copied') : t('Copy secret')}</span>
                         </button>
-                        <button className="btn" onClick={() => setSecret(null)}>
+                        <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setSecret(null)}>
                             {t('I saved it')}
                         </button>
                     </div>
@@ -223,60 +247,102 @@ export default function WebhookSection({ t }) {
             )}
 
             {configured && (
-                <div style={{ marginTop: 16 }}>
-                    <div className="lbl">{t('Last successful update')}</div>
-                    <div style={{ fontSize: 20, fontWeight: 700 }}>{when(data.last_success_at) || t('None yet')}</div>
+                <div className="sf-api-meta-grid">
+                    <div className="sf-api-meta-item">
+                        <span className="sf-lbl">{t('Last successful update')}</span>
+                        <strong>{when(data.last_success_at) || t('None yet')}</strong>
+                    </div>
                     {data.secret_last4 && (
-                        <div style={{ marginTop: 6 }}>
-                            {t('Signing secret ends in')}: <strong>{data.secret_last4}</strong>
+                        <div className="sf-api-meta-item">
+                            <span className="sf-lbl">{t('Signing secret')}</span>
+                            <code dir="ltr">whsec_••••{data.secret_last4}</code>
                         </div>
                     )}
                 </div>
             )}
 
-            {configured && data.deliveries.length > 0 && (
-                <div className="tbl-wrap" style={{ marginTop: 16 }}>
-                    <table className="tbl">
+            {configured && Array.isArray(data.deliveries) && data.deliveries.length > 0 && (
+                <div className="sf-table-wrap">
+                    <table className="sf-table">
                         <thead>
                             <tr>
                                 <th>{t('Time')}</th>
                                 <th>{t('Update')}</th>
                                 <th>{t('Result')}</th>
-                                <th>{t('Try')}</th>
+                                <th className="num">{t('Try')}</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {data.deliveries.map((d) => (
-                                <tr key={d.id}>
-                                    <td>{when(d.at)}</td>
-                                    <td>{topicName(d.topic)}</td>
-                                    <td>
-                                        {resultText(d)}
-                                        {d.error && <div style={{ fontSize: 13 }}>{t(d.error)}</div>}
-                                    </td>
-                                    <td>{d.attempt}</td>
-                                </tr>
-                            ))}
+                            {data.deliveries.map((d) => {
+                                const b = resultBadge(d);
+                                return (
+                                    <tr key={d.id}>
+                                        <td className="sf-muted sf-sm">{when(d.at)}</td>
+                                        <td><strong>{topicName(d.topic)}</strong></td>
+                                        <td>
+                                            <span className={`sf-badge ${b.cls}`}>{b.text}</span>
+                                            {d.error && <div className="sf-muted sf-sm" style={{ marginTop: 2 }}>{t(d.error)}</div>}
+                                        </td>
+                                        <td className="num">{d.attempt}</td>
+                                    </tr>
+                                );
+                            })}
                         </tbody>
                     </table>
                 </div>
             )}
 
             {configured && (
-                <details style={{ marginTop: 16 }}>
-                    <summary>{t('For your developer')}</summary>
-                    <p>{t('Every update is a POST with a JSON body. These headers come with it:')}</p>
-                    <ul>
-                        <li>X-Skale-Event-Id</li>
-                        <li>X-Skale-Event</li>
-                        <li>X-Skale-Timestamp</li>
-                        <li>X-Skale-Signature</li>
-                    </ul>
-                    <p>
-                        {t('The signature is the HMAC SHA-256 of the timestamp, a dot, and the raw body, using your signing secret. Reject updates older than 5 minutes. Answer with a 2xx code quickly and do the real work afterwards.')}
-                    </p>
-                </details>
+                <div className="sf-disclosure">
+                    <button
+                        type="button"
+                        className="sf-disclosure-trigger"
+                        aria-expanded={devOpen}
+                        onClick={() => setDevOpen((v) => !v)}
+                    >
+                        <span>{t('Signature verification details for your developer')}</span>
+                        <ChevronDown size={15} strokeWidth={2} className={`sf-chev ${devOpen ? 'open' : ''}`} aria-hidden="true" />
+                    </button>
+                    {devOpen && (
+                        <div className="sf-disclosure-body">
+                            <p className="sf-muted sf-sm" style={{ margin: '0 0 8px' }}>
+                                {t('Every update is a POST with a JSON body and these headers:')}
+                            </p>
+                            <div className="sf-header-chips" dir="ltr">
+                                <code>X-Skale-Event-Id</code>
+                                <code>X-Skale-Event</code>
+                                <code>X-Skale-Timestamp</code>
+                                <code>X-Skale-Signature</code>
+                            </div>
+                            <p className="sf-muted sf-sm" style={{ margin: '8px 0 0' }}>
+                                {t('The signature is HMAC SHA-256 of timestamp + "." + rawBody using your signing secret. Reject updates older than 5 minutes and respond 2xx quickly.')}
+                            </p>
+                        </div>
+                    )}
+                </div>
             )}
-        </div>
+
+            {rotateOpen && (
+                <div className="sf-modal-backdrop" role="presentation" onClick={() => setRotateOpen(false)}>
+                    <div className="sf-dialog" role="dialog" aria-modal="true" aria-label={t('Make a new signing secret')} onClick={(e) => e.stopPropagation()}>
+                        <div className="sf-dialog-head">
+                            <h2>{t('Make a new signing secret?')}</h2>
+                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setRotateOpen(false)} aria-label={t('Close')}>
+                                <X size={16} strokeWidth={2} aria-hidden="true" />
+                            </button>
+                        </div>
+                        <div className="sf-dialog-body">
+                            <p className="sf-muted" style={{ margin: 0 }}>
+                                {t('The old signing secret stops working immediately, so update your website webhook handler right away.')}
+                            </p>
+                        </div>
+                        <div className="sf-dialog-foot">
+                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setRotateOpen(false)}>{t('Cancel')}</button>
+                            <button type="button" className="sn-btn sn-btn-primary" disabled={busy} onClick={confirmNewSecret}>{t('Generate new secret')}</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </section>
     );
 }

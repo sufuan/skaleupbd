@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { t } from '@/lib/i18n';
 import { d, money } from '@/Components/CallCenter/helpers';
+import { isValidTollNumber096 } from '@/Components/CallCenter/callCenterLogic';
 import AdminShell, { AIcon, Alert, Badge, Confirm, Empty, Modal, PageHeader, Stat, Tabs, Who, useWrite } from './AdminShell';
 
 const STATUS = {
@@ -40,7 +41,7 @@ export default function Numbers({ counts = {}, numbers = [], shared = {}, income
     const save = () => {
         const e = {};
         const isNew = editing === 'new';
-        if (!/^096\d{8}$/.test(form.number.trim())) e.number = t('Enter an 11 digit number starting 096');
+        if (!isValidTollNumber096(form.number)) e.number = t('Enter an 11 digit number starting 096');
         else if (numbers.some((n) => n.number === form.number.trim() && (isNew || n.id !== editing.id))) {
             e.number = t('Number already exists');
         }

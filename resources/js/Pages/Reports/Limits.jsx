@@ -1,15 +1,68 @@
-import { Head } from '@inertiajs/react';
+import React from 'react';
+import { Head, Link } from '@inertiajs/react';
+import { ArrowRight, Settings, MessageSquare, CreditCard, Info } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
 
-export default function Limits() {
+export default function LimitsReport() {
     return (
-        <AppLayout>
-            <Head title={t('Reports - My Limits')} />
-            <div style={{ maxWidth: 560, background: '#fff', border: '1px solid #E7EAF0', borderRadius: 16, padding: 26 }}>
-                <h3 style={{ fontSize: 19, marginBottom: 8 }}>{t('My Limits - not here')}</h3>
-                <p style={{ color: '#64748B', fontSize: 14, lineHeight: 1.6 }}>{t('Plan limits and balances (SMS, Auto Call) are now seen in')} <b>{t('Settings')}</b>{t('-page, and the SMS balance is on the Marketing page too - the same thing is not kept in two places. This page is therefore kept closed.')}</p>
-                <p style={{ color: '#94A3B8', fontSize: 13, marginTop: 12 }}>{t('If you come by a direct link you will see this very text; My Limits is no longer in the menu.')}</p>
+        <AppLayout title={t('Limits & balances')}>
+            <Head title={t('Limits & balances')} />
+
+            <div className="fin-page">
+                <header className="fin-head">
+                    <div>
+                        <h1>{t('Limits & balances moved')}</h1>
+                        <p className="muted">
+                            {t('Points, SMS credits, and shop limits now live in their own dedicated screens so nothing gets mixed up.')}
+                        </p>
+                    </div>
+                </header>
+
+                <div className="fin-rule-note">
+                    <Info size={15} strokeWidth={2} aria-hidden="true" />
+                    <span>
+                        {t('Scalenow points and SMS credits are tracked separately from your shop cash and Profit & Loss.')}
+                    </span>
+                </div>
+
+                <section className="fin-kpi-grid fin-kpi-3">
+                    <Link href="/billing" className="card fin-kpi-card">
+                        <div className="fin-kpi-top">
+                            <span className="fin-kpi-label">{t('Points & Billing')}</span>
+                            <CreditCard size={17} strokeWidth={2} />
+                        </div>
+                        <div className="fin-kpi-title-sm">{t('Check points left & top up')}</div>
+                        <div className="fin-kpi-meta">
+                            <span>{t('Open billing')}</span>
+                            <ArrowRight size={13} style={{ display: 'inline', marginLeft: 4 }} />
+                        </div>
+                    </Link>
+
+                    <Link href="/marketing/sms" className="card fin-kpi-card">
+                        <div className="fin-kpi-top">
+                            <span className="fin-kpi-label">{t('SMS Balance')}</span>
+                            <MessageSquare size={17} strokeWidth={2} />
+                        </div>
+                        <div className="fin-kpi-title-sm">{t('SMS credits & campaign logs')}</div>
+                        <div className="fin-kpi-meta">
+                            <span>{t('Open SMS')}</span>
+                            <ArrowRight size={13} style={{ display: 'inline', marginLeft: 4 }} />
+                        </div>
+                    </Link>
+
+                    <Link href="/settings" className="card fin-kpi-card">
+                        <div className="fin-kpi-top">
+                            <span className="fin-kpi-label">{t('Shop Settings')}</span>
+                            <Settings size={17} strokeWidth={2} />
+                        </div>
+                        <div className="fin-kpi-title-sm">{t('Shop limits & preferences')}</div>
+                        <div className="fin-kpi-meta">
+                            <span>{t('Open settings')}</span>
+                            <ArrowRight size={13} style={{ display: 'inline', marginLeft: 4 }} />
+                        </div>
+                    </Link>
+                </section>
             </div>
         </AppLayout>
     );

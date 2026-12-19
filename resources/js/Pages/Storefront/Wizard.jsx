@@ -1,197 +1,247 @@
-import { useEffect, useState } from 'react';
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
+import { ArrowLeft, Check, Eye, Globe, Link2, Maximize2, Minimize2, Save, Send } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import StorefrontBuilderFrame, { CustomerShopModal } from '@/Components/Storefront/StorefrontBuilderFrame';
 import AppLayout from '@/Layouts/AppLayout';
-import DomainLocked from './DomainLocked';
 import { t } from '@/lib/i18n';
+import DomainLocked from './DomainLocked';
 
-const TEMPLATES = [
-    ['single', 'Single product', 'One product, one page - best for a single hot item.'],
-    ['store', 'Full store', 'All your products in a nice list, with an order form.'],
-    ['offer', 'Offer page', 'A big offer banner on top, products below - best for campaigns.'],
-];
+function csrf() {
+    return document.querySelector('meta[name="csrf-token"]')?.content || '';
+}
 
-export default function Wizard({ sf, onboarding, presetColors, shopName = '' }) {
-    const saved = onboarding;
-    const hasPaid = !!sf.hasPaid;
-    const domainRoot = sf.platformDomain;
-    const initial = (saved && saved.payload) || {};
-    const [step, setStep] = useState(saved ? Math.min(Number(saved.step) || 0, 3) : 0);
-    const [hasWebsite, setHasWebsite] = useState(initial.has_website ?? null);
-    const [template, setTemplate] = useState(initial.template || 'store');
-    const [name, setName] = useState(initial.name || shopName || '');
-    const [color, setColor] = useState(initial.color || '#411550');
-    const [logoUrl, setLogoUrl] = useState(sf.logoUrl || null);
-    const [slug, setSlug] = useState(initial.slug || '');
-    const [agree, setAgree] = useState(false);
-    const [avail, setAvail] = useState(null);
-    const [pubError, setPubError] = useState(null);
-    const [suggestions, setSuggestions] = useState([]);
+export default function Wizard({ sf = {}, shopName = '', onboarding = {}, presetColors = [], products = [] }) {
+    const page = usePage();
+    const { flash } = page.props || {};
+    const frameRef = useRef(null);
+    const [publishing, setPublishing] = useState(false);
+    const [savingDraft, setSavingDraft] = useState(false);
+    const [draftSaved, setDraftSaved] = useState(false);
+    const [currentStep, setCurrentStep] = useState(() => Math.min(7, Math.max(1, Number(onboarding?.step || 1))));
+    const [lastPayload, setLastPayload] = useState(() => (
+        onboarding && typeof onboarding.payload === 'object' && onboarding.payload !== null
+            ? onboarding.payload
+            : {}
+    ));
+    const [shopPreviewOpen, setShopPreviewOpen] = useState(false);
+    const [fullScreen, setFullScreen] = useState(false);
 
-    const flash = usePage().props.flash || {};
+    const payload = onboarding && typeof onboarding.payload === 'object' && onboarding.payload !== null
+        ? onboarding.payload
+        : {};
 
-    // Publish failures return as flash (message + slug suggestions).
-    useEffect(() => {
-        if (step === 3 && flash.error) setPubError(flash.error);
-        if (flash.slug_suggestions && flash.slug_suggestions.length) setSuggestions(flash.slug_suggestions);
-    }, [flash.error, flash.slug_suggestions]);
+    const initialStep = Math.min(7, Math.max(1, Number(onboarding?.step || 1)));
+    const defaultColor = Array.isArray(presetColors) && presetColors.length > 0
+        ? presetColors[0]
+        : '#411550';
 
-    const uploadLogoFile = async (file) => {
-        const fd = new FormData();
-        fd.append('logo', file);
-        const xsrf = (document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] || '';
+    const fromDomainCase = String(page.url || '').includes('case=domain')
+        || (typeof window !== 'undefined' && window.location.search.includes('case=domain'));
+
+    const hydration = useMemo(() => ({
+        storeName: payload.name || shopName || 'Ruposhi Fashion BD',
+        slug: payload.slug || sf.subdomain || '',
+        themeColor: payload.color || defaultColor,
+        products: Array.isArray(products) && products.length > 0 ? products : undefined,
+        screen: 'wizard',
+        step: initialStep,
+    }), [payload.name, payload.slug, payload.color, shopName, sf.subdomain, defaultColor, products, initialStep]);
+
+    const persistOnboarding = useCallback((step, nextPayload) => {
         try {
-            const res = await fetch('/storefront/logo', { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-XSRF-TOKEN': decodeURIComponent(xsrf), Accept: 'application/json' } });
-            if (res.ok) { const j = await res.json(); setLogoUrl(j.url); }
-        } catch { /* keep the old logo */ }
-    };
+            return fetch('/storefront/onboarding', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf(), Accept: 'application/json' },
+                body: JSON.stringify({ step, payload: nextPayload }),
+            }).catch(() => {});
+        } catch {
+            return Promise.resolve();
+        }
+    }, []);
 
-    // The onboarding endpoint answers JSON ({ok, step}); the wizard
-    // advances client-side and the saved step restores on reload.
-    const save = async (s, payload, next) => {
-        const xsrf = (document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] || '';
+    const checkAvailability = useCallback((slug) => {
+        if (!slug) return;
         try {
-            const res = await fetch('/storefront/onboarding', {
-                method: 'POST', credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(xsrf), Accept: 'application/json' },
-                body: JSON.stringify({ step: next !== undefined ? next : s, payload }),
+            fetch(`/storefront/availability?slug=${encodeURIComponent(slug)}`, {
+                headers: { Accept: 'application/json' },
+            }).catch(() => {});
+        } catch {
+            // ignore in offline preview
+        }
+    }, []);
+
+    const handleLogoUpload = useCallback((file) => {
+        if (!file) return;
+        try {
+            const fd = new FormData();
+            fd.append('logo', file);
+            fetch('/storefront/logo', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': csrf(), Accept: 'application/json' },
+                body: fd,
+            }).catch(() => {});
+        } catch {
+            // ignore
+        }
+    }, []);
+
+    const handleSaveDraft = useCallback(async () => {
+        setSavingDraft(true);
+        frameRef.current?.saveDraft();
+        await persistOnboarding(currentStep, {
+            ...lastPayload,
+            name: lastPayload?.name || hydration.storeName,
+            slug: lastPayload?.slug || hydration.slug,
+            color: lastPayload?.color || hydration.themeColor,
+            draft: true,
+        });
+        setSavingDraft(false);
+        setDraftSaved(true);
+        setTimeout(() => setDraftSaved(false), 2400);
+    }, [currentStep, lastPayload, hydration.storeName, hydration.slug, hydration.themeColor, persistOnboarding]);
+
+    const handleBuilderEvent = useCallback((event, data) => {
+        if (event === 'wizard-step' && data?.step) {
+            setCurrentStep(Number(data.step));
+            setLastPayload(data);
+            persistOnboarding(data.step, data);
+            if (data.slug) checkAvailability(data.slug);
+        }
+        if (event === 'save-draft') {
+            setLastPayload((prev) => ({ ...prev, ...(data || {}) }));
+            persistOnboarding(currentStep, { ...(data || {}), draft: true });
+            setDraftSaved(true);
+            setTimeout(() => setDraftSaved(false), 2400);
+        }
+        if (event === 'logo-upload' && data?.file) {
+            handleLogoUpload(data.file);
+        }
+        if (event === 'publish-store') {
+            setPublishing(true);
+            router.post('/storefront/wizard/publish', {
+                template: data.template || 'noksha',
+                name: data.name || shopName || 'My Shop',
+                color: data.color || defaultColor,
+                slug: data.slug || sf.subdomain || 'my-shop',
+                agree: true,
+            }, {
+                onFinish: () => setPublishing(false),
             });
-            if (res.ok && next !== undefined) setStep(next);
-            return res.ok;
-        } catch { return false; }
-    };
-
-    const checkSlug = async (value) => {
-        setSlug(value);
-        const v = value.trim().toLowerCase();
-        if (v.length < 3) { setAvail(null); return; }
-        try {
-            const res = await fetch(`/storefront/availability?slug=${encodeURIComponent(v)}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-            if (res.ok) setAvail(await res.json());
-        } catch { /* keep typing */ }
-    };
-
-    const publish = () => {
-        setPubError(null);
-        setSuggestions([]);
-        router.post('/storefront/wizard/publish', { template, name, color, slug, agree }, { preserveScroll: true });
-    };
-
-    const stepsBar = (
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-            {[t('Website?'), t('Design'), t('Name & colour'), t('Your link')].map((label, i) => (
-                <span key={label} className={`pill ${i === step ? '' : i < step ? 'green' : 'amber'}`} style={i === step ? { background: '#411550', color: '#fff' } : undefined}>
-                    {i + 1}. {label}
-                </span>
-            ))}
-        </div>
-    );
+        }
+    }, [persistOnboarding, checkAvailability, handleLogoUpload, currentStep, shopName, defaultColor, sf.subdomain]);
 
     return (
         <AppLayout>
-            <Head title={t('Create your store')} />
-            <h3 style={{ fontSize: 19, margin: '0 0 6px' }}>{t('Create your store')}</h3>
-            <p style={{ color: 'var(--muted)', fontSize: 14, margin: '0 0 14px' }}>{t('Four easy steps. Your products come in automatically from your Inventory - nothing to add by hand.')}</p>
-            {stepsBar}
+            <Head title={t('Create Your Store')} />
 
-            {!hasPaid && <DomainLocked />}
-
-            {step === 0 && (
-                <div className="card">
-                    <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 10 }}>{t('Do you already have your own website?')}</div>
-                    <div style={{ display: 'grid', gap: 10 }}>
-                        <button type="button" className="btn" style={{ justifyContent: 'flex-start', height: 'auto', padding: '12px 14px' }} onClick={async () => { setHasWebsite(true); if (await save(0, { has_website: true })) router.visit('/storefront/connect'); }}>
-                            {t('Yes, I have my own website')} - {t('connect it and take orders there')}
-                        </button>
-                        <button type="button" className="btn pri" style={{ justifyContent: 'flex-start', height: 'auto', padding: '12px 14px' }} onClick={() => { setHasWebsite(false); save(0, { has_website: false }, 1); }}>
-                            {t('No - make my store here')} - {t('free address, ready in minutes')}
-                        </button>
-                    </div>
-                </div>
-            )}
-
-            {step === 1 && (
-                <div className="card">
-                    <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 10 }}>{t('Choose a design')}</div>
-                    <div style={{ display: 'grid', gap: 10 }}>
-                        {TEMPLATES.map(([key, label, desc]) => (
-                            <button key={key} type="button" onClick={() => setTemplate(key)}
-                                style={{ textAlign: 'left', border: `2px solid ${template === key ? '#411550' : '#D9CDE4'}`, background: template === key ? '#F7F2FA' : '#fff', borderRadius: 10, padding: '12px 14px', cursor: 'pointer', fontFamily: 'inherit' }}>
-                                <div style={{ fontWeight: 700, fontSize: 15 }}>{t(label)}</div>
-                                <div style={{ fontSize: 13.5, color: 'var(--muted)' }}>{t(desc)}</div>
-                            </button>
-                        ))}
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
-                        <button className="btn" onClick={() => setStep(0)}>{t('Back')}</button>
-                        <button className="btn pri" onClick={() => save(1, { template }, 2)}>{t('Save & continue')}</button>
-                    </div>
-                </div>
-            )}
-
-            {step === 2 && (
-                <div className="card sf-form">
-                    <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 10 }}>{t('Store name, logo & colour')}</div>
-                    <label className="lbl">{t('Store name')}</label>
-                    <input className="fld" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder={t('e.g. Rahim Fashion House')} />
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Logo (optional)')}</label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
-                        {logoUrl && <img src={logoUrl} alt="" style={{ width: 52, height: 52, objectFit: 'contain', borderRadius: 8, border: '1px solid #E7DEF0' }} />}
-                        <input type="file" accept="image/*" onChange={(e) => {
-                            const file = e.target.files && e.target.files[0];
-                            if (file) uploadLogoFile(file);
-                        }} />
-                    </div>
-                    <label className="lbl" style={{ marginTop: 12 }}>{t('Store colour')}</label>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6, alignItems: 'center' }}>
-                        {(presetColors || []).map((c) => (
-                            <button key={c} type="button" aria-label={c} onClick={() => setColor(c)}
-                                style={{ width: 36, height: 36, borderRadius: '50%', background: c, border: color === c ? '3px solid #411550' : '2px solid #D9CDE4', cursor: 'pointer' }} />
-                        ))}
-                        <input type="color" value={color} onChange={(e) => setColor(e.target.value)} style={{ width: 44, height: 36, border: '1px solid #D9CDE4', borderRadius: 8, background: '#fff', cursor: 'pointer' }} />
-                        <input className="fld" style={{ width: 110, marginTop: 0 }} value={color} onChange={(e) => setColor(e.target.value)} maxLength={7} />
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-                        <button className="btn" onClick={() => setStep(1)}>{t('Back')}</button>
-                        <button className="btn pri" disabled={name.trim().length < 2} onClick={() => save(2, { name, color }, 3)}>{t('Save & continue')}</button>
-                    </div>
-                </div>
-            )}
-
-            {step === 3 && (
-                <div className="card sf-form">
-                    <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>{t('Choose your link')}</div>
-                    <p style={{ fontSize: 14, color: 'var(--muted)', margin: '0 0 10px' }}>{t('This is the address customers will visit. Choose carefully - it cannot be changed later.')}</p>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <input className="fld" style={{ flex: '1 1 180px' }} value={slug} onChange={(e) => checkSlug(e.target.value)} placeholder="your-shop-name" />
-                        <span style={{ fontSize: 14.5, color: 'var(--muted)' }}>.{domainRoot}</span>
-                    </div>
-                    {avail && <div style={{ fontSize: 13.5, marginTop: 6, color: avail.state === 'available' ? '#15803d' : '#B91C1C' }}>{avail.message}</div>}
-                    {suggestions.length > 0 && (
-                        <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: 13.5, color: 'var(--muted)' }}>{t('Try one of these:')}</span>
-                            {suggestions.map((s) => <button key={s} type="button" className="btn" onClick={() => checkSlug(s)}>{s}</button>)}
+            <div className={`sf-builder-page ${fullScreen ? 'is-fullscreen' : ''}`}>
+                <div className="sf-builder-topbar">
+                    <div className="sf-builder-topbar-left">
+                        <Link href="/storefront/setup" className="sn-btn sn-btn-ghost sn-btn-sm">
+                            <ArrowLeft size={15} strokeWidth={2} aria-hidden="true" />
+                            <span>{t('Setup options')}</span>
+                        </Link>
+                        <div className="sf-builder-title-group">
+                            <h1 className="sf-builder-heading">{t('Create Your Store')}</h1>
+                            <span className="sf-builder-caption" dir="ltr">
+                                {sf.subdomainUrl || `${sf.subdomain || 'yourshop'}.${sf.platformDomain || 'scalenowbd.com'}`}
+                            </span>
                         </div>
-                    )}
-                    <div style={{ background: '#F7F2FA', border: '1px solid #E7DEF0', borderRadius: 10, padding: '12px 14px', marginTop: 14, fontSize: 14, display: 'grid', gap: 5 }}>
-                        <div>{t('One store, one link - pages inside the store are unlimited.')}</div>
-                        <div style={{ fontWeight: 700 }}>Only one subdomain will be applied</div>
-                        <div>{t('Your products and prices always stay true - the store reads them from your Inventory.')}</div>
                     </div>
-                    <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 12, fontSize: 14.5, cursor: 'pointer' }}>
-                        <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} style={{ marginTop: 3 }} />
-                        <span>{t('I agree to the store rules - honest products, real prices, and delivery as promised.')}</span>
-                    </label>
-                    {pubError && <div style={{ color: '#B91C1C', fontSize: 14, marginTop: 8 }}>{pubError}</div>}
-                    <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-                        <button className="btn" onClick={() => setStep(2)}>{t('Back')}</button>
-                        <button className="btn pri" disabled={!agree || slug.trim().length < 3} onClick={publish}>{t('Publish my store')}</button>
+                    <div className="sf-builder-topbar-right">
+                        <button
+                            type="button"
+                            className="sn-btn sn-btn-ghost sn-btn-sm"
+                            onClick={() => router.visit('/storefront/connect')}
+                        >
+                            <Link2 size={14} strokeWidth={1.9} aria-hidden="true" />
+                            <span>{t('Already have a website?')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="sn-btn sn-btn-secondary sn-btn-sm"
+                            disabled={savingDraft}
+                            onClick={handleSaveDraft}
+                        >
+                            {draftSaved
+                                ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
+                                : <Save size={14} strokeWidth={1.9} aria-hidden="true" />}
+                            <span>{savingDraft ? t('Saving...') : draftSaved ? t('Draft saved') : t('Save draft')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="sn-btn sn-btn-secondary sn-btn-sm"
+                            onClick={() => setFullScreen((v) => !v)}
+                            title={fullScreen ? t('Exit full screen') : t('Full screen')}
+                        >
+                            {fullScreen
+                                ? <Minimize2 size={14} strokeWidth={1.9} aria-hidden="true" />
+                                : <Maximize2 size={14} strokeWidth={1.9} aria-hidden="true" />}
+                            <span>{fullScreen ? t('Exit full screen') : t('Full screen')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="sn-btn sn-btn-preview sn-btn-sm"
+                            onClick={() => setShopPreviewOpen(true)}
+                        >
+                            <Eye size={14} strokeWidth={1.9} aria-hidden="true" />
+                            <span>{t('Customer preview')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="sn-btn sn-btn-publish sn-btn-sm"
+                            disabled={publishing}
+                            onClick={() => frameRef.current?.publish()}
+                        >
+                            <Send size={14} strokeWidth={1.9} aria-hidden="true" />
+                            <span>{publishing ? t('Publishing...') : t('Publish shop')}</span>
+                        </button>
                     </div>
-                    {!hasPaid && <p style={{ fontSize: 13.5, color: '#B45309', marginTop: 10 }}>{t('Publishing opens after your first pack payment is approved.')} <Link href="/billing">{t('Go to Points & Billing')}</Link></p>}
                 </div>
-            )}
 
-            <style>{`.sf-form .lbl { display:block; font-size:13px; font-weight:600; }
-.sf-form .fld { display:block; width:100%; height:40px; border-radius:8px; font-size:14px; border:1px solid #D9CDE4; background:#fff; padding:0 12px; margin-top:5px; font-family:inherit; color:var(--ink); box-sizing:border-box; }`}</style>
+                {fromDomainCase && (
+                    <div className="sf-alert sf-alert-info" role="status">
+                        <Globe size={16} strokeWidth={2} aria-hidden="true" />
+                        <div style={{ flex: 1 }}>
+                            <strong>{t('Starting on your free subdomain — attach your custom domain anytime.')}</strong>{' '}
+                            <span>{t('Finish building your store here, then connect your domain in Store Settings.')}</span>
+                        </div>
+                        <Link href="/storefront/settings" className="sn-btn sn-btn-ghost sn-btn-xs">
+                            {t('Domain DNS settings')}
+                        </Link>
+                    </div>
+                )}
+
+                {sf.domainLocked && <DomainLocked />}
+
+                {flash?.error && (
+                    <div className="sf-alert sf-alert-danger" role="alert">
+                        {flash.error}
+                    </div>
+                )}
+
+                <StorefrontBuilderFrame
+                    ref={frameRef}
+                    initialScreen="wizard"
+                    initialStep={initialStep}
+                    hideReturn
+                    fullScreen={fullScreen}
+                    hydration={hydration}
+                    onEvent={handleBuilderEvent}
+                    minHeight={fullScreen ? 'calc(100vh - 82px)' : 'calc(100vh - 152px)'}
+                    title={t('Scalenow Bd Storefront Builder')}
+                />
+            </div>
+
+            <CustomerShopModal
+                open={shopPreviewOpen}
+                onClose={() => setShopPreviewOpen(false)}
+                storeName={hydration.storeName}
+                storeUrl={sf.subdomainUrl || `https://${hydration.slug || 'ruposhi-fashion'}.scalenowbd.com`}
+                slug={hydration.slug || 'ruposhi-fashion'}
+                themeColor={hydration.themeColor}
+                products={products}
+            />
         </AppLayout>
     );
 }
