@@ -1,0 +1,251 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\PlatformDynamicSettings;
+use Closure;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+
+/**
+ * Platform-dynamic Settings writes (AI Studio Settings backend round,
+ * 2026-12-19): six POST endpoints, one per admin Settings section.
+ *
+ * Platform admin only, twice over: the RouteRegistry declares them
+ * platform-context, and every method checks is_platform_admin itself
+ * (the PermissionGate steps aside for a pending shop's owner, so the
+ * registry alone is not the whole guard). A platform admin inside
+ * view-as-seller keeps full power here too (owner rule 2026-12-10) -
+ * these are platform sections, never the viewed shop's data.
+ *
+ * Every form may submit its whole section or only the fields it
+ * changed: all fields are `sometimes` and the save merges over what is
+ * stored. Lists replace whole; landing.contact merges key by key.
+ * Unknown fields are dropped by validation, never stored.
+ *
+ * Enforcement honesty (see PlatformDynamicSettings): maintenance_mode
+ * and registration_open are enforced by middleware; SMS / courier /
+ * call-center pricing / AI limits are stored and returned in props
+ * only in this round - the live engines keep their existing settings
+ * and tables, and call_center_pricing.packages never overwrites the
+ * real CallPackage / CallMinutePack tables.
+ */
+class PlatformSettingsController extends Controller
+{
+    public function __construct(private readonly PlatformDynamicSettings $settings) {}
+
+    public function branding(Request $request): RedirectResponse|JsonResponse
+    {
+        $data = $this->validated($request, [
+            'site_name' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'tagline' => ['sometimes', 'nullable', 'string', 'max:300'],
+            'logo_url' => ['sometimes', 'nullable', 'string', 'max:2048', $this->safeUrl()],
+            'favicon_url' => ['sometimes', 'nullable', 'string', 'max:2048', $this->safeUrl()],
+            'announcement_enabled' => ['sometimes', 'boolean'],
+            'announcement_text' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'announcement_link' => ['sometimes', 'nullable', 'string', 'max:2048', $this->safeUrl()],
+            'registration_open' => ['sometimes', 'boolean'],
+            'maintenance_mode' => ['sometimes', 'boolean'],
+            'maintenance_message' => ['sometimes', 'nullable', 'string', 'max:1000'],
+        ]);
+
+        return $this->respond($request, 'branding', $data, __('Branding settings saved'));
+    }
+
+    public function landing(Request $request): RedirectResponse|JsonResponse
+    {
+        $data = $this->validated($request, [
+            'hero_badge' => ['sometimes', 'nullable', 'string', 'max:300'],
+            'hero_title' => ['sometimes', 'nullable', 'string', 'max:300'],
+            'hero_subtitle' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'hero_cta' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'hero_secondary_cta' => ['sometimes', 'nullable', 'string', 'max:120'],
+            // Free-form content blocks exactly as the form builds them
+            // (title/text/icon, question/answer, step...), bounded in
+            // count, depth and string size. Empty = built-in content.
+            'features' => ['sometimes', 'array', 'max:50', $this->contentList()],
+            'how_it_works' => ['sometimes', 'array', 'max:50', $this->contentList()],
+            'faqs' => ['sometimes', 'array', 'max:100', $this->contentList()],
+            'footer_about' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'footer_copyright' => ['sometimes', 'nullable', 'string', 'max:300'],
+            'contact' => ['sometimes', 'array'],
+            'contact.phone' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'contact.whatsapp' => ['sometimes', 'nullable', 'string', 'max:40'],
+            'contact.email' => ['sometimes', 'nullable', 'string', 'max:190'],
+            'contact.address' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'sync_pricing_from_packages' => ['sometimes', 'boolean'],
+        ]);
+
+        return $this->respond($request, 'landing', $data, __('Landing settings saved'));
+    }
+
+    public function smsOtp(Request $request): RedirectResponse|JsonResponse
+    {
+        $data = $this->validated($request, [
+            'provider' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'sender_id' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'mode' => ['sometimes', 'nullable', 'string', 'max:30'],
+            'api_key' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'otp_length' => ['sometimes', 'integer', 'min:4', 'max:10'],
+            'otp_expiry_minutes' => ['sometimes', 'integer', 'min:1', 'max:120'],
+            'max_otp_per_hour' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            'admin_alert_phone' => ['sometimes', 'nullable', 'string', 'max:40'],
+        ]);
+
+        // The key is stored only encrypted; a blank (or absent) key on
+        // save keeps the stored one, so the masked form can be saved
+        // again without wiping it.
+        $key = trim((string) ($data['api_key'] ?? ''));
+        unset($data['api_key']);
+        if ($key !== '') {
+            $data = array_merge($data, PlatformDynamicSettings::encryptApiKey($key));
+        }
+
+        return $this->respond($request, 'sms_otp', $data, __('SMS and OTP settings saved'));
+    }
+
+    public function courierPlatform(Request $request): RedirectResponse|JsonResponse
+    {
+        $data = $this->validated($request, [
+            'enabled_couriers' => ['sometimes', 'array', 'max:30'],
+            'enabled_couriers.*' => ['string', 'max:40'],
+            'sandbox_mode' => ['sometimes', 'boolean'],
+            'webhook_base_url' => ['sometimes', 'nullable', 'string', 'max:2048', $this->safeUrl()],
+            'auto_sync_interval_minutes' => ['sometimes', 'integer', 'min:1', 'max:1440'],
+        ]);
+        if (isset($data['enabled_couriers'])) {
+            $data['enabled_couriers'] = array_values(array_unique(array_filter(
+                array_map(fn ($c) => trim((string) $c), $data['enabled_couriers']),
+            )));
+        }
+
+        return $this->respond($request, 'courier_platform', $data, __('Courier platform settings saved'));
+    }
+
+    public function callCenterPricing(Request $request): RedirectResponse|JsonResponse
+    {
+        $data = $this->validated($request, [
+            'rate_per_minute_bdt' => ['sometimes', 'numeric', 'min:0', 'max:10000'],
+            'minimum_recharge_bdt' => ['sometimes', 'numeric', 'min:0', 'max:10000000'],
+            'free_trial_minutes' => ['sometimes', 'integer', 'min:0', 'max:100000'],
+            'included_agent_seats' => ['sometimes', 'integer', 'min:0', 'max:1000'],
+            // Stored exactly as sent. The real CallPackage /
+            // CallMinutePack tables behind /admin/call-center are NOT
+            // touched by this form.
+            'packages' => ['sometimes', 'array', 'max:50', $this->contentList()],
+        ]);
+
+        return $this->respond($request, 'call_center_pricing', $data, __('Call Center pricing settings saved'));
+    }
+
+    public function aiLimits(Request $request): RedirectResponse|JsonResponse
+    {
+        $data = $this->validated($request, [
+            'default_daily_shop_cap' => ['sometimes', 'integer', 'min:0', 'max:1000000'],
+            'max_shops_free_tier' => ['sometimes', 'integer', 'min:0', 'max:1000000'],
+            'allow_custom_seller_prompts' => ['sometimes', 'boolean'],
+        ]);
+
+        return $this->respond($request, 'ai_limits', $data, __('AI limit settings saved'));
+    }
+
+    /**
+     * Platform-admin guard + validation + type normalisation: cleared
+     * text fields store as '' (never null, so props keep one shape),
+     * numeric strings from forms store as real numbers, booleans as
+     * booleans.
+     *
+     * @param  array<string, mixed>  $rules
+     * @return array<string, mixed>
+     */
+    private function validated(Request $request, array $rules): array
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+
+        $data = $request->validate($rules);
+
+        foreach ($rules as $field => $rule) {
+            if (str_contains($field, '.')) {
+                continue;
+            }
+            if (! array_key_exists($field, $data)) {
+                continue;
+            }
+            $rule = (array) $rule;
+            if (in_array('boolean', $rule, true)) {
+                $data[$field] = (bool) $data[$field];
+            } elseif (in_array('integer', $rule, true)) {
+                $data[$field] = (int) $data[$field];
+            } elseif (in_array('numeric', $rule, true)) {
+                $n = $data[$field] + 0;
+                $data[$field] = is_float($n) && floor($n) === $n ? (int) $n : $n;
+            } elseif (in_array('string', $rule, true)) {
+                $data[$field] = trim((string) ($data[$field] ?? ''));
+            }
+        }
+        if (isset($data['contact']) && is_array($data['contact'])) {
+            $data['contact'] = array_map(fn ($v) => trim((string) ($v ?? '')), $data['contact']);
+        }
+
+        return $data;
+    }
+
+    /** @param array<string, mixed> $data */
+    private function respond(Request $request, string $section, array $data, string $message): RedirectResponse|JsonResponse
+    {
+        $saved = $this->settings->save($section, $data, (int) $request->user()->id);
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => true, 'section' => $section, 'settings' => $saved]);
+        }
+
+        return back()->with('success', $message);
+    }
+
+    /**
+     * A link the public page may render: http(s), a site path, an
+     * anchor, or empty - never javascript:/data: and friends.
+     */
+    private function safeUrl(): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail): void {
+            $v = trim((string) ($value ?? ''));
+            if ($v === '' || preg_match('~^(https?://|/|#)~i', $v)) {
+                return;
+            }
+            $fail(__('The :attribute must be a web address or a page path.', ['attribute' => $attribute]));
+        };
+    }
+
+    /**
+     * Content blocks stay plain data: arrays, strings, numbers,
+     * booleans and null, at most 4 levels deep, no string over 5000
+     * characters - a form payload, never a dump.
+     */
+    private function contentList(): Closure
+    {
+        $check = function (mixed $value, int $depth) use (&$check): bool {
+            if (is_array($value)) {
+                if ($depth > 4 || count($value) > 200) {
+                    return false;
+                }
+                foreach ($value as $k => $v) {
+                    if ((! is_string($k) && ! is_int($k)) || (is_string($v) && mb_strlen($v) > 5000) || ! $check($v, $depth + 1)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            return $value === null || is_scalar($value);
+        };
+
+        return function (string $attribute, mixed $value, Closure $fail) use ($check): void {
+            if (! $check($value, 1)) {
+                $fail(__('The :attribute list is too large or not plain content.', ['attribute' => $attribute]));
+            }
+        };
+    }
+}

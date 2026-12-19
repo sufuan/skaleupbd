@@ -171,6 +171,14 @@ class SettingsController extends Controller
             // so nobody can approve their own new device.
             'devices' => $this->deviceApprovalsData($request, $biz),
             'isPlatform' => (bool) ($request->user()?->is_platform_admin),
+            // Platform-dynamic Settings (2026-12-19): the six admin
+            // sections {branding, landing, sms_otp, courier_platform,
+            // call_center_pricing, ai_limits}, platform admins ONLY
+            // (null for every seller; an admin inside view-as keeps
+            // full power, owner rule 2026-12-10). The SMS api key is
+            // never in here - api_key '' + api_key_set/last4/masked.
+            'platformDynamic' => $isPlatform
+                ? app(\App\Services\PlatformDynamicSettings::class)->adminView() : null,
             // Payment Gateway: seller scope for the shop in scope;
             // platform scope only for platform admins. Same form, both.
             // No view-as redaction (owner rule 2026-12-10): the form

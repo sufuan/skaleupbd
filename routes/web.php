@@ -528,6 +528,18 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::delete('/settings/packages/{package}', [SettingsController::class, 'deletePackage'])->name('settings.packages.destroy');
     Route::post('/settings/pricing', [SettingsController::class, 'updatePricing'])->name('settings.pricing');
     Route::post('/settings/registration', [SettingsController::class, 'updateRegistration'])->name('settings.registration');
+    // Platform-dynamic Settings (2026-12-19): the six admin sections,
+    // one JSON row each in platform_settings. Platform admin only
+    // (registry + controller check; view-as admin keeps full power).
+    // Maintenance / registration are enforced by middleware; the SMS,
+    // courier, call-pricing and AI sections are stored + props only -
+    // the live engines keep their existing settings and tables.
+    Route::post('/admin/settings/branding', [\App\Http\Controllers\PlatformSettingsController::class, 'branding'])->name('platform.settings.branding');
+    Route::post('/admin/settings/landing', [\App\Http\Controllers\PlatformSettingsController::class, 'landing'])->name('platform.settings.landing');
+    Route::post('/admin/settings/sms-otp', [\App\Http\Controllers\PlatformSettingsController::class, 'smsOtp'])->name('platform.settings.smsOtp');
+    Route::post('/admin/settings/courier-platform', [\App\Http\Controllers\PlatformSettingsController::class, 'courierPlatform'])->name('platform.settings.courierPlatform');
+    Route::post('/admin/settings/call-center-pricing', [\App\Http\Controllers\PlatformSettingsController::class, 'callCenterPricing'])->name('platform.settings.callCenterPricing');
+    Route::post('/admin/settings/ai-limits', [\App\Http\Controllers\PlatformSettingsController::class, 'aiLimits'])->name('platform.settings.aiLimits');
 
     // M19 Pricing — the seller's points page + self-serve purchase flow
     Route::get('/account/status', [\App\Http\Controllers\AccountStatusController::class, 'index'])->name('account.status');

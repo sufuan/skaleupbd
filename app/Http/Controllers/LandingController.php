@@ -17,6 +17,13 @@ class LandingController extends Controller
             ])->values()->all(),
             'onboardingFee' => $this->tokens->onboardingFee(),
             'pointsPerOrder' => $this->tokens->pointsPerOrder(),
+            // Platform-dynamic branding + landing copy (2026-12-19),
+            // public-safe sections only - SMS/courier/call-pricing/AI
+            // settings never leave the admin surface. Defaults are the
+            // landing's current copy and the existing design ignores
+            // this prop until the frontend round reads it; empty
+            // features/how_it_works/faqs mean built-in content.
+            'platformDynamic' => app(\App\Services\PlatformDynamicSettings::class)->publicView(),
         ]);
     }
 }

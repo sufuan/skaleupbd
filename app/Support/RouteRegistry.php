@@ -178,6 +178,14 @@ class RouteRegistry
         'settings.pricing' => ['platform', 'settings', 'edit'],
         'settings.registration' => ['platform', 'settings', 'edit'],
         'settings.paymentGateway.platform' => ['platform', 'settings', 'edit'],
+        // Platform-dynamic Settings sections (2026-12-19): platform
+        // admins only; the controller checks is_platform_admin too.
+        'platform.settings.branding' => ['platform', 'settings', 'edit'],
+        'platform.settings.landing' => ['platform', 'settings', 'edit'],
+        'platform.settings.smsOtp' => ['platform', 'settings', 'edit'],
+        'platform.settings.courierPlatform' => ['platform', 'settings', 'edit'],
+        'platform.settings.callCenterPricing' => ['platform', 'settings', 'edit'],
+        'platform.settings.aiLimits' => ['platform', 'settings', 'edit'],
         // AI behaviour (reply levels, negotiation, behaviour, and the
         // read-only provider check) is each shop's own: shop context,
         // owner-only via the settings key. A platform admin passes the

@@ -82,3 +82,20 @@
 ## 4. Database Tables & Enums
 
 - **`businesses`**, **`settings`** (key-value per business or platform), **`roles`**, **`users`**, **`trusted_devices`** (`status`: `pending`, `approved`, `rejected`, `revoked`), **`channel_connections`** (`channel`: `facebook`, `whatsapp`, `instagram`), **`delivery_methods`**, **`courier_rules`**, **`ai_rules`**, **`ai_knowledge_entries`**, **`ai_proposals`**, **`point_packs`** (`validity_type`: `monthly`, `yearly_wallet`), **`deletion_logs`**.
+
+---
+
+## 5. Platform-Dynamic Settings (2026-12-19 — AI Studio Settings round)
+
+Platform admin only (RouteRegistry `platform · settings · edit` + controller `is_platform_admin` check; a view-as-seller admin keeps full power). One JSON row per section in `platform_settings`; defaults in `App\Services\PlatformDynamicSettings` are the current live copy, so a missing row changes nothing. Every field is `sometimes` — a form may post its whole section or only changed fields; lists replace whole, `landing.contact` merges key by key, unknown fields are dropped. Inertia posts get redirect-back + `success` flash; JSON callers get `{ok, section, settings}`.
+
+- **`POST /admin/settings/branding`** (`platform.settings.branding`): `site_name, tagline, logo_url, favicon_url, announcement_enabled (bool), announcement_text, announcement_link, registration_open (bool), maintenance_mode (bool), maintenance_message`. URLs must be http(s), a `/path`, a `#anchor`, or empty.
+- **`POST /admin/settings/landing`** (`platform.settings.landing`): `hero_badge, hero_title, hero_subtitle, hero_cta, hero_secondary_cta, features[] (max 50), how_it_works[] (max 50), faqs[] (max 100), footer_about, footer_copyright, contact{phone,whatsapp,email,address}, sync_pricing_from_packages (bool)`. Content lists are plain data exactly as sent (max 4 levels, strings max 5000). **Empty `features`/`how_it_works`/`faqs` = the frontend keeps its built-in content.**
+- **`POST /admin/settings/sms-otp`** (`platform.settings.smsOtp`): `provider, sender_id, mode, api_key, otp_length (4..10), otp_expiry_minutes (1..120), max_otp_per_hour (1..100), admin_alert_phone`. `api_key` is encrypted at rest; blank/absent keeps the stored key; props only ever carry `api_key: ''`, `api_key_set`, `api_key_last4`, `api_key_masked`.
+- **`POST /admin/settings/courier-platform`** (`platform.settings.courierPlatform`): `enabled_couriers[]` (strings, de-duplicated; default `PATHAO, STEADFAST, REDX, CARRYBEE, PAPERFLY, ECOURIER`), `sandbox_mode (bool), webhook_base_url, auto_sync_interval_minutes (1..1440)`.
+- **`POST /admin/settings/call-center-pricing`** (`platform.settings.callCenterPricing`): `rate_per_minute_bdt, minimum_recharge_bdt, free_trial_minutes, included_agent_seats, packages[]` — stored exactly as sent; the real `CallPackage`/`CallMinutePack` tables behind `/admin/call-center` are NOT touched. `0` means "not set in this form".
+- **`POST /admin/settings/ai-limits`** (`platform.settings.aiLimits`): `default_daily_shop_cap, max_shops_free_tier` (0 = no cap / not set), `allow_custom_seller_prompts (bool)`.
+
+**Props:** `Settings/Index` gets `platformDynamic = {branding, landing, sms_otp, courier_platform, call_center_pricing, ai_limits}` (snake_case) for platform admins only, `null` for sellers. `Landing` gets public-safe `platformDynamic = {branding, landing}` only; the existing design ignores it until the frontend round reads it.
+
+**Enforced vs stored:** only `maintenance_mode` (503 + message for guests/sellers/storefronts; platform admin, login/logout/password-reset/TOTP/verify-email, `/up` and all `/api/*` webhooks/external/PBX always pass) and `registration_open` (GET/POST `/register` 403 when closed, admin bypass, `/register/verify` untouched) are enforced, by `PlatformDynamicGate` middleware, which serves defaults if the table is missing. SMS/courier/call-pricing/AI sections are storage + props only in this round — the live engines keep their existing settings and tables.

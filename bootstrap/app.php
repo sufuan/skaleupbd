@@ -26,6 +26,11 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\ResolveStorefrontHost::class,
             \App\Http\Middleware\SetLocale::class,
             \App\Http\Middleware\HandleInertiaRequests::class,
+            // Platform maintenance / registration switch: before the
+            // permission gate so a seller in maintenance sees the
+            // maintenance message, not a permission refusal. Admins,
+            // the sign-in road, /up and /api/* always pass (see class).
+            \App\Http\Middleware\PlatformDynamicGate::class,
             \App\Http\Middleware\PermissionGate::class,
             \App\Http\Middleware\ViewAsReadOnly::class,
             \App\Http\Middleware\CheckInGate::class,
