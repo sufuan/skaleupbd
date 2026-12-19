@@ -141,6 +141,10 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/orders/autopick/toggle', [OrderToolsController::class, 'autopickToggle'])->name('orders.autopick.toggle');
     Route::get('/pos', [\App\Http\Controllers\PosController::class, 'index'])->name('pos.index');
     Route::post('/pos', [\App\Http\Controllers\PosController::class, 'store'])->name('pos.store');
+    Route::get('/pos/customer', [\App\Http\Controllers\PosController::class, 'customer'])->name('pos.customer');
+    Route::get('/pos/lookup', [\App\Http\Controllers\PosController::class, 'lookup'])->name('pos.lookup');
+    Route::post('/pos/orders/{order}/payments', [\App\Http\Controllers\PosController::class, 'collectDue'])->name('pos.orders.payments');
+    Route::post('/pos/orders/{order}/return', [\App\Http\Controllers\PosController::class, 'returnSale'])->name('pos.orders.return');
     Route::get('/orders/autocall', [OrderToolsController::class, 'autocall'])->name('orders.autocall');
     Route::post('/orders/autocall/log', [OrderToolsController::class, 'autocallLog'])->name('orders.autocall.log');
     Route::get('/orders/block-list', [OrderToolsController::class, 'blocklist'])->name('orders.blocklist');

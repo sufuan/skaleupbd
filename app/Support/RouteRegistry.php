@@ -272,6 +272,10 @@ class RouteRegistry
         // ------------------------------------------------ shop: orders
         'pos.index' => ['shop', 'orders', 'view'],
         'pos.store' => ['shop', 'orders', 'edit'],
+        'pos.customer' => ['shop', 'orders', 'view'],
+        'pos.lookup' => ['shop', 'orders', 'view'],
+        'pos.orders.payments' => ['shop', 'orders', 'edit'],
+        'pos.orders.return' => ['shop', 'orders', 'edit'],
         'orders.index' => ['shop', 'orders', 'view'],
         'orders.pos' => ['shop', 'orders', 'view'],
         'orders.create' => ['shop', 'orders', 'edit'],

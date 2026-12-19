@@ -1058,6 +1058,54 @@ class OrderService
         return $restocked;
     }
 
+    /**
+     * Restock only the lines/quantities handed back at the POS counter.
+     * Same ledger discipline as a full Return: never more than the
+     * order still has physically OUT (ship_out minus return_in), the
+     * variant/combo targets the goods left from, return_in rows.
+     *
+     * @param  array<int, array{item: \App\Models\OrderItem, qty: int}>  $lines
+     */
+    public function restockReturnedLines(Order $order, array $lines, User $actor): void
+    {
+        if ($this->stockOff($order->business_id)) {
+            return;
+        }
+        $shipped = $this->shippedQuantities($order);
+        foreach ($lines as $line) {
+            $item = $line['item'];
+            if (! $item->product_id || $line['qty'] <= 0) {
+                continue;
+            }
+            $product = Product::where('business_id', $order->business_id)->find($item->product_id);
+            if (! $product) {
+                continue;
+            }
+            $variant = $this->variantForItem($product, $item);
+            foreach ($this->expandLine($product, $variant, (int) $line['qty']) as $t) {
+                $qty = min($t['qty'], $shipped[$t['key']] ?? 0);
+                $shipped[$t['key']] = ($shipped[$t['key']] ?? 0) - $qty;
+                if ($qty <= 0) {
+                    continue;
+                }
+                $row = $t['variant'] ?? $t['product'];
+                $cost = (float) ($t['variant']->cost ?? $t['product']->cost);
+                $prevStock = $row->stock_qty;
+                $row->increment('stock_qty', $qty);
+                if (! $t['variant']) {
+                    $this->stock->syncDefaultBranchStock($t['product'], (int) $qty);
+                }
+                StockLedger::create(['business_id' => $order->business_id, 'product_id' => $t['product']->id,
+                    'variant_id' => $t['variant']?->id,
+                    'order_id' => $order->id, 'type' => 'return_in', 'qty' => $qty,
+                    'prev_stock' => $prevStock, 'new_stock' => $prevStock + $qty,
+                    'unit_cost' => $cost, 'value_impact' => $qty * $cost,
+                    'reference' => $order->invoice_no, 'user_id' => $actor->id,
+                    'note' => "POS return on {$order->invoice_no}"]);
+            }
+        }
+    }
+
     /** Write one reserve/release ledger row for a target and move its reserved_qty. */
     private function moveReservation(Order $order, array $target, int $qty, string $type, ?User $actor, string $note): void
     {
