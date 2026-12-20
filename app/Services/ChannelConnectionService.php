@@ -9,7 +9,9 @@ use App\Models\Comment;
 use App\Models\Conversation;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /**
  * ধাপ ৫: everything about a shop's own channel connections that is not
@@ -99,6 +101,180 @@ class ChannelConnectionService
         return $created;
     }
 
+
+    /** Plain-words Graph refusal; never includes the token. */
+    private function pageTokenError($res): string
+    {
+        $code = (int) $res->json('error.code');
+        $sub = (int) $res->json('error.error_subcode');
+        $msg = (string) ($res->json('error.message') ?? '');
+        if ($sub === 463 || str_contains(strtolower($msg), 'expired')) {
+            return __('This Page token has expired. Ask our team for a new Page token, then paste that.');
+        }
+        if (in_array($code, [102, 190, 467, 2500], true)) {
+            return __('This token is not valid. Check that you pasted the whole Page token, or ask our team for a new one.');
+        }
+        if (in_array($code, [3, 10, 200, 294], true) || str_contains(strtolower($msg), 'permission')) {
+            return __('This token works, but it does not have the needed permission (pages_messaging, pages_manage_engagement). Our team must turn those on in the Meta app and make a new token.');
+        }
+
+        return __('Meta refused this token.') . ($msg !== '' ? ' ' . __('Meta said:') . ' ' . $msg : '');
+    }
+
+    private function pageView(array $a): array
+    {
+        return [
+            'id' => (string) ($a['id'] ?? ''),
+            'name' => (string) ($a['name'] ?? $a['id'] ?? ''),
+            'category' => (string) ($a['category'] ?? ''),
+            'picture_url' => (string) ($a['picture']['data']['url'] ?? ''),
+            'followers' => isset($a['followers_count']) ? (int) $a['followers_count']
+                : (isset($a['fan_count']) ? (int) $a['fan_count'] : null),
+        ];
+    }
+
+    /**
+     * Token-only connect, step one (same shape as the Ads account
+     * picker): the seller pastes ONLY a token and Meta itself says
+     * which Page(s) it belongs to. A user/system-user token lists its
+     * Pages via /me/accounts (each with that Page's own token); a Page
+     * token answers /me with the Page itself. Nothing is saved to the
+     * database and no token is logged or sent back to the browser: the
+     * Page tokens wait encrypted in a 10-minute, shop-bound cache entry
+     * and the page only receives names/photos plus the lookup id.
+     * Confirming a Page is what saves anything.
+     */
+    public function pagesForToken(int $businessId, string $token): array
+    {
+        $token = trim($token);
+        if ($token === '') {
+            return ['ok' => false, 'error' => __('Paste your Page token first.')];
+        }
+        $fields = 'id,name,category,fan_count,followers_count,picture.type(large)';
+        $pages = [];   // token-free views
+        $tokens = [];  // page id => that Page's token (server side only)
+        try {
+            $accounts = Http::timeout(15)->get(self::API . '/me/accounts', [
+                'fields' => $fields . ',access_token', 'limit' => 100, 'access_token' => $token,
+            ]);
+        } catch (\Throwable) {
+            return ['ok' => false, 'error' => __('Meta could not be reached. Check the internet connection and try again - nothing was saved.')];
+        }
+        if ($accounts->successful() && is_array($accounts->json('data')) && $accounts->json('data') !== []) {
+            foreach ($accounts->json('data') as $a) {
+                if (empty($a['id'])) {
+                    continue;
+                }
+                $pages[] = $this->pageView((array) $a);
+                $tokens[(string) $a['id']] = (string) ($a['access_token'] ?? $token);
+            }
+        } elseif ($accounts->successful()) {
+            // A working token that lists no Page at all: a user/system
+            // token with no Page attached. /me would be the person, not
+            // a Page, so do not offer it as one.
+            return ['ok' => false, 'error' => __('This token is valid, but no Facebook Page is attached to it. Our team must give the Meta app access to your Page, then make the token again.')];
+        } else {
+            $code = (int) $accounts->json('error.code');
+            if (in_array($code, [3, 10, 102, 190, 200, 294, 467, 2500], true)) {
+                // Invalid/expired, or a working token without Page
+                // permission - say which; /me would only be the person.
+                return ['ok' => false, 'error' => $this->pageTokenError($accounts)];
+            }
+            // A Page token cannot list accounts - it IS one Page.
+            try {
+                $me = Http::timeout(15)->get(self::API . '/me', ['fields' => $fields, 'access_token' => $token]);
+                if (! $me->successful() && (int) $me->json('error.code') === 100) {
+                    // Some Pages refuse an optional field (fan_count and
+                    // friends); the Page itself is still connectable.
+                    $me = Http::timeout(15)->get(self::API . '/me', ['fields' => 'id,name,picture.type(large)', 'access_token' => $token]);
+                }
+            } catch (\Throwable) {
+                return ['ok' => false, 'error' => __('Meta could not be reached. Check the internet connection and try again - nothing was saved.')];
+            }
+            if (! $me->successful() || empty($me->json('id'))) {
+                return ['ok' => false, 'error' => $this->pageTokenError($me->successful() ? $accounts : $me)];
+            }
+            $pages[] = $this->pageView((array) $me->json());
+            $tokens[(string) $me->json('id')] = $token;
+        }
+        if ($pages === []) {
+            return ['ok' => false, 'error' => __('This token is valid, but no Facebook Page is attached to it. Our team must give the Meta app access to your Page, then make the token again.')];
+        }
+        // Say up front when a Page already belongs to another shop, so
+        // nobody confirms a Page only to be refused afterwards.
+        $taken = ChannelConnection::where('channel', 'facebook')
+            ->whereIn('external_id', array_column($pages, 'id'))->get()
+            ->keyBy(fn ($c) => (string) $c->external_id);
+        foreach ($pages as &$page) {
+            $row = $taken[$page['id']] ?? null;
+            $page['already_connected'] = $row && (int) $row->business_id !== $businessId;
+            $page['is_current'] = $row && (int) $row->business_id === $businessId && $row->status !== 'disconnected';
+        }
+        unset($page);
+        $lookupId = Str::random(40);
+        Cache::put('fb_page_lookup_' . $lookupId, MetaGraphService::encrypt(json_encode([
+            'business_id' => $businessId, 'tokens' => $tokens,
+            'pages' => collect($pages)->keyBy('id')->all(),
+        ])), now()->addMinutes(10));
+
+        return ['ok' => true, 'pages' => $pages, 'lookup_id' => $lookupId];
+    }
+
+    /**
+     * The Page token (and Meta's own Page details) behind a lookup id,
+     * for THIS shop and THIS Page only. A lookup made by another shop,
+     * an expired one, or a Page that was not in it resolves to null.
+     *
+     * @return array{token: string, page: array}|null
+     */
+    public function resolvePageLookup(int $businessId, string $lookupId, string $pageId): ?array
+    {
+        if ($lookupId === '' || ! preg_match('/^[A-Za-z0-9]{20,80}$/', $lookupId)) {
+            return null;
+        }
+        $raw = MetaGraphService::decrypt(Cache::get('fb_page_lookup_' . $lookupId));
+        $data = $raw ? json_decode($raw, true) : null;
+        if (! is_array($data) || (int) ($data['business_id'] ?? 0) !== $businessId || empty($data['tokens'][$pageId])) {
+            return null;
+        }
+
+        return ['token' => (string) $data['tokens'][$pageId], 'page' => (array) ($data['pages'][$pageId] ?? [])];
+    }
+
+    /**
+     * This shop's own webhook details to paste into its Meta app: the
+     * one callback URL plus a verify token generated for this shop
+     * alone (the platform's global verify token is never shared with a
+     * seller). MetaWebhookController accepts either.
+     */
+    public function webhookFor(int $businessId): array
+    {
+        $key = "meta_webhook.{$businessId}.verify_token";
+        $verify = (string) $this->settings->get($key, '');
+        if ($verify === '') {
+            $verify = Str::random(40);
+            $this->settings->set($key, $verify);
+        }
+
+        return ['url' => url('/api/webhooks/meta'), 'verify_token' => $verify];
+    }
+
+    /** Is this verify token any shop's own? Constant-time per candidate. */
+    public static function shopVerifyTokenMatches(string $given): bool
+    {
+        if ($given === '') {
+            return false;
+        }
+        foreach (\App\Models\Setting::where('key', 'like', 'meta_webhook.%.verify_token')->get() as $row) {
+            $own = (string) $row->decodedValue();
+            if ($own !== '' && hash_equals($own, $given)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Run the Meta check against one connection row and record the
      * outcome on the row: a pass marks it connected and refreshes the
@@ -186,11 +362,11 @@ class ChannelConnectionService
         if ($conn->channel === 'facebook') {
             $this->unsubscribeFacebook($conn);
         }
-        $conn->forceFill([
-            'status' => 'disconnected',
-            'token_enc' => null,
-            'last_error' => null,
-        ])->save();
+        $patch = ['status' => 'disconnected', 'token_enc' => null, 'last_error' => null];
+        if (Schema::hasColumn('channel_connections', 'app_secret_enc')) {
+            $patch['app_secret_enc'] = null; // no usable credential stays behind
+        }
+        $conn->forceFill($patch)->save();
     }
 
     /**
@@ -214,6 +390,14 @@ class ChannelConnectionService
             'last_error' => (string) ($conn->last_error ?? ''),
             'last_checked_at' => DhakaTime::fmt($conn->last_checked_at, 'd M Y, h:i A'),
             'connect_method' => (string) $conn->connect_method,
+            'category' => (string) (($conn->meta['category'] ?? null) ?? ''),
+            'followers' => isset($conn->meta['followers']) ? (int) $conn->meta['followers'] : null,
+            // The Meta app behind this shop's webhook. The secret value
+            // never crosses - a set-flag and (outside view-as) its last 4.
+            'app_id' => (string) ($conn->app_id ?? ''),
+            'app_secret_set' => ! empty($conn->app_secret_enc),
+            'app_secret_last4' => $redactLast4 || empty($conn->app_secret_enc)
+                ? null : substr((string) MetaGraphService::decrypt($conn->app_secret_enc), -4),
         ];
     }
 
@@ -228,6 +412,7 @@ class ChannelConnectionService
             $conn = ChannelConnection::forBusiness($businessId, $channel);
             $out[$channel] = $conn ? $this->view($conn, $redactLast4) : null;
         }
+        $out['webhook'] = $this->webhookFor($businessId);
 
         return $out;
     }

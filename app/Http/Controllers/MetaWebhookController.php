@@ -30,9 +30,13 @@ class MetaWebhookController extends Controller
     public function verify(Request $request): Response
     {
         $expected = (string) $this->settings->get('meta.verify_token', '');
+        $given = (string) $request->query('hub_verify_token', '');
+        // The platform's global token, or a shop's OWN verify token
+        // (each shop's Meta app is set up with the one its Settings
+        // page shows - the global one is never shared with a seller).
         $ok = $request->query('hub_mode') === 'subscribe'
-            && $expected !== ''
-            && hash_equals($expected, (string) $request->query('hub_verify_token', ''));
+            && (($expected !== '' && hash_equals($expected, $given))
+                || \App\Services\ChannelConnectionService::shopVerifyTokenMatches($given));
         if ($ok) {
             return response((string) $request->query('hub_challenge', ''), 200);
         }
@@ -42,18 +46,34 @@ class MetaWebhookController extends Controller
 
     public function receive(Request $request): Response
     {
-        $secret = \App\Services\MetaGraphService::decrypt($this->settings->get('meta.app_secret_enc')) ?? '';
-        if ($secret !== '') {
+        // Which shop is this delivery for? The entry ids name the Page /
+        // phone number, and that connection may carry its OWN Meta app
+        // secret (each shop connects through its own app). When it does,
+        // the signature MUST match that secret - fail closed, the global
+        // secret does not rescue a wrong signature for that shop. Only a
+        // connection with no app secret of its own falls back to the
+        // existing global behaviour.
+        $peek = (array) $request->json()->all();
+        $shopSecrets = $this->shopAppSecrets($peek);
+        $global = \App\Services\MetaGraphService::decrypt($this->settings->get('meta.app_secret_enc')) ?? '';
+        $secrets = $shopSecrets !== [] ? $shopSecrets : ($global !== '' ? [$global] : []);
+        if ($secrets !== []) {
             $signature = (string) $request->header('X-Hub-Signature-256', '');
-            $expected = 'sha256=' . hash_hmac('sha256', $request->getContent(), $secret);
-            if (! hash_equals($expected, $signature)) {
+            $valid = false;
+            foreach ($secrets as $secret) {
+                if (hash_equals('sha256=' . hash_hmac('sha256', $request->getContent(), $secret), $signature)) {
+                    $valid = true;
+                    break;
+                }
+            }
+            if (! $valid) {
                 return response('Bad signature', 403);
             }
         } else {
-            // One app = one secret: a missing secret means the platform
-            // is misconfigured and signatures cannot be checked at all.
-            // Never fail silently (ধাপ ৫, Dhap6 §2) — but do not reject
-            // either: local/dev installs run without a secret by design.
+            // No shop secret and no global secret: signatures cannot be
+            // checked at all. Never fail silently (ধাপ ৫, Dhap6 §2) - but
+            // do not reject either: local/dev installs run without a
+            // secret by design, exactly as before.
             Log::warning('Meta webhook received with no app secret saved - signature not verified');
         }
 
@@ -88,6 +108,44 @@ class MetaWebhookController extends Controller
         }
 
         return response('EVENT_RECEIVED', 200);
+    }
+
+
+    /**
+     * The decrypted app secrets of the live connections this payload
+     * names (Page entry id, or WhatsApp phone_number_id / WABA). The
+     * payload is only PEEKED at to find whose secret should sign it;
+     * nothing in it is trusted or processed before the signature passes.
+     */
+    private function shopAppSecrets(array $payload): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('channel_connections', 'app_secret_enc')) {
+            return [];
+        }
+        $object = (string) ($payload['object'] ?? '');
+        $conns = collect();
+        foreach ((array) ($payload['entry'] ?? []) as $entry) {
+            if ($object === 'whatsapp_business_account') {
+                foreach ((array) ($entry['changes'] ?? []) as $change) {
+                    $phoneId = (string) ($change['value']['metadata']['phone_number_id'] ?? '');
+                    if ($phoneId !== '') {
+                        $conns->push(ChannelConnection::forWebhook('whatsapp', $phoneId));
+                    }
+                }
+                $waba = (string) ($entry['id'] ?? '');
+                if ($waba !== '') {
+                    $conns = $conns->merge(ChannelConnection::where('channel', 'whatsapp')
+                        ->where('parent_external_id', $waba)->where('status', '!=', 'disconnected')->get());
+                }
+            } elseif ($object === 'page' || $object === 'instagram') {
+                $conns->push(ChannelConnection::forWebhook($object === 'instagram' ? 'instagram' : 'facebook', (string) ($entry['id'] ?? '')));
+            }
+        }
+
+        return $conns->filter()->unique('id')
+            ->map(fn ($c) => \App\Services\MetaGraphService::decrypt($c->app_secret_enc))
+            ->filter(fn ($secret) => is_string($secret) && $secret !== '')
+            ->values()->all();
     }
 
     /** The shop the OLD single-connection routing pointed at (channels.business_id, else the first shop). */

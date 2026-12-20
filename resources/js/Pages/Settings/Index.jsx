@@ -1,4 +1,5 @@
 import CourierSettings from './CourierSettings';
+import FacebookChannelCard from './FacebookChannelCard';
 import PixelSettings from './PixelSettings';
 import PaymentGatewayForm from './PaymentGatewayForm';
 import StaffRoles from './StaffRoles';
@@ -844,17 +845,7 @@ function SellerChannelCard({ channel, title, intro, conn, fields, readOnly }) {
 function SellerChannelsForm({ data, readOnly = false }) {
     return (
         <>
-            <SellerChannelCard
-                channel="facebook"
-                title="Connect with Page token"
-                intro="Paste your Facebook Page ID and Page token. Messages and comments will come to your Inbox, and AI replies will go out from here."
-                conn={data?.facebook}
-                readOnly={readOnly}
-                fields={[
-                    { key: 'external_id', label: 'Page ID' },
-                    { key: 'token', label: 'Page Access Token', password: true },
-                ]}
-            />
+            <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
             <SellerChannelCard
                 channel="whatsapp"
                 title="WhatsApp - your shop"

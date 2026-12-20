@@ -255,6 +255,7 @@ class RouteRegistry
         // the ownerOnly flag like Staff & Roles.
         'settings.myChannels.store' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.myChannels.check' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.myChannels.pages' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.myChannels.disconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.courierMethods' => ['shop', 'settings', 'edit'],
         'settings.couriers.store' => ['shop', 'settings', 'edit'],

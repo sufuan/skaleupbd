@@ -47,7 +47,21 @@ class ChannelConnectionsController extends Controller
             'display_name' => ['nullable', 'string', 'max:120'],
             'phone_number' => ['nullable', 'string', 'max:40'],
             'token' => ['nullable', 'string', 'max:2000'],
+            'lookup_id' => ['nullable', 'string', 'max:80'],
+            'app_id' => ['nullable', 'string', 'max:60'],
+            'app_secret' => ['nullable', 'string', 'max:500'],
         ]);
+        // Token-only connect: the seller confirmed a Page from Meta's
+        // own list, so that Page's token comes from the shop-bound
+        // lookup on the server - it never travelled through the browser.
+        $lookedUp = null;
+        if (empty($data['token']) && ! empty($data['lookup_id'])) {
+            $lookedUp = $this->connections->resolvePageLookup($biz, (string) $data['lookup_id'], trim((string) $data['external_id']));
+            if (! $lookedUp) {
+                return back()->with('error', __('That Page list has expired. Paste the token again and pick your Page.'));
+            }
+            $data['token'] = $lookedUp['token'];
+        }
         $channel = (string) $data['channel'];
         $externalId = trim((string) $data['external_id']);
 
@@ -94,6 +108,30 @@ class ChannelConnectionsController extends Controller
             $conn->token_enc = MetaGraphService::encrypt(trim((string) $data['token']));
             $conn->token_type = $channel === 'whatsapp' ? 'system_user' : 'page';
         }
+        if ($lookedUp) {
+            // Meta's own Page details from the lookup, so the card shows
+            // the real photo/category even before the first check ends.
+            $meta = (array) ($conn->meta ?? []);
+            foreach (['picture_url', 'category', 'followers'] as $k) {
+                if (! empty($lookedUp['page'][$k]) || ($lookedUp['page'][$k] ?? null) === 0) {
+                    $meta[$k] = $lookedUp['page'][$k];
+                }
+            }
+            $conn->meta = $meta;
+            if (! empty($lookedUp['page']['name'])) {
+                $conn->display_name = (string) $lookedUp['page']['name'];
+            }
+        }
+        // The shop's own Meta app (our team fills this in). Blank means
+        // keep what is saved; the secret is encrypted and never shown back.
+        if (\Illuminate\Support\Facades\Schema::hasColumn('channel_connections', 'app_id')) {
+            if (! empty($data['app_id'])) {
+                $conn->app_id = trim((string) $data['app_id']);
+            }
+            if (! empty($data['app_secret'])) {
+                $conn->app_secret_enc = MetaGraphService::encrypt(trim((string) $data['app_secret']));
+            }
+        }
         // One live connection per channel: typing a NEW Page/number
         // used to leave the old row connected too, so its messages
         // kept routing into this shop.
@@ -128,6 +166,30 @@ class ChannelConnectionsController extends Controller
         return back()->with('success', $channel === 'facebook' ? __('Facebook Page connected') : __('WhatsApp connected'));
     }
 
+    /**
+     * Token-only connect, step one: which Page(s) does this token belong
+     * to? JSON for the page's own fetch. The token is used for read-only
+     * Graph calls only - never saved to the database, never logged, and
+     * no token comes back in the answer.
+     */
+    public function pages(Request $request): JsonResponse
+    {
+        $biz = $this->shopId($request);
+        $token = trim((string) $request->input('token', ''));
+        if ($token === '') {
+            return response()->json(['ok' => false, 'error' => __('Paste your Page token first.')], 422);
+        }
+        if (mb_strlen($token) > 2000) {
+            return response()->json(['ok' => false, 'error' => __('That token is too long to be valid - check what you pasted.')], 422);
+        }
+        if (mb_strlen($token) < 20) {
+            return response()->json(['ok' => false, 'error' => __('That token looks incomplete. Meta tokens are usually over 100 characters long.')], 422);
+        }
+        $res = $this->connections->pagesForToken($biz, $token);
+
+        return response()->json($res, $res['ok'] ? 200 : 422);
+    }
+
     /** "Check now" on the caller's own connection (JSON, like the platform check). */
     public function check(Request $request): JsonResponse
     {
@@ -140,7 +202,7 @@ class ChannelConnectionsController extends Controller
         }
         $result = $this->connections->check($conn);
 
-        return response()->json(['ok' => $result['ok'], 'detail' => $result['detail']]);
+        return response()->json(['ok' => $result['ok'], 'detail' => $result['detail'], 'name' => $conn->fresh()?->display_name, 'status' => $conn->fresh()?->status]);
     }
 
     /** Disconnect the caller's own connection for one channel (token is cleared). */
