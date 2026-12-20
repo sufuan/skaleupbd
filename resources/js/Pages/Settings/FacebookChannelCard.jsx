@@ -3,6 +3,7 @@ import { toLocaleDigits } from '@/lib/money';
 import { confirmDialog } from '@/lib/confirm';
 import { router } from '@inertiajs/react';
 import { useState } from 'react';
+import { ExternalLink } from 'lucide-react';
 
 /**
  * Facebook Page connect, token-only (the same shape as the Ads account
@@ -16,6 +17,32 @@ import { useState } from 'react';
  */
 
 const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+// Same direct-link shape as Ads/ConnectHelp.jsx, coloured from the app
+// theme (--acc-ink) because --ads-brand only exists inside .adsx-shell.
+const Ext = ({ href, children }) => (
+    <a href={href} target="_blank" rel="noreferrer"
+        style={{ color: 'var(--acc-ink)', fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: 2, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+        <span>{children}</span>
+        <ExternalLink size={12} strokeWidth={2.2} aria-hidden="true" />
+    </a>
+);
+
+const PERMISSIONS = 'pages_show_list, pages_read_engagement, pages_manage_engagement, pages_messaging';
+
+function CopyBtn({ label, value }) {
+    const [done, setDone] = useState(false);
+    const copy = async () => {
+        try { await navigator.clipboard.writeText(value || ''); }
+        catch {
+            const el = document.createElement('textarea');
+            el.value = value || ''; document.body.appendChild(el); el.select();
+            document.execCommand('copy'); el.remove();
+        }
+        setDone(true); setTimeout(() => setDone(false), 2000);
+    };
+    return <button type="button" className="btn" style={{ marginLeft: 6 }} onClick={copy}>{done ? t('Copied') : t(label)}</button>;
+}
 
 function CopyRow({ label, value }) {
     const [done, setDone] = useState(false);
@@ -195,31 +222,17 @@ export default function FacebookChannelCard({ conn, webhook, readOnly = false })
         </>
     );
 
-    const firstSteps = [
-        'You do not need to do any technical work, and you do not need to struggle with Meta at all. Tell our team, and we will make the Meta app for your Facebook Page and connect it for you. That is the normal way - most sellers do exactly that.',
-        'The token comes from that Meta app: our team makes it for your Page and gives it to you. It is one long line of letters and numbers, and it works like a key to your Page messages.',
-        'If you want to do it yourself, paste only that token in the box above and press "Find my Page". You do not need to know your Page ID.',
-    ];
-    const moreSteps = [
-        'We ask Meta and show the Page photo, name and ID. Check that it is really your Page. If the token can use more than one Page, pick yours.',
-        'Press the connect button. Only then is anything saved, and the token is stored encrypted - nobody can see it again.',
-        'Our team pastes the Webhook URL and Verify Token below into your Meta app, and fills in the App ID and App Secret. You do not need to touch those.',
-        'Send a message to your own Page from another phone to test. If it does not arrive in the Inbox, press "Test connection" here and tell our team what it says.',
-        'If a token stops working one day, do not worry and do not delete anything. Our team will give you a new token - paste it here the same way, and everything carries on.',
-    ];
-    const afterConnect = [
-        'Every message a customer sends to your Page, and every comment on your posts, comes to your Inbox here by itself. You do not need to keep Facebook open.',
-        'AI reads the message and prepares the reply. Depending on your setting it either waits as a draft for you to check and send, or it replies by itself. You can change that any time in the AI settings, and you can always write the reply yourself.',
-        'Price, stock and delivery charge always come from your own shop here, so the AI does not invent a price.',
-        'One Meta rule to know: after a customer messages you, we can reply freely for 24 hours. After 24 hours Meta may stop a normal reply until the customer messages again. That is Meta\'s rule for every shop, not a fault in your shop - so answering the same day is best.',
-        'Connecting does not change your Page, your posts or your ads. Customers see no difference; you just answer from one place.',
-    ];
-    const doNot = [
-        'Do not share your Page token, Verify Token or App Secret with anyone else - not in a Facebook group, not in a screenshot, not with another shop. Whoever has the token can read your Page messages.',
-        'Do not give your Facebook password to anyone for this. We never need your password to connect your Page.',
-        'Do not connect another shop\'s Page here, and do not paste a token you found somewhere. If the photo and name are not your Page, stop and tell our team.',
-        'Do not press Disconnect to fix a problem. Press "Test connection" first and tell our team what it says - disconnecting stops your messages until it is connected again.',
-    ];
+    // Direct Meta pages, one click per step. When the App ID is filled in
+    // above the app links open that exact app (and its Messenger Settings);
+    // otherwise they open the app list. No Graph API Explorer link: its
+    // documented URL parameters are only method/path/version (permissions
+    // cannot be prefilled) and its tokens are short-lived, so the System
+    // user route below stays the one route.
+    const appBase = /^\d+$/.test(appId.trim()) ? `https://developers.facebook.com/apps/${appId.trim()}` : null;
+    const appUrl = appBase ? `${appBase}/` : 'https://developers.facebook.com/apps';
+    const messengerUrl = appBase ? `${appBase}/messenger/settings/` : 'https://developers.facebook.com/apps';
+    const systemUsersUrl = 'https://business.facebook.com/settings/system-users';
+    const stepList = { margin: '6px 0 4px', paddingLeft: 20, lineHeight: 1.7 };
 
     return (
         <div className="card setx-card" style={{ marginBottom: 12 }}>
@@ -263,38 +276,45 @@ export default function FacebookChannelCard({ conn, webhook, readOnly = false })
 
             {webhook && !readOnly && (
                 <>
-                    <div className="b" style={{ marginTop: 18 }}>{t('Webhook - for our team')}</div>
-                    <div className="sm mut" style={{ marginBottom: 8 }}>{t('Our team pastes these two into your Meta app so your Page messages reach this shop. The Verify Token is only for your shop - do not share it.')}</div>
+                    <div className="b" style={{ marginTop: 18 }}>{t('Your Webhook URL and Verify Token - ready to copy')}</div>
                     <CopyRow label="Webhook URL (Callback URL)" value={webhook.url} />
                     <CopyRow label="Verify Token" value={webhook.verify_token} />
                 </>
             )}
 
-            <div className="b" style={{ marginTop: 18 }}>{t('How this works')}</div>
-            <div className="sm mut" style={{ marginBottom: 8 }}>{t('Your Facebook Page and this shop are joined with one key, called a Page token. Once they are joined, Meta sends your Page messages and comments here by itself, and your replies go back to the customer from here.')}</div>
-            <ol style={{ margin: '0 0 4px', paddingLeft: 20, lineHeight: 1.7 }}>
-                {firstSteps.map((step) => <li key={step} className="sm">{t(step)}</li>)}
-            </ol>
-            <div className="flex mt16">
-                <button type="button" className="btn" onClick={() => setShowHelp((v) => !v)}>
-                    {showHelp ? t('Hide the steps') : t('Show the rest - after connecting, and what not to do')}
-                </button>
-            </div>
+            <div className="b" style={{ marginTop: 18 }}>{t('How to get your Page Access Token')}</div>
+            <div className="sm mut" style={{ marginBottom: 8 }}>{t("By Facebook's rules a token is required - a link alone cannot connect your Page.")}</div>
             {showHelp && (
                 <>
-                    <ol start={firstSteps.length + 1} style={{ margin: '10px 0 0', paddingLeft: 20, lineHeight: 1.7 }}>
-                        {moreSteps.map((step) => <li key={step} className="sm">{t(step)}</li>)}
+                    <ol style={stepList}>
+                        <li className="sm"><Ext href="https://developers.facebook.com/apps/create/">{t('Meta for Developers - Create app')}</Ext> - {t('log in with the Facebook account of your Page, choose Business, give it a name, press Create app.')}</li>
+                        <li className="sm"><Ext href={appUrl}>{t('Your app dashboard')}</Ext> - {t('Add product, then Messenger, Set up.')}</li>
+                        <li className="sm"><Ext href={systemUsersUrl}>{t('Business Settings, System users')}</Ext> - {t('press Add and create a System user.')}</li>
+                        <li className="sm"><Ext href={systemUsersUrl}>{t('System users')}</Ext> - {t('Assign assets: from Pages tick your Page, Full control, Save. Assign assets again: from Apps tick that app, Save.')}</li>
+                        <li className="sm">
+                            <Ext href={systemUsersUrl}>{t('System users')}</Ext> - {t('Generate new token, pick the app, tick these permissions:')}{' '}
+                            <code>{PERMISSIONS}</code>
+                            <CopyBtn label="Copy permissions" value={PERMISSIONS} />{' '}
+                            {t('If Never expires is offered, pick it, then Generate token.')}
+                        </li>
+                        <li className="sm">{t('Copy the token, paste it in the Page Access Token box above, press "Find my Page".')}</li>
+                        <li className="sm">{t('Check the Page photo and name, press "This is my Page", then connect.')}</li>
                     </ol>
-                    <div className="b" style={{ marginTop: 14 }}>{t('What happens after you connect')}</div>
-                    <ul style={{ margin: '6px 0 0', paddingLeft: 20, lineHeight: 1.7 }}>
-                        {afterConnect.map((step) => <li key={step} className="sm">{t(step)}</li>)}
-                    </ul>
-                    <div className="b" style={{ marginTop: 14 }}>{t('What you should not do')}</div>
-                    <ul style={{ margin: '6px 0 0', paddingLeft: 20, lineHeight: 1.7 }}>
-                        {doNot.map((step) => <li key={step} className="sm">{t(step)}</li>)}
-                    </ul>
+                    <div className="b" style={{ marginTop: 14 }}>{t('Webhook - so messages come in')}</div>
+                    <ol style={stepList}>
+                        <li className="sm"><Ext href={appUrl}>{t('Your Meta app')}</Ext> - {t('Add product, then Webhooks, Set up.')}</li>
+                        <li className="sm">{t('Pick Page, press Subscribe to this object.')}</li>
+                        <li className="sm">{t('Copy the Webhook URL and Verify Token above (Copy buttons), paste them there, press Verify and save.')}</li>
+                        <li className="sm">{t('Subscribe to messages and feed.')}</li>
+                        <li className="sm"><Ext href={messengerUrl}>{t('Messenger Settings')}</Ext> - {t('pick your Page.')}</li>
+                    </ol>
                 </>
             )}
+            <div className="flex mt16">
+                <button type="button" className="btn" onClick={() => setShowHelp((v) => !v)}>
+                    {showHelp ? t('Hide the steps') : t('Show the steps')}
+                </button>
+            </div>
         </div>
     );
 }
