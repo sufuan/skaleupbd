@@ -79,8 +79,10 @@ class ReportsController extends Controller
         // figures() counts live rows only; mirror its rule via the service totals.
         $adExpense = min($adExpense, (float) $f['expense']);
         $otherExpense = round((float) $f['expense'] - $adExpense, 2);
-        $deliveredCount = Order::where('business_id', $biz)->where('is_history', false)->where('status', 'Delivered')
-            ->whereBetween('updated_at', [$from, $to])->count();
+        // Same delivered set figures() priced (COALESCE delivered_at,
+        // Dhaka bounds) - recounting on raw updated_at made profit per
+        // order divide by a different number of orders.
+        $deliveredCount = (int) ($f['deliveredOrders'] ?? 0);
 
         $rows = [['label' => __('Total sales'), 'amount' => (float) $f['revenue']]];
         if ((float) $f['otherIncome'] > 0) {
@@ -108,7 +110,10 @@ class ReportsController extends Controller
             $potential = $pending->sum(fn (Order $o) => (float) $o->grand_total
                 - $o->items->sum(fn ($i) => (float) $i->cost * (int) $i->qty) - (float) $o->delivery_charge);
             $estimate = ['rate' => round($rate * 100, 1), 'orders' => $pending->count(),
-                'amount' => round($potential * $rate, 2)];
+                'amount' => round($potential * $rate, 2),
+                // the design's names for the same three numbers
+                'delivery_rate' => round($rate * 100, 1), 'pending_orders' => $pending->count(),
+                'expected_profit' => round($potential * $rate, 2)];
         }
 
         return [
@@ -116,6 +121,7 @@ class ReportsController extends Controller
                 'sales' => (float) $f['revenue'], 'profit' => (float) $f['profit'],
                 'margin' => (float) $f['revenue'] > 0 ? (int) round((float) $f['profit'] / (float) $f['revenue'] * 100) : 0,
                 'per_order' => $deliveredCount > 0 ? round((float) $f['profit'] / $deliveredCount, 2) : 0,
+                'avg_profit' => $deliveredCount > 0 ? round((float) $f['profit'] / $deliveredCount, 2) : 0,
             ],
             'rows' => $rows,
             'estimate_enabled' => $estimateEnabled,

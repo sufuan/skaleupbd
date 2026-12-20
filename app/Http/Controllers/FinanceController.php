@@ -58,20 +58,25 @@ class FinanceController extends Controller
         };
     }
 
-    private function accountsPayload(int $biz): array
+    private function accountsPayload(int $biz, bool $canSee = true): array
     {
+        // Entry-only staff still need the account LIST to record an entry
+        // (the dashboard used to send them none, so the entry sheet had
+        // no account to pick), but never a balance: balances were leaking
+        // to them on Accounts / Income-Expense / Cash Flow while the
+        // dashboard correctly hid them.
         return FinanceAccount::where('business_id', $biz)->orderBy('sort')->orderBy('id')->get()
             ->map(fn (FinanceAccount $a) => [
                 'id' => $a->id, 'name' => $a->name, 'type' => $a->type,
-                'opening' => (float) $a->opening_balance, 'active' => (bool) $a->active,
-                'balance' => $this->fin->accountBalance($a),
+                'opening' => $canSee ? (float) $a->opening_balance : null, 'active' => (bool) $a->active,
+                'balance' => $canSee ? $this->fin->accountBalance($a) : null, 'system' => false,
             ])->all();
     }
 
     private function categoriesPayload(int $biz): array
     {
         return FinanceCategory::where('business_id', $biz)->orderBy('kind')->orderBy('sort')->orderBy('id')->get()
-            ->map(fn (FinanceCategory $c) => ['id' => $c->id, 'name' => $c->name, 'kind' => $c->kind, 'is_system' => (bool) $c->is_system])->all();
+            ->map(fn (FinanceCategory $c) => ['id' => $c->id, 'name' => $c->name, 'kind' => $c->kind, 'is_system' => (bool) $c->is_system, 'system' => (bool) $c->is_system])->all();
     }
 
     public function dashboard(Request $request): InertiaResponse
@@ -96,7 +101,7 @@ class FinanceController extends Controller
             'setupDone' => $setupDone,
             'canSee' => $canSee,
             'period' => $period,
-            'accounts' => $canSee ? $accounts : [],
+            'accounts' => $canSee ? $accounts : $this->accountsPayload($biz, false),
             'categories' => $this->categoriesPayload($biz),
             'dailyClosingOn' => (bool) $this->fin->setting($biz, 'daily_closing', false),
             'closedThrough' => $this->fin->closedThrough($biz),
@@ -130,7 +135,10 @@ class FinanceController extends Controller
         $props += [
             'figures' => $figures,
             'bridge' => $bridge,
-            'dues' => $dues,
+            // The design prints dues and stalePayouts as plain numbers;
+            // the old array shapes rendered as 0 / never showed.
+            'dues' => $dues['total'],
+            'duesCount' => $dues['count'],
             'totalCash' => $this->fin->totalCash($biz),
             'inventoryValue' => round((float) \App\Models\Product::where('business_id', $biz)
                 ->selectRaw('SUM(stock_qty * cost) as v')->value('v'), 2),
@@ -139,9 +147,10 @@ class FinanceController extends Controller
             'supplierDue' => \Illuminate\Support\Facades\Schema::hasTable('purchases')
                 ? app(\App\Services\PurchaseService::class)->totalDue($biz)
                 : 0,
-            'stalePayouts' => ['count' => $stale->count(), 'amount' => $staleAmount],
+            'stalePayouts' => $stale->count(),
+            'stalePayoutAmount' => $staleAmount,
             'cashAccount' => $cash ? ['id' => $cash->id, 'name' => $cash->name, 'balance' => $this->fin->accountBalance($cash)] : null,
-            'closingToday' => $closing ? ['counted' => (float) $closing->counted, 'difference' => (float) $closing->difference] : null,
+            'closingToday' => $closing ? ['counted' => (float) $closing->counted, 'expected' => (float) $closing->expected, 'difference' => (float) $closing->difference, 'diff' => (float) $closing->difference] : null,
             'recent' => FinanceTransaction::where('business_id', $biz)->with(['account', 'category', 'creator'])
                 ->orderByDesc('txn_date')->orderByDesc('id')->limit(10)->get()->map(fn ($t) => $this->txnRow($t))->all(),
         ];
@@ -153,18 +162,19 @@ class FinanceController extends Controller
         $biz = $this->biz($request);
         $this->fin->ensureCategories($biz);
         $today = now('Asia/Dhaka')->toDateString();
-        $accounts = FinanceAccount::where('business_id', $biz)->orderBy('sort')->orderBy('id')->get()->map(function (FinanceAccount $a) use ($today) {
+        $canSee = $this->fin->canSeeBalances($request->user());
+        $accounts = FinanceAccount::where('business_id', $biz)->orderBy('sort')->orderBy('id')->get()->map(function (FinanceAccount $a) use ($today, $canSee) {
             return [
-                'id' => $a->id, 'name' => $a->name, 'type' => $a->type, 'active' => (bool) $a->active,
-                'balance' => $this->fin->accountBalance($a),
-                'today_in' => round((float) FinanceTransaction::where('account_id', $a->id)->where('direction', 'in')->whereDate('txn_date', $today)->whereNull('voided_at')->whereNull('reversal_of')->sum('amount'), 2),
-                'today_out' => round((float) FinanceTransaction::where('account_id', $a->id)->where('direction', 'out')->whereDate('txn_date', $today)->whereNull('voided_at')->whereNull('reversal_of')->sum('amount'), 2),
+                'id' => $a->id, 'name' => $a->name, 'type' => $a->type, 'active' => (bool) $a->active, 'system' => false,
+                'balance' => $canSee ? $this->fin->accountBalance($a) : null,
+                'today_in' => $canSee ? round((float) FinanceTransaction::where('account_id', $a->id)->where('direction', 'in')->whereDate('txn_date', $today)->whereNull('voided_at')->whereNull('reversal_of')->sum('amount'), 2) : null,
+                'today_out' => $canSee ? round((float) FinanceTransaction::where('account_id', $a->id)->where('direction', 'out')->whereDate('txn_date', $today)->whereNull('voided_at')->whereNull('reversal_of')->sum('amount'), 2) : null,
             ];
         })->all();
 
         return Inertia::render('Finance/Accounts', [
             'accounts' => $accounts,
-            'canSee' => $this->fin->canSeeBalances($request->user()),
+            'canSee' => $canSee,
             'categories' => $this->categoriesPayload($biz),
         ]);
     }
@@ -210,15 +220,30 @@ class FinanceController extends Controller
             'txn_date' => 'nullable|date',
         ]);
         $account = FinanceAccount::where('business_id', $biz)->findOrFail($data['account_id']);
+        if (! $account->active) {
+            return back()->with('error', __('This account is switched off - switch it on first.'));
+        }
         $date = $data['txn_date'] ?? now('Asia/Dhaka')->toDateString();
 
         try {
-            if ($data['kind'] === 'transfer') {
+            // The redesign entry sheet asks From AND To for deposit and
+            // withdrawal too (cash to bank, bank to cash). The old single
+            // row CREATED money on a deposit (+in on the From account,
+            // destination ignored) and destroyed it on a withdrawal.
+            // With a different destination they are paired moves like a
+            // transfer, keeping their own type; without one (old payload)
+            // the original single-row behaviour stands.
+            if ($data['kind'] === 'transfer'
+                || (in_array($data['kind'], ['deposit', 'withdrawal'], true)
+                    && ! empty($data['to_account_id']) && (int) $data['to_account_id'] !== $account->id)) {
                 $to = FinanceAccount::where('business_id', $biz)->findOrFail($data['to_account_id']);
                 if ($to->id === $account->id) {
                     return back()->with('error', __('Transfer within the same account is not possible.'));
                 }
-                $this->fin->transfer($biz, $account->id, $to->id, (float) $data['amount'], $data['note'] ?? null, $request->user(), $date);
+                if (! $to->active) {
+                    return back()->with('error', __('This account is switched off - switch it on first.'));
+                }
+                $this->fin->transfer($biz, $account->id, $to->id, (float) $data['amount'], $data['note'] ?? null, $request->user(), $date, $data['kind']);
             } else {
                 [$type, $direction] = match ($data['kind']) {
                     'income' => ['income', 'in'], 'expense' => ['expense', 'out'],
@@ -226,9 +251,21 @@ class FinanceController extends Controller
                     'owner_in' => ['owner_in', 'in'], 'owner_out' => ['owner_out', 'out'],
                     'courier_payout' => ['courier_payout', 'in'],
                 };
+                $categoryId = null;
+                if (! empty($data['category_id'])) {
+                    // Never another shop's category, never the wrong kind:
+                    // the raw id used to be stored unchecked.
+                    $cat = FinanceCategory::where('business_id', $biz)
+                        ->when(in_array($type, ['income', 'expense'], true), fn ($q) => $q->where('kind', $type))
+                        ->find((int) $data['category_id']);
+                    if (! $cat) {
+                        return back()->with('error', __('The category is invalid.'));
+                    }
+                    $categoryId = in_array($type, ['income', 'expense'], true) ? $cat->id : null;
+                }
                 $this->fin->post($biz, [
                     'account_id' => $account->id, 'direction' => $direction, 'type' => $type,
-                    'amount' => $data['amount'], 'category_id' => $data['category_id'] ?? null,
+                    'amount' => $data['amount'], 'category_id' => $categoryId,
                     'note' => $data['note'] ?? null, 'txn_date' => $date,
                 ], $request->user());
             }
@@ -244,12 +281,13 @@ class FinanceController extends Controller
         if ($transaction->voided_at) {
             return back()->with('error', __('This is already voided.'));
         }
-        if ($transaction->source === 'payroll') {
-            // Locked system entry (Hunt Y4 F9): the payroll run is the
-            // single source of truth for this money. Voiding it here
-            // stranded the month - Payroll said paid, Finance said
-            // nothing was paid, and no path could reopen the run.
-            return back()->with('error', __('This entry was created by Payroll and is locked - the payroll run is the record for this payment.'));
+        if ($transaction->source && $transaction->source !== 'manual') {
+            // Locked system entry (Hunt Y4 F9, payroll first): the owning
+            // module is the single source of truth for this money. Voiding
+            // a supplier payment here left the supplier due paid in
+            // Purchase and unpaid in Finance; same for courier payouts,
+            // order advances and payroll runs.
+            return back()->with('error', __('This entry was created by another part of the shop (payroll, purchase, courier or an order) and is locked here - change it from there.'));
         }
         if ($transaction->reversal_of) {
             return back()->with('error', __('A reversal entry cannot be voided.'));
@@ -274,13 +312,25 @@ class FinanceController extends Controller
         if ($transaction->transfer_pair_id !== null) {
             return back()->with('error', __('A transfer entry cannot be changed directly.'));
         }
-        if ($transaction->source === 'payroll') {
-            // Locked system entry (Hunt Y4 F9): editing this amount
-            // here made Finance and the payroll run disagree silently.
-            return back()->with('error', __('This entry was created by Payroll and is locked - the payroll run is the record for this payment.'));
+        if ($transaction->source && $transaction->source !== 'manual') {
+            // Locked system entry (Hunt Y4 F9): editing a supplier
+            // payment / payroll amount here made Finance and the owning
+            // module disagree silently.
+            return back()->with('error', __('This entry was created by another part of the shop (payroll, purchase, courier or an order) and is locked here - change it from there.'));
         }
         if (! in_array($transaction->type, ['income', 'expense'], true)) {
             return back()->with('error', __('This type of entry cannot be changed here.'));
+        }
+        // The design's edit form seeds txn_date from the DISPLAY date
+        // ('20 Dec'), not date_full, and that fails the date rule - an
+        // untouched edit could never save. Anchor it on the entry's own
+        // year before validating, so the day stays the same day.
+        if (is_string($request->input('txn_date')) && ! preg_match('/^\d{4}-\d{2}-\d{2}/', $request->input('txn_date'))) {
+            try {
+                $request->merge(['txn_date' => Carbon::parse($request->input('txn_date') . ' ' . $transaction->txn_date->year)->toDateString()]);
+            } catch (\Throwable) {
+                // leave it - validation below refuses it plainly
+            }
         }
         $data = $request->validate([
             'amount' => 'required|numeric|min:0.01',
@@ -288,6 +338,7 @@ class FinanceController extends Controller
             'category_id' => 'nullable|integer',
             'note' => 'nullable|string|max:300',
         ]);
+        $data['txn_date'] = Carbon::parse($data['txn_date'])->toDateString();
         if ($this->fin->monthLocked($transaction->business_id, $transaction->txn_date->toDateString())
             || $this->fin->monthLocked($transaction->business_id, $data['txn_date'])) {
             return back()->with('error', __('This month is closed - it cannot be changed.'));
@@ -327,13 +378,19 @@ class FinanceController extends Controller
         $base = FinanceTransaction::where('business_id', $biz)->whereIn('type', ['income', 'expense'])
             ->whereNull('voided_at')->whereNull('reversal_of')
             ->whereDate('txn_date', '>=', $from)->whereDate('txn_date', '<=', $to);
+        // One row per category AND kind with id/kind/total - the design
+        // filters on c.kind, bars on c.total and clicks through c.id; the
+        // old name/income/expense shape showed an empty breakdown.
         $byCategory = (clone $base)->with('category')->get()
-            ->groupBy(fn ($t) => $t->category?->name ?? __('Uncategorised'))
-            ->map(fn ($rows, $name) => [
-                'name' => $name,
+            ->groupBy(fn ($t) => $t->type . '|' . ($t->category_id ?? 0))
+            ->map(fn ($rows) => [
+                'id' => $rows->first()->category_id,
+                'name' => $rows->first()->category?->name ?? __('Uncategorised'),
+                'kind' => $rows->first()->type,
+                'total' => round($rows->sum('amount'), 2),
                 'income' => round($rows->where('type', 'income')->sum('amount'), 2),
                 'expense' => round($rows->where('type', 'expense')->sum('amount'), 2),
-            ])->values()->all();
+            ])->values()->sortByDesc('total')->values()->all();
 
         // The list must cover the SAME month as the totals above it — it
         // silently listed all time, so the page disagreed with itself.
@@ -370,7 +427,7 @@ class FinanceController extends Controller
             ],
             'totalIncome' => round((float) (clone $base)->where('type', 'income')->sum('amount'), 2),
             'totalExpense' => round((float) (clone $base)->where('type', 'expense')->sum('amount'), 2),
-            'accounts' => $this->accountsPayload($biz),
+            'accounts' => $this->accountsPayload($biz, $this->fin->canSeeBalances($request->user())),
             'categories' => $this->categoriesPayload($biz),
             'canSee' => $this->fin->canSeeBalances($request->user()),
         ]);
@@ -387,6 +444,11 @@ class FinanceController extends Controller
     public function updateCategory(Request $request, FinanceCategory $category): RedirectResponse
     {
         abort_unless($category->business_id === $this->biz($request), 404);
+        if ($category->is_system) {
+            // Renaming বিক্রি broke the P&L rule that sales income is never
+            // counted again as other income (it matches on that name).
+            return back()->with('error', __('A system category cannot be changed.'));
+        }
         $data = $request->validate(['name' => 'required|string|max:60']);
         $category->update(['name' => $data['name']]);
         return back()->with('success', __('Category changed.'));
@@ -414,6 +476,9 @@ class FinanceController extends Controller
         $categoryId = $request->query('category') ? (int) $request->query('category') : null;
         $direction = $request->query('direction');
         $source = $request->query('source');
+        // The design's filter says 'supplier'; purchase payments post as
+        // source 'purchase' - the filter matched nothing.
+        $sourceQuery = $source === 'supplier' ? 'purchase' : $source;
 
         $today = now('Asia/Dhaka');
         $days = [];
@@ -423,14 +488,14 @@ class FinanceController extends Controller
                 ->whereNull('voided_at')->whereNull('reversal_of');
             $in = round((float) (clone $q)->where('direction', 'in')->sum('amount'), 2);
             $out = round((float) (clone $q)->where('direction', 'out')->sum('amount'), 2);
-            $days[] = ['label' => $i === 0 ? __('Today') : $d->format('d M'), 'in' => $in, 'out' => $out, 'net' => round($in - $out, 2)];
+            $days[] = ['label' => $i === 0 ? __('Today') : $d->format('d M'), 'date' => $d->toDateString(), 'in' => $in, 'out' => $out, 'net' => round($in - $out, 2)];
         }
 
         $rows = FinanceTransaction::where('business_id', $biz)->with(['account', 'category', 'creator'])
             ->when($accountId, fn ($q) => $q->where('account_id', $accountId))
             ->when($categoryId, fn ($q) => $q->where('category_id', $categoryId))
             ->when($direction, fn ($q) => $q->where('direction', $direction))
-            ->when($source, fn ($q) => $q->where('source', $source))
+            ->when($sourceQuery, fn ($q) => $q->where('source', $sourceQuery))
             ->orderByDesc('txn_date')->orderByDesc('id')->limit(300)->get();
 
         // A running balance is a property of the account's FULL history:
@@ -457,8 +522,9 @@ class FinanceController extends Controller
         $list = [];
         foreach ($rows as $t) {
             $row = $this->txnRow($t);
-            if (isset($runningById[$t->id])) {
+            if (isset($runningById[$t->id]) && $this->fin->canSeeBalances($request->user())) {
                 $row['running'] = $runningById[$t->id];
+                $row['balance'] = $runningById[$t->id]; // the design's column reads x.balance
             }
             $list[] = $row;
         }
@@ -468,7 +534,7 @@ class FinanceController extends Controller
             'days' => $days,
             'list' => $list,
             'filters' => ['account' => $accountId, 'category' => $categoryId, 'direction' => $direction, 'source' => $source],
-            'accounts' => $this->accountsPayload($biz),
+            'accounts' => $this->accountsPayload($biz, $this->fin->canSeeBalances($request->user())),
             'categories' => $this->categoriesPayload($biz),
             'closedThrough' => $this->fin->closedThrough($biz),
             'canSee' => $this->fin->canSeeBalances($request->user()),
@@ -490,10 +556,13 @@ class FinanceController extends Controller
         $account = FinanceAccount::where('business_id', $biz)->findOrFail($data['account_id']);
         $expected = $this->fin->accountBalance($account);
         $diff = round((float) $data['counted'] - $expected, 2);
-        DailyClosing::updateOrCreate(
-            ['business_id' => $biz, 'account_id' => $account->id, 'date' => now('Asia/Dhaka')->toDateString()],
-            ['expected' => $expected, 'counted' => $data['counted'], 'difference' => $diff, 'closed_by' => $request->user()->id]
-        );
+        // whereDate, not updateOrCreate on the raw column: the date cast
+        // stores a time part, so a second close the same day never found
+        // the first row and 500'd on the unique key.
+        $closing = DailyClosing::where('business_id', $biz)->where('account_id', $account->id)
+            ->whereDate('date', now('Asia/Dhaka')->toDateString())->first()
+            ?? new DailyClosing(['business_id' => $biz, 'account_id' => $account->id, 'date' => now('Asia/Dhaka')->toDateString()]);
+        $closing->fill(['expected' => $expected, 'counted' => $data['counted'], 'difference' => $diff, 'closed_by' => $request->user()->id])->save();
         if (abs($diff) > 0.01) {
             $this->fin->raiseMismatchEvent($biz, __(':account - expected ৳:expected, counted ৳:counted (difference ৳:diff).', ['account' => $account->name, 'expected' => number_format($expected), 'counted' => number_format((float) $data['counted']), 'diff' => number_format($diff)]));
             return back()->with('error', __('The accounts did not match - difference ৳:diff. A task has been raised in Work Inbox.', ['diff' => number_format($diff)]));

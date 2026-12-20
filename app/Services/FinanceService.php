@@ -102,11 +102,11 @@ class FinanceService
     }
 
     /** Transfer between two accounts: two linked rows, never income/expense. */
-    public function transfer(int $businessId, int $fromId, int $toId, float $amount, ?string $note, ?User $actor = null, ?string $date = null): void
+    public function transfer(int $businessId, int $fromId, int $toId, float $amount, ?string $note, ?User $actor = null, ?string $date = null, string $type = 'transfer'): void
     {
-        DB::transaction(function () use ($businessId, $fromId, $toId, $amount, $note, $actor, $date) {
-            $out = $this->post($businessId, ['account_id' => $fromId, 'direction' => 'out', 'type' => 'transfer', 'amount' => $amount, 'note' => $note, 'txn_date' => $date], $actor);
-            $in = $this->post($businessId, ['account_id' => $toId, 'direction' => 'in', 'type' => 'transfer', 'amount' => $amount, 'note' => $note, 'txn_date' => $date], $actor);
+        DB::transaction(function () use ($businessId, $fromId, $toId, $amount, $note, $actor, $date, $type) {
+            $out = $this->post($businessId, ['account_id' => $fromId, 'direction' => 'out', 'type' => $type, 'amount' => $amount, 'note' => $note, 'txn_date' => $date], $actor);
+            $in = $this->post($businessId, ['account_id' => $toId, 'direction' => 'in', 'type' => $type, 'amount' => $amount, 'note' => $note, 'txn_date' => $date], $actor);
             $out->update(['transfer_pair_id' => $in->id]);
             $in->update(['transfer_pair_id' => $out->id]);
         });
@@ -203,7 +203,17 @@ class FinanceService
 
         $profit = round($revenue + $otherIncome - $productCost - $courierCharges - $rtoLoss - $expense, 2);
 
-        return compact('revenue', 'productCost', 'courierCharges', 'rtoLoss', 'expense', 'otherIncome', 'profit');
+        // The redesign Finance dashboard reads sales / expenses /
+        // returnLoss / margin / deliveredOrders. Same single-truth
+        // numbers under the design's names - without them every one of
+        // those cards silently showed 0 while profit was real.
+        return compact('revenue', 'productCost', 'courierCharges', 'rtoLoss', 'expense', 'otherIncome', 'profit') + [
+            'sales' => $revenue,
+            'expenses' => $expense,
+            'returnLoss' => $rtoLoss,
+            'deliveredOrders' => $delivered->count(),
+            'margin' => $revenue > 0 ? (int) round($profit / $revenue * 100) : 0,
+        ];
     }
 
     /**
