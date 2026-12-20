@@ -19,7 +19,7 @@ a{color:var(--sf-accent)}
 
 /* header */
 .sf-header{position:sticky;top:0;z-index:40;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--sf-line)}
-.sf-header-in{display:flex;align-items:center;gap:12px;padding:12px 0}
+.sf-header-in{display:flex;align-items:center;gap:12px;padding-block:12px}
 .sf-brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit}
 .sf-logo{width:40px;height:40px;border-radius:10px;object-fit:cover;border:1px solid var(--sf-line)}
 .sf-logo-fallback{width:40px;height:40px;border-radius:10px;background:var(--sf-accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:19px}
@@ -143,4 +143,112 @@ a{color:var(--sf-accent)}
   .sf-tgrid{grid-template-columns:repeat(3,1fr)}
   .sf-footer{padding-bottom:30px}
   .sf-sticky{display:none}
+}
+
+/* ===== Builder themes on the customer shop (2026-12-20) =====
+   Mirrors public/scalenow-bd-storefront-v2.html .T-noksha/.T-focus/
+   .T-shohoj + its palettes, font packs and section scheme/spacing/
+   layout. Variables come validated from App\Services\StorefrontTheme;
+   shops with no builder theme never get .sf-themed and look as before. */
+body.sf-themed{background:var(--store-bg);color:var(--store-ink);font-family:var(--store-body);font-size:calc(16px*var(--store-scale,1));overflow-x:clip}
+.sf-themed .sf-hero h1,.sf-themed .sf-section h2,.sf-themed .sf-shopname,.sf-themed .sf-pname,.sf-themed .sf-fname{font-family:var(--store-heading)}
+.sf-themed .sf-section h2{font-size:calc(26px*var(--store-scale,1));line-height:1.25}
+.sf-themed .sf-btn{background:var(--store-btn-bg);color:var(--store-btn-ink);border-radius:8px}
+.sf-themed .sf-btn.ghost{background:transparent;color:var(--store-primary);border:1.5px solid var(--store-primary)}
+.sf-themed .sf-btn.messenger{background:#0084ff;color:#fff}
+.sf-themed .sf-price,.sf-themed .sf-pprice{color:var(--store-primary)}
+.sf-themed .sf-announcement{padding:8px 16px;background:var(--store-primary);color:#fff;text-align:center;font-size:12.5px;letter-spacing:.02em}
+.sf-themed .sf-header{background:#fff}
+.sf-themed .sf-footer{background:#241c23;color:#e9dfe8;border-top:0}
+.sf-themed .sf-footer .sf-fname{color:#fff}
+.sf-themed .sf-footer a{color:#e9dfe8}
+/* Full-bleed hero + coloured sections, as in the builder customer view */
+.sf-themed .sf-hero,.sf-themed .sf-scheme-soft,.sf-themed .sf-scheme-brand{margin-inline:calc(50% - 50vw);padding-inline:max(16px,calc((100vw - 1080px)/2 + 16px))}
+.sf-themed .sf-hero{padding-block:42px}
+.sf-themed .sf-hero-copy{max-width:560px;min-width:0}
+.sf-themed .sf-hero h1{font-size:calc(24px*var(--store-scale,1));overflow-wrap:anywhere}
+.sf-themed .sf-hero p{color:inherit;opacity:.85;max-width:46ch}
+.sf-themed .sf-scheme-soft{background:var(--store-soft);color:var(--store-ink)}
+.sf-themed .sf-scheme-brand{background:var(--store-primary);color:#fff}
+.sf-themed .sf-scheme-brand .sf-card,.sf-themed .sf-scheme-brand .sf-infobox,.sf-themed .sf-scheme-brand .sf-orderbox,.sf-themed .sf-scheme-brand details{color:var(--store-ink)}
+.sf-themed .sf-scheme-light{background:transparent}
+.sf-themed .sf-space-low{padding-block:16px}
+.sf-themed .sf-space-medium{padding-block:28px}
+.sf-themed .sf-space-high{padding-block:44px}
+.sf-themed .sf-hero.sf-space-low{padding-block:24px}
+.sf-themed .sf-hero.sf-space-high{padding-block:66px}
+.sf-themed .sf-lay-center{text-align:center}
+.sf-themed .sf-lay-center .sf-infobox{margin-inline:auto;max-width:650px}
+.sf-themed .sf-hero.sf-lay-top .sf-hero-grid,.sf-themed .sf-hero.sf-lay-text .sf-hero-grid{grid-template-columns:1fr;text-align:center}
+.sf-themed .sf-hero.sf-lay-top .sf-hero-copy,.sf-themed .sf-hero.sf-lay-text .sf-hero-copy{margin-inline:auto}
+.sf-themed .sf-hero.sf-lay-top .sf-hero p,.sf-themed .sf-hero.sf-lay-text .sf-hero p{margin-inline:auto}
+.sf-themed .sf-hero.sf-lay-top .sf-hero-media{grid-row:1;justify-self:center;width:min(100%,420px)}
+.sf-themed .sf-offerbox{background:var(--store-primary);border-radius:12px;text-align:center}
+.sf-themed .sf-infobox{border-color:var(--store-primary)}
+.sf-themed .sf-card .sf-thumb{background:var(--store-soft)}
+.sf-themed .sf-hero-media img{max-height:380px}
+
+/* Noksha - editorial: soft hero, serif display, arched images, centred cards */
+.sf-theme-noksha .sf-hero{background:var(--store-soft)}
+.sf-theme-noksha .sf-hero h1{font-weight:500;line-height:1.1;letter-spacing:-.02em}
+.sf-theme-noksha .sf-hero-media img{width:min(100%,340px);margin-inline:auto;aspect-ratio:4/5;object-fit:cover;border-radius:999px 999px 12px 12px;box-shadow:none}
+.sf-theme-noksha .sf-card{background:transparent;border:0;border-radius:0;text-align:center;overflow:visible}
+.sf-theme-noksha .sf-card:hover{box-shadow:none;transform:translateY(-3px)}
+.sf-theme-noksha .sf-card .sf-thumb{aspect-ratio:3/4;border-radius:120px 120px 8px 8px}
+.sf-theme-noksha .sf-card-body{align-items:center;padding-inline:4px}
+.sf-theme-noksha .sf-card .sf-btn{border-radius:999px;padding-inline:20px}
+.sf-theme-noksha .sf-gallery-main{border-radius:160px 160px 12px 12px;border:0}
+.sf-theme-noksha .sf-section h2{font-weight:500}
+
+/* Focus - gadget/tech: dark header + hero, yellow accent, spec rows */
+.sf-theme-focus .sf-header{background:#16151b;border-bottom-color:rgba(255,255,255,.12)}
+.sf-theme-focus .sf-header .sf-shopname{color:#fff}
+.sf-theme-focus .sf-header .sf-shopsub{color:rgba(255,255,255,.7)}
+.sf-theme-focus .sf-announcement{background:#ffd54a;color:#16151b;font-weight:700}
+.sf-theme-focus .sf-logo-fallback{background:#ffd54a;color:#16151b}
+.sf-theme-focus .sf-hero{background:#16151b;color:#fff}
+.sf-theme-focus .sf-hero h1{font-family:var(--store-body);font-weight:800}
+.sf-theme-focus .sf-hero p{color:rgba(255,255,255,.8);opacity:1}
+.sf-theme-focus .sf-hero .sf-btn{background:#ffd54a;color:#16151b;font-weight:800}
+.sf-theme-focus .sf-hero-media img{aspect-ratio:1;object-fit:cover;border-radius:8px;box-shadow:none}
+.sf-theme-focus .sf-spec{margin:18px 0 0;font-size:13px;width:100%;max-width:440px;text-align:start}
+.sf-theme-focus .sf-spec div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.15)}
+.sf-theme-focus .sf-spec dt{color:rgba(255,255,255,.65)}
+.sf-theme-focus .sf-spec dd{margin:0;font-weight:700;text-align:end}
+.sf-theme-focus .sf-spec div:nth-child(2) dd{font-size:18px;color:#ffd54a}
+.sf-theme-focus .sf-card{border:1px solid #c9c6d1;border-radius:6px;padding:8px;background:#fff;color:#16151b}
+.sf-theme-focus .sf-card .sf-thumb{aspect-ratio:1;border-radius:4px}
+.sf-theme-focus .sf-card-body{padding:10px 2px 2px}
+.sf-theme-focus .sf-card .sf-btn{background:#ffd54a;color:#16151b;font-weight:800;border-radius:6px}
+.sf-theme-focus .sf-price{color:#16151b}
+.sf-theme-focus .sf-gallery-main{border-radius:8px;border-color:#c9c6d1}
+
+/* Shohoj - direct bazaar: white, big type, square images, black buttons */
+.sf-theme-shohoj{background:#fff}
+.sf-theme-shohoj .sf-hero{background:#fff;color:#17151a;padding-block:53px}
+.sf-theme-shohoj .sf-hero-copy{max-width:780px}
+.sf-theme-shohoj .sf-hero h1{font-size:calc(30px*var(--store-scale,1));font-weight:800;line-height:1.12}
+.sf-theme-shohoj .sf-hero-media img{aspect-ratio:1;object-fit:cover;border-radius:0;box-shadow:none}
+.sf-theme-shohoj .sf-card{background:transparent;border:0;border-radius:0;overflow:visible}
+.sf-theme-shohoj .sf-card:hover{box-shadow:none;transform:none}
+.sf-theme-shohoj .sf-card .sf-thumb{aspect-ratio:1;border-radius:0}
+.sf-theme-shohoj .sf-card-body{padding:10px 0 0}
+.sf-theme-shohoj .sf-card .sf-btn,.sf-theme-shohoj .sf-hero .sf-btn{background:#17151a;color:#fff;border-radius:4px}
+.sf-theme-shohoj .sf-price,.sf-theme-shohoj .sf-pprice{color:#17151a}
+.sf-theme-shohoj .sf-gallery-main,.sf-theme-shohoj .sf-orderbox,.sf-theme-shohoj .sf-infobox,.sf-theme-shohoj .sf-legal{border-radius:0}
+.sf-theme-shohoj .sf-orderbox{border-color:#17151a;box-shadow:none}
+
+@media (min-width:720px){
+  .sf-themed .sf-hero h1{font-size:calc(40px*var(--store-scale,1))}
+  .sf-theme-noksha .sf-hero h1,.sf-theme-shohoj .sf-hero h1{font-size:calc(54px*var(--store-scale,1))}
+  .sf-themed .sf-hero-grid{grid-template-columns:1fr}
+  .sf-themed .sf-hero-grid:has(.sf-hero-media){grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:36px}
+  .sf-theme-noksha .sf-hero-media img{margin-inline-start:auto;margin-inline-end:0}
+  /* Saved product columns: section setting wins over the shop layout */
+  .sf-themed.sf-cols-2 .sf-grid{grid-template-columns:repeat(2,1fr)}
+  .sf-themed.sf-cols-3 .sf-grid{grid-template-columns:repeat(3,1fr)}
+  .sf-themed.sf-cols-4 .sf-grid{grid-template-columns:repeat(4,1fr)}
+  .sf-themed .sf-lay-2 .sf-grid{grid-template-columns:repeat(2,1fr)}
+  .sf-themed .sf-lay-3 .sf-grid{grid-template-columns:repeat(3,1fr)}
+  .sf-themed .sf-lay-4 .sf-grid{grid-template-columns:repeat(4,1fr)}
 }

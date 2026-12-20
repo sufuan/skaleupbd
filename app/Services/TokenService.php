@@ -83,10 +83,25 @@ class TokenService
         return (int) (BusinessWallet::where('business_id', $businessId)->value('balance') ?? 0);
     }
 
+    /**
+     * Owner rule (2026-12-20): the platform admin's points are NEVER
+     * deducted. His own shop (ShopContext::ADMIN_SHOP) sits outside
+     * the points economy entirely - orders, test orders, POS sales
+     * and storefront/API intake need no balance, deduct nothing and
+     * never hit the zero-balance block. A SELLER's shop is never
+     * exempt, not even while the admin works in it through view-as:
+     * an order entering a seller's shop is that seller's order and
+     * spends that seller's point, whoever pressed the button.
+     */
+    public function pointsExempt(int $businessId): bool
+    {
+        return \App\Support\ShopContext::isAdminShop($businessId);
+    }
+
     /** True when a new order may enter for this business. */
     public function canAfford(int $businessId): bool
     {
-        if (! $this->enforcementOn()) {
+        if ($this->pointsExempt($businessId) || ! $this->enforcementOn()) {
             return true;
         }
         $wallet = $this->wallet($businessId);
@@ -123,7 +138,9 @@ class TokenService
     /** Low (but not blocked) — drives the warnings before the stop. */
     public function isLow(int $businessId): bool
     {
-        if (! $this->enforcementOn() || $this->blocked($businessId)) {
+        // Exempt first: the admin shop is never blocked, so without
+        // this its zero balance would read as permanently "low".
+        if ($this->pointsExempt($businessId) || ! $this->enforcementOn() || $this->blocked($businessId)) {
             return false;
         }
         $wallet = $this->wallet($businessId);
@@ -313,8 +330,8 @@ class TokenService
      */
     public function deductForOrder(Order $order): void
     {
-        if (! $this->enforcementOn()) {
-            return;
+        if ($this->pointsExempt((int) $order->business_id) || ! $this->enforcementOn()) {
+            return; // admin's own shop: no ledger row, ever
         }
         $key = 'deduct:order:'.$order->id;
         if (TokenLedger::where('idempotency_key', $key)->exists()) {
@@ -489,8 +506,8 @@ class TokenService
         foreach ($due as $id) {
             DB::transaction(function () use ($id, &$stats) {
                 $wallet = BusinessWallet::where('id', $id)->lockForUpdate()->first();
-                if (! $wallet) {
-                    return;
+                if (! $wallet || $this->pointsExempt((int) $wallet->business_id)) {
+                    return; // the admin shop's wallet is never zeroed either
                 }
                 $validity = $wallet->pack_snapshot['validity_type'] ?? null;
                 $monthly = $wallet->cycle_end !== null && $wallet->cycle_end->isPast() && $validity !== 'yearly_wallet';

@@ -26,10 +26,15 @@ class IntegrationHost
         return app(\App\Services\TokenService::class)->balance($businessId);
     }
 
-    /** Zero points means the connection is suspended (the owner's rule). */
+    /**
+     * Zero points means the connection is suspended (the owner's
+     * rule) - except the platform admin's own shop, which is outside
+     * the points economy and never suspends (TokenService::pointsExempt).
+     */
     public function hasPoints(int $businessId): bool
     {
-        return $this->pointsAvailable($businessId) > 0;
+        return app(\App\Services\TokenService::class)->pointsExempt($businessId)
+            || $this->pointsAvailable($businessId) > 0;
     }
 
     /**

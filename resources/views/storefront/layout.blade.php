@@ -1,3 +1,4 @@
+@php $sfTheme = \App\Services\StorefrontTheme::resolve($sf ?? null, $page ?? null, (bool) ($preview ?? false), $brand['color']); @endphp
 <!DOCTYPE html>
 <html lang="bn">
 <head>
@@ -10,9 +11,9 @@
 <meta property="og:type" content="website">
 @if($brand['logo'])<meta property="og:image" content="{{ $brand['logo'] }}">@endif
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/storefront.css">
-<style>:root{--sf-accent:{{ $brand['color'] }}}</style>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700;800&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/storefront.css?v={{ filemtime(public_path('css/storefront.css')) }}">
+<style>:root{ {!! $sfTheme['style'] !!} }</style>
 @if($brand['ga4'])
 <script async src="https://www.googletagmanager.com/gtag/js?id={{ $brand['ga4'] }}"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','{{ $brand['ga4'] }}');</script>
@@ -37,8 +38,9 @@ window.sfTrack=function(ev,params,eventID){
 };
 </script>
 </head>
-<body>
+<body class="{{ $sfTheme['classes'] }}"@if($sfTheme['theme']) data-sf-theme="{{ $sfTheme['theme'] }}"@endif>
 <header class="sf-header">
+  @if($sfTheme['theme'] && $sfTheme['theme'] !== 'shohoj')<div class="sf-announcement">সারা দেশে Delivery | Cash on Delivery</div>@endif
   <div class="sf-wrap sf-header-in">
     <a class="sf-brand" href="/">
       @if($brand['logo'])<img class="sf-logo" src="{{ $brand['logo'] }}" alt="">@else<div class="sf-logo-fallback">{{ mb_strtoupper(mb_substr($brand['name'],0,1)) }}</div>@endif
@@ -57,7 +59,7 @@ window.sfTrack=function(ev,params,eventID){
 <footer class="sf-footer">
   <div class="sf-wrap">
     <div class="sf-fname">{{ $brand['name'] }}</div>
-    @if($brand['footer'])<p>{{ $brand['footer'] }}</p>@endif
+    @if($brand['footer'] || $sfTheme['footerText'])<p>{{ $brand['footer'] ?: $sfTheme['footerText'] }}</p>@endif
     <p><a href="/report">Report this page</a> · Powered by Scalenow Bd</p>
   </div>
 </footer>

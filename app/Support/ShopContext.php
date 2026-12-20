@@ -163,6 +163,18 @@ class ShopContext
         return $id;
     }
 
+    /**
+     * True only for the platform admin's OWN shop (the ADMIN_SHOP
+     * public id) - never a seller's shop, not even one the admin is
+     * working in through view-as. The one identity every admin
+     * exemption (points, storefront locks) is spelled from.
+     */
+    public static function isAdminShop(int $businessId): bool
+    {
+        return $businessId > 0
+            && Business::whereKey($businessId)->value('public_id') === self::ADMIN_SHOP;
+    }
+
     /** Admin's own shop id, creating + provisioning it once. */
     public static function adminShopId(): int
     {

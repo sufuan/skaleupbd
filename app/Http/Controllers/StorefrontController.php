@@ -168,8 +168,10 @@ class StorefrontController extends Controller
     {
         $sf = $this->sf($request);
         // A platform takedown is not the seller's to undo. The Overview
-        // hides the button; a direct POST must meet the same line.
-        if ($sf->status === 'taken_down') {
+        // hides the button; a direct POST must meet the same line. The
+        // platform admin himself may restore it (owner rule 2026-12-20:
+        // admin can do anything, view-as included).
+        if ($sf->status === 'taken_down' && ! $request->user()?->isPlatformAdmin()) {
             return back()->with('error', __(self::TAKEN_DOWN_MESSAGE));
         }
         if ($this->svc->addressLocked($sf)) {
@@ -198,8 +200,8 @@ class StorefrontController extends Controller
     {
         $sf = $this->sf($request);
         // Nor may a takedown be unpublished back to draft and then
-        // published around the review.
-        if ($sf->status === 'taken_down') {
+        // published around the review - the platform admin excepted.
+        if ($sf->status === 'taken_down' && ! $request->user()?->isPlatformAdmin()) {
             return back()->with('error', __(self::TAKEN_DOWN_MESSAGE));
         }
         $sf->status = 'draft';

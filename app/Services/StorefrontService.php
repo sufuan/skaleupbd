@@ -154,13 +154,29 @@ class StorefrontService
     }
 
     /**
+     * Owner rule (2026-12-20): the platform admin can do anything,
+     * including creating a store FOR a seller. Rule 2's payment lock
+     * therefore never applies to the admin's own shop, nor to a
+     * request the platform admin himself is making (view-as wizard /
+     * subdomain / domain / publish on an unpaid seller's behalf).
+     * hasPaid() stays the accounting truth; only the LOCK is exempt,
+     * so the seller acting alone still meets Rule 2 exactly, and
+     * orders into an unpaid shop still need points.
+     */
+    private function lockExempt(int $businessId): bool
+    {
+        return \App\Support\ShopContext::isAdminShop($businessId)
+            || (bool) auth()->user()?->isPlatformAdmin();
+    }
+
+    /**
      * The address lock applies only while the shop has no address yet:
      * a shop that already saved a subdomain (or has an active custom
      * domain) keeps working even before its first purchase.
      */
     public function addressLocked(Storefront $sf): bool
     {
-        if ($this->hasPaid((int) $sf->business_id)) {
+        if ($this->lockExempt((int) $sf->business_id) || $this->hasPaid((int) $sf->business_id)) {
             return false;
         }
 
@@ -1175,7 +1191,7 @@ class StorefrontService
         if (! empty($sf->subdomain)) {
             return ['ok' => false, 'error' => 'Your shop already has its link. It cannot be changed.'];
         }
-        if (! $this->hasPaid($businessId)) {
+        if (! $this->lockExempt($businessId) && ! $this->hasPaid($businessId)) {
             return ['ok' => false, 'error' => 'Your shop unlocks after your first pack payment is confirmed. Buy a points pack first.'];
         }
         // No agree tick: the owner's builder design has no such

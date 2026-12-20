@@ -1170,7 +1170,7 @@ class WorkInboxService
     private function ruleTokenBalanceLow(int $biz, array $def, array $c): array
     {
         $tokens = app(TokenService::class);
-        if (! $tokens->enforcementOn() || ! $tokens->wallet($biz)) {
+        if ($tokens->pointsExempt($biz) || ! $tokens->enforcementOn() || ! $tokens->wallet($biz)) {
             return [];
         }
         $balance = $tokens->balance($biz);

@@ -1,5 +1,6 @@
 @extends('storefront.layout')
 @section('content')
+@php $sfTheme = \App\Services\StorefrontTheme::resolve($sf ?? null, $page ?? null, (bool) ($preview ?? false), $brand['color']); @endphp
 @if($reported)
   <div class="sf-thanks">Thank you - your report has been received. Our team will review this page.</div>
 @endif
@@ -11,7 +12,7 @@
     @case('hero')
       <section class="sf-hero">
         <div class="sf-hero-grid">
-          <div>
+          <div class="sf-hero-copy">
             <h1>{{ $d['title'] ?? '' }}</h1>
             @if(!empty($d['subtitle']))<p>{{ $d['subtitle'] }}</p>@endif
             @if(!empty($r['product']))
@@ -19,8 +20,17 @@
             @else
               <a class="sf-btn" href="#products">{{ $d['cta_text'] ?: 'Shop now' }}</a>
             @endif
+            @if($sfTheme['theme'] === 'focus')
+              <dl class="sf-spec">
+                @if($ctaProduct)<div><dt>Product</dt><dd>{{ $ctaProduct['name'] }}</dd></div>
+                <div><dt>দাম</dt><dd>৳{{ number_format($ctaProduct['effective']) }}</dd></div>@endif
+                <div><dt>Payment</dt><dd>Cash on Delivery</dd></div>
+                <div><dt>Delivery</dt><dd>সারা দেশে</dd></div>
+              </dl>
+            @endif
           </div>
-          @if(!empty($r['image']))<div><img src="{{ $r['image'] }}" alt=""></div>@endif
+          @php $heroImg = $r['image'] ?? $sfTheme['heroImage']; @endphp
+          @if($heroImg)<div class="sf-hero-media"><img src="{{ $heroImg }}" alt=""></div>@endif
         </div>
       </section>
       @break

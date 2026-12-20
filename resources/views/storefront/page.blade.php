@@ -1,5 +1,6 @@
 @extends('storefront.layout')
 @section('content')
+@php $sfTheme = \App\Services\StorefrontTheme::resolve($sf ?? null, $page ?? null, (bool) ($preview ?? false), $brand['color']); @endphp
 @if($reported)
   <div class="sf-thanks">Thank you - your report has been received. Our team will review this page.</div>
 @endif
@@ -13,16 +14,27 @@
 
     @case('hero')
       @if(empty($p['hidden']))
-      <section class="sf-hero" data-bid="{{ $section['id'] ?? '' }}">
+      <section class="sf-hero {{ \App\Services\StorefrontTheme::sectionClasses($sfTheme, $section['id'] ?? null) }}" data-bid="{{ $section['id'] ?? '' }}">
+        @php $heroImg = \App\Services\StorefrontTheme::heroIsTextOnly($sfTheme, $section['id'] ?? null) ? null : ($r['image'] ?? $sfTheme['heroImage']); @endphp
         <div class="sf-hero-grid">
-          <div>
+          <div class="sf-hero-copy">
             <h1>{{ $p['title'] ?? '' }}</h1>
             @if(!empty($p['subtitle']))<p>{{ $p['subtitle'] }}</p>@endif
             @if($ctaProduct)
               <a class="sf-btn" href="/p/{{ $ctaProduct['id'] }}">অর্ডার করুন</a>
             @endif
+            @if($sfTheme['theme'] === 'focus')
+              {{-- Builder Focus spec rows: price and facts up front,
+                   from the page's real first product, never invented. --}}
+              <dl class="sf-spec">
+                @if($ctaProduct)<div><dt>Product</dt><dd>{{ $ctaProduct['name'] }}</dd></div>
+                <div><dt>দাম</dt><dd>৳{{ number_format($ctaProduct['effective']) }}</dd></div>@endif
+                <div><dt>Payment</dt><dd>Cash on Delivery</dd></div>
+                <div><dt>Delivery</dt><dd>সারা দেশে</dd></div>
+              </dl>
+            @endif
           </div>
-          @if(!empty($r['image']))<div><img src="{{ $r['image'] }}" alt="{{ $p['alt'] ?? '' }}"></div>@endif
+          @if($heroImg)<div class="sf-hero-media"><img src="{{ $heroImg }}" alt="{{ $p['alt'] ?? '' }}"></div>@endif
         </div>
       </section>
       @endif
@@ -30,14 +42,14 @@
 
     @case('offer')
       @if(empty($p['hidden']) && !empty($p['text']))
-      <section class="sf-section" data-bid="{{ $section['id'] ?? '' }}">
+      <section class="sf-section {{ \App\Services\StorefrontTheme::sectionClasses($sfTheme, $section['id'] ?? null) }}" data-bid="{{ $section['id'] ?? '' }}">
         <div class="sf-offerbox"><h2 style="margin:0">{{ $p['text'] }}</h2></div>
       </section>
       @endif
       @break
 
     @case('products')
-      <section class="sf-section" id="products" data-bid="{{ $section['id'] ?? '' }}">
+      <section class="sf-section {{ \App\Services\StorefrontTheme::sectionClasses($sfTheme, $section['id'] ?? null) }}" id="products" data-bid="{{ $section['id'] ?? '' }}">
         @if(!empty($p['title']))<h2>{{ $p['title'] }}</h2>@endif
         <div class="sf-grid">
           @foreach($r['products'] ?? [] as $prod)
@@ -61,7 +73,7 @@
 
     @case('faq')
       @if(empty($p['hidden']) && !empty($p['items']))
-      <section class="sf-section sf-faq" data-bid="{{ $section['id'] ?? '' }}">
+      <section class="sf-section sf-faq {{ \App\Services\StorefrontTheme::sectionClasses($sfTheme, $section['id'] ?? null) }}" data-bid="{{ $section['id'] ?? '' }}">
         @foreach($p['items'] as $f)
           <details><summary>{{ $f['q'] ?? '' }}</summary><p>{{ $f['a'] ?? '' }}</p></details>
         @endforeach
@@ -71,7 +83,7 @@
 
     @case('info')
       @if(empty($p['hidden']) && !empty($r['lines']))
-      <section class="sf-section" data-bid="{{ $section['id'] ?? '' }}">
+      <section class="sf-section {{ \App\Services\StorefrontTheme::sectionClasses($sfTheme, $section['id'] ?? null) }}" data-bid="{{ $section['id'] ?? '' }}">
         <div class="sf-infobox"><ul>
           @foreach($r['lines'] as $line)<li>{{ $line }}</li>@endforeach
         </ul></div>
@@ -81,7 +93,7 @@
 
     @case('countdown')
       @if(empty($p['hidden']) && !empty($r['active']))
-      <section class="sf-section" data-bid="{{ $section['id'] ?? '' }}" data-sf-countdown>
+      <section class="sf-section {{ \App\Services\StorefrontTheme::sectionClasses($sfTheme, $section['id'] ?? null) }}" data-bid="{{ $section['id'] ?? '' }}" data-sf-countdown>
         <div class="sf-count">
           <h2 style="margin-top:0">অফার শেষ হতে বাকি</h2>
           <div class="sf-timer" data-ends="{{ $r['ends'] }}">{{ $r['remaining'] }}</div>
@@ -92,7 +104,7 @@
 
     @case('order_form')
       @if(!empty($r['product']))
-      <section class="sf-section" data-bid="{{ $section['id'] ?? '' }}">
+      <section class="sf-section {{ \App\Services\StorefrontTheme::sectionClasses($sfTheme, $section['id'] ?? null) }}" data-bid="{{ $section['id'] ?? '' }}">
         @include('storefront.partials.order-form', ['product' => $r['product'], 'showQty' => true, 'pageId' => $page->id])
         @if(!empty($fbPage))
         <p style="text-align:center;margin-top:10px"><a class="sf-btn messenger" href="https://m.me/{{ $fbPage }}?ref={{ $r['product']['id'] }}" target="_blank" rel="noopener">Order on Messenger</a></p>
