@@ -304,11 +304,26 @@ class AdsCrudTest extends TestCase {
   $px=$this->props($this->owner,'/settings?group=api')['pixel']['meta'];
   $this->assertSame(1,$px['health']['sent']); $this->assertSame(2,$px['health']['failed']);
   $mode='ok';
-  foreach(['tiktok'=>'C1234567890ABCDEF','ga4'=>'G-DUMMY12345'] as $prov=>$id){
-   $this->actingAs($this->owner)->post("/settings/pixel/{$prov}",['id'=>$id,'token'=>'DUMMY-'.$prov,'test_event_code'=>'']);
-   $this->actingAs($this->owner)->post("/settings/pixel/{$prov}/test",[])->assertSessionHas('success');
-   $this->assertSame(1,$this->props($this->owner,'/settings?group=api')['pixel'][$prov]['health']['sent']);
-  }
+  // owner 2026-12-20: no Test Event Code = NO test event (never a fake
+  // 1 taka Purchase in real ad data). GA4 debug validates only, so it
+  // needs no code.
+  $this->actingAs($this->owner)->post('/settings/pixel/tiktok',['id'=>'C1234567890ABCDEF','token'=>'DUMMY-tiktok','test_event_code'=>'']);
+  $this->actingAs($this->owner)->post('/settings/pixel/tiktok/test',[])->assertSessionHasErrors('pixel');
+  $this->assertSame(0,$this->props($this->owner,'/settings?group=api')['pixel']['tiktok']['health']['sent'],'nothing sent without a test code');
+  Http::assertNotSent(fn($r)=>str_contains($r->url(),'tiktok'));
+  $this->actingAs($this->owner)->post('/settings/pixel/tiktok',['id'=>'C1234567890ABCDEF','token'=>'','test_event_code'=>'TTTEST1']);
+  $this->actingAs($this->owner)->post('/settings/pixel/tiktok/test',[])->assertSessionHas('success');
+  Http::assertSent(fn($r)=>str_contains($r->url(),'tiktok') && ($r['test_event_code']??null)==='TTTEST1');
+  $this->assertSame(1,$this->props($this->owner,'/settings?group=api')['pixel']['tiktok']['health']['sent']);
+  $this->actingAs($this->owner)->post('/settings/pixel/ga4',['id'=>'G-DUMMY12345','token'=>'DUMMY-ga4','test_event_code'=>'']);
+  $this->actingAs($this->owner)->post('/settings/pixel/ga4/test',[])->assertSessionHas('success');
+  Http::assertSent(fn($r)=>str_contains($r->url(),'debug/mp/collect'));
+  $this->assertSame(1,$this->props($this->owner,'/settings?group=api')['pixel']['ga4']['health']['sent']);
+  // Meta without a code: refused plainly, nothing reaches Meta
+  $this->actingAs($this->owner)->post('/settings/pixel/meta',['id'=>'111222333444','token'=>'','test_event_code'=>'']);
+  $sentBefore=$this->props($this->owner,'/settings?group=api')['pixel']['meta']['health']['sent'];
+  $this->actingAs($this->owner)->post('/settings/pixel/meta/test',[])->assertSessionHasErrors('pixel');
+  $this->assertSame($sentBefore,$this->props($this->owner,'/settings?group=api')['pixel']['meta']['health']['sent'],'no fake Meta Purchase');
   $this->actingAs($this->owner)->post('/settings/pixel/snapchat',['id'=>'1'])->assertNotFound();
   // other shop: no id, no health
   $px=$this->props($this->other,'/settings?group=api')['pixel']['meta'];

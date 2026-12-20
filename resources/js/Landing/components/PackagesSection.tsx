@@ -91,13 +91,13 @@ export function PackagesSection({
           <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4 border-b border-[#411550]/12">
             <h3 className="text-[18px] font-bold text-[#1C0823]">
               {locale === 'bn'
-                ? 'Monthly Point Packs (মেয়াদ ৩০ দিন)'
-                : 'Monthly Point Packs (30-day validity)'}
+                ? 'Point Packs'
+                : 'Point Packs'}
             </h3>
             <span className="text-[13px] text-[#5B4566]">
               {locale === 'bn'
-                ? '৩০ দিন পর point reset হয়, বাকি থাকলে জমে না'
-                : 'Points reset after 30 days and do not roll over'}
+                ? 'Pack-এর মেয়াদ শেষ হলে point reset হয়, বাকি থাকলে জমে না — প্রতিটি কার্ডে মেয়াদ লেখা আছে'
+                : 'Points reset when the pack ends and do not roll over - each card shows its days'}
             </span>
           </div>
 

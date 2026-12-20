@@ -1122,6 +1122,12 @@ HTML;
             'key_hash' => hash('sha256', $plain),
             'last4' => substr($plain, -4),
             'label' => self::CONNECTION_KEY_LABEL,
+            // Explicit, not NULL: a NULL scopes column reads as the
+            // wildcard, so the website key silently granted anything
+            // a future endpoint might check. These five are exactly
+            // what a connected website needs (orders in and out,
+            // product upsert, stock check).
+            'scopes' => ['orders.read', 'orders.write', 'products.read', 'products.write', 'stock.read'],
             'webhook_url' => $webhookUrl,
             'webhook_secret_enc' => Crypt::encryptString(Str::random(32)),
         ]);

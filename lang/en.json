@@ -4325,5 +4325,8 @@
     "Your website server is temporarily busy or unavailable. Wait a minute and try again.": "Your website server is temporarily busy or unavailable. Wait a minute and try again.",
     "Your website had a temporary server error while we tested the connection. Wait a minute and try again.": "Your website had a temporary server error while we tested the connection. Wait a minute and try again.",
     "Your website returned a web page instead of the WooCommerce API. Check if a maintenance or security screen is blocking API access.": "Your website returned a web page instead of the WooCommerce API. Check if a maintenance or security screen is blocking API access.",
-    "Your website could not finish the connection check right now. Wait a minute and try again.": "Your website could not finish the connection check right now. Wait a minute and try again."
+    "Your website could not finish the connection check right now. Wait a minute and try again.": "Your website could not finish the connection check right now. Wait a minute and try again.",
+    "Point packs": "Point packs",
+    "Each card shows its days. Points reset when the pack ends.": "Each card shows its days. Points reset when the pack ends.",
+    "SMS balance cannot be added from here. Please contact us to recharge your SMS balance - online recharge is coming soon.": "SMS balance cannot be added from here. Please contact us to recharge your SMS balance - online recharge is coming soon."
 }

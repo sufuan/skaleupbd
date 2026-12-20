@@ -6095,19 +6095,22 @@ class RuleBrainService
 
             // Repetition is the signal: the same correction for the
             // same case, made 3 times, becomes the shop's own rule —
-            // active at once, and visible and reversible in the
-            // seller's Rule Brain settings like any other rule.
+            // but DRAFT ONLY (owner decision 2026-12-20): active =
+            // false, and every reply-engine query reads active rules
+            // only, so no message is ever sent using it until a human
+            // approves it (the proposal approval, or switching it on
+            // in Rule Brain settings).
             if ($realCorrection && $learnedRule) {
                 $repeats = AiRuleProposal::where('business_id', $biz)->where('status', '!=', 'rejected')->get()
                     ->filter(fn ($p) => ($p->rule_data['pattern_key'] ?? null) === $patternKey)->count();
                 $exists = AiRule::where('business_id', $biz)->where('trigger_type', 'keyword')->where('match_text', $learnedRule['match_text'])->exists();
                 if ($repeats >= 3 && ! $exists) {
-                    $rule = AiRule::create($learnedRule + ['business_id' => $biz, 'active' => true]);
+                    $rule = AiRule::create($learnedRule + ['business_id' => $biz, 'active' => false]);
                     $data = (array) $proposal->rule_data;
                     $data['learned_rule_id'] = $rule->id;
                     $proposal->rule_data = $data;
                     $proposal->save();
-                    $this->log($biz, 'rule_learned', 'একই staff correction বারবার হওয়ায় নতুন rule তৈরি হয়েছে: ' . $rule->name, $rule, $conv);
+                    $this->log($biz, 'rule_learned', 'একই staff correction বারবার হওয়ায় নতুন draft rule তৈরি হয়েছে (অনুমোদনের আগে চালু হবে না): ' . $rule->name, $rule, $conv);
                 }
             }
             $msg->body = $humanBody;

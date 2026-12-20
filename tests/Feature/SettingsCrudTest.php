@@ -84,7 +84,13 @@ class SettingsCrudTest extends TestCase {
   $this->actingAs($u)->post('/settings/templates',['reminder'=>'','advance'=>'','invoice_template'=>'bogus','slip_template'=>'a4'])
    ->assertSessionHasErrors('invoice_template');
   // SMS: exact form, key encrypted, never in props, blank keeps
+  // owner 2026-12-20: a seller cannot top his own SMS balance up for free
   $this->actingAs($u)->post('/settings/marketing-sms',['rate'=>1.2,'cap_day'=>2,'cap_week'=>5,'add_balance'=>100,
+   'provider'=>'nishchit','mode'=>'demo','sender_id'=>'RUPOSHI','api_key'=>'secret-sms-key-9','webhook_secret'=>'wh-1'])
+   ->assertSessionHas('error');
+  $this->assertEquals(0,app(\App\Services\SmsService::class)->balance($b->id),'no free SMS balance');
+  app(\App\Services\SmsService::class)->setSettingLogged($b->id,'sms_balance',100.0,null); // platform credit
+  $this->actingAs($u)->post('/settings/marketing-sms',['rate'=>1.2,'cap_day'=>2,'cap_week'=>5,'add_balance'=>'',
    'provider'=>'nishchit','mode'=>'demo','sender_id'=>'RUPOSHI','api_key'=>'secret-sms-key-9','webhook_secret'=>'wh-1'])
    ->assertSessionHas('success');
   $p=$this->props($u); $ms=$p['m2']['marketing_sms'];

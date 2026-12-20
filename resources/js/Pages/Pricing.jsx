@@ -176,8 +176,8 @@ export default function Pricing({ monthly, wallets, pointsPerOrder, onboardingFe
 
             <section className="pp-section" style={{ paddingTop: 6 }}>
                 <div className="pp-wrap">
-                    <h2 className="pp-h2">{t('Monthly packs')}</h2>
-                    <p className="pp-sub">{t('Points reset every 30 days.')}</p>
+                    <h2 className="pp-h2">{t('Point packs')}</h2>
+                    <p className="pp-sub">{t('Each card shows its days. Points reset when the pack ends.')}</p>
                     <div className="pp-grid">
                         {monthly.map((p) => <PackCard key={p.id} p={p} best={fit && fit.id === p.id} bestValue={isBestValue(p)} loggedIn={loggedIn} fee={Number(onboardingFee) || 0} />)}
                     </div>

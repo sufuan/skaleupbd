@@ -18,6 +18,7 @@ Schedule::command('growth:reconcile')->daily();
 // scheduled: that command class does not exist in the kit.)
 Schedule::command('integrations:sweep-webhooks')->everyMinute()->withoutOverlapping();
 Schedule::command('integrations:sweep-woo-inbound')->everyMinute()->withoutOverlapping();
+Schedule::command('integrations:release-paused-external-orders')->everyMinute()->withoutOverlapping();
 Schedule::command('integrations:reconcile-woo')->everyFifteenMinutes()->withoutOverlapping();
 Schedule::command('pbx:maintain')->everyMinute()->withoutOverlapping();
 // Courier delivery statuses: sellers never register webhook URLs or

@@ -78,6 +78,15 @@ class PixelService {
     /** One real test event through the provider's own test channel. */
     public function sendTest(int $biz, string $p): array {
         if (!$this->configured($biz, $p)) return ['ok' => false, 'error' => 'Save the ID and access token first.'];
+        // Owner decision 2026-12-20: no Test Event Code, no test
+        // event at all. Meta and TikTok used to receive this as a
+        // REAL 1 taka Purchase when the code was blank, polluting
+        // the seller's ad data and teaching the ad account a fake
+        // sale. GA4 is the one exception: its test goes to Google's
+        // debug endpoint, which only validates and records nothing.
+        if ($p !== 'ga4' && trim((string) $this->s->get($this->key($biz, $p, 'test_event_code'), '')) === '') {
+            return ['ok' => false, 'error' => 'Add a Test Event Code first, then send the test. Without it the test would go as a real 1 taka Purchase and spoil your ad data, so nothing was sent.'];
+        }
         return $this->dispatch($biz, $p, 'Purchase', 'test-' . $p . '-' . now()->timestamp . '-' . substr(md5(uniqid('', true)), 0, 8),
             null, 1.0, 'TEST', null, null, true);
     }
@@ -139,7 +148,7 @@ class PixelService {
             if ($isTest && $testCode !== '') $body['test_event_code'] = $testCode;
             $r = Http::timeout(15)->post('https://graph.facebook.com/v21.0/' . rawurlencode($id) . '/events', $body);
             return $r->successful()
-                ? [true, 'Meta received ' . ($r->json('events_received') ?? 1) . ' event(s).' . ($isTest && $testCode === '' ? ' No test event code was set, so this went as a live event.' : '')]
+                ? [true, 'Meta received ' . ($r->json('events_received') ?? 1) . ' event(s).']
                 : [false, $r->json('error.message') ?? ('Meta HTTP ' . $r->status())];
         }
         if ($p === 'tiktok') {

@@ -963,10 +963,21 @@ class SettingsController extends Controller
         ]);
         $sms = app(\App\Services\SmsService::class);
         $actor = $request->user();
+        if (! empty($data['add_balance']) && ! $actor?->isPlatformAdmin()) {
+            // Owner decision 2026-12-20: a seller can no longer add
+            // SMS balance to himself without paying - this field used
+            // to credit any amount typed into Settings, free. SMS
+            // balance will be bought through the payment gateway
+            // later; until then only the platform admin (his own
+            // shop, or view-as after the team confirms payment) may
+            // credit it. Refused before anything saves, plainly.
+            return back()->with('error', __('SMS balance cannot be added from here. Please contact us to recharge your SMS balance - online recharge is coming soon.'));
+        }
         $sms->setSettingLogged($biz, 'sms_rate', (float) $data['rate'], $actor);
         $sms->setSettingLogged($biz, 'cap_day', (int) $data['cap_day'], $actor);
         $sms->setSettingLogged($biz, 'cap_week', (int) $data['cap_week'], $actor);
         if (! empty($data['add_balance'])) {
+            // Platform admin only - sellers were refused above.
             $sms->setSettingLogged($biz, 'sms_balance', round($sms->balance($biz) + (float) $data['add_balance'], 2), $actor);
         }
         // The provider account is the seller's own: every field is saved
@@ -1592,7 +1603,21 @@ class SettingsController extends Controller
         $data = $proposal->rule_data ?? [];
         $actionable = ! empty($data['new_rule']) || ! empty($data['edit_rule_match']);
         if (! empty($data['new_rule'])) {
-            \App\Models\AiRule::create($data['new_rule'] + ['business_id' => $biz, 'active' => true]);
+            // The 3-corrections loop may already have created this
+            // exact rule as a DRAFT (active = false, owner decision
+            // 2026-12-20). Approving the proposal is the approval
+            // that draft was waiting for: switch that row on instead
+            // of creating a twin.
+            $draft = \App\Models\AiRule::where('business_id', $biz)
+                ->where('trigger_type', $data['new_rule']['trigger_type'] ?? 'keyword')
+                ->where('match_text', $data['new_rule']['match_text'] ?? '')
+                ->first();
+            if ($draft) {
+                $draft->update(['active' => true, 'reply_template' => $data['new_rule']['reply_template'] ?? $draft->reply_template,
+                    'action' => $data['new_rule']['action'] ?? $draft->action]);
+            } else {
+                \App\Models\AiRule::create($data['new_rule'] + ['business_id' => $biz, 'active' => true]);
+            }
         }
         if (! empty($data['edit_rule_match'])) {
             $rule = \App\Models\AiRule::where('business_id', $biz)->where('match_text', $data['edit_rule_match'])->first();

@@ -117,6 +117,8 @@ class ExternalOrderController extends Controller
             'externalRef' => ['nullable', 'string', 'max:80'],
             'products' => ['required', 'array', 'min:1'],
             'products.*.productId' => ['nullable', 'integer'],
+            'products.*.externalId' => ['nullable', 'string', 'max:64'],
+            'products.*.sku' => ['nullable', 'string', 'max:191'],
             'products.*.variantId' => ['nullable', 'integer'],
             'products.*.variantName' => ['nullable', 'string', 'max:120'],
             'products.*.name' => ['nullable', 'string', 'max:160'],
@@ -128,6 +130,39 @@ class ExternalOrderController extends Controller
             return $this->envelope(false, 422, 'customerNumber is not a valid mobile number');
         }
 
+        // A seller's own website does not know our internal product
+        // ids - it knows ITS product id and the SKU. A line without
+        // productId therefore links by externalId (the matched
+        // product mapping the sync/mapping screens maintain) or by
+        // the shop's own SKU, so stock and catalog price work for a
+        // real custom site, not only for callers who read our ids
+        // out of the dashboard. An unmatched externalId stays a
+        // free-text line at the site's price - the order already
+        // exists on the seller's site and must never fail here.
+        foreach ($data['products'] as $i => $line) {
+            if (! empty($line['productId'])) {
+                continue;
+            }
+            $linked = null;
+            if (! empty($line['externalId'])) {
+                $linked = \Illuminate\Support\Facades\DB::table('external_products')
+                    ->join('integration_connections', 'integration_connections.id', '=', 'external_products.connection_id')
+                    ->where('integration_connections.business_id', $business->id)
+                    ->where('integration_connections.platform', 'custom')
+                    ->where('external_products.external_id', (string) $line['externalId'])
+                    ->where('external_products.state', 'matched')
+                    ->whereNotNull('external_products.product_id')
+                    ->value('external_products.product_id');
+            }
+            if (! $linked && ! empty($line['sku'])) {
+                $linked = \App\Models\Product::where('business_id', $business->id)
+                    ->where('sku', (string) $line['sku'])->value('id');
+            }
+            if ($linked) {
+                $data['products'][$i]['productId'] = (int) $linked;
+            }
+        }
+
         // Z3-OBS1: a line that NAMES a product id must name one of the
         // caller's own products. OrderService resolves product ids
         // inside the key's business, so a foreign or mistyped id used
@@ -136,9 +171,11 @@ class ExternalOrderController extends Controller
         // catalogue was wrong. Refuse the whole order, naming the bad
         // id(s). Lines with no productId stay free-text, as before.
         $namedIds = collect($data['products'])->pluck('productId')->filter(fn ($id) => $id !== null)->unique()->values();
+        $ownProducts = collect();
         if ($namedIds->isNotEmpty()) {
-            $ownIds = \App\Models\Product::where('business_id', $business->id)
-                ->whereIn('id', $namedIds)->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $ownProducts = \App\Models\Product::where('business_id', $business->id)
+                ->whereIn('id', $namedIds)->with('variants')->get()->keyBy('id');
+            $ownIds = $ownProducts->keys()->map(fn ($id) => (int) $id)->all();
             $badIds = $namedIds->map(fn ($id) => (int) $id)->diff($ownIds)->values();
             if ($badIds->isNotEmpty()) {
                 return $this->envelope(false, 422, $badIds->count() === 1
@@ -146,6 +183,13 @@ class ExternalOrderController extends Controller
                     : 'Products '.$badIds->implode(', ').' do not belong to this shop.');
             }
         }
+
+        // Orders that waited at zero points go first (FIFO): if the
+        // shop topped up, its waiting queue enters before this new
+        // order spends a point - and if THIS order was the waiting
+        // one, the dedup below simply finds it in the book.
+        $paused = app(\App\Services\Integrations\PausedExternalOrderService::class);
+        $paused->releaseForBusiness((int) $business->id);
 
         // Dedup on the caller's own order reference, not only on the
         // optional idempotency header: externalRef is the identifier every
@@ -161,8 +205,22 @@ class ExternalOrderController extends Controller
             }
         }
 
-        try {
-            $order = $this->orders->create($business->id, [
+        // Still waiting means the shop is still at zero points: the
+        // retried POST is the same paused order, answered as paused
+        // again - never a second queue row, never lost.
+        $waiting = $paused->findWaiting((int) $business->id, $data['externalRef'] ?? null, $idem !== '' ? $idem : null);
+        if ($waiting && $waiting->status === 'waiting') {
+            return $this->pausedResponse((string) $waiting->external_ref);
+        }
+
+        // Every external order carries a reference. A caller that
+        // sent none gets one from us (returned in the response), so
+        // the status lookup and the outbound status webhook work for
+        // it too - before this, a ref-less order with a custom
+        // orderSource never fired a webhook at all.
+        $externalRef = ! empty($data['externalRef']) ? (string) $data['externalRef'] : 'api-' . \Illuminate\Support\Str::random(24);
+
+        $orderData = [
             'customer_name' => $data['customerName'],
             'customer_phone' => $data['customerNumber'],
             'customer_address' => $data['customerAddress'] ?? null,
@@ -187,10 +245,28 @@ class ExternalOrderController extends Controller
             'delivery_charge' => $data['deliveryCharge'] ?? $this->defaultDeliveryCharge($business->id, $data),
             'advance' => $data['advance'] ?? 0,
             'is_preorder' => (bool) ($data['isPreorder'] ?? false),
-            'external_ref' => $data['externalRef'] ?? null,
+            'external_ref' => $externalRef,
             'idempotency_key' => $idem !== '' ? $idem : null,
             'ip' => $request->ip(),
-            'items' => collect($data['products'])->map(fn ($p) => [
+            'items' => collect($data['products'])->map(function ($p) use ($ownProducts) {
+                // Money truth (Case 1): a line linked to a catalog
+                // product books at the CATALOG price (the variant's
+                // own when a variant is named), whatever price the
+                // caller sent - a tampered or stale price on the
+                // seller's website can never change what the order
+                // is worth here. A free-text line (no productId) is
+                // the seller's own shop line and keeps its price.
+                $product = ! empty($p['productId']) ? $ownProducts->get((int) $p['productId']) : null;
+                $variant = null;
+                if ($product && ! empty($p['variantId'])) {
+                    $variant = $product->variants->firstWhere('id', (int) $p['variantId']);
+                }
+                if ($product && ! $variant && ! empty($p['variantName'])) {
+                    $variant = $product->variants->firstWhere('name', $p['variantName']);
+                }
+                $price = $product ? ($variant?->effectivePrice() ?? $product->effectivePrice()) : $p['price'];
+
+                return [
                 'product_id' => $p['productId'] ?? null,
                 // R3: a line may address a variant of the product, by id
                 // or by name - OrderService resolves either onto the
@@ -208,11 +284,23 @@ class ExternalOrderController extends Controller
                 // linked Plain Cap.
                 'name' => isset($p['name']) && trim((string) $p['name']) !== '' ? $p['name'] : null,
                 'qty' => $p['quantity'],
-                'price' => $p['price'],
-            ])->all(),
-            ], null, 'External API');
+                'price' => $price,
+                ];
+            })->all(),
+        ];
+
+        try {
+            $order = $this->orders->create($business->id, $orderData, null, 'External API');
         } catch (\App\Exceptions\InsufficientTokensException $e) {
-            return $this->envelope(false, 402, $e->getMessage());
+            // Zero points (owner rule): the order on the seller's own
+            // website is never blocked and never lost. It waits
+            // exactly as sent and enters - spending its 1 point
+            // then - the moment the shop tops up, the same promise
+            // WooCommerce inbound keeps. This used to answer 402 and
+            // drop the order unless the site happened to retry.
+            $row = $paused->park((int) $business->id, $orderData);
+
+            return $this->pausedResponse((string) $row->external_ref);
         } catch (\Illuminate\Database\QueryException $e) {
             // Z1-4, the racing twin: both POSTs passed the dedup
             // checks above and the unique (business_id, external_ref)
@@ -241,6 +329,15 @@ class ExternalOrderController extends Controller
 
         return $this->envelope(true, 201, 'Order created', [
             'orderId' => $order->id, 'invoice' => $order->invoice_no, 'courierId' => null,
+            'externalRef' => $order->external_ref, 'paused' => false,
+        ]);
+    }
+
+    /** The one zero-points answer: accepted, waiting, not lost. */
+    private function pausedResponse(string $externalRef): JsonResponse
+    {
+        return $this->envelope(true, 202, 'Order received and paused because the shop has run out of points. It is saved safely and will enter the order list automatically as soon as the shop tops up - do not send it again with a different externalRef.', [
+            'orderId' => null, 'invoice' => null, 'externalRef' => $externalRef, 'paused' => true,
         ]);
     }
 
@@ -270,11 +367,25 @@ class ExternalOrderController extends Controller
         if (! app(\App\Services\Integrations\IntegrationHost::class)->hasPoints($business->id)) {
             return $this->envelope(false, 503, 'This connection is suspended because the shop has run out of points. The order on your side is unaffected. Please try again after the shop tops up.');
         }
+        // Points exist again: anything that waited enters now, so
+        // this very lookup can already see a just-released order
+        // instead of answering 404 until the next scheduler sweep.
+        app(\App\Services\Integrations\PausedExternalOrderService::class)->releaseForBusiness((int) $business->id);
 
         $order = Order::where('business_id', $business->id)
             ->where('external_ref', $externalRef)
             ->first(['id', 'invoice_no', 'status', 'delivery_method', 'tracking_id', 'consignment_id', 'updated_at']);
         if (! $order) {
+            $waiting = app(\App\Services\Integrations\PausedExternalOrderService::class)
+                ->findWaiting((int) $business->id, $externalRef, null);
+            if ($waiting && $waiting->status === 'waiting') {
+                return $this->envelope(true, 200, 'Order is paused until the shop has points again.', [
+                    'orderId' => null, 'invoice' => null, 'status' => 'Paused', 'paused' => true,
+                    'externalRef' => $externalRef, 'courierName' => null, 'trackingNumber' => null,
+                    'updatedAt' => $waiting->updated_at?->toIso8601String(),
+                ]);
+            }
+
             return $this->envelope(false, 404, 'Order not found.');
         }
 

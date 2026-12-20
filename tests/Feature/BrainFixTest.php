@@ -330,10 +330,12 @@ class BrainFixTest extends TestCase
         $this->assertNotEmpty($data['pattern_key'] ?? null);
         $this->assertFalse($data['note_only'] ?? true, 'a real correction is not a note');
 
-        // At three repeats the shop has its own learned rule.
+        // At three repeats the shop has its own learned rule - DRAFT
+        // ONLY (owner decision 2026-12-20): no message may be sent
+        // using it until a human approves it.
         $learned = AiRule::where('business_id', $biz->id)->where('name', 'like', 'Learned:%')->get();
         $this->assertCount(1, $learned);
-        $this->assertTrue((bool) $learned[0]->active);
+        $this->assertFalse((bool) $learned[0]->active, 'learned rule is a draft, never live on its own');
         $this->assertSame($edit, $learned[0]->reply_template);
         $this->assertTrue(\App\Models\AiActivity::where('business_id', $biz->id)->where('action', 'rule_learned')->exists());
 
@@ -343,9 +345,19 @@ class BrainFixTest extends TestCase
         $brain->approveDraft($draft4, $edit, null);
         $this->assertCount(1, AiRule::where('business_id', $biz->id)->where('name', 'like', 'Learned:%')->get());
 
-        // And the learned rule now answers that exact case itself.
+        // The draft is invisible to the reply engine: the same
+        // question is answered by the ordinary rules, never by the
+        // unapproved learned text.
         $c5 = Conversation::create(['business_id' => $biz->id, 'channel' => 'facebook', 'customer_name' => 'Phase2 Customer', 'status' => 'open', 'product_id' => $product->id]);
         $reply = $this->send($brain, $c5, $customerText);
+        $this->assertNotNull($reply);
+        $this->assertNotSame($learned[0]->id, $reply->rule?->id, 'a draft rule never answers a customer');
+        $this->assertStringNotContainsString('সুতি কাপড়ের তৈরি', (string) $reply->body);
+
+        // A human approves it (switching it on) - only now does it answer.
+        $learned[0]->update(['active' => true]);
+        $c6 = Conversation::create(['business_id' => $biz->id, 'channel' => 'facebook', 'customer_name' => 'Phase2 Customer', 'status' => 'open', 'product_id' => $product->id]);
+        $reply = $this->send($brain, $c6, $customerText);
         $this->assertNotNull($reply);
         $this->assertSame($learned[0]->id, $reply->rule?->id);
         $this->assertStringContainsString('সুতি কাপড়ের তৈরি', $reply->body);
