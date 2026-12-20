@@ -541,9 +541,17 @@ class DeliveryController extends Controller
             // ?doc=shipping-label prints the same sheet at the shop's
             // Shipping Label size (Settings -> Templates); the plain
             // packing slip uses the Sticker size.
-            'template' => $request->query('doc') === 'shipping-label'
-                ? (string) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.shipping_label_template", 'invoice.shipping_label_template', 'label')
-                : (string) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.slip_template", 'invoice.slip_template', 'a4'),
+            // Settings stores t80/thermal/label; the print screen's
+            // paper keys are 80mm/label100, so a thermal-roll shop
+            // silently printed the 100x150 label (same class as the
+            // invoice fix in OrderController).
+            'template' => (function () use ($request, $settings, $order) {
+                $t = $request->query('doc') === 'shipping-label'
+                    ? (string) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.shipping_label_template", 'invoice.shipping_label_template', 'label')
+                    : (string) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.slip_template", 'invoice.slip_template', 'a4');
+
+                return ['t80' => '80mm', 'thermal' => '80mm', 'label' => 'label100'][$t] ?? $t;
+            })(),
             'doc' => $request->query('doc') === 'shipping-label' ? 'shipping-label' : 'sticker',
         ]);
     }

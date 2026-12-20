@@ -94,6 +94,12 @@ class ChannelConnectionsController extends Controller
             $conn->token_enc = MetaGraphService::encrypt(trim((string) $data['token']));
             $conn->token_type = $channel === 'whatsapp' ? 'system_user' : 'page';
         }
+        // One live connection per channel: typing a NEW Page/number
+        // used to leave the old row connected too, so its messages
+        // kept routing into this shop.
+        ChannelConnection::where('business_id', $biz)->where('channel', $channel)
+            ->where('external_id', '!=', $externalId)->where('status', '!=', 'disconnected')
+            ->get()->each(fn ($old) => $this->connections->disconnect($old));
         $conn->connected_by = $request->user()?->id;
         $conn->status = 'connected';
         $conn->last_error = null;

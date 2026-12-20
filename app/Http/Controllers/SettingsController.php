@@ -475,7 +475,9 @@ class SettingsController extends Controller
             return false;
         }
         if ($user->isPlatformAdmin()) {
-            return \App\Support\ShopContext::isViewMode($request);
+            // Own shop directly, or a seller shop in view-as (owner
+            // rule 2026-12-20) - the scope is already resolved.
+            return true;
         }
 
         return (int) $user->business_id === $biz
@@ -683,11 +685,19 @@ class SettingsController extends Controller
             'FB' => 'Facebook', 'WEB' => 'Website', 'DIRECT' => 'Direct', 'UNKNOWN' => 'Unknown',
             'INSTAGRAM' => 'Instagram', 'TIKTOK' => 'TikTok', 'WHATSAPP' => 'WhatsApp', 'EXCHANGE' => 'Exchange',
             'MESSENGER' => 'Messenger', 'CUSTOM_SOURCE' => 'Custom Source', 'CUSTOM_SOURCE_2' => 'Custom Source 2',
-            'INCOMPLETE_ORDER' => 'Incomplete Order', 'UPSALE' => 'Upsale',
+            'INCOMPLETE_ORDER' => 'Incomplete Order', 'UPSALE' => 'Upsale', 'POS' => 'POS',
         ];
+        // Create what is missing too: a shop whose rows were never
+        // seeded (or a renamed POS) got a success toast and no reset.
+        $sort = 0;
         foreach ($defaults as $code => $label) {
-            OrderSource::where('business_id', $biz)->where('code', $code)
-                ->update(['label' => $label, 'is_visible' => true]);
+            $row = OrderSource::firstOrNew(['business_id' => $biz, 'code' => $code]);
+            $row->label = $label;
+            $row->is_visible = true;
+            if (! $row->exists) {
+                $row->sort = ++$sort + (int) OrderSource::where('business_id', $biz)->max('sort');
+            }
+            $row->save();
         }
 
         return back()->with('success', __('Order sources reset to default'));
@@ -696,16 +706,26 @@ class SettingsController extends Controller
     public function updateTemplates(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'reminder' => ['required', 'string', 'max:1000'],
-            'advance' => ['required', 'string', 'max:1000'],
+            // A fresh shop has no reminder/advance text yet and the
+            // design sends '' - requiring them made the paper-size
+            // save impossible until both SMS texts were written.
+            'reminder' => ['nullable', 'string', 'max:1000'],
+            'advance' => ['nullable', 'string', 'max:1000'],
             'invoice_template' => ['required', 'string', 'in:a4,a5,thermal,t80,t58'],
             'slip_template' => ['required', 'string', 'in:a4,a5,label,t80'],
             'shipping_label_template' => ['nullable', 'string', 'in:a4,a5,label,t80'],
             'purchase_voucher_template' => ['nullable', 'string', 'in:a4,a5,t80'],
         ]);
         $biz = $this->shopBiz($request);
-        MessageTemplate::updateOrCreate(['business_id' => $biz, 'key' => 'reminder'], ['name' => 'Order Reminder SMS', 'body' => $data['reminder']]);
-        MessageTemplate::updateOrCreate(['business_id' => $biz, 'key' => 'advance'], ['name' => 'Advance Payment SMS', 'body' => $data['advance']]);
+        foreach (['reminder' => 'Order Reminder SMS', 'advance' => 'Advance Payment SMS'] as $key => $name) {
+            $body = trim((string) ($data[$key] ?? ''));
+            if ($body === '') {
+                // Cleared = back to the built-in default body.
+                MessageTemplate::where('business_id', $biz)->where('key', $key)->delete();
+            } else {
+                MessageTemplate::updateOrCreate(['business_id' => $biz, 'key' => $key], ['name' => $name, 'body' => $body]);
+            }
+        }
         $this->setLoggedBiz($request, $biz, "invoice.{$biz}.template", 'invoice.template', $data['invoice_template']);
         $this->setLoggedBiz($request, $biz, "invoice.{$biz}.slip_template", 'invoice.slip_template', $data['slip_template']);
         if (! empty($data['shipping_label_template'])) {
@@ -904,6 +924,10 @@ class SettingsController extends Controller
             'daily_closing' => ['required', 'boolean'],
             'advance_account_id' => ['nullable', 'integer'],
         ]);
+        $accountId = (int) ($data['advance_account_id'] ?? 0);
+        if ($accountId > 0 && ! \App\Models\FinanceAccount::where('business_id', $biz)->whereKey($accountId)->exists()) {
+            return back()->withErrors(['advance_account_id' => __('Choose one of this shop accounts')]);
+        }
         $this->setLogged($request, 'finance.' . $biz . '.daily_closing', (bool) $data['daily_closing']);
         $this->setLogged($request, 'finance.' . $biz . '.advance_account_id', (int) ($data['advance_account_id'] ?? 0));
 
@@ -1116,7 +1140,7 @@ class SettingsController extends Controller
             'facebook' => $data['facebook'], 'whatsapp' => $data['whatsapp'],
             'instagram' => $data['instagram'], 'comment' => $data['comment'],
         ];
-        if ((bool) ($request->user()?->is_platform_admin)) {
+        if ((bool) ($request->user()?->is_platform_admin) && ! \App\Support\ShopContext::isViewMode($request)) {
             $auto = $this->settings->get('ai.autonomy', []);
             $auto = array_merge(is_array($auto) ? $auto : [], $levels);
             $this->setLogged($request, 'ai.autonomy', $auto);
@@ -1199,7 +1223,7 @@ class SettingsController extends Controller
             'step' => ['required', 'integer', 'min:1', 'max:50'],
             'free_delivery_min' => ['required', 'numeric', 'min:0'],
         ]);
-        if ((bool) ($request->user()?->is_platform_admin)) {
+        if ((bool) ($request->user()?->is_platform_admin) && ! \App\Support\ShopContext::isViewMode($request)) {
             $this->setLogged($request, 'ai.negotiation', $data);
         } else {
             $biz = $this->shopBiz($request);
@@ -1220,7 +1244,7 @@ class SettingsController extends Controller
             'daily_llm_cap' => ['required', 'integer', 'min:0', 'max:100000'],
             'debounce_seconds' => ['required', 'integer', 'min:0', 'max:60'],
         ]);
-        if ((bool) ($request->user()?->is_platform_admin)) {
+        if ((bool) ($request->user()?->is_platform_admin) && ! \App\Support\ShopContext::isViewMode($request)) {
             $this->setLogged($request, 'ai.behavior', $data);
         } else {
             $biz = $this->shopBiz($request);
@@ -1296,6 +1320,9 @@ class SettingsController extends Controller
         $biz = $this->shopBiz($request);
         $data = $request->validate(['rule' => ['required', 'string', 'max:300']]);
         $rules = $this->trainingData($biz)['shop_rules'];
+        if (count($rules) >= 50) {
+            return back()->with('error', __('50 shop rules is the limit - delete one first.'));
+        }
         $rules[] = trim($data['rule']);
         $this->saveTraining($request, $biz, ['shop_rules' => array_slice($rules, 0, 50)]);
 
@@ -1335,8 +1362,18 @@ class SettingsController extends Controller
         $this->setLoggedBiz($request, $biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', (float) $data['delivery_inside']);
         $this->setLoggedBiz($request, $biz, "business.{$biz}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', (float) $data['delivery_outside']);
         unset($data['delivery_inside'], $data['delivery_outside']);
-        $data['cod_enabled'] = (bool) ($data['cod_enabled'] ?? true);
-        $data['language'] = $data['language'] ?? 'auto';
+        // The design's delivery form sends ONLY the two charges:
+        // forcing defaults here wiped a saved COD-off / language on
+        // every charge save. Absent fields stay as they were.
+        if (array_key_exists('cod_enabled', $data) && $data['cod_enabled'] !== null) {
+            $data['cod_enabled'] = (bool) $data['cod_enabled'];
+        } else {
+            unset($data['cod_enabled']);
+        }
+        if (empty($data['language'])) {
+            unset($data['language']);
+        }
+        $data = array_filter($data, fn ($v) => $v !== null);
         $this->saveTraining($request, $biz, $data);
 
         // Mirror the facts into Knowledge so the brain can answer

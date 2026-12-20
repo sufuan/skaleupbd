@@ -106,6 +106,7 @@ class BillingController extends Controller
             // of blaming a finished balance it never had.
             'pendingApproval' => Business::find($biz)?->status === 'pending',
             'pack' => $wallet->pack_id ? [
+                'id' => (int) $wallet->pack_id, // the design's Current tag compares pack.id
                 'name' => $wallet->packName(),
                 'feature_labels' => collect(app(\App\Services\PlanFeatureService::class)->featuresForBusiness($biz))
                     ->map(fn ($f) => \App\Models\PointPack::FEATURE_CATALOG[$f] ?? $f)->all(),
@@ -217,12 +218,17 @@ class BillingController extends Controller
         abort_unless($user && $biz > 0, 403);
         abort_unless((int) $claim->business_id === $biz, 404);
         $data = $request->validate([
-            'method' => ['required', 'in:bKash,Nagad'],
+            // The design's options come from platformPayment, whose
+            // method keys are bkash/nagad/rocket - 'in:bKash,Nagad'
+            // refused every manual claim once platform numbers were
+            // set, and Rocket always.
+            'method' => ['required', 'string', \Illuminate\Validation\Rule::in(['bKash', 'Nagad', 'Rocket', 'bkash', 'nagad', 'rocket'])],
             'sender_number' => ['required', 'string', 'max:30'],
             'trx_id' => ['required', 'string', 'max:60'],
         ]);
         try {
-            $this->claims->submitPayment($claim, $data['method'], $data['sender_number'], $data['trx_id']);
+            $method = ['bkash' => 'bKash', 'nagad' => 'Nagad', 'rocket' => 'Rocket'][strtolower($data['method'])] ?? $data['method'];
+            $this->claims->submitPayment($claim, $method, $data['sender_number'], $data['trx_id']);
             $this->auditViewAs($request, $biz, 'billing.claim_submitted', $claim->id);
         } catch (\DomainException $e) {
             return back()->with('error', $e->getMessage());

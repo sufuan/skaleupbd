@@ -128,10 +128,10 @@ class SettingsCompletionTest extends TestCase
         $this->assertSame('a5', $settings->bizGet(1, 'invoice.1.purchase_voucher_template', 'invoice.purchase_voucher_template'));
 
         $this->actingAs($seller)->get("/orders/{$order->id}/invoice")
-            ->assertInertia(fn (Assert $page) => $page->where('template', 't80'));
+            ->assertInertia(fn (Assert $page) => $page->where('template', '80mm')); // print screen paper key
         // Sticker = packing slip size; shipping label = its own size.
         $this->actingAs($seller)->get("/orders/{$order->id}/packing-slip")
-            ->assertInertia(fn (Assert $page) => $page->where('template', 't80')->where('doc', 'sticker'));
+            ->assertInertia(fn (Assert $page) => $page->where('template', '80mm')->where('doc', 'sticker'));
         $this->actingAs($seller)->get("/orders/{$order->id}/packing-slip?doc=shipping-label")
             ->assertInertia(fn (Assert $page) => $page->where('template', 'a5')->where('doc', 'shipping-label'));
         $this->actingAs($seller)->get("/purchases/{$purchase->id}/voucher")

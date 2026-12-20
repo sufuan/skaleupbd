@@ -53,8 +53,8 @@ class StaffRolesController extends Controller
         if (! $u || $this->biz($request) === 0) {
             return false;
         }
-        if (\App\Support\ShopContext::isViewMode($request)) {
-            return true; // platform admin in a shop: full power
+        if ($u->isPlatformAdmin()) {
+            return true; // own shop directly or view-as: full power (2026-12-20)
         }
 
         return (int) $u->business_id === $this->biz($request)
@@ -320,7 +320,7 @@ class StaffRolesController extends Controller
         }
 
         return User::where('business_id', $user->business_id)
-            ->where('role', 'admin')
+            ->where(fn ($q) => $q->where('role', 'admin')->orWhere('is_owner', true))
             ->where('staff_active', true)
             ->whereKeyNot($user->id)
             ->doesntExist();
