@@ -43,7 +43,9 @@ class MetaAdsController extends Controller {
     }
     public function meta(Request $r): Response {
         $biz = $this->biz($r);
-        return Inertia::render('Ads/Meta', ['ads' => $this->ads->summary($biz, $this->days($r))]);
+        // Meta's own orders only - the overall number lives on the Ads
+        // dashboard (owner 2026-12-20).
+        return Inertia::render('Ads/Meta', ['ads' => $this->ads->summary($biz, $this->days($r), 'meta')]);
     }
     public function record(Request $r): Response {
         $biz = $this->biz($r);
@@ -61,7 +63,7 @@ class MetaAdsController extends Controller {
         return Inertia::render('Ads/Platform', [
             'platform' => $platform,
             'config' => $this->ads->platformConfig($this->biz($r), $platform),
-            'ads' => $this->ads->summary($this->biz($r), $this->days($r)),
+            'ads' => $this->ads->summary($this->biz($r), $this->days($r), $platform),
         ]);
     }
     /** Token-only connect, step one: which ad accounts can this token

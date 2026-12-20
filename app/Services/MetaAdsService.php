@@ -328,9 +328,13 @@ class MetaAdsService {
     }
     /** Hand-recorded Ad expenses for a window, straight from the ledger -
      *  never the sum of the capped display list. */
-    public function recordedSpend(int $biz, int $days = 30): float {
+    public function recordedSpend(int $biz, int $days = 30, ?string $platform = null): float {
         return round((float) FinanceTransaction::where('business_id', $biz)->where('type', 'expense')
             ->whereNull('voided_at')->whereNull('reversal_of')
+            // A platform page counts only the spend written in under that
+            // platform; Other / unmarked hand entries live on the overall
+            // dashboard only, never on a page they do not belong to.
+            ->when($platform !== null, fn ($q) => $q->where('ref_type', 'ad_spend:' . $platform))
             ->whereHas('category', fn ($q) => $q->where('name', 'Ad'))
             ->whereDate('txn_date', '>=', now('Asia/Dhaka')->subDays($days - 1)->toDateString())
             ->whereDate('txn_date', '<=', now('Asia/Dhaka')->toDateString())->sum('amount'), 2);
@@ -360,13 +364,40 @@ class MetaAdsService {
                   ->orWhereRaw("lower(coalesce(utm_source, '')) in ('facebook','meta','instagram','tiktok','google')");
             });
     }
-    public function summary(int $biz, int $days = 30): array {
+    /** Which ad platform an order belongs to - one platform, or none.
+     *  Owner 2026-12-20: "Orders from Ads 4" printed identically on the
+     *  Meta, TikTok and Google pages, because every page got the overall
+     *  summary. A platform page now shows only its own orders, and an
+     *  order is never counted on two pages: the utm_source captured from
+     *  the ad link itself wins (it is the seller's own tag on the link
+     *  the customer clicked), then a Facebook click id, then the order
+     *  source code chat / manual orders carry. An utm_source naming no
+     *  known ad platform (a YouTube link, a newsletter) is unattributed
+     *  here - it still counts in the overall dashboard, and is never
+     *  guessed onto Meta just because the order source says FB. */
+    private function orderPlatform(Order $o): ?string {
+        $utm = mb_strtolower(trim((string) $o->utm_source));
+        if ($utm !== '') {
+            return ['facebook' => 'meta', 'meta' => 'meta', 'instagram' => 'meta',
+                'fb' => 'meta', 'ig' => 'meta',
+                'tiktok' => 'tiktok', 'google' => 'google'][$utm] ?? null;
+        }
+        if (trim((string) $o->fbclid) !== '') return 'meta';
+        return ['FB' => 'meta', 'IG' => 'meta', 'INSTAGRAM' => 'meta',
+            'FACEBOOK' => 'meta', 'META' => 'meta',
+            'TIKTOK' => 'tiktok', 'GOOGLE' => 'google'][mb_strtoupper(trim((string) $o->source))] ?? null;
+    }
+    /** $platform null = the overall Ads dashboard, everything in one
+     *  place, unattributed included. 'meta' / 'tiktok' / 'google' = that
+     *  platform's page: only its own orders, revenue and spend. */
+    public function summary(int $biz, int $days = 30, ?string $platform = null): array {
+        $platform = in_array($platform, ['meta', 'tiktok', 'google'], true) ? $platform : null;
         $cfg = $this->config($biz);
         $ins = $this->insightsFor($biz, $cfg, $days);
         $metaRaw = (float) ($ins['spend'] ?? 0);
         $metaSpend = $cfg['connected'] && $cfg['active']
             ? round(strtoupper($cfg['currency']) === 'USD' ? $metaRaw * $cfg['usd_rate'] : $metaRaw, 2) : 0.0;
-        $recorded = $this->recordedSpend($biz, $days);
+        $recorded = $this->recordedSpend($biz, $days, $platform);
         $byPlatform = ['Meta' => $metaSpend, 'TikTok' => 0.0, 'Google' => 0.0];
         // Recorded rows are their own card; platform cards show synced spend only,
         // so a hand-recorded Meta bill is never double-counted into Meta.
@@ -374,9 +405,15 @@ class MetaAdsService {
         // bill paid OUTSIDE the synced account, and every total reads
         // "Synced + recorded". Taking one or the other dropped the whole
         // synced Meta bill the moment any hand entry existed.
-        $spend = round($metaSpend + $recorded, 2);
+        // Synced spend exists for Meta only, so the TikTok / Google page
+        // total is its own hand-recorded spend - Meta's bill never lands
+        // in another platform's profit.
+        $spend = round(($platform === null || $platform === 'meta' ? $metaSpend : 0.0) + $recorded, 2);
 
         $orders = $this->adOrders($biz, $days)->with('items.product')->get();
+        if ($platform !== null) {
+            $orders = $orders->filter(fn ($o) => $this->orderPlatform($o) === $platform)->values();
+        }
         $revenue = round($orders->sum(fn ($o) => (float) $o->grand_total), 2);
         $cogs = round($orders->sum(fn ($o) => $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty)), 2);
         $delivery = round($orders->sum(fn ($o) => (float) $o->delivery_charge), 2);

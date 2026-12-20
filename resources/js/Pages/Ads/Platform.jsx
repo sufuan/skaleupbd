@@ -109,7 +109,7 @@ export default function Platform({ platform = 'tiktok', config = {}, ads = {} })
                         sub={config?.connected ? `${config.name || t(c.idLabel)} · ${config.advertiser_id}` : t('No advertiser saved yet')}
                     />
                     <Stat label={t('Synced Spend')} value={tk(spend || 0)} sub={t('Sync not live yet — no invented numbers')} />
-                    <Stat label={t('Recorded Spend')} value={tk(ads?.recorded_spend || 0)} sub={t('All platforms, hand-recorded')} />
+                    <Stat label={t('Recorded Spend')} value={tk(ads?.recorded_spend || 0)} sub={t('This platform only, hand-recorded')} />
                     <Stat label={t('Orders from Ads')} value={num(ads?.orders || 0)} sub={`${t('Tracked revenue')} ${tk(ads?.revenue || 0)}`} />
                 </div>
 
