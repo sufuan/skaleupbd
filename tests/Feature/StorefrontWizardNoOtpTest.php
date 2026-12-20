@@ -48,13 +48,13 @@ class StorefrontWizardNoOtpTest extends TestCase
         $this->actingAs($this->seller)->post('/storefront/otp/verify', ['code' => '123456'])->assertNotFound();
     }
 
-    public function test_wizard_has_only_four_steps(): void
+    public function test_wizard_steps_are_bounded(): void
     {
         $this->actingAs($this->seller)
             ->postJson('/storefront/onboarding', ['step' => 3, 'payload' => ['name' => 'No OTP Shop']])
             ->assertOk()->assertJson(['ok' => true, 'step' => 3]);
         $this->actingAs($this->seller)
-            ->postJson('/storefront/onboarding', ['step' => 4, 'payload' => []])
+            ->postJson('/storefront/onboarding', ['step' => 8, 'payload' => []])
             ->assertUnprocessable();
     }
 

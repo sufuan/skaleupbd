@@ -39,6 +39,11 @@ export default function Overview({
     products = [],
     wooSummary = null,
     apiSummary = null,
+    rootEditUrl = null,
+    shopName = '',
+    themeColor = '',
+    design = null,
+    setup = null,
 }) {
     const pageProps = usePage().props || {};
     const [busy, setBusy] = useState(false);
@@ -63,10 +68,10 @@ export default function Overview({
     const hasStore = state?.hasStore !== false
         && (isWooCase || isCustomApiCase || Boolean(sf.subdomain) || pageCount > 0 || isLive);
 
-    const wooSite = wooSummary?.siteUrl || 'https://ruposhifashion.com';
-    const wooLastSync = wooSummary?.lastSync || '2 minutes ago';
+    const wooSite = wooSummary?.siteUrl || '';
+    const wooLastSync = wooSummary?.lastSync || '';
     const apiEndpoint = apiSummary?.endpoint || 'https://app.scalenowbd.com/api/external/v1/orders';
-    const apiKeyTail = apiSummary?.keyTail || 'a71c';
+    const apiKeyTail = apiSummary?.keyTail || '';
 
     const togglePublish = () => {
         setBusy(true);
@@ -100,7 +105,7 @@ export default function Overview({
             key: 'pages',
             done: pageCount > 0,
             label: t('Home page customized in Storefront Builder'),
-            href: '/storefront/pages/1/edit',
+            href: rootEditUrl || '/storefront/pages',
             action: t('Customize Store'),
         },
         {
@@ -136,7 +141,7 @@ export default function Overview({
                             )}
                             {isDomainCase && (
                                 <span className="sf-badge sf-badge-info">
-                                    {sf.customDomain || 'shop.ruposhifashion.com'}
+                                    {sf.customDomain || ''}
                                 </span>
                             )}
                         </div>
@@ -185,7 +190,7 @@ export default function Overview({
                                         <Eye size={15} strokeWidth={1.9} aria-hidden="true" />
                                         <span>{t('Customer preview')}</span>
                                     </button>
-                                    <Link href="/storefront/pages/1/edit" className="sn-btn sn-btn-primary">
+                                    <Link href={rootEditUrl || '/storefront/pages'} className="sn-btn sn-btn-primary">
                                         <Paintbrush size={15} strokeWidth={1.9} aria-hidden="true" />
                                         <span>{t('Customize Store')}</span>
                                     </Link>
@@ -592,9 +597,12 @@ export default function Overview({
             <CustomerShopModal
                 open={shopPreviewOpen}
                 onClose={() => setShopPreviewOpen(false)}
-                storeName={sf.subdomain ? `${sf.subdomain}` : 'Ruposhi Fashion BD'}
+                storeName={shopName || sf.subdomain || ''}
                 storeUrl={primaryUrl}
-                slug={sf.subdomain || 'ruposhi-fashion'}
+                slug={sf.subdomain || ''}
+                themeColor={themeColor}
+                design={design}
+                setup={setup}
                 products={products}
             />
         </AppLayout>

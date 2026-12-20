@@ -186,7 +186,7 @@ class StorefrontService
 
     public function ensureFor(int $businessId): Storefront
     {
-        return Storefront::firstOrCreate(
+        $sf = Storefront::firstOrCreate(
             ['business_id' => $businessId],
             [
                 'status' => 'draft',
@@ -195,6 +195,43 @@ class StorefrontService
                 'settings' => ['delivery_inside' => 60, 'delivery_outside' => 120],
             ]
         );
+
+        // Invariant: a shop that already has an address always has its
+        // root page and usable branding. Bare rows exist in the wild
+        // (the admin's own shop, simulation seeds, old data): the
+        // wizard bounced them to My Pages, which showed zero pages
+        // and bounced back - a loop with no way to build anything.
+        $dirty = false;
+        if (empty($sf->branding) || trim((string) ($sf->branding['display_name'] ?? '')) === '') {
+            $sf->branding = array_merge($this->defaultBranding($businessId), array_filter((array) $sf->branding, fn ($v) => $v !== null && $v !== ''));
+            $dirty = true;
+        }
+        if (empty($sf->blocks)) {
+            $sf->blocks = $this->defaultBlocks();
+            $dirty = true;
+        }
+        if (empty($sf->settings)) {
+            $sf->settings = ['delivery_inside' => 60, 'delivery_outside' => 120];
+            $dirty = true;
+        }
+        if ($dirty) {
+            $sf->save();
+        }
+        if ((! empty($sf->subdomain) || $sf->domain_status === 'active') && ! $sf->rootPage()) {
+            $name = (string) ($sf->branding['display_name'] ?? 'My Shop');
+            $sf->pages()->create([
+                'business_id' => $businessId,
+                'name' => $name,
+                'slug' => null,
+                'template' => 'store',
+                'status' => 'draft',
+                'draft_blocks' => $this->templateBlocks('store', $name),
+                'published_blocks' => null,
+                'sort' => 0,
+            ]);
+        }
+
+        return $sf;
     }
 
     public function defaultBranding(int $businessId): array
@@ -485,7 +522,7 @@ class StorefrontService
 
     private function domainTxtMatches(string $domain, string $token): bool
     {
-        foreach (['_scalenow-verify.'.$domain, '_skaleup-verify.'.$domain, $domain] as $host) {
+        foreach (['_scalenow-verify.'.$domain, '_scalenow.'.$domain, '_skaleup-verify.'.$domain, $domain] as $host) {
             foreach ($this->dnsTxtRecords($host) as $txt) {
                 if (str_contains((string) $txt, $token)) {
                     return true;
@@ -628,7 +665,7 @@ class StorefrontService
 
     public const PAGE_BLOCK_TYPES = ['hero', 'offer', 'products', 'faq', 'order_form', 'info', 'countdown'];
 
-    public const TEMPLATES = ['single', 'store', 'offer'];
+    public const TEMPLATES = ['single', 'store', 'offer', 'noksha', 'focus', 'shohoj'];
 
     public const PRESET_COLORS = ['#e11d48', '#ea580c', '#15803d', '#2347e8', '#7c3aed', '#111827'];
 
@@ -671,9 +708,13 @@ class StorefrontService
                     'product_id' => ! empty($p['product_id']) ? (int) $p['product_id'] : null,
                     'title' => $this->cleanText($p['title'] ?? '', 120),
                 ],
-                // Nothing editable: the strip renders from Store Settings.
+                // No text = the delivery strip from Store Settings.
+                // With text = a real builder section (about/contact/
+                // review) converted to the closest public block.
                 'info' => [
                     'hidden' => (bool) ($p['hidden'] ?? false),
+                    'title' => $this->cleanText($p['title'] ?? '', 120),
+                    'text' => $this->cleanText($p['text'] ?? '', 600),
                 ],
                 'countdown' => [
                     'ends_at' => $this->cleanDateTime($p['ends_at'] ?? null),
@@ -685,7 +726,180 @@ class StorefrontService
                 'type' => $type, 'props' => $clean];
         }
 
-        return ['version' => 2, 'blocks' => $out];
+        $result = ['version' => 2, 'blocks' => $out];
+        if (is_array($payload) && is_array($payload['design'] ?? null)) {
+            $result['design'] = $this->sanitizeBuilderDesign($payload['design']);
+            $result['theme'] = $result['design']['theme'] ?? null;
+        } elseif (is_array($payload) && in_array($payload['theme'] ?? '', self::TEMPLATES, true)) {
+            $result['theme'] = $payload['theme'];
+        }
+
+        return $result;
+    }
+
+    /** Keys of the owner's builder design we persist verbatim (sanitised).
+     *  Products are deliberately NOT here: inventory is the live source. */
+    public const DESIGN_KEYS = ['theme', 'palette', 'customColors', 'font', 'fontSize', 'layout',
+        'tone', 'business', 'description', 'flow', 'sections', 'copy', 'styles', 'icons', 'hidden',
+        'pages', 'categories', 'footerText', 'categoryTitle', 'productTitle', 'reviewTitle',
+        'aboutTitle', 'contactTitle', 'contactEmail', 'heroImage', 'setup', 'storeName', 'link',
+        'colorHistory', 'approved', 'aiVersion', 'generation', 'view'];
+
+    /** Sanitise the full builder design JSON: whitelisted keys, plain
+     *  text, bounded sizes. A hero data-URL is kept only when small;
+     *  oversized images are dropped, never silently stored huge. */
+    public function sanitizeBuilderDesign(array $design): array
+    {
+        $out = [];
+        foreach (self::DESIGN_KEYS as $key) {
+            if (! array_key_exists($key, $design)) {
+                continue;
+            }
+            if ($key === 'heroImage') {
+                $img = (string) $design[$key];
+                $out[$key] = (str_starts_with($img, 'data:image/') && strlen($img) <= 400000)
+                    || ($img !== '' && ! str_contains($img, '..') && strlen($img) <= 500) ? $img : '';
+                continue;
+            }
+            $out[$key] = $this->cleanDesignValue($design[$key], 0);
+        }
+        if (! in_array($out['theme'] ?? '', self::TEMPLATES, true)) {
+            unset($out['theme']);
+        }
+
+        return $out;
+    }
+
+    private function cleanDesignValue(mixed $v, int $depth): mixed
+    {
+        if ($depth > 6) {
+            return null;
+        }
+        if (is_array($v)) {
+            $out = [];
+            foreach (array_slice($v, 0, 60, true) as $k => $item) {
+                $out[is_int($k) ? $k : mb_substr(preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $k) ?? '', 0, 60)] = $this->cleanDesignValue($item, $depth + 1);
+            }
+
+            return $out;
+        }
+        if (is_bool($v) || is_int($v) || is_float($v) || $v === null) {
+            return $v;
+        }
+        $text = trim(strip_tags((string) $v));
+
+        return strlen($text) > 2000 ? '' : $text; // data-URLs etc. never ride along
+    }
+
+    /**
+     * Convert the builder design (visible sections + copy) into real
+     * v2 public blocks, keeping the full design alongside so reopening
+     * the editor restores it exactly. Honest limits: the public
+     * renderer has ONE layout - Noksha/Focus/Shohoj, fonts, spacing,
+     * section schemes/icons and category tiles do not change the live
+     * page yet (the theme id is stored); about/contact/review render
+     * as info boxes; contact has no message form publicly; hero title
+     * and text obey the renderer's 60/120 character limits.
+     */
+    public function builderDesignToBlocks(array $design, string $storeName = ''): array
+    {
+        $design = $this->sanitizeBuilderDesign($design);
+        $copy = (array) ($design['copy'] ?? []);
+        $setup = (array) ($design['setup'] ?? []);
+        $titles = ['category' => $design['categoryTitle'] ?? '', 'product' => $design['productTitle'] ?? '',
+            'review' => $design['reviewTitle'] ?? '', 'about' => $design['aboutTitle'] ?? '',
+            'contact' => $design['contactTitle'] ?? ''];
+        $blocks = [];
+        foreach ((array) ($design['sections'] ?? []) as $sec) {
+            if (! is_array($sec) || ($sec['visible'] ?? true) === false) {
+                continue;
+            }
+            $type = (string) ($sec['type'] ?? '');
+            $title = trim((string) ($sec['config']['title'] ?? '')) ?: (string) ($titles[$type] ?? '');
+            $id = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($sec['uid'] ?? '')) ?: Str::random(8);
+            $block = match ($type) {
+                'hero' => ['id' => $id, 'type' => 'hero', 'props' => [
+                    'title' => trim((string) ($sec['config']['title'] ?? '')) ?: (string) ($copy['heroTitle'] ?? $storeName),
+                    'subtitle' => (string) ($copy['heroText'] ?? ''), 'image' => null, 'alt' => '', 'hidden' => false]],
+                'product' => ['id' => $id, 'type' => 'products', 'props' => ['product_ids' => [], 'title' => $title]],
+                'offer' => ['id' => $id, 'type' => 'offer', 'props' => [
+                    'text' => trim((string) ($sec['config']['title'] ?? '')) ?: (string) ($copy['offerTitle'] ?? ''), 'hidden' => false]],
+                'about' => ['id' => $id, 'type' => 'info', 'props' => ['hidden' => false, 'title' => $title, 'text' => (string) ($copy['aboutText'] ?? '')]],
+                'review' => ['id' => $id, 'type' => 'info', 'props' => ['hidden' => false, 'title' => $title,
+                    'text' => 'Product কেনার পর Customer-এর আসল Review এখানে দেখা যাবে।']],
+                'contact' => ['id' => $id, 'type' => 'info', 'props' => ['hidden' => false, 'title' => $title,
+                    'text' => trim('Product, Delivery বা Order নিয়ে প্রশ্ন থাকলে যোগাযোগ করুন। '
+                        .(! empty($setup['phone']) ? 'Phone: '.$setup['phone'].' ' : '')
+                        .(! empty($setup['whatsapp']) ? 'WhatsApp: '.$setup['whatsapp'] : ''))]],
+                'category' => ($names = collect((array) ($design['categories'] ?? []))->pluck('name')->filter()->implode(', ')) !== ''
+                    ? ['id' => $id, 'type' => 'info', 'props' => ['hidden' => false, 'title' => $title, 'text' => $names]] : null,
+                default => null,
+            };
+            if ($block) {
+                $blocks[] = $block;
+            }
+        }
+        // A shop page must be able to take an order: the builder's
+        // customer screen has cart/checkout, the public equivalent is
+        // the order form (renders nothing until a product exists).
+        if (collect($blocks)->contains('type', 'products') && ! collect($blocks)->contains('type', 'order_form')) {
+            $blocks[] = ['id' => Str::random(8), 'type' => 'order_form', 'props' => ['product_id' => null, 'title' => 'অর্ডার করুন']];
+        }
+
+        return $this->sanitizePageBlocks(['version' => 2, 'blocks' => $blocks, 'design' => $design]);
+    }
+
+    /** Builder setup (delivery charges, phone, WhatsApp) is real store
+     *  data, not just design JSON: non-empty values land in settings. */
+    public function applyDesignSetup(Storefront $sf, array $design): void
+    {
+        $setup = (array) ($design['setup'] ?? []);
+        $settings = (array) $sf->settings;
+        $b = (array) $sf->branding;
+        if (isset($setup['deliveryInside']) && $setup['deliveryInside'] !== '' && is_numeric($setup['deliveryInside'])) {
+            $settings['delivery_inside'] = max(0, min(10000, (float) $setup['deliveryInside']));
+        }
+        if (isset($setup['deliveryOutside']) && $setup['deliveryOutside'] !== '' && is_numeric($setup['deliveryOutside'])) {
+            $settings['delivery_outside'] = max(0, min(10000, (float) $setup['deliveryOutside']));
+        }
+        if (! empty($setup['phone'])) {
+            $b['contact_phone'] = $this->cleanText((string) $setup['phone'], 20);
+        }
+        if (! empty($setup['whatsapp'])) {
+            $b['whatsapp'] = $this->cleanText((string) $setup['whatsapp'], 20);
+        }
+        $sf->settings = $settings;
+        $sf->branding = $b;
+        $sf->save();
+    }
+
+    /** A payload that would empty a seller's page: no blocks at all, or
+     *  nothing sellable/informative and every text field empty. */
+    public function isCatastrophicBlocks(array $payload): bool
+    {
+        $blocks = (array) ($payload['blocks'] ?? []);
+        if ($blocks === []) {
+            return true;
+        }
+        $types = array_column($blocks, 'type');
+        if (array_intersect($types, ['products', 'order_form', 'info'])) {
+            return false;
+        }
+        foreach ($blocks as $b) {
+            $p = (array) ($b['props'] ?? []);
+            foreach (['title', 'subtitle', 'text'] as $k) {
+                if (trim((string) ($p[$k] ?? '')) !== '') {
+                    return false;
+                }
+            }
+            foreach ((array) ($p['items'] ?? []) as $i) {
+                if (trim((string) ($i['q'] ?? '').(string) ($i['a'] ?? '')) !== '') {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /** Default FAQ copy (Bangla) every new page starts with. */
@@ -710,11 +924,13 @@ class StorefrontService
         $faq = $mk('faq', ['items' => $this->defaultFaqItems(), 'hidden' => false]);
         $blocks = match ($template) {
             'offer' => [$hero, $mk('offer', ['text' => 'আজই অর্ডার করলে ডেলিভারিতে ছাড়', 'hidden' => false]), $products, $form, $faq],
-            'single' => [$hero, $products, $form, $faq],
+            'single', 'focus' => [$hero, $products, $form, $faq],
             default => [$hero, $products, $faq, $form],
         };
 
-        return ['version' => 2, 'blocks' => $blocks];
+        // Theme id is real stored data; the public renderer does not
+        // yet draw Noksha/Focus/Shohoj differently (reported limit).
+        return ['version' => 2, 'blocks' => $blocks, 'theme' => $template];
     }
 
     /** Convert legacy (v1) blocks into the v2 editor model. Lossy by
@@ -962,9 +1178,9 @@ class StorefrontService
         if (! $this->hasPaid($businessId)) {
             return ['ok' => false, 'error' => 'Your shop unlocks after your first pack payment is confirmed. Buy a points pack first.'];
         }
-        if (empty($payload['agree'])) {
-            return ['ok' => false, 'error' => 'Please tick "I agree to the Storefront rules" to publish.'];
-        }
+        // No agree tick: the owner's builder design has no such
+        // checkbox, so requiring one only made the frontend send a
+        // fake agree=true. Authenticated publish is the act itself.
         $name = trim((string) ($payload['name'] ?? ''));
         if (mb_strlen($name) < 2 || mb_strlen($name) > 40) {
             return ['ok' => false, 'error' => 'Shop name must be 2–40 characters.'];
@@ -978,11 +1194,15 @@ class StorefrontService
         if ($avail['state'] !== 'available') {
             return ['ok' => false, 'error' => $avail['message'], 'suggestions' => $this->slugSuggestions($slug, $businessId)];
         }
+        if (is_array($payload['design'] ?? null)
+            && $this->isCatastrophicBlocks($this->builderDesignToBlocks($payload['design'], $name))) {
+            return ['ok' => false, 'error' => 'Your design has no visible sections to publish.'];
+        }
         $color = $this->ensureContrast((string) ($payload['color'] ?? '#411550'));
         $logo = $this->cleanImagePath($payload['logo'] ?? null);
 
         try {
-            $page = \Illuminate\Support\Facades\DB::transaction(function () use ($sf, $name, $template, $slug, $color, $logo) {
+            $page = \Illuminate\Support\Facades\DB::transaction(function () use ($sf, $name, $template, $slug, $color, $logo, $payload) {
                 $b = (array) $sf->branding;
                 $b['display_name'] = $name;
                 $b['theme_color'] = $color;
@@ -999,7 +1219,12 @@ class StorefrontService
                 $sf->unpublished_reason = null;
                 $sf->save();
 
-                $blocks = $this->templateBlocks($template, $name);
+                $blocks = is_array($payload['design'] ?? null)
+                    ? $this->builderDesignToBlocks($payload['design'], $name)
+                    : $this->templateBlocks($template, $name);
+                if (is_array($payload['design'] ?? null)) {
+                    $this->applyDesignSetup($sf, $blocks['design'] ?? []);
+                }
                 $page = $sf->pages()->create([
                     'business_id' => $sf->business_id,
                     'name' => $name,
@@ -1069,7 +1294,11 @@ class StorefrontService
     private function assertPublishable(\App\Models\StorefrontPage $page): void
     {
         $errors = [];
-        foreach ((array) ($page->draft_blocks ?? []) as $b) {
+        $blocks = (array) ($page->draft_blocks['blocks'] ?? []);
+        if ($blocks === []) {
+            $errors[] = 'This page has no sections to publish';
+        }
+        foreach ($blocks as $b) {
             $p = (array) ($b['props'] ?? []);
             if (($b['type'] ?? '') === 'hero' && trim((string) ($p['title'] ?? '')) === '') {
                 $errors[] = 'Top banner title is empty';

@@ -27,7 +27,7 @@ class StorefrontPage extends Model
     ];
 
     public const STATUSES = ['draft', 'live', 'paused'];
-    public const TEMPLATES = ['single', 'store', 'offer'];
+    public const TEMPLATES = ['single', 'store', 'offer', 'noksha', 'focus', 'shohoj'];
 
     public function storefront(): BelongsTo
     {

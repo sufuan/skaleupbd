@@ -5,11 +5,11 @@ import { CustomerShopModal } from '@/Components/Storefront/StorefrontBuilderFram
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
 
-export default function Published({ sf = {}, url = '' }) {
+export default function Published({ sf = {}, url = '', rootEditUrl = null, shopName = '', themeColor = '', products = [], design = null, setup = null }) {
     const [copied, setCopied] = useState(false);
     const [shopPreviewOpen, setShopPreviewOpen] = useState(false);
 
-    const liveUrl = url || sf.customDomainUrl || sf.subdomainUrl || 'https://ruposhi-fashion.scalenowbd.com';
+    const liveUrl = url || sf.customDomainUrl || sf.subdomainUrl || '';
 
     const copyLink = async () => {
         try {
@@ -54,7 +54,7 @@ export default function Published({ sf = {}, url = '' }) {
                             <Share2 size={15} strokeWidth={1.9} aria-hidden="true" />
                             <span>{t('Share on WhatsApp')}</span>
                         </a>
-                        <Link href="/storefront/pages/1/edit" className="sn-btn sn-btn-primary">
+                        <Link href={rootEditUrl || '/storefront/pages'} className="sn-btn sn-btn-primary">
                             <Paintbrush size={15} strokeWidth={1.9} aria-hidden="true" />
                             <span>{t('Edit design')}</span>
                         </Link>
@@ -78,9 +78,13 @@ export default function Published({ sf = {}, url = '' }) {
             <CustomerShopModal
                 open={shopPreviewOpen}
                 onClose={() => setShopPreviewOpen(false)}
-                storeName={sf.subdomain || 'Ruposhi Fashion BD'}
+                storeName={shopName || sf.subdomain || ''}
                 storeUrl={liveUrl}
-                slug={sf.subdomain || 'ruposhi-fashion'}
+                slug={sf.subdomain || ''}
+                themeColor={themeColor}
+                products={products}
+                design={design}
+                setup={setup}
             />
         </AppLayout>
     );

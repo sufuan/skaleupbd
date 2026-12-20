@@ -10,7 +10,7 @@ function csrf() {
     return document.querySelector('meta[name="csrf-token"]')?.content || '';
 }
 
-export default function Wizard({ sf = {}, shopName = '', onboarding = {}, presetColors = [], products = [] }) {
+export default function Wizard({ sf = {}, shopName = '', onboarding = {}, presetColors = [], products = [], setup = null, themeColor = '' }) {
     const page = usePage();
     const { flash } = page.props || {};
     const frameRef = useRef(null);
@@ -39,23 +39,26 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
         || (typeof window !== 'undefined' && window.location.search.includes('case=domain'));
 
     const hydration = useMemo(() => ({
-        storeName: payload.name || shopName || 'Ruposhi Fashion BD',
+        storeName: payload.name || shopName || '',
         slug: payload.slug || sf.subdomain || '',
-        themeColor: payload.color || defaultColor,
-        products: Array.isArray(products) && products.length > 0 ? products : undefined,
+        themeColor: payload.color || themeColor || defaultColor,
+        products: Array.isArray(products) ? products : [],
+        ...(payload.design ? { design: payload.design } : {}),
+        ...(setup ? { setup } : {}),
         screen: 'wizard',
         step: initialStep,
-    }), [payload.name, payload.slug, payload.color, shopName, sf.subdomain, defaultColor, products, initialStep]);
+    }), [payload, shopName, sf.subdomain, themeColor, defaultColor, products, setup, initialStep]);
 
-    const persistOnboarding = useCallback((step, nextPayload) => {
+    const persistOnboarding = useCallback(async (step, nextPayload) => {
         try {
-            return fetch('/storefront/onboarding', {
+            const res = await fetch('/storefront/onboarding', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf(), Accept: 'application/json' },
                 body: JSON.stringify({ step, payload: nextPayload }),
-            }).catch(() => {});
+            });
+            return res.ok;
         } catch {
-            return Promise.resolve();
+            return false;
         }
     }, []);
 
@@ -85,20 +88,10 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
         }
     }, []);
 
-    const handleSaveDraft = useCallback(async () => {
+    const handleSaveDraft = useCallback(() => {
         setSavingDraft(true);
         frameRef.current?.saveDraft();
-        await persistOnboarding(currentStep, {
-            ...lastPayload,
-            name: lastPayload?.name || hydration.storeName,
-            slug: lastPayload?.slug || hydration.slug,
-            color: lastPayload?.color || hydration.themeColor,
-            draft: true,
-        });
-        setSavingDraft(false);
-        setDraftSaved(true);
-        setTimeout(() => setDraftSaved(false), 2400);
-    }, [currentStep, lastPayload, hydration.storeName, hydration.slug, hydration.themeColor, persistOnboarding]);
+    }, []);
 
     const handleBuilderEvent = useCallback((event, data) => {
         if (event === 'wizard-step' && data?.step) {
@@ -109,9 +102,14 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
         }
         if (event === 'save-draft') {
             setLastPayload((prev) => ({ ...prev, ...(data || {}) }));
-            persistOnboarding(currentStep, { ...(data || {}), draft: true });
-            setDraftSaved(true);
-            setTimeout(() => setDraftSaved(false), 2400);
+            persistOnboarding(currentStep, { ...(data || {}), draft: true }).then((ok) => {
+                setSavingDraft(false);
+                frameRef.current?.ack('save', ok, ok ? '' : t('Draft was not saved. Please try again.'));
+                if (ok) {
+                    setDraftSaved(true);
+                    setTimeout(() => setDraftSaved(false), 2400);
+                }
+            });
         }
         if (event === 'logo-upload' && data?.file) {
             handleLogoUpload(data.file);
@@ -120,11 +118,16 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
             setPublishing(true);
             router.post('/storefront/wizard/publish', {
                 template: data.template || 'noksha',
-                name: data.name || shopName || 'My Shop',
+                name: data.name || shopName,
                 color: data.color || defaultColor,
-                slug: data.slug || sf.subdomain || 'my-shop',
-                agree: true,
+                slug: data.slug || sf.subdomain || '',
+                design: data.design || null,
             }, {
+                onSuccess: (pg) => {
+                    const err = pg?.props?.flash?.error;
+                    frameRef.current?.ack('publish', !err, err || '');
+                },
+                onError: (errors) => frameRef.current?.ack('publish', false, Object.values(errors || {})[0] || t('Publishing failed. Please check the form.')),
                 onFinish: () => setPublishing(false),
             });
         }
@@ -237,10 +240,12 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
                 open={shopPreviewOpen}
                 onClose={() => setShopPreviewOpen(false)}
                 storeName={hydration.storeName}
-                storeUrl={sf.subdomainUrl || `https://${hydration.slug || 'ruposhi-fashion'}.scalenowbd.com`}
-                slug={hydration.slug || 'ruposhi-fashion'}
+                storeUrl={sf.subdomainUrl || (hydration.slug ? `https://${hydration.slug}.${sf.platformDomain || 'scalenowbd.com'}` : '')}
+                slug={hydration.slug}
                 themeColor={hydration.themeColor}
                 products={products}
+                setup={setup}
+                design={lastPayload?.design || payload.design || null}
             />
         </AppLayout>
     );

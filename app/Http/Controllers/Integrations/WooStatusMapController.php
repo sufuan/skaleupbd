@@ -48,6 +48,7 @@ class WooStatusMapController extends Controller
                 'pushableStatuses' => WooStatusMappingService::PUSHABLE_STATUSES,
                 'suggestions' => [],
                 'unmapped' => [],
+                'fetched' => $request->boolean('refresh') ? false : null,
             ]);
         }
 

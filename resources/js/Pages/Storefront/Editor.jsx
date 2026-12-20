@@ -16,6 +16,7 @@ export default function Editor({
     presetColors = [],
     previewUrl = '',
     products = [],
+    setup = null,
 }) {
     const safePage = Array.isArray(page) ? (page[0] || {}) : (page || {});
     const pageId = safePage.id || 1;
@@ -35,18 +36,19 @@ export default function Editor({
         || '#411550';
 
     const hydration = useMemo(() => ({
-        storeName: brandingIn?.display_name || sf.subdomain || 'Ruposhi Fashion BD',
-        slug: sf.subdomain || 'ruposhi-fashion',
+        storeName: brandingIn?.display_name || sf.subdomain || '',
+        slug: sf.subdomain || '',
         themeColor: defaultColor,
-        setup: {
-            deliveryInside: brandingIn?.delivery_inside ? String(brandingIn.delivery_inside) : '60',
-            deliveryOutside: brandingIn?.delivery_outside ? String(brandingIn.delivery_outside) : '120',
-            phone: '01712345678',
-            whatsapp: '01712345678',
+        setup: setup || {
+            deliveryInside: String(brandingIn?.delivery_inside ?? ''),
+            deliveryOutside: String(brandingIn?.delivery_outside ?? ''),
+            phone: '',
+            whatsapp: '',
         },
-        products: Array.isArray(products) && products.length > 0 ? products : undefined,
+        products: Array.isArray(products) ? products : [],
+        ...(safePage.draft?.design ? { design: safePage.draft.design } : {}),
         screen: 'editor',
-    }), [brandingIn?.display_name, brandingIn?.delivery_inside, brandingIn?.delivery_outside, sf.subdomain, defaultColor, products]);
+    }), [brandingIn, sf.subdomain, defaultColor, products, setup, safePage.draft]);
 
     const saveDraftToServer = useCallback(async (payload = {}) => {
         setSaveState('saving');
@@ -54,27 +56,26 @@ export default function Editor({
             const res = await fetch(`/storefront/pages/${pageId}/draft`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf(), Accept: 'application/json' },
-                body: JSON.stringify({ blocks: payload.sections || safePage.draft?.blocks || [] }),
+                body: JSON.stringify(payload.design ? { design: payload.design } : { blocks: safePage.draft || [] }),
             });
-            setSaveState(res.ok ? 'saved' : 'saved');
-            setStatusMsg(t('Draft saved'));
+            const json = await res.json().catch(() => ({}));
+            if (res.ok) {
+                setSaveState('saved');
+                setStatusMsg(t('Draft saved'));
+                frameRef.current?.ack('save', true);
+                return true;
+            }
+            setSaveState('error');
+            setStatusMsg(json.message || t('Draft was not saved'));
+            frameRef.current?.ack('save', false, json.message || '');
+            return false;
         } catch {
-            setSaveState('saved');
-            setStatusMsg(t('Draft saved'));
+            setSaveState('error');
+            setStatusMsg(t('Draft was not saved'));
+            frameRef.current?.ack('save', false);
+            return false;
         }
     }, [pageId, safePage.draft]);
-
-    const saveBrandingToServer = useCallback(async (brandingPayload) => {
-        try {
-            await fetch('/storefront/branding', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf(), Accept: 'application/json' },
-                body: JSON.stringify(brandingPayload),
-            });
-        } catch {
-            // ignore in offline preview
-        }
-    }, []);
 
     const uploadImageToServer = useCallback(async (file) => {
         if (!file) return null;
@@ -96,52 +97,52 @@ export default function Editor({
     const handleBuilderEvent = useCallback((event, data) => {
         if (event === 'save-draft') {
             saveDraftToServer(data);
-            if (data?.storeName || data?.colors?.primary) {
-                saveBrandingToServer({
-                    display_name: data.storeName,
-                    theme_color: data.colors?.primary,
-                });
-            }
         }
         if (event === 'image-upload' && data?.file) {
             uploadImageToServer(data.file);
         }
         if (event === 'publish-store') {
             setPublishing(true);
-            router.post(`/storefront/pages/${pageId}/publish`, {}, {
-                onFinish: () => {
-                    setPublishing(false);
-                    setPublishOpen(false);
-                    setStatusMsg(t('Page published'));
+            router.post(`/storefront/pages/${pageId}/publish`, { design: data?.design || null, color: data?.color || null }, {
+                preserveScroll: true,
+                onSuccess: (pg) => {
+                    const err = pg?.props?.flash?.error;
+                    frameRef.current?.ack('publish', !err, err || '');
+                    setStatusMsg(err || t('Page published'));
+                    if (!err) setPublishOpen(false);
                 },
+                onError: (errors) => {
+                    const msg = Object.values(errors || {}).flat()[0] || t('Publishing failed');
+                    frameRef.current?.ack('publish', false, msg);
+                    setStatusMsg(msg);
+                },
+                onFinish: () => setPublishing(false),
             });
         }
-    }, [saveDraftToServer, saveBrandingToServer, uploadImageToServer, pageId]);
+    }, [saveDraftToServer, uploadImageToServer, pageId]);
 
     const confirmPublish = () => {
+        // The frame answers with the full design; the publish event
+        // handler posts it and only a server success closes this.
         setPublishing(true);
         frameRef.current?.publish();
-        router.post(`/storefront/pages/${pageId}/publish`, {}, {
-            onFinish: () => {
-                setPublishing(false);
-                setPublishOpen(false);
-                setStatusMsg(t('Page published'));
-            },
-        });
     };
 
     const restoreVersion = (v) => {
         router.post(`/storefront/pages/${pageId}/restore/${v.id}`, {}, {
-            onFinish: () => {
-                setVersionsOpen(false);
-                setStatusMsg(t('Version restored'));
+            onSuccess: (pg) => {
+                const err = pg?.props?.flash?.error;
+                setStatusMsg(err || t('Version restored'));
+                if (!err) setVersionsOpen(false);
             },
+            onError: () => setStatusMsg(t('Restore failed')),
         });
     };
 
     const pausePage = () => {
         router.post(`/storefront/pages/${pageId}/pause`, {}, {
-            onFinish: () => setStatusMsg(t('Page paused')),
+            onSuccess: (pg) => setStatusMsg(pg?.props?.flash?.error || t('Page paused')),
+            onError: () => setStatusMsg(t('Pause failed')),
         });
     };
 
@@ -333,6 +334,7 @@ export default function Editor({
                 themeColor={hydration.themeColor}
                 products={products}
                 setup={hydration.setup}
+                design={safePage.draft?.design || null}
             />
         </AppLayout>
     );

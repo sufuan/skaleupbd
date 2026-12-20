@@ -65,9 +65,18 @@ class SimulationSeeder extends Seeder
 
         $tokens = app(TokenService::class);
         $grant = function (Business $biz, int $points) use ($tokens) {
-            $tokens->ensureWallet($biz->id);
+            $wallet = $tokens->ensureWallet($biz->id);
             if ($points > 0 && ! TokenLedger::where('business_id', $biz->id)->exists()) {
                 $tokens->manualCredit($biz->id, $points, 'Simulation grant', null);
+                $wallet->refresh();
+            }
+            // Simulation only: these dummy shops represent sellers who
+            // already paid (zero = paid, then spent to zero), so Rule 2
+            // address locks do not block the cases being tested. This
+            // never touches hasPaid()/manualCredit() themselves, and it
+            // runs OUTSIDE the ledger guard so existing sim data repairs.
+            if ($wallet->first_purchase_at === null) {
+                $wallet->update(['first_purchase_at' => now()]);
             }
         };
 
@@ -79,7 +88,7 @@ class SimulationSeeder extends Seeder
         }
 
         // Toolbar case shops. Every connection is a dummy record with
-        // no credentials; the Woo one is paused so nothing syncs.
+        // no credentials, so nothing can sync to a real store.
         $cases = [
             'first_time' => ['sim-first@skaleup.test', 'Sim First-time Shop', 5000],
             'builder' => ['sim-builder@skaleup.test', 'Sim Builder Shop', 5000],
@@ -99,25 +108,50 @@ class SimulationSeeder extends Seeder
                     'business_id' => $biz->id, 'is_owner' => true]);
             $grant($biz, $points);
 
-            match ($key) {
-                'builder' => Storefront::firstOrCreate(['business_id' => $biz->id],
-                    ['subdomain' => 'sim-builder', 'status' => 'published', 'published_at' => now()]),
-                'domain' => Storefront::firstOrCreate(['business_id' => $biz->id],
-                    ['subdomain' => 'sim-domain', 'custom_domain' => 'shop.example.test',
-                        'domain_status' => 'pending_dns', 'status' => 'published', 'published_at' => now()]),
-                'woo' => IntegrationConnection::firstOrCreate(
-                    ['business_id' => $biz->id, 'platform' => 'woo'],
-                    ['site_url' => 'https://woo.example.test', 'status' => 'paused',
-                        'public_token' => Str::random(32)]),
-                'custom_api', 'zero' => ApiKey::firstOrCreate(['business_id' => $biz->id],
-                    ['key_hash' => hash('sha256', Str::random(48)), 'label' => 'Simulation (dummy)']),
-                default => null, // first_time: nothing set up, on purpose
-            };
+            $this->repairCase($key, $biz);
         }
 
         // The dev seeders create staff/tenant users with the weak dev
         // password; on a public subdomain every account gets the
         // simulation password instead.
         User::query()->get()->each(fn ($u) => $u->forceFill(['password' => $password])->save());
+    }
+
+    /** Idempotent case repair (also fixes simulation data seeded earlier). */
+    public function repairCase(string $key, Business $biz): void
+    {
+        $svc = app(\App\Services\StorefrontService::class);
+        if ($key === 'builder' || $key === 'domain') {
+            $sf = Storefront::firstOrCreate(['business_id' => $biz->id],
+                $key === 'builder'
+                    ? ['subdomain' => 'sim-builder', 'status' => 'published', 'published_at' => now()]
+                    : ['subdomain' => 'sim-domain', 'custom_domain' => 'shop.example.test',
+                        'domain_status' => 'pending_dns', 'status' => 'published', 'published_at' => now()]);
+            $sf = $svc->ensureFor($biz->id); // branding + root page invariant
+            $root = $sf->rootPage();
+            if ($root && empty($root->published_blocks)) {
+                $root->update(['published_blocks' => $root->draft_blocks, 'status' => 'live', 'published_at' => now()]);
+            }
+            if ($key === 'builder' && ! \App\Models\Product::where('business_id', $biz->id)->exists()) {
+                foreach ([['Sim Cotton Kurti', 990, 18], ['Sim Georgette Saree', 2150, 12], ['Sim Cotton Orna', 590, 0]] as [$name, $price, $stock]) {
+                    \App\Models\Product::create(['business_id' => $biz->id, 'name' => $name,
+                        'sku' => 'SIM-'.Str::upper(Str::random(6)), 'price' => $price, 'stock_qty' => $stock,
+                        'is_active' => true, 'manage_stock' => true]);
+                }
+            }
+        } elseif ($key === 'woo') {
+            $conn = IntegrationConnection::firstOrCreate(
+                ['business_id' => $biz->id, 'platform' => 'woo'],
+                ['site_url' => 'https://woo.example.test', 'status' => 'active', 'public_token' => Str::random(32)]);
+            // Stored 'paused' from the old seed read as paused forever.
+            $conn->update(['status' => 'active', 'site_url' => $conn->site_url ?: 'https://woo.example.test']);
+        } elseif ($key === 'custom_api' || $key === 'zero') {
+            $apiKey = ApiKey::firstOrCreate(['business_id' => $biz->id],
+                ['key_hash' => hash('sha256', Str::random(48)), 'label' => 'Storefront Connect Website']);
+            if ($apiKey->label === 'Simulation (dummy)') {
+                $apiKey->update(['label' => 'Storefront Connect Website']);
+            }
+        }
+        // first_time: nothing set up, on purpose
     }
 }

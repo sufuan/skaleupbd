@@ -19,9 +19,11 @@ export function hasModulePermission(permissions, moduleKey, isOwnerOrAdmin = fal
 }
 
 export function shouldShowFirstTimeCreateStorefront({ sfMenu, storeSetup }) {
-    if (sfMenu && sfMenu.hasStore === false) return true;
-    if (storeSetup && storeSetup.complete === false && sfMenu?.hasStore !== true) return true;
-    return false;
+    // The server's storeSetup is the truth when present (Woo/API shops
+    // have no hosted store but are NOT first-time); sfMenu is only a
+    // fallback when storeSetup is missing entirely.
+    if (storeSetup) return storeSetup.complete === false;
+    return sfMenu?.hasStore === false;
 }
 
 export function computeSellerHeroMetrics({ my = {}, ov = {}, billing = null, courierSuccess = null, prod = {} } = {}) {
@@ -281,7 +283,7 @@ export function buildSellerSetupChecklist({ sfMenu, storeSetup, ops, billing, ov
             {
                 key: 'storefront',
                 label: 'Create your storefront or connect website',
-                done: Boolean(sfMenu?.hasStore && storeSetup?.complete !== false),
+                done: storeSetup ? storeSetup.complete === true : Boolean(sfMenu?.hasStore),
                 href: '/storefront/wizard',
                 cta: 'Set up store',
             },

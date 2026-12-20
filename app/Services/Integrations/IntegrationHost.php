@@ -33,6 +33,24 @@ class IntegrationHost
     }
 
     /**
+     * The one displayed connection status. 'paused' is a DERIVED
+     * zero-points state, never a stored truth: disabled stays
+     * disabled, zero points pauses everything else, and a row stored
+     * as paused (old seed/data) is active again once points exist.
+     */
+    public function effectiveStatus(?string $stored, int $businessId): string
+    {
+        if ($stored === 'disabled') {
+            return 'disabled';
+        }
+        if (! $this->hasPoints($businessId)) {
+            return 'paused';
+        }
+
+        return $stored === 'paused' || ! $stored ? 'active' : $stored;
+    }
+
+    /**
      * The shop this request is about, resolved the same way every
      * other shop page resolves it (ShopContext): the seller's own
      * business, or — for a platform admin inside view-as-seller —

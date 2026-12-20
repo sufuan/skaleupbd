@@ -143,7 +143,10 @@ class StorefrontPublicController extends Controller
                 $resolved['image'] = '/storage/'.$props['image'];
             }
             if ($type === 'info') {
-                $resolved['lines'] = $this->infoLines($sf);
+                $text = trim((string) ($props['text'] ?? ''));
+                $resolved['lines'] = $text !== ''
+                    ? [trim((! empty($props['title']) ? $props['title'].' — ' : '').$text)]
+                    : $this->infoLines($sf);
             }
             if ($type === 'countdown') {
                 // ends_at is the Dhaka wall clock the seller picked.

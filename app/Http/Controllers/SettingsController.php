@@ -65,7 +65,7 @@ class SettingsController extends Controller
         // mirrors WooConnectController's own derivation.
         $wooConn = $biz > 0 ? \App\Models\IntegrationConnection::forBusiness($biz)->where('platform', 'woo')->first() : null;
         $wooSummary = $wooConn ? [
-            'status' => $wooConn->status !== 'disabled' && ! app(\App\Services\Integrations\IntegrationHost::class)->hasPoints($biz) ? 'paused' : $wooConn->status,
+            'status' => app(\App\Services\Integrations\IntegrationHost::class)->effectiveStatus($wooConn->status, $biz),
             'site_url' => $wooConn->site_url,
             'last_event_at' => $wooConn->last_event_at ? DhakaTime::fmt($wooConn->last_event_at, 'd M Y, h:i A') : null,
         ] : null;

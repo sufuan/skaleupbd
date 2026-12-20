@@ -158,7 +158,6 @@ class WebhookSettingsController extends Controller
             return ['configured' => false, 'top_up_url' => $topUp];
         }
 
-        $paused = $c->status !== 'disabled' && ! $this->host->hasPoints($businessId);
 
         $waiting = IntegrationEvent::query()
             ->where('connection_id', $c->id)->where('direction', 'out')->whereIn('status', ['received', 'failed'])->count();
@@ -179,7 +178,7 @@ class WebhookSettingsController extends Controller
         return [
             'configured' => true,
             'url' => $c->webhook_url,
-            'status' => $paused ? 'paused' : $c->status,
+            'status' => $this->host->effectiveStatus($c->status, $businessId),
             'secret_last4' => $c->webhook_secret_last4,
             'last_success_at' => $c->last_success_at?->toIso8601String(),
             'last_error' => $c->last_error,

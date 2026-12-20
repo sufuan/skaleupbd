@@ -197,8 +197,9 @@ export default function Setup({
     callCenter = null,
     sf = {},
     apiEndpoint = '',
-    businessPublicId = 'biz_scalenow_01',
-    defaultDomainTarget = 'shops.scalenowbd.com',
+    businessPublicId = '',
+    defaultDomainTarget = '',
+    domains = [],
 }) {
     const pageProps = usePage().props || {};
     const isLocked = isFirstTimeSellerLocked({
@@ -235,8 +236,11 @@ export default function Setup({
 
     const origin = typeof window !== 'undefined' ? window.location.origin : 'https://app.scalenowbd.com';
     const resolvedEndpoint = apiEndpoint || `${origin}/api/external/v1/orders`;
-    const resolvedShop = shopName || pageProps.business?.name || 'Ruposhi Fashion BD';
-    const txtToken = sf.domainVerificationToken || 'scalenow-verify=sn_84f2a91c3e';
+    const resolvedShop = shopName || pageProps.business?.name || '';
+    const domainRow = (Array.isArray(domains) ? domains : []).find(
+        (d) => domainInfo && String(d.domain || '').replace(/^www\./, '') === String(domainInfo.domain || '').replace(/^www\./, ''),
+    ) || null;
+    const txtToken = domainRow?.txtValue || sf.domainTxtToken || '';
 
     const snippets = useMemo(
         () => buildCustomCodeSnippets({ endpoint: resolvedEndpoint, businessPublicId, secretKey }),
@@ -390,15 +394,24 @@ export default function Setup({
     const runApiConnectionTest = (simulateError = false) => {
         setApiTestStatus('testing');
         setApiTestMessage('');
-        setTimeout(() => {
-            if (simulateError) {
+        router.post('/storefront/connect/test-order', { simulate_error: simulateError ? 'key_wrong' : null }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: (pg) => {
+                const err = pg?.props?.flash?.error;
+                if (err) {
+                    setApiTestStatus('key_wrong');
+                    setApiTestMessage(err);
+                } else {
+                    setApiTestStatus('connected');
+                    setApiTestMessage(pg?.props?.flash?.success || t('Test order received. Your connection key works.'));
+                }
+            },
+            onError: () => {
                 setApiTestStatus('key_wrong');
-                setApiTestMessage(t('The test request returned 401 Unauthorized. Check your Bearer secret key.'));
-            } else {
-                setApiTestStatus('connected');
-                setApiTestMessage(t('Test order #WEB-TEST-01 received cleanly! Your website is connected.'));
-            }
-        }, 550);
+                setApiTestMessage(t('The test did not go through. Please try again.'));
+            },
+        });
     };
 
     // Case 4: Custom Domain validation & DNS steps
@@ -410,31 +423,50 @@ export default function Setup({
             setDomainError({ code: check.code, message: check.message });
             return;
         }
-        setDomainInfo(check);
-        setDnsStage('records');
-        setDnsCheckAttempts(0);
+        router.post('/storefront/domains', { domain: check.domain }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: (pg) => {
+                const err = pg?.props?.flash?.error;
+                if (err) {
+                    setDomainError({ code: 'dns_not_ready', message: err });
+                    return;
+                }
+                setDomainInfo(check);
+                setDnsStage('records');
+                setDnsCheckAttempts(0);
+            },
+            onError: (errors) => setDomainError({ code: 'dns_not_ready', message: Object.values(errors || {})[0] || t('That domain could not be saved.') }),
+        });
     };
 
     const checkDnsRecords = (forceError = false) => {
+        if (forceError) {
+            // Explicitly labelled preview button only.
+            setDnsStage('not_ready');
+            return;
+        }
+        if (!domainRow) {
+            setDnsStage('not_ready');
+            return;
+        }
+        if (domainRow.status === 'active') {
+            setDnsStage('live');
+            return;
+        }
         setDnsStage('checking');
-        setTimeout(() => {
-            if (forceError) {
-                setDnsStage('not_ready');
-                return;
-            }
-            const nextAttempt = dnsCheckAttempts + 1;
-            setDnsCheckAttempts(nextAttempt);
-            if (nextAttempt === 1 && !domainInfo?.verifiedOnce) {
-                // Show realistic verification progression directly to Verified -> SSL -> Live
-                setDnsStage('verified');
-                setTimeout(() => {
-                    setDnsStage('ssl');
-                    setTimeout(() => setDnsStage('live'), 450);
-                }, 450);
-            } else {
-                setDnsStage('live');
-            }
-        }, 500);
+        setDnsCheckAttempts(dnsCheckAttempts + 1);
+        router.post(`/storefront/domains/${domainRow.id}/verify`, {}, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: (pg) => {
+                const err = pg?.props?.flash?.error;
+                const row = (pg?.props?.domains || []).find((d) => d.id === domainRow.id);
+                if (err) setDnsStage('not_ready');
+                else setDnsStage(row?.status === 'active' ? 'live' : 'verified');
+            },
+            onError: () => setDnsStage('not_ready'),
+        });
     };
 
     const selectedCaseObj = STOREFRONT_CASES.find((c) => c.id === activeCase) || null;
@@ -1146,11 +1178,11 @@ export default function Setup({
                                             <div className="sf-dns-kv">
                                                 <span className="sf-muted sf-xs">{t('Target / Value')}</span>
                                                 <div className="sf-copy-inline">
-                                                    <code className="sf-code-inline" dir="ltr">{domainInfo.isApex ? '103.191.240.42' : defaultDomainTarget}</code>
+                                                    <code className="sf-code-inline" dir="ltr">{domainInfo.isApex ? (sf.serverIp || '') : defaultDomainTarget}</code>
                                                     <button
                                                         type="button"
                                                         className="sn-btn sn-btn-ghost sn-btn-xs"
-                                                        onClick={() => copyText('cn-v', domainInfo.isApex ? '103.191.240.42' : defaultDomainTarget)}
+                                                        onClick={() => copyText('cn-v', domainInfo.isApex ? (sf.serverIp || '') : defaultDomainTarget)}
                                                     >
                                                         {copiedKey === 'cn-v' ? <Check size={13} /> : <Copy size={13} />}
                                                     </button>
@@ -1178,8 +1210,8 @@ export default function Setup({
                                         <div>
                                             <strong>
                                                 {dnsStage === 'checking' && t('Checking DNS records at your domain provider...')}
-                                                {dnsStage === 'verified' && t('DNS verified! Issuing your free HTTPS SSL certificate...')}
-                                                {dnsStage === 'ssl' && t('SSL certificate active! Activating your custom domain...')}
+                                                {dnsStage === 'verified' && t('DNS verified. Our team will now connect your domain — it will show active in Store Settings.')}
+                                                {dnsStage === 'ssl' && t('DNS verified. Our team will now connect your domain.')}
                                                 {dnsStage === 'live' && t('Domain verified & SSL active — ready for your store!')}
                                             </strong>
                                             <p style={{ margin: '3px 0 0' }}>

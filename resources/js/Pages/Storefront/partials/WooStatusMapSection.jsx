@@ -68,8 +68,10 @@ export default function WooStatusMapSection({ t }) {
         setMessage(null);
         const r = await load(true);
         setRefreshing(false);
-        if (r.ok && r.json.fetched === false) {
-            setMessage(t('Could not fetch statuses from your store just now. Showing the last saved list.'));
+        if (!r.ok) {
+            setMessage({ type: 'error', text: r.json.message || t('Could not fetch statuses from your store just now.') });
+        } else if (r.json.fetched === false) {
+            setMessage({ type: 'error', text: t('Could not fetch statuses from your store just now. Showing the last saved list.') });
         }
     };
 
@@ -79,14 +81,14 @@ export default function WooStatusMapSection({ t }) {
         const r = await call('PUT', '/status-map', { inboundMap, pushMap });
         setBusy(false);
         if (r.ok) {
-            setMessage(t('Status map saved.'));
+            setMessage({ type: 'ok', text: t('Status map saved.') });
             load();
         } else {
-            setMessage(r.json.message || t('Something went wrong. Please try again.'));
+            setMessage({ type: 'error', text: r.json.message || t('Something went wrong. Please try again.') });
         }
     };
 
-    if (!data) return null;
+    if (!data || data.connected === false) return null;
 
     const storeStatuses = data.storeStatuses ?? [];
     const ourStatuses = data.ourStatuses ?? [];
@@ -214,9 +216,11 @@ export default function WooStatusMapSection({ t }) {
                             <span>{busy ? t('Saving...') : t('Save status mapping')}</span>
                         </button>
                         {message && (
-                            <span className="sf-saved-txt">
-                                <CheckCircle2 size={14} strokeWidth={2.2} aria-hidden="true" />
-                                <span>{message}</span>
+                            <span className={message.type === 'error' ? 'sf-txt-danger' : 'sf-saved-txt'} role={message.type === 'error' ? 'alert' : 'status'}>
+                                {message.type === 'error'
+                                    ? <AlertTriangle size={14} strokeWidth={2.2} aria-hidden="true" />
+                                    : <CheckCircle2 size={14} strokeWidth={2.2} aria-hidden="true" />}
+                                <span>{message.text}</span>
                             </span>
                         )}
                     </div>

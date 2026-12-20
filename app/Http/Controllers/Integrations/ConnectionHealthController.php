@@ -79,12 +79,13 @@ final class ConnectionHealthController extends Controller
             ->count();
 
         // Connection-level status string the UI should show in plain words.
-        $statusLabel = $this->statusLabel($conn, $hasPoints);
+        $effective = $host->effectiveStatus($conn->status, $businessId);
+        $statusLabel = $this->statusLabel($conn, $effective);
 
         return response()->json([
             'connection_id'    => $conn->id,
             'type'             => $conn->platform,
-            'status'           => $conn->status,
+            'status'           => $effective,
             'status_label'     => $statusLabel,
             'has_points'       => $hasPoints,
             'last_event_at'    => $conn->last_event_at,
@@ -103,30 +104,21 @@ final class ConnectionHealthController extends Controller
 
     // -------------------------------------------------------------------------
 
-    private function statusLabel(IntegrationConnection $conn, bool $hasPoints): string
+    private function statusLabel(IntegrationConnection $conn, string $effective): string
     {
-        if (! $hasPoints) {
-            return 'paused';          // No points — our side is disconnected.
-        }
-        // The connection status vocabulary is active / pending / failed /
-        // degraded / disabled / paused — there is no 'error' status, so
-        // checking for it let failed (and disabled/pending) connections
-        // fall through to the card's green "active" rendering.
-        if ($conn->status === 'failed' || $conn->status === 'error') {
+        // $effective already applies the one rule (IntegrationHost):
+        // disabled stays disabled, zero points pauses, stored paused
+        // with points is active. There is no 'error' stored status.
+        if ($effective === 'failed' || $effective === 'error') {
             return 'error';
         }
-        if ($conn->status === 'disabled') {
-            return 'disabled';
-        }
-        if ($conn->status === 'pending') {
-            return 'pending';
+        if (in_array($effective, ['disabled', 'pending', 'paused'], true)) {
+            return $effective;
         }
         if (($conn->failure_count ?? 0) >= 3) {
-            return 'degraded';        // Repeated failures but not fully errored.
+            return 'degraded';
         }
-        if ($conn->status === 'active') {
-            return 'active';
-        }
-        return $conn->status ?? 'unknown';
+
+        return $effective ?: 'unknown';
     }
 }

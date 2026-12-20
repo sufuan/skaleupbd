@@ -46,7 +46,11 @@ class SimulationShopController extends Controller
 
             return $response;
         }
-        $response = response($response);
+        // response($response) would stringify a real Response (raw
+        // headers in the body) and reset its status to 200.
+        if (! $response instanceof \Symfony\Component\HttpFoundation\Response) {
+            $response = response($response);
+        }
         $html = (string) $response->getContent();
         $html = preg_replace('#(href|action)="/(?!css/|js/|storage/|build/|shop/)#', '$1="'.$prefix.'/', $html);
         $html = str_replace(['href="'.$prefix.'/"', 'action="'.$prefix.'/"'], ['href="'.$prefix.'"', 'action="'.$prefix.'"'], $html);

@@ -251,7 +251,6 @@ class WooConnectController extends Controller
             return ['configured' => false];
         }
 
-        $paused = $conn->status !== 'disabled' && ! $this->host->hasPoints($businessId);
 
         // Count unprocessed inbound events.
         $pendingIn = DB::table('integration_events')
@@ -273,7 +272,7 @@ class WooConnectController extends Controller
 
         return [
             'configured'    => true,
-            'status'        => $paused ? 'paused' : $conn->status,
+            'status'        => $this->host->effectiveStatus($conn->status, $businessId),
             'site_url'      => $conn->site_url,
             'last_event_at' => $conn->last_event_at?->toIso8601String(),
             'last_order_at' => $lastOrderAt ? \Carbon\Carbon::parse($lastOrderAt, 'UTC')->toIso8601String() : null,

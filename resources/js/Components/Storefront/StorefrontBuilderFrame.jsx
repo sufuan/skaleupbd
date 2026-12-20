@@ -61,6 +61,9 @@ const StorefrontBuilderFrame = forwardRef(function StorefrontBuilderFrame(
         hydrate(payload) {
             iframeRef.current?.contentWindow?.postMessage({ type: 'scalenow:hydrate', payload }, '*');
         },
+        ack(action, ok, message = '') {
+            iframeRef.current?.contentWindow?.postMessage({ type: 'scalenow:ack', action, ok, message }, '*');
+        },
     }));
 
     useEffect(() => {
@@ -112,7 +115,7 @@ export default StorefrontBuilderFrame;
  * Product Detail with Variants & Stock-0 block, Cart, COD Checkout, Order Tracking)
  * in Desktop or Mobile viewport right inside the dashboard.
  */
-export function CustomerShopModal({ open, onClose, storeName, storeUrl, slug, themeColor, products, setup }) {
+export function CustomerShopModal({ open, onClose, storeName, storeUrl, slug, themeColor, products, setup, design }) {
     const [device, setDevice] = useState('desktop');
 
     useEffect(() => {
@@ -127,11 +130,12 @@ export function CustomerShopModal({ open, onClose, storeName, storeUrl, slug, th
     if (!open) return null;
 
     const hydration = {
-        storeName: storeName || 'Ruposhi Fashion BD',
-        slug: slug || 'ruposhi-fashion',
+        storeName: storeName || '',
+        slug: slug || '',
         themeColor: themeColor || '#411550',
-        ...(Array.isArray(products) && products.length > 0 ? { products } : {}),
+        products: Array.isArray(products) ? products : [],
         ...(setup ? { setup } : {}),
+        ...(design ? { design } : {}),
         screen: 'customer',
     };
 

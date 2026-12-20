@@ -18,7 +18,7 @@ import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import { BUILDER_THEMES } from '@/lib/storefrontAdmin';
 
-export default function Pages({ sf = {}, pages = [] }) {
+export default function Pages({ sf = {}, pages = [], shopName = '', themeColor = '', products = [], setup = null }) {
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState('');
     const [template, setTemplate] = useState('noksha');
@@ -34,11 +34,13 @@ export default function Pages({ sf = {}, pages = [] }) {
         if (!name.trim()) return;
         setBusy(true);
         router.post('/storefront/pages', { name: name.trim(), template }, {
-            onFinish: () => {
-                setBusy(false);
-                setName('');
-                setCreating(false);
+            onSuccess: (pg) => {
+                if (!pg?.props?.flash?.error) {
+                    setName('');
+                    setCreating(false);
+                }
             },
+            onFinish: () => setBusy(false),
         });
     };
 
@@ -359,9 +361,13 @@ export default function Pages({ sf = {}, pages = [] }) {
             <CustomerShopModal
                 open={Boolean(previewPage)}
                 onClose={() => setPreviewPage(null)}
-                storeName={previewPage?.name || sf.subdomain || 'Ruposhi Fashion BD'}
+                storeName={shopName || sf.subdomain || ''}
                 storeUrl={previewPage?.url || sf.subdomainUrl}
-                slug={sf.subdomain || 'ruposhi-fashion'}
+                slug={sf.subdomain || ''}
+                themeColor={themeColor}
+                products={products}
+                design={previewPage?.design || null}
+                setup={setup}
             />
         </AppLayout>
     );

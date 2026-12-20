@@ -65,6 +65,8 @@ export default function Connect({
     const [rotateConfirm, setRotateConfirm] = useState(false);
     const [testState, setTestState] = useState(() => (Array.isArray(apiOrders) && apiOrders.length > 0 ? 'connected' : 'waiting'));
     const [testErrorCode, setTestErrorCode] = useState(null);
+    const [testErrorMessage, setTestErrorMessage] = useState('');
+    const [testSuccessMessage, setTestSuccessMessage] = useState('');
 
     useEffect(() => {
         const qs = String(page.url || '').split('?')[1] || '';
@@ -75,7 +77,7 @@ export default function Connect({
     const apiEndpoint = typeof endpoint === 'string' && endpoint.startsWith('http')
         ? endpoint
         : 'https://app.scalenowbd.com/api/external/v1/orders';
-    const bizId = businessPublicId || 'biz_ruposhi_8841';
+    const bizId = businessPublicId || '';
     const displayKey = freshKey || (apiKey?.last4 ? `sn_live_••••••••••••••••${apiKey.last4}` : '');
 
     const snippets = useMemo(
@@ -89,7 +91,7 @@ export default function Connect({
 
     const handoffPack = useMemo(
         () => buildDeveloperHandoffPack({
-            shopName: sf?.subdomain || 'Ruposhi Fashion BD',
+            shopName: sf?.subdomain || '',
             endpoint: apiEndpoint,
             businessPublicId: bizId,
             secretKey: freshKey || `sn_live_••••••••${apiKey?.last4 || 'key'}`,
@@ -135,18 +137,27 @@ export default function Connect({
     const runTestWebsite = (simulateKeyError = false) => {
         setTestState('testing');
         setTestErrorCode(null);
+        setTestErrorMessage('');
+        setTestSuccessMessage('');
         router.post('/storefront/connect/test-order', { simulate_error: simulateKeyError ? 'key_wrong' : null }, {
             preserveScroll: true,
-            onFinish: () => {
-                setTimeout(() => {
-                    if (simulateKeyError) {
-                        setTestState('error');
-                        setTestErrorCode('key_wrong');
-                    } else {
-                        setTestState('connected');
-                        setTestErrorCode(null);
-                    }
-                }, 450);
+            preserveState: true,
+            onSuccess: (pg) => {
+                const err = pg?.props?.flash?.error;
+                if (err) {
+                    setTestState('error');
+                    setTestErrorCode('key_wrong');
+                    setTestErrorMessage(err);
+                } else {
+                    setTestState('connected');
+                    setTestErrorCode(null);
+                    setTestSuccessMessage(pg?.props?.flash?.success || '');
+                }
+            },
+            onError: () => {
+                setTestState('error');
+                setTestErrorCode('key_wrong');
+                setTestErrorMessage(t('The test did not go through. Please try again.'));
             },
         });
     };
@@ -416,7 +427,7 @@ export default function Connect({
                                 <div className="sf-status-callout is-ok" role="status">
                                     <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
                                     <span>
-                                        {t('Website connected — orders are flowing into your Scalenow Bd dashboard.')}
+                                        {testSuccessMessage || t('Website connected — orders are flowing into your Scalenow Bd dashboard.')}
                                         {apiKey?.last_used_at ? ` · ${t('Last used')}: ${apiKey.last_used_at}` : ''}
                                     </span>
                                 </div>
@@ -427,7 +438,7 @@ export default function Connect({
                                     <AlertTriangle size={17} strokeWidth={2} aria-hidden="true" />
                                     <div>
                                         <strong>{t(errGuide.title)}</strong>
-                                        <div className="sf-sm" style={{ marginTop: 2 }}>{t(errGuide.detail)}</div>
+                                        <div className="sf-sm" style={{ marginTop: 2 }}>{testErrorMessage || t(errGuide.detail)}</div>
                                         <ul className="sf-error-steps">
                                             {errGuide.nextSteps.map((step, i) => (
                                                 <li key={i}>{t(step)}</li>

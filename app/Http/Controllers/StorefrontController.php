@@ -72,6 +72,49 @@ class StorefrontController extends Controller
         ];
     }
 
+    /** Real live inventory for the builder / customer preview.
+     *  Empty stays empty - the builder must never show samples. */
+    private function builderProducts(Storefront $sf): array
+    {
+        $pub = app(StorefrontPublicController::class);
+        $cats = ProductCategory::where('business_id', $sf->business_id)->pluck('name', 'id');
+
+        return Product::where('business_id', $sf->business_id)->where('is_active', true)
+            ->orderBy('name')->get()->map(function ($pr) use ($pub, $cats) {
+                $vm = $pub->productVm($pr);
+
+                return ['id' => $pr->id, 'name' => $pr->name, 'sku' => $pr->sku,
+                    'category' => (string) ($cats[$pr->category_id] ?? ''),
+                    'price' => $vm['effective'], 'retail' => $vm['price'],
+                    'discount' => $vm['has_offer'] ? $vm['effective'] : '',
+                    'stock' => $vm['available_qty'] ?? (int) $pr->stock_qty,
+                    'images' => $vm['gallery'],
+                    'descriptionHtml' => (string) ($vm['long'] ?: $vm['short'])];
+            })->all();
+    }
+
+    private function shopName(Storefront $sf): string
+    {
+        return trim((string) ($sf->branding['display_name'] ?? ''))
+            ?: (string) (\App\Models\Business::where('id', $sf->business_id)->value('name') ?? '');
+    }
+
+    private function builderSetup(Storefront $sf): array
+    {
+        $b = (array) $sf->branding;
+
+        return ['deliveryInside' => (string) $sf->deliveryInside(), 'deliveryOutside' => (string) $sf->deliveryOutside(),
+            'phone' => (string) ($b['contact_phone'] ?? ''), 'whatsapp' => (string) ($b['whatsapp'] ?? ''),
+            'bkash' => '', 'nagad' => ''];
+    }
+
+    private function rootEditUrl(Storefront $sf): ?string
+    {
+        $root = $sf->rootPage();
+
+        return $root ? '/storefront/pages/'.$root->id.'/edit' : null;
+    }
+
     private const LOCK_MESSAGE = 'Your shop address unlocks after your first pack payment is confirmed. Buy a points pack to unlock it.';
 
     // ------------------------------------------------------------- overview
@@ -97,6 +140,12 @@ class StorefrontController extends Controller
             'livePageCount' => $sf->pages()->where('status', 'live')->count(),
             'viewsTotal' => $viewsTotal,
             'shopUrl' => $root?->publicUrl($sf) ?? $sf->subdomainUrl(),
+            'rootEditUrl' => $this->rootEditUrl($sf),
+            'shopName' => $this->shopName($sf),
+            'themeColor' => (string) ($sf->branding['theme_color'] ?? '#411550'),
+            'products' => $this->builderProducts($sf),
+            'design' => $root?->draft_blocks['design'] ?? null,
+            'setup' => $this->builderSetup($sf),
         ]);
     }
 
@@ -354,6 +403,9 @@ class StorefrontController extends Controller
             'onboarding' => ['step' => (int) $ob->step, 'payload' => (array) $ob->payload],
             'presetColors' => StorefrontService::PRESET_COLORS,
             'state' => $this->svc->menuState($sf->business_id),
+            'products' => $this->builderProducts($sf),
+            'setup' => $this->builderSetup($sf),
+            'themeColor' => (string) ($branding['theme_color'] ?? '#411550'),
         ]);
     }
 
@@ -362,7 +414,7 @@ class StorefrontController extends Controller
     {
         $sf = $this->sf($request);
         $data = $request->validate([
-            'step' => ['required', 'integer', 'min:0', 'max:3'],
+            'step' => ['required', 'integer', 'min:0', 'max:7'],
             'payload' => ['nullable', 'array'],
         ]);
         $payload = (array) ($data['payload'] ?? []);
@@ -385,12 +437,13 @@ class StorefrontController extends Controller
     {
         $sf = $this->sf($request);
         $data = $request->validate([
-            'template' => ['required', 'string', 'in:single,store,offer'],
+            'template' => ['required', 'string', 'in:'.implode(',', StorefrontService::TEMPLATES)],
             'name' => ['required', 'string', 'max:60'],
             'logo' => ['nullable', 'string', 'max:300'],
             'color' => ['required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'slug' => ['required', 'string', 'max:30'],
-            'agree' => ['required', 'boolean'],
+            'agree' => ['nullable', 'boolean'],
+            'design' => ['nullable', 'array'],
         ]);
         $res = $this->svc->wizardPublish($sf->business_id, $data);
         if (! $res['ok']) {
@@ -403,12 +456,23 @@ class StorefrontController extends Controller
     public function wizardDone(Request $request)
     {
         $sf = $this->sf($request);
-        abort_unless($sf->subdomain, 404);
+        if (! $sf->subdomain && $sf->domain_status !== 'active') {
+            return redirect('/storefront/wizard');
+        }
         $page = $sf->rootPage();
+        if ($sf->status !== 'published' || ! $page || empty($page->published_blocks)) {
+            return redirect('/storefront/pages');
+        }
 
         return Inertia::render('Storefront/Published', [
             'sf' => $this->view($request, $sf),
-            'url' => $page?->publicUrl($sf) ?? $sf->subdomainUrl(),
+            'url' => $page->publicUrl($sf) ?? $sf->subdomainUrl(),
+            'rootEditUrl' => $this->rootEditUrl($sf),
+            'shopName' => $this->shopName($sf),
+            'themeColor' => (string) ($sf->branding['theme_color'] ?? '#411550'),
+            'products' => $this->builderProducts($sf),
+            'design' => $page->published_blocks['design'] ?? null,
+            'setup' => $this->builderSetup($sf),
         ]);
     }
 
@@ -462,6 +526,7 @@ class StorefrontController extends Controller
             'hasUnpublishedChanges' => $p->hasUnpublishedChanges(),
             'publishedAt' => DhakaTime::fmt($p->published_at, 'd M Y, h:i A'),
             'updated' => DhakaTime::fmt($p->updated_at, 'd M, h:i A'),
+            'design' => $p->draft_blocks['design'] ?? null,
         ];
     }
 
@@ -474,18 +539,22 @@ class StorefrontController extends Controller
             'pages' => $sf->pages()->orderBy('sort')->orderBy('id')->get()
                 ->map(fn ($p) => $this->pageView($sf, $p))->all(),
             'state' => $this->svc->menuState($sf->business_id),
+            'shopName' => $this->shopName($sf),
+            'themeColor' => (string) ($sf->branding['theme_color'] ?? '#411550'),
+            'products' => $this->builderProducts($sf),
+            'setup' => $this->builderSetup($sf),
         ]);
     }
 
     public function createPage(Request $request)
     {
         $sf = $this->sf($request);
-        if (empty($sf->subdomain)) {
-            return back()->with('error', __('Create your store first - the wizard sets your shop link.'));
+        if (empty($sf->subdomain) && $sf->domain_status !== 'active') {
+            return redirect('/storefront/wizard')->with('error', __('Create your store first - the wizard sets your shop link.'));
         }
         $data = $request->validate([
             'name' => ['required', 'string', 'min:2', 'max:60'],
-            'template' => ['required', 'string', 'in:single,store,offer'],
+            'template' => ['required', 'string', 'in:'.implode(',', StorefrontService::TEMPLATES)],
         ]);
         $page = $this->svc->createPage($sf, trim($data['name']), $data['template']);
 
@@ -588,18 +657,30 @@ class StorefrontController extends Controller
             ],
             'presetColors' => StorefrontService::PRESET_COLORS,
             'previewUrl' => '/storefront/pages/'.$p->id.'/preview',
-            'products' => Product::where('business_id', $sf->business_id)->where('is_active', true)
-                ->orderBy('name')->get()->map(fn ($pr) => ['id' => $pr->id, 'name' => $pr->name,
-                    'price' => (float) $pr->effectivePrice(), 'stock' => (int) $pr->stock_qty])->all(),
+            'products' => $this->builderProducts($sf),
+            'setup' => $this->builderSetup($sf),
         ]);
     }
 
     public function saveDraft(Request $request, int $page)
     {
         $p = $this->ownPage($request, $page);
-        $data = $request->validate(['blocks' => ['required', 'array']]);
-        $p->draft_blocks = $this->svc->sanitizePageBlocks($data['blocks']);
+        $data = $request->validate(['blocks' => ['nullable', 'array'], 'design' => ['nullable', 'array']]);
+        $blocks = is_array($data['design'] ?? null)
+            ? $this->svc->builderDesignToBlocks($data['design'], $this->shopName($p->storefront))
+            : $this->svc->sanitizePageBlocks($data['blocks'] ?? []);
+        if ($this->svc->isCatastrophicBlocks($blocks)) {
+            // Never let a broken payload empty a seller's page.
+            return response()->json(['ok' => false, 'message' => 'This design has no visible sections, so nothing was saved.'], 422);
+        }
+        $p->draft_blocks = $blocks;
+        if (in_array($blocks['theme'] ?? '', StorefrontService::TEMPLATES, true)) {
+            $p->template = $blocks['theme'];
+        }
         $p->save();
+        if (! empty($blocks['design'])) {
+            $this->svc->applyDesignSetup($p->storefront, $blocks['design']);
+        }
 
         return response()->json(['ok' => true, 'saved_at' => DhakaTime::fmt(now(), 'h:i A')]);
     }
@@ -607,6 +688,25 @@ class StorefrontController extends Controller
     public function publishPage(Request $request, int $page)
     {
         $p = $this->ownPage($request, $page);
+        if (is_array($request->input('design'))) {
+            $blocks = $this->svc->builderDesignToBlocks($request->input('design'), $this->shopName($p->storefront));
+            if ($this->svc->isCatastrophicBlocks($blocks)) {
+                return back()->with('error', __('This design has no visible sections, so nothing was published.'));
+            }
+            $p->draft_blocks = $blocks;
+            if (in_array($blocks['theme'] ?? '', StorefrontService::TEMPLATES, true)) {
+                $p->template = $blocks['theme'];
+            }
+            $p->save();
+            $this->svc->applyDesignSetup($p->storefront, $blocks['design'] ?? []);
+        }
+        if (preg_match('/^#[0-9a-fA-F]{6}$/', (string) $request->input('color', ''))) {
+            $sf = $p->storefront;
+            $b = (array) $sf->branding;
+            $b['theme_color'] = $this->svc->ensureContrast((string) $request->input('color'));
+            $sf->branding = $b;
+            $sf->save();
+        }
         $this->svc->publishChanges($p);
 
         return back()->with('success', __('Changes published. Your live page is updated.'));
@@ -716,7 +816,10 @@ HTML;
                 'logo' => ['nullable', 'string', 'max:300'],
                 'remove_logo' => ['nullable', 'boolean'],
             ]);
-            if ($err = $this->svc->storeNameError(trim($data['display_name']))) {
+            // The platform's OWN shop may carry the platform name;
+            // view-as into a seller shop gets no exemption.
+            $ownAdminShop = \App\Models\Business::where('id', $sf->business_id)->value('public_id') === \App\Support\ShopContext::ADMIN_SHOP;
+            if (! $ownAdminShop && $err = $this->svc->storeNameError(trim($data['display_name']))) {
                 return back()->with('error', $err);
             }
             $b['display_name'] = trim($data['display_name']);
@@ -752,7 +855,7 @@ HTML;
             if (! empty($data['capi_token'])) {
                 $b['capi_token_enc'] = Crypt::encryptString(trim($data['capi_token']));
             }
-        } elseif ($section === 'ordering') {
+        } elseif ($section === 'ordering' || $section === 'delivery') {
             $data = $request->validate([
                 'delivery_inside' => ['required', 'numeric', 'min:0', 'max:10000'],
                 'delivery_outside' => ['required', 'numeric', 'min:0', 'max:10000'],
@@ -782,12 +885,20 @@ HTML;
     public function setup(Request $request)
     {
         $biz = \App\Support\ShopContext::id($request);
-        if ($biz && $this->svc->storeSetupComplete($biz)) {
-            return redirect('/dashboard');
-        }
+        // Always render: a finished seller returns here to add another
+        // channel (the Overview buttons link here); bouncing him to
+        // the dashboard made those buttons dead.
+        $sf = $biz ? $this->svc->ensureFor($biz) : null;
 
         return Inertia::render('Storefront/Setup', [
-            'shopName' => (string) (\App\Models\Business::find($biz)?->name ?? ''),
+            'shopName' => $sf ? $this->shopName($sf) : (string) (\App\Models\Business::find($biz)?->name ?? ''),
+            'sf' => $sf ? $this->view($request, $sf) : [],
+            'businessPublicId' => (string) (\App\Models\Business::find($biz)?->public_id ?? ''),
+            'apiEndpoint' => url('/api/external/v1/orders'),
+            'defaultDomainTarget' => (string) config('storefront.cname_target'),
+            'domains' => $sf ? $sf->domains()->orderByDesc('is_primary')->orderBy('id')->get()
+                ->map(fn ($d) => ['id' => $d->id, 'domain' => $d->domain, 'status' => $d->status,
+                    'isPrimary' => (bool) $d->is_primary, 'txtValue' => $d->txt_token])->all() : [],
             // Call Center connect card (owner order 2026-12-08): the
             // option appears right here in setup; whether the seller
             // can use it depends on their pack.
@@ -874,6 +985,14 @@ HTML;
     public function connectTestOrder(Request $request)
     {
         $sf = $this->sf($request);
+        if ($request->input('simulate_error')) {
+            // The design's "wrong key" preview: a real server error,
+            // and NO order is created.
+            return back()->with('error', __('The test request was rejected: the connection key did not match. Check your key and try again.'));
+        }
+        if (! $this->connectionKey($sf->business_id)) {
+            return back()->with('error', __('Create your connection key first, then test your website.'));
+        }
         $product = Product::where('business_id', $sf->business_id)->where('is_active', true)->first();
         try {
             $order = app(\App\Services\OrderService::class)->create($sf->business_id, [

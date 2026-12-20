@@ -43,6 +43,7 @@ export default function Settings({
     const [logoUrl, setLogoUrl] = useState(identityIn.logoUrl || null);
     const [logoMsg, setLogoMsg] = useState('');
     const [savedSection, setSavedSection] = useState('');
+    const [sectionError, setSectionError] = useState('');
     const [copiedDns, setCopiedDns] = useState('');
 
     const identityForm = useForm({
@@ -82,10 +83,15 @@ export default function Settings({
         e.preventDefault();
         form.post('/storefront/settings', {
             preserveScroll: true,
-            onSuccess: () => {
-                setSavedSection(key);
-                setTimeout(() => setSavedSection(''), 2400);
+            onSuccess: (pg) => {
+                const err = pg?.props?.flash?.error;
+                setSectionError(err || '');
+                if (!err) {
+                    setSavedSection(key);
+                    setTimeout(() => setSavedSection(''), 2400);
+                }
             },
+            onError: (errors) => setSectionError(Object.values(errors || {})[0] || t('Not saved. Please check the form.')),
         });
     };
 
@@ -103,17 +109,13 @@ export default function Settings({
             });
             if (res.ok) {
                 const json = await res.json();
-                if (json.logoUrl) setLogoUrl(json.logoUrl);
+                if (json.url) setLogoUrl(json.url);
                 setLogoMsg(t('Logo updated'));
             } else {
-                const preview = URL.createObjectURL(file);
-                setLogoUrl(preview);
-                setLogoMsg(t('Logo updated'));
+                setLogoMsg(t('Logo was not uploaded. Please try another image.'));
             }
         } catch {
-            const preview = URL.createObjectURL(file);
-            setLogoUrl(preview);
-            setLogoMsg(t('Logo updated'));
+            setLogoMsg(t('Logo was not uploaded. Please try again.'));
         }
     };
 
@@ -160,6 +162,9 @@ export default function Settings({
                 </div>
 
                 {sf.domainLocked && <DomainLocked />}
+                {sectionError && (
+                    <div className="sf-alert sf-alert-danger" role="alert">{sectionError}</div>
+                )}
 
                 <div className="sf-settings-grid">
                     {/* 1. Shop Identity & Theme Color */}
@@ -312,7 +317,7 @@ export default function Settings({
                         <div className="sf-subdomain-banner">
                             <div>
                                 <div className="sf-muted sf-sm">{t('Free Scalenow Bd Subdomain')}</div>
-                                <strong dir="ltr">{sf.subdomainUrl || `https://${sf.subdomain || 'yourshop'}.${sf.platformDomain || 'scalenowbd.com'}`}</strong>
+                                <strong dir="ltr">{sf.subdomainUrl || t('Not set yet')}</strong>
                             </div>
                             <span className="sf-badge sf-badge-ok">{t('Free forever')}</span>
                         </div>
