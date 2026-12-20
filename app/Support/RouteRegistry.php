@@ -52,6 +52,7 @@ class RouteRegistry
         'messages.redirect' => ['public'],
         'pricing' => ['public'],
         'privacy-policy' => ['public'],
+        'courier.logo' => ['public'],
         'register' => ['public'],
         'register.store' => ['public'],
         'login' => ['public'],

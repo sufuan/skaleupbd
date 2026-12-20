@@ -146,7 +146,7 @@ class SettlementService
         // too: without this group the collected total cannot be reconciled
         // against delivered sales. The customer paid the seller directly, so
         // the money is already settled and no courier holds any of it.
-        $manualDelivered = Order::where('business_id', $businessId)->where('status', 'Delivered')->whereNull('courier_method_id')->get();
+        $manualDelivered = Order::where('business_id', $businessId)->where('status', 'Delivered')->where('is_history', false)->whereNull('courier_method_id')->get();
         if ($manualDelivered->isNotEmpty()) {
             $collected = round($manualDelivered->sum(fn (Order $o) => $o->codAmount()), 2);
             $row = ['method' => null, 'manual' => true, 'collected' => $collected, 'settled' => $collected,

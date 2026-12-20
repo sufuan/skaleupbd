@@ -177,7 +177,8 @@ class ReportsController extends Controller
 
     private function courierData(int $biz, Carbon $from, Carbon $to): array
     {
-        $orders = Order::where('business_id', $biz)->where('is_history', false)->whereNotNull('delivery_method')
+        $orders = Order::with('courierMethod')->where('business_id', $biz)->where('is_history', false)
+            ->where(fn ($q) => $q->whereNotNull('courier_method_id')->orWhereNotNull('delivery_method'))
             ->whereIn('status', ['Shipped', 'Delivered', 'Returned'])
             ->whereBetween('updated_at', [$from, $to])->get();
         $hist = OrderStatusHistory::whereIn('order_id', $orders->pluck('id'))
@@ -185,7 +186,13 @@ class ReportsController extends Controller
 
         // delivery_method is stored as "Label - Zone"; older rows used an
         // em-dash separator, so normalize before splitting on the hyphen.
-        $rows = $orders->groupBy(fn (Order $o) => trim(explode('-', str_replace('—', '-', (string) $o->delivery_method))[0]))
+        // Group by the booked connection when there is one, under the
+        // courier's real name (a renamed Pathao connection is still
+        // Pathao, and the design matches rows to connected couriers
+        // and logos by that name); manual couriers keep their own.
+        $rows = $orders->groupBy(fn (Order $o) => $o->courierMethod
+                ? ($o->courierMethod->courier_type === 'OTHERS' ? $o->courierMethod->label() : (\App\Models\CourierMethod::LABELS[$o->courierMethod->courier_type] ?? $o->courierMethod->label()))
+                : trim(explode('-', str_replace('—', '-', (string) $o->delivery_method))[0]))
             ->map(function ($g, $name) use ($hist) {
                 $sent = $g->count();
                 $del = $g->where('status', 'Delivered')->count();
@@ -220,8 +227,14 @@ class ReportsController extends Controller
     {
         [$preset, $from, $to] = $this->period($request);
 
-        return Inertia::render('Reports/Courier', ['preset' => $preset, 'word' => $this->periodWord($preset)]
-            + $this->courierData($this->biz($request), $from, $to));
+        $biz = $this->biz($request);
+
+        return Inertia::render('Reports/Courier', ['preset' => $preset, 'word' => $this->periodWord($preset),
+            // The design shows only this shop's active connected
+            // couriers; it was never handed the list.
+            'connectedCouriers' => \App\Models\CourierMethod::where('business_id', $biz)->where('is_active', true)->get()
+                ->map(fn ($m) => ['id' => $m->id, 'label' => $m->courier_type === 'OTHERS' ? $m->label() : (\App\Models\CourierMethod::LABELS[$m->courier_type] ?? $m->label()), 'courier_type' => $m->courier_type, 'is_active' => true])->all()]
+            + $this->courierData($biz, $from, $to));
     }
 
     // ---------- Product Report ----------

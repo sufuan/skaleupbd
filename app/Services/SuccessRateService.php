@@ -105,8 +105,16 @@ class SuccessRateService
      * plus whatever network results were already cached — is completed by
      * the courier-network figures a few seconds later, off the request path.
      */
-    public function refreshOrderSnapshot(Order $order): void
+    public function refreshOrderSnapshot(Order $order, bool $fresh = false): void
     {
+        if ($fresh) {
+            // Manual recheck: drop the 10-minute network cache for this
+            // phone so the couriers are really asked again.
+            $phone = PhoneNormalizer::normalize((string) $order->customer_phone);
+            foreach (CourierMethod::where('business_id', $order->business_id)->pluck('id') as $id) {
+                Cache::forget('fraudnet:' . $order->business_id . ':' . $phone . ':' . $id);
+            }
+        }
         $check = $this->forPhone((int) $order->business_id, (string) $order->customer_phone);
         if ($check['verdict'] !== $order->fraud_verdict
             || $check['rate'] !== $order->fraud_rate
@@ -177,7 +185,7 @@ class SuccessRateService
                 }
             }
             if ($result !== null) {
-                $out[] = ['courier' => $method->label()] + $result;
+                $out[] = ['courier' => $method->label(), 'type' => $method->courier_type] + $result;
             }
         }
 

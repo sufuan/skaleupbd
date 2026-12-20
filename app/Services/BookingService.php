@@ -19,7 +19,7 @@ class BookingService
      * Book one Processing order with the given (or suggested) courier.
      * @return array{ok:bool, error?:string, method?:CourierMethod, tracking_id?:string, needs_cn?:bool}
      */
-    public function send(Order $order, ?int $methodId, ?string $cn, ?int $pickupStoreId, User $actor, string $mode = 'manual_override'): array
+    public function send(Order $order, ?int $methodId, ?string $cn, int|string|null $pickupStoreId, User $actor, string $mode = 'manual_override'): array
     {
         if ($order->status !== 'Processing') {
             return ['ok' => false, 'error' => 'Only Processing orders can be sent to a courier'];
@@ -64,6 +64,17 @@ class BookingService
             $mode = 'suggested';
         }
         $storeId = $pickupStoreId ?? ($suggestion['pickup_store_id'] ?? null) ?? $order->pickup_store_id;
+        // The redesign modal sends the COURIER-side store_id (a string
+        // like Pathao's store number), older callers send our local
+        // pickup-store row id. Resolve either, but only inside THIS
+        // courier connection - another shop's store can never be used.
+        $storeRow = $storeId !== null && $storeId !== ''
+            ? \App\Models\CourierPickupStore::where('courier_method_id', $method->id)
+                ->where(fn ($q) => $q->where('store_id', (string) $storeId)
+                    ->when(is_numeric($storeId), fn ($w) => $w->orWhere('id', (int) $storeId)))
+                ->first()
+            : null;
+        $storeId = $storeRow?->id;
 
         $driver = DriverFactory::for($method);
         $isManual = $method->bookingMode() === 'manual';
@@ -72,7 +83,7 @@ class BookingService
             // need the courier-side store_id from that row. Passing null
             // here made couriers reject first bookings with "needs a
             // pickup store" even when the shop had stores synced.
-            $storeRef = $storeId ? \App\Models\CourierPickupStore::find($storeId)?->store_id : null;
+            $storeRef = $storeRow?->store_id;
             $result = $driver->createBooking($order, $method, ['cn' => $cn, 'store_id' => $storeRef]);
         } catch (\Throwable $e) {
             // Release the claim above so the order is not stuck in 'sending'.
@@ -147,7 +158,7 @@ class BookingService
         if ($order->status !== 'Processing') {
             return ['ok' => false, 'error' => 'The courier can only be changed before the parcel is shipped'];
         }
-        $method = CourierMethod::where('business_id', $order->business_id)->find($methodId);
+        $method = CourierMethod::where('business_id', $order->business_id)->where('is_active', true)->find($methodId);
         if (! $method) {
             return ['ok' => false, 'error' => 'Courier not found'];
         }
@@ -171,6 +182,15 @@ class BookingService
 
     public function cancelBooking(Order $order, User $actor): array
     {
+        // Only a real, still-open booking can be cancelled. This used
+        // to clear the tracking of a Delivered/Returned parcel (and
+        // claim success for an order never booked at all).
+        if (! $order->courier_method_id || (! $order->tracking_id && ! $order->consignment_id)) {
+            return ['ok' => false, 'error' => 'This order has no courier booking to cancel'];
+        }
+        if (! in_array($order->status, ['Processing', 'Shipped'], true)) {
+            return ['ok' => false, 'error' => 'A ' . strtolower($order->status) . ' parcel cannot have its booking cancelled'];
+        }
         $cancelNote = null;
         if ($order->courierMethod) {
             $cancelNote = DriverFactory::for($order->courierMethod)->cancelBooking($order, $order->courierMethod)['note'] ?? null;
@@ -181,7 +201,13 @@ class BookingService
             'booking_status' => 'cancelled', 'tracking_id' => $order->tracking_id,
             'consignment_id' => $order->consignment_id, 'created_by' => 'user',
         ]);
-        $order->update(['booking_status' => 'cancelled', 'tracking_id' => null, 'consignment_id' => null, 'courier_status' => null]);
+        $wasShipped = $order->status === 'Shipped';
+        $order->update(['booking_status' => 'cancelled', 'tracking_id' => null, 'consignment_id' => null, 'courier_status' => null, 'shipped_at' => null]);
+        if ($wasShipped) {
+            // Back to the Ready to Ship queue, not a tracking-less
+            // Shipped parcel nobody can send again.
+            $this->orders->changeStatus($order, 'Processing', $actor, 'Courier booking cancelled');
+        }
         $order->logActivity('action', 'Courier booking cancelled' . ($cancelNote ? ' - ' . $cancelNote : ''), $actor);
 
         return ['ok' => true];

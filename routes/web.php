@@ -37,6 +37,14 @@ Route::redirect('/messages', '/messages/inbox')->name('messages.redirect');
 // Public pricing page (M19) — renders live from the point packs.
 Route::get('/pricing', [\App\Http\Controllers\PricingController::class, 'index'])->name('pricing');
 
+// Courier logos: the design asks for /images/courier/{name}.webp, but the
+// real courier marks we can ship through Git are SVG text files in
+// public/images/courier/. Serve the exact path the design already uses,
+// with the true SVG content type - no design change, no broken image.
+Route::get('/images/courier/{courier}.webp', [\App\Http\Controllers\DeliveryController::class, 'courierLogo'])
+    ->whereIn('courier', ['pathao', 'steadfast', 'carrybee', 'paperfly', 'redx', 'ecourier'])
+    ->name('courier.logo');
+
 // Public privacy policy (final production version, owner 2026-12-12).
 Route::get('/privacy-policy', fn () => Inertia::render('PrivacyPolicy'))->name('privacy-policy');
 

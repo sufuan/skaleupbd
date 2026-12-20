@@ -77,7 +77,7 @@ class CourierLedgerController extends Controller
                 'delivered' => \App\Models\Order::where('business_id', $biz)->whereNull('courier_method_id')->where('status', 'Delivered')->count(),
                 'collected' => $r['collected'], 'settled' => $r['settled'], 'charges' => $r['charges'], 'still' => $r['still'],
             ] : [
-                'courier' => $r['method']->label(), 'class' => $r['method']->courierClass(),
+                'courier' => $r['method']->label(), 'courier_type' => $r['method']->courier_type, 'class' => $r['method']->courierClass(),
                 // The group is the seller's own method: label it with the
                 // method's name (label() falls back to the type label only
                 // when the method has no name). "Manual (no courier)" above
@@ -89,7 +89,7 @@ class CourierLedgerController extends Controller
             ])->all(),
             'total' => $data['total'],
             'ratecard' => $methods->map(fn (CourierMethod $m) => [
-                'id' => $m->id, 'label' => $m->label(), 'class' => $m->courierClass(),
+                'id' => $m->id, 'label' => $m->label(), 'courier_type' => $m->courier_type, 'class' => $m->courierClass(),
                 'charge_inside' => (float) $m->charge_inside_dhaka, 'charge_outside' => (float) $m->charge_outside_dhaka,
             ])->all(),
             ...$this->moneyProps($biz),
@@ -104,7 +104,7 @@ class CourierLedgerController extends Controller
 
         return Inertia::render('Delivery/InvoiceUpload', [
             'methods' => $methods->map(fn (CourierMethod $m) => [
-                'id' => $m->id, 'label' => $m->label(), 'class' => $m->courierClass(), 'is_active' => $m->is_active,
+                'id' => $m->id, 'label' => $m->label(), 'courier_type' => $m->courier_type, 'class' => $m->courierClass(), 'is_active' => $m->is_active,
             ])->all(),
             'history' => $this->settlementRows($biz),
             'payments' => CourierPayment::with('method')->where('business_id', $biz)->latest()->limit(50)->get()
@@ -146,6 +146,10 @@ class CourierLedgerController extends Controller
         ]);
         $reference = ! empty($data['deposit_account']) ? 'Deposit: ' . $data['deposit_account'] : null;
         $result = $this->settlements->matchUpload($this->biz($request), $data['lines'], true, $request->user(), $data['source'] ?? 'upload', $reference);
+
+        if (! count($result['matched'])) {
+            return back()->with('error', __('Nothing was settled - no line matched an unpaid delivered parcel'));
+        }
 
         return back()->with('success', __('Statement saved - :matched parcel(s) settled', ['matched' => count($result['matched'])]) . (count($result['unmatched']) ? __(', :unmatched line(s) did not match', ['unmatched' => count($result['unmatched'])]) : ''));
     }

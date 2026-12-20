@@ -35,6 +35,21 @@ class DeliveryController extends Controller
         return CourierMethod::optionsFor($biz, $order);
     }
 
+    /** Real courier logo at the exact .webp path the design references
+     *  (the file on disk is SVG; see routes/web.php). Public, cacheable,
+     *  name whitelisted by the route. */
+    public function courierLogo(string $courier)
+    {
+        $path = public_path('images/courier/' . $courier . '.svg');
+        abort_unless(is_file($path), 404);
+
+        return response()->file($path, [
+            'Content-Type' => 'image/svg+xml',
+            'Cache-Control' => 'public, max-age=604800',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function ready(Request $request)
     {
         $biz = $this->biz($request);
@@ -95,7 +110,7 @@ class DeliveryController extends Controller
             'order_id' => 'required|integer',
             'method_id' => 'nullable|integer',
             'cn' => 'nullable|string|max:120',
-            'pickup_store_id' => 'nullable|integer',
+            'pickup_store_id' => 'nullable|string|max:80',
         ]);
         $order = Order::where('business_id', $this->biz($request))->findOrFail($data['order_id']);
 
@@ -119,13 +134,13 @@ class DeliveryController extends Controller
             'method_id' => 'nullable|integer',
             'tracking_id' => 'nullable|string|max:120',
             'cn' => 'nullable|string|max:120',
-            'pickup_store_id' => 'nullable|integer',
+            'pickup_store_id' => 'nullable|string|max:80',
         ]);
 
         return $this->sendOrder($request, $order, $data['method_id'] ?? null, $data['tracking_id'] ?? $data['cn'] ?? null, $data['pickup_store_id'] ?? null);
     }
 
-    private function sendOrder(Request $request, Order $order, ?int $methodId, ?string $cn, ?int $pickupStoreId)
+    private function sendOrder(Request $request, Order $order, ?int $methodId, ?string $cn, int|string|null $pickupStoreId)
     {
         $result = $this->booking->send($order, $methodId, $cn, $pickupStoreId, $request->user());
         if (! $result['ok']) {
@@ -201,9 +216,9 @@ class DeliveryController extends Controller
     public function cancelBooking(Request $request, Order $order)
     {
         abort_unless($order->business_id === $this->biz($request), 404);
-        $this->booking->cancelBooking($order, $request->user());
+        $result = $this->booking->cancelBooking($order, $request->user());
 
-        return back()->with('success', __('Booking cancelled'));
+        return back()->with($result['ok'] ? 'success' : 'error', $result['ok'] ? __('Booking cancelled') : $result['error']);
     }
 
     public function parcels(Request $request)
@@ -287,7 +302,7 @@ class DeliveryController extends Controller
             $returned = Order::where('business_id', $biz)->where('courier_method_id', $m->id)->where('status', 'Returned')->where('returned_at', '>=', now()->subDays(30))->count();
             $total = $delivered + $returned;
 
-            return ['courier' => $m->label(), 'delivered' => $delivered, 'returned' => $returned, 'return_rate' => $total ? round($returned / $total * 100, 1) : 0];
+            return ['courier' => $m->courier_type === 'OTHERS' ? $m->label() : (CourierMethod::LABELS[$m->courier_type] ?? $m->label()), 'courier_type' => $m->courier_type, 'label' => $m->label(), 'delivered' => $delivered, 'returned' => $returned, 'return_rate' => $total ? round($returned / $total * 100, 1) : 0];
         })->all();
 
         $entries = CourierBookingLog::with(['order', 'method'])
@@ -302,7 +317,7 @@ class DeliveryController extends Controller
         // One filter option per courier method the shop actually has,
         // under its own name (the same methods the order forms list).
         $couriers = $methods
-            ->map(fn (CourierMethod $m) => ['value' => (string) $m->id, 'label' => $m->label()])->values()->all();
+            ->map(fn (CourierMethod $m) => ['value' => (string) $m->id, 'id' => $m->id, 'label' => $m->label(), 'courier_type' => $m->courier_type])->values()->all();
         $incharges = (clone $base)->whereNotNull('in_charge')->where('in_charge', '!=', '')->distinct()->pluck('in_charge')->values()->all();
 
         return Inertia::render('Delivery/Parcels', [
@@ -331,6 +346,19 @@ class DeliveryController extends Controller
     public function forceCheck(Request $request, Order $order)
     {
         abort_unless($order->business_id === $this->biz($request), 404);
+        // The Order Details Overall card's recheck button posts here
+        // too: refresh the EXISTING fraud checker (SuccessRateService,
+        // the shop's own connected couriers) fresh, then the parcel
+        // status when a booking exists. Before, an unbooked order only
+        // got "no courier booking" and the rates never refreshed.
+        try {
+            app(\App\Services\SuccessRateService::class)->refreshOrderSnapshot($order, fresh: true);
+        } catch (\Throwable) {
+            // A courier being down must not block the status check.
+        }
+        if (! $order->courier_method_id || ! $order->tracking_id) {
+            return back()->with('success', __('Courier success rates refreshed'));
+        }
         $result = $this->booking->forceCheck($order, $request->user());
 
         return back()->with($result['ok'] ? 'success' : 'error', $result['ok'] ? 'Courier status: ' . $result['courier_status'] : $result['error']);
@@ -364,10 +392,15 @@ class DeliveryController extends Controller
     {
         $data = $request->validate([
             'code' => 'required|string|max:120',
-            'type' => 'required|in:shipping,delivery,return,rts',
+            'type' => 'required|in:shipping,delivery,delivered,return,rts',
             'return_tag' => 'nullable|string|max:120',
             'all_biz' => 'nullable|boolean',
         ]);
+        // Order Details' hand-deliver button says 'delivered'; the
+        // scan console says 'delivery'. One existing path for both.
+        if ($data['type'] === 'delivered') {
+            $data['type'] = 'delivery';
+        }
         $biz = $this->biz($request);
         $code = trim($data['code']);
         // Cross-business search exists only for platform admins (the Scan

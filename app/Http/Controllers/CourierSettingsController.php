@@ -133,6 +133,13 @@ class CourierSettingsController extends Controller
         if (in_array($data['courier_type'], ['PATHAO', 'CARRYBEE'], true) && filled($creds['webhook_secret'] ?? null)) {
             $creds['webhook_integration_pending_at'] = now()->toIso8601String();
         }
+        // One live connection per API courier (the design blocks the
+        // duplicate choice; the server must too, or a hand-sent form
+        // creates two Pathao rows and every list picks one at random).
+        if ($data['courier_type'] !== 'OTHERS'
+            && CourierMethod::where('business_id', $this->businessId($request))->where('courier_type', $data['courier_type'])->where('is_active', true)->exists()) {
+            return back()->with('error', __(':name is already connected - configure the existing connection instead', ['name' => CourierMethod::LABELS[$data['courier_type']] ?? $data['courier_type']]));
+        }
         $method = CourierMethod::create([
             'business_id' => $this->businessId($request),
             'name' => $data['name'],
@@ -304,6 +311,12 @@ class CourierSettingsController extends Controller
     public function setDefault(Request $request, CourierMethod $courier)
     {
         abort_unless($courier->business_id === $this->businessId($request), 404);
+        // These buttons also switch the courier on, so they need the
+        // same connection proof as the toggle - never a falsely
+        // Connected courier whose credentials the courier rejects.
+        if (! $courier->is_active && ($failure = $this->credentialCheckFailure($courier)) !== null) {
+            return back()->with('error', $failure);
+        }
         CourierMethod::where('business_id', $courier->business_id)->update(['is_default' => false]);
         // Default and Fallback are mutually exclusive roles: taking the
         // Default role hands the Fallback role back.
@@ -315,6 +328,9 @@ class CourierSettingsController extends Controller
     public function setPreferred(Request $request, CourierMethod $courier)
     {
         abort_unless($courier->business_id === $this->businessId($request), 404);
+        if (! $courier->is_active && ($failure = $this->credentialCheckFailure($courier)) !== null) {
+            return back()->with('error', $failure);
+        }
         CourierMethod::where('business_id', $courier->business_id)->update(['is_preferred' => false]);
         // Default and Fallback are mutually exclusive roles: taking the
         // Fallback role hands the Default role back.
@@ -381,6 +397,17 @@ class CourierSettingsController extends Controller
             'priority' => 'nullable|integer|min:1|max:99',
         ]);
         $method = CourierMethod::where('business_id', $this->businessId($request))->findOrFail($data['courier_method_id']);
+        // A rule with nothing to match on can never fire - refuse it
+        // instead of saving a dead row behind a success message. A
+        // product rule may only name this shop's own product.
+        $scopeValue = $data['scope'] === 'product' ? ($data['product_id'] ?? null) : trim((string) ($data[$data['scope']] ?? ''));
+        if (! $scopeValue) {
+            return back()->with('error', __('Choose what this rule matches first'));
+        }
+        if ($data['scope'] === 'product'
+            && ! \App\Models\Product::where('business_id', $this->businessId($request))->whereKey($data['product_id'])->exists()) {
+            abort(404);
+        }
         CourierAssignmentRule::create([
             'business_id' => $this->businessId($request),
             'scope' => $data['scope'],

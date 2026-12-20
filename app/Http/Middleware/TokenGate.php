@@ -49,7 +49,7 @@ class TokenGate
                 // API) and every other mutation stay blocked.
                 || in_array($name, [
                     'orders.approve', 'orders.bulkStatus', 'orders.update', 'orders.superedit.save', 'orders.refundAdvance',
-                    'delivery.send', 'delivery.sendBulk', 'delivery.retry', 'delivery.changeCourier',
+                    'delivery.send', 'delivery.sendOne', 'delivery.sendBulk', 'delivery.retry', 'delivery.changeCourier',
                     'delivery.cancelBooking', 'delivery.parcel.update', 'delivery.scan.apply', 'delivery.forceCheck',
                 ], true);
             if (! $exempt && $this->tokens->blocked((int) $user->business_id)) {

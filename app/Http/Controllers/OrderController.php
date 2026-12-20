@@ -896,21 +896,48 @@ class OrderController extends Controller
         $finService = app(\App\Services\FinanceService::class);
         $advanceTxn = $finService->orderAdvanceTxn($order);
 
+        // Courier cards (2026-12-20): the redesign design reads ONLY
+        // customer.per_courier, while main showed the real fraud
+        // checker (SuccessRateService network figures from the shop's
+        // OWN connected couriers) in a separate list - so the cards
+        // silently lost the courier-network data. Feed the existing
+        // backend into the design: a connected courier that answered
+        // the fraud check wins its card; otherwise the card keeps this
+        // shop's own history for that courier (matched by the booked
+        // courier connection, not only by a delivery-method name that
+        // breaks the day a seller renames the connection).
         $perCourier = [];
-        foreach (['Steadfast', 'Pathao', 'RedX', 'Carrybee'] as $c) {
+        $networkByType = collect($rate['network'] ?? [])->keyBy('type');
+        foreach (['STEADFAST' => 'Steadfast', 'PATHAO' => 'Pathao', 'REDX' => 'RedX', 'CARRYBEE' => 'Carrybee', 'PAPERFLY' => 'Paperfly'] as $type => $c) {
+            $methodIds = \App\Models\CourierMethod::where('business_id', $biz)->where('courier_type', $type)->pluck('id');
             $cbase = Order::where('business_id', $biz)->where('customer_phone', $order->customer_phone)
-                ->where('delivery_method', 'like', "{$c}%");
+                ->where(fn ($q) => $q->whereIn('courier_method_id', $methodIds)->orWhere('delivery_method', 'like', "{$c}%"));
             $delivered = (clone $cbase)->where('status', 'Delivered')->count();
             $returned = (clone $cbase)->where('status', 'Returned')->count();
             $cancelled = (clone $cbase)->where('status', 'Cancelled')->count();
-            // The detail page's courier cards print the counts beside
-            // the rate (Total / Success / Cancelled), not the rate alone.
             $perCourier[$c] = [
                 'rate' => ($delivered + $returned) > 0 ? (int) round($delivered / ($delivered + $returned) * 100) : null,
                 'total' => (clone $cbase)->count(),
                 'success' => $delivered,
                 'cancelled' => $cancelled,
+                'source' => 'shop',
             ];
+            $net = $networkByType->get($type);
+            if ($net && ($net['rate'] ?? null) !== null) {
+                $netDelivered = $net['delivered'] ?? null;
+                $netReturned = $net['returned'] ?? null;
+                $perCourier[$c] = [
+                    'rate' => (int) round((float) $net['rate']),
+                    // Counts only when the courier really gave them
+                    // (Steadfast often answers rate-only) - never
+                    // invented to fill the card.
+                    'total' => $netDelivered !== null && $netReturned !== null ? (int) $netDelivered + (int) $netReturned : 0,
+                    'success' => (int) ($netDelivered ?? 0),
+                    'cancelled' => (int) ($netReturned ?? 0),
+                    'label' => $net['label'] ?? null,
+                    'source' => 'network',
+                ];
+            }
         }
 
         return Inertia::render('Orders/Show', [

@@ -125,7 +125,7 @@ class CourierMethod extends Model
     {
         return self::activeFor($biz)->map(function (CourierMethod $m) use ($order) {
             return [
-                'id' => $m->id, 'name' => $m->name, 'label' => $m->label(), 'type' => $m->courier_type,
+                'id' => $m->id, 'name' => $m->name, 'label' => $m->label(), 'type' => $m->courier_type, 'courier_type' => $m->courier_type, 'is_active' => $m->is_active,
                 'class' => $m->courierClass(), 'booking_mode' => $m->bookingMode(),
                 'charge' => $order ? $m->chargeFor($order->effectiveDistrict()) : null,
                 'charge_inside' => (float) $m->charge_inside_dhaka, 'charge_outside' => (float) $m->charge_outside_dhaka,
