@@ -1101,16 +1101,27 @@ class RouteRegistry
             ['label' => 'Security & Records', 'g' => 'security'],
         ];
         if ($context === 'view') {
-            // A viewed shop's Settings: no platform groups (Seller
-            // Packages) and no Staff & Roles (owner-identity surface,
-            // its data keys off the signed-in user, not the shop).
+            // A viewed shop's Settings: no platform pricing groups
+            // (Seller Packages stays out, packagesData is null there),
+            // but Staff & Roles IS the viewed shop's - its controller
+            // scopes to ShopContext and gives the admin full power, so
+            // hiding the menu child only hid a working page.
+            if ($user->isPlatformAdmin()) {
+                $children[] = ['label' => 'Staff & Roles', 'g' => 'staff'];
+            }
+
             return $children;
         }
         if ($user->isPlatformAdmin()) {
             $children[] = ['label' => 'Seller Packages', 'g' => 'packages'];
         }
-        if ($user->role === 'admin' && $user->business_id) {
-            // Staff & Roles (ধাপ ৪) is the shop owner's alone.
+        // Staff & Roles (ধাপ ৪) follows StaffRolesController::canManage
+        // exactly: the platform admin in his own shop (his user row has
+        // no business_id, so role+business hid the menu from him -
+        // E2E admin lifecycle 2026-12-20), a marked shop owner, or the
+        // legacy shop-admin role. Staff never.
+        if ($user->isPlatformAdmin() || $user->isShopOwner()
+            || ($user->role === 'admin' && $user->business_id)) {
             $children[] = ['label' => 'Staff & Roles', 'g' => 'staff'];
         }
 
