@@ -215,7 +215,7 @@ function ItemRow({ item, runStatus, canManage, onOpenSlip, onLocalUpdate }) {
 export default function Payroll({ month = '', run = null, runs = [], accounts = [], can_manage = false }) {
     const page = usePage();
     const locale = page.props?.locale || 'en';
-    const shopName = page.props?.workspace?.name || page.props?.business?.name || 'Ruposhi Fashion';
+    const shopName = page.props?.workspace?.name || page.props?.business?.name || '';
 
     const [m, setM] = useState(month);
     const [activeRun, setActiveRun] = useState(run);

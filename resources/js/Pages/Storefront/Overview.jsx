@@ -291,7 +291,7 @@ export default function Overview({
                                     <span className="sf-kpi-lbl">{t('Synced orders')}</span>
                                     <ShoppingBag size={16} strokeWidth={1.8} className="sf-kpi-ic" aria-hidden="true" />
                                 </div>
-                                <div className="sf-kpi-val">{toLocaleDigits(Number(orderCount || 142).toLocaleString('en-IN'))}</div>
+                                <div className="sf-kpi-val">{toLocaleDigits(Number(orderCount ?? 0).toLocaleString('en-IN'))}</div>
                                 <div className="sf-kpi-foot">
                                     <span className="sf-muted sf-sm">{t('1 point per order · Never blocks your site')}</span>
                                 </div>
@@ -394,7 +394,7 @@ export default function Overview({
                                     <span className="sf-kpi-lbl">{t('API orders received')}</span>
                                     <ShoppingBag size={16} strokeWidth={1.8} className="sf-kpi-ic" aria-hidden="true" />
                                 </div>
-                                <div className="sf-kpi-val">{toLocaleDigits(Number(orderCount || 89).toLocaleString('en-IN'))}</div>
+                                <div className="sf-kpi-val">{toLocaleDigits(Number(orderCount ?? 0).toLocaleString('en-IN'))}</div>
                                 <div className="sf-kpi-foot">
                                     <span className="sf-muted sf-sm">{t('Same inventory as POS & Orders')}</span>
                                 </div>

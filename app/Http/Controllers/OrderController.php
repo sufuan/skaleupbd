@@ -691,6 +691,7 @@ class OrderController extends Controller
             'shipping_note' => [$mandatoryNote ? 'required' : 'nullable', 'string', 'max:350'],
             'delivery_note' => ['nullable', 'string', 'max:500'],
             'mode' => ['nullable', 'in:manual,approved,preorder'],
+            'approve_now' => ['nullable', 'boolean'],
             'preorder_reason' => ['nullable', 'string', 'max:80'],
             'notify_date' => ['nullable', 'date'],
             'discount' => ['nullable', 'numeric', 'min:0'],
@@ -812,7 +813,8 @@ class OrderController extends Controller
             $attachments[] = ['name' => $request->file('attachment')->getClientOriginalName(), 'path' => $path, 'url' => Storage::disk('public')->url($path)];
         }
 
-        if ($data['mode'] === 'approved') {
+        $approveNow = ($data['mode'] ?? null) === 'approved' || ! empty($data['approve_now']);
+        if ($approveNow) {
             // Owner rule: creating straight into Approved must respect stock too.
             $short = $this->orders->shortagesForItems($this->businessId($request), $data['items']);
             if ($short) {
@@ -823,8 +825,8 @@ class OrderController extends Controller
         try {
             $order = $this->orders->create($this->businessId($request), [
                 ...$data,
-                'status' => $data['mode'] === 'approved' ? 'Processing' : 'Pending',
-                'is_preorder' => $data['mode'] === 'preorder',
+                'status' => $approveNow ? 'Processing' : 'Pending',
+                'is_preorder' => ($data['mode'] ?? null) === 'preorder',
                 'attachments' => $attachments,
                 'ip' => $request->ip(),
             ], $request->user(), 'New Order form');
@@ -845,7 +847,7 @@ class OrderController extends Controller
             throw $e;
         }
 
-        if ($data['mode'] === 'approved') {
+        if ($approveNow) {
             // Created in Approved mode. Stock was already reserved exactly
             // once inside OrderService::create() (the order is created in
             // Processing) - this branch must NOT reserve again (Round 3,

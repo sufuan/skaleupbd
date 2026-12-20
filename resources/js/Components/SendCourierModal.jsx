@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
 import { AlertTriangle, CheckCircle2, ExternalLink, Send, Sparkles, Truck, X } from 'lucide-react';
+import { CourierChip } from '@/Components/Delivery/CourierBadge';
 import { t } from '@/lib/i18n';
 import { tk, toLocaleDigits } from '@/lib/money';
 
@@ -14,6 +15,7 @@ export default function SendCourierModal({
     open,
     order,
     methods,
+    courierMethods,
     couriers,
     unconnected,
     unconnectedCouriers,
@@ -24,9 +26,11 @@ export default function SendCourierModal({
     submitting: externalSubmitting = false,
 }) {
     const methodList = useMemo(() => {
-        const raw = Array.isArray(methods) ? methods : (Array.isArray(couriers) ? couriers : []);
+        const raw = Array.isArray(methods)
+            ? methods
+            : (Array.isArray(courierMethods) ? courierMethods : (Array.isArray(couriers) ? couriers : []));
         return raw;
-    }, [methods, couriers]);
+    }, [methods, courierMethods, couriers]);
 
     const unconnectedList = useMemo(() => {
         const raw = Array.isArray(unconnected) ? unconnected : (Array.isArray(unconnectedCouriers) ? unconnectedCouriers : []);
@@ -182,6 +186,7 @@ export default function SendCourierModal({
                                     <span className="ord-courier-radio" aria-hidden="true">
                                         {active && <span className="ord-courier-dot" />}
                                     </span>
+                                    <CourierChip name={m.courier_type || m.label || m.name} compact showLabel={false} />
                                     <span className="ord-courier-body">
                                         <span className="ord-courier-name">
                                             {m.label || m.name}

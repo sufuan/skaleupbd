@@ -91,11 +91,11 @@ export function computeNegotiationLadder(price = 600, maxDiscount = 15, step = 5
 
 export function previewSmsTemplate(template = '', sample = {}) {
     const vars = {
-        name: sample.name || 'Fatema Begum',
+        name: sample.name || 'Customer Name',
         invoice: sample.invoice || 'INV-26041',
         amount: sample.amount || '1,450',
         advance: sample.advance || '200',
-        shop: sample.shop || 'Ruposhi Fashion',
+        shop: sample.shop || 'Your Shop',
     };
     return String(template || '').replace(/\{(name|invoice|amount|advance|shop)\}/g, (_, k) => vars[k]);
 }
@@ -146,6 +146,12 @@ export function validatePackInput(pack = {}) {
     if (!name) return { ok: false, error: 'Enter a pack name.' };
     if (!Number.isFinite(price) || price < 0) return { ok: false, error: 'Price must be 0 or greater.' };
     if (!Number.isFinite(credits) || credits < 1) return { ok: false, error: 'Points must be at least 1.' };
+    if (pack.validity_type === 'custom') {
+        const days = Number(pack.validity_days);
+        if (!Number.isInteger(days) || days < 1 || days > 3650) {
+            return { ok: false, error: 'Custom validity days must be between 1 and 3650.' };
+        }
+    }
     const rate = Number((price / credits).toFixed(2));
     return { ok: true, rate };
 }

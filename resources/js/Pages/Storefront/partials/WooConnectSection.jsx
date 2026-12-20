@@ -175,7 +175,7 @@ export default function WooConnectSection({ t, onHistoryImported }) {
         if (r) {
             setHistoryOpen(false);
             if (r.json.history_status) {
-                setData((cur) => ({ ...(cur || {}), history_status: r.json.history_status, history_count: r.json.history_count ?? 142, history_days: days }));
+                setData((cur) => ({ ...(cur || {}), history_status: r.json.history_status, history_count: r.json.history_count ?? 0, history_days: days }));
             }
         }
     };

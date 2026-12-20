@@ -1077,7 +1077,7 @@ function TemplatesForm({ m2 }) {
     useEffect(() => { form.setData(initial); }, [m2?.templates]);
     const [tab, setTab] = useState('invoice');
     const tabs = [['invoice', 'Invoice'], ['sticker', 'Sticker'], ['voucher', 'Purchase Voucher'], ['label', 'Shipping Label'], ['message', 'Message']];
-    const shopName = m2?.business?.name || 'Ruposhi Fashion';
+    const shopName = m2?.business?.name || '';
 
     const sizeField = (label, field, options, note) => (
         <div className="setx-tpl-stage">
@@ -1966,8 +1966,8 @@ function PackagesSettings({ data, onGoLanding }) {
     const pricing0 = data?.pricing || {};
     const [editing, setEditing] = useState(null);
     const [formErr, setFormErr] = useState('');
-    const addForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', features: [] });
-    const editForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', active: true, features: [] });
+    const addForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', validity_days: '', features: [] });
+    const editForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', validity_days: '', active: true, features: [] });
 
     const add = (e) => {
         e.preventDefault();
@@ -1987,6 +1987,7 @@ function PackagesSettings({ data, onGoLanding }) {
             price_bdt: p.price_bdt,
             credits: p.credits,
             validity_type: p.validity_type,
+            validity_days: p.validity_days ?? '',
             active: p.active,
             features: Array.isArray(p.features) ? p.features : [],
         });
@@ -2011,8 +2012,24 @@ function PackagesSettings({ data, onGoLanding }) {
                 <select className="inp" value={form.data.validity_type} onChange={(e) => form.setData('validity_type', e.target.value)}>
                     <option value="monthly">{t('Monthly - points reset every 30 days')}</option>
                     <option value="yearly_wallet">{t('Yearly wallet - points carry for 12 months')}</option>
+                    <option value="custom">{t('Custom days - points reset after chosen days')}</option>
                 </select>
             </div>
+            {form.data.validity_type === 'custom' && (
+                <div className="frow">
+                    <label className="fl">{t('Validity (days)')}</label>
+                    <input
+                        className="inp"
+                        type="number"
+                        min="1"
+                        max="3650"
+                        value={form.data.validity_days}
+                        onChange={(e) => form.setData('validity_days', e.target.value)}
+                        placeholder={t('e.g. 7, 15, 90')}
+                        required
+                    />
+                </div>
+            )}
             {Number(form.data.credits) > 0 && Number(form.data.price_bdt) >= 0 && form.data.price_bdt !== '' && (
                 <div style={{ fontSize: 12.5, color: 'var(--mut)' }}>{t('Per-order rate')}: {pkgTk((Number(form.data.price_bdt) / Number(form.data.credits)).toFixed(2))} / {t('order')}</div>
             )}
@@ -2060,7 +2077,13 @@ function PackagesSettings({ data, onGoLanding }) {
                             </div>
                             <div style={{ fontSize: 26, fontWeight: 800, margin: '8px 0 2px' }}>{pkgTk(p.price_bdt)}</div>
                             <div style={{ fontSize: 13.5 }}>{Number(p.credits).toLocaleString('en-IN')} {t('points')} · {pkgTk(p.rate)} / {t('order')}</div>
-                            <div style={{ fontSize: 12.5, color: 'var(--mut)', marginTop: 2 }}>{p.validity_type === 'monthly' ? t('Monthly - points reset every 30 days') : t('Yearly wallet - points carry for 12 months')}</div>
+                            <div style={{ fontSize: 12.5, color: 'var(--mut)', marginTop: 2 }}>
+                                {p.validity_type === 'custom'
+                                    ? `${t('Custom')} - ${toLocaleDigits(p.validity_days || 30)} ${t('days')}`
+                                    : p.validity_type === 'monthly'
+                                        ? t('Monthly - points reset every 30 days')
+                                        : t('Yearly wallet - points carry for 12 months')}
+                            </div>
                             {labels.length > 0 && <div style={{ fontSize: 12.5, color: 'var(--ok, #16A34A)', fontWeight: 600, marginTop: 4 }}>{t('Includes')}: {labels.join(', ')}</div>}
                             <div style={{ marginTop: 'auto', display: 'flex', gap: 8, alignItems: 'center', paddingTop: 12 }}>
                                 <span style={{ fontSize: 12.5, color: 'var(--mut)' }}>{toLocaleDigits(p.sellers)} {t('sellers')}</span>
@@ -2379,15 +2402,33 @@ export default function SettingsIndex({
                     <div style={{ height: g.tabs.length ? 0 : 18 }} />
 
                     {group === 'home' && (
-                        scope.mode === 'platform_admin' && !hasShop ? (
-                            <PlatformControlOverview
-                                platformDynamic={activeDyn}
-                                packagesData={packagesData}
-                                paymentGateway={platformPaymentGateway}
-                                channels={channels}
-                                totpEnabled={totpEnabled}
-                                onGo={go}
-                            />
+                        scope.mode === 'platform_admin' ? (
+                            <>
+                                <PlatformControlOverview
+                                    platformDynamic={activeDyn}
+                                    packagesData={packagesData}
+                                    paymentGateway={platformPaymentGateway}
+                                    channels={channels}
+                                    totpEnabled={totpEnabled}
+                                    onGo={go}
+                                />
+                                {hasShop && (
+                                    <div style={{ marginTop: 22 }}>
+                                        <Home
+                                            home={home}
+                                            onGo={go}
+                                            onToggleLocale={toggleLocale}
+                                            onToggleTheme={toggleTheme}
+                                            currentLocale={currentLocale}
+                                            currentTheme={currentTheme}
+                                            onSetup={(label) => {
+                                                const [gid, tid] = SETUP_TARGETS[label] || [];
+                                                if (gid) go(gid, tid);
+                                            }}
+                                        />
+                                    </div>
+                                )}
+                            </>
                         ) : hasShop ? (
                             <Home
                                 home={home}

@@ -110,15 +110,24 @@ export default function Register({
                                             </div>
                                             <div className="sn-reg-price">
                                                 {tk(price)}
-                                                <span> {p.validity_type === 'monthly' ? t('/ month') : t('/ year')}</span>
+                                                <span>
+                                                    {' '}
+                                                    {p.validity_type === 'custom'
+                                                        ? `/ ${toLocaleDigits(p.validity_days || 30)} ${t('days')}`
+                                                        : p.validity_type === 'monthly'
+                                                            ? t('/ month')
+                                                            : t('/ year')}
+                                                </span>
                                             </div>
                                             <div className="sn-reg-pts">
                                                 <b className="sn-num">{num(p.credits)}</b> {t('points')}
                                             </div>
                                             <div className="sn-reg-note">
-                                                {p.validity_type === 'monthly'
-                                                    ? t('Points reset every 30 days - unused points do not carry over.')
-                                                    : t('A wallet: points carry for the full 12 months.')}
+                                                {p.validity_type === 'custom'
+                                                    ? `${t('Points reset after')} ${toLocaleDigits(p.validity_days || 30)} ${t('days')} - ${t('unused points do not carry over.')}`
+                                                    : p.validity_type === 'monthly'
+                                                        ? t('Points reset every 30 days - unused points do not carry over.')
+                                                        : t('A wallet: points carry for the full 12 months.')}
                                             </div>
                                             <div className="sn-reg-total">
                                                 {t('Total to pay after signup:')} <b className="sn-num">{tk(price + fee)}</b>

@@ -628,6 +628,14 @@ label.cc2-f:first-child { margin-top: 0; }
     display: grid;
     place-items: center;
 }
+@media (max-width: 640px) {
+    .cc2-fab {
+        right: 14px;
+        bottom: 14px;
+        width: 46px;
+        height: 46px;
+    }
+}
 .cc2-fab:focus-visible { outline: none; box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.45); }
 
 .cc2-pad {

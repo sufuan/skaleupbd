@@ -979,22 +979,62 @@ class RouteRegistry
             ]],
         ];
 
-        // Owner order 2026-12-08 (supersedes the 2026-12-07 panel
-        // separation for the admin's own sidebar): an admin login
-        // shows EVERYTHING — the platform sections above PLUS the
-        // full shop menu below. A seller login still shows ONLY the
-        // shop menu (see menuFor): the two logins keep their own
-        // panels, and the admin's panel is the complete one.
+        // Owner order 2026-12-08 + 2026-12-20 sidebar dedupe:
+        // Admin keeps EVERY platform + shop link, while "Call Center"
+        // and "Settings" each appear ONCE in the sidebar (merging the
+        // shop children into the single Call Center / Settings group so
+        // no label duplicates and no route is ever lost).
+        $shopSecs = self::shopSections(
+            $user,
+            $user->business_id ? (int) $user->business_id : (\App\Support\ShopContext::adminShopId() ?: null),
+            'shop',
+        );
+        $shopCallChildren = [];
+        $shopSettingsChildren = [];
+        $dedupedShopSecs = [];
+        foreach ($shopSecs as $sec) {
+            $kept = [];
+            foreach ($sec['items'] as $it) {
+                if (($it['label'] ?? '') === 'Call Center') {
+                    $shopCallChildren = $it['children'] ?? [];
+                    continue;
+                }
+                if (! empty($it['settings']) && ($it['label'] ?? '') === 'Settings') {
+                    $shopSettingsChildren = $it['children'] ?? [];
+                    continue;
+                }
+                $kept[] = $it;
+            }
+            if ($kept !== []) {
+                $dedupedShopSecs[] = ['sec' => $sec['sec'], 'items' => $kept];
+            }
+        }
+        foreach ($sections[1]['items'] as &$pItem) {
+            if (($pItem['label'] ?? '') === 'Call Center' && $shopCallChildren !== []) {
+                $existingHrefs = array_column($pItem['children'] ?? [], 'href');
+                foreach ($shopCallChildren as $sc) {
+                    if (empty($sc['href']) || ! in_array($sc['href'], $existingHrefs, true)) {
+                        $pItem['children'][] = $sc;
+                    }
+                }
+            } elseif (! empty($pItem['settings']) && ($pItem['label'] ?? '') === 'Settings' && $shopSettingsChildren !== []) {
+                $seenKeys = [];
+                foreach ($pItem['children'] ?? [] as $pc) {
+                    $seenKeys[] = ($pc['g'] ?? '').'|'.($pc['href'] ?? '');
+                }
+                foreach ($shopSettingsChildren as $sc) {
+                    $k = ($sc['g'] ?? '').'|'.($sc['href'] ?? '');
+                    if (! in_array($k, $seenKeys, true)) {
+                        $pItem['children'][] = $sc;
+                        $seenKeys[] = $k;
+                    }
+                }
+            }
+        }
+        unset($pItem);
 
         return [
-            // His OWN shop's payroll switch (2026-12-20 admin shop):
-            // passing null meant the Payroll child NEVER appeared in
-            // the platform admin's sidebar, switch on or off.
-            'sections' => array_merge($sections, self::shopSections(
-                $user,
-                $user->business_id ? (int) $user->business_id : (\App\Support\ShopContext::adminShopId() ?: null),
-                'shop',
-            )),
+            'sections' => array_merge($sections, $dedupedShopSecs),
             'topbar' => ['new_order' => false, 'order_list' => false, 'send_message' => false],
         ];
     }

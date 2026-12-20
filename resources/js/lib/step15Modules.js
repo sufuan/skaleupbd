@@ -4,6 +4,7 @@
  */
 
 export const ORDER_STAGE_PALETTE = {
+    Pending: '#0EA5E9',
     Processing: '#2563EB',
     Shipped: '#7C3AED',
     Delivered: '#12805C',
@@ -33,6 +34,7 @@ export function computeSellerHeroMetrics({ my = {}, ov = {}, billing = null, cou
     const isLoss = profit < 0;
     const marginPct = revenue > 0 ? Number(((profit / revenue) * 100).toFixed(1)) : 0;
 
+    const pending = Number(ov?.pending ?? 0);
     const delivered = Number(ov?.delivered ?? 0);
     const returned = Number(ov?.returned ?? 0);
     const cancelled = Number(ov?.cancelled ?? 0);
@@ -57,6 +59,7 @@ export function computeSellerHeroMetrics({ my = {}, ov = {}, billing = null, cou
         pendingCod: Number(ov?.pending_cod ?? 0),
         courierCost: Number(ov?.courier_cost ?? 0),
         adSpend: Number(ov?.ad_spend ?? 0),
+        pending,
         delivered,
         returned,
         cancelled,
@@ -122,6 +125,7 @@ export function reconcileHourlySeries(hourlyObj, mode = 'combined') {
 
 export function buildOrderStageBreakdown(ov = {}) {
     const stages = [
+        { key: 'Pending', label: 'Pending', count: Number(ov?.pending || 0), href: '/orders?status=Pending', color: ORDER_STAGE_PALETTE.Pending },
         { key: 'Processing', label: 'Processing', count: Number(ov?.processing || 0), href: '/orders?status=Processing', color: ORDER_STAGE_PALETTE.Processing },
         { key: 'Shipped', label: 'Shipped', count: Number(ov?.shipped || 0), href: '/delivery/parcels', color: ORDER_STAGE_PALETTE.Shipped },
         { key: 'Delivered', label: 'Delivered', count: Number(ov?.delivered || 0), href: '/orders?status=Delivered', color: ORDER_STAGE_PALETTE.Delivered },

@@ -435,7 +435,13 @@ class InventoryController extends Controller
         if ($request->hasFile('image')) {
             $data['image'] = $request->file('image')->store('products', 'public');
         } elseif (! empty($data['image_url'])) {
-            $data['image'] = $data['image_url'];
+            $url = trim((string) $data['image_url']);
+            // Security: image_url may only store an external http(s) URL, never
+            // an arbitrary local disk path (which could point at another shop's
+            // logo/attachment and trigger deletion when this product is removed).
+            if (preg_match('#^https?://#i', $url)) {
+                $data['image'] = $url;
+            }
         } elseif ($request->boolean('remove_image')) {
             // Remove control on the edit form (Hunt Y4 F6): back to
             // the "No image" state instead of only ever covering the
@@ -457,7 +463,7 @@ class InventoryController extends Controller
      */
     private function deleteStoredProductImage(?string $path, ?int $exceptProductId = null): void
     {
-        if (! $path || str_starts_with($path, 'http://') || str_starts_with($path, 'https://') || str_starts_with($path, '/')) {
+        if (! $path || ! preg_match('#^products/[A-Za-z0-9._-]+$#', $path)) {
             return;
         }
         $stillUsed = Product::where('image', $path)

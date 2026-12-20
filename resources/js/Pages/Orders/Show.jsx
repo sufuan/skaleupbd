@@ -52,8 +52,10 @@ import {
 const COURIER_CARDS = [
     { key: 'pathao', name: 'Pathao', logo: '/images/courier/pathao.webp', headClass: 'is-pathao' },
     { key: 'steadfast', name: 'Steadfast', logo: '/images/courier/steadfast.webp', headClass: 'is-steadfast' },
+    { key: 'paperfly', name: 'Paperfly', logo: '/images/courier/paperfly.webp', headClass: 'is-paperfly' },
     { key: 'redx', name: 'RedX', logo: '/images/courier/redx.webp', headClass: 'is-redx' },
     { key: 'carrybee', name: 'CarryBee', logo: '/images/courier/carrybee.webp', headClass: 'is-carrybee' },
+    { key: 'ecourier', name: 'eCourier', logo: '/images/courier/ecourier.webp', headClass: 'is-ecourier' },
 ];
 
 const QUICK_SHIPPING_NOTES = [
@@ -137,6 +139,12 @@ export default function Show({
     });
 
     const [items, setItems] = useState(Array.isArray(order.items) ? order.items : []);
+
+    // Keep local form status & items in sync when Inertia reloads the order (e.g. Mark Hand Delivered)
+    useEffect(() => {
+        setItems(Array.isArray(order.items) ? order.items : []);
+        form.setData('processing_status', order.processing_status || order.status || 'Processing');
+    }, [order.id, order.status, order.processing_status, order.updated_at]);
     const [prodQuery, setProdQuery] = useState('');
     const [prodDropOpen, setProdDropOpen] = useState(false);
     const [cancelOpen, setCancelOpen] = useState(false);
@@ -428,7 +436,7 @@ export default function Show({
         if (handBusy) return;
         setHandBusy(true);
         try {
-            await fetch('/delivery/scan', {
+            const res = await fetch('/delivery/scan', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -439,6 +447,10 @@ export default function Show({
                 credentials: 'same-origin',
                 body: JSON.stringify({ code: order.invoice, type: 'delivered' }),
             });
+            const json = await res.json().catch(() => null);
+            if (res.ok && (json?.ok || json?.status === 'Delivered')) {
+                form.setData('processing_status', 'Delivered');
+            }
             router.reload({ preserveScroll: true });
         } catch {
             // handled by flash / reload
@@ -2055,8 +2067,8 @@ export default function Show({
                     shipping_note: form.data.shipping_note,
                     delivery_note: form.data.delivery_note,
                 }}
-                courierMethods={courierMethods}
-                unconnectedCouriers={unconnectedCouriers}
+                methods={courierMethods}
+                unconnected={unconnectedCouriers}
             />
 
             {/* Call Panel */}

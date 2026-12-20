@@ -285,6 +285,11 @@ export default function Create({
 
     const handleSubmit = (e) => {
         e.preventDefault();
+        form.transform((d) => ({
+            ...d,
+            mode,
+            approve_now: mode === 'approved',
+        }));
         form.post('/orders', { forceFormData: true });
     };
 

@@ -136,7 +136,7 @@ export default function Login({
                     )}
                 </div>
 
-                <button type="submit" className="sn-auth-submit" disabled={processing || maintenance}>
+                <button type="submit" className="sn-auth-submit" disabled={processing}>
                     <Lock size={15} aria-hidden="true" />
                     <span>{t('Log in')}</span>
                 </button>

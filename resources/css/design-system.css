@@ -5415,6 +5415,14 @@ table.ordp-tbl td {
   background: #f5ce00;
   color: #26221a;
 }
+.osh-c-head.is-paperfly {
+  background: #0284c7;
+  color: #ffffff;
+}
+.osh-c-head.is-ecourier {
+  background: #16a34a;
+  color: #ffffff;
+}
 
 .osh-c-wm {
   position: absolute;

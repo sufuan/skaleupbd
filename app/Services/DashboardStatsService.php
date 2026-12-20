@@ -193,22 +193,48 @@ class DashboardStatsService
             ->sortByDesc('count')->values();
 
         // Inflow charts stay created-based by definition: one bar per
-        // day across the selected range.
-        $webSeries = collect(range(0, $len - 1))->map(fn ($i) => $from->copy()->addDays($i))->map(fn ($d) => [
-            'date' => $d->format('M j'),
-            'web' => $this->onDay($this->base($biz)->where('source', 'WEB'), 'created_at', $d->toDateString())->count(),
-            'inc' => $this->onDay($this->base($biz)->where('source', 'INCOMPLETE_ORDER'), 'created_at', $d->toDateString())->count(),
-        ])->all();
+        // day across the selected range (single range query, zero N+1).
+        $webRows = $this->inRange($this->base($biz), 'created_at', $fromStr, $toStr)
+            ->whereIn('source', ['WEB', 'INCOMPLETE_ORDER'])
+            ->get(['created_at', 'source']);
+        $webByDay = [];
+        foreach ($webRows as $r) {
+            $dk = $r->created_at->copy()->setTimezone('Asia/Dhaka')->toDateString();
+            $webByDay[$dk][$r->source] = ($webByDay[$dk][$r->source] ?? 0) + 1;
+        }
+        $webSeries = collect(range(0, $len - 1))->map(function ($i) use ($from, $webByDay) {
+            $d = $from->copy()->addDays($i);
+            $dk = $d->toDateString();
 
-        $counts30 = collect(range(29, 0))->map(fn ($i) => $todayD->copy()->subDays($i))->map(fn ($d) => [
-            'date' => $d->format('M j'),
-            'created' => $this->onDay($this->base($biz), 'created_at', $d->toDateString())->count(),
-            // One "Sent to Courier" definition everywhere (the Overview
-            // one): of the orders created in the period, how many were
-            // handed to a courier (shipped_at set). Bucketing by the
-            // shipped_at day instead made the two tabs disagree.
-            'sent' => $this->onDay($this->base($biz)->whereNotNull('shipped_at'), 'created_at', $d->toDateString())->count(),
-        ])->all();
+            return [
+                'date' => $d->format('M j'),
+                'web' => (int) ($webByDay[$dk]['WEB'] ?? 0),
+                'inc' => (int) ($webByDay[$dk]['INCOMPLETE_ORDER'] ?? 0),
+            ];
+        })->all();
+
+        // 30-day trend in ONE query instead of 60 per-day count queries.
+        $start30Str = $todayD->copy()->subDays(29)->toDateString();
+        $rows30 = $this->inRange($this->base($biz), 'created_at', $start30Str, $todayStr)
+            ->get(['created_at', 'shipped_at']);
+        $byDay30 = [];
+        foreach ($rows30 as $r) {
+            $dk = $r->created_at->copy()->setTimezone('Asia/Dhaka')->toDateString();
+            $byDay30[$dk]['created'] = ($byDay30[$dk]['created'] ?? 0) + 1;
+            if ($r->shipped_at !== null) {
+                $byDay30[$dk]['sent'] = ($byDay30[$dk]['sent'] ?? 0) + 1;
+            }
+        }
+        $counts30 = collect(range(29, 0))->map(function ($i) use ($todayD, $byDay30) {
+            $d = $todayD->copy()->subDays($i);
+            $dk = $d->toDateString();
+
+            return [
+                'date' => $d->format('M j'),
+                'created' => (int) ($byDay30[$dk]['created'] ?? 0),
+                'sent' => (int) ($byDay30[$dk]['sent'] ?? 0),
+            ];
+        })->all();
 
         $hourlyFor = function (string $f, string $t) use ($biz) {
             $rows = $this->inRange($this->base($biz), 'created_at', $f, $t)->get(['created_at', 'source', 'status']);
@@ -286,7 +312,7 @@ class DashboardStatsService
     {
         $win = fn (string $f, string $t) => $this->inRange($this->base($biz), 'created_at', $f, $t);
 
-        $orders = $win($fromStr, $toStr)->with('items.product')->get();
+        $orders = $win($fromStr, $toStr)->with(['items.product', 'courierMethod'])->get();
         [$prevFromStr, $prevToStr] = $this->prevRange($fromStr, $toStr);
         $prevOrders = $win($prevFromStr, $prevToStr)->with('items.product')->get();
         $byStatus = fn (string $s) => $orders->where('status', $s)->count();

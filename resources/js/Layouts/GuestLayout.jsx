@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { usePage } from '@inertiajs/react';
 import { Check, Moon, ShieldCheck, Sun } from 'lucide-react';
 import LanguageSwitcher from '@/Components/LanguageSwitcher';
 import { t } from '@/lib/i18n';
@@ -14,6 +15,13 @@ function readInitialTheme() {
 
 export default function GuestLayout({ children, wide = false }) {
     const [theme, setTheme] = useState(readInitialTheme);
+    const [logoErr, setLogoErr] = useState(false);
+    const { props } = usePage();
+    const branding = props?.branding || props?.platformBranding || {};
+    const siteName = branding?.site_name || 'Scalenow Bd';
+    const tagline = branding?.tagline || t('F-commerce seller platform');
+    const logoUrl = !logoErr && branding?.logo_url ? branding.logo_url : '';
+    const brandInitial = String(siteName).trim().charAt(0).toUpperCase() || 'S';
 
     useEffect(() => {
         setTheme(readInitialTheme());
@@ -39,10 +47,19 @@ export default function GuestLayout({ children, wide = false }) {
         <div className="sn-auth-shell">
             <aside className="sn-auth-brand" aria-hidden="false">
                 <div className="sn-auth-brand-row">
-                    <div className="sn-auth-mark">S</div>
+                    <div className="sn-auth-mark">
+                        {logoUrl ? (
+                            <img
+                                src={logoUrl}
+                                alt={siteName}
+                                onError={() => setLogoErr(true)}
+                                style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit', display: 'block' }}
+                            />
+                        ) : brandInitial}
+                    </div>
                     <div>
-                        <div className="sn-auth-bname">Scalenow Bd</div>
-                        <div className="sn-auth-btag">{t('F-commerce seller platform')}</div>
+                        <div className="sn-auth-bname">{siteName}</div>
+                        <div className="sn-auth-btag">{tagline}</div>
                     </div>
                 </div>
 
@@ -72,15 +89,24 @@ export default function GuestLayout({ children, wide = false }) {
                 </div>
 
                 <div className="sn-auth-bfoot">
-                    Scalenow Bd · {t('Made for sellers in Bangladesh')}
+                    {siteName} · {t('Made for sellers in Bangladesh')}
                 </div>
             </aside>
 
             <main className="sn-auth-side">
                 <div className="sn-auth-top">
                     <div className="sn-auth-mob-brand">
-                        <div className="sn-auth-mob-mark">S</div>
-                        <span className="sn-auth-mob-name">Scalenow Bd</span>
+                        <div className="sn-auth-mob-mark">
+                            {logoUrl ? (
+                                <img
+                                    src={logoUrl}
+                                    alt={siteName}
+                                    onError={() => setLogoErr(true)}
+                                    style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit', display: 'block' }}
+                                />
+                            ) : brandInitial}
+                        </div>
+                        <span className="sn-auth-mob-name">{siteName}</span>
                     </div>
                     <div className="sn-auth-top-tools">
                         <button

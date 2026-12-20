@@ -1,10 +1,10 @@
 export const CANONICAL_COURIERS = [
     { key: 'pathao', type: 'PATHAO', label: 'Pathao', logo: '/images/courier/pathao.webp', color: '#e8332a', monogram: 'PT' },
     { key: 'steadfast', type: 'STEADFAST', label: 'Steadfast', logo: '/images/courier/steadfast.webp', color: '#2fa08c', monogram: 'SF' },
-    { key: 'paperfly', type: 'PAPERFLY', label: 'Paperfly', logo: null, color: '#0284c7', monogram: 'PF' },
+    { key: 'paperfly', type: 'PAPERFLY', label: 'Paperfly', logo: '/images/courier/paperfly.webp', color: '#0284c7', monogram: 'PF' },
     { key: 'carrybee', type: 'CARRYBEE', label: 'Carrybee', logo: '/images/courier/carrybee.webp', color: '#ca8a04', monogram: 'CB' },
     { key: 'redx', type: 'REDX', label: 'RedX', logo: '/images/courier/redx.webp', color: '#ed1c24', monogram: 'RX' },
-    { key: 'ecourier', type: 'ECOURIER', label: 'eCourier', logo: null, color: '#16a34a', monogram: 'EC' },
+    { key: 'ecourier', type: 'ECOURIER', label: 'eCourier', logo: '/images/courier/ecourier.webp', color: '#16a34a', monogram: 'EC' },
 ];
 
 export const CORE_COURIER_KEYS = ['pathao', 'steadfast', 'paperfly', 'carrybee'];

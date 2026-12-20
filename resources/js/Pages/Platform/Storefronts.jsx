@@ -571,7 +571,7 @@ export default function Storefronts({
                 onClose={() => setPreviewStore(null)}
                 storeName={previewStore?.shop || 'Storefront'}
                 storeUrl={previewStore?.subdomainUrl || (previewStore?.subdomain ? `https://${previewStore.subdomain}.scalenowbd.com` : '')}
-                slug={previewStore?.subdomain || 'ruposhi-fashion'}
+                slug={previewStore?.subdomain || ''}
             />
         </AppLayout>
     );
