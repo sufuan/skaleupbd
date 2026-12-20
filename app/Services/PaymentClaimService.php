@@ -241,6 +241,12 @@ class PaymentClaimService
             if ($claim->status !== SellerPaymentClaim::PENDING_REVIEW) {
                 throw new DomainException('Only a submitted payment can be approved.');
             }
+            // One TrxID buys once, whatever method it is dressed as:
+            // the unique index is (method, trx_id), so the same id
+            // resubmitted as Nagad after a bKash approval reached
+            // this door with only the design's disabled button in the
+            // way. A REJECTED twin never blocks - nothing was credited.
+            $this->refuseApprovedTrxTwin($claim);
 
             if ($claim->kind === SellerPaymentClaim::KIND_CALL_MINUTES) {
                 // Credit the shop's call balance (taka); minutes
@@ -320,6 +326,7 @@ class PaymentClaimService
             if (! $claim) {
                 return null;
             }
+            $this->refuseApprovedTrxTwin($claim);
 
             $this->tokens->purchase(
                 (int) $claim->business_id,
@@ -339,6 +346,18 @@ class PaymentClaimService
 
             return $claim;
         });
+    }
+
+    /** One TrxID buys once, on the claim road and the one-click road alike. */
+    private function refuseApprovedTrxTwin(SellerPaymentClaim $claim): void
+    {
+        $trx = preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $claim->trx_id));
+        if ($trx !== '' && SellerPaymentClaim::where('id', '!=', $claim->id)
+            ->where('status', SellerPaymentClaim::APPROVED)
+            ->whereNotNull('trx_id')->get(['trx_id'])
+            ->contains(fn ($c) => preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $c->trx_id)) === $trx)) {
+            throw new DomainException('This transaction ID was already approved on another claim. Reject this claim instead of crediting twice.');
+        }
     }
 
     /** Reject an open claim with a note the seller will see. No credit. */

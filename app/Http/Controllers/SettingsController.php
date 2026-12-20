@@ -219,7 +219,8 @@ class SettingsController extends Controller
                     'id' => $p->id, 'name' => $p->name, 'price_bdt' => (float) $p->price_bdt, 'credits' => (int) $p->credits,
                     'validity_type' => $p->validity_type, 'rate' => round($p->rate(), 2), 'active' => (bool) $p->is_active,
                     'features' => array_values($p->features ?? []), 'feature_labels' => $p->featureLabels(),
-                    'sellers' => \App\Models\BusinessWallet::where('pack_id', $p->id)->count(),
+                    // Seller wallets only - the admin's own shop is not a seller.
+                    'sellers' => \App\Models\BusinessWallet::whereIn('business_id', \App\Services\PlatformHomeService::sellerIds())->where('pack_id', $p->id)->count(),
                 ])->all(),
                 'pricing' => [
                     'points_per_order' => app(\App\Services\TokenService::class)->pointsPerOrder(),

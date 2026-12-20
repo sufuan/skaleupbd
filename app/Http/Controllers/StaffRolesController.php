@@ -54,7 +54,11 @@ class StaffRolesController extends Controller
             return false;
         }
         if ($u->isPlatformAdmin()) {
-            return true; // own shop directly or view-as: full power (2026-12-20)
+            // Full power in a viewed shop AND in his own shop directly
+            // (owner rule 2026-12-20: all seller menus, no gate - his
+            // user row carries no business_id, so the owner check
+            // below used to hide Staff & Roles from him at home).
+            return true;
         }
 
         return (int) $u->business_id === $this->biz($request)

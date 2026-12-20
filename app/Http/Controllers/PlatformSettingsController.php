@@ -7,6 +7,9 @@ use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Platform-dynamic Settings writes (AI Studio Settings backend round,
@@ -40,8 +43,13 @@ class PlatformSettingsController extends Controller
         $data = $this->validated($request, [
             'site_name' => ['sometimes', 'nullable', 'string', 'max:120'],
             'tagline' => ['sometimes', 'nullable', 'string', 'max:300'],
-            'logo_url' => ['sometimes', 'nullable', 'string', 'max:2048', $this->safeUrl()],
-            'favicon_url' => ['sometimes', 'nullable', 'string', 'max:2048', $this->safeUrl()],
+            // The design's Upload Logo reads the file in the browser
+            // and sends a data URL in this same field, so an image
+            // data URL is a real payload here, not an attack: it is
+            // decoded, verified as an image and stored as a file
+            // below. Plain links stay short in practice.
+            'logo_url' => ['sometimes', 'nullable', 'string', 'max:6000000', $this->safeImage()],
+            'favicon_url' => ['sometimes', 'nullable', 'string', 'max:6000000', $this->safeImage()],
             'announcement_enabled' => ['sometimes', 'boolean'],
             'announcement_text' => ['sometimes', 'nullable', 'string', 'max:500'],
             'announcement_link' => ['sometimes', 'nullable', 'string', 'max:2048', $this->safeUrl()],
@@ -49,6 +57,11 @@ class PlatformSettingsController extends Controller
             'maintenance_mode' => ['sometimes', 'boolean'],
             'maintenance_message' => ['sometimes', 'nullable', 'string', 'max:1000'],
         ]);
+        foreach (['logo_url', 'favicon_url'] as $field) {
+            if (str_starts_with((string) ($data[$field] ?? ''), 'data:image/')) {
+                $data[$field] = $this->storeUploadedImage($field, (string) $data[$field]);
+            }
+        }
 
         return $this->respond($request, 'branding', $data, __('Branding settings saved'));
     }
@@ -201,6 +214,46 @@ class PlatformSettingsController extends Controller
         }
 
         return back()->with('success', $message);
+    }
+
+    /** A safe link, or the design's uploaded image as a data URL. */
+    private function safeImage(): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail): void {
+            $v = trim((string) ($value ?? ''));
+            if ($v === '' || preg_match('~^(https?://|/|#)~i', $v)
+                || preg_match('#^data:image/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$#', $v)) {
+                if (! str_starts_with($v, 'data:') && mb_strlen($v) > 2048) {
+                    $fail(__('The :attribute must be a web address or a page path.', ['attribute' => $attribute]));
+                }
+
+                return;
+            }
+            $fail(__('The :attribute must be a web address, a page path or an uploaded image.', ['attribute' => $attribute]));
+        };
+    }
+
+    /**
+     * Store an uploaded branding image like every other upload in the
+     * app (public disk) and hand back its path. The bytes must really
+     * be the image type they claim, at most 4 MB - a renamed script
+     * or a giant file is refused with a field error, never stored.
+     */
+    private function storeUploadedImage(string $field, string $dataUrl): string
+    {
+        preg_match('#^data:image/(png|jpe?g|webp|gif);base64,(.+)$#s', $dataUrl, $m);
+        $bytes = base64_decode(preg_replace('/\s+/', '', $m[2] ?? ''), true);
+        $info = $bytes !== false && $bytes !== '' ? @getimagesizefromstring($bytes) : false;
+        $ext = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/webp' => 'webp', 'image/gif' => 'gif'][$info['mime'] ?? ''] ?? null;
+        if ($bytes === false || strlen($bytes) > 4 * 1024 * 1024 || $ext === null) {
+            throw ValidationException::withMessages([
+                $field => __('Upload a PNG, JPG, WebP or GIF image of at most 4 MB.'),
+            ]);
+        }
+        $path = 'platform/'.Str::random(40).'.'.$ext;
+        Storage::disk('public')->put($path, $bytes);
+
+        return '/storage/'.$path;
     }
 
     /**

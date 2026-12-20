@@ -45,22 +45,34 @@ class PlatformController extends Controller
 
     public function sellers(Request $request): Response
     {
-        $q = trim((string) $request->query('q', ''));
+        // The redesign page counts its buckets and filters search +
+        // tab client-side over the WHOLE list (finalStepModules), so
+        // the server must not shrink it first: a server-side q made
+        // the KPI cards recount the search result, and missed every
+        // shop whose phone lives in a setting, or matched by email,
+        // public id or pack. q / approval ride back as the page state.
         $sellers = Business::where('public_id', '!=', \App\Support\ShopContext::ADMIN_SHOP)->orderBy('name')
-            ->when($q !== '', fn ($x) => $x->where(fn ($w) => $w->where('name', 'like', "%{$q}%")->orWhere('phone', 'like', "%{$q}%")->orWhere('owner_name', 'like', "%{$q}%")))
             ->get()->map(fn ($b) => $this->sellerRow($b));
 
         return Inertia::render('Platform/Sellers', [
             'sellers' => $sellers->all(),
-            'q' => $q,
-            'pendingApprovals' => Business::where('status', 'pending')->count(),
+            'q' => trim((string) $request->query('q', '')),
+            'approval' => trim((string) $request->query('approval', '')) ?: null,
+            'pendingApprovals' => $sellers->where('approval_status', 'pending')->count(),
         ]);
     }
 
     /** Approve a pending (or rejected) seller shop: full access opens. */
     public function approveSeller(Request $request, Business $business): RedirectResponse
     {
-        $firstApproval = $business->status !== 'approved';
+        // FIRST approval only: a shop approved before, suspended and
+        // restored must not have a claim opened in between settled for
+        // free - restore is not a payment approval. The decision log
+        // is the record (reject clears approved_at); a shop rejected
+        // before ever being approved still gets its one-click credit.
+        $firstApproval = $business->status !== 'approved'
+            && ! \App\Models\SellerDecisionLog::where('business_id', $business->id)
+                ->where('action', 'approved')->exists();
         $business->update([
             'status' => 'approved',
             'approved_by' => $request->user()->id,
@@ -172,9 +184,17 @@ class PlatformController extends Controller
                     'refund_eligible' => app(\App\Services\TokenService::class)->refundEligible($business->id),
                 ];
             })(),
-            'tokenLedger' => \App\Models\TokenLedger::where('business_id', $business->id)->latest('id')->limit(15)->get()
-                ->map(fn ($r) => ['id' => $r->id, 'kind' => $r->kind, 'amount' => (int) $r->amount, 'balance_after' => (int) $r->balance_after,
-                    'note' => $r->note, 'when' => DhakaTime::fmt($r->created_at, 'd M Y, h:i A')])->all(),
+            'tokenLedger' => (function () use ($business) {
+                $rows = \App\Models\TokenLedger::where('business_id', $business->id)->latest('id')->limit(15)->get();
+                // The design prints "Order <invoice>" for a deduction.
+                $invoices = Order::where('business_id', $business->id)
+                    ->whereIn('id', $rows->pluck('order_id')->filter()->unique()->all())
+                    ->pluck('invoice_no', 'id');
+
+                return $rows->map(fn ($r) => ['id' => $r->id, 'kind' => $r->kind, 'amount' => (int) $r->amount, 'balance_after' => (int) $r->balance_after,
+                    'note' => $r->note, 'invoice' => $r->order_id ? ($invoices[$r->order_id] ?? null) : null,
+                    'when' => DhakaTime::fmt($r->created_at, 'd M Y, h:i A')])->all();
+            })(),
             'claims' => \App\Models\SellerPaymentClaim::where('business_id', $business->id)->latest('id')->limit(10)->get()
                 ->map(fn ($c) => $this->claimRow($c))->all(),
             'customers' => $customers,

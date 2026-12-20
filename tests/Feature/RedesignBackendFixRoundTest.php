@@ -106,8 +106,13 @@ class RedesignBackendFixRoundTest extends TestCase
     // B11 + B10
     public function test_billing_and_staff_roles_in_view_as_and_for_is_owner_owner(): void
     {
-        // Admin outside a shop: claims queue, never a bare 403.
-        $this->actingAs($this->admin)->get('/billing')->assertRedirect('/admin/claims');
+        // Superseded by the owner rule of 2026-12-20 (this asserted a
+        // redirect to /admin/claims): the admin has ALL seller menus
+        // working directly in his own shop, so Billing opens there -
+        // and his own shop is never points-blocked.
+        $this->actingAs($this->admin)->get('/billing')
+            ->assertOk()->assertInertia(fn (Assert $p) => $p
+                ->component('Billing/Index')->where('blocked', false)->where('low', false));
 
         $this->enterViewAs();
         $this->actingAs($this->admin)->get('/billing')

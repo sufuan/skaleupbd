@@ -50,6 +50,37 @@ class PlatformHomeService
             ->orWhere('note', 'like', 'Refund — %'));
     }
 
+    /** Seller shop ids: every shop except the platform admin's own. */
+    public static function sellerIds(): array
+    {
+        return Business::where('public_id', '!=', \App\Support\ShopContext::ADMIN_SHOP)
+            ->pluck('id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /**
+     * The sellers page bucket for one row (redesign
+     * classifySellerFilterBucket): approval first, so a pending or
+     * suspended shop never reads Active just because a pack is live.
+     * The Overview cards count these same buckets - one shop, one
+     * bucket, on every admin screen.
+     */
+    public static function bucket(array $row): string
+    {
+        $approval = strtolower((string) ($row['approval_status'] ?? 'approved'));
+        $status = strtolower((string) ($row['status'] ?? ''));
+        if ($approval === 'pending') {
+            return 'pending';
+        }
+        if ($approval === 'rejected' || $approval === 'suspended' || $status === 'suspended') {
+            return 'suspended';
+        }
+        if ($status === 'expired' || $status === 'cancelled') {
+            return 'expired';
+        }
+
+        return $status === 'active' ? 'active' : 'other';
+    }
+
     private function currentSub(int $businessId): ?SellerSubscription
     {
         return SellerSubscription::where('business_id', $businessId)->with('package')
@@ -132,6 +163,20 @@ class PlatformHomeService
             $status = 'active';
         }
 
+        // The approval card's one-click credit (redesign
+        // getRegistrationApprovalCredit): the OPEN first-purchase
+        // claim's frozen snapshot, never the live pack row - editing
+        // a pack after a seller registered must not change what the
+        // card promises or what approval credits. Null once the shop
+        // has bought anything (upgrades are not registration).
+        $registration = null;
+        if (! $wallet?->first_purchase_at) {
+            $registration = \App\Models\SellerPaymentClaim::where('business_id', $b->id)
+                ->where('kind', \App\Models\SellerPaymentClaim::KIND_PACK)
+                ->whereIn('status', [\App\Models\SellerPaymentClaim::PENDING_PAYMENT, \App\Models\SellerPaymentClaim::PENDING_REVIEW])
+                ->oldest('id')->first();
+        }
+
         return [
             'id' => $b->id,
             'name' => $b->name,
@@ -168,6 +213,11 @@ class PlatformHomeService
             // read ৳0 until parcels completed.
             'revenue' => (float) (clone $orders)->whereNotIn('status', ['Cancelled'])->sum('grand_total'),
             'customers' => Customer::where('business_id', $b->id)->count(),
+            'registration_package' => $registration?->pack_name,
+            'registration_package_id' => $registration?->pack_id ? (int) $registration->pack_id : null,
+            'registration_credits' => $registration ? (int) $registration->pack_credits : null,
+            'registration_price_bdt' => $registration ? (float) $registration->amount_bdt : null,
+            'registration_validity_type' => $registration?->validity_type,
         ];
     }
 
@@ -175,30 +225,37 @@ class PlatformHomeService
     public function dashboardData(): array
     {
         $sellers = Business::where('public_id', '!=', \App\Support\ShopContext::ADMIN_SHOP)->orderBy('name')->get()->map(fn ($b) => $this->sellerRow($b));
-        $payments = SellerPayment::with('business')->latest('paid_at')->limit(10)->get();
+        // The admin's own shop (owner rule 2026-12-20) is outside every
+        // platform figure: his orders, money rows and wallet are not a
+        // seller, an income or a point sold, so the cards always agree
+        // with the seller rows under them.
+        $sellerIds = $sellers->pluck('id')->all();
+        $payments = SellerPayment::with('business')->whereIn('business_id', $sellerIds)->latest('paid_at')->limit(10)->get();
+        $bucket = fn (string $name) => $sellers->filter(fn ($r) => self::bucket($r) === $name);
+        $expiring = $bucket('active')->filter(fn ($r) => $r['days_left'] !== null && $r['days_left'] <= 7)->values();
 
         // Dhaka calendar month bounds (the old whereYear/whereMonth on
         // stored UTC instants mis-bucketed the first six Dhaka hours
         // of each month - same warning as DashboardController@earnings).
         $monthStart = Carbon::now(DhakaTime::TZ)->startOfMonth()->utc();
         $monthEnd = Carbon::now(DhakaTime::TZ)->endOfMonth()->utc();
-        $monthIncome = (float) $this->packagePayments()->whereBetween('paid_at', [$monthStart, $monthEnd])->sum('amount');
+        $monthIncome = (float) $this->packagePayments()->whereIn('business_id', $sellerIds)->whereBetween('paid_at', [$monthStart, $monthEnd])->sum('amount');
         [$todayFrom, $todayTo] = DhakaTime::dayBoundsUtc(DhakaTime::today());
 
         return [
             'stats' => [
                 'sellers' => $sellers->count(),
-                'active' => $sellers->where('status', 'active')->count(),
-                'expired' => $sellers->where('status', 'expired')->count(),
-                'income_total' => (float) $this->packagePayments()->sum('amount'),
+                'active' => $bucket('active')->count(),
+                'expired' => $bucket('expired')->count(),
+                'income_total' => (float) $this->packagePayments()->whereIn('business_id', $sellerIds)->sum('amount'),
                 'income_month' => $monthIncome,
-                'expiring_soon' => $sellers->filter(fn ($s) => $s['status'] === 'active' && $s['days_left'] !== null && $s['days_left'] <= 7)->count(),
+                'expiring_soon' => $expiring->count(),
                 // ধাপ ৩ additions (prep map section 2, items 2-6).
-                'pending_approvals' => Business::where('status', 'pending')->count(),
+                'pending_approvals' => $bucket('pending')->count(),
                 'new_today' => Business::where('public_id', '!=', \App\Support\ShopContext::ADMIN_SHOP)->whereBetween('created_at', [$todayFrom, $todayTo])->count(),
-                'orders_total' => Order::count(),
-                'sales_total' => (float) Order::whereNotIn('status', ['Cancelled'])->sum('grand_total'),
-                'points_sold' => (int) TokenLedger::where('kind', 'purchase')->sum('amount'),
+                'orders_total' => Order::whereIn('business_id', $sellerIds)->count(),
+                'sales_total' => (float) Order::whereIn('business_id', $sellerIds)->whereNotIn('status', ['Cancelled'])->sum('grand_total'),
+                'points_sold' => (int) TokenLedger::whereIn('business_id', $sellerIds)->where('kind', 'purchase')->sum('amount'),
             ],
             'sellers' => $sellers->all(),
             'recentPayments' => $payments->map(fn ($p) => [
@@ -206,10 +263,10 @@ class PlatformHomeService
                 'method' => $p->method, 'note' => $p->note, 'when' => DhakaTime::fmt($p->paid_at, 'd M Y, h:i A'),
             ])->all(),
             'topSellers' => $sellers->sortByDesc('revenue')->take(5)->values()->all(),
-            'expiring' => $sellers->filter(fn ($s) => $s['status'] === 'active' && $s['days_left'] !== null && $s['days_left'] <= 7)->values()->all(),
+            'expiring' => $expiring->all(),
             'packages' => PointPack::where('is_active', true)->orderBy('sort')->get()->map(fn ($p) => [
                 'name' => $p->name, 'price' => (float) $p->price_bdt,
-                'sellers' => BusinessWallet::where('pack_id', $p->id)->count(),
+                'sellers' => BusinessWallet::whereIn('business_id', $sellerIds)->where('pack_id', $p->id)->count(),
             ])->all(),
         ];
     }
