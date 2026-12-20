@@ -51,6 +51,7 @@ class RouteRegistry
         'login.redirect' => ['public'],
         'messages.redirect' => ['public'],
         'pricing' => ['public'],
+        'privacy-policy' => ['public'],
         'register' => ['public'],
         'register.store' => ['public'],
         'login' => ['public'],
@@ -84,6 +85,9 @@ class RouteRegistry
         'api.webhooks.ecourier' => ['public'],
         'api.webhooks.sms.amarsms' => ['public'],
         'api.webhooks.sms.nishchit' => ['public'],
+        'api.pbx.events' => ['public'],
+        'api.pbx.authorize' => ['public'],
+        'api.pbx.incoming' => ['public'],
 
         // ------------------------------------------------ account
         'registration.verify' => ['account', null, 'view'],

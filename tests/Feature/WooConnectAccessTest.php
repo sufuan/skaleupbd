@@ -100,8 +100,10 @@ class WooConnectAccessTest extends TestCase
 
     public function test_platform_admin_without_view_as_has_no_shop_scope(): void
     {
-        $this->actingAs($this->admin)->get('/storefront/connect')->assertForbidden();
-        $this->actingAs($this->admin)->getJson('/storefront/integrations/woo/status-map')->assertForbidden();
+        // Owner rule 2026-12-20: admin never meets 403 - the page
+        // sends him to pick a shop, JSON gets an honest 409.
+        $this->actingAs($this->admin)->get('/storefront/connect')->assertRedirect('/admin/storefronts');
+        $this->actingAs($this->admin)->getJson('/storefront/integrations/woo/status-map')->assertStatus(409);
     }
 
     public function test_staff_follows_settings_permission_not_storefront(): void
