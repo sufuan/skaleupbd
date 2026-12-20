@@ -170,7 +170,7 @@ class PurchaseService
      */
     private function applyWeightedAverageCost(Product $product, int $receivedQty, float $unitCost): void
     {
-        if ($receivedQty <= 0) {
+        if ($receivedQty <= 0 || $unitCost <= 0) { // 0 cost = unknown, never wipe known cost
             return;
         }
         $oldQty = max(0, (int) $product->stock_qty);

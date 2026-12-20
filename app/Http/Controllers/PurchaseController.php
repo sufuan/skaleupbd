@@ -123,7 +123,7 @@ class PurchaseController extends Controller
         for ($i = 5; $i >= 0; $i--) {
             $m = $today->copy()->subMonths($i);
             $sum = (float) Purchase::where('business_id', $biz)
-                ->whereYear('date', $m->year)->whereMonth('date', $m->month)->sum('total');
+                ->where('kind', 'bill')->whereYear('date', $m->year)->whereMonth('date', $m->month)->sum('total');
             $months[] = ['label' => $m->format('M'), 'amount' => round($sum, 2)];
         }
 
@@ -202,8 +202,10 @@ class PurchaseController extends Controller
                 ->whereRaw('qty_received + qty_damaged < qty_ordered')
                 ->with(['purchase.supplier', 'product'])
                 ->when($q !== '', function ($query) use ($q) {
-                    $query->whereHas('product', fn ($p) => $p->where('name', 'like', "%{$q}%")->orWhere('sku', 'like', "%{$q}%"))
-                        ->orWhereHas('purchase.supplier', fn ($s) => $s->where('name', 'like', "%{$q}%"));
+                    // Wrapped: unwrapped orWhereHas broke the business
+                    // scope and leaked another shop's lines (2026-12-20).
+                    $query->where(fn ($w) => $w->whereHas('product', fn ($p) => $p->where('name', 'like', "%{$q}%")->orWhere('sku', 'like', "%{$q}%"))
+                        ->orWhereHas('purchase.supplier', fn ($s) => $s->where('name', 'like', "%{$q}%")));
                 })
                 ->orderBy('purchase_id')->paginate(25)->withQueryString();
             $props['lineRows'] = collect($items->items())->map(function (PurchaseItem $i) {
@@ -367,6 +369,7 @@ class PurchaseController extends Controller
                 ])->all(),
                 'payments' => $purchase->payments->map(fn (PurchasePayment $pay) => [
                     'id' => $pay->id, 'amount' => (float) $pay->amount, 'date' => $pay->date->toDateString(),
+                    'account' => $pay->finance_entry_id ? \App\Models\FinanceTransaction::with('account')->find($pay->finance_entry_id)?->account?->name : null,
                 ])->all(),
                 'attachments' => $purchase->attachments->map(fn (PurchaseAttachment $a) => [
                     'id' => $a->id, 'name' => $a->original_name,
@@ -392,11 +395,11 @@ class PurchaseController extends Controller
         return Inertia::render('Purchase/Voucher', [
             'purchase' => [
                 'id' => $purchase->id, 'date' => $purchase->date->toDateString(),
-                'supplier' => $purchase->supplier ? ['name' => $purchase->supplier->name, 'phone' => $purchase->supplier->phone] : null,
+                'supplier' => $purchase->supplier ? ['name' => $purchase->supplier->name, 'phone' => $purchase->supplier->phone, 'address' => $purchase->supplier->address] : null,
                 'total' => (float) $purchase->total, 'paid' => $purchase->paidAmount(), 'due' => $purchase->due(),
                 'items' => $purchase->items->map(fn (PurchaseItem $i) => [
                     'product' => $i->product?->name ?? '', 'sku' => $i->product?->sku ?? '',
-                    'received' => $i->qty_received, 'unit_cost' => (float) $i->unit_cost, 'line_total' => $i->lineTotal(),
+                    'ordered' => $i->qty_ordered, 'received' => $i->qty_received, 'unit_cost' => (float) $i->unit_cost, 'line_total' => $i->lineTotal(),
                 ])->all(),
             ],
             'shop' => [
@@ -422,6 +425,12 @@ class PurchaseController extends Controller
                     'id' => $i->id, 'product' => $i->product?->name ?? '',
                     'ordered' => $i->qty_ordered, 'received' => $i->qty_received,
                     'damaged' => $i->qty_damaged, 'left' => $i->left(),
+                    // What Receive.jsx reads for stock/WAC preview;
+                    // missing, it always showed stock 0 (2026-12-20).
+                    'sku' => $i->product?->sku ?? '', 'image' => $i->product?->imageUrl(),
+                    'unit_cost' => (float) $i->unit_cost,
+                    'current_stock' => (int) ($i->product?->stock_qty ?? 0),
+                    'current_cost' => $i->product && (float) $i->product->cost > 0 ? (float) $i->product->cost : null,
                 ])->all(),
             ],
         ]);
@@ -436,6 +445,9 @@ class PurchaseController extends Controller
             'lines.*.received' => 'nullable|integer|min:0',
             'lines.*.damaged' => 'nullable|integer|min:0',
         ]);
+        if (collect($data['lines'])->sum(fn ($l) => (int) ($l['received'] ?? 0) + (int) ($l['damaged'] ?? 0)) === 0) {
+            return back()->with('error', __('Enter how many goods arrived or were damaged first.'));
+        }
         try {
             $this->svc->receive($purchase, $data['lines'], $request->user());
         } catch (\RuntimeException $e) {
@@ -534,8 +546,9 @@ class PurchaseController extends Controller
         })->all();
 
         // Purchase Report: per-supplier totals for the chosen period.
-        $from = $request->query('from') ?: Carbon::parse($this->today())->startOfMonth()->toDateString();
-        $to = $request->query('to') ?: $this->today();
+        $safe = fn ($v, $d) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : $d;
+        $from = $safe($request->query('from'), Carbon::parse($this->today())->startOfMonth()->toDateString());
+        $to = $safe($request->query('to'), $this->today());
         $reportRows = collect($summaries)->map(function ($r) use ($biz, $from, $to) {
             $purchased = (float) Purchase::where('business_id', $biz)->where('supplier_id', $r['supplier']->id)
                 ->where('kind', 'bill')->whereDate('date', '>=', $from)->whereDate('date', '<=', $to)->sum('total');
@@ -586,13 +599,14 @@ class PurchaseController extends Controller
      */
     private function duplicateSupplier(int $biz, string $name, ?string $phone, ?int $exceptId = null): ?Supplier
     {
-        $phone = trim((string) ($phone ?? ''));
+        $norm = fn ($v) => preg_replace('/^\+?880/', '0', preg_replace('/[\s\-]/', '', trim((string) ($v ?? ''))));
+        $phone = $norm($phone);
 
         return Supplier::where('business_id', $biz)
             ->when($exceptId, fn ($q) => $q->where('id', '!=', $exceptId))
             ->get()
             ->first(fn ($s) => mb_strtolower(trim((string) $s->name)) === mb_strtolower(trim($name))
-                && trim((string) ($s->phone ?? '')) === $phone);
+                && $norm($s->phone ?? '') === $phone);
     }
 
     public function storeSupplier(Request $request): RedirectResponse
@@ -649,7 +663,7 @@ class PurchaseController extends Controller
     {
         $biz = $this->biz($request);
         abort_unless($supplier->business_id === $biz, 404);
-        if ($supplier->purchases()->exists()) {
+        if ($supplier->purchases()->exists() || $supplier->payments()->exists()) {
             return back()->with('error', __('This supplier cannot be deleted - purchases exist against it.'));
         }
         $supplier->delete();
