@@ -163,6 +163,24 @@ class FinanceService
     }
 
     /**
+     * What one sold unit really cost. The order-time snapshot wins when
+     * there is one; a 0 snapshot only means the seller had not entered a
+     * cost yet (or the stock arrived later), and pricing the sale at
+     * free made every such order pure profit. The product's own cost -
+     * the weighted average Purchase keeps current - is the real figure
+     * then. P&L, the Product Report and the in-transit estimate all read
+     * this, so they can never price the same parcel differently.
+     */
+    public function itemUnitCost(\App\Models\OrderItem $item): float
+    {
+        if ((float) $item->cost > 0) {
+            return (float) $item->cost;
+        }
+
+        return max(0.0, (float) ($item->product?->cost ?? 0));
+    }
+
+    /**
      * Period money figures. The period is ONE Asia/Dhaka calendar range:
      * $from/$to are its edges, and callers may hand them over in any
      * timezone (Finance passes Dhaka Carbons, Reports passes the same
@@ -184,9 +202,9 @@ class FinanceService
 
         $delivered = Order::where('business_id', $businessId)->where('status', 'Delivered')
             ->where('is_history', false)
-            ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$utcFrom, $utcTo])->with('items')->get();
+            ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$utcFrom, $utcTo])->with('items.product')->get();
         $revenue = round($delivered->sum(fn (Order $o) => (float) $o->grand_total), 2);
-        $productCost = round($delivered->sum(fn (Order $o) => $o->items->sum(fn ($i) => (float) $i->cost * (int) $i->qty)), 2);
+        $productCost = round($delivered->sum(fn (Order $o) => $o->items->sum(fn ($i) => $this->itemUnitCost($i) * (int) $i->qty)), 2);
         $courierCharges = round($delivered->sum(fn (Order $o) => $settlements->committedCharge($o)), 2);
 
         $returned = Order::where('business_id', $businessId)->where('status', 'Returned')

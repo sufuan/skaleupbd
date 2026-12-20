@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\CallLog;
-use App\Models\Customer;
 use App\Models\FinanceTransaction;
 use App\Models\Order;
 use App\Models\OrderSource;
@@ -35,6 +34,12 @@ class ReportsController extends Controller
     private function period(Request $request): array
     {
         $preset = (string) $request->query('preset', 'month');
+        // The design has exactly three presets; anything else is This
+        // month, and must SAY so - a junk preset used to show month
+        // figures with no button lit.
+        if (! in_array($preset, ['today', '7d', 'month'], true)) {
+            $preset = 'month';
+        }
         // Asia/Dhaka, like Finance: the app default tz is UTC, so Carbon::now()
         // ends "this month" a day early in Dhaka terms and P&L disagreed with
         // the Finance dashboard by exactly the boundary day's expenses.
@@ -73,6 +78,10 @@ class ReportsController extends Controller
         // into "Other expenses" every single day. Same rule as figures().
         $adExpense = round((float) FinanceTransaction::where('business_id', $biz)->where('type', 'expense')
             ->whereNull('voided_at')->whereNull('reversal_of')
+            // figures() keeps supplier payments out of P&L expense; an
+            // Ad-filed purchase here swallowed the whole expense line
+            // into "Ad cost" and zeroed rent/packaging.
+            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
             ->whereDate('txn_date', '>=', $from->copy()->setTimezone('Asia/Dhaka')->toDateString())
             ->whereDate('txn_date', '<=', $to->copy()->setTimezone('Asia/Dhaka')->toDateString())
             ->whereHas('category', fn ($q) => $q->where('name', 'Ad'))->sum('amount'), 2);
@@ -100,15 +109,21 @@ class ReportsController extends Controller
         $estimateEnabled = (bool) $this->settings->get("reports.{$biz}.estimate_enabled", false);
         $estimate = null;
         if ($estimateEnabled) {
-            $resolved = Order::where('business_id', $biz)->where('is_history', false)->whereIn('status', ['Delivered', 'Returned'])
-                ->whereBetween('updated_at', [$from, $to]);
-            $d = (clone $resolved)->where('status', 'Delivered')->count();
-            $r = (clone $resolved)->where('status', 'Returned')->count();
+            // Resolved when they actually resolved (the figures() rule),
+            // never when a webhook or note last touched the row.
+            $base = Order::where('business_id', $biz)->where('is_history', false);
+            $d = (clone $base)->where('status', 'Delivered')
+                ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$from, $to])->count();
+            $r = (clone $base)->where('status', 'Returned')
+                ->whereRaw('COALESCE(returned_at, updated_at) BETWEEN ? AND ?', [$from, $to])->count();
             $rate = ($d + $r) > 0 ? $d / ($d + $r) : 0;
+            // In flight NOW, whenever the order came in: a parcel shipped
+            // last month and still on the road is exactly what this card
+            // is about, and windowing on created_at dropped it.
             $pending = Order::where('business_id', $biz)->where('is_history', false)->whereIn('status', ['Processing', 'Shipped'])
-                ->whereBetween('created_at', [$from, $to])->with('items')->get();
+                ->with('items.product')->get();
             $potential = $pending->sum(fn (Order $o) => (float) $o->grand_total
-                - $o->items->sum(fn ($i) => (float) $i->cost * (int) $i->qty) - (float) $o->delivery_charge);
+                - $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty) - (float) $o->delivery_charge);
             $estimate = ['rate' => round($rate * 100, 1), 'orders' => $pending->count(),
                 'amount' => round($potential * $rate, 2),
                 // the design's names for the same three numbers
@@ -149,13 +164,23 @@ class ReportsController extends Controller
     private function orderData(int $biz, Carbon $from, Carbon $to): array
     {
         $orders = Order::where('business_id', $biz)->where('is_history', false)->whereBetween('created_at', [$from, $to])->get();
-        $labels = OrderSource::where('business_id', $biz)->pluck('label', 'code');
-        $rows = $orders->groupBy('source')->map(function ($g, $code) use ($labels) {
+        $labels = OrderSource::where('business_id', $biz)->get()
+            ->mapWithKeys(fn ($r) => [strtoupper(trim((string) $r->code)) => $r->label]);
+        // Group by the channel the seller reads, not the raw stored
+        // string: intake paths write FB and fb, an order with no source
+        // at all showed as a blank row, and two codes renamed to one
+        // label printed twice. One row per channel, rows always sum to
+        // the total above them.
+        $rows = $orders->groupBy(function (Order $o) use ($labels) {
+            $code = strtoupper(trim((string) $o->source));
+
+            return $code === '' ? ($labels['UNKNOWN'] ?? __('Unknown')) : ($labels[$code] ?? trim((string) $o->source));
+        })->map(function ($g, $code) {
             $total = $g->count();
             $del = $g->where('status', 'Delivered')->count();
             $ret = $g->where('status', 'Returned')->count();
 
-            return ['source' => $labels[$code] ?? $code, 'orders' => $total,
+            return ['source' => $code, 'orders' => $total,
                 'delivered_pct' => $this->pct($del, $total), 'returned_pct' => $this->pct($ret, $total),
                 // "Sales" is the settled definition used by Finance and the
                 // Dashboard: Delivered orders only. Returned and in-flight
@@ -181,12 +206,36 @@ class ReportsController extends Controller
 
     // ---------- Courier Report (performance only — money lives in Delivery → Courier Ledger) ----------
 
+    /**
+     * The brand a hand-booked parcel names. delivery_method is stored
+     * as "Label - Zone" (older rows with an em dash), so only the spaced
+     * separator splits - a bare hyphen chopped "E-Courier" to "E". A
+     * known courier typed in any case is that courier: "pathao" by hand
+     * next to a connected Pathao printed two Pathao rows, and the
+     * design then kept only the first row's parcels.
+     */
+    private function courierBrand(string $method): string
+    {
+        $name = trim(explode(' - ', str_replace('—', '-', $method))[0]);
+        $key = strtolower(preg_replace('/[^a-z0-9]/i', '', $name));
+        foreach (\App\Models\CourierMethod::LABELS as $type => $label) {
+            if ($type !== 'OTHERS' && $key === strtolower(preg_replace('/[^a-z0-9]/i', '', $label))) {
+                return $label;
+            }
+        }
+
+        return $name === '' ? __('Manual (Other)') : $name;
+    }
+
     private function courierData(int $biz, Carbon $from, Carbon $to): array
     {
         $orders = Order::with('courierMethod')->where('business_id', $biz)->where('is_history', false)
             ->where(fn ($q) => $q->whereNotNull('courier_method_id')->orWhereNotNull('delivery_method'))
             ->whereIn('status', ['Shipped', 'Delivered', 'Returned'])
-            ->whereBetween('updated_at', [$from, $to])->get();
+            // "Parcels sent" is the shipped cohort: windowing on
+            // updated_at pulled last month's parcel into this month the
+            // moment anything touched it, and lost it from its own.
+            ->whereRaw('COALESCE(shipped_at, delivered_at, returned_at, updated_at) BETWEEN ? AND ?', [$from, $to])->get();
         $hist = OrderStatusHistory::whereIn('order_id', $orders->pluck('id'))
             ->whereIn('to_status', ['Shipped', 'Delivered'])->get()->groupBy('order_id');
 
@@ -198,7 +247,7 @@ class ReportsController extends Controller
         // and logos by that name); manual couriers keep their own.
         $rows = $orders->groupBy(fn (Order $o) => $o->courierMethod
                 ? ($o->courierMethod->courier_type === 'OTHERS' ? $o->courierMethod->label() : (\App\Models\CourierMethod::LABELS[$o->courierMethod->courier_type] ?? $o->courierMethod->label()))
-                : trim(explode('-', str_replace('—', '-', (string) $o->delivery_method))[0]))
+                : $this->courierBrand((string) $o->delivery_method))
             ->map(function ($g, $name) use ($hist) {
                 $sent = $g->count();
                 $del = $g->where('status', 'Delivered')->count();
@@ -216,8 +265,12 @@ class ReportsController extends Controller
                     }
                 }
 
-                return ['courier' => $name, 'sent' => $sent,
-                    'delivered_pct' => $this->pct($del, $sent), 'return_pct' => $this->pct($ret, $sent),
+                return ['courier' => $name, 'sent' => $sent, 'delivered' => $del, 'returned' => $ret,
+                    // Exact, not whole percent: the design rebuilds the
+                    // parcel counts (and so the success rate) from these,
+                    // and 33% of 1000 parcels silently loses three.
+                    'delivered_pct' => $sent > 0 ? round($del / $sent * 100, 4) : 0,
+                    'return_pct' => $sent > 0 ? round($ret / $sent * 100, 4) : 0,
                     'avg_days' => $days ? round(array_sum($days) / count($days), 1) : null];
             })->sortByDesc('sent')->values()->all();
 
@@ -247,16 +300,28 @@ class ReportsController extends Controller
 
     private function productData(int $biz, Carbon $from, Carbon $to): array
     {
+        // The exact delivered set P&L priced (COALESCE delivered_at):
+        // on raw updated_at an old order someone edited today sold
+        // itself again here while P&L never saw it.
         $orders = Order::where('business_id', $biz)->where('is_history', false)->where('status', 'Delivered')
-            ->whereBetween('updated_at', [$from, $to])->with('items')->get();
+            ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$from, $to])->with('items.product')->get();
         $byProduct = [];
         foreach ($orders as $o) {
+            // The order discount comes off the goods, shared by line
+            // value; delivery charged to the customer is never product
+            // revenue. So product revenue + delivery = P&L sales, a
+            // bridge the seller can check - full list price here read
+            // as more sales than P&L ever showed.
+            $goods = $o->items->sum(fn ($i) => (float) $i->price * (int) $i->qty);
+            $discount = min(max(0.0, (float) $o->discount), $goods);
             foreach ($o->items as $i) {
                 $k = $i->product_id ? 'p'.$i->product_id : 'n'.$i->name;
                 $byProduct[$k] ??= ['product' => $i->name, 'qty' => 0, 'revenue' => 0.0, 'profit' => 0.0];
+                $line = (float) $i->price * (int) $i->qty;
+                $net = $line - ($goods > 0 ? $discount * $line / $goods : 0);
                 $byProduct[$k]['qty'] += (int) $i->qty;
-                $byProduct[$k]['revenue'] += (float) $i->price * (int) $i->qty;
-                $byProduct[$k]['profit'] += ((float) $i->price - (float) $i->cost) * (int) $i->qty;
+                $byProduct[$k]['revenue'] += $net;
+                $byProduct[$k]['profit'] += $net - $this->fin->itemUnitCost($i) * (int) $i->qty;
             }
         }
         $rows = collect($byProduct)->map(function ($r) {
@@ -287,15 +352,20 @@ class ReportsController extends Controller
         // every login — including the owner — as an "employee", which
         // contradicted HRM's Total staff of 0 for the same shop.
         $users = User::where('business_id', $biz)->where('staff_active', true)->where('role', '!=', 'admin')->orderBy('name')->get();
+        // Processed when they approved it (processed_by and approved_at
+        // are stamped together), not when a courier webhook last
+        // touched the row - yesterday's webhook re-credited November's
+        // work to this month.
         $orders = Order::where('business_id', $biz)->where('is_history', false)->whereNotNull('processed_by')
-            ->whereBetween('updated_at', [$from, $to])->get()->groupBy('processed_by');
+            ->whereRaw('COALESCE(approved_at, created_at) BETWEEN ? AND ?', [$from, $to])->get()->groupBy('processed_by');
         $rows = $users->map(function (User $u) use ($orders) {
             $g = $orders->get($u->id, collect());
             $n = $g->count();
 
             return ['name' => $u->name, 'processed' => $n,
-                'delivered_pct' => $n ? $this->pct($g->where('status', 'Delivered')->count(), $n) : null,
-                'return_pct' => $n ? $this->pct($g->where('status', 'Returned')->count(), $n) : null];
+                // 0, never null: the design prints these raw ("null%").
+                'delivered_pct' => $this->pct($g->where('status', 'Delivered')->count(), $n),
+                'return_pct' => $this->pct($g->where('status', 'Returned')->count(), $n)];
         })->sortByDesc('processed')->values()->all();
 
         return ['rows' => $rows];
@@ -312,29 +382,36 @@ class ReportsController extends Controller
 
     private function callData(int $biz, Carbon $from, Carbon $to): array
     {
-        $logs = CallLog::where('business_id', $biz)->whereBetween('created_at', [$from, $to])->get();
+        // Finished calls only (the CallLog rule): a call still ringing
+        // carries a placeholder outcome and is not a statistic yet.
+        $logs = CallLog::where('business_id', $biz)->finished()->whereBetween('created_at', [$from, $to])->get();
         $total = $logs->count();
-        $avg = $total ? $logs->avg('minutes') : 0;
-        // Normalise to whole seconds first, then split: formatting the
-        // fractional minute directly can round the seconds up to 60 and
-        // print "1:60" instead of carrying into the minutes.
-        $avgSeconds = (int) round($avg * 60);
+        $answered = $logs->where('outcome', 'verified');
+        // "Per connected call", as the card says, from real seconds when
+        // the PBX recorded them (minutes is a rounded-up display value;
+        // a manual log has only minutes). Averaging in every unanswered
+        // 0 halved the talk time of a shop that was talking fine.
+        $seconds = $answered->map(fn ($l) => (int) $l->duration_sec > 0 ? (int) $l->duration_sec : (int) $l->minutes * 60);
+        $avgSeconds = $seconds->isNotEmpty() ? (int) round($seconds->avg()) : 0;
         $avgText = sprintf('%d:%02d', intdiv($avgSeconds, 60), $avgSeconds % 60);
-        $linked = $logs->whereNotNull('order_id');
+        // Distinct orders a connected call confirmed. Counting every
+        // call that merely named an order - repeats and unanswered
+        // alike - pushed "conversion on answered" past 100%.
+        $confirmed = $answered->whereNotNull('order_id');
         $bestSlot = null;
-        if ($linked->isNotEmpty()) {
+        if ($confirmed->isNotEmpty()) {
             // Sellers read the slot in Dhaka time, like every other
-            // human-facing time in the app — bucketing the stored UTC
+            // human-facing time in the app - bucketing the stored UTC
             // hour showed a slot six hours off the working day.
-            $byHour = $linked->groupBy(fn ($l) => (int) DhakaTime::fmt($l->created_at, 'H'))
+            $byHour = $confirmed->groupBy(fn ($l) => (int) DhakaTime::fmt($l->created_at, 'H'))
                 ->map->count()->sortDesc();
             $h = (int) $byHour->keys()->first();
             $bestSlot = sprintf('%02d:00–%02d:00', $h, ($h + 2) % 24);
         }
 
         return ['kpis' => ['total' => $total,
-            'answered_pct' => $this->pct($logs->where('outcome', 'verified')->count(), $total),
-            'orders' => $linked->count(), 'avg' => $avgText], 'best_slot' => $bestSlot];
+            'answered_pct' => $this->pct($answered->count(), $total),
+            'orders' => $confirmed->pluck('order_id')->unique()->count(), 'avg' => $avgText], 'best_slot' => $bestSlot];
     }
 
     public function call(Request $request): InertiaResponse
@@ -348,32 +425,37 @@ class ReportsController extends Controller
 
     private function customerData(int $biz, Carbon $from, Carbon $to): array
     {
-        // The all-time repeat stats aggregate in SQL (one row per phone) —
-        // the old code loaded every non-Cancelled order the shop ever took
-        // into memory on every view just to count them.
-        $phoneCounts = Order::where('business_id', $biz)->where('is_history', false)->whereNotIn('status', ['Cancelled'])
-            ->selectRaw('customer_phone, COUNT(*) as c')->groupBy('customer_phone')
-            ->pluck('c', 'customer_phone');
-        $withOrders = $phoneCounts->count();
-        $repeat = $phoneCounts->filter(fn ($c) => (int) $c >= 2)->count();
-        // The period rows are fetched with the period pushed into SQL.
-        $periodOrders = Order::where('business_id', $biz)->where('is_history', false)->whereNotIn('status', ['Cancelled'])
-            ->whereBetween('created_at', [$from, $to])->get();
+        // One buyer universe, the one the cards name: unique buyers IN
+        // THE PERIOD, by normalised phone (017.. and +88017.. are one
+        // man). Total used to count customer-table rows all-time, new
+        // counted rows created, and repeat divided a third set - the
+        // three cards could not be true at once. Now a period buyer is
+        // new when no earlier real order exists and repeat otherwise,
+        // so new + repeat is always the total.
+        $real = fn () => Order::where('business_id', $biz)->where('is_history', false)->whereNotIn('status', ['Cancelled']);
+        $periodOrders = $real()->whereBetween('created_at', [$from, $to])->orderBy('created_at')->get();
+        $earlier = $real()->where('created_at', '<', $from)->distinct()->pluck('customer_phone')
+            ->map(fn ($ph) => \App\Services\PhoneNormalizer::normalize($ph))->flip();
+        $byBuyer = $periodOrders->groupBy(fn (Order $o) => \App\Services\PhoneNormalizer::normalize($o->customer_phone));
+        $repeat = $byBuyer->keys()->filter(fn ($ph) => $earlier->has($ph))->count();
         // All customers with orders in the period, best first — the list
         // silently stopped at 5, which read as "only 5 customers exist".
-        $top = $periodOrders->groupBy('customer_phone')->map(function ($g) {
-            return ['name' => $g->first()->customer_name, 'orders' => $g->count(),
+        $top = $byBuyer->map(function ($g) {
+            return ['name' => $g->last()->customer_name, 'orders' => $g->count(),
                 // "Total spent" is the settled definition used by Finance:
                 // Delivered orders only — a Returned order's money came
                 // back, and an undelivered order has not been paid yet.
                 'spent' => round($g->where('status', 'Delivered')->sum('grand_total'), 2)];
         })->sortByDesc('spent')->values()->all();
+        $delivered = $periodOrders->where('status', 'Delivered');
 
         return ['kpis' => [
-            'total' => Customer::where('business_id', $biz)->count(),
-            'new' => Customer::where('business_id', $biz)->whereBetween('created_at', [$from, $to])->count(),
-            'repeat_pct' => $this->pct($repeat, max($withOrders, 1)),
-            'avg_value' => $periodOrders->count() ? round($periodOrders->avg('grand_total'), 2) : 0,
+            'total' => $byBuyer->count(),
+            'new' => $byBuyer->count() - $repeat,
+            'repeat_pct' => $this->pct($repeat, $byBuyer->count()),
+            // Delivered money per delivered order: pending and returned
+            // grand totals are not order value anyone received.
+            'avg_value' => $delivered->count() ? round($delivered->sum('grand_total') / $delivered->count(), 2) : 0,
         ], 'rows' => $top];
     }
 
@@ -396,6 +478,13 @@ class ReportsController extends Controller
     public function export(Request $request, string $key): \Symfony\Component\HttpFoundation\Response
     {
         $biz = $this->biz($request);
+        // The Call page is pack-gated in the registry; its CSV must not
+        // be the open back door to the same numbers. Admins pass, as on
+        // the page itself.
+        if ($key === 'call' && ! $request->user()?->isPlatformAdmin()
+            && ! app(\App\Services\PlanFeatureService::class)->businessHas($biz, 'call_center')) {
+            abort(403, __('You do not have permission to see this page.'));
+        }
         [, $from, $to] = $this->period($request);
         $lines = [];
         switch ($key) {
@@ -442,7 +531,17 @@ class ReportsController extends Controller
             default:
                 abort(404);
         }
-        $csv = collect($lines)->map(fn ($l) => collect($l)->map(fn ($v) => '"'.str_replace('"', '""', (string) $v).'"')->implode(','))->implode("\n");
+        // A product or customer name starting with = + - @ is text,
+        // never a spreadsheet formula on the seller's computer.
+        $cell = function ($v) {
+            $v = (string) $v;
+            if ($v !== '' && str_contains('=+@', $v[0])) {
+                $v = "'".$v;
+            }
+
+            return '"'.str_replace('"', '""', $v).'"';
+        };
+        $csv = collect($lines)->map(fn ($l) => collect($l)->map($cell)->implode(','))->implode("\n");
 
         return Response::make("\xEF\xBB\xBF".$csv, 200, [
             'Content-Type' => 'text/csv; charset=UTF-8',

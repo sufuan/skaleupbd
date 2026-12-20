@@ -74,7 +74,7 @@ class CourierLedgerController extends Controller
                 'courier' => __('Manual (no courier)'), 'class' => 'manual',
                 'company' => __('Manual (no courier)'),
                 'manual' => false,
-                'delivered' => \App\Models\Order::where('business_id', $biz)->whereNull('courier_method_id')->where('status', 'Delivered')->count(),
+                'delivered' => \App\Models\Order::where('business_id', $biz)->whereNull('courier_method_id')->where('status', 'Delivered')->where('is_history', false)->count(),
                 'collected' => $r['collected'], 'settled' => $r['settled'], 'charges' => $r['charges'], 'still' => $r['still'],
             ] : [
                 'courier' => $r['method']->label(), 'courier_type' => $r['method']->courier_type, 'class' => $r['method']->courierClass(),
@@ -84,7 +84,7 @@ class CourierLedgerController extends Controller
                 // is reserved for orders with no method at all.
                 'company' => $r['method']->label(),
                 'manual' => $r['method']->courier_type === 'OTHERS',
-                'delivered' => \App\Models\Order::where('business_id', $biz)->where('courier_method_id', $r['method']->id)->where('status', 'Delivered')->count(),
+                'delivered' => \App\Models\Order::where('business_id', $biz)->where('courier_method_id', $r['method']->id)->where('status', 'Delivered')->where('is_history', false)->count(),
                 'collected' => $r['collected'], 'settled' => $r['settled'], 'charges' => $r['charges'], 'still' => $r['still'],
             ])->all(),
             'total' => $data['total'],
