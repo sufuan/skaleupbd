@@ -32,7 +32,12 @@ class InventoryOpsController extends Controller
         $biz = $this->biz($request);
         $q = StockLedger::where('business_id', $biz)->with(['product:id,name,sku,image', 'user:id,name']);
         if ($s = $request->query('search')) {
-            $q->whereHas('product', fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('sku', 'like', "%{$s}%"));
+            // The box says "SKU / Variant / Product": a variant's own
+            // name/SKU must find its movements too.
+            $q->where(fn ($w) => $w
+                ->whereHas('product', fn ($x) => $x->where('name', 'like', "%{$s}%")->orWhere('sku', 'like', "%{$s}%"))
+                ->orWhereIn('variant_id', \App\Models\ProductVariant::where('business_id', $biz)
+                    ->where(fn ($x) => $x->where('name', 'like', "%{$s}%")->orWhere('sku', 'like', "%{$s}%"))->select('id')));
         }
         if ($t = $request->query('type')) {
             $q->where('type', $t);
@@ -51,20 +56,25 @@ class InventoryOpsController extends Controller
         $rows = $q->orderByDesc('id')->paginate(25)->withQueryString();
 
         $all = StockLedger::where('business_id', $biz);
-        // Variant movements (variant_id set) belong to the variant's own
-        // stock pool, which products.stock_qty never carried - folding
-        // them into the product-pool cards/replay would fake a mismatch
-        // on every variant sale. They still list as rows below.
-        $poolRows = (clone $all)->whereNull('variant_id');
-        $inQty = (clone $poolRows)->whereIn('type', ['return_in', 'adjust_in', 'transfer_in'])->sum('qty');
-        $outQty = (clone $poolRows)->whereIn('type', ['ship_out', 'adjust_out', 'transfer_out', 'damage'])->sum('qty');
+        // Cards describe the ACTIVE catalogue's physical units - the
+        // same set and figure as the Products header (variant pools
+        // included, combos adding nothing of their own), so Closing
+        // and Total Stock are one number. The integrity REPLAY below
+        // stays product-pool only: variant movements never rode on
+        // products.stock_qty and folding them in would fake a mismatch.
+        // Transfers are in neither card: units moving between own
+        // branches are not stock in or out of the shop.
+        $activeProducts = Product::where('business_id', $biz)->where('is_active', true)->get();
+        $poolRows = (clone $all)->whereIn('product_id', $activeProducts->pluck('id'));
+        $inQty = (clone $poolRows)->whereIn('type', ['return_in', 'adjust_in'])->sum('qty');
+        $outQty = (clone $poolRows)->whereIn('type', ['ship_out', 'adjust_out', 'damage'])->sum('qty');
         // The "Stock Out" card means units that left through SALES (ship_out)
         // — adjustments and damage have their own cards, and folding them in
         // here counted a ±20 adjustment as sales out.
         $salesOutQty = (clone $poolRows)->where('type', 'ship_out')->sum('qty');
         $adjNet = (clone $poolRows)->where('type', 'adjust_in')->sum('qty') - (clone $poolRows)->where('type', 'adjust_out')->sum('qty');
         $damageQty = (clone $poolRows)->where('type', 'damage')->sum('qty');
-        $closing = (int) Product::where('business_id', $biz)->sum('stock_qty');
+        $closing = (int) $activeProducts->sum(fn ($prod) => $this->stock->physicalQty($prod));
 
         // Integrity: replay each product's ledger (signed) and compare with its stored stock_qty.
         $signed = ['reserve' => 0, 'release_reserve' => 0, 'ship_out' => -1, 'return_in' => 1,
@@ -144,8 +154,11 @@ class InventoryOpsController extends Controller
             'insights' => [
                 // Through Product::available() — a combo's own row is
                 // always 0; what matters is how many combos it can make.
-                'low_stock' => Product::where('business_id', $biz)->get()->filter(fn ($p) => $p->available() > 0 && $p->available() <= $p->alert_qty)->count(),
-                'stockout_risk' => Product::where('business_id', $biz)->get()->filter(fn ($p) => $p->available() <= 0)->count(),
+                // Variant-aware and active-only, like the Dashboard:
+                // Product::available() read a stocked variant product's
+                // 0 parent row as a stockout.
+                'low_stock' => $activeProducts->filter(fn ($p) => $this->stock->sellableAvailable($p) > 0 && $this->stock->sellableAvailable($p) <= $p->alert_qty)->count(),
+                'stockout_risk' => $activeProducts->filter(fn ($p) => $this->stock->sellableAvailable($p) <= 0)->count(),
                 'fast_moving' => StockLedger::where('business_id', $biz)->where('type', 'ship_out')->select('product_id', DB::raw('SUM(qty) as total'))->groupBy('product_id')->having('total', '>=', 10)->count(),
                 'high_adjustments' => StockLedger::where('business_id', $biz)->whereIn('type', ['adjust_in', 'adjust_out'])->select('product_id', DB::raw('COUNT(*) as c'))->groupBy('product_id')->having('c', '>=', 3)->count(),
             ],
@@ -155,6 +168,17 @@ class InventoryOpsController extends Controller
 
     public function reconcile(Request $request)
     {
+        // The form sends only typed boxes, but a typed-then-cleared box
+        // arrives as '' (null here) and saving with nothing typed as an
+        // empty array - both used to 422 invisibly and lose every other
+        // count on the page. Blanks mean "not counted".
+        $request->merge(['counts' => array_filter(
+            (array) $request->input('counts', []),
+            fn ($v) => $v !== null && $v !== ''
+        )]);
+        if ($request->input('counts') === []) {
+            return back()->with('error', __('Type at least one physical count first.'));
+        }
         $data = $request->validate([
             'counts' => ['required', 'array'],
             'counts.*' => ['integer', 'min:0'],
@@ -165,6 +189,10 @@ class InventoryOpsController extends Controller
         foreach ($data['counts'] as $pid => $counted) {
             $p = Product::where('business_id', $biz)->find($pid);
             if (! $p) {
+                continue;
+            }
+            if ($derived = $this->stock->derivedPoolError($p)) {
+                $refused = $derived;
                 continue;
             }
             try {
@@ -268,6 +296,7 @@ class InventoryOpsController extends Controller
             'type' => ['required', 'string', 'in:store,warehouse,central'],
             'address' => ['nullable', 'string', 'max:255'],
             'phone' => ['nullable', 'string', 'max:30'],
+            'is_active' => ['boolean'],
         ]);
         $biz = $this->biz($request);
         Branch::create(['business_id' => $biz] + $data);
@@ -316,6 +345,13 @@ class InventoryOpsController extends Controller
         // OFF-era branch must be deletable, rows and all, instead of
         // being trapped behind a guard it can never satisfy (there may
         // be no other branch to transfer to).
+        // A sent transfer still points at this branch: deleting it
+        // dangles the transfer, and cancelling later would recreate
+        // branch_stock for a branch that no longer exists.
+        if (StockTransfer::where('business_id', $branch->business_id)->where('status', 'sent')
+            ->where(fn ($w) => $w->where('from_branch_id', $branch->id)->orWhere('to_branch_id', $branch->id))->exists()) {
+            return back()->with('error', __('This branch has a transfer still in transit - receive or cancel it before deleting the branch.'));
+        }
         if ($this->stock->branchStockEnabled((int) $branch->business_id)
             && BranchStock::where('branch_id', $branch->id)->where('qty', '>', 0)->exists()) {
             return back()->with('error', __('This branch still holds stock - move its stock to another branch before deleting it.'));
@@ -354,6 +390,18 @@ class InventoryOpsController extends Controller
         // nonexistent) is a 404, not the 302 "not enough stock"
         // back-redirect a missing product used to fall into.
         abort_unless($product, 404);
+        // While branch stock is OFF nothing reads branch_stock (the
+        // page derives the whole pool onto the default branch) and
+        // switching it ON re-derives every pool - so an OFF-era
+        // transfer moved nothing the seller could see and was silently
+        // wiped later, leaving a sent row and negative branch rows.
+        // The page's own copy says transfers work when it is on.
+        if (! $this->stock->branchStockEnabled($biz)) {
+            return back()->with('error', __('Turn on Branch Stock first - transfers move stock between branches only while it is on.'));
+        }
+        if ($derived = $this->stock->derivedPoolError($product)) {
+            return back()->with('error', $derived);
+        }
         $available = 0;
         if ($product) {
             if ($this->stock->branchStockEnabled($biz)) {
@@ -391,6 +439,13 @@ class InventoryOpsController extends Controller
         // reverse the same units twice.
         if ($transfer->status === 'cancelled') {
             return back()->with('error', __('This transfer is already cancelled.'));
+        }
+        // Received is terminal too: cancelling after receipt used to
+        // only relabel the row - the reversal below runs for 'sent'
+        // alone, so the units stayed at the receiver under a
+        // "Cancelled" badge.
+        if ($transfer->status === 'received' && $data['status'] === 'cancelled') {
+            return back()->with('error', __('This transfer was already received - send the stock back with a new transfer instead.'));
         }
         if ($data['status'] === 'cancelled' && $transfer->status === 'sent') {
             // R7: reversing takes the units back out of the receiving
@@ -575,8 +630,15 @@ class InventoryOpsController extends Controller
     public function saveWarrantySettings(Request $request)
     {
         $data = $request->validate([
-            'types' => ['array'], 'resolutions' => ['array'], 'reject_reasons' => ['array'],
-            'cancel_reasons' => ['array'], 'turnaround_days' => ['integer', 'min:1', 'max:90'],
+            // A list that is sent must hold real words: an emptied
+            // resolutions list made every claim unclosable (closing
+            // requires a vocabulary resolution), and nested values
+            // were stored as vocabulary.
+            'types' => ['array', 'min:1'], 'types.*' => ['string', 'max:120'],
+            'resolutions' => ['array', 'min:1'], 'resolutions.*' => ['string', 'max:120'],
+            'reject_reasons' => ['array', 'min:1'], 'reject_reasons.*' => ['string', 'max:120'],
+            'cancel_reasons' => ['array', 'min:1'], 'cancel_reasons.*' => ['string', 'max:120'],
+            'turnaround_days' => ['integer', 'min:1', 'max:90'],
             'default_period' => ['nullable', 'string', 'max:60'], 'default_type' => ['nullable', 'string', 'max:60'],
             'terms' => ['nullable', 'string'],
         ]);
@@ -587,8 +649,10 @@ class InventoryOpsController extends Controller
             }
         }
         foreach (['default_period', 'default_type', 'terms'] as $k) {
-            if (isset($data[$k])) {
-                $this->settings->set("warranty.{$biz}.{$k}", $data[$k], $request->user()?->id);
+            // array_key_exists, not isset: a cleared terms box arrives
+            // as null and must actually clear the saved terms.
+            if (array_key_exists($k, $data)) {
+                $this->settings->set("warranty.{$biz}.{$k}", $data[$k] ?? '', $request->user()?->id);
             }
         }
         if (isset($data['turnaround_days'])) {

@@ -20,6 +20,53 @@ class StockService
     public function __construct(private readonly SettingsService $settings) {}
 
     /** Is per-branch stock counting turned on for this business? */
+
+    /**
+     * Physical units on hand (Inventory CRUD gate 2026-12-20): a variant
+     * product's units live in its variants' pools, a combo adds nothing
+     * of its own (its units ARE the components, counted on their rows),
+     * anything else is its own stock_qty. The one figure behind the
+     * Products total and the Ledger closing card, so they cannot drift.
+     */
+    public function physicalQty(Product $product): int
+    {
+        if ($product->type === 'combo') {
+            return 0;
+        }
+        $variants = $product->activeVariants();
+
+        return $variants->isNotEmpty() ? (int) $variants->sum('stock_qty') : (int) $product->stock_qty;
+    }
+
+    /** Sellable figure: variant pools summed, else Product::available(). */
+    public function sellableAvailable(Product $product): int
+    {
+        $variants = $product->activeVariants();
+
+        return $variants->isNotEmpty()
+            ? (int) $variants->sum(fn ($v) => $v->available())
+            : $product->available();
+    }
+
+    /**
+     * Why a product's own row may not take a manual movement, or null.
+     * The Products page hides its stepper for these, but the Ledger
+     * dropdown, Reconcile and Transfers offer every product - adjusting
+     * the parent wrote units no picker can ever sell (variant parent)
+     * or the combo drift the Integrity tab itself flags.
+     */
+    public function derivedPoolError(Product $product): ?string
+    {
+        if ($product->hasVariants()) {
+            return __('This product keeps its stock in its variants - adjust the variant instead.');
+        }
+        if ($product->type === 'combo' && $product->components()->exists()) {
+            return __('A combo carries no stock of its own - adjust its component products instead.');
+        }
+
+        return null;
+    }
+
     public function branchStockEnabled(int $businessId): bool
     {
         return (bool) $this->settings->bizGet($businessId, "inventory.{$businessId}.branch_stock_enabled", 'inventory.branch_stock_enabled', false);
@@ -292,7 +339,26 @@ class StockService
     public function damage(Product $product, int $qty, ?string $note, ?User $actor): StockLedger
     {
         return DB::transaction(function () use ($product, $qty, $note, $actor) {
-            $prev = $product->stock_qty;
+            // Same discipline as adjust() (Inventory CRUD gate
+            // 2026-12-20): this path had no floor at all, so a damage
+            // entry could drive stock negative or eat units reserved
+            // for live orders. Lock, re-read, refuse before writing.
+            $locked = Product::where('id', $product->id)->lockForUpdate()->first();
+            if ($locked) {
+                $product->setRawAttributes($locked->getAttributes());
+                $product->syncOriginal();
+            }
+            if ($qty <= 0) {
+                throw new \RuntimeException(__('Damage quantity must be at least 1.'));
+            }
+            $newQty = (int) $product->stock_qty - $qty;
+            if ($newQty < 0) {
+                throw new \RuntimeException(__('This adjustment would take the stock below zero.'));
+            }
+            if ($newQty < (int) $product->reserved_qty) {
+                throw new \RuntimeException(__('This adjustment would use stock that is reserved for orders.'));
+            }
+            $prev = (int) $product->stock_qty;
             $product->decrement('stock_qty', $qty);
             $this->syncDefaultBranchStock($product, -$qty);
 

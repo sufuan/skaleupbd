@@ -228,8 +228,10 @@ class ExternalProductController extends Controller
         // reports its own pool (ProductVariant::available()), anything
         // else the product's available() — which for a combo is how many
         // full combos its components can still make.
-        $products = \App\Models\Product::whereIn('id', $rows->pluck('product_id')->unique()->all())->get()->keyBy('id');
-        $variants = \App\Models\ProductVariant::whereIn('id', $rows->pluck('variant_id')->filter()->unique()->all())->get()->keyBy('id');
+        // Shop-scoped: a mapping row must never read another shop's
+        // product, whatever id was stored on it.
+        $products = \App\Models\Product::where('business_id', $key->business_id)->whereIn('id', $rows->pluck('product_id')->unique()->all())->get()->keyBy('id');
+        $variants = \App\Models\ProductVariant::where('business_id', $key->business_id)->whereIn('id', $rows->pluck('variant_id')->filter()->unique()->all())->get()->keyBy('id');
 
         $result = [];
         foreach ($validated['items'] as $item) {
@@ -242,7 +244,10 @@ class ExternalProductController extends Controller
                 if ($row->variant_id && $variants->has($row->variant_id)) {
                     $available = $variants->get($row->variant_id)->available();
                 } elseif ($products->has($row->product_id)) {
-                    $available = max(0, $products->get($row->product_id)->available());
+                    // Variant-aware: a variant product mapped without a
+                    // variation reported its 0 parent row over a full
+                    // set of variant pools.
+                    $available = max(0, app(\App\Services\StockService::class)->sellableAvailable($products->get($row->product_id)));
                 }
             }
 

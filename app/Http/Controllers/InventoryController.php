@@ -109,17 +109,30 @@ class InventoryController extends Controller
     {
         $biz = $this->biz($request);
         $products = Product::where('business_id', $biz)->get();
-        $low = $products->filter(fn ($p) => $this->available($p) > 0 && $this->available($p) <= $p->alert_qty)->values();
-        $out = $products->filter(fn ($p) => $this->available($p) === 0)->values();
-        $negative = $products->filter(fn ($p) => $this->available($p) < 0)->values();
-        $healthy = $products->filter(fn ($p) => $this->available($p) > $p->alert_qty)->values();
+        // Health/restock describe the ACTIVE catalogue - the same set
+        // the Products header totals use (Hunt G-5). Counting inactive
+        // rows here made Total Products disagree between the two pages
+        // and suggested restocking products the seller had switched
+        // off. allProducts below stays complete (lookup / reconcile).
+        $active = $products->where('is_active', true)->values();
+        $low = $active->filter(fn ($p) => $this->available($p) > 0 && $this->available($p) <= $p->alert_qty)->values();
+        $out = $active->filter(fn ($p) => $this->available($p) === 0)->values();
+        $negative = $active->filter(fn ($p) => $this->available($p) < 0)->values();
+        $healthy = $active->filter(fn ($p) => $this->available($p) > $p->alert_qty)->values();
 
         $since = now()->subDays(7);
         $moves = StockLedger::where('business_id', $biz)->where('created_at', '>=', $since);
         $sold = (clone $moves)->where('type', 'ship_out')->sum('qty');
-        $purchased = (clone $moves)->whereIn('type', ['adjust_in'])->sum('qty');
+        // "Units Purchased" is purchases (Purchase Receive + Quick
+        // Stock, both referenced PUR-<id>) - every adjust_in counted
+        // opening stock and manual corrections as buying.
+        $purchased = (clone $moves)->where('type', 'adjust_in')->where('reference', 'like', 'PUR-%')->sum('qty');
         $returns = (clone $moves)->where('type', 'return_in')->sum('qty');
         $moveCount = (clone $moves)->count();
+        // Net is the real signed change: transfers move units between
+        // own branches (net zero) and reserves are holds, not movements.
+        $net = (int) (clone $moves)->whereIn('type', ['adjust_in', 'return_in'])->sum('qty')
+            - (int) (clone $moves)->whereIn('type', ['ship_out', 'adjust_out', 'damage'])->sum('qty');
 
         $attention = [];
         foreach ($out as $p) {
@@ -143,7 +156,7 @@ class InventoryController extends Controller
             ->where('created_at', '>=', now()->subDays(30))
             ->select('product_id', DB::raw('SUM(qty) as total'))->groupBy('product_id')
             ->pluck('total', 'product_id');
-        $restock = $products->map(function ($p) use ($sold30) {
+        $restock = $active->map(function ($p) use ($sold30) {
             $s = (int) ($sold30[$p->id] ?? 0);
             return [
                 'id' => $p->id, 'name' => $p->name, 'sku' => $p->sku,
@@ -155,13 +168,25 @@ class InventoryController extends Controller
         })->sortByDesc('sold_30d')->values();
 
         $branches = Branch::where('business_id', $biz)->where('is_active', true)->get();
-        $branchStock = BranchStock::where('business_id', $biz)->get()
-            ->groupBy('branch_id')
-            ->map(fn ($rows) => $rows->map(fn ($r) => ['product_id' => $r->product_id, 'qty' => $r->qty])->values());
+        $branchStockEnabled = (bool) $this->settings->bizGet($biz, "inventory.{$biz}.branch_stock_enabled", 'inventory.branch_stock_enabled', false);
+        if ($branchStockEnabled) {
+            $branchStock = BranchStock::where('business_id', $biz)->get()
+                ->groupBy('branch_id')
+                ->map(fn ($rows) => $rows->map(fn ($r) => ['product_id' => $r->product_id, 'qty' => $r->qty])->values());
+        } else {
+            // Same OFF derivation as the Branches page (Hunt G-3): the
+            // stored rows are inert leftovers, so the warehouse lookup
+            // must not present them - the whole pool sits on the
+            // default branch, everywhere else honestly zero.
+            $defaultBranchId = $this->stock->defaultBranchId($biz);
+            $branchStock = $defaultBranchId
+                ? collect([$defaultBranchId => $products->map(fn ($prod) => ['product_id' => $prod->id, 'qty' => (int) $prod->stock_qty])->values()])
+                : collect();
+        }
 
         return Inertia::render('Inventory/Dashboard', [
             'health' => [
-                'total' => $products->count(),
+                'total' => $active->count(),
                 'healthy' => $healthy->count(),
                 'low' => $low->count(),
                 'out' => $out->count(),
@@ -171,7 +196,7 @@ class InventoryController extends Controller
                 'sold' => (int) $sold,
                 'purchased' => (int) $purchased,
                 'returns' => (int) $returns,
-                'net' => (int) ($purchased + $returns - $sold),
+                'net' => $net,
                 'count' => (int) $moveCount,
             ],
             'attention' => $attention,
@@ -181,7 +206,7 @@ class InventoryController extends Controller
             'restock' => $restock,
             'branches' => $branches,
             'branchStock' => $branchStock,
-            'branchStockEnabled' => (bool) $this->settings->bizGet($biz, "inventory.{$biz}.branch_stock_enabled", 'inventory.branch_stock_enabled', false),
+            'branchStockEnabled' => $branchStockEnabled,
             'categories' => ProductCategory::where('business_id', $biz)->orderBy('name')->get(['id', 'name']),
         ]);
     }
@@ -193,7 +218,10 @@ class InventoryController extends Controller
         $biz = $this->biz($request);
         $q = Product::where('business_id', $biz);
         if ($s = $request->query('search')) {
-            $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('sku', 'like', "%{$s}%"));
+            // Name, SKU and barcode - the three the page itself filters
+            // on. Barcode was missing here, so typing/scanning one made
+            // the server return nothing before the page could match it.
+            $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('sku', 'like', "%{$s}%")->orWhere('barcode', 'like', "%{$s}%"));
         }
         $products = $q->orderBy('name')->paginate(20)->withQueryString();
 
@@ -207,8 +235,32 @@ class InventoryController extends Controller
             return array_merge($this->productRow($p), ['components' => $comps]);
         })->values();
 
-        $variants = ProductVariant::where('business_id', $biz)->get()->groupBy('product_id')
+        $variantRows = ProductVariant::where('business_id', $biz)->get()->groupBy('product_id');
+        $variants = $variantRows
             ->map(fn ($rows) => $rows->map(fn ($v) => ['id' => $v->id, 'name' => $v->name, 'sku' => $v->sku, 'price' => $v->price, 'cost' => $v->cost, 'stock_qty' => $v->stock_qty, 'reserved_qty' => $v->reserved_qty])->values());
+
+        // Header stock/value are PHYSICAL units (Products CRUD gate
+        // 2026-12-20): a variant product's units live in its variants'
+        // pools (its own row is 0 by design, so summing the row read
+        // "0 stock, 0 taka" over a fully stocked variant catalogue),
+        // and a combo adds nothing of its own - its units ARE the
+        // components, already counted on their own rows.
+        $physical = function (Product $p) use ($variantRows): array {
+            if ($p->type === 'combo') {
+                return [0, 0.0, 0.0];
+            }
+            $rows = $variantRows->get($p->id);
+            if ($rows && $rows->isNotEmpty()) {
+                return [
+                    (int) $rows->sum('stock_qty'),
+                    (float) $rows->sum(fn ($v) => $v->stock_qty * (float) ($v->price ?? $p->price)),
+                    (float) $rows->sum(fn ($v) => $v->stock_qty * (float) ($v->cost ?? $p->cost)),
+                ];
+            }
+
+            return [(int) $p->stock_qty, $p->stock_qty * (float) $p->price, $p->stock_qty * (float) $p->cost];
+        };
+        $activeTotals = $all->where('is_active', true)->map($physical);
 
         return Inertia::render('Inventory/Products', [
             'products' => $products->through(fn ($p) => $this->productRow($p)),
@@ -219,10 +271,10 @@ class InventoryController extends Controller
             'summary' => [
                 'products' => $all->where('is_active', true)->count(),
                 'categories' => $categories->count(),
-                'total_stock' => (int) $all->where('is_active', true)->sum('stock_qty'),
-                'est_value' => $all->where('is_active', true)->sum(fn ($p) => $p->stock_qty * (float) $p->cost),
-                'sell_value' => $all->where('is_active', true)->sum(fn ($p) => $p->stock_qty * (float) $p->price),
-                'cost_value' => $all->where('is_active', true)->sum(fn ($p) => $p->stock_qty * (float) $p->cost),
+                'total_stock' => (int) $activeTotals->sum(0),
+                'est_value' => $activeTotals->sum(2),
+                'sell_value' => $activeTotals->sum(1),
+                'cost_value' => $activeTotals->sum(2),
                 'out_of_stock' => $all->where('is_active', true)->filter(fn ($p) => $this->available($p) <= 0)->count(),
             ],
             'inactive' => $all->where('is_active', false)->map(fn ($p) => $this->productRow($p))->values(),
@@ -253,7 +305,9 @@ class InventoryController extends Controller
             'brands' => ProductBrand::where('business_id', $biz)->orderBy('name')->get(),
             'allProducts' => Product::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'sku'])
                 ->map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'sku' => $p->sku, 'has_variants' => in_array($p->id, $variantProductIds, true)]),
-            'businessName' => $request->user()->business?->name,
+            // The shop IN SCOPE, not the signed-in user: in view-as the
+            // admin has no business of his own and this read null.
+            'businessName' => \App\Models\Business::find($biz)?->name,
         ]);
     }
 
@@ -292,6 +346,7 @@ class InventoryController extends Controller
             'warranty_policy' => ['nullable', 'string', 'max:255'],
             'warranty_coverage' => ['nullable', 'string', 'max:255'],
             'gallery' => ['nullable', 'array'],
+            'gallery.*' => ['nullable', 'string', 'max:1024'],
             'image_url' => ['nullable', 'string', 'max:1024'],
             // The uploaded photo itself (Hunt Y4 F4): the form promises
             // "PNG, JPG up to 5MB" and the server now enforces it -
@@ -310,20 +365,30 @@ class InventoryController extends Controller
                 $data[$field] = $fallback;
             }
         }
-        // The validated UploadedFile itself never reaches the model -
-        // only the stored path (or an explicit removal) may.
-        unset($data['image']);
-        if ($request->hasFile('image')) {
-            $data['image'] = $request->file('image')->store('products', 'public');
-        } elseif (! empty($data['image_url'])) {
-            $data['image'] = $data['image_url'];
-        } elseif ($request->boolean('remove_image')) {
-            // Remove control on the edit form (Hunt Y4 F6): back to
-            // the "No image" state instead of only ever covering the
-            // photo with another one.
-            $data['image'] = null;
+        // Every refusal below runs BEFORE the photo is stored
+        // (Products CRUD gate 2026-12-20): a duplicate barcode used to
+        // orphan the just-uploaded file on disk forever.
+        //
+        // SKU: trimmed; a blank box auto-generates on create and keeps
+        // the current code on edit (the column is NOT NULL - a blanked
+        // edit crashed). One SKU per shop is a plain validation error,
+        // never the (business_id, sku) unique constraint as a 500 -
+        // the form's own random SN-#### generator makes a collision a
+        // real seller path.
+        $data['sku'] = isset($data['sku']) ? (trim((string) $data['sku']) ?: null) : null;
+        if ($data['sku'] === null && $ignore) {
+            unset($data['sku']);
+        } elseif ($data['sku'] !== null) {
+            $dupeSku = Product::where('business_id', $biz)
+                ->where('sku', $data['sku'])
+                ->when($ignore, fn ($q) => $q->where('id', '!=', $ignore->id))
+                ->exists();
+            if ($dupeSku) {
+                throw ValidationException::withMessages([
+                    'sku' => [__('Another product in your shop already uses this Product Code (SKU). Please use a different one.')],
+                ]);
+            }
         }
-        unset($data['image_url']);
 
         // Barcode (POS scanning): trimmed, blank means none. One code
         // can only point at ONE product in a shop - a duplicate would
@@ -340,6 +405,44 @@ class InventoryController extends Controller
                 ]);
             }
         }
+
+        // A reversed offer window saved silently and the campaign
+        // price simply never ran, with nothing telling the seller why.
+        if (! empty($data['offer_starts_at']) && ! empty($data['offer_ends_at'])
+            && $data['offer_ends_at'] < $data['offer_starts_at']) {
+            throw ValidationException::withMessages([
+                'offer_ends_at' => [__('The offer end date cannot be before the offer start date.')],
+            ]);
+        }
+
+        // Gallery: real links/paths only. The photo field turns picked
+        // gallery FILES into blob: object URLs and sends those strings;
+        // a blob: link dies with the browser tab, so persisting one
+        // left a permanently broken photo on the product.
+        if (array_key_exists('gallery', $data)) {
+            $data['gallery'] = collect((array) $data['gallery'])
+                ->map(fn ($g) => trim((string) $g))
+                ->filter(fn ($g) => $g !== ''
+                    && ! str_starts_with(strtolower($g), 'blob:')
+                    && ! str_starts_with(strtolower($g), 'data:')
+                    && ! str_starts_with(strtolower($g), 'javascript:'))
+                ->unique()->values()->all();
+        }
+
+        // The validated UploadedFile itself never reaches the model -
+        // only the stored path (or an explicit removal) may.
+        unset($data['image']);
+        if ($request->hasFile('image')) {
+            $data['image'] = $request->file('image')->store('products', 'public');
+        } elseif (! empty($data['image_url'])) {
+            $data['image'] = $data['image_url'];
+        } elseif ($request->boolean('remove_image')) {
+            // Remove control on the edit form (Hunt Y4 F6): back to
+            // the "No image" state instead of only ever covering the
+            // photo with another one.
+            $data['image'] = null;
+        }
+        unset($data['image_url']);
 
         return $data;
     }
@@ -410,7 +513,8 @@ class InventoryController extends Controller
     {
         $biz = $this->biz($request);
         $this->validateComponents($request, $biz, $request->input('type') === 'combo');
-        $data = $this->productData($request);
+        // Variant rows are validated BEFORE productData() stores the
+        // photo, so a refused create orphans no file (CRUD gate).
         // Defect A: the variant rows used to be read RAW from the
         // request further down - a negative stock_qty sailed straight
         // into the insert (the live -28 / -26 rows; every other layer
@@ -434,6 +538,14 @@ class InventoryController extends Controller
                 'variants.*.stock_qty' => ['nullable', 'integer', 'min:0'],
             ])->validate()['variants'] ?? [];
         }
+        if ($variantRows !== [] && $request->input('type') === 'combo') {
+            // A combo sells whole units out of its components; variant
+            // pools on the combo itself could never sell.
+            throw ValidationException::withMessages([
+                'variants' => [__('A combo product cannot have variants. Please remove the variants or change the product type.')],
+            ]);
+        }
+        $data = $this->productData($request);
         $data['business_id'] = $biz;
         $data['sku'] = $data['sku'] ?? ('PRODUCT-AUTO-' . strtoupper(substr(uniqid(), -6)));
         $initial = (int) ($data['stock_qty'] ?? 0);
@@ -995,11 +1107,25 @@ class InventoryController extends Controller
         // refuse and point the seller to deactivate instead.
         $hasHistory = (int) $product->reserved_qty > 0
             || \App\Models\OrderItem::where('product_id', $product->id)->exists()
-            || StockLedger::where('product_id', $product->id)->exists();
+            || StockLedger::where('product_id', $product->id)->exists()
+            // CRUD gate 2026-12-20: variant stock created on the product
+            // form carries no ledger row of its own, so a stocked
+            // variant product passed this guard and its units vanished;
+            // and a product a combo recipe uses must not be pulled out
+            // from under the combo (it then read out of stock forever).
+            || ProductVariant::where('product_id', $product->id)
+                ->where(fn ($q) => $q->where('stock_qty', '>', 0)->orWhere('reserved_qty', '>', 0))->exists()
+            || ComboComponent::where('component_product_id', $product->id)->exists();
         if ($hasHistory) {
-            return back()->with('error', __('This product cannot be deleted - it has orders, stock history or reserved stock. Deactivate it instead.'));
+            return back()->with('error', __('This product cannot be deleted - it has orders, stock history, reserved stock, variant stock, or a combo uses it. Deactivate it instead.'));
         }
         $image = $product->image;
+        // No foreign keys on these tables: the rows go with the product
+        // instead of orphaning (empty variants, its own combo recipe,
+        // branch stock rows).
+        ProductVariant::where('product_id', $product->id)->delete();
+        ComboComponent::where('combo_product_id', $product->id)->delete();
+        BranchStock::where('product_id', $product->id)->delete();
         $product->delete();
         // The photo file goes with the product (Hunt Y4 F5).
         $this->deleteStoredProductImage($image);
@@ -1037,6 +1163,19 @@ class InventoryController extends Controller
             $vc = $v->replicate();
             $vc->product_id = $copy->id;
             $vc->reserved_qty = 0;
+            // Variant SKUs stay unique per shop too (CRUD gate): the
+            // import matches a sheet row to a variant BY SKU, so a
+            // copied duplicate made it update whichever came first.
+            if (! empty($vc->sku)) {
+                $base = $vc->sku . '-COPY';
+                $vsku = $base;
+                $n = 2;
+                while (ProductVariant::where('business_id', $product->business_id)->where('sku', $vsku)->exists()) {
+                    $vsku = $base . '-' . $n;
+                    $n++;
+                }
+                $vc->sku = $vsku;
+            }
             $vc->save();
         }
         foreach (ComboComponent::where('combo_product_id', $product->id)->get() as $c) {
@@ -1069,6 +1208,9 @@ class InventoryController extends Controller
             'reason' => ['nullable', 'string', 'max:120'],
             'note' => ['nullable', 'string', 'max:255'],
         ]);
+        if ($derived = $this->stock->derivedPoolError($product)) {
+            return back()->with('error', $derived);
+        }
         try {
             $this->stock->adjust($product, $data['delta'], $data['reason'] ?? 'Manual Adjustment', $data['note'] ?? null, $request->user());
         } catch (\RuntimeException $e) {
@@ -1084,7 +1226,15 @@ class InventoryController extends Controller
     public function storeCategory(Request $request)
     {
         $data = $request->validate(['name' => ['required', 'string', 'max:120'], 'parent_id' => ['nullable', 'integer', Rule::exists('product_categories', 'id')->where('business_id', $this->biz($request))]]);
-        ProductCategory::create(['business_id' => $this->biz($request)] + $data);
+        // One category per name per shop (CRUD gate): the product form's
+        // inline add pressed again - any case, stray spaces - made twins
+        // the seller then had to guess between.
+        $data['name'] = trim($data['name']);
+        $exists = ProductCategory::where('business_id', $this->biz($request))
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($data['name'])])->exists();
+        if (! $exists) {
+            ProductCategory::create(['business_id' => $this->biz($request)] + $data);
+        }
 
         return back()->with('success', __('Category created'));
     }
@@ -1093,6 +1243,7 @@ class InventoryController extends Controller
     {
         abort_unless($category->business_id === $this->biz($request), 403);
         Product::where('category_id', $category->id)->update(['category_id' => null]);
+        ProductCategory::where('parent_id', $category->id)->update(['parent_id' => null]);
         $category->delete();
 
         return back()->with('success', __('Category deleted'));
@@ -1101,7 +1252,12 @@ class InventoryController extends Controller
     public function storeBrand(Request $request)
     {
         $data = $request->validate(['name' => ['required', 'string', 'max:120']]);
-        ProductBrand::create(['business_id' => $this->biz($request)] + $data);
+        $data['name'] = trim($data['name']);
+        $exists = ProductBrand::where('business_id', $this->biz($request))
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($data['name'])])->exists();
+        if (! $exists) {
+            ProductBrand::create(['business_id' => $this->biz($request)] + $data);
+        }
 
         return back()->with('success', __('Brand created'));
     }
@@ -1115,9 +1271,34 @@ class InventoryController extends Controller
         return back()->with('success', __('Brand deleted'));
     }
 
+    /** One variant SKU per shop: the import matches sheet rows to variants by SKU. */
+    private function refuseDuplicateVariantSku(?string $sku, int $biz, ?int $ignoreId = null): void
+    {
+        $sku = trim((string) $sku);
+        if ($sku === '') {
+            return;
+        }
+        $dupe = ProductVariant::where('business_id', $biz)->where('sku', $sku)
+            ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))->exists()
+            || Product::where('business_id', $biz)->where('sku', $sku)->exists();
+        if ($dupe) {
+            throw ValidationException::withMessages([
+                'sku' => [__('Another product or variant in your shop already uses this Product Code (SKU).')],
+            ]);
+        }
+    }
+
     public function storeVariant(Request $request, Product $product)
     {
         abort_unless($product->business_id === $this->biz($request), 403);
+        // The reverse door of the variant-component rule (CRUD gate):
+        // the combo save refuses a variant product, but adding a
+        // variant afterwards - to a product a combo already uses, or
+        // to the combo itself - broke the combo the same way, reading
+        // out of stock forever with no explanation.
+        if ($product->type === 'combo' || ComboComponent::where('component_product_id', $product->id)->exists()) {
+            return back()->with('error', __('Variants cannot be added here - this product is a combo or a combo uses it as a component. Remove it from the combo first.'));
+        }
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'sku' => ['nullable', 'string', 'max:120'],
@@ -1125,6 +1306,7 @@ class InventoryController extends Controller
             'cost' => ['nullable', 'numeric', 'min:0'],
             'stock_qty' => ['nullable', 'integer', 'min:0'],
         ]);
+        $this->refuseDuplicateVariantSku($data['sku'] ?? null, (int) $product->business_id);
         // A cleared stock box arrives as null, but the column is NOT NULL
         // (same family as the product cost fix) — an omitted stock is 0.
         $data['stock_qty'] = $data['stock_qty'] ?? 0;
@@ -1153,6 +1335,12 @@ class InventoryController extends Controller
             'stock_delta' => ['nullable', 'integer'],
             'reason' => ['nullable', 'string', 'max:120'],
         ]);
+        // Only a CHANGED code is judged: the row form resends the
+        // existing SKU and offers no box to fix a legacy duplicate,
+        // so refusing it would block every price/stock correction.
+        if (trim((string) ($data['sku'] ?? '')) !== trim((string) $variant->sku)) {
+            $this->refuseDuplicateVariantSku($data['sku'] ?? null, (int) $variant->business_id, $variant->id);
+        }
         $delta = (int) ($data['stock_delta'] ?? 0);
         if ($delta !== 0) {
             try {

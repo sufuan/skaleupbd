@@ -97,7 +97,12 @@ class Product extends Model
             'Price set' => [20, (float) $this->price > 0],
             'Description written' => [20, trim((string) $this->short_description) !== '' || trim((string) $this->long_description) !== ''],
             'Other names added' => [15, trim((string) $this->aliases) !== ''],
-            'Stock recorded' => [20, ! (bool) $this->manage_stock || (int) $this->stock_qty > 0],
+            // Variant units live in the variants' pools and a combo's in
+            // its components - the parent row alone read "no stock" over
+            // a fully stocked product (Products CRUD gate 2026-12-20).
+            'Stock recorded' => [20, ! (bool) $this->manage_stock || (int) $this->stock_qty > 0
+                || $this->variants()->where('stock_qty', '>', 0)->exists()
+                || ($this->type === 'combo' && $this->available() > 0)],
         ];
         $score = 0;
         $missing = [];
