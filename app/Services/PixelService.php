@@ -134,7 +134,7 @@ class PixelService {
                 'custom_data' => ['currency' => 'BDT', 'value' => $value, 'order_id' => $orderRef],
             ]], 'access_token' => $token];
             if ($isTest && $testCode !== '') $body['test_event_code'] = $testCode;
-            $r = Http::timeout(15)->post("https://graph.facebook.com/v21.0/{$id}/events", $body);
+            $r = Http::timeout(15)->post('https://graph.facebook.com/v21.0/' . rawurlencode($id) . '/events', $body);
             return $r->successful()
                 ? [true, 'Meta received ' . ($r->json('events_received') ?? 1) . ' event(s).' . ($isTest && $testCode === '' ? ' No test event code was set, so this went as a live event.' : '')]
                 : [false, $r->json('error.message') ?? ('Meta HTTP ' . $r->status())];

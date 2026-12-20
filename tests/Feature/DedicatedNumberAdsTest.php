@@ -29,6 +29,6 @@ class DedicatedNumberAdsTest extends TestCase {
   $this->assertTrue($svc->connect($b->id,'123','tok',null)['ok']);
   $d=$svc->dashboard($b->id);
   $this->assertTrue($d['connected']); $this->assertSame('Eid',$d['campaigns'][0]['name']);
-  $this->assertSame('500',$d['insights']['spend']);
+  $this->assertSame(500.0,$d['insights']['spend']); // daily insight rows are summed now, not passed through as Meta's string
  }
 }
