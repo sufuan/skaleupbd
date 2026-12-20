@@ -117,9 +117,17 @@ class ChannelConnectionService
         if ($result['ok'] && ! empty($result['name'])) {
             $patch['display_name'] = (string) $result['name'];
         }
+        $meta = (array) ($conn->meta ?? []);
+        $metaChanged = false;
         if ($result['ok'] && ! empty($result['phone'])) {
-            $meta = (array) ($conn->meta ?? []);
             $meta['display_phone_number'] = (string) $result['phone'];
+            $metaChanged = true;
+        }
+        if ($result['ok'] && ! empty($result['picture'])) {
+            $meta['picture_url'] = (string) $result['picture'];
+            $metaChanged = true;
+        }
+        if ($metaChanged) {
             $patch['meta'] = $meta;
         }
         $conn->forceFill($patch)->save();
@@ -198,6 +206,7 @@ class ChannelConnectionService
             'external_id' => (string) $conn->external_id,
             'parent_external_id' => (string) ($conn->parent_external_id ?? ''),
             'display_name' => (string) ($conn->display_name ?? ''),
+            'picture_url' => (string) (($conn->meta['picture_url'] ?? null) ?? ''),
             'phone_number' => (string) (($conn->meta['display_phone_number'] ?? null) ?? ''),
             'token_set' => ! empty($conn->token_enc),
             'token_last4' => $redactLast4 ? null : $conn->tokenLast4(),

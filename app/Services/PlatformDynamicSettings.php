@@ -41,7 +41,7 @@ use Throwable;
  */
 class PlatformDynamicSettings
 {
-    public const SECTIONS = ['branding', 'landing', 'sms_otp', 'courier_platform', 'call_center_pricing', 'ai_limits'];
+    public const SECTIONS = ['branding', 'landing', 'sms_otp', 'courier_platform', 'call_center_pricing', 'ai_limits', 'ai_integration'];
 
     private const CACHE_KEY = 'platform_dynamic_settings.v1';
 
@@ -126,6 +126,26 @@ class PlatformDynamicSettings
                 'max_shops_free_tier' => 0,
                 'allow_custom_seller_prompts' => true,
             ],
+            'ai_integration' => [
+                'enabled' => true,
+                'provider' => 'gemini', // gemini | claude
+                'heavy_model' => 'gemini-4-hydrogen',
+                'heavy_fallback' => 'gemini-3.5-flash-lite',
+                'light_model' => 'gemini-3.5-flash-lite',
+                'light_fallback' => '',
+                'vision_model' => 'gemini-4-hydrogen',
+                'vision_fallback' => 'gemini-3.5-flash-lite',
+                'training_model' => 'gemini-4-hydrogen',
+                'training_fallback' => 'gemini-3.5-flash-lite',
+                'comment_model' => 'gemini-3.5-flash-lite',
+                'comment_fallback' => '',
+                'temperature' => 0.4,
+                'max_output_tokens' => 300,
+                'default_monthly_conversation_limit' => 0,
+                'default_monthly_cost_limit_bdt' => 0,
+                'default_over_limit_action' => 'template', // template | off
+                'usd_to_bdt' => 122,
+            ],
         ];
     }
 
@@ -164,6 +184,7 @@ class PlatformDynamicSettings
     {
         $all = $this->all();
         $all['sms_otp'] = $this->smsView($all['sms_otp']);
+        $all['ai_integration'] = $this->aiIntegrationView($all['ai_integration']);
 
         return $all;
     }
@@ -206,7 +227,48 @@ class PlatformDynamicSettings
 
         $view = $this->section($section);
 
-        return $section === 'sms_otp' ? $this->smsView($view) : $view;
+        if ($section === 'sms_otp') {
+            return $this->smsView($view);
+        }
+        if ($section === 'ai_integration') {
+            return $this->aiIntegrationView($view);
+        }
+
+        return $view;
+    }
+
+    /** Encrypt a freshly typed AI provider API key under a provider prefix (never plain). */
+    public static function encryptNamedApiKey(string $prefix, string $key): array
+    {
+        return [
+            $prefix.'_key_enc' => Crypt::encryptString($key),
+            $prefix.'_key_last4' => substr($key, -4),
+        ];
+    }
+
+    /** @param array<string, mixed> $ai */
+    private function aiIntegrationView(array $ai): array
+    {
+        $gemSet = ! empty($ai['gemini_key_enc']);
+        $gemEnv = trim((string) config('services.gemini.key', env('GEMINI_API_KEY', ''))) !== '';
+        $gemLast4 = $gemSet ? (string) ($ai['gemini_key_last4'] ?? '') : ($gemEnv ? substr(trim((string) config('services.gemini.key', env('GEMINI_API_KEY', ''))), -4) : '');
+
+        $clSet = ! empty($ai['claude_key_enc']);
+        $clLast4 = $clSet ? (string) ($ai['claude_key_last4'] ?? '') : '';
+
+        unset($ai['gemini_key_enc'], $ai['claude_key_enc'], $ai['api_key_enc']);
+
+        return array_merge($ai, [
+            'gemini_api_key' => '',
+            'gemini_key_set' => $gemSet || $gemEnv,
+            'gemini_key_source' => $gemSet ? 'settings' : ($gemEnv ? 'env' : 'none'),
+            'gemini_key_last4' => $gemLast4,
+            'gemini_key_masked' => ($gemSet || $gemEnv) && $gemLast4 !== '' ? '••••'.$gemLast4 : '',
+            'claude_api_key' => '',
+            'claude_key_set' => $clSet,
+            'claude_key_last4' => $clLast4,
+            'claude_key_masked' => $clSet && $clLast4 !== '' ? '••••'.$clLast4 : '',
+        ]);
     }
 
     /** Encrypt a freshly typed SMS api key for storage (never plain). */

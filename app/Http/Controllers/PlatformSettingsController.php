@@ -177,6 +177,149 @@ class PlatformSettingsController extends Controller
         return $this->respond($request, 'ai_limits', $data, __('AI limit settings saved'));
     }
 
+    /** Platform Admin AI Integration entry — strictly forbidden for sellers. */
+    public function aiIntegrationPage(Request $request): RedirectResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+
+        return redirect('/settings?group=platform_ai');
+    }
+
+    /** Save global AI provider, encrypted keys, task models, fallbacks, limits & parameters. */
+    public function aiIntegration(Request $request): RedirectResponse|JsonResponse
+    {
+        $data = $this->validated($request, [
+            'enabled' => ['sometimes', 'boolean'],
+            'provider' => ['sometimes', 'string', 'in:gemini,claude'],
+            'gemini_api_key' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'claude_api_key' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'heavy_model' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'heavy_fallback' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'light_model' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'light_fallback' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'vision_model' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'vision_fallback' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'training_model' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'training_fallback' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'comment_model' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'comment_fallback' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'temperature' => ['sometimes', 'numeric', 'min:0', 'max:1.5'],
+            'max_output_tokens' => ['sometimes', 'integer', 'min:50', 'max:2000'],
+            'default_monthly_conversation_limit' => ['sometimes', 'integer', 'min:0', 'max:1000000'],
+            'default_monthly_cost_limit_bdt' => ['sometimes', 'numeric', 'min:0', 'max:10000000'],
+            'default_over_limit_action' => ['sometimes', 'string', 'in:template,off'],
+            'usd_to_bdt' => ['sometimes', 'numeric', 'min:1', 'max:500'],
+        ]);
+
+        // Encrypt keys; blank leaves existing encrypted key intact.
+        $gemKey = trim((string) ($data['gemini_api_key'] ?? ''));
+        $clKey = trim((string) ($data['claude_api_key'] ?? ''));
+        unset($data['gemini_api_key'], $data['claude_api_key']);
+        if ($gemKey !== '') {
+            $data = array_merge($data, PlatformDynamicSettings::encryptNamedApiKey('gemini', $gemKey));
+        }
+        if ($clKey !== '') {
+            $data = array_merge($data, PlatformDynamicSettings::encryptNamedApiKey('claude', $clKey));
+        }
+
+        return $this->respond($request, 'ai_integration', $data, __('AI Integration settings saved'));
+    }
+
+    /** One-click live API key & model test (Platform Admin only). */
+    public function aiIntegrationTest(Request $request): JsonResponse|RedirectResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'provider' => ['nullable', 'string', 'in:gemini,claude'],
+            'api_key' => ['nullable', 'string', 'max:1000'],
+            'model' => ['nullable', 'string', 'max:120'],
+        ]);
+        $provider = (string) ($data['provider'] ?? $this->settings->section('ai_integration')['provider'] ?? 'gemini');
+        $res = app(\App\Services\AiTalkerService::class)->testConnection(
+            $provider,
+            $data['api_key'] ?? null,
+            $data['model'] ?? null,
+        );
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json($res, $res['ok'] ? 200 : 422);
+        }
+
+        return back()->with($res['ok'] ? 'success' : 'error', $res['detail']);
+    }
+
+    /** Per-seller AI toggle & monthly limits (Platform Admin only). */
+    public function aiIntegrationSeller(Request $request, \App\Models\Business $business): RedirectResponse|JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'ai_enabled' => ['required', 'boolean'],
+            'monthly_conversation_limit' => ['required', 'integer', 'min:0', 'max:1000000'],
+            'monthly_cost_limit_bdt' => ['required', 'numeric', 'min:0', 'max:10000000'],
+            'over_limit_action' => ['required', 'string', 'in:template,off'],
+        ]);
+
+        $row = \App\Models\AiSellerLimit::updateOrCreate(
+            ['business_id' => $business->id],
+            [
+                'ai_enabled' => (bool) $data['ai_enabled'],
+                'monthly_conversation_limit' => (int) $data['monthly_conversation_limit'],
+                'monthly_cost_limit_bdt' => (float) $data['monthly_cost_limit_bdt'],
+                'over_limit_action' => (string) $data['over_limit_action'],
+                'updated_by' => $request->user()->id,
+            ],
+        );
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => true, 'limit' => $row]);
+        }
+
+        return back()->with('success', __('Seller AI limit updated for :shop', ['shop' => $business->name]));
+    }
+
+    /** Admin dry-run test message against any seller's live shop rules & AI engine (never dispatches to Meta). */
+    public function aiIntegrationTestMessage(Request $request): JsonResponse|RedirectResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'business_id' => ['required', 'integer', 'exists:businesses,id'],
+            'message' => ['required', 'string', 'max:1500'],
+        ]);
+
+        $bizId = (int) $data['business_id'];
+        $t0 = microtime(true);
+        $conv = \App\Models\Conversation::firstOrCreate(
+            ['business_id' => $bizId, 'channel' => 'facebook', 'external_id' => 'admin-ai-sandbox'],
+            ['customer_name' => 'Admin AI Test', 'ai_paused' => false, 'needs_human' => false],
+        );
+        $conv->forceFill(['ai_paused' => false, 'needs_human' => false])->save();
+
+        $talker = app(\App\Services\AiTalkerService::class);
+        $brain = app(\App\Services\RuleBrainService::class);
+        $reply = $brain->handleIncoming($conv, trim($data['message']));
+        $latencyMs = (int) round((microtime(true) - $t0) * 1000);
+        $tel = $talker->lastTelemetry();
+
+        $result = [
+            'ok' => true,
+            'reply' => $reply?->body,
+            'status' => $reply?->status ?? 'no_reply',
+            'needs_human' => (bool) $conv->fresh()->needs_human,
+            'rule' => $reply?->ai_rule_id ? \App\Models\AiRule::find($reply->ai_rule_id)?->name : null,
+            'model' => $tel['model'] ?? ($reply ? 'Rule Brain Template' : null),
+            'fallback_used' => (bool) ($tel['fallback_used'] ?? false),
+            'tokens' => (int) ($tel['tokens'] ?? 0),
+            'cost_bdt' => (float) ($tel['cost_bdt'] ?? 0),
+            'latency_ms' => $tel['latency_ms'] ?? $latencyMs,
+        ];
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json($result);
+        }
+
+        return back()->with('success', $result['reply'] ? __('AI replied: ').mb_substr($result['reply'], 0, 160) : __('Handed to human (no auto reply)'));
+    }
+
     /**
      * Platform-admin guard + validation + type normalisation: cleared
      * text fields store as '' (never null, so props keep one shape),

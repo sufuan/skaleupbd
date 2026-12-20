@@ -8,6 +8,7 @@ import {
     PlatformLandingStudio,
     PlatformServicesSettings,
 } from './PlatformDynamicSettings';
+import PlatformAiIntegration from './PlatformAiIntegration';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
@@ -71,6 +72,7 @@ const GROUP_SUB = {
     platform_branding: 'Site name, logo, top announcement bar, registration access and maintenance mode.',
     platform_landing: 'Dynamic public landing page copy, features, steps, FAQ, footer and package pricing sync.',
     platform_services: 'Platform SMS/OTP gateway, courier platform defaults, voice minute rates and AI quotas.',
+    platform_ai: 'AI provider keys, task-based models, fallback chains, per-seller limits and live usage costs.',
 };
 
 const GROUPS = [
@@ -104,6 +106,7 @@ const NAV_ICONS = {
     platform_branding: Palette,
     platform_landing: LayoutTemplate,
     platform_services: Headphones,
+    platform_ai: Bot,
 };
 
 function SaveBar() {
@@ -203,7 +206,7 @@ const PLATFORM_CATALOG = [
     { keywords: 'sms otp courier platform call center rate minute ai quota', gid: 'platform_services', tid: null, label: 'SMS/OTP, Courier & Voice', groupLabel: 'Platform Control' },
     { keywords: 'payment gateway bkash nagad rocket billing topup', gid: 'api', tid: 'gateway', label: 'Platform Payment Gateway', groupLabel: 'Platform Channels' },
     { keywords: 'meta app facebook whatsapp instagram webhook verify token', gid: 'api', tid: 'channels', label: 'Meta App Webhook & Channels', groupLabel: 'Platform Channels' },
-    { keywords: 'ai model gemini claude talker', gid: 'ai', tid: 'ailvl', label: 'Platform AI Model', groupLabel: 'Platform AI' },
+    { keywords: 'ai model gemini claude talker integration cost limit fallback heavy light vision', gid: 'platform_ai', tid: null, label: 'AI Integration', groupLabel: 'Platform Control' },
     { keywords: 'totp two factor 2fa global security', gid: 'security', tid: 'advanced', label: 'Global 2FA Security', groupLabel: 'Platform Security' },
 ];
 
@@ -400,11 +403,11 @@ const PLATFORM_SETTINGS_PAGES = [
         ['platform_landing', 'Dynamic Landing Page', 'platform_landing', null, 'Hero, features, FAQ & synced pricing'],
         ['packages', 'Seller Packages & Pricing', 'packages', null, 'Packs, points, onboarding & verification'],
         ['platform_services', 'SMS/OTP, Courier & Voice', 'platform_services', null, 'OTP gateway, couriers, rates & AI cap'],
+        ['platform_ai', 'AI Integration', 'platform_ai', null, 'Models, keys, seller limits & cost'],
     ]],
     ['Platform Infrastructure', [
         ['channels', 'Meta App Webhook & Channels', 'api', 'channels', 'Global webhook & app credentials'],
         ['gateway', 'Platform Payment Gateway', 'api', 'gateway', 'Accounts shown on seller Billing'],
-        ['ai', 'Platform AI Model', 'ai', 'ailvl', 'Gemini / Claude model & platform keys'],
         ['advanced', 'Global 2FA Security', 'security', 'advanced', 'Platform-wide two-factor login'],
     ]],
 ];
@@ -2234,6 +2237,7 @@ export default function SettingsIndex({
     pixel = null,
     staffRoles = null,
     platformDynamic = null,
+    aiAnalytics = null,
 }) {
     const pageProps = usePage().props;
     const viewing = !!pageProps.viewAs;
@@ -2251,6 +2255,7 @@ export default function SettingsIndex({
             { id: 'platform_landing', label: 'Dynamic Landing Page', tabs: [] },
             { id: 'packages', label: 'Seller Packages', tabs: [] },
             { id: 'platform_services', label: 'SMS/OTP, Courier & Voice', tabs: [] },
+            { id: 'platform_ai', label: 'AI Integration', tabs: [] },
         ] : []),
     ]), [staffRoles?.can_manage, hasShop, scope.canEditPlatform]);
 
@@ -2486,6 +2491,9 @@ export default function SettingsIndex({
                     )}
                     {group === 'platform_services' && scope.canEditPlatform && (
                         <PlatformServicesSettings platformDynamic={activeDyn} />
+                    )}
+                    {group === 'platform_ai' && scope.canEditPlatform && (
+                        <PlatformAiIntegration platformDynamic={activeDyn} aiAnalytics={aiAnalytics} />
                     )}
                     {group === 'staff' && staffRoles?.can_manage && hasShop && <StaffRoles data={staffRoles} />}
                     {group === 'features' && (hasShop ? <FeaturesMenu m2={m2} /> : <ShopScopeNotice />)}

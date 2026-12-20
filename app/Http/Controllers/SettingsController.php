@@ -95,6 +95,11 @@ class SettingsController extends Controller
             ],
         ];
 
+        $requestedGroup = (string) $request->query('group', 'home');
+        if (! $isPlatform && in_array($requestedGroup, ['platform_ai', 'platform_branding', 'platform_landing', 'platform_services'], true)) {
+            abort(403);
+        }
+
         return Inertia::render('Settings/Index', [
             'home' => $homeStats,
             // False only for a platform admin outside view-as: there is
@@ -190,6 +195,8 @@ class SettingsController extends Controller
             // never in here - api_key '' + api_key_set/last4/masked.
             'platformDynamic' => $isPlatform
                 ? app(\App\Services\PlatformDynamicSettings::class)->adminView() : null,
+            'aiAnalytics' => $isPlatform
+                ? app(\App\Services\AiTalkerService::class)->analytics() : null,
             // Payment Gateway: seller scope for the shop in scope;
             // platform scope only for platform admins. Same form, both.
             // No view-as redaction (owner rule 2026-12-10): the form

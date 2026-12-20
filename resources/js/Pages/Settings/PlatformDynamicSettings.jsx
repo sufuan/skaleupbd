@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
     AlertTriangle,
     ArrowUpRight,
+    Bot,
     CheckCircle2,
     Globe,
     Headphones,
@@ -148,6 +149,15 @@ export function PlatformControlOverview({
                     <p>{t('bKash, Nagad, Rocket and gateway accounts shown on seller Billing & top-up pages.')}</p>
                     <div className="setx-summary">
                         {paymentGateway?.bkash_number ? `bKash: ${paymentGateway.bkash_number}` : t('Configure manual payment numbers')}
+                    </div>
+                </button>
+
+                <button type="button" className="setx-group" onClick={() => onGo('platform_ai')}>
+                    <div className="setx-group-ic"><Bot size={17} aria-hidden="true" /></div>
+                    <h3>{t('AI Integration')}</h3>
+                    <p>{t('Encrypted Gemini/Claude keys, heavy & light models, fallback chains, seller limits and live AI cost.')}</p>
+                    <div className="setx-summary">
+                        {dyn.ai_integration?.heavy_model || 'gemini-4-hydrogen'} · {dyn.ai_integration?.light_model || 'gemini-3.5-flash-lite'}
                     </div>
                 </button>
 

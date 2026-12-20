@@ -441,9 +441,13 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/messages/panic', [\App\Http\Controllers\MessagesController::class, 'panic'])->name('messages.panic');
     Route::post('/messages/conversations/{conversation}/reply', [\App\Http\Controllers\MessagesController::class, 'reply'])->name('messages.reply');
     Route::post('/messages/conversations/{conversation}/toggle-ai', [\App\Http\Controllers\MessagesController::class, 'toggleAi'])->name('messages.toggleAi');
+    Route::post('/messages/conversations/{conversation}/note', [\App\Http\Controllers\MessagesController::class, 'saveNote'])->name('messages.conversations.note');
+    Route::post('/messages/conversations/{conversation}/assign', [\App\Http\Controllers\MessagesController::class, 'assignStaff'])->name('messages.conversations.assign');
+    Route::post('/messages/conversations/{conversation}/block', [\App\Http\Controllers\MessagesController::class, 'toggleBlock'])->name('messages.conversations.block');
     Route::post('/messages/drafts/{message}/approve', [\App\Http\Controllers\MessagesController::class, 'approveDraft'])->name('messages.drafts.approve');
     Route::post('/messages/drafts/{message}/reject', [\App\Http\Controllers\MessagesController::class, 'rejectDraft'])->name('messages.drafts.reject');
     Route::get('/messages/activity', [\App\Http\Controllers\MessagesController::class, 'activity'])->name('messages.activity');
+    Route::post('/messages/activity/{activity}/correct', [\App\Http\Controllers\MessagesController::class, 'correctActivity'])->name('messages.activity.correct');
     Route::get('/messages/comments', [\App\Http\Controllers\CommentsController::class, 'index'])->name('messages.comments');
     Route::post('/messages/comments/{comment}/reply', [\App\Http\Controllers\CommentsController::class, 'reply'])->name('messages.comments.reply');
     Route::post('/messages/comments/{comment}/ai-draft', [\App\Http\Controllers\CommentsController::class, 'aiDraft'])->name('messages.comments.aiDraft');
@@ -556,6 +560,11 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/courier-platform', [\App\Http\Controllers\PlatformSettingsController::class, 'courierPlatform'])->name('platform.settings.courierPlatform');
     Route::post('/admin/settings/call-center-pricing', [\App\Http\Controllers\PlatformSettingsController::class, 'callCenterPricing'])->name('platform.settings.callCenterPricing');
     Route::post('/admin/settings/ai-limits', [\App\Http\Controllers\PlatformSettingsController::class, 'aiLimits'])->name('platform.settings.aiLimits');
+    Route::get('/admin/ai-integration', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationPage'])->name('platform.aiIntegration');
+    Route::post('/admin/settings/ai-integration', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegration'])->name('platform.settings.aiIntegration');
+    Route::post('/admin/settings/ai-integration/test', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTest'])->name('platform.settings.aiIntegration.test');
+    Route::post('/admin/settings/ai-integration/seller/{business}', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationSeller'])->name('platform.settings.aiIntegration.seller');
+    Route::post('/admin/settings/ai-integration/test-message', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTestMessage'])->name('platform.settings.aiIntegration.testMessage');
 
     // M19 Pricing — the seller's points page + self-serve purchase flow
     Route::get('/account/status', [\App\Http\Controllers\AccountStatusController::class, 'index'])->name('account.status');

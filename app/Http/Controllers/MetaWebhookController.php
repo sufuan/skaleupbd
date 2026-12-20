@@ -201,9 +201,26 @@ class MetaWebhookController extends Controller
 
             return;
         }
+        // Messenger delivery receipts, read receipts & message reactions:
+        // update our message metadata cleanly without generating a reply.
+        if (! empty($event['delivery']) && is_array($event['delivery'])) {
+            $this->handleDeliveryOrRead($channel, $event, $biz, 'delivered');
+
+            return;
+        }
+        if (! empty($event['read']) && is_array($event['read'])) {
+            $this->handleDeliveryOrRead($channel, $event, $biz, 'read');
+
+            return;
+        }
+        if (! empty($event['reaction']) && is_array($event['reaction'])) {
+            $this->handleReaction($channel, $event, $biz);
+
+            return;
+        }
         $senderId = (string) ($event['sender']['id'] ?? '');
         if ($senderId === '') {
-            return; // deliveries, reads, reactions — nothing to store
+            return;
         }
         if ($mid !== '' && ChatMessage::where('business_id', $biz)->where('external_id', $mid)->exists()) {
             return; // Meta redelivered this event — it was processed once already
@@ -221,14 +238,28 @@ class MetaWebhookController extends Controller
         $attachment = null;
         $first = (array) (((array) ($message['attachments'] ?? []))[0] ?? []);
         if (! empty($first)) {
+            $attType = (string) ($first['type'] ?? 'file');
+            $coords = (array) ($first['payload']['coordinates'] ?? []);
+            $attMeta = array_filter([
+                'url' => (string) ($first['payload']['url'] ?? ''),
+                'sticker_id' => $first['payload']['sticker_id'] ?? null,
+                'title' => (string) ($first['title'] ?? ''),
+                'lat' => $coords['lat'] ?? null,
+                'long' => $coords['long'] ?? null,
+            ], fn ($v) => $v !== null && $v !== '');
             $attachment = [
-                'type' => (string) ($first['type'] ?? 'file'),
+                'type' => $attType,
                 'path' => null,
-                'meta' => array_filter([
-                    'url' => (string) ($first['payload']['url'] ?? ''),
-                    'sticker_id' => $first['payload']['sticker_id'] ?? null,
-                ]),
+                'meta' => $attMeta,
             ];
+            if ($attType === 'location' && $text === '') {
+                $locTitle = trim((string) ($first['title'] ?? ''));
+                $lat = $coords['lat'] ?? null;
+                $lng = $coords['long'] ?? null;
+                $text = $locTitle !== ''
+                    ? "📍 Location: {$locTitle}" . ($lat !== null ? " ({$lat}, {$lng})" : '')
+                    : ($lat !== null ? "📍 Location: {$lat}, {$lng}" : '📍 Location shared');
+            }
         }
         // A sticker (the big Like is the common one) is a reaction, not a
         // photo: never send it to the image pipeline. Give it the text form
@@ -268,8 +299,9 @@ class MetaWebhookController extends Controller
             'attachment' => $attachment,
             'referral' => $referral,
         ];
-        if ($this->debounceSeconds($biz) > 0) {
-            // Store now; the whole burst is answered once, after a quiet window.
+        $shouldQueue = $this->debounceSeconds($biz) > 0 || (string) config('queue.default', 'sync') !== 'sync';
+        if ($shouldQueue) {
+            // Fast 200 OK for Meta: store message immediately and run AI asynchronously on the queue.
             $storedMsg = $this->brain->storeIncoming($conv, $text, $opts);
             if (($attachment['type'] ?? null) === 'image') {
                 \App\Jobs\ProcessMediaMessageJob::dispatch($storedMsg->id);
@@ -277,7 +309,10 @@ class MetaWebhookController extends Controller
             if (in_array($attachment['type'] ?? null, ['audio', 'voice'], true)) {
                 \App\Jobs\ProcessVoiceMessageJob::dispatch($storedMsg->id);
             }
-            \App\Jobs\ProcessAiReplyJob::dispatch($conv->id)->delay(now()->addSeconds($this->debounceSeconds($biz)));
+            $job = \App\Jobs\ProcessAiReplyJob::dispatch($conv->id);
+            if ($this->debounceSeconds($biz) > 0) {
+                $job->delay(now()->addSeconds($this->debounceSeconds($biz)));
+            }
 
             return;
         }
@@ -304,6 +339,75 @@ class MetaWebhookController extends Controller
         $behavior = (array) $this->settings->bizGet($biz, "ai.{$biz}.behavior", 'ai.behavior', []);
 
         return max(0, (int) ($behavior['debounce_seconds'] ?? 0));
+    }
+
+    /** Record Meta delivery / read receipts on outbound ChatMessages (idempotent, never sends a reply). */
+    private function handleDeliveryOrRead(string $channel, array $event, int $biz, string $kind): void
+    {
+        $senderId = (string) ($event['sender']['id'] ?? '');
+        if ($senderId === '') {
+            return;
+        }
+        $conv = Conversation::where('business_id', $biz)
+            ->where('channel', $channel)
+            ->where('external_id', $senderId)
+            ->first();
+        if (! $conv) {
+            return;
+        }
+        $node = (array) ($event[$kind === 'delivered' ? 'delivery' : 'read'] ?? []);
+        $mids = array_values(array_filter((array) ($node['mids'] ?? [])));
+        $watermarkMs = (int) ($node['watermark'] ?? 0);
+
+        $query = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conv->id)
+            ->where('direction', 'out');
+        if ($mids !== []) {
+            $query->whereIn('external_id', $mids);
+        } elseif ($watermarkMs > 0) {
+            $query->where('created_at', '<=', \Carbon\Carbon::createFromTimestampMs($watermarkMs));
+        } else {
+            return;
+        }
+
+        $nowIso = now()->toIso8601String();
+        foreach ($query->limit(30)->get() as $m) {
+            $meta = (array) ($m->meta ?? []);
+            // Never downgrade 'read' back to 'delivered'
+            if ($kind === 'read' || ($meta['delivery_status'] ?? '') !== 'read') {
+                $meta['delivery_status'] = $kind;
+            }
+            $meta[$kind . '_at'] = $meta[$kind . '_at'] ?? $nowIso;
+            $m->meta = $meta;
+            $m->save();
+        }
+    }
+
+    /** Record a customer reaction (👍/❤️/😡) on the target message without creating a bogus reply. */
+    private function handleReaction(string $channel, array $event, int $biz): void
+    {
+        $reaction = (array) ($event['reaction'] ?? []);
+        $targetMid = (string) ($reaction['mid'] ?? '');
+        if ($targetMid === '') {
+            return;
+        }
+        $msg = ChatMessage::where('business_id', $biz)->where('external_id', $targetMid)->first();
+        if (! $msg) {
+            return;
+        }
+        $meta = (array) ($msg->meta ?? []);
+        $action = (string) ($reaction['action'] ?? 'react');
+        if ($action === 'unreact') {
+            unset($meta['customer_reaction']);
+        } else {
+            $meta['customer_reaction'] = [
+                'emoji' => (string) ($reaction['emoji'] ?? ($reaction['reaction'] ?? '👍')),
+                'reaction' => (string) ($reaction['reaction'] ?? ''),
+                'at' => now()->toIso8601String(),
+            ];
+        }
+        $msg->meta = $meta;
+        $msg->save();
     }
 
     /**
@@ -390,6 +494,24 @@ class MetaWebhookController extends Controller
                             'path' => null,
                             'meta' => array_filter(['media_id' => (string) ($media['id'] ?? ''), 'mime' => (string) ($media['mime_type'] ?? '')]),
                         ];
+                    } elseif ($type === 'location') {
+                        $loc = (array) ($msg['location'] ?? []);
+                        $lat = $loc['latitude'] ?? null;
+                        $lng = $loc['longitude'] ?? null;
+                        $locName = trim((string) ($loc['name'] ?? ($loc['address'] ?? '')));
+                        $text = $locName !== ''
+                            ? "📍 Location: {$locName}" . ($lat !== null ? " ({$lat}, {$lng})" : '')
+                            : ($lat !== null ? "📍 Location: {$lat}, {$lng}" : '📍 Location shared');
+                        $attachment = [
+                            'type' => 'location',
+                            'path' => null,
+                            'meta' => array_filter([
+                                'title' => $locName,
+                                'lat' => $lat,
+                                'long' => $lng,
+                                'address' => (string) ($loc['address'] ?? ''),
+                            ], fn ($v) => $v !== null && $v !== ''),
+                        ];
                     } else {
                         continue;
                     }
@@ -411,7 +533,8 @@ class MetaWebhookController extends Controller
                         'external_id' => $waId !== '' ? $waId : null,
                         'attachment' => $attachment,
                     ];
-                    if ($this->debounceSeconds($biz) > 0) {
+                    $waQueue = $this->debounceSeconds($biz) > 0 || (string) config('queue.default', 'sync') !== 'sync';
+                    if ($waQueue) {
                         $storedMsg = $this->brain->storeIncoming($conv, $text, $waOpts);
                         if (($attachment['type'] ?? null) === 'image') {
                             \App\Jobs\ProcessMediaMessageJob::dispatch($storedMsg->id);
@@ -419,7 +542,10 @@ class MetaWebhookController extends Controller
                         if (in_array($attachment['type'] ?? null, ['audio', 'voice'], true)) {
                             \App\Jobs\ProcessVoiceMessageJob::dispatch($storedMsg->id);
                         }
-                        \App\Jobs\ProcessAiReplyJob::dispatch($conv->id)->delay(now()->addSeconds($this->debounceSeconds($biz)));
+                        $job = \App\Jobs\ProcessAiReplyJob::dispatch($conv->id);
+                        if ($this->debounceSeconds($biz) > 0) {
+                            $job->delay(now()->addSeconds($this->debounceSeconds($biz)));
+                        }
                         continue;
                     }
                     $reply = $this->brain->handleIncoming($conv, $text, $waOpts);

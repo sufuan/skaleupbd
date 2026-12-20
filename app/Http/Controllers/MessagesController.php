@@ -86,6 +86,9 @@ class MessagesController extends Controller
             return true;
         })->values();
 
+        $allRules = \App\Models\AiRule::where('business_id', $biz)->get(['id', 'name']);
+        $ruleNameMap = $allRules->pluck('name', 'id')->all();
+
         $selected = null;
         $selId = (int) $request->query('c', 0);
         $sel = $selId
@@ -117,6 +120,8 @@ class MessagesController extends Controller
 
             $orders = collect();
             $stats = ['orders' => 0, 'success' => null, 'ltv' => 0];
+            $fraud = null;
+            $isBlocked = false;
             if ($sel->customer_phone) {
                 // Orders store the canonical 01... form - the same
                 // PhoneNormalizer order intake uses. Conversation phones
@@ -132,7 +137,18 @@ class MessagesController extends Controller
                 $stats['ltv'] = (float) $all->where('status', 'Delivered')->sum('grand_total');
                 $done = $all->whereIn('status', ['Delivered', 'Returned'])->count();
                 $stats['success'] = $done > 0 ? (int) round($all->where('status', 'Delivered')->count() / $done * 100) : null;
+                $isBlocked = (bool) \App\Models\Customer::where('business_id', $biz)->where('phone', $phone)->value('is_blacklisted');
+                if ($phone !== '') {
+                    try {
+                        $fraud = app(\App\Services\SuccessRateService::class)->forPhone($biz, $phone, true);
+                    } catch (\Throwable) {
+                        $fraud = null;
+                    }
+                }
             }
+            $staffOptions = \App\Models\User::where('business_id', $biz)
+                ->orderBy('name')->get(['id', 'name'])
+                ->map(fn ($u) => ['id' => (int) $u->id, 'name' => (string) $u->name])->all();
 
             $selected = [
                 'id' => $sel->id,
@@ -142,6 +158,11 @@ class MessagesController extends Controller
                 'customer_address' => $sel->customer_address,
                 'ai_paused' => (bool) $sel->ai_paused,
                 'needs_human' => (bool) $sel->needs_human,
+                'assigned_to' => $sel->assigned_to ? (int) $sel->assigned_to : null,
+                'staff_note' => (string) ($sel->staff_note ?? ''),
+                'is_blocked' => $isBlocked,
+                'fraud' => $fraud,
+                'staff_options' => $staffOptions,
                 'window_open' => $windowOpen,
                 'window_hours_left' => $windowOpen ? max(1, (int) ceil(now()->diffInMinutes($expiresAt) / 60)) : null,
                 // The pane, the saved replies and the product insert all
@@ -171,14 +192,19 @@ class MessagesController extends Controller
                     'id' => $m->id, 'direction' => $m->direction, 'sender' => $m->sender, 'body' => $m->body,
                     'attachment_type' => $m->attachment_type,
                     'attachment_path' => $m->attachment_path,
+                    'attachment_meta' => $m->attachment_meta,
                     'transcript' => $m->meta['transcript'] ?? null,
                     // A send Meta refused must be visible as failed in
                     // the thread, not presented as delivered (Y2-17).
                     'send_status' => $m->meta['send_status'] ?? null,
-                    'rule' => $m->ai_rule_id ? \App\Models\AiRule::find($m->ai_rule_id)?->name : null,
+                    'delivery_status' => $m->meta['delivery_status'] ?? null,
+                    'reaction' => $m->meta['customer_reaction'] ?? null,
+                    'model' => $m->meta['talker_model'] ?? null,
+                    'cost_bdt' => $m->meta['cost_bdt'] ?? null,
+                    'rule' => $m->ai_rule_id ? ($ruleNameMap[$m->ai_rule_id] ?? null) : null,
                     'time' => DhakaTime::fmt($m->created_at, 'h:i A'),
                 ])->values()->all(),
-                'drafts' => $drafts->map(function ($m) use ($sel, $product, $biz) {
+                'drafts' => $drafts->map(function ($m) use ($sel, $product, $biz, $ruleNameMap) {
                     $meta = (array) ($m->meta ?? []);
                     $isSummary = ($meta['kind'] ?? null) === 'order_summary';
                     $summaryProduct = $isSummary && ! empty($meta['product_id'])
@@ -189,9 +215,13 @@ class MessagesController extends Controller
 
                     return [
                         'id' => $m->id, 'body' => $m->body, 'status' => $m->status,
-                        'rule' => $m->ai_rule_id ? \App\Models\AiRule::find($m->ai_rule_id)?->name : null,
+                        'rule' => $m->ai_rule_id ? ($ruleNameMap[$m->ai_rule_id] ?? null) : null,
                         'kind' => $meta['kind'] ?? null,
                         'no_rule' => (bool) ($meta['no_rule'] ?? false),
+                        'draft_reason' => $meta['draft_reason'] ?? null,
+                        'hold_reason' => $meta['hold_reason'] ?? null,
+                        'model' => $meta['talker_model'] ?? null,
+                        'cost_bdt' => $meta['cost_bdt'] ?? null,
                         'ladder_step' => $meta['ladder_step'] ?? null,
                         // The order card the design draws (customer,
                         // product x qty, subtotal + delivery = total)
@@ -266,6 +296,13 @@ class MessagesController extends Controller
             ];
         })->all();
 
+        $ruleAgg = AiActivity::where('business_id', $biz)
+            ->whereNotNull('ai_rule_id')
+            ->selectRaw('ai_rule_id, COUNT(*) as cnt, MAX(created_at) as last_at')
+            ->groupBy('ai_rule_id')
+            ->get()
+            ->keyBy('ai_rule_id');
+
         $report = [
             'conversations' => Conversation::where('business_id', $biz)->count(),
             'ai_replies' => ChatMessage::where('business_id', $biz)->where('sender', 'ai')->where('status', 'sent')->count(),
@@ -275,10 +312,11 @@ class MessagesController extends Controller
             // Revenue is Delivered-only, the same definition as the
             // customer pane's LTV above and every other revenue surface.
             'orders_revenue' => (float) Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])->where('status', 'Delivered')->sum('grand_total'),
-            'rule_stats' => \App\Models\AiRule::where('business_id', $biz)->get()->map(function ($r) use ($biz) {
-                $acts = AiActivity::where('business_id', $biz)->where('ai_rule_id', $r->id);
+            'rule_stats' => $allRules->map(function ($r) use ($ruleAgg) {
+                $row = $ruleAgg->get($r->id);
+                $last = $row && $row->last_at ? \Carbon\Carbon::parse($row->last_at)->diffForHumans(null, true) : __('Never');
 
-                return ['name' => $r->name, 'count' => $acts->count(), 'last' => $acts->latest('id')->first()?->created_at?->diffForHumans(null, true) ?? __('Never')];
+                return ['name' => $r->name, 'count' => (int) ($row->cnt ?? 0), 'last' => $last];
             })->all(),
         ];
 
@@ -376,6 +414,17 @@ class MessagesController extends Controller
             // order, no point for a customer the shop has blocked.
             return back()->with('error', __('This customer is on your blocklist - a chat order cannot be created for them.'));
         }
+        if ($kind === 'order_summary' && ! app(\App\Services\TokenService::class)->canAfford((int) $message->business_id)) {
+            // Zero-points hold: keep the draft intact so once the seller
+            // tops up points, approving this exact draft creates the order.
+            $meta = (array) ($message->meta ?? []);
+            $meta['hold_reason'] = 'zero_points';
+            $meta['held_at'] = now()->toIso8601String();
+            $message->meta = $meta;
+            $message->save();
+
+            return back()->with('error', 'পয়েন্ট ব্যালেন্স ০ — অর্ডারটি হোল্ডে রাখা হয়েছে। পয়েন্ট টপ-আপ করে আবার Approve করলে অর্ডার তৈরি হয়ে যাবে।');
+        }
         $handled = $this->brain->approveDraft($message, $edited, $request->user()?->id);
         if ($handled === null) {
             // Lost the race (Hunt Z1-8): another approver's locked
@@ -409,6 +458,13 @@ class MessagesController extends Controller
                     // the details-consumed close-out live there now.
                     $order = $this->brain->createOrderFromSummary($c, $message, $request->user());
                 } catch (\App\Exceptions\InsufficientTokensException $e) {
+                    $meta = (array) ($message->meta ?? []);
+                    $meta['hold_reason'] = 'zero_points';
+                    $meta['hold_detail'] = $e->getMessage();
+                    $message->status = 'draft';
+                    $message->meta = $meta;
+                    $message->save();
+
                     return back()->with('error', $e->getMessage());
                 }
 
@@ -456,6 +512,141 @@ class MessagesController extends Controller
         return back();
     }
 
+    /** Save an internal staff note on a conversation (persisted in DB, never sent to customer). */
+    public function saveNote(Request $request, Conversation $conversation): RedirectResponse
+    {
+        abort_unless((int) $conversation->business_id === $this->biz($request), 403);
+        $data = $request->validate(['note' => ['nullable', 'string', 'max:2000']]);
+        $conversation->staff_note = trim((string) ($data['note'] ?? '')) ?: null;
+        $conversation->save();
+
+        return back()->with('success', __('Note saved'));
+    }
+
+    /** Assign a conversation to a staff member in the same shop and immediately pause AI. */
+    public function assignStaff(Request $request, Conversation $conversation): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $conversation->business_id === $biz, 403);
+        $data = $request->validate(['user_id' => ['nullable', 'integer']]);
+        $userId = ! empty($data['user_id']) ? (int) $data['user_id'] : null;
+        if ($userId !== null) {
+            $exists = \App\Models\User::where('business_id', $biz)->where('id', $userId)->exists();
+            abort_unless($exists, 403);
+            $conversation->assigned_to = $userId;
+            $conversation->ai_paused = true; // Rule 10: Staff takes over → AI pauses immediately
+            AiActivity::create([
+                'business_id' => $biz,
+                'action' => 'human_takeover',
+                'detail' => $conversation->customer_name . ' — staff assigned; AI paused',
+                'conversation_id' => $conversation->id,
+                'source' => 'assign',
+            ]);
+        } else {
+            $conversation->assigned_to = null;
+        }
+        $conversation->save();
+
+        return back()->with('success', $userId ? __('Assigned to staff and AI paused') : __('Assignment cleared'));
+    }
+
+    /** Toggle blocklist flag for this conversation's customer (blocks future AI replies & chat orders). */
+    public function toggleBlock(Request $request, Conversation $conversation): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $conversation->business_id === $biz, 403);
+        $phone = PhoneNormalizer::normalize($conversation->customer_phone ?? '');
+        if ($phone === '') {
+            return back()->with('error', __('Customer phone number is required to block this customer.'));
+        }
+        $customer = \App\Models\Customer::firstOrCreate(
+            ['business_id' => $biz, 'phone' => $phone],
+            ['name' => $conversation->customer_name ?: 'Customer', 'is_blacklisted' => false],
+        );
+        $customer->is_blacklisted = ! (bool) $customer->is_blacklisted;
+        $customer->save();
+        if ($customer->is_blacklisted) {
+            $conversation->ai_paused = true;
+            $conversation->needs_human = true;
+            $conversation->save();
+        }
+
+        return back()->with('success', $customer->is_blacklisted ? __('Customer blocked') : __('Customer unblocked'));
+    }
+
+    /** One-click seller correction from AI Activity → creates a pending draft rule proposal (never auto-active). */
+    public function correctActivity(Request $request, AiActivity $activity): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $activity->business_id === $biz, 403);
+        $data = $request->validate([
+            'correct_reply' => ['required', 'string', 'max:2000'],
+            'trigger_text' => ['nullable', 'string', 'max:200'],
+        ]);
+        $conv = $activity->conversation_id ? Conversation::where('business_id', $biz)->find($activity->conversation_id) : null;
+        $lastIn = $conv ? ChatMessage::where('conversation_id', $conv->id)->where('direction', 'in')->latest('id')->first() : null;
+        $trigger = trim((string) ($data['trigger_text'] ?? ($lastIn?->body ?? '')));
+        $normalize = fn (string $s) => mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $s)));
+        $keyword = mb_substr($normalize($trigger !== '' ? $trigger : (string) $activity->detail), 0, 120);
+        $humanReply = trim((string) $data['correct_reply']);
+        $patternKey = sha1('activity|' . $keyword . '|' . $normalize($humanReply));
+
+        // Rule 6: Rejected pattern never re-proposed.
+        $wasRejected = \App\Models\AiRuleProposal::where('business_id', $biz)
+            ->where('status', 'rejected')
+            ->get()
+            ->contains(fn ($p) => ($p->rule_data['pattern_key'] ?? null) === $patternKey);
+        if ($wasRejected) {
+            return back()->with('error', __('This rule suggestion was previously rejected and will not be proposed again.'));
+        }
+
+        // Optional training LLM pass to polish the proposal title (non-blocking, falls back cleanly).
+        $title = 'AI Activity correction থেকে খসড়া rule';
+        $trainingRes = app(\App\Services\AiTalkerService::class)->complete(
+            $biz,
+            "Summarize this seller reply correction in 5-8 Bangla words as a short rule title. Return only the title.\nCustomer: {$trigger}\nCorrect reply: {$humanReply}",
+            40,
+            'training',
+            $conv?->id
+        );
+        if ($trainingRes && trim($trainingRes['text']) !== '') {
+            $title = mb_substr(trim($trainingRes['text']), 0, 120);
+        }
+
+        \App\Models\AiRuleProposal::create([
+            'business_id' => $biz,
+            'title' => $title,
+            'detail' => 'Customer: "' . $trigger . '" → সঠিক উত্তর: "' . $humanReply . '"',
+            'rule_data' => [
+                'source_activity_id' => $activity->id,
+                'customer_message' => $trigger,
+                'edited_body' => $humanReply,
+                'pattern_key' => $patternKey,
+                'training_model' => $trainingRes['model'] ?? null,
+                'new_rule' => [
+                    'name' => $title,
+                    'trigger_type' => 'keyword',
+                    'match_text' => $keyword,
+                    'action' => 'draft',
+                    'reply_template' => $humanReply,
+                    'channel' => null,
+                ],
+            ],
+            'status' => 'pending',
+        ]);
+        AiActivity::create([
+            'business_id' => $biz,
+            'action' => 'proposal_created',
+            'detail' => 'AI Activity থেকে নতুন খসড়া rule প্রস্তাব তৈরি হয়েছে (অনুমোদনের অপেক্ষায়)',
+            'conversation_id' => $conv?->id,
+            'source' => $trainingRes ? 'talker' : 'template',
+            'tokens' => $trainingRes['total_tokens'] ?? null,
+            'latency_ms' => $trainingRes['latency_ms'] ?? null,
+        ]);
+
+        return back()->with('success', __('Correction saved as a draft rule — approve it in Settings before it takes effect.'));
+    }
+
     public function panic(Request $request): RedirectResponse
     {
         // The panic flag lives in the platform-global ai.autonomy setting
@@ -474,21 +665,26 @@ class MessagesController extends Controller
     public function activity(Request $request): Response
     {
         $biz = $this->biz($request);
+        $allRules = \App\Models\AiRule::where('business_id', $biz)->get(['id', 'name']);
+        $ruleNames = $allRules->pluck('name', 'id')->all();
+
         $drafts = ChatMessage::where('business_id', $biz)->whereIn('status', ['draft', 'flagged'])
             ->with('conversation')->orderBy('id')->get()
             ->map(fn ($m) => [
                 'id' => $m->id, 'kind' => 'chat', 'customer' => $m->conversation?->customer_name, 'channel' => $m->conversation?->channel,
                 'customer_text' => ChatMessage::where('conversation_id', $m->conversation_id)->where('direction', 'in')->latest('id')->first()?->body,
                 'body' => $m->body, 'status' => $m->status, 'conversation_id' => $m->conversation_id,
-                'rule' => $m->ai_rule_id ? \App\Models\AiRule::find($m->ai_rule_id)?->name : null,
+                'rule' => $m->ai_rule_id ? ($ruleNames[$m->ai_rule_id] ?? null) : null,
                 'summary_kind' => $m->meta['kind'] ?? null,
+                'draft_reason' => $m->meta['draft_reason'] ?? null,
+                'hold_reason' => $m->meta['hold_reason'] ?? null,
             ])->all();
         $commentDrafts = \App\Models\CommentReply::where('business_id', $biz)->whereIn('status', ['draft', 'flagged'])
             ->with('comment')->orderBy('id')->get()
             ->map(fn ($r) => [
                 'id' => $r->id, 'kind' => 'comment', 'customer' => $r->comment?->author_name, 'channel' => $r->comment?->channel,
                 'customer_text' => $r->comment?->body, 'body' => $r->body, 'status' => $r->status, 'comment_id' => $r->comment_id,
-                'rule' => $r->ai_rule_id ? \App\Models\AiRule::find($r->ai_rule_id)?->name : null, 'summary_kind' => null,
+                'rule' => $r->ai_rule_id ? ($ruleNames[$r->ai_rule_id] ?? null) : null, 'summary_kind' => null,
             ])->all();
 
         $handed = Conversation::where('business_id', $biz)->where('needs_human', true)->get()
@@ -568,15 +764,54 @@ class MessagesController extends Controller
                     ];
                 })->all(),
             'handed' => $handed,
-            'ruleStats' => \App\Models\AiRule::where('business_id', $biz)->get()->map(function ($r) use ($biz) {
-                // The section heading says "today" — scope the counts to
-                // today too (they were all-time, contradicting the cards).
-                $acts = AiActivity::where('business_id', $biz)->where('ai_rule_id', $r->id)->whereDate('created_at', today());
+            'ruleStats' => (function () use ($biz) {
+                $rules = \App\Models\AiRule::where('business_id', $biz)->get(['id', 'name']);
+                $todayAgg = AiActivity::where('business_id', $biz)
+                    ->whereNotNull('ai_rule_id')
+                    ->whereDate('created_at', today())
+                    ->selectRaw('ai_rule_id, COUNT(*) as cnt, MAX(created_at) as last_at')
+                    ->groupBy('ai_rule_id')
+                    ->get()
+                    ->keyBy('ai_rule_id');
 
-                return ['name' => $r->name, 'count' => $acts->count(), 'last' => $acts->latest('id')->first()?->created_at?->diffForHumans(null, true) ?? __('Never')];
-            })->all(),
-            'feed' => AiActivity::where('business_id', $biz)->latest('id')->limit(30)->get()
-                ->map(fn ($a) => ['action' => $a->action, 'detail' => $a->detail, 'when' => $a->created_at?->diffForHumans(null, true)])->all(),
+                return $rules->map(function ($r) use ($todayAgg) {
+                    $row = $todayAgg->get($r->id);
+                    $last = $row && $row->last_at ? \Carbon\Carbon::parse($row->last_at)->diffForHumans(null, true) : __('Never');
+
+                    return ['name' => $r->name, 'count' => (int) ($row->cnt ?? 0), 'last' => $last];
+                })->all();
+            })(),
+            'usageSummary' => [
+                'today_cost_bdt' => round((float) \App\Models\AiUsageLog::where('business_id', $biz)->where('created_at', '>=', now()->startOfDay())->sum('cost_bdt'), 4),
+                'month_cost_bdt' => round((float) \App\Models\AiUsageLog::where('business_id', $biz)->where('created_at', '>=', now()->startOfMonth())->sum('cost_bdt'), 4),
+                'month_tokens' => (int) \App\Models\AiUsageLog::where('business_id', $biz)->where('created_at', '>=', now()->startOfMonth())->sum('total_tokens'),
+                'month_calls' => (int) \App\Models\AiUsageLog::where('business_id', $biz)->where('created_at', '>=', now()->startOfMonth())->count(),
+            ],
+            'feed' => (function () use ($biz) {
+                $ruleNames = \App\Models\AiRule::where('business_id', $biz)->pluck('name', 'id')->all();
+
+                return AiActivity::where('business_id', $biz)->latest('id')->limit(30)->get()
+                    ->map(function ($a) use ($ruleNames) {
+                        $meta = is_string($a->meta) ? (json_decode($a->meta, true) ?: []) : (is_array($a->meta) ? $a->meta : []);
+
+                        return [
+                            'id' => (int) $a->id,
+                            'action' => $a->action,
+                            'detail' => $a->detail,
+                            'when' => $a->created_at?->diffForHumans(null, true),
+                            'source' => $a->source,
+                            'rule' => $meta['rule'] ?? ($a->ai_rule_id ? ($ruleNames[$a->ai_rule_id] ?? null) : null),
+                            'model' => $meta['model'] ?? null,
+                            'task_type' => $meta['task_type'] ?? null,
+                            'latency_ms' => $a->latency_ms ? (int) $a->latency_ms : null,
+                            'tokens' => $a->tokens ? (int) $a->tokens : null,
+                            'cost_bdt' => isset($meta['cost_bdt']) ? (float) $meta['cost_bdt'] : null,
+                            'fallback_used' => (bool) ($meta['fallback_used'] ?? false),
+                            'draft_reason' => $meta['draft_reason'] ?? null,
+                            'conversation_id' => $a->conversation_id ? (int) $a->conversation_id : null,
+                        ];
+                    })->all();
+            })(),
         ]);
     }
 }

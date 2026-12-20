@@ -787,7 +787,7 @@ class RuleBrainService
         // (batch 16, live C3: "OB299 kothay ache?" never reached
         // the lookup — the gate only knew Bengali script).
         if ($this->invoiceMention($text) !== null
-            && (str_contains($hay, 'কোথায়') || str_contains($hay, 'কই') || str_contains($hay, 'স্ট্যাটাস') || str_contains($hay, 'status')
+            && (str_contains($hay, 'কোথায়') || str_contains($hay, 'কোথায়') || str_contains($hay, 'কই') || str_contains($hay, 'স্ট্যাটাস') || str_contains($hay, 'অবস্থা') || str_contains($hay, 'status')
                 || str_contains($hay, 'kothay') || str_contains($hay, 'obostha') || (bool) preg_match('/\bkoi\b/', $hay))) {
             return 'order_status';
         }
@@ -3711,9 +3711,22 @@ class RuleBrainService
                 try {
                     $order = $this->createOrderFromSummary($conversation, $summaryMsg);
                 } catch (\App\Exceptions\InsufficientTokensException $e) {
+                    // Zero-points hold: preserve the summary as a waiting draft
+                    // so once the seller tops up points, one click confirms it.
+                    $sMeta = (array) ($summaryMsg->meta ?? []);
+                    $sMeta['hold_reason'] = 'zero_points';
+                    $sMeta['hold_detail'] = $e->getMessage();
+                    $sMeta['customer_confirmed'] = true;
+                    $sMeta['held_at'] = now()->toIso8601String();
+                    $summaryMsg->status = 'draft';
+                    $summaryMsg->meta = $sMeta;
+                    $summaryMsg->save();
+
                     $conversation->needs_human = true;
                     $conversation->save();
-                    $this->log($biz, 'handed_human', $conversation->customer_name . ' — confirmed order could not be created: ' . $e->getMessage(), null, $conversation);
+                    $this->log($biz, 'handed_human', $conversation->customer_name . ' — confirmed order held (0 points): ' . $e->getMessage(), null, $conversation, null, [
+                        'meta' => json_encode(['hold_reason' => 'zero_points', 'summary_message_id' => $summaryMsg->id]),
+                    ]);
 
                     return ['stop' => true];
                 }
@@ -4791,7 +4804,7 @@ class RuleBrainService
         }
 
         $auto = $this->autonomy($biz);
-        if ($auto['panic'] || $conversation->ai_paused) {
+        if ($auto['panic'] || $conversation->ai_paused || $this->talker->isShopAiStopped($biz)) {
             return null;
         }
 
@@ -5792,6 +5805,7 @@ class RuleBrainService
             $draftRendered = $this->renderSlots($slottedBody, $product, $biz, $slotValues);
             $phrased = $this->talker->phrase([
                 'business_id' => $biz,
+                'conversation_id' => $conversation->id,
                 'channel' => $conversation->channel,
                 'incoming' => $text,
                 'intent' => $rule?->match_text,
@@ -5815,7 +5829,18 @@ class RuleBrainService
                     $this->log($biz, 'talker_failed', $conversation->customer_name . ' — talker renamed the product (' . $renamed . ' for ' . ($product?->name ?? '') . '); the unphrased template was used instead', $rule, $conversation, null, ['source' => 'talker']);
                     $body = $draftRendered;
                 } else {
-                    $talkerMeta = ['talker' => $phrased['provider'], 'talker_model' => $phrased['model'], 'talker_tier' => $phrased['tier']];
+                    $talkerMeta = [
+                        'talker' => $phrased['provider'],
+                        'talker_model' => $phrased['model'],
+                        'talker_tier' => $phrased['tier'],
+                        'task_type' => $phrased['task_type'] ?? null,
+                        'fallback_used' => (bool) ($phrased['fallback_used'] ?? false),
+                        'input_tokens' => (int) ($phrased['input_tokens'] ?? 0),
+                        'output_tokens' => (int) ($phrased['output_tokens'] ?? 0),
+                        'total_tokens' => (int) ($phrased['total_tokens'] ?? 0),
+                        'cost_bdt' => (float) ($phrased['cost_bdt'] ?? 0),
+                        'talker_latency_ms' => (int) ($phrased['latency_ms'] ?? 0),
+                    ];
                 }
             } else {
                 $body = $draftRendered;
@@ -5890,6 +5915,21 @@ class RuleBrainService
             $conversation->save();
         }
 
+        $draftReason = null;
+        if ($status === 'flagged') {
+            $draftReason = ! $verified
+                ? 'দাম/টাকার হিসাব live inventory-র সাথে মেলেনি (moneyCheck)'
+                : 'AI claim guard নিয়ম লঙ্ঘন করেছে: ' . implode(', ', $claimIssues);
+        } elseif ($status === 'draft') {
+            if (! empty($meta['no_rule']) && ! $mediaMatch) {
+                $draftReason = 'কোনো নির্দিষ্ট rule মেলেনি — seller যাচাইয়ের জন্য draft রাখা হয়েছে';
+            } elseif ($committing && $mode === 'auto') {
+                $draftReason = 'Auto-safe মোডে দাম/অর্ডার কনফার্মেশন seller অনুমোদনের জন্য draft রাখা হয়';
+            } else {
+                $draftReason = 'Draft-only মোড চালু আছে';
+            }
+        }
+
         $msg = ChatMessage::create([
             'business_id' => $biz,
             'conversation_id' => $conversation->id,
@@ -5898,27 +5938,30 @@ class RuleBrainService
             'body' => $body,
             'ai_rule_id' => $rule?->id,
             'status' => $status,
-            'meta' => array_merge($meta ?? [], $kind ? ['kind' => $kind] : [], $talkerMeta, $stage2 ? ['stage2' => $stage2['intent']] : []),
+            'meta' => array_merge(
+                $meta ?? [],
+                $kind ? ['kind' => $kind] : [],
+                $talkerMeta,
+                $draftReason ? ['draft_reason' => $draftReason] : [],
+                $stage2 ? ['stage2' => $stage2['intent']] : []
+            ),
         ]);
 
         $action = $status === 'sent' ? 'auto_sent' : ($status === 'flagged' ? 'flagged' : 'draft_created');
-        // The record names what answered (batch 17): the deliberate
-        // no-rule branches — batch 12's invoice-status lookup,
-        // batch 15's acknowledgement and presence lines — are not
-        // unmatched messages, and logging a correct status answer
-        // as "No rule matched" sent the Phase 2 verification
-        // hunting a failure that never happened (live 2026-11-26
-        // 02:49). Only the genuine fallback — a product description
-        // or price line composed for a message nothing matched —
-        // keeps the old label. Round 2 finding 5: when a kind is
-        // set it names the headline even when a rule also matched
-        // (a clarification is not a "Price answer"); the rule name
-        // rides in the row's meta instead.
         $answerLabel = self::outgoingLabel($kind ?? null, $rule?->name);
         $this->log($biz, $action, $conversation->customer_name . ' — ' . $answerLabel, $rule, $conversation, null, [
             'source' => $talkerMeta !== [] ? 'talker' : 'template',
             'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
-            'meta' => json_encode(array_filter(['kind' => $kind ?? null, 'rule' => $rule?->name])),
+            'tokens' => ! empty($talkerMeta['total_tokens']) ? (int) $talkerMeta['total_tokens'] : null,
+            'meta' => json_encode(array_filter([
+                'kind' => $kind ?? null,
+                'rule' => $rule?->name,
+                'model' => $talkerMeta['talker_model'] ?? null,
+                'task_type' => $talkerMeta['task_type'] ?? null,
+                'fallback_used' => ! empty($talkerMeta['fallback_used']) ? true : null,
+                'cost_bdt' => isset($talkerMeta['cost_bdt']) && $talkerMeta['cost_bdt'] > 0 ? $talkerMeta['cost_bdt'] : null,
+                'draft_reason' => $draftReason,
+            ], fn ($v) => $v !== null)),
         ]);
         if ($kind === 'order_summary') {
             // The summary is now on the table: a customer confirmation
@@ -6074,43 +6117,52 @@ class RuleBrainService
                     ];
                 }
             }
-            $proposal = AiRuleProposal::create([
-                'business_id' => $msg->business_id,
-                'title' => 'Staff edit থেকে শেখা - reply বদলানো হয়েছে',
-                'detail' => 'আগের draft: "' . $aiBody . '" → staff পাঠিয়েছে: "' . $humanBody . '"',
-                'rule_data' => [
-                    'source_message_id' => $msg->id,
-                    'ai_body' => $aiBody,
-                    'edited_body' => $humanBody,
-                    'intent' => $matchText,
-                    'customer_message' => $incoming?->body,
-                    'context' => $context,
-                    'pattern_key' => $patternKey,
-                    'note_only' => ! $realCorrection,
-                    ...($learnedRule ? ['new_rule' => $learnedRule] : []),
-                ],
-                'status' => 'pending',
-            ]);
-            $this->log((int) $msg->business_id, 'proposal_created', 'Staff edit থেকে নতুন প্রস্তাব এসেছে', $msg->rule, $msg->conversation);
+            // Rule 6: Once a proposal pattern has been explicitly rejected by the seller,
+            // never propose the exact same pattern again.
+            $wasRejected = $patternKey !== null && AiRuleProposal::where('business_id', $msg->business_id)
+                ->where('status', 'rejected')
+                ->get()
+                ->contains(fn ($p) => ($p->rule_data['pattern_key'] ?? null) === $patternKey);
 
-            // Repetition is the signal: the same correction for the
-            // same case, made 3 times, becomes the shop's own rule —
-            // but DRAFT ONLY (owner decision 2026-12-20): active =
-            // false, and every reply-engine query reads active rules
-            // only, so no message is ever sent using it until a human
-            // approves it (the proposal approval, or switching it on
-            // in Rule Brain settings).
-            if ($realCorrection && $learnedRule) {
-                $repeats = AiRuleProposal::where('business_id', $biz)->where('status', '!=', 'rejected')->get()
-                    ->filter(fn ($p) => ($p->rule_data['pattern_key'] ?? null) === $patternKey)->count();
-                $exists = AiRule::where('business_id', $biz)->where('trigger_type', 'keyword')->where('match_text', $learnedRule['match_text'])->exists();
-                if ($repeats >= 3 && ! $exists) {
-                    $rule = AiRule::create($learnedRule + ['business_id' => $biz, 'active' => false]);
-                    $data = (array) $proposal->rule_data;
-                    $data['learned_rule_id'] = $rule->id;
-                    $proposal->rule_data = $data;
-                    $proposal->save();
-                    $this->log($biz, 'rule_learned', 'একই staff correction বারবার হওয়ায় নতুন draft rule তৈরি হয়েছে (অনুমোদনের আগে চালু হবে না): ' . $rule->name, $rule, $conv);
+            if (! $wasRejected) {
+                $proposal = AiRuleProposal::create([
+                    'business_id' => $msg->business_id,
+                    'title' => 'Staff edit থেকে শেখা - reply বদলানো হয়েছে',
+                    'detail' => 'আগের draft: "' . $aiBody . '" → staff পাঠিয়েছে: "' . $humanBody . '"',
+                    'rule_data' => [
+                        'source_message_id' => $msg->id,
+                        'ai_body' => $aiBody,
+                        'edited_body' => $humanBody,
+                        'intent' => $matchText,
+                        'customer_message' => $incoming?->body,
+                        'context' => $context,
+                        'pattern_key' => $patternKey,
+                        'note_only' => ! $realCorrection,
+                        ...($learnedRule ? ['new_rule' => $learnedRule] : []),
+                    ],
+                    'status' => 'pending',
+                ]);
+                $this->log((int) $msg->business_id, 'proposal_created', 'Staff edit থেকে নতুন প্রস্তাব এসেছে', $msg->rule, $msg->conversation);
+
+                // Repetition is the signal: the same correction for the
+                // same case, made 3 times, becomes the shop's own rule —
+                // but DRAFT ONLY (owner decision 2026-12-20): active =
+                // false, and every reply-engine query reads active rules
+                // only, so no message is ever sent using it until a human
+                // approves it (the proposal approval, or switching it on
+                // in Rule Brain settings).
+                if ($realCorrection && $learnedRule) {
+                    $repeats = AiRuleProposal::where('business_id', $biz)->where('status', '!=', 'rejected')->get()
+                        ->filter(fn ($p) => ($p->rule_data['pattern_key'] ?? null) === $patternKey)->count();
+                    $exists = AiRule::where('business_id', $biz)->where('trigger_type', 'keyword')->where('match_text', $learnedRule['match_text'])->exists();
+                    if ($repeats >= 3 && ! $exists) {
+                        $rule = AiRule::create($learnedRule + ['business_id' => $biz, 'active' => false]);
+                        $data = (array) $proposal->rule_data;
+                        $data['learned_rule_id'] = $rule->id;
+                        $proposal->rule_data = $data;
+                        $proposal->save();
+                        $this->log($biz, 'rule_learned', 'একই staff correction বারবার হওয়ায় নতুন draft rule তৈরি হয়েছে (অনুমোদনের আগে চালু হবে না): ' . $rule->name, $rule, $conv);
+                    }
                 }
             }
             $msg->body = $humanBody;
@@ -6153,9 +6205,10 @@ class RuleBrainService
     /** Incoming comment: spam hides itself; questions get a drafted reply. */
     public function handleComment(Comment $comment): ?CommentReply
     {
+        $startedAt = microtime(true);
         $biz = (int) $comment->business_id;
         $auto = $this->autonomy($biz);
-        if ($auto['panic']) {
+        if ($auto['panic'] || $this->talker->isShopAiStopped($biz)) {
             return null;
         }
         $rule = $this->matchRule($biz, $comment->body, 'comment');
@@ -6186,6 +6239,7 @@ class RuleBrainService
         $phrased = $this->talker->phrase([
             'business_id' => $biz,
             'channel' => 'comment',
+            'task_type' => 'comment',
             'incoming' => $comment->body,
             'intent' => $rule->match_text,
             'neg_step' => 0,
@@ -6213,7 +6267,19 @@ class RuleBrainService
             $comment->ai_rule_id = $rule->id;
             $comment->save();
         }
-        $this->log($biz, $status === 'sent' ? 'auto_sent' : 'draft_created', $comment->author_name . ' — comment: ' . $rule->name, $rule, null, $comment);
+        $this->log($biz, $status === 'sent' ? 'auto_sent' : 'draft_created', $comment->author_name . ' — comment: ' . $rule->name, $rule, null, $comment, [
+            'source' => $phrased ? 'talker' : 'template',
+            'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            'tokens' => $phrased && ! empty($phrased['total_tokens']) ? (int) $phrased['total_tokens'] : null,
+            'meta' => json_encode(array_filter([
+                'rule' => $rule->name,
+                'model' => $phrased['model'] ?? null,
+                'task_type' => 'comment',
+                'fallback_used' => ! empty($phrased['fallback_used']) ? true : null,
+                'cost_bdt' => $phrased && ! empty($phrased['cost_bdt']) ? (float) $phrased['cost_bdt'] : null,
+                'draft_reason' => $status === 'flagged' ? 'guard/money check failed' : ($status === 'draft' ? 'comment draft mode' : null),
+            ], fn ($v) => $v !== null)),
+        ]);
 
         return $reply;
     }

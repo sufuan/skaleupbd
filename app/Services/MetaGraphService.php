@@ -235,6 +235,9 @@ class MetaGraphService
     /** @return array{0: bool, 1: ?string, 2: ?string, 3: ?array} ok, error, Meta message id, Meta error detail */
     public function sendText(Conversation $conv, string $text): array
     {
+        if ($conv->window_expires_at && now()->gte($conv->window_expires_at)) {
+            return [false, '২৪ ঘণ্টার মেসেজিং উইন্ডো শেষ হয়ে গেছে — কাস্টমার নতুন মেসেজ দিলে আবার উত্তর পাঠানো যাবে।', null, ['code' => 2018278, 'subcode' => null, 'type' => 'WindowExpired', 'fbtrace_id' => null]];
+        }
         [$cfg, $conn] = $this->resolveForConversation($conv);
         if (empty($cfg['token']) || empty($cfg['account_id'])) {
             return [false, self::NOT_CONNECTED, null, null];
@@ -282,6 +285,9 @@ class MetaGraphService
      */
     public function sendQuickReplies(Conversation $conv, string $text, array $options): array
     {
+        if ($conv->window_expires_at && now()->gte($conv->window_expires_at)) {
+            return [false, '২৪ ঘণ্টার মেসেজিং উইন্ডো শেষ হয়ে গেছে — কাস্টমার নতুন মেসেজ দিলে আবার উত্তর পাঠানো যাবে।', null, ['code' => 2018278, 'subcode' => null, 'type' => 'WindowExpired', 'fbtrace_id' => null]];
+        }
         [$cfg, $conn] = $this->resolveForConversation($conv);
         if (empty($cfg['token']) || empty($cfg['account_id'])) {
             return [false, self::NOT_CONNECTED, null, null];
@@ -486,43 +492,81 @@ class MetaGraphService
         return $this->checkConfig($channel, $this->channelConfig($channel));
     }
 
+    /** Translate raw Meta Graph errors into plain Bangla without leaking tokens. */
+    private function friendlyBanglaError(?int $code, ?int $subcode, string $rawMessage): string
+    {
+        $low = strtolower($rawMessage);
+        if ($subcode === 463 || str_contains($low, 'expired')) {
+            return 'টোকেনের মেয়াদ শেষ হয়ে গেছে (Expired) — নতুন System User Page Token দিন।';
+        }
+        if (in_array($code, [102, 190, 467, 2500], true) || str_contains($low, 'invalid oauth') || str_contains($low, 'malformed access token')) {
+            return 'টোকেনটি ভুল বা বাতিল হয়ে গেছে — সঠিক Facebook Page Token দিন।';
+        }
+        if (in_array($code, [10, 200, 294], true) || str_contains($low, 'permission')) {
+            return 'টোকেনে প্রয়োজনীয় অনুমতি (Permission) নেই — pages_messaging ও pages_manage_engagement চালু করে নতুন টোকেন দিন।';
+        }
+
+        return $rawMessage !== '' ? $rawMessage : 'Meta-এর সাথে সংযোগ ব্যর্থ হয়েছে।';
+    }
+
     /**
      * The same check against an explicit config (a shop's own
-     * channel_connections row). Also returns the display name / phone
-     * number Meta answered with, so a connection row can show Meta's
-     * own name for the Page/number instead of typed text.
+     * channel_connections row). Also returns the display name, Page
+     * picture URL, and phone number Meta answered with, so a connection
+     * row shows Meta's real Page name & avatar instead of typed text.
      */
     public function checkConfig(string $channel, array $cfg): array
     {
         if (empty($cfg['token']) || empty($cfg['account_id'])) {
-            return ['ok' => false, 'detail' => 'Token or account id is missing', 'name' => null, 'phone' => null];
+            return ['ok' => false, 'detail' => 'Page ID অথবা Page Token খালি আছে — দুটোই দিন।', 'name' => null, 'phone' => null, 'picture' => null];
         }
         try {
             if ($channel === 'facebook') {
-                // Manual Page-token connect (owner 2026-12-15): the
-                // token must BE this Page. /me with a Page token
-                // returns the Page itself - id must match the typed
-                // Page ID, and its name is what Settings shows.
+                // Manual Page-token connect: /me with a Page token
+                // returns the Page itself (id, name, picture).
                 $me = Http::timeout(12)->get(self::API . '/me', [
-                    'fields' => 'id,name',
+                    'fields' => 'id,name,picture.type(large)',
                     'access_token' => $cfg['token'],
                 ]);
                 if (! $me->successful()) {
-                    return ['ok' => false, 'detail' => (string) ($me->json('error.message') ?? ('HTTP ' . $me->status())), 'name' => null, 'phone' => null];
+                    $detail = $this->graphError($me);
+                    return [
+                        'ok' => false,
+                        'detail' => $this->friendlyBanglaError($detail['code'] ? (int) $detail['code'] : null, $detail['subcode'] ? (int) $detail['subcode'] : null, $detail['message']),
+                        'name' => null,
+                        'phone' => null,
+                        'picture' => null,
+                    ];
                 }
                 if ((string) $me->json('id') !== (string) $cfg['account_id']) {
-                    return ['ok' => false, 'detail' => 'This token belongs to a different Page - paste the token of Page ID ' . $cfg['account_id'], 'name' => null, 'phone' => null];
+                    $foundName = trim((string) ($me->json('name') ?? ''));
+                    $foundId = (string) ($me->json('id') ?? '');
+                    $foundLabel = $foundName !== '' ? "{$foundName} ({$foundId})" : $foundId;
+                    return [
+                        'ok' => false,
+                        'detail' => "এই টোকেনটি অন্য পেজের ({$foundLabel}) — Page ID {$cfg['account_id']}-এর সঠিক টোকেন দিন।",
+                        'name' => null,
+                        'phone' => null,
+                        'picture' => null,
+                    ];
                 }
                 $name = $me->json('name');
+                $picture = (string) ($me->json('picture.data.url') ?? '') ?: null;
                 // Permissions the inbox/comments need. A Page token
                 // from a system user may not list them the same way,
-                // so only a clear "declined" list blocks the connect.
+                // so only a clear missing list blocks the connect.
                 $perms = Http::timeout(12)->get(self::API . '/me/permissions', ['access_token' => $cfg['token']]);
                 if ($perms->successful() && is_array($perms->json('data'))) {
                     $granted = collect($perms->json('data'))->where('status', 'granted')->pluck('permission')->all();
                     $missing = array_values(array_diff(['pages_messaging', 'pages_manage_engagement'], $granted));
                     if ($granted && $missing) {
-                        return ['ok' => false, 'detail' => 'Token is missing permission: ' . implode(', ', $missing), 'name' => $name, 'phone' => null];
+                        return [
+                            'ok' => false,
+                            'detail' => 'টোকেনে এই অনুমতিগুলো নেই: ' . implode(', ', $missing) . ' — Meta থেকে চালু করে নতুন টোকেন দিন।',
+                            'name' => $name,
+                            'phone' => null,
+                            'picture' => $picture,
+                        ];
                     }
                 }
                 // Prove Messenger itself is reachable with this token.
@@ -531,10 +575,17 @@ class MetaGraphService
                     'access_token' => $cfg['token'],
                 ]);
                 if ($res->successful()) {
-                    return ['ok' => true, 'detail' => 'Connected' . ($name ? " - {$name}" : ''), 'name' => $name, 'phone' => null];
+                    return ['ok' => true, 'detail' => 'Connected' . ($name ? " - {$name}" : ''), 'name' => $name, 'phone' => null, 'picture' => $picture];
                 }
 
-                return ['ok' => false, 'detail' => (string) ($res->json('error.message') ?? ('HTTP ' . $res->status())), 'name' => $name, 'phone' => null];
+                $detail = $this->graphError($res);
+                return [
+                    'ok' => false,
+                    'detail' => $this->friendlyBanglaError($detail['code'] ? (int) $detail['code'] : null, $detail['subcode'] ? (int) $detail['subcode'] : null, $detail['message']),
+                    'name' => $name,
+                    'phone' => null,
+                    'picture' => $picture,
+                ];
             }
             $fields = $channel === 'whatsapp' ? 'display_phone_number,verified_name' : 'username,name';
             $res = Http::timeout(12)->get(self::API . "/{$cfg['account_id']}", [
@@ -546,12 +597,19 @@ class MetaGraphService
                 $phone = $channel === 'whatsapp' ? $res->json('display_phone_number') : null;
                 $label = $name ?? $phone;
 
-                return ['ok' => true, 'detail' => 'Connected' . ($label ? " - {$label}" : ''), 'name' => $name, 'phone' => $phone];
+                return ['ok' => true, 'detail' => 'Connected' . ($label ? " - {$label}" : ''), 'name' => $name, 'phone' => $phone, 'picture' => null];
             }
 
-            return ['ok' => false, 'detail' => (string) ($res->json('error.message') ?? ('HTTP ' . $res->status())), 'name' => null, 'phone' => null];
+            $detail = $this->graphError($res);
+            return [
+                'ok' => false,
+                'detail' => $this->friendlyBanglaError($detail['code'] ? (int) $detail['code'] : null, $detail['subcode'] ? (int) $detail['subcode'] : null, $detail['message']),
+                'name' => null,
+                'phone' => null,
+                'picture' => null,
+            ];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'detail' => $e->getMessage(), 'name' => null, 'phone' => null];
+            return ['ok' => false, 'detail' => 'Meta-এর সাথে যোগাযোগ করা যায়নি: ' . $e->getMessage(), 'name' => null, 'phone' => null, 'picture' => null];
         }
     }
 
