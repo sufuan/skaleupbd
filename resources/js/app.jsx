@@ -1,7 +1,7 @@
 import '../css/app.css';
 import './bootstrap';
 
-import { createInertiaApp } from '@inertiajs/react';
+import { createInertiaApp, router } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createRoot } from 'react-dom/client';
 import { withI18n } from './lib/withI18n';
@@ -41,16 +41,37 @@ createInertiaApp({
         // SIMULATION_MODE=true, and only then is the toolbar chunk
         // even downloaded; the production design is unchanged. It renders in its own root as a
         // fixed overlay; no page or CSS is touched.
-        const simulation = props.initialPage?.props?.simulation;
-        if (simulation?.enabled) {
-            import('./simulation/SimulationToolbar').then(({ default: SimulationToolbar }) => {
-                const host = document.createElement('div');
-                document.body.appendChild(host);
-                createRoot(host).render(
-                    <SimulationToolbar simulation={simulation} viewAs={props.initialPage.props.viewAs} />,
-                );
-            });
-        }
+        // The first page is often the login page, where simulation is
+        // null (signed-in only); Inertia then navigates to the
+        // dashboard WITHOUT a full reload, so checking only the
+        // initial page left the toolbar missing after login. Listen
+        // to every navigation too, and unmount when the prop goes away
+        // (logout). Production never shares the prop, so the chunk is
+        // still never downloaded there.
+        let simRoot = null;
+        let simComponent = null;
+        const syncSimulation = (pageProps) => {
+            const simulation = pageProps?.simulation;
+            if (!simulation?.enabled) {
+                simRoot?.unmount();
+                simRoot = null;
+                return;
+            }
+            const render = () => {
+                if (!simRoot) {
+                    const host = document.createElement('div');
+                    host.id = 'simulation-toolbar-host';
+                    document.body.appendChild(host);
+                    simRoot = createRoot(host);
+                }
+                const SimulationToolbar = simComponent;
+                simRoot.render(<SimulationToolbar simulation={simulation} viewAs={pageProps.viewAs} />);
+            };
+            if (simComponent) render();
+            else import('./simulation/SimulationToolbar').then(({ default: C }) => { simComponent = C; render(); });
+        };
+        syncSimulation(props.initialPage?.props);
+        router.on('navigate', (event) => syncSimulation(event.detail.page.props));
     },
     progress: {
         color: '#411550',
