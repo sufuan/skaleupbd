@@ -12,7 +12,7 @@ class LandingController extends Controller
         return Inertia::render('Landing', [
             'packs' => PointPack::where('is_active', true)->orderBy('sort')->orderBy('id')->get()->map(fn (PointPack $p) => [
                 'id'=>$p->id,'name'=>$p->name,'price_bdt'=>(float)$p->price_bdt,'credits'=>(int)$p->credits,
-                'validity_type'=>$p->validity_type,'has_call_center'=>$p->hasFeature('call_center'),
+                'validity_type'=>$p->validity_type,'validity_days'=>$p->effectiveValidityDays(),'has_call_center'=>$p->hasFeature('call_center'),
                 'feature_labels'=>$p->featureLabels(),
             ])->values()->all(),
             'onboardingFee' => $this->tokens->onboardingFee(),

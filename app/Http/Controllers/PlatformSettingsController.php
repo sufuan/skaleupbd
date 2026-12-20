@@ -149,6 +149,20 @@ class PlatformSettingsController extends Controller
             'packages' => ['sometimes', 'array', 'max:50', $this->contentList()],
         ]);
 
+        // Owner decision 2026-12-20: sync live Call Center per-minute
+        // rate and minimum recharge from Settings into the live engine
+        // without touching CallPackage / CallMinutePack tables.
+        if (isset($data['rate_per_minute_bdt']) && (float) $data['rate_per_minute_bdt'] > 0) {
+            app(\App\Services\SettingsService::class)->setLogged('autocall.rate', (float) $data['rate_per_minute_bdt'], $request->user());
+        }
+        if (isset($data['minimum_recharge_bdt']) && (float) $data['minimum_recharge_bdt'] > 0) {
+            $rate = isset($data['rate_per_minute_bdt']) && (float) $data['rate_per_minute_bdt'] > 0
+                ? (float) $data['rate_per_minute_bdt']
+                : app(\App\Services\CallCenter\CallConfigService::class)->perMinuteRate();
+            $minMins = max(1, (int) floor((float) $data['minimum_recharge_bdt'] / max(0.01, $rate)));
+            app(\App\Services\SettingsService::class)->setLogged('callcenter.min_recharge', $minMins, $request->user());
+        }
+
         return $this->respond($request, 'call_center_pricing', $data, __('Call Center pricing settings saved'));
     }
 

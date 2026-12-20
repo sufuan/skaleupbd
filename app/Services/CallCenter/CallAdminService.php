@@ -369,6 +369,14 @@ class CallAdminService
         // Rate + shared number live in the engine settings (single source).
         $this->settings->set('autocall.rate', max(0.01, (float) $data['rate']), $adminId);
         $this->settings->set('pbx.trunk_number', trim((string) $data['shared']), $adminId);
+        // Mirror live rate back into platform_settings.call_center_pricing so both screens agree.
+        try {
+            app(\App\Services\PlatformDynamicSettings::class)->save('call_center_pricing', [
+                'rate_per_minute_bdt' => max(0.01, (float) $data['rate']),
+            ], $adminId);
+        } catch (\Throwable) {
+            // Never break Call Center admin settings if platform_settings table is absent.
+        }
         $new = $this->config->adminSettings();
         if ($old !== $new) {
             CallAdminAuditLog::record($adminId, 'update_settings', 'কল সেন্টার সেটিংস আপডেট',

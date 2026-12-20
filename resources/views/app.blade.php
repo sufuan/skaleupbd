@@ -9,7 +9,18 @@
              died 419 in a real browser (tests bypass CSRF). --}}
         <meta name="csrf-token" content="{{ csrf_token() }}">
 
-        <title inertia>{{ config('app.name', 'Scalenow Bd') }}</title>
+        @php
+            $__brand = [];
+            try {
+                $__brand = app(\App\Services\PlatformDynamicSettings::class)->section('branding');
+            } catch (\Throwable) {
+                $__brand = [];
+            }
+            $__brandName = trim((string) ($__brand['site_name'] ?? '')) ?: config('app.name', 'Scalenow Bd');
+            $__favicon = trim((string) ($__brand['favicon_url'] ?? '')) ?: (trim((string) ($__brand['logo_url'] ?? '')) ?: '/images/scalenow-logo.png');
+        @endphp
+        <title inertia>{{ $__brandName }}</title>
+        <link rel="icon" href="{{ $__favicon }}" />
 
         <!-- Fonts -->
         <link rel="preconnect" href="https://fonts.bunny.net">

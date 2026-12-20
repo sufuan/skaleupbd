@@ -35,6 +35,7 @@ class BillingController extends Controller
             'pack_name' => $c->pack_name,
             'pack_credits' => (int) $c->pack_credits,
             'validity_type' => $c->validity_type,
+            'validity_days' => $c->validity_days ? (int) $c->validity_days : ($c->validity_type === 'yearly_wallet' ? 365 : 30),
             'amount_bdt' => (float) $c->amount_bdt,
             'onboarding_fee_bdt' => (float) $c->onboarding_fee_bdt,
             'total_bdt' => (float) $c->total_bdt,
@@ -111,6 +112,7 @@ class BillingController extends Controller
                 'feature_labels' => collect(app(\App\Services\PlanFeatureService::class)->featuresForBusiness($biz))
                     ->map(fn ($f) => \App\Models\PointPack::FEATURE_CATALOG[$f] ?? $f)->all(),
                 'validity_type' => $wallet->pack_snapshot['validity_type'] ?? null,
+                'validity_days' => $wallet->pack_snapshot['validity_days'] ?? null,
                 'cycle_start' => DhakaTime::fmt($wallet->cycle_start, 'd M Y'),
                 'cycle_end' => DhakaTime::fmt($wallet->cycle_end, 'd M Y'),
                 'wallet_expires_at' => DhakaTime::fmt($wallet->wallet_expires_at, 'd M Y'),
@@ -119,6 +121,7 @@ class BillingController extends Controller
                 ->map(fn ($p) => [
                     'id' => $p->id, 'name' => $p->name, 'price_bdt' => (float) $p->price_bdt,
                     'credits' => (int) $p->credits, 'validity_type' => $p->validity_type,
+                    'validity_days' => $p->effectiveValidityDays(),
                     'rate' => round($p->rate(), 2), 'feature_labels' => $p->featureLabels(),
                 ])->all(),
             'onboardingFee' => $this->tokens->onboardingFee(),

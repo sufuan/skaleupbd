@@ -629,7 +629,7 @@ class StorefrontService
         $stats = ['checked' => 0, 'unpublished' => 0];
         foreach (Storefront::where('status', 'published')->get() as $sf) {
             $stats['checked']++;
-            if ($this->hasActiveContainer($sf->business_id)) {
+            if (\App\Support\ShopContext::isAdminShop((int) $sf->business_id) || $this->hasActiveContainer($sf->business_id)) {
                 continue;
             }
             $since = $this->containerEnd($sf->business_id) ?? $sf->published_at ?? $sf->created_at;
@@ -1216,7 +1216,7 @@ class StorefrontService
         if (mb_strlen($name) < 2 || mb_strlen($name) > 40) {
             return ['ok' => false, 'error' => 'Shop name must be 2–40 characters.'];
         }
-        if ($err = $this->storeNameError($name)) {
+        if (! \App\Support\ShopContext::isAdminShop($businessId) && ($err = $this->storeNameError($name))) {
             return ['ok' => false, 'error' => $err];
         }
         $template = in_array($payload['template'] ?? '', self::TEMPLATES, true) ? $payload['template'] : 'store';

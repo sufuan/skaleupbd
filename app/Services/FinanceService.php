@@ -212,8 +212,25 @@ class FinanceService
             ->whereRaw('COALESCE(returned_at, updated_at) BETWEEN ? AND ?', [$utcFrom, $utcTo])->get();
         $rtoLoss = round($returned->sum(fn (Order $o) => $settlements->committedCharge($o)), 2);
 
+        $manualCourier = round((float) $this->liveTxns($businessId)->where('type', 'expense')
+            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
+            ->whereHas('category', fn ($q) => $q->whereIn('name', ['Courier', 'কুরিয়ার']))
+            ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
+        $manualRto = round((float) $this->liveTxns($businessId)->where('type', 'expense')
+            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
+            ->whereHas('category', fn ($q) => $q->whereIn('name', ['Return ক্ষতি', 'Return Loss']))
+            ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
+
+        // Prevent double-counting Courier / Return ক্ষতি expenses in P&L:
+        // order-derived courierCharges & rtoLoss already charge delivery and
+        // RTO costs, so manual entries under those two categories never stack
+        // on top — max() honours whichever is higher without counting twice.
+        $courierCharges = max($courierCharges, $manualCourier);
+        $rtoLoss = max($rtoLoss, $manualRto);
+
         $expense = round((float) $this->liveTxns($businessId)->where('type', 'expense')
             ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
+            ->whereDoesntHave('category', fn ($q) => $q->whereIn('name', ['Courier', 'কুরিয়ার', 'Return ক্ষতি', 'Return Loss']))
             ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
         $otherIncome = round((float) $this->liveTxns($businessId)->where('type', 'income')
             ->whereDoesntHave('category', fn ($q) => $q->whereIn('name', ['বিক্রি', 'Sales', 'Sale']))
@@ -260,11 +277,13 @@ class FinanceService
         return compact('sales', 'charges', 'received', 'still', 'estimate');
     }
 
-    /** Customer dues: money customers still owe on live (not delivered/cancelled) orders. */
+    /** Customer dues: money customers still owe on live orders AND delivered POS credit sales. */
     public function dues(int $businessId): array
     {
         $orders = Order::where('business_id', $businessId)->where('is_history', false)
-            ->whereIn('status', ['Pending', 'Processing', 'Shipped'])->get()
+            ->where(fn ($q) => $q->whereIn('status', ['Pending', 'Processing', 'Shipped'])
+                ->orWhere(fn ($p) => $p->where('source', 'POS')->where('status', 'Delivered')))
+            ->get()
             ->filter(fn (Order $o) => $o->due > 0.01);
         return ['total' => round($orders->sum(fn (Order $o) => $o->due), 2), 'count' => $orders->count()];
     }

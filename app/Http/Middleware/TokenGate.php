@@ -26,7 +26,7 @@ class TokenGate
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
-        if ($user && ! $request->isMethod('GET') && ! $user->is_platform_admin && $user->business_id) {
+        if ($user && ! $request->isMethod('GET') && ! $user->is_platform_admin && $user->business_id && ! $request->is('api/webhooks/*')) {
             $name = (string) ($request->route()?->getName() ?? '');
             $exempt = $name === 'logout' || $name === 'locale.switch' || $name === 'verification.send'
                 || $name === 'sidebar.counts.seen' // clearing a badge is view state, not a shop mutation
@@ -49,7 +49,7 @@ class TokenGate
                 // CREATION (orders.store, chat drafts, storefront,
                 // API) and every other mutation stay blocked.
                 || in_array($name, [
-                    'orders.approve', 'orders.bulkStatus', 'orders.update', 'orders.superedit.save', 'orders.refundAdvance',
+                    'orders.approve', 'orders.bulkStatus', 'orders.update', 'orders.callUpdate', 'orders.superedit.save', 'orders.refundAdvance',
                     'delivery.send', 'delivery.sendOne', 'delivery.sendBulk', 'delivery.retry', 'delivery.changeCourier',
                     'delivery.cancelBooking', 'delivery.parcel.update', 'delivery.scan.apply', 'delivery.forceCheck',
                 ], true);

@@ -145,9 +145,18 @@ class StorefrontController extends Controller
         $root = $sf->rootPage();
         $viewsTotal = $root ? (int) \App\Models\StorefrontDailyStat::whereIn('page_id', $sf->pages()->pluck('id'))->sum('views') : 0;
 
+        $wooConn = \App\Models\IntegrationConnection::forBusiness($sf->business_id)->where('platform', 'woo')->first();
+        $apiKey = $this->connectionKey($sf->business_id);
+        $orderCount = Order::where('storefront_id', $sf->id)->count();
+        if ($orderCount === 0 && ($state['mode'] === 'connect' || $wooConn !== null || $apiKey !== null)) {
+            $orderCount = Order::where('business_id', $sf->business_id)
+                ->where(fn ($q) => $q->where('source', 'WEB')->orWhereNotNull('external_ref'))
+                ->count();
+        }
+
         return Inertia::render('Storefront/Overview', [
             'sf' => $this->view($request, $sf),
-            'orderCount' => Order::where('storefront_id', $sf->id)->count(),
+            'orderCount' => $orderCount,
             'openReports' => StorefrontReport::where('storefront_id', $sf->id)->where('status', 'open')->count(),
             'hasAddress' => ! empty($sf->subdomain) || $sf->domain_status === 'active',
             'state' => $state,
@@ -161,6 +170,16 @@ class StorefrontController extends Controller
             'products' => $this->builderProducts($sf),
             'design' => $root?->draft_blocks['design'] ?? null,
             'setup' => $this->builderSetup($sf),
+            'wooSummary' => $wooConn ? [
+                'status' => app(\App\Services\Integrations\IntegrationHost::class)->effectiveStatus($wooConn->status, $sf->business_id),
+                'site_url' => $wooConn->site_url,
+                'last_event_at' => $wooConn->last_event_at ? DhakaTime::fmt($wooConn->last_event_at, 'd M Y, h:i A') : null,
+            ] : null,
+            'apiSummary' => $apiKey ? [
+                'last4' => (string) $apiKey->last4,
+                'label' => (string) $apiKey->label,
+                'last_used_at' => DhakaTime::fmt($apiKey->last_used_at, 'd M Y, h:i A'),
+            ] : null,
         ]);
     }
 
@@ -430,6 +449,30 @@ class StorefrontController extends Controller
         $this->svc->syncDomainMirror($sf);
 
         return back()->with('success', __('Custom domain removed. Your free subdomain keeps working.'));
+    }
+
+    /** Legacy Domains.jsx alias: verify primary/latest domain without explicit id. */
+    public function verifyPrimaryDomain(Request $request)
+    {
+        $sf = $this->sf($request);
+        $row = $sf->domains()->orderByDesc('is_primary')->latest('id')->first();
+        if (! $row) {
+            return back()->with('error', __('No custom domain found to verify.'));
+        }
+
+        return $this->verifyDomain($request, $row->id);
+    }
+
+    /** Legacy Domains.jsx alias: remove primary/latest domain without explicit id. */
+    public function removePrimaryDomain(Request $request)
+    {
+        $sf = $this->sf($request);
+        $row = $sf->domains()->orderByDesc('is_primary')->latest('id')->first();
+        if (! $row) {
+            return back()->with('error', __('No custom domain found to remove.'));
+        }
+
+        return $this->removeDomain($request, $row->id);
     }
 
     // ------------------------------------------------------------- state
@@ -998,12 +1041,16 @@ HTML;
         // channel (the Overview buttons link here); bouncing him to
         // the dashboard made those buttons dead.
         $sf = $biz ? $this->svc->ensureFor($biz) : null;
+        $key = $biz ? $this->connectionKey($biz) : null;
 
         return Inertia::render('Storefront/Setup', [
             'shopName' => $sf ? $this->shopName($sf) : (string) (\App\Models\Business::find($biz)?->name ?? ''),
             'sf' => $sf ? $this->view($request, $sf) : [],
             'businessPublicId' => (string) (\App\Models\Business::find($biz)?->public_id ?? ''),
             'apiEndpoint' => url('/api/external/v1/orders'),
+            'apiKey' => $key ? ['last4' => (string) $key->last4, 'label' => (string) $key->label,
+                'last_used_at' => DhakaTime::fmt($key->last_used_at, 'd M Y, h:i A'), 'webhook_url' => (string) ($key->webhook_url ?? '')] : null,
+            'freshKey' => $request->session()->pull('fresh_api_key'),
             'defaultDomainTarget' => (string) config('storefront.cname_target'),
             'domains' => $sf ? $sf->domains()->orderByDesc('is_primary')->orderBy('id')->get()
                 ->map(fn ($d) => ['id' => $d->id, 'domain' => $d->domain, 'status' => $d->status,
@@ -1079,7 +1126,10 @@ HTML;
             'webhook_secret_enc' => Crypt::encryptString(Str::random(32)),
         ]);
 
-        return redirect('/storefront/connect')->with('fresh_api_key', $plain)
+        $referer = (string) $request->headers->get('referer', '');
+        $target = str_contains($referer, '/storefront/setup') ? '/storefront/setup' : '/storefront/connect';
+
+        return redirect($target)->with('fresh_api_key', $plain)
             ->with('success', __('Your new connection key is ready. Copy it now - it will not be shown in full again.'));
     }
 

@@ -179,6 +179,9 @@ class OrderService
                 // external API, Approved-mode form): the approval moment
                 // is the creation moment (Round 6, P9).
                 'approved_at' => in_array($data['status'] ?? 'Pending', self::APPROVED_STATUSES, true) ? now() : null,
+                'shipped_at' => ($data['status'] ?? 'Pending') === 'Shipped' ? now() : ($data['shipped_at'] ?? null),
+                'delivered_at' => ($data['status'] ?? 'Pending') === 'Delivered' ? now() : ($data['delivered_at'] ?? null),
+                'returned_at' => ($data['status'] ?? 'Pending') === 'Returned' ? now() : ($data['returned_at'] ?? null),
                 'delivery_method' => $data['delivery_method'] ?? null,
                 'delivery_note' => $data['delivery_note'] ?? null,
                 'shipping_note' => $data['shipping_note'] ?? null,
@@ -651,6 +654,7 @@ class OrderService
         if ($approvedNow) {
             try { app(PixelService::class)->sendPurchase($result); } catch (\Throwable $e) { report($e); }
         }
+
         return $result;
     }
 
@@ -876,17 +880,9 @@ class OrderService
             app(\App\Services\FinanceService::class)->syncOrderDeliveryMoney($order, $actor);
 
             $this->pushStockToWoo($order);
-            $approvedNow = true;
 
             return $order;
         });
-        // Confirmed Purchase (Meta CAPI / TikTok / GA4) after the
-        // approval commits - never inside the transaction, and a
-        // provider failure can never undo or block the approval.
-        if ($approvedNow) {
-            try { app(PixelService::class)->sendPurchase($result); } catch (\Throwable $e) { report($e); }
-        }
-        return $result;
     }
 
     /**

@@ -97,7 +97,7 @@ class HandleInertiaRequests extends Middleware
             // shell renders exactly this and never offers a page the
             // PermissionGate would deny.
             'nav' => ($request->user() && Schema::hasColumn('users', 'role_id'))
-                ? (function () use ($request, $viewState) {
+                ? (function () use ($request, $viewState, $contextBiz) {
                     $nav = \App\Support\RouteRegistry::menuFor($request->user(), $viewState['business_id'] ?? null);
                     // Store setup gate (2026-12-07, owner spec): until a
                     // new seller finishes setup, the sidebar still SHOWS
@@ -129,7 +129,7 @@ class HandleInertiaRequests extends Middleware
                         ];
                     }
 
-                    $bizId = $viewState['business_id'] ?? $u?->business_id;
+                    $bizId = $contextBiz ?: ($viewState['business_id'] ?? $u?->business_id);
                     if ($bizId && Schema::hasTable('settings')) {
                         $hidden = (array) app(\App\Services\SettingsService::class)->get('business.'.$bizId.'.hidden_menus', []);
                         if ($hidden) {
@@ -181,6 +181,19 @@ class HandleInertiaRequests extends Middleware
             // production browser never loads the toolbar.
             'simulation' => \App\Support\Simulation::prop($request),
             'locale' => $locale,
+            'platformBranding' => (function () {
+                $b = app(\App\Services\PlatformDynamicSettings::class)->section('branding');
+
+                return [
+                    'site_name' => (string) ($b['site_name'] ?? 'Scalenow Bd'),
+                    'tagline' => (string) ($b['tagline'] ?? ''),
+                    'logo_url' => (string) ($b['logo_url'] ?? '') ?: '/images/scalenow-logo.png',
+                    'favicon_url' => (string) ($b['favicon_url'] ?? ''),
+                    'announcement_enabled' => (bool) ($b['announcement_enabled'] ?? false),
+                    'announcement_text' => (string) ($b['announcement_text'] ?? ''),
+                    'announcement_link' => (string) ($b['announcement_link'] ?? ''),
+                ];
+            })(),
             'translations' => $translations,
             'translations_version' => file_exists($langPath) ? md5_file($langPath) : null,
             'notifications' => $notifications,

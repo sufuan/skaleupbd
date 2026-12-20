@@ -45,7 +45,9 @@ class RegisteredUserController extends Controller
         $packData = fn (PointPack $p) => [
             'id' => $p->id, 'name' => $p->name, 'price_bdt' => (float) $p->price_bdt,
             'credits' => (int) $p->credits, 'validity_type' => $p->validity_type,
+            'validity_days' => $p->effectiveValidityDays(),
         ];
+        $branding = app(\App\Services\PlatformDynamicSettings::class)->section('branding');
 
         return Inertia::render('Auth/Register', [
             'pack' => $pack ? $packData($pack) : null,
@@ -60,8 +62,14 @@ class RegisteredUserController extends Controller
             // by SMS, and shows the "we will send a code" note.
             'verifyEnabled' => app(RegistrationVerificationService::class)->enabled(),
             'verifyChannel' => app(RegistrationVerificationService::class)->channel(),
-            'maintenance' => (bool) (app(\App\Services\PlatformDynamicSettings::class)->section('branding')['maintenance_mode'] ?? false),
-            'registrationOpen' => (bool) (app(\App\Services\PlatformDynamicSettings::class)->section('branding')['registration_open'] ?? true),
+            'maintenance' => (bool) ($branding['maintenance_mode'] ?? false),
+            'registrationOpen' => (bool) ($branding['registration_open'] ?? true),
+            'branding' => [
+                'site_name' => (string) ($branding['site_name'] ?? 'Scalenow Bd'),
+                'tagline' => (string) ($branding['tagline'] ?? ''),
+                'logo_url' => (string) ($branding['logo_url'] ?? '') ?: '/images/scalenow-logo.png',
+                'favicon_url' => (string) ($branding['favicon_url'] ?? ''),
+            ],
             'paymentInstructions' => app(TokenService::class)->paymentInstructions(),
         ]);
     }

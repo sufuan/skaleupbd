@@ -283,7 +283,45 @@ class CallCenterController extends Controller
         $adminAll = $request->user()?->is_platform_admin && ! ShopContext::isViewMode($request);
 
         if ($adminAll) {
-            $rows = self::pendingCallbacks(null);
+            // Owner decision 2026-12-20: Admin sees ALL shops' pending
+            // missed callbacks (with real MissedCallback IDs so admin
+            // can resolve them under each callback's own business),
+            // while each shop's own CallReportService reports stay 100%
+            // isolated to that business.
+            $bizNames = \App\Models\Business::pluck('name', 'id');
+            $openCallbacks = \App\Models\MissedCallback::whereNull('result')
+                ->orderByDesc('last_missed_at')->orderByDesc('id')->limit(200)->get();
+            $orderIds = $openCallbacks->pluck('order_id')->filter()->unique()->all();
+            $ordersById = $orderIds !== []
+                ? Order::whereIn('id', $orderIds)->get(['id', 'business_id', 'invoice_no', 'customer_name'])->keyBy('id')
+                : collect();
+            $now = now();
+            $rows = [];
+            foreach ($openCallbacks as $cb) {
+                $order = $cb->order_id ? $ordersById->get($cb->order_id) : null;
+                if ($order && (int) $order->business_id !== (int) $cb->business_id) {
+                    $order = null;
+                }
+                $at = $cb->last_missed_at ?? $cb->created_at ?? $now;
+                $rows[] = [
+                    'id' => (int) $cb->id,
+                    'business_id' => (int) $cb->business_id,
+                    'shop_name' => (string) ($bizNames[$cb->business_id] ?? ''),
+                    'phone' => (string) $cb->customer_phone,
+                    'name' => (string) ($cb->name ?: ($order?->customer_name ?: __('Unknown caller'))),
+                    'order_id' => $cb->order_id ? (int) $cb->order_id : null,
+                    'invoice' => (string) ($order?->invoice_no ?? ''),
+                    'tries' => max(1, (int) $cb->tries),
+                    'ago_minutes' => max(0, (int) floor($at->diffInSeconds($now, false) / 60)),
+                    'last_missed_iso' => $at->toIso8601String(),
+                    'last_try_at' => $at,
+                    'last_try' => DhakaTime::fmt($at, 'd M, h:i A'),
+                    'waiting' => $at->diffForHumans(),
+                ];
+            }
+            foreach (self::pendingCallbacks(null) as $legacy) {
+                $rows[] = $legacy;
+            }
             $unmatched = PbxUnmatchedCall::latest('created_at')->limit(200)->get()->groupBy('phone');
             foreach ($unmatched as $phone => $list) {
                 $latest = $list->first();
@@ -730,7 +768,12 @@ class CallCenterController extends Controller
         abort_unless($this->callActor->canWorkInCallCenter($user, $biz), 403);
 
         $result = $request->input('result');
-        $this->orderCalls->recordMissedCallbackResult($biz, $callback, is_string($result) ? $result : null);
+        $targetBiz = $biz;
+        if ($user->isPlatformAdmin() && ! ShopContext::isViewMode($request)) {
+            $cb = \App\Models\MissedCallback::whereNull('result')->findOrFail($callback);
+            $targetBiz = (int) $cb->business_id;
+        }
+        $this->orderCalls->recordMissedCallbackResult($targetBiz, $callback, is_string($result) ? $result : null);
 
         return back()->with('success', $result === 'later' ? __('Kept in the list') : __('Removed from the list'));
     }

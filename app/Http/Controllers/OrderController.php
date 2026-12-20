@@ -1198,6 +1198,95 @@ class OrderController extends Controller
         return back()->with('success', __('Changes saved'));
     }
 
+    /**
+     * Call panel / floating dial pad inline order edit (`POST /orders/{order}`).
+     * Accepts `{ address, delivery_area, delivery_charge, items }` from
+     * CallPanel / PhoneHost / CallCenterShell without changing design JSX.
+     * Prices for catalogue items and totals are always computed server-side.
+     */
+    public function callPanelUpdate(Request $request, Order $order): RedirectResponse
+    {
+        if (! $request->hasAny(['address', 'delivery_area', 'items'])) {
+            return $this->update($request, $order);
+        }
+        $this->own($request, $order);
+        $data = $request->validate([
+            'address' => ['nullable', 'string', 'max:500'],
+            'delivery_area' => ['nullable', 'string', 'max:80'],
+            'delivery_charge' => ['nullable', 'numeric', 'min:0'],
+            'items' => ['nullable', 'array'],
+            'items.*.id' => ['nullable', 'integer'],
+            'items.*.product_id' => ['nullable', 'integer'],
+            'items.*.name' => ['nullable', 'string', 'max:160'],
+            'items.*.qty' => ['required_with:items', 'integer', 'min:1', 'max:999'],
+            'items.*.price' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        if (in_array($order->status, ['Delivered', 'Returned', 'Cancelled'], true)
+            && ! $request->user()?->is_platform_admin) {
+            return back()->with('error', __('This order is :status and cannot be edited.', ['status' => $order->status]));
+        }
+
+        if (array_key_exists('address', $data) && $data['address'] !== null) {
+            $order->customer_address = trim((string) $data['address']);
+            if ($order->customer) {
+                $order->customer->update(['address' => $order->customer_address]);
+            }
+        }
+        if (array_key_exists('delivery_area', $data) && $data['delivery_area'] !== null) {
+            $order->area = trim((string) $data['delivery_area']);
+        }
+        if (array_key_exists('delivery_charge', $data) && $data['delivery_charge'] !== null) {
+            $order->delivery_charge = max(0.0, (float) $data['delivery_charge']);
+        }
+
+        if (! empty($data['items']) && in_array($order->status, ['Pending', 'Processing'], true)) {
+            $existingItems = $order->items()->get()->keyBy('id');
+            if ($order->status === 'Processing') {
+                $this->orders->releaseHeldReservations($order, 'Released for call panel edit', $request->user());
+            }
+            $keptIds = [];
+            foreach ($data['items'] as $idx => $row) {
+                $line = ! empty($row['id']) ? $existingItems->get((int) $row['id']) : $order->items()->orderBy('id')->skip($idx)->first();
+                if ($line) {
+                    $price = (float) $line->price;
+                    if ($line->product_id) {
+                        $prod = Product::where('business_id', $order->business_id)->find($line->product_id);
+                        $var = ($prod && $line->variant_id) ? $prod->variants()->find($line->variant_id) : null;
+                        if ($prod) {
+                            $price = $var ? (float) $var->effectivePrice() : (float) $prod->effectivePrice();
+                        }
+                    }
+                    $line->update(['qty' => (int) $row['qty'], 'price' => $price]);
+                    $keptIds[] = $line->id;
+                } else {
+                    $prod = ! empty($row['product_id']) ? Product::where('business_id', $order->business_id)->find((int) $row['product_id']) : null;
+                    $created = $order->items()->create([
+                        'product_id' => $prod?->id,
+                        'name' => $prod?->name ?? trim((string) ($row['name'] ?? 'Item')),
+                        'sku' => $prod?->sku,
+                        'qty' => (int) $row['qty'],
+                        'price' => $prod ? (float) $prod->effectivePrice() : max(0.0, (float) ($row['price'] ?? 0)),
+                        'cost' => $prod ? $this->orders->lineUnitCost($prod, null) : 0,
+                    ]);
+                    $keptIds[] = $created->id;
+                }
+            }
+            if ($keptIds !== []) {
+                $order->items()->whereNotIn('id', $keptIds)->delete();
+            }
+            if ($order->status === 'Processing') {
+                $this->orders->ensureReserved($order->fresh(['items']), $request->user(), "Reserved after call panel edit on {$order->invoice_no}");
+            }
+        }
+
+        $order->save();
+        $this->recomputeTotals($order->fresh());
+        $order->logActivity('action', "Order updated from Call Panel by {$request->user()->name}", $request->user());
+
+        return back()->with('success', __('Changes saved'));
+    }
+
     public function addItem(Request $request, Order $order): RedirectResponse
     {
         $this->own($request, $order);
@@ -1609,6 +1698,11 @@ class OrderController extends Controller
                     'external_orders' => \Illuminate\Support\Facades\DB::table('external_orders')
                         ->where('order_id', $order->id)->get()->map(fn ($r) => (array) $r)->all()]]);
             $this->orders->releaseHeldReservations($order, 'Released on delete', $request->user());
+            $fin = app(\App\Services\FinanceService::class);
+            if ((float) $order->advance > 0 && ! $fin->advanceRefunded($order)) {
+                $order->advance = 0;
+                $fin->syncOrderAdvance($order, $request->user());
+            }
             $order->delete();
         });
 

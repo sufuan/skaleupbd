@@ -132,6 +132,9 @@ class PaymentClaimService
                     ? ['pack_features' => json_encode(array_values($pack->features ?? []))]
                     : []),
                 'validity_type' => $pack->validity_type,
+                ...(\Illuminate\Support\Facades\Schema::hasColumn('seller_payment_claims', 'validity_days')
+                    ? ['validity_days' => $pack->validity_days]
+                    : []),
                 'amount_bdt' => (float) $pack->price_bdt,
                 'onboarding_fee_bdt' => $fee,
                 'total_bdt' => (float) $pack->price_bdt + $fee,
@@ -213,6 +216,7 @@ class PaymentClaimService
             'price_bdt' => (float) $claim->amount_bdt,
             'credits' => (int) $claim->pack_credits,
             'validity_type' => (string) $claim->validity_type,
+            'validity_days' => $claim->validity_days ? (int) $claim->validity_days : null,
             'onboarding_fee_bdt' => (float) $claim->onboarding_fee_bdt,
         ];
         $features = $claim->pack_features ?? null;

@@ -207,6 +207,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/courier-rules', [\App\Http\Controllers\CourierSettingsController::class, 'storeRule'])->name('settings.courierRules.store');
     Route::delete('/settings/courier-rules/{rule}', [\App\Http\Controllers\CourierSettingsController::class, 'destroyRule'])->name('settings.courierRules.destroy');
     Route::patch('/orders/{order}', [OrderController::class, 'update'])->name('orders.update');
+    Route::post('/orders/{order}', [OrderController::class, 'callPanelUpdate'])->name('orders.callUpdate');
     Route::post('/orders/{order}/items', [OrderController::class, 'addItem'])->name('orders.items.add');
     Route::patch('/orders/{order}/items/{item}', [OrderController::class, 'updateItem'])->name('orders.items.update');
     Route::delete('/orders/{order}/items/{item}', [OrderController::class, 'destroyItem'])->name('orders.items.destroy');
@@ -630,6 +631,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/storefront/builder', [\App\Http\Controllers\StorefrontController::class, 'saveBlocks'])->name('storefront.builder.save');
     Route::post('/storefront/images', [\App\Http\Controllers\StorefrontController::class, 'uploadImage'])->name('storefront.images');
     Route::post('/storefront/domains', [\App\Http\Controllers\StorefrontController::class, 'requestDomain'])->name('storefront.domains.request');
+    Route::post('/storefront/domains/verify', [\App\Http\Controllers\StorefrontController::class, 'verifyPrimaryDomain'])->name('storefront.domains.verifyPrimary');
+    Route::delete('/storefront/domains', [\App\Http\Controllers\StorefrontController::class, 'removePrimaryDomain'])->name('storefront.domains.removePrimary');
     Route::post('/storefront/domains/{domain}/verify', [\App\Http\Controllers\StorefrontController::class, 'verifyDomain'])->whereNumber('domain')->name('storefront.domains.verify');
     Route::post('/storefront/domains/{domain}/primary', [\App\Http\Controllers\StorefrontController::class, 'primaryDomain'])->whereNumber('domain')->name('storefront.domains.primary');
     Route::delete('/storefront/domains/{domain}', [\App\Http\Controllers\StorefrontController::class, 'removeDomain'])->whereNumber('domain')->name('storefront.domains.remove');

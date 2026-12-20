@@ -63,9 +63,10 @@ class MetaAdsController extends Controller {
         ]);
     }
     public function connect(Request $r): RedirectResponse {
-        $d = $this->valid($r, ['ad_account_id' => 'required|string', 'token' => 'required|string'], [
+        $d = $this->valid($r, ['ad_account_id' => 'required|string|max:60', 'token' => 'required|string|max:4000'], [
             'ad_account_id.required' => 'Enter your Meta ad account ID (numbers only, without act_).',
-            'token.required' => 'Paste your Meta access token with ads_read permission.']);
+            'token.required' => 'Paste your Meta access token with ads_read permission.',
+            'token.max' => 'That access token is too long to be valid - check what you pasted. Nothing was saved.']);
         if ($d instanceof RedirectResponse) return $d;
         // The design's own shape rules (validateMetaConnect), said again
         // at the HTTP door in the same words: the browser check is a
@@ -127,8 +128,9 @@ class MetaAdsController extends Controller {
     public function platformConnect(Request $r, string $platform): RedirectResponse {
         abort_unless(in_array($platform, ['tiktok', 'google'], true), 404);
         $d = $this->valid($r, ['advertiser_id' => 'required|string|max:120',
-            'token' => 'nullable|string', 'name' => 'nullable|string|max:120'], [
-            'advertiser_id.required' => 'Enter your advertiser or customer ID - nothing was saved.']);
+            'token' => 'nullable|string|max:4000', 'name' => 'nullable|string|max:120'], [
+            'advertiser_id.required' => 'Enter your advertiser or customer ID - nothing was saved.',
+            'token.max' => 'That access token is too long to be valid - check what you pasted. Nothing was saved.']);
         if ($d instanceof RedirectResponse) return $d;
         // The masked form says "leave blank to keep it" once saved; a first
         // save still needs the token.
@@ -147,9 +149,10 @@ class MetaAdsController extends Controller {
     // ---- Pixel / CAPI (Settings > Website Integration) ----
     public function pixelSave(Request $r, string $provider): RedirectResponse {
         abort_unless(in_array($provider, PixelService::PROVIDERS, true), 404);
-        $d = $this->valid($r, ['id' => 'nullable|string|max:120', 'token' => 'nullable|string',
+        $d = $this->valid($r, ['id' => 'nullable|string|max:120', 'token' => 'nullable|string|max:4000',
             'test_event_code' => 'nullable|string|max:120', 'clear_token' => 'nullable|boolean'], [
-            'id.max' => 'That Pixel / Dataset ID is too long to be an ID - check the paste. Nothing was saved.']);
+            'id.max' => 'That Pixel / Dataset ID is too long to be an ID - check the paste. Nothing was saved.',
+            'token.max' => 'That access token is too long to be valid - check the paste. Nothing was saved.']);
         if ($d instanceof RedirectResponse) return $d;
         // A token with no ID used to save into a card that still read
         // "Not configured", under a green "settings saved" toast: the

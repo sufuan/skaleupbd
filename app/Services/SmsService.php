@@ -225,9 +225,40 @@ class SmsService
      */
     public function providerConfig(int $biz, bool $platform = false): array
     {
+        $provider = (string) $this->setting($biz, 'sms_provider', 'nishchit');
+        $mode = (string) $this->setting($biz, 'sms_mode', 'demo');
+        $senderId = (string) $this->setting($biz, 'sms_sender_id', '');
         $enc = (string) $this->setting($biz, 'sms_api_key_enc', '');
-        if ($enc === '' && $platform) {
-            $enc = (string) $this->settings->get('marketing.gateway_api_key_enc', '');
+
+        // Live platform SMS/OTP wiring (owner decision 2026-12-20):
+        // platform transactional sends (registration/storefront OTPs)
+        // consult platform_settings.sms_otp when configured, before
+        // falling back to the legacy marketing.gateway_api_key_enc.
+        if ($platform) {
+            try {
+                $dyn = app(PlatformDynamicSettings::class)->section('sms_otp');
+                $dynEnc = (string) ($dyn['api_key_enc'] ?? '');
+                $dynProvider = strtolower(trim((string) ($dyn['provider'] ?? '')));
+                if ($dynEnc !== '' || $dynProvider !== '') {
+                    if ($dynProvider !== '') {
+                        $provider = $dynProvider;
+                    }
+                    if (! empty($dyn['mode'])) {
+                        $mode = strtolower(trim((string) $dyn['mode']));
+                    }
+                    if (trim((string) ($dyn['sender_id'] ?? '')) !== '') {
+                        $senderId = trim((string) $dyn['sender_id']);
+                    }
+                    if ($dynEnc !== '') {
+                        $enc = $dynEnc;
+                    }
+                }
+            } catch (\Throwable) {
+                // Fall back cleanly to shop/legacy settings.
+            }
+            if ($enc === '') {
+                $enc = (string) $this->settings->get('marketing.gateway_api_key_enc', '');
+            }
         }
         $key = null;
         if ($enc !== '') {
@@ -239,9 +270,9 @@ class SmsService
         }
 
         return [
-            'provider' => (string) $this->setting($biz, 'sms_provider', 'nishchit'),
-            'mode' => (string) $this->setting($biz, 'sms_mode', 'demo'),
-            'sender_id' => (string) $this->setting($biz, 'sms_sender_id', ''),
+            'provider' => $provider,
+            'mode' => $mode,
+            'sender_id' => $senderId,
             'api_key' => $key,
             'has_key' => $key !== null && $key !== '',
         ];

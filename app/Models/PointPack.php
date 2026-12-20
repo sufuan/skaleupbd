@@ -8,7 +8,17 @@ class PointPack extends Model
 {
     protected $guarded = [];
 
-    protected $casts = ['price_bdt' => 'float', 'credits' => 'integer', 'is_active' => 'boolean', 'features' => 'array'];
+    protected $casts = ['price_bdt' => 'float', 'credits' => 'integer', 'validity_days' => 'integer', 'is_active' => 'boolean', 'features' => 'array'];
+
+    /** Effective validity duration in days (custom days win, else 30 for monthly / 365 for yearly wallet). */
+    public function effectiveValidityDays(): int
+    {
+        if ($this->validity_days !== null && (int) $this->validity_days > 0) {
+            return (int) $this->validity_days;
+        }
+
+        return $this->validity_type === 'yearly_wallet' ? 365 : 30;
+    }
 
     /**
      * Feature keys a pack can include (owner order 2026-12-08: features

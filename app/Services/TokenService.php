@@ -189,12 +189,16 @@ class TokenService
         if ($snapshot === null && ! $pack->is_active) {
             throw new DomainException('This pack is not active — pick another pack.');
         }
+        $validityType = in_array($snapshot['validity_type'] ?? $pack?->validity_type, ['monthly', 'yearly_wallet', 'custom'], true)
+            ? ($snapshot['validity_type'] ?? $pack->validity_type) : 'monthly';
+        $rawDays = $snapshot['validity_days'] ?? $pack?->validity_days ?? null;
+        $validityDays = ($rawDays !== null && (int) $rawDays > 0) ? (int) $rawDays : null;
         $terms = [
             'name' => (string) ($snapshot['name'] ?? $pack?->name ?? 'Points'),
             'price_bdt' => (float) ($snapshot['price_bdt'] ?? $pack?->price_bdt ?? 0),
             'credits' => (int) ($snapshot['credits'] ?? $pack?->credits ?? 0),
-            'validity_type' => in_array($snapshot['validity_type'] ?? $pack?->validity_type, ['monthly', 'yearly_wallet'], true)
-                ? ($snapshot['validity_type'] ?? $pack->validity_type) : 'monthly',
+            'validity_type' => $validityType,
+            'validity_days' => $validityDays,
             // Legacy claims carry no feature snapshot: fall back to
             // the live pack's features (best available), never invent.
             'features' => array_values($snapshot['features'] ?? $pack?->features ?? []),
@@ -229,8 +233,9 @@ class TokenService
                 $wallet->first_purchase_at = now();
             }
 
-            $switching = ($terms['validity_type'] === 'monthly')
-                || ($wallet->cycle_end !== null); // wallet pack replacing a monthly bucket
+            $isCyclePack = $terms['validity_type'] !== 'yearly_wallet';
+            $switching = $isCyclePack
+                || ($wallet->cycle_end !== null); // wallet pack replacing a cycle bucket
             if ($switching && (int) $wallet->balance !== 0) {
                 $this->writeRow($wallet, 'reset', -(int) $wallet->balance, [
                     'note' => 'Replaced by a new pack — remaining points do not carry over',
@@ -244,14 +249,17 @@ class TokenService
                 'created_by' => $byUserId,
             ]);
 
-            if ($terms['validity_type'] === 'monthly') {
+            if ($isCyclePack) {
+                $days = $terms['validity_days'] ?? 30;
                 $wallet->cycle_start = now();
-                $wallet->cycle_end = now()->addDays(30);
+                $wallet->cycle_end = now()->addDays($days);
                 $wallet->wallet_expires_at = null;
             } else {
                 $base = ($wallet->wallet_expires_at && $wallet->wallet_expires_at->isFuture())
                     ? $wallet->wallet_expires_at->copy() : now();
-                $wallet->wallet_expires_at = $base->addMonths(12);
+                $wallet->wallet_expires_at = $terms['validity_days'] !== null
+                    ? $base->addDays($terms['validity_days'])
+                    : $base->addMonths(12);
                 $wallet->cycle_start = null;
                 $wallet->cycle_end = null;
             }
@@ -259,6 +267,7 @@ class TokenService
             $wallet->pack_snapshot = [
                 'name' => $terms['name'], 'price_bdt' => $terms['price_bdt'],
                 'credits' => $terms['credits'], 'validity_type' => $terms['validity_type'],
+                'validity_days' => $terms['validity_days'] ?? ($isCyclePack ? 30 : 365),
                 'features' => $terms['features'],
             ];
             $wallet->status = 'active';

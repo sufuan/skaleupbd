@@ -169,7 +169,7 @@ class PlatformController extends Controller
             'payments' => SellerPayment::where('business_id', $business->id)->latest('paid_at')->get()
                 ->map(fn ($p) => ['id' => $p->id, 'amount' => (float) $p->amount, 'method' => $p->method, 'note' => $p->note, 'when' => DhakaTime::fmt($p->paid_at, 'd M Y, h:i A')])->all(),
             'packages' => \App\Models\PointPack::where('is_active', true)->orderBy('sort')->get()
-                ->map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'price' => (float) $p->price_bdt, 'credits' => (int) $p->credits, 'validity_type' => $p->validity_type])->all(),
+                ->map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'price' => (float) $p->price_bdt, 'credits' => (int) $p->credits, 'validity_type' => $p->validity_type, 'validity_days' => $p->effectiveValidityDays()])->all(),
             'wallet' => (function () use ($business) {
                 $w = \App\Models\BusinessWallet::where('business_id', $business->id)->first();
                 if (! $w) {

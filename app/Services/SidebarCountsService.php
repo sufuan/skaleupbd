@@ -77,7 +77,7 @@ class SidebarCountsService
      */
     public function countsFor(?User $user, ?int $bizOverride = null): array
     {
-        $biz = $bizOverride ?? $user?->business_id;
+        $biz = $bizOverride ?? $user?->business_id ?? ($user?->isPlatformAdmin() ? \App\Support\ShopContext::adminShopId() : null);
         $seen = ($user && Schema::hasTable('sidebar_seen'))
             ? SidebarSeen::where('user_id', $user->id)->get()->keyBy('key')
             : collect();

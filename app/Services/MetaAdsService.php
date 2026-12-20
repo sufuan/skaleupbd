@@ -66,7 +66,7 @@ class MetaAdsService {
         // will stop": campaigns, currency (so their taka values still read
         // right) and last-sync stay; the token, account and the spend
         // insights that fed the totals go, so nothing keeps counting.
-        foreach (['token_enc', 'account', 'name', 'insights', 'insights_days'] as $f) {
+        foreach (['token_enc', 'account', 'name', 'insights', 'insights_days', 'insights_daily'] as $f) {
             $this->s->setLogged("meta_ads.{$biz}.{$f}", '', $actor);
         }
     }
@@ -127,7 +127,16 @@ class MetaAdsService {
                 'error' => 'Campaigns synced, but Meta refused the spend insights: '
                     . ($netI ?? ($i->json('error.message') ?? 'Meta error'))] + $this->config($biz);
         }
-        $byDays = $this->insightsByDays($i->json('data') ?? []);
+        $rawRows = $i->json('data') ?? [];
+        $byDays = $this->insightsByDays($rawRows);
+        $daily = [];
+        foreach ($rawRows as $row) {
+            if (! empty($row['date_start'])) {
+                $dKey = (string) $row['date_start'];
+                $daily[$dKey] = round(($daily[$dKey] ?? 0.0) + (float) ($row['spend'] ?? 0), 2);
+            }
+        }
+        $this->s->set("meta_ads.{$biz}.insights_daily", $daily);
         $this->s->set("meta_ads.{$biz}.insights_days", $byDays);
         $this->s->set("meta_ads.{$biz}.insights", $byDays[30]);
         $this->s->set("meta_ads.{$biz}.last_sync", now('Asia/Dhaka')->format('d M Y, h:i A'));
@@ -280,9 +289,9 @@ class MetaAdsService {
         // synced Meta bill the moment any hand entry existed.
         $spend = round($metaSpend + $recorded, 2);
 
-        $orders = $this->adOrders($biz, $days)->with('items')->get();
+        $orders = $this->adOrders($biz, $days)->with('items.product')->get();
         $revenue = round($orders->sum(fn ($o) => (float) $o->grand_total), 2);
-        $cogs = round($orders->sum(fn ($o) => $o->items->sum(fn ($i) => (float) $i->cost * (int) $i->qty)), 2);
+        $cogs = round($orders->sum(fn ($o) => $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty)), 2);
         $delivery = round($orders->sum(fn ($o) => (float) $o->delivery_charge), 2);
         $profit = round($revenue - $cogs - $delivery - $spend, 2);
 
@@ -300,22 +309,44 @@ class MetaAdsService {
             'impressions' => (int) ($ins['impressions'] ?? 0), 'clicks' => (int) ($ins['clicks'] ?? 0),
         ];
     }
-    /** Ad Profit page: one row per day, orders minus spend, from raw rows. */
+    /** Ad Profit page: one row per day, orders minus synced Meta + recorded spend. */
     public function profitByDay(int $biz, int $days = 30): array {
-        $orders = $this->adOrders($biz, $days)->with('items')->get()
+        $summary = $this->summary($biz, $days);
+        $orders = $this->adOrders($biz, $days)->with('items.product')->get()
             ->groupBy(fn ($o) => $o->created_at->timezone('Asia/Dhaka')->toDateString());
         $spend = collect($this->spendRows($biz, $days, null))->groupBy('date'); // uncapped: daily totals must reconcile
-        $dates = collect($orders->keys())->merge($spend->keys())->unique()->sortDesc()->values();
-        $rows = $dates->map(function ($date) use ($orders, $spend) {
+
+        // Daily synced Meta spend (same currency conversion & window as summary()).
+        $cfg = $summary['meta'];
+        $metaDaily = [];
+        if (($cfg['connected'] ?? false) && ($cfg['active'] ?? false)) {
+            $rate = strtoupper((string) ($cfg['currency'] ?? '')) === 'USD' ? (float) ($cfg['usd_rate'] ?? 120) : 1.0;
+            $rawDaily = $this->s->get("meta_ads.{$biz}.insights_daily");
+            if (is_array($rawDaily) && $rawDaily !== []) {
+                $last = max(array_keys($rawDaily));
+                $from = \Illuminate\Support\Carbon::parse($last)->subDays($days - 1)->toDateString();
+                foreach ($rawDaily as $dKey => $rawAmt) {
+                    if ($dKey >= $from && $dKey <= $last && (float) $rawAmt > 0) {
+                        $metaDaily[$dKey] = round((float) $rawAmt * $rate, 2);
+                    }
+                }
+            } elseif ((float) ($summary['meta_spend'] ?? 0) > 0) {
+                // Legacy cached total without per-day rows: attach to today so daily total still equals summary.
+                $metaDaily[now('Asia/Dhaka')->toDateString()] = (float) $summary['meta_spend'];
+            }
+        }
+
+        $dates = collect($orders->keys())->merge($spend->keys())->merge(array_keys($metaDaily))->unique()->sortDesc()->values();
+        $rows = $dates->map(function ($date) use ($orders, $spend, $metaDaily) {
             $os = $orders->get($date, collect());
             $rev = round($os->sum(fn ($o) => (float) $o->grand_total), 2);
-            $cogs = round($os->sum(fn ($o) => $o->items->sum(fn ($i) => (float) $i->cost * (int) $i->qty)), 2);
+            $cogs = round($os->sum(fn ($o) => $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty)), 2);
             $del = round($os->sum(fn ($o) => (float) $o->delivery_charge), 2);
-            $sp = round(collect($spend->get($date, []))->sum('amount'), 2);
+            $sp = round(collect($spend->get($date, []))->sum('amount') + (float) ($metaDaily[$date] ?? 0), 2);
             return ['date' => $date, 'orders' => $os->count(), 'revenue' => $rev, 'cogs' => $cogs,
                 'delivery' => $del, 'spend' => $sp, 'profit' => round($rev - $cogs - $del - $sp, 2),
                 'roas' => $sp > 0 ? round($rev / $sp, 2) : null];
         })->all();
-        return ['days' => $days, 'rows' => $rows, 'summary' => $this->summary($biz, $days)];
+        return ['days' => $days, 'rows' => $rows, 'summary' => $summary];
     }
 }

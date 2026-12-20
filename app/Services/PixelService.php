@@ -84,6 +84,9 @@ class PixelService {
 
     /** Confirmed Purchase on approve — every configured provider, exactly once per order. */
     public function sendPurchase(Order $order): void {
+        if (! in_array($order->status, ['Processing', 'Shipped', 'Delivered'], true)) {
+            return;
+        }
         foreach (self::PROVIDERS as $p) {
             try {
                 if (!$this->configured((int) $order->business_id, $p)) continue;

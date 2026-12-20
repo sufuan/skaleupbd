@@ -25,6 +25,12 @@ class AuthenticatedSessionController extends Controller
             'status' => session('status'),
             'maintenance' => (bool) ($branding['maintenance_mode'] ?? false),
             'registrationOpen' => (bool) ($branding['registration_open'] ?? true),
+            'branding' => [
+                'site_name' => (string) ($branding['site_name'] ?? 'Scalenow Bd'),
+                'tagline' => (string) ($branding['tagline'] ?? ''),
+                'logo_url' => (string) ($branding['logo_url'] ?? '') ?: '/images/scalenow-logo.png',
+                'favicon_url' => (string) ($branding['favicon_url'] ?? ''),
+            ],
         ]);
     }
 

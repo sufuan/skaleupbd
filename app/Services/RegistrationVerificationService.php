@@ -70,10 +70,27 @@ class RegistrationVerificationService
      * channel(s). Any earlier code dies. Returns which sends landed:
      * ['sent' => bool, 'email_sent' => bool, 'sms_sent' => bool, 'channel' => string].
      */
+    private function otpLength(): int
+    {
+        $len = (int) (app(PlatformDynamicSettings::class)->section('sms_otp')['otp_length'] ?? 6);
+
+        return max(4, min(10, $len));
+    }
+
+    private function ttlMinutes(): int
+    {
+        $mins = (int) (app(PlatformDynamicSettings::class)->section('sms_otp')['otp_expiry_minutes'] ?? self::TTL_MINUTES);
+
+        return max(1, min(120, $mins));
+    }
+
     public function begin(User $user): array
     {
         $channel = $this->channel();
-        $code = (string) random_int(100000, 999999);
+        $len = $this->otpLength();
+        $min = (int) pow(10, $len - 1);
+        $max = (int) pow(10, $len) - 1;
+        $code = (string) random_int($min, $max);
 
         $row = RegistrationOtp::updateOrCreate(
             ['user_id' => $user->id],
@@ -81,7 +98,7 @@ class RegistrationVerificationService
                 'code_hash' => Hash::make($code),
                 'channels' => $channel,
                 'attempts' => 0,
-                'expires_at' => now()->addMinutes(self::TTL_MINUTES),
+                'expires_at' => now()->addMinutes($this->ttlMinutes()),
                 'last_sent_at' => now(),
                 'verified_at' => null,
             ]
@@ -222,7 +239,9 @@ class RegistrationVerificationService
             return false;
         }
 
-        $body = "Your Scalenow Bd verification code is {$code}. It is valid for 10 minutes. Do not share it with anyone.";
+        $siteName = trim((string) (app(PlatformDynamicSettings::class)->section('branding')['site_name'] ?? '')) ?: 'Scalenow Bd';
+        $ttl = $this->ttlMinutes();
+        $body = "Your {$siteName} verification code is {$code}. It is valid for {$ttl} minutes. Do not share it with anyone.";
         $source = ['type' => 'transactional', 'key' => 'registration_otp', 'label' => 'Registration verification'];
 
         $via = $biz;

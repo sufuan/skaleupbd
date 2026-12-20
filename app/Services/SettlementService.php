@@ -349,7 +349,7 @@ class SettlementService
             });
         }
         if ($commit && $unmatched) {
-            $this->raiseDifferenceEvent(null, count($unmatched) . ' statement line(s) could not be matched to any order.');
+            $this->raiseDifferenceEvent(null, count($unmatched) . ' statement line(s) could not be matched to any order.', $businessId);
         }
 
         return ['matched' => $matched, 'unmatched' => $unmatched, 'duplicates' => $duplicates];
@@ -431,10 +431,14 @@ class SettlementService
         return ['payments' => $created, 'parcels' => $allocated];
     }
 
-    public function raiseDifferenceEvent(?CourierMethod $method, string $body): void
+    public function raiseDifferenceEvent(?CourierMethod $method, string $body, ?int $businessId = null): void
     {
+        $resolvedBiz = $method?->business_id ?? $businessId ?? auth()->user()?->business_id;
+        if (! $resolvedBiz) {
+            return;
+        }
         WorkEvent::create([
-            'business_id' => $method?->business_id ?? auth()->user()?->business_id,
+            'business_id' => $resolvedBiz,
             'kind' => 'settlement_difference',
             'title' => 'Courier money difference' . ($method ? ' - ' . $method->label() : ''),
             'body' => $body,

@@ -23,7 +23,9 @@ class CallCenterAdminController extends Controller
     public function __construct(
         private readonly CallAdminService $admin,
         private readonly CallConfigService $config,
-    ) {}
+    ) {
+        abort_unless((bool) (auth()->user()?->is_platform_admin), 403);
+    }
 
     private function common(): array
     {

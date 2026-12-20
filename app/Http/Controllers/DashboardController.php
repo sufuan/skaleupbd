@@ -110,11 +110,12 @@ class DashboardController extends Controller
         $from = Carbon::parse("{$year}-01-01", 'Asia/Dhaka')->startOfDay()->utc();
         $to = Carbon::parse("{$year}-12-31", 'Asia/Dhaka')->endOfDay()->utc();
         $orders = Order::where('business_id', $biz)->where('is_history', false)->where('status', 'Delivered')
-            ->whereBetween('created_at', [$from, $to])->with('items')->get();
-        $months = collect(range(1, 12))->map(function ($m) use ($orders) {
+            ->whereBetween('created_at', [$from, $to])->with('items.product')->get();
+        $fin = app(\App\Services\FinanceService::class);
+        $months = collect(range(1, 12))->map(function ($m) use ($orders, $fin) {
             $inMonth = $orders->filter(fn ($o) => (int) $o->created_at->copy()->setTimezone('Asia/Dhaka')->format('n') === $m);
             $revenue = (float) $inMonth->sum('grand_total');
-            $costs = (float) $inMonth->sum(fn ($o) => $o->items->sum(fn ($i) => (float) $i->cost * $i->qty) + (float) $o->delivery_charge);
+            $costs = (float) $inMonth->sum(fn ($o) => $o->items->sum(fn ($i) => $fin->itemUnitCost($i) * $i->qty) + (float) $o->delivery_charge);
 
             return ['label' => date('M', mktime(0, 0, 0, $m, 1)), 'revenue' => $revenue, 'profit' => $revenue - $costs];
         })->all();

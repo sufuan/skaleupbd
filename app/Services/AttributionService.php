@@ -62,7 +62,8 @@ class AttributionService
 
         $byPhone = $logs->groupBy('phone');
         $orders = Order::where('business_id', $biz)->whereNotIn('status', ['Cancelled'])
-            ->whereBetween('created_at', [$from, $to])->with('items')->get();
+            ->whereBetween('created_at', [$from, $to])->with('items.product')->get();
+        $fin = app(FinanceService::class);
         foreach ($orders as $order) {
             $candidates = $byPhone->get($order->customer_phone);
             if (! $candidates) {
@@ -83,7 +84,7 @@ class AttributionService
             $sources[$k]['orders']++;
             $sources[$k]['sales'] += (float) $order->grand_total;
             if ($order->status === 'Delivered') {
-                $itemCost = $order->items->sum(fn ($i) => (float) $i->cost * (int) $i->qty);
+                $itemCost = $order->items->sum(fn ($i) => $fin->itemUnitCost($i) * (int) $i->qty);
                 $sources[$k]['profit'] += (float) $order->grand_total - $itemCost - (float) $order->delivery_charge;
             }
         }

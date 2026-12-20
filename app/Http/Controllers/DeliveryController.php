@@ -308,11 +308,25 @@ class DeliveryController extends Controller
                 ->when(strlen($digits) >= 3, fn ($w) => $w->orWhere('customer_phone', 'like', "%{$digits}%")));
         }
         if ($filters['courier'] !== '') {
-            // The filter names one of the shop's courier methods (its
-            // id): two manual couriers share the OTHERS type, so keying
-            // on courier_type collapsed them into a single
-            // "Manual (Other)" option that could not tell them apart.
-            $query->where('courier_method_id', (int) $filters['courier']);
+            // Accept both a numeric courier_method_id AND a courier
+            // key/type/label (the design's courier chips & client-side
+            // shownParcels filter compare normalized courier labels/keys).
+            $cVal = trim($filters['courier']);
+            if (ctype_digit($cVal)) {
+                $query->where('courier_method_id', (int) $cVal);
+            } else {
+                $needle = strtolower($cVal);
+                $matchIds = CourierMethod::where('business_id', $biz)->get()
+                    ->filter(function (CourierMethod $m) use ($needle) {
+                        $type = strtolower((string) $m->courier_type);
+                        $label = strtolower((string) $m->label());
+                        $typeLabel = strtolower((string) (CourierMethod::LABELS[$m->courier_type] ?? ''));
+
+                        return $type === $needle || $label === $needle || $typeLabel === $needle
+                            || str_contains($label, $needle) || str_contains($typeLabel, $needle);
+                    })->pluck('id')->all();
+                $query->whereIn('courier_method_id', $matchIds ?: [0]);
+            }
         }
         $parcels = $query->latest('shipped_at')->get()->map(fn (Order $o) => [
             'id' => $o->id, 'invoice' => $o->invoice, 'customer_name' => $o->customer_name, 'customer_phone' => $o->customer_phone,
@@ -360,10 +374,12 @@ class DeliveryController extends Controller
                 'at' => DhakaTime::fmt($l->created_at, 'd M, h:i A'),
             ])->all();
 
-        // One filter option per courier method the shop actually has,
-        // under its own name (the same methods the order forms list).
+        // One filter option per courier method the shop actually has.
+        // value carries the label so Parcels.jsx's client-side filter
+        // (normalizeCourierKey(p.courier_label) === normalizeCourierKey(f.courier))
+        // matches the server-filtered rows instead of hiding them all.
         $couriers = $methods
-            ->map(fn (CourierMethod $m) => ['value' => (string) $m->id, 'id' => $m->id, 'label' => $m->label(), 'courier_type' => $m->courier_type])->values()->all();
+            ->map(fn (CourierMethod $m) => ['value' => $m->label(), 'id' => $m->id, 'label' => $m->label(), 'courier_type' => $m->courier_type])->values()->all();
         $incharges = (clone $base)->whereNotNull('in_charge')->where('in_charge', '!=', '')->distinct()->pluck('in_charge')->values()->all();
 
         return Inertia::render('Delivery/Parcels', [

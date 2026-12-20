@@ -65,13 +65,16 @@ class PayrollController extends Controller
         $run = PayrollRun::where('business_id', $biz)->where('month', $month)
             ->with('items.user.departments')->first();
 
+        $bizRow = \App\Models\Business::whereKey($biz)->first(['id', 'name'])?->only(['id', 'name']);
+
         return Inertia::render('Hrm/Payroll', [
             'month' => $month,
             'payroll_enabled' => $enabled,
             // The design reads page.props.workspace/business for the
             // payslip shop name and falls back to a DEMO name - the
             // shared prop is auth.business, so alias the real shop.
-            'business' => \App\Models\Business::whereKey($biz)->first(['id', 'name'])?->only(['id', 'name']),
+            'business' => $bizRow,
+            'workspace' => $bizRow,
             'run' => $run ? [
                 'id' => $run->id,
                 'month' => $run->month,

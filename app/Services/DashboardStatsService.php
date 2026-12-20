@@ -124,9 +124,10 @@ class DashboardStatsService
     /** @return array{0: float, 1: float} [revenue, profit] of a loaded order collection. */
     private function money($orders): array
     {
+        $fin = app(FinanceService::class);
         $delivered = $orders->where('status', 'Delivered');
         $revenue = (float) $delivered->sum('grand_total');
-        $costs = (float) $delivered->sum(fn ($o) => $o->items->sum(fn ($i) => (float) $i->cost * $i->qty) + (float) $o->delivery_charge);
+        $costs = (float) $delivered->sum(fn ($o) => $o->items->sum(fn ($i) => $fin->itemUnitCost($i) * $i->qty) + (float) $o->delivery_charge);
 
         return [$revenue, $revenue - $costs];
     }
@@ -155,7 +156,7 @@ class DashboardStatsService
         $todayStr = DhakaTime::today();
         $todayD = Carbon::parse($todayStr, 'Asia/Dhaka');
 
-        $cohort = fn (string $f, string $t) => $this->inRange($this->base($biz), $col, $f, $t)->with('items')->get();
+        $cohort = fn (string $f, string $t) => $this->inRange($this->base($biz), $col, $f, $t)->with('items.product')->get();
         $kpiFor = function ($orders) {
             [$rev, $profit] = $this->money($orders);
 
@@ -285,9 +286,9 @@ class DashboardStatsService
     {
         $win = fn (string $f, string $t) => $this->inRange($this->base($biz), 'created_at', $f, $t);
 
-        $orders = $win($fromStr, $toStr)->with('items')->get();
+        $orders = $win($fromStr, $toStr)->with('items.product')->get();
         [$prevFromStr, $prevToStr] = $this->prevRange($fromStr, $toStr);
-        $prevOrders = $win($prevFromStr, $prevToStr)->with('items')->get();
+        $prevOrders = $win($prevFromStr, $prevToStr)->with('items.product')->get();
         $byStatus = fn (string $s) => $orders->where('status', $s)->count();
         [$rev, $profit] = $this->money($orders);
         [$prevRev] = $this->money($prevOrders);
@@ -444,7 +445,7 @@ class DashboardStatsService
         if ($len <= 14) {
             $profitDays = collect(range(0, $len - 1))->map(function ($i) use ($biz, $from) {
                 $d = $from->copy()->addDays($i);
-                $orders = $this->onDay($this->base($biz), 'created_at', $d->toDateString())->with('items')->get();
+                $orders = $this->onDay($this->base($biz), 'created_at', $d->toDateString())->with('items.product')->get();
                 [, $profit] = $this->money($orders);
 
                 return ['label' => $d->format('M j'), 'profit' => $profit];
@@ -456,7 +457,7 @@ class DashboardStatsService
                 if ($end->gt($to)) {
                     $end = $to->copy();
                 }
-                $orders = $this->inRange($this->base($biz), 'created_at', $start->toDateString(), $end->toDateString())->with('items')->get();
+                $orders = $this->inRange($this->base($biz), 'created_at', $start->toDateString(), $end->toDateString())->with('items.product')->get();
                 [, $profit] = $this->money($orders);
 
                 return ['label' => $start->format('M j'), 'profit' => $profit];

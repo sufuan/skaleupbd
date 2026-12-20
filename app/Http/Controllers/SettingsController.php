@@ -112,7 +112,7 @@ class SettingsController extends Controller
             // connection row at all.
             'woo' => $wooSummary,
             'pixel' => $biz > 0 ? app(\App\Services\PixelService::class)->view($biz) : null,
-            'group' => $request->query('group', 'home'),
+            'group' => $request->query('group', 'home') === 'courier' ? 'api' : $request->query('group', 'home'),
             'couriers' => [
                 'methods' => \App\Models\CourierMethod::where('business_id', $biz)->with('pickupStores')->orderBy('name')->get()
                     // Owner rule 2026-12-10: no view-as redaction -
@@ -217,7 +217,8 @@ class SettingsController extends Controller
             'packagesData' => ($request->user()?->is_platform_admin && ! $viewing) ? [
                 'packs' => \App\Models\PointPack::orderBy('sort')->orderBy('id')->get()->map(fn ($p) => [
                     'id' => $p->id, 'name' => $p->name, 'price_bdt' => (float) $p->price_bdt, 'credits' => (int) $p->credits,
-                    'validity_type' => $p->validity_type, 'rate' => round($p->rate(), 2), 'active' => (bool) $p->is_active,
+                    'validity_type' => $p->validity_type, 'validity_days' => $p->effectiveValidityDays(),
+                    'rate' => round($p->rate(), 2), 'active' => (bool) $p->is_active,
                     'features' => array_values($p->features ?? []), 'feature_labels' => $p->featureLabels(),
                     // Seller wallets only - the admin's own shop is not a seller.
                     'sellers' => \App\Models\BusinessWallet::whereIn('business_id', \App\Services\PlatformHomeService::sellerIds())->where('pack_id', $p->id)->count(),
@@ -1675,7 +1676,7 @@ class SettingsController extends Controller
         if ((string) $this->settings->get('meta.verify_token', '') === '') {
             $this->setLogged($request, 'meta.verify_token', 'skaleup_' . \Illuminate\Support\Str::random(24));
         }
-        $this->setLogged($request, 'channels.business_id', (int) ($request->user()?->business_id ?? 0) ?: (int) $this->settings->get('channels.business_id', 1));
+        $this->setLogged($request, 'channels.business_id', (int) ($request->user()?->business_id ?? 0) ?: (\App\Support\ShopContext::adminShopId() ?: (int) $this->settings->get('channels.business_id', 1)));
         $map = [
             'facebook' => ['account_id' => 'facebook_account_id', 'page_name' => 'facebook_page_name', 'token' => 'facebook_token'],
             'whatsapp' => ['account_id' => 'whatsapp_account_id', 'waba_id' => 'whatsapp_waba_id', 'phone_number' => 'whatsapp_phone_number', 'token' => 'whatsapp_token'],
@@ -1719,25 +1720,40 @@ class SettingsController extends Controller
     {
         abort_unless((bool) ($request->user()?->is_platform_admin), 403);
 
-        return $request->validate([
+        $data = $request->validate([
             'name' => ['required', 'string', 'max:80'],
             'price_bdt' => ['required', 'numeric', 'min:0'],
             'credits' => ['required', 'integer', 'min:1', 'max:100000000'],
-            'validity_type' => ['required', \Illuminate\Validation\Rule::in(['monthly', 'yearly_wallet'])],
+            'validity_type' => ['required', \Illuminate\Validation\Rule::in(['monthly', 'yearly_wallet', 'custom'])],
+            'validity_days' => ['nullable', 'integer', 'min:1', 'max:3650'],
             'active' => ['sometimes', 'boolean'],
             'features' => ['sometimes', 'array'],
             'features.*' => [\Illuminate\Validation\Rule::in(array_keys(\App\Models\PointPack::FEATURE_CATALOG))],
         ]);
+
+        if (($data['validity_type'] ?? '') === 'custom' && empty($data['validity_days'])) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'validity_days' => __('Enter how many days this custom pack lasts (1 to 3650).'),
+            ]);
+        }
+
+        return $data;
     }
 
     public function storePackage(Request $request): RedirectResponse
     {
         $data = $this->packData($request);
-        \App\Models\PointPack::create([
+        $attrs = [
             'name' => $data['name'], 'price_bdt' => $data['price_bdt'], 'credits' => $data['credits'],
             'validity_type' => $data['validity_type'], 'features' => array_values($data['features'] ?? []),
             'is_active' => true, 'sort' => (int) (\App\Models\PointPack::max('sort') ?? 0) + 1,
-        ]);
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('point_packs', 'validity_days')) {
+            $attrs['validity_days'] = isset($data['validity_days']) && $data['validity_days'] !== ''
+                ? (int) $data['validity_days']
+                : null;
+        }
+        \App\Models\PointPack::create($attrs);
 
         return back()->with('success', __('Pack created'));
     }
@@ -1745,11 +1761,17 @@ class SettingsController extends Controller
     public function updatePackage(Request $request, \App\Models\PointPack $package): RedirectResponse
     {
         $data = $this->packData($request);
-        $package->update([
+        $attrs = [
             'name' => $data['name'], 'price_bdt' => $data['price_bdt'], 'credits' => $data['credits'],
             'validity_type' => $data['validity_type'], 'features' => array_values($data['features'] ?? []),
             'is_active' => (bool) ($data['active'] ?? $package->is_active),
-        ]);
+        ];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('point_packs', 'validity_days')) {
+            $attrs['validity_days'] = array_key_exists('validity_days', $data) && $data['validity_days'] !== null && $data['validity_days'] !== ''
+                ? (int) $data['validity_days']
+                : ($data['validity_type'] === 'custom' ? $package->validity_days : null);
+        }
+        $package->update($attrs);
 
         return back()->with('success', __('Pack saved'));
     }
