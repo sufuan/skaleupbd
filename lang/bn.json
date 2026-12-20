@@ -4549,5 +4549,10 @@
     "Your website server is temporarily busy or unavailable. Wait a minute and try again.": "আপনার ওয়েবসাইটের সার্ভার এই মুহূর্তে সাময়িক ব্যস্ত আছে। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
     "Your website had a temporary server error while we tested the connection. Wait a minute and try again.": "সংযোগ পরীক্ষার সময় আপনার ওয়েবসাইটে সাময়িক সার্ভার সমস্যা হয়েছে। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
     "Your website returned a web page instead of the WooCommerce API. Check if a maintenance or security screen is blocking API access.": "আপনার ওয়েবসাইট WooCommerce API-এর বদলে সাধারণ ওয়েব পেজ পাঠিয়েছে। কোনো মেইনটেন্যান্স বা সিকিউরিটি স্ক্রিন API আটকে দিচ্ছে কিনা দেখুন।",
-    "Your website could not finish the connection check right now. Wait a minute and try again.": "আপনার ওয়েবসাইট এই মুহূর্তে সংযোগ পরীক্ষা শেষ করতে পারেনি। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।"
+    "Your website could not finish the connection check right now. Wait a minute and try again.": "আপনার ওয়েবসাইট এই মুহূর্তে সংযোগ পরীক্ষা শেষ করতে পারেনি। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
+    "This domain is already connected and live.": "এই ডোমেইন ইতিমধ্যে যুক্ত আছে এবং লাইভ আছে।",
+    "Only a live domain can be the main domain. Verify it first.": "শুধু লাইভ ডোমেইনই প্রধান ডোমেইন হতে পারে। আগে যাচাই করুন।",
+    "Only a taken-down storefront can be restored.": "শুধু বন্ধ করা স্টোরফ্রন্টই আবার চালু করা যায়।",
+    "Please enter a valid mobile number, e.g. 01712345678.": "সঠিক মোবাইল নম্বর দিন, যেমন 01712345678।",
+    "Please choose a variant.": "ধরন বেছে নিন।"
 }

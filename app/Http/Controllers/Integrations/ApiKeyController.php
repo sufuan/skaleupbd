@@ -68,6 +68,8 @@ class ApiKeyController extends Controller
             'scopes.*' => ['required', 'string', 'in:' . implode(',', self::VALID_SCOPES)],
         ]);
 
+        $data['scopes'] = array_values(array_unique($data['scopes']));
+
         // Throttle: max 10 active keys per shop.
         $active = ApiKey::query()->forBusiness($biz)->active()->count();
         if ($active >= 10) {

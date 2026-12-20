@@ -65,6 +65,12 @@ class StorefrontWizardNoOtpTest extends TestCase
             'blocks' => json_encode([['type' => 'hero']]),
             'created_at' => now(), 'updated_at' => now(),
         ]);
+        // A real published home page: since 2026-12-20 the store
+        // publish refuses a shop no page of which was ever published
+        // (the seeded legacy blocks used to defeat that gate and the
+        // "now live" shop rendered unavailable). Still no phone OTP.
+        $svc = app(\App\Services\StorefrontService::class);
+        $svc->publishChanges($svc->ensureFor(1)->rootPage());
 
         $this->actingAs($this->seller)->post('/storefront/publish')
             ->assertSessionHas('success');

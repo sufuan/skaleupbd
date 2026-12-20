@@ -188,12 +188,15 @@ class ProductMappingController extends Controller
         $unmatched = DB::table('external_products')
             ->whereIn('connection_id', $connIds)
             ->where('state', 'unmatched')
-            ->whereNotNull('sku')
+            ->whereNotNull('sku')->where('sku', '!=', '')
             ->get(['id', 'sku']);
 
         $nowMatched = 0;
 
         foreach ($unmatched as $ext) {
+            if (trim((string) $ext->sku) === '') {
+                continue; // a blank SKU is no identity (ImportWooProductsJob agrees)
+            }
             $productId = DB::table('products')
                 ->where('business_id', $biz)
                 ->where('sku', $ext->sku)
@@ -262,7 +265,9 @@ class ProductMappingController extends Controller
     {
         return DB::table('integration_connections')
             ->where('business_id', $businessId)
-            ->whereIn('status', ['active', 'degraded', 'pending'])
+            // Stored 'paused' is a derived zero-points state, never a
+            // dead connection (IntegrationHost::effectiveStatus).
+            ->whereIn('status', ['active', 'degraded', 'pending', 'paused'])
             ->pluck('id')
             ->all();
     }

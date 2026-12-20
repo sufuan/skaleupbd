@@ -117,6 +117,21 @@ class StorefrontController extends Controller
 
     private const LOCK_MESSAGE = 'Your shop address unlocks after your first pack payment is confirmed. Buy a points pack to unlock it.';
 
+    private const TAKEN_DOWN_MESSAGE = 'Your storefront has been taken down by platform review. Please contact support to restore access.';
+
+    /** The platform's OWN shop (view-as into a seller shop never counts). */
+    private function ownAdminShop(Storefront $sf): bool
+    {
+        return \App\Models\Business::where('id', $sf->business_id)->value('public_id') === \App\Support\ShopContext::ADMIN_SHOP;
+    }
+
+    /** A stored file path this shop itself uploaded - never another shop's. */
+    private function ownStoredPath(Storefront $sf, ?string $path): bool
+    {
+        return $path !== null && str_starts_with($path, 'storefront/'.$sf->business_id.'/')
+            && ! str_contains($path, '..');
+    }
+
     // ------------------------------------------------------------- overview
 
     public function overview(Request $request)
@@ -152,15 +167,23 @@ class StorefrontController extends Controller
     public function publish(Request $request)
     {
         $sf = $this->sf($request);
+        // A platform takedown is not the seller's to undo. The Overview
+        // hides the button; a direct POST must meet the same line.
+        if ($sf->status === 'taken_down') {
+            return back()->with('error', __(self::TAKEN_DOWN_MESSAGE));
+        }
         if ($this->svc->addressLocked($sf)) {
             return back()->with('error', self::LOCK_MESSAGE);
         }
         if (! $sf->subdomain && $sf->domain_status !== 'active') {
             return back()->with('error', __('Choose your free subdomain first (Storefront → Subdomain).'));
         }
-        $hasPage = $sf->pages()->whereNotNull('published_blocks')->exists();
-        if (! $hasPage && empty($sf->blocks)) {
-            return back()->with('error', __('Your page is empty. Create a page first (Storefront → My Pages).'));
+        // No page ever published means the public shop renders
+        // "unavailable", so "now live" would be a lie. The legacy
+        // blocks column cannot save it: ensureFor() seeds defaults
+        // into it for every shop, which defeated this gate entirely.
+        if (! $sf->pages()->whereNotNull('published_blocks')->exists()) {
+            return back()->with('error', __('Publish your home page first (Storefront → My Pages), then publish the storefront.'));
         }
         $sf->status = 'published';
         $sf->published_at = now();
@@ -174,6 +197,11 @@ class StorefrontController extends Controller
     public function unpublish(Request $request)
     {
         $sf = $this->sf($request);
+        // Nor may a takedown be unpublished back to draft and then
+        // published around the review.
+        if ($sf->status === 'taken_down') {
+            return back()->with('error', __(self::TAKEN_DOWN_MESSAGE));
+        }
         $sf->status = 'draft';
         $sf->unpublished_reason = 'seller';
         $sf->save();
@@ -236,6 +264,11 @@ class StorefrontController extends Controller
             'logo' => ['nullable', 'file', 'image', 'max:5120'],
             'remove_logo' => ['nullable', 'boolean'],
         ]);
+        // Same store-name guard as the wizard and the settings identity
+        // section: this legacy POST is not a side door around it.
+        if (! $this->ownAdminShop($sf) && $err = $this->svc->storeNameError(trim($data['display_name']))) {
+            return back()->with('error', $err);
+        }
         $b = (array) $sf->branding;
         $b['display_name'] = trim($data['display_name']);
         $b['theme_color'] = $data['theme_color'];
@@ -252,7 +285,7 @@ class StorefrontController extends Controller
             $b['logo'] = null;
         }
         if (($b['logo'] ?? null) !== $oldLogo) {
-            $this->deleteStoredLogo($oldLogo, $b['logo'] ?? null);
+            $this->deleteStoredLogo($oldLogo, $b['logo'] ?? null, (int) $sf->business_id);
         }
         $sf->branding = $b;
         $settings = (array) $sf->settings;
@@ -271,7 +304,12 @@ class StorefrontController extends Controller
     {
         $sf = $this->sf($request);
         $data = $request->validate(['blocks' => ['required', 'array', 'max:40']]);
-        $sf->blocks = $this->svc->sanitizeBlocks($data['blocks']);
+        $blocks = $this->svc->sanitizeBlocks($data['blocks']);
+        if ($blocks === []) {
+            // Never empty a seller's page behind a "Page saved" flash.
+            return back()->with('error', __('Nothing was saved: the page had no valid sections.'));
+        }
+        $sf->blocks = $blocks;
         $sf->save();
         $this->svc->forgetHostCache($sf);
 
@@ -313,6 +351,15 @@ class StorefrontController extends Controller
             return back()->with('error', __('This domain is already connected to another shop.'));
         }
         $row = $sf->domains()->firstOrNew(['domain' => $domain]);
+        if ($row->exists) {
+            // Re-entering a domain this shop already has (the Setup
+            // guide does exactly that) must never reset it: a verified
+            // or live domain went back to pending_dns with a brand-new
+            // TXT token, taking the shop's own address offline.
+            return back()->with('success', $row->status === 'active'
+                ? __('This domain is already connected and live.')
+                : __('Domain saved. Add the TXT record shown below, then press Check now.'));
+        }
         $row->business_id = $sf->business_id;
         $row->status = 'pending_dns';
         $row->txt_token = 'skaleup-verify='.Str::random(24);
@@ -329,6 +376,12 @@ class StorefrontController extends Controller
     {
         $sf = $this->sf($request);
         $row = $sf->domains()->findOrFail($domain);
+        if ($row->status === 'active') {
+            // Check now on a live domain: already connected - a fresh
+            // TXT match used to downgrade it to 'verified' and the
+            // shop's address stopped resolving.
+            return back()->with('success', __('This domain is already connected and live.'));
+        }
         if ($this->svc->domainTxtFoundFor($row)) {
             $row->status = 'verified';
             $row->verified_at = now();
@@ -345,6 +398,12 @@ class StorefrontController extends Controller
     {
         $sf = $this->sf($request);
         $row = $sf->domains()->findOrFail($domain);
+        if ($row->status !== 'active') {
+            // The design only offers "Make main" on a live domain:
+            // a pending main domain hides the live one from the admin
+            // queue and the shop's main address.
+            return back()->with('error', __('Only a live domain can be the main domain. Verify it first.'));
+        }
         $sf->domains()->update(['is_primary' => false]);
         $row->is_primary = true;
         $row->save();
@@ -358,7 +417,10 @@ class StorefrontController extends Controller
         $sf = $this->sf($request);
         $row = $sf->domains()->findOrFail($domain);
         $wasPrimary = $row->is_primary;
+        $removed = $row->domain;
         $row->delete();
+        \Illuminate\Support\Facades\Cache::forget('sfhost:'.$removed);
+        \Illuminate\Support\Facades\Cache::forget('sfhost:www.'.$removed);
         if ($wasPrimary && ($next = $sf->domains()->orderBy('id')->first())) {
             $next->is_primary = true;
             $next->save();
@@ -480,14 +542,16 @@ class StorefrontController extends Controller
     public function uploadLogo(Request $request)
     {
         $sf = $this->sf($request);
-        $request->validate(['logo' => ['required', 'file', 'image', 'max:1024']]);
+        // 5 MB like the branding logo: a phone photo is routinely over
+        // 1 MB, and storeImage() re-encodes it to a 256px WebP anyway.
+        $request->validate(['logo' => ['required', 'file', 'image', 'max:5120']]);
         $path = $this->svc->storeImage($sf->business_id, $request->file('logo'), 256);
         $b = (array) $sf->branding;
         $oldLogo = $b['logo'] ?? null;
         $b['logo'] = $path;
         $sf->branding = $b;
         $sf->save();
-        $this->deleteStoredLogo($oldLogo, $path);
+        $this->deleteStoredLogo($oldLogo, $path, (int) $sf->business_id);
         $this->svc->forgetHostCache($sf);
 
         return response()->json(['path' => $path, 'url' => '/storage/'.$path]);
@@ -499,9 +563,12 @@ class StorefrontController extends Controller
      * Only our own stored paths are touched - storeImage() always
      * mints a fresh path per upload, so a path belongs to one logo.
      */
-    private function deleteStoredLogo(?string $path, ?string $keep = null): void
+    private function deleteStoredLogo(?string $path, ?string $keep = null, ?int $businessId = null): void
     {
-        if (! $path || $path === $keep || ! str_starts_with($path, 'storefront/')) {
+        // Only ever this shop's own folder: a foreign path that somehow
+        // landed in branding must not get another shop's file deleted.
+        $prefix = $businessId ? 'storefront/'.$businessId.'/' : 'storefront/';
+        if (! $path || $path === $keep || ! str_starts_with($path, $prefix) || str_contains($path, '..')) {
             return;
         }
         \Illuminate\Support\Facades\Storage::disk('public')->delete($path);
@@ -584,11 +651,14 @@ class StorefrontController extends Controller
     public function pausePage(Request $request, int $page)
     {
         $p = $this->ownPage($request, $page);
-        if ($p->status === 'live') {
-            $p->status = 'paused';
-            $p->save();
-            $this->svc->forgetHostCache($p->storefront);
+        if ($p->status !== 'live') {
+            // The My Pages list shows Pause on draft rows too; say so
+            // honestly instead of flashing "paused" over a draft.
+            return back()->with('error', __('Only a live page can be paused. Publish it first.'));
         }
+        $p->status = 'paused';
+        $p->save();
+        $this->svc->forgetHostCache($p->storefront);
 
         return back()->with('success', __('Page paused. Visitors see a paused notice.'));
     }
@@ -596,11 +666,12 @@ class StorefrontController extends Controller
     public function resumePage(Request $request, int $page)
     {
         $p = $this->ownPage($request, $page);
-        if ($p->status === 'paused') {
-            $p->status = 'live';
-            $p->save();
-            $this->svc->forgetHostCache($p->storefront);
+        if ($p->status !== 'paused') {
+            return back()->with('error', __('This page is not paused.'));
         }
+        $p->status = 'live';
+        $p->save();
+        $this->svc->forgetHostCache($p->storefront);
 
         return back()->with('success', __('Page is live again.'));
     }
@@ -809,6 +880,7 @@ HTML;
         $sf = $this->sf($request);
         $section = (string) $request->input('section', '');
         $b = (array) $sf->branding;
+        $replacedLogo = null;
         if ($section === 'identity') {
             $data = $request->validate([
                 'display_name' => ['required', 'string', 'min:2', 'max:40'],
@@ -818,15 +890,22 @@ HTML;
             ]);
             // The platform's OWN shop may carry the platform name;
             // view-as into a seller shop gets no exemption.
-            $ownAdminShop = \App\Models\Business::where('id', $sf->business_id)->value('public_id') === \App\Support\ShopContext::ADMIN_SHOP;
-            if (! $ownAdminShop && $err = $this->svc->storeNameError(trim($data['display_name']))) {
+            if (! $this->ownAdminShop($sf) && $err = $this->svc->storeNameError(trim($data['display_name']))) {
                 return back()->with('error', $err);
+            }
+            if (! empty($data['logo']) && ! $this->ownStoredPath($sf, $data['logo'])) {
+                // A logo path is only ever a file this shop uploaded
+                // itself; another shop's path would also make a later
+                // logo swap delete that shop's file.
+                return back()->with('error', __('That logo does not belong to your shop. Upload your logo again.'));
             }
             $b['display_name'] = trim($data['display_name']);
             $b['theme_color'] = $this->svc->ensureContrast($data['theme_color']);
             if (! empty($data['logo'])) {
+                $replacedLogo = $b['logo'] ?? null;
                 $b['logo'] = $data['logo'];
             } elseif (! empty($data['remove_logo'])) {
+                $replacedLogo = $b['logo'] ?? null;
                 $b['logo'] = null;
             }
         } elseif ($section === 'contact') {
@@ -869,6 +948,8 @@ HTML;
         }
         $sf->branding = $b;
         $sf->save();
+        // A removed or replaced logo file goes too, not just the row.
+        $this->deleteStoredLogo($replacedLogo, $b['logo'] ?? null, (int) $sf->business_id);
         $this->svc->forgetHostCache($sf);
 
         return back()->with('success', __('Saved.'));
@@ -953,6 +1034,12 @@ HTML;
         // Rotation replaces ONLY the connection key. Scoped keys the
         // seller made in the API keys table belong to other
         // integrations and must survive untouched.
+        // The webhook address is not the key: rotation used to drop
+        // it off the new key, so the Connect page showed no webhook
+        // while updates were still going out.
+        $webhookUrl = $this->connectionKey($sf->business_id)?->webhook_url
+            ?: \App\Models\IntegrationConnection::where('business_id', $sf->business_id)
+                ->where('platform', 'custom')->value('webhook_url');
         \App\Models\ApiKey::where('business_id', $sf->business_id)
             ->where('label', self::CONNECTION_KEY_LABEL)->delete();
         \App\Models\ApiKey::create([
@@ -960,6 +1047,7 @@ HTML;
             'key_hash' => hash('sha256', $plain),
             'last4' => substr($plain, -4),
             'label' => self::CONNECTION_KEY_LABEL,
+            'webhook_url' => $webhookUrl,
             'webhook_secret_enc' => Crypt::encryptString(Str::random(32)),
         ]);
 
@@ -970,13 +1058,53 @@ HTML;
     public function connectWebhook(Request $request)
     {
         $sf = $this->sf($request);
-        $data = $request->validate(['webhook_url' => ['nullable', 'string', 'max:300', 'url']]);
+        $data = $request->validate(['webhook_url' => ['nullable', 'string', 'max:500']]);
         $key = $this->connectionKey($sf->business_id);
         if (! $key) {
             return back()->with('error', __('Create your connection key first.'));
         }
-        $key->webhook_url = $data['webhook_url'] ?: null;
-        $key->save();
+        $url = trim((string) ($data['webhook_url'] ?? ''));
+        $conn = \App\Models\IntegrationConnection::where('business_id', $sf->business_id)
+            ->where('platform', 'custom')->first();
+        if ($url === '') {
+            // Clearing the address turns updates off everywhere, not
+            // just on this key's mirror column.
+            if ($conn) {
+                $conn->update(['webhook_url' => null, 'status' => 'disabled', 'last_error' => 'You turned updates off.']);
+                \App\Models\IntegrationEvent::where('connection_id', $conn->id)->where('direction', 'out')
+                    ->whereIn('status', ['received', 'failed'])
+                    ->update(['status' => 'skipped', 'error' => 'Updates are turned off for this connection.', 'locked_until' => null]);
+            }
+            \App\Models\ApiKey::where('business_id', $sf->business_id)->update(['webhook_url' => null]);
+
+            return back()->with('success', __('Webhook address saved.'));
+        }
+        try {
+            $host = \App\Services\Integrations\SafeHttp::validateShape($url);
+        } catch (\App\Services\Integrations\UnsafeUrlException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+        // The outbound service sends to the custom CONNECTION, so that
+        // row is the one that must be saved (this endpoint used to
+        // write only api_keys.webhook_url and no update was ever sent).
+        // Same shape WebhookSettingsController::save() writes.
+        $conn ??= new \App\Models\IntegrationConnection(
+            ['business_id' => $sf->business_id, 'platform' => 'custom', 'status' => 'pending']);
+        if (! $conn->webhook_secret_enc) {
+            $secret = 'whsec_'.Str::random(40);
+            $conn->webhook_secret_enc = $secret;
+            $conn->webhook_secret_last4 = substr($secret, -4);
+        }
+        $changed = $conn->webhook_url !== $url;
+        $conn->webhook_url = $url;
+        $conn->site_url = $conn->site_url ?: 'https://'.$host;
+        if ($changed || $conn->status === 'pending') {
+            $conn->status = 'active';
+            $conn->failure_count = 0;
+            $conn->last_error = null;
+        }
+        $conn->save();
+        \App\Models\ApiKey::where('business_id', $sf->business_id)->update(['webhook_url' => $url]);
 
         return back()->with('success', __('Webhook address saved.'));
     }
@@ -1003,7 +1131,9 @@ HTML;
                 'source' => 'WEB',
                 'site' => 'Connect Website test',
                 'status' => 'Pending',
-                'external_ref' => 'connect-test',
+                // Unique per press: a fixed ref died on the unique
+                // (business_id, external_ref) index on the second test.
+                'external_ref' => 'connect-test-'.Str::random(16),
                 'delivery_note' => 'Test order from Storefront → Connect Website. Cancel it any time.',
                 'items' => [[
                     'product_id' => $product?->id,

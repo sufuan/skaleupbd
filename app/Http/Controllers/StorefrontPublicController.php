@@ -373,6 +373,12 @@ class StorefrontPublicController extends Controller
         if (! in_array($data['district'], StorefrontService::districts(), true)) {
             return $this->orderError($request, __('Please choose your district.'));
         }
+        // Same rule as every other intake (manual, POS, external API):
+        // a number that is not a BD mobile can never be called to
+        // confirm, and the order would still burn the seller's point.
+        if (! PhoneNormalizer::isValid($data['customer_phone'])) {
+            return $this->orderError($request, __('Please enter a valid mobile number, e.g. 01712345678.'));
+        }
         $phone = PhoneNormalizer::normalize($data['customer_phone']);
         $phoneKey = 'sf-order-phone:'.$phone;
         if (RateLimiter::tooManyAttempts($phoneKey, 5)) {
@@ -391,6 +397,12 @@ class StorefrontPublicController extends Controller
         // parent product's stock is a different pool and must not block
         // (or allow) the sale.
         $variant = null;
+        if (empty($data['variant_id']) && $product->variants()->exists()) {
+            // The form's variant select is required; a hand-made post
+            // without it must not sell a sized product at the parent
+            // price with no variant on the line.
+            return $this->orderError($request, __('Please choose a variant.'));
+        }
         if (! empty($data['variant_id'])) {
             $variant = $product->variants()->find((int) $data['variant_id']);
             if (! $variant) {
@@ -637,8 +649,10 @@ class StorefrontPublicController extends Controller
                 'id' => $v->id,
                 'name' => (string) $v->name,
                 'price' => $v->effectivePrice(),
-                'available' => $v->available() > 0,
-                'available_qty' => $v->available(),
+                // Unmanaged stock sells regardless (checkout agrees);
+                // the option must not render disabled on a live button.
+                'available' => ! $p->manage_stock || $v->available() > 0,
+                'available_qty' => $p->manage_stock ? $v->available() : null,
             ])->all(),
         ];
     }

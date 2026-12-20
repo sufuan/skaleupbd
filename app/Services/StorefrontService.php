@@ -1200,6 +1200,12 @@ class StorefrontService
         }
         $color = $this->ensureContrast((string) ($payload['color'] ?? '#411550'));
         $logo = $this->cleanImagePath($payload['logo'] ?? null);
+        if ($logo !== null && ! str_starts_with($logo, 'storefront/'.$businessId.'/')) {
+            // Only a file this shop uploaded itself; another shop's
+            // path is dropped, never adopted (a later logo swap would
+            // otherwise delete that shop's file).
+            $logo = null;
+        }
 
         try {
             $page = \Illuminate\Support\Facades\DB::transaction(function () use ($sf, $name, $template, $slug, $color, $logo, $payload) {
@@ -1274,7 +1280,11 @@ class StorefrontService
             $base = 'page-'.$page->id;
         }
         $candidate = $base;
-        for ($i = 2; $sf->pages()->withTrashed()->where('slug', $candidate)->where('id', '!=', $page->id)->exists(); $i++) {
+        // 'report' is the public shop's own /report route (the host
+        // middleware never dispatches it to a page), so a page with
+        // that exact slug could never be reached.
+        for ($i = 2; $candidate === 'report'
+            || $sf->pages()->withTrashed()->where('slug', $candidate)->where('id', '!=', $page->id)->exists(); $i++) {
             $candidate = $base.'-'.$i;
         }
         $page->slug = $candidate;

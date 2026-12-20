@@ -110,6 +110,7 @@ class WooStatusMapController extends Controller
         ]);
 
         $updates = [];
+        $mappedSlugs = [];
 
         if (array_key_exists('inboundMap', $data) && is_array($data['inboundMap'])) {
             $cleaned = [];
@@ -123,14 +124,7 @@ class WooStatusMapController extends Controller
             }
             $updates['woo_status_map'] = json_encode($cleaned);
 
-            // Orders flagged Unmapped in a now-mapped status clear.
-            if (Schema::hasColumn('external_orders', 'status_unmapped') && $cleaned !== []) {
-                DB::table('external_orders')
-                    ->where('connection_id', $conn->id)
-                    ->where('status_unmapped', true)
-                    ->whereIn('last_seen_status', array_keys($cleaned))
-                    ->update(['status_unmapped' => false, 'updated_at' => now()]);
-            }
+            $mappedSlugs = array_keys($cleaned);
         }
 
         if (array_key_exists('pushMap', $data) && is_array($data['pushMap'])) {
@@ -162,6 +156,17 @@ class WooStatusMapController extends Controller
 
         if ($updates !== []) {
             $conn->update($updates);
+        }
+        // Orders flagged Unmapped in a now-mapped status clear - only
+        // AFTER the whole save validated and landed. Clearing earlier
+        // meant a refused push slug left the flags gone while no map
+        // had been saved at all.
+        if ($mappedSlugs !== [] && Schema::hasColumn('external_orders', 'status_unmapped')) {
+            DB::table('external_orders')
+                ->where('connection_id', $conn->id)
+                ->where('status_unmapped', true)
+                ->whereIn('last_seen_status', $mappedSlugs)
+                ->update(['status_unmapped' => false, 'updated_at' => now()]);
         }
 
         $this->host->audit($biz, $request->user()?->getKey(), 'integration.woo.status_map_updated', [
