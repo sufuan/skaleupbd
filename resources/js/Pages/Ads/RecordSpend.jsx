@@ -54,7 +54,7 @@ export default function RecordSpend({ rows = [], accounts = [], days = 30, total
 
     return (
         <AppLayout>
-            <Head title={t('Record Ad Spend')} />
+            <Head title={t('Add spend manually')} />
             <div className="adsx-shell">
                 <div className="adsx-head">
                     <div>
@@ -62,8 +62,8 @@ export default function RecordSpend({ rows = [], accounts = [], days = 30, total
                             <Coins size={13} strokeWidth={2.4} aria-hidden="true" />
                             <span>{t('Finance Sync')}</span>
                         </span>
-                        <h1>{t('Record Ad Spend')}</h1>
-                        <p>{t('Hand-recorded spend lands in Finance expenses (category Ad), so profit and reports stay true.')}</p>
+                        <h1>{t('Add spend manually')}</h1>
+                        <p>{t('Meta spend comes in by itself — this page is only for money you write in by hand: TikTok, Google, or a Meta bill paid outside the connected account. It lands in Finance expenses (category Ad), so profit and reports stay true.')}</p>
                     </div>
                     <div className="adsx-sp">
                         <Days base="/ads/record-spend" days={days} />
@@ -74,9 +74,9 @@ export default function RecordSpend({ rows = [], accounts = [], days = 30, total
 
                 <div className="adsx-grid2">
                     <form className="adsx-card" onSubmit={handleSubmit}>
-                        <h3>{t('New ad spend')}</h3>
+                        <h3>{t('New manual spend entry')}</h3>
                         <div className="adsx-sub">
-                            {t('Use this for TikTok, Google, or a Meta bill you paid outside the synced account.')}
+                            {t('You type this amount yourself. Nothing here is synced, and synced Meta spend must not be typed again or it will count twice.')}
                         </div>
                         {clientErr && (
                             <div className="adsx-feedback err">
@@ -151,14 +151,14 @@ export default function RecordSpend({ rows = [], accounts = [], days = 30, total
                             />
                         </label>
                         <button type="submit" className="btn pri" disabled={form.processing}>
-                            {t('Record spend')}
+                            {t('Add spend manually')}
                         </button>
                     </form>
 
                     <div>
                         <div className="adsx-stats4" style={{ gridTemplateColumns: '1fr 1fr' }}>
                             <Stat
-                                label={`${t('Recorded, last')} ${num(days)} ${t('days')}`}
+                                label={`${t('Manually added, last')} ${num(days)} ${t('days')}`}
                                 value={tk(totalVal)}
                                 sub={`${num(list.length)} ${list.length === 1 ? t('entry') : t('entries')}`}
                             />
@@ -170,7 +170,7 @@ export default function RecordSpend({ rows = [], accounts = [], days = 30, total
                         </div>
 
                         <div className="adsx-card">
-                            <h3>{t('Recorded spend')}</h3>
+                            <h3>{t('Manually added spend')}</h3>
                             <div className="adsx-sub">{t('Voiding posts a reversal entry — the ledger always reconciles.')}</div>
                             {list.length === 0 ? (
                                 <div className="adsx-empty" style={{ padding: '20px 12px' }}>

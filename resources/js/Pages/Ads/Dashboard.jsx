@@ -23,7 +23,7 @@ import {
     Sparkles,
     TrendingUp,
 } from 'lucide-react';
-import { ConnectChips, Days, RoasDial, Shortcuts, tk, num } from './shared';
+import { CampaignOrders, ConnectChips, Days, RoasDial, Shortcuts, tk, num, useAdsAutoSync } from './shared';
 
 export default function Dashboard({ ads }) {
     const [showOptions, setShowOptions] = useState(false);
@@ -34,6 +34,7 @@ export default function Dashboard({ ads }) {
     const [campStatus, setCampStatus] = useState('all');
     const [campQuery, setCampQuery] = useState('');
 
+    useAdsAutoSync(ads);
     const campaigns = Array.isArray(ads?.campaigns) ? ads.campaigns : [];
     const noData = !ads?.meta?.connected && campaigns.length === 0 && Number(ads?.recorded_spend || 0) === 0;
 
@@ -134,6 +135,8 @@ export default function Dashboard({ ads }) {
 
                 <Shortcuts />
 
+                <CampaignOrders data={ads?.campaign_orders} />
+
                 {showOptions && (
                     <form className="adsx-card" onSubmit={handleSaveOptions}>
                         <h3>{t('Options')}</h3>
@@ -177,7 +180,7 @@ export default function Dashboard({ ads }) {
                         </div>
                         <div className="adsx-warn-actions">
                             <Link className="btn pri" href="/ads/meta">{t('Connect Meta Ads')}</Link>
-                            <Link className="btn" href="/ads/record-spend">{t('Record Ad Spend')}</Link>
+                            <Link className="btn" href="/ads/record-spend">{t('Add spend manually')}</Link>
                         </div>
                     </div>
                 )}
@@ -375,7 +378,7 @@ export default function Dashboard({ ads }) {
                         <p>{t('Connect Meta and sync, or record your ad spend by hand, and this dashboard fills with real numbers.')}</p>
                         <div className="adsx-actions" style={{ justifyContent: 'center' }}>
                             <Link className="btn pri" href="/ads/meta">{t('Connect Meta Ads')}</Link>
-                            <Link className="btn" href="/ads/record-spend">{t('Record Ad Spend')}</Link>
+                            <Link className="btn" href="/ads/record-spend">{t('Add spend manually')}</Link>
                             <Link className="btn" href="/ads?days=30">{t('Show last 30 days')}</Link>
                         </div>
                     </div>

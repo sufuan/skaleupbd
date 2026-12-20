@@ -1,4 +1,5 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import { CheckCircle2, CircleDashed, Coins, Layers, SlidersHorizontal, TrendingUp, Wallet } from 'lucide-react';
@@ -49,7 +50,7 @@ export function ConnectChips({ ads }) {
 const ADS_NAV_ITEMS = [
     { href: '/ads', label: 'Ads Dashboard', shortLabel: 'Home', Icon: Layers },
     { href: '/ads/meta', label: 'Meta Ads', shortLabel: 'Meta', Icon: SlidersHorizontal },
-    { href: '/ads/record-spend', label: 'Record Ad Spend', shortLabel: 'Spend', Icon: Coins },
+    { href: '/ads/record-spend', label: 'Add spend manually', shortLabel: 'Spend', Icon: Coins },
     { href: '/ads/ad-profit', label: 'Ad Profit', shortLabel: 'Profit', Icon: TrendingUp },
     { href: '/finance/income-expense', label: 'All Expenses', shortLabel: 'Finance', Icon: Wallet },
 ];
@@ -126,6 +127,151 @@ export function Stat({ label, value, sub, tone = '' }) {
             <span>{label}</span>
             <b className={tone}>{value}</b>
             {sub && <small>{sub}</small>}
+        </div>
+    );
+}
+
+/** Automatic refresh (owner 2026-12-20): the page renders from cache at
+ *  once, then - only if the server says the data is stale - one background
+ *  sync runs and the page quietly reloads its numbers. While the page
+ *  stays open it checks again every 15 minutes; the server re-decides
+ *  staleness, so Meta is never polled harder than its own update rate.
+ *  The Sync button stays as a secondary control, never a requirement. */
+export function useAdsAutoSync(ads) {
+    const busy = useRef(false);
+    const connected = Boolean(ads?.meta?.connected);
+    const stale = Boolean(ads?.sync_stale);
+    const lastSync = ads?.meta?.last_sync || '';
+    useEffect(() => {
+        if (!connected) return undefined;
+        const run = async () => {
+            if (busy.current || document.hidden) return;
+            busy.current = true;
+            try {
+                const res = await fetch('/ads/auto-sync', {
+                    method: 'POST',
+                    headers: {
+                        Accept: 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                });
+                const data = res.ok ? await res.json() : null;
+                if (data?.synced) router.reload({ preserveScroll: true });
+            } catch { /* cache stays on screen; the next check retries */ }
+            busy.current = false;
+        };
+        if (stale) run();
+        const id = setInterval(run, 15 * 60 * 1000);
+        return () => clearInterval(id);
+    }, [connected, stale, lastSync]);
+}
+
+/** Campaign -> orders, first on the Ads dashboard (owner 2026-12-20).
+ *  Only what a seller decides with: orders, delivered, revenue, spend,
+ *  profit, cost per order. Attribution is the utm_campaign captured at
+ *  order time - untagged orders sit in their own row, never spread
+ *  across campaigns. Long lists fold behind one button. */
+export function CampaignOrders({ data }) {
+    const [all, setAll] = useState(false);
+    const rows = Array.isArray(data?.rows) ? data.rows : [];
+    const unmatched = Array.isArray(data?.unmatched) ? data.unmatched : [];
+    const untagged = data?.untagged || null;
+    if (rows.length === 0 && unmatched.length === 0) return null;
+    const shown = all ? rows : rows.slice(0, 8);
+    const dash = (v, fmt) => (v === null || v === undefined ? '—' : fmt(v));
+    const profitCell = (v) => (v === null || v === undefined ? '—' : (
+        <b style={{ color: Number(v) < 0 ? '#B42318' : '#15803D' }}>{tk(v)}</b>
+    ));
+    const extra = [
+        ...unmatched.map((u) => ({ ...u, name: u.tag, note: t('Tag matches no synced campaign') })),
+        ...(untagged && untagged.orders > 0
+            ? [{ ...untagged, name: t('Orders with no campaign tag'), note: t('Chat, phone and untagged website orders') }]
+            : []),
+    ];
+    return (
+        <div className="adsx-card">
+            <h3>{t('Which campaign brought which orders')}</h3>
+            <div className="adsx-sub">
+                {t('Last 30 days. An order counts for a campaign only when its ad link carried that campaign tag — nothing is guessed. Revenue and profit count delivered orders.')}
+            </div>
+            {Number(data?.attributed_orders || 0) === 0 && (
+                <div className="adsx-feedback ok" style={{ marginBottom: 12 }}>
+                    <span>
+                        {t('No order carries a campaign tag yet. Add this to the website URL of your Meta ads, and every order from then on will name its campaign by itself:')}
+                        {' '}<b style={{ wordBreak: 'break-all' }}>utm_source=facebook&amp;utm_medium=paid&amp;utm_campaign={'{{campaign.name}}'}</b>
+                    </span>
+                </div>
+            )}
+            <div className="adsx-tbl-wrap adsx-tbl-desktop" style={{ marginBottom: 0 }}>
+                <table className="adsx-tbl">
+                    <thead>
+                        <tr>
+                            <th>{t('Campaign')}</th>
+                            <th className="num">{t('Orders')}</th>
+                            <th className="num">{t('Delivered')}</th>
+                            <th className="num">{t('Revenue')}</th>
+                            <th className="num">{t('Spend')}</th>
+                            <th className="num">{t('Profit')}</th>
+                            <th className="num">{t('Cost per order')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {shown.map((c) => (
+                            <tr key={c.id}>
+                                <td>
+                                    <span style={{ fontWeight: 600 }}>{c.name}</span>
+                                    <span style={{ display: 'block', fontSize: 12, color: 'var(--mut)' }}>{c.status || ''}</span>
+                                </td>
+                                <td className="num"><b>{num(c.orders)}</b></td>
+                                <td className="num">{num(c.delivered)}</td>
+                                <td className="num">{tk(c.revenue)}</td>
+                                <td className="num">{dash(c.spend, tk)}</td>
+                                <td className="num">{profitCell(c.profit)}</td>
+                                <td className="num">{dash(c.cost_per_order, tk)}</td>
+                            </tr>
+                        ))}
+                        {extra.map((c) => (
+                            <tr key={c.name}>
+                                <td>
+                                    <span style={{ fontWeight: 600 }}>{c.name}</span>
+                                    <span style={{ display: 'block', fontSize: 12, color: 'var(--mut)' }}>{c.note}</span>
+                                </td>
+                                <td className="num"><b>{num(c.orders)}</b></td>
+                                <td className="num">{num(c.delivered)}</td>
+                                <td className="num">{tk(c.revenue)}</td>
+                                <td className="num">—</td>
+                                <td className="num">—</td>
+                                <td className="num">—</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            <div className="adsx-mobile-list">
+                {[...shown, ...extra].map((c) => (
+                    <div key={c.id || c.name} className="adsx-mobile-card">
+                        <div className="adsx-mobile-top">
+                            <strong style={{ fontSize: 14 }}>{c.name}</strong>
+                            <b style={{ fontSize: 14.5 }}>{num(c.orders)} {t('orders')}</b>
+                        </div>
+                        <div className="adsx-mobile-meta">
+                            <span>{t('Delivered')}: {num(c.delivered)}</span>
+                            <span>{t('Revenue')}: {tk(c.revenue)}</span>
+                            <span>{t('Spend')}: {dash(c.spend, tk)}</span>
+                            <span>{t('Profit')}: {profitCell(c.profit)}</span>
+                            <span>{t('Cost per order')}: {dash(c.cost_per_order, tk)}</span>
+                        </div>
+                    </div>
+                ))}
+            </div>
+            {rows.length > 8 && (
+                <div className="adsx-actions">
+                    <button type="button" className="btn" onClick={() => setAll((v) => !v)}>
+                        {all ? t('Show fewer campaigns') : `${t('Show all')} ${num(rows.length)} ${t('campaigns')}`}
+                    </button>
+                </div>
+            )}
         </div>
     );
 }

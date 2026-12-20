@@ -28,6 +28,10 @@ Schedule::command('pbx:maintain')->everyMinute()->withoutOverlapping();
 // in-flight parcel's live status from the courier's own API and
 // applies it automatically (owner order 2026-12-10).
 Schedule::command('courier:sync-statuses')->everyFifteenMinutes()->withoutOverlapping();
+// Meta Ads refresh themselves (owner 2026-12-20): every connected shop
+// whose data is older than 15 minutes syncs in the background, so the
+// Ads pages are already current when opened and nobody presses Sync.
+Schedule::command('ads:sync-meta')->everyFifteenMinutes()->withoutOverlapping();
 
 Artisan::command('growth:rollup', function () {
     $svc = app(\App\Services\InsightService::class);
@@ -154,3 +158,18 @@ Artisan::command('ai:process-pending', function () {
     }
     $this->comment('AI pending sweep: '.$answered.' conversation(s) answered');
 })->purpose('Answer stored customer message bursts after their quiet window (debounce safety net)');
+
+Artisan::command('ads:sync-meta', function () {
+    $svc = app(\App\Services\MetaAdsService::class);
+    $done = 0;
+    foreach ($svc->connectedBusinessIds() as $biz) {
+        try {
+            if ($svc->syncIfStale((int) $biz)['synced']) {
+                $done++;
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Meta Ads auto-sync failed for business '.$biz.': '.$e->getMessage());
+        }
+    }
+    $this->comment('Meta Ads auto-sync: '.$done.' shop(s) refreshed');
+})->purpose('Refresh connected Meta ad accounts whose data is older than 15 minutes');

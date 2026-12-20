@@ -5,12 +5,13 @@ import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import { computeDailyChartBars, computeProfitWaterfall, reconcileAdsSummary } from '@/lib/step13Modules';
 import { TrendingUp } from 'lucide-react';
-import { Days, RoasDial, Shortcuts, Stat, tk, num } from './shared';
+import { Days, RoasDial, Shortcuts, Stat, tk, num, useAdsAutoSync } from './shared';
 
 export default function Profit({ data }) {
     const s = data?.summary || {};
     const rows = Array.isArray(data?.rows) ? data.rows : [];
     const [selectedBar, setSelectedBar] = useState(null);
+    useAdsAutoSync(s);
 
     const summaryCheck = reconcileAdsSummary({
         metaSpend: s.meta_spend ?? 0,
@@ -121,7 +122,7 @@ export default function Profit({ data }) {
                                 )}
                             </div>
                             <div className="adsx-bar-legend">
-                                <span><i className="adsx-swatch" style={{ background: '#F59E0B' }} /> {t('Recorded spend')}</span>
+                                <span><i className="adsx-swatch" style={{ background: '#F59E0B' }} /> {t('Ad spend')}</span>
                                 <span><i className="adsx-swatch" style={{ background: '#16A34A' }} /> {t('Profit')}</span>
                                 <span><i className="adsx-swatch" style={{ background: '#DC2626' }} /> {t('Loss')}</span>
                             </div>
@@ -170,16 +171,16 @@ export default function Profit({ data }) {
                 <div className="adsx-card">
                     <h3>{t('Day by day')}</h3>
                     <div className="adsx-sub">
-                        {t('Daily spend here is recorded spend; synced Meta spend is a 30-day total and is counted in the cards above, not split by day.')}
+                        {t('Daily spend is the synced Meta spend of that day plus any spend you added manually — the same money as the cards above, split by day.')}
                     </div>
                     {rows.length === 0 ? (
                         <div className="adsx-empty">
                             <div className="adsx-empty-ic">
                                 <TrendingUp size={20} strokeWidth={2} aria-hidden="true" />
                             </div>
-                            <b>{t('No ad orders or recorded spend yet')}</b>
+                            <b>{t('No ad orders or ad spend yet')}</b>
                             <p>{t('Orders from Facebook, Instagram, TikTok or a tracked link will appear here with their real profit.')}</p>
-                            <Link className="btn pri" href="/ads/record-spend">{t('Record Ad Spend')}</Link>
+                            <Link className="btn pri" href="/ads/record-spend">{t('Add spend manually')}</Link>
                         </div>
                     ) : (
                         <>
@@ -192,7 +193,7 @@ export default function Profit({ data }) {
                                             <th className="num">{t('Revenue')}</th>
                                             <th className="num">{t('Product cost')}</th>
                                             <th className="num">{t('Delivery')}</th>
-                                            <th className="num">{t('Recorded spend')}</th>
+                                            <th className="num">{t('Ad spend')}</th>
                                             <th className="num">{t('Profit')}</th>
                                             <th className="num">{t('ROAS')}</th>
                                         </tr>
@@ -233,7 +234,7 @@ export default function Profit({ data }) {
                                             <span>{t('Revenue')}: {tk(r.revenue)}</span>
                                             <span>{t('Product cost')}: {tk(r.cogs)}</span>
                                             <span>{t('Delivery')}: {tk(r.delivery)}</span>
-                                            <span>{t('Recorded spend')}: {tk(r.spend)}</span>
+                                            <span>{t('Ad spend')}: {tk(r.spend)}</span>
                                             <span>{t('ROAS')}: {r.roas == null ? '—' : `${toLocaleDigits(Number(r.roas).toFixed(2))}x`}</span>
                                         </div>
                                     </div>

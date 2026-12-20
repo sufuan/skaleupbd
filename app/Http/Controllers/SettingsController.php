@@ -129,6 +129,11 @@ class SettingsController extends Controller
                 'packages', 'platform_branding', 'platform_landing', 'platform_services' => $g,
                 default => 'home',
             },
+            // A deep link may name the tab too (?group=api&tab=website -
+            // the Ads pages' Pixel settings button used to land on the
+            // Courier tab and leave the seller hunting). The JSX only
+            // honours a tab the opened group actually has.
+            'initialTab' => is_string($request->query('tab')) ? $request->query('tab') : null,
             'couriers' => [
                 'methods' => \App\Models\CourierMethod::where('business_id', $biz)->with('pickupStores')->orderBy('name')->get()
                     // Owner rule 2026-12-10: no view-as redaction -

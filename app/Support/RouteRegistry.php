@@ -374,6 +374,8 @@ class RouteRegistry
         'ads.tiktok' => ['shop', 'ads', 'view'],
         'ads.google' => ['shop', 'ads', 'view'],
         'ads.connect' => ['shop', 'ads', 'edit'],
+        'ads.accounts' => ['shop', 'ads', 'edit'],
+        'ads.autoSync' => ['shop', 'ads', 'view'],
         'ads.disconnect' => ['shop', 'ads', 'edit'],
         'ads.sync' => ['shop', 'ads', 'edit'],
         'ads.syncAll' => ['shop', 'ads', 'edit'],
@@ -871,7 +873,7 @@ class RouteRegistry
             ['label' => 'Ads', 'icon' => 'chart', 'href' => '/ads', 'key' => 'ads', 'children' => [
                 ['label' => 'Dashboard', 'href' => '/ads'],
                 ['label' => 'Meta Ads', 'href' => '/ads/meta'],
-                ['label' => 'Record Ad Spend', 'href' => '/ads/record-spend'],
+                ['label' => 'Add spend manually', 'href' => '/ads/record-spend'],
                 ['label' => 'Ad Profit', 'href' => '/ads/ad-profit'],
                 ['label' => 'TikTok', 'href' => '/ads/tiktok'],
                 ['label' => 'Google', 'href' => '/ads/google'],

@@ -115,6 +115,14 @@ class ExternalOrderController extends Controller
             'isPreorder' => ['nullable', 'boolean'],
             'webStatus' => ['nullable', 'in:processing,incomplete'],
             'externalRef' => ['nullable', 'string', 'max:80'],
+            // Ad attribution, when the seller's site captured it from
+            // the ad link (utm_campaign is what ties an order to a
+            // Meta campaign on the Ads dashboard). Optional, never
+            // required - an order without it lands exactly as before.
+            'utmSource' => ['nullable', 'string', 'max:120'],
+            'utmMedium' => ['nullable', 'string', 'max:120'],
+            'utmCampaign' => ['nullable', 'string', 'max:120'],
+            'fbclid' => ['nullable', 'string', 'max:255'],
             'products' => ['required', 'array', 'min:1'],
             'products.*.productId' => ['nullable', 'integer'],
             'products.*.externalId' => ['nullable', 'string', 'max:64'],
@@ -246,6 +254,10 @@ class ExternalOrderController extends Controller
             'advance' => $data['advance'] ?? 0,
             'is_preorder' => (bool) ($data['isPreorder'] ?? false),
             'external_ref' => $externalRef,
+            'utm_source' => $data['utmSource'] ?? null,
+            'utm_medium' => $data['utmMedium'] ?? null,
+            'utm_campaign' => $data['utmCampaign'] ?? null,
+            'fbclid' => $data['fbclid'] ?? null,
             'idempotency_key' => $idem !== '' ? $idem : null,
             'ip' => $request->ip(),
             'items' => collect($data['products'])->map(function ($p) use ($ownProducts) {

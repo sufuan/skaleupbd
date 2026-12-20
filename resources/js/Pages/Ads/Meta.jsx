@@ -15,7 +15,7 @@ import {
     Search,
     ShieldCheck,
 } from 'lucide-react';
-import { Days, Shortcuts, Stat, tk, num } from './shared';
+import { Days, Shortcuts, Stat, tk, num, useAdsAutoSync } from './shared';
 import { MetaTokenHelp } from './ConnectHelp';
 
 export default function Meta({ ads }) {
@@ -30,6 +30,11 @@ export default function Meta({ ads }) {
     const [busyAction, setBusyAction] = useState('');
     const [campStatus, setCampStatus] = useState('all');
     const [campQuery, setCampQuery] = useState('');
+    const [foundAccounts, setFoundAccounts] = useState(null);
+    const [finding, setFinding] = useState(false);
+    const [showManualId, setShowManualId] = useState(false);
+    const [connectingId, setConnectingId] = useState('');
+    useAdsAutoSync(ads);
 
     const campaigns = Array.isArray(ads?.campaigns) ? ads.campaigns : [];
     const filteredCampaigns = useMemo(
@@ -83,6 +88,44 @@ export default function Meta({ ads }) {
         router.post('/ads/disconnect', {}, {
             preserveScroll: true,
             onFinish: () => setBusyAction(''),
+        });
+    };
+
+    // Token-only connect: paste the token, Meta lists the ad accounts
+    // it can read, one click on the right one connects AND syncs.
+    const handleFindAccounts = async () => {
+        setClientErr('');
+        setFoundAccounts(null);
+        const token = String(form.data.token || '').trim();
+        if (!token) { setClientErr(t('Paste your Meta access token with ads_read permission.')); return; }
+        if (token.length < 20) { setClientErr(t('That token looks incomplete. Meta access tokens are usually over 100 characters long.')); return; }
+        setFinding(true);
+        try {
+            const res = await fetch('/ads/accounts', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({ token }),
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data?.ok) setClientErr(data?.error || t('Meta could not be reached. Check the connection and try again.'));
+            else setFoundAccounts(data.accounts || []);
+        } catch {
+            setClientErr(t('Meta could not be reached. Check the connection and try again.'));
+        }
+        setFinding(false);
+    };
+
+    const handlePickAccount = (account) => {
+        setConnectingId(account.id);
+        router.post('/ads/connect', { ad_account_id: account.id, token: String(form.data.token || '').trim() }, {
+            preserveScroll: true,
+            onSuccess: () => { form.reset('token'); setFoundAccounts(null); setManual(false); },
+            onFinish: () => setConnectingId(''),
         });
     };
 
@@ -157,12 +200,12 @@ export default function Meta({ ads }) {
                                 </span>
                             </div>
                             <div className="adsx-row">
-                                <span className="adsx-k">{t('Billed to')}</span>
+                                <span className="adsx-k">{t('Billed to (optional)')}</span>
                                 <input
                                     className="adsx-inline-input"
                                     value={billedTo}
                                     onChange={(e) => setBilledTo(e.target.value)}
-                                    placeholder={t('Name on the Meta bill')}
+                                    placeholder={t('Optional — name on the Meta bill, only if you want it written here')}
                                 />
                             </div>
                             <div className="adsx-row">
@@ -200,6 +243,24 @@ export default function Meta({ ads }) {
                                 <span className="adsx-k">{t('Last sync')}</span>
                                 <span className="adsx-v">{m.last_sync ? toLocaleDigits(m.last_sync) : t('Never synced yet')}</span>
                             </div>
+                            {m.account_extra?.balance !== null && m.account_extra?.balance !== undefined && (
+                                <div className="adsx-row">
+                                    <span className="adsx-k">{t('Account balance')}</span>
+                                    <span className="adsx-v">{m.currency || ''} {num(m.account_extra.balance)}</span>
+                                    {m.account_extra.amount_spent !== null && m.account_extra.amount_spent !== undefined && (
+                                        <span className="adsx-sub" style={{ margin: 0 }}>
+                                            {t('Spent in total')}: {m.currency || ''} {num(m.account_extra.amount_spent)}
+                                            {Number(m.account_extra.spend_cap) > 0 ? ` · ${t('Spend cap')}: ${m.currency || ''} ${num(m.account_extra.spend_cap)}` : ''}
+                                        </span>
+                                    )}
+                                </div>
+                            )}
+                            {m.account_extra?.account_status !== null && m.account_extra?.account_status !== undefined && Number(m.account_extra.account_status) !== 1 && (
+                                <div className="adsx-feedback err">
+                                    <AlertCircle size={16} strokeWidth={2.2} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                                    <span>{t('Meta does not show this ad account as fully active (disabled, unsettled or under review). Check it in Meta Ads Manager — ads may not be running.')}</span>
+                                </div>
+                            )}
 
                             {connTest && (
                                 <div className={`adsx-feedback ${connTest.ok ? 'ok' : 'err'}`}>
@@ -243,7 +304,7 @@ export default function Meta({ ads }) {
                     {manual && (
                         <form style={{ marginTop: 16 }} onSubmit={handleConnectSubmit}>
                             <div className="adsx-sub">
-                                {t('Paste the ad account ID and a token with ads_read permission. The token is stored encrypted and never shown again.')}
+                                {t('Paste only your access token with ads_read permission. We will show your ad accounts, you pick one, and everything syncs by itself. The token is stored encrypted and never shown again.')}
                             </div>
                             {clientErr && (
                                 <div className="adsx-feedback err">
@@ -252,26 +313,63 @@ export default function Meta({ ads }) {
                                 </div>
                             )}
                             <label className="adsx-fld">
-                                {t('Ad account ID')}
-                                <input
-                                    value={form.data.ad_account_id}
-                                    onChange={(e) => form.setData('ad_account_id', e.target.value)}
-                                    placeholder="1234567890"
-                                />
-                            </label>
-                            <label className="adsx-fld">
                                 {t('Access token')}
                                 <input
                                     type="password"
                                     autoComplete="new-password"
                                     value={form.data.token}
-                                    onChange={(e) => form.setData('token', e.target.value)}
+                                    onChange={(e) => { form.setData('token', e.target.value); setFoundAccounts(null); }}
                                     placeholder="EAAB..."
                                 />
                             </label>
-                            <button type="submit" className="btn pri" disabled={form.processing}>
-                                {t('Connect Facebook Ads')}
-                            </button>
+                            {!showManualId && (
+                                <button type="button" className="btn pri" disabled={finding} onClick={handleFindAccounts}>
+                                    {finding ? t('Looking for your ad accounts...') : t('Find my ad accounts')}
+                                </button>
+                            )}
+                            {foundAccounts && foundAccounts.length > 0 && (
+                                <div style={{ marginTop: 14 }}>
+                                    <div className="adsx-sub">{t('Pick the ad account for this shop. Connecting syncs its campaigns and spend at once.')}</div>
+                                    {foundAccounts.map((a) => (
+                                        <div key={a.id} className="adsx-row">
+                                            <span className="adsx-v">
+                                                <b>{a.name}</b>
+                                                <span style={{ display: 'block', fontSize: 12, color: 'var(--mut)' }}>
+                                                    {a.id}{a.currency ? ` · ${a.currency}` : ''}{Number(a.account_status) === 1 ? ` · ${t('Active')}` : ''}
+                                                </span>
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="btn pri"
+                                                disabled={connectingId !== ''}
+                                                onClick={() => handlePickAccount(a)}
+                                            >
+                                                {connectingId === a.id ? t('Connecting and syncing...') : t('Connect this account')}
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            <div className="adsx-actions">
+                                <button type="button" className="btn" onClick={() => setShowManualId((v) => !v)}>
+                                    {showManualId ? t('Back to token-only connect') : t('Enter the account ID myself instead')}
+                                </button>
+                            </div>
+                            {showManualId && (
+                                <>
+                                    <label className="adsx-fld">
+                                        {t('Ad account ID')}
+                                        <input
+                                            value={form.data.ad_account_id}
+                                            onChange={(e) => form.setData('ad_account_id', e.target.value)}
+                                            placeholder="1234567890"
+                                        />
+                                    </label>
+                                    <button type="submit" className="btn pri" disabled={form.processing}>
+                                        {form.processing ? t('Connecting and syncing...') : t('Connect Facebook Ads')}
+                                    </button>
+                                </>
+                            )}
                             <MetaTokenHelp defaultOpen={!m.connected} />
                         </form>
                     )}
@@ -287,6 +385,19 @@ export default function Meta({ ads }) {
                     <Stat label={t('Clicks')} value={num(ads?.clicks)} sub={`${t('Last')} ${num(ads?.days || 30)} ${t('days synced')}`} />
                     <Stat label={t('Orders from Ads')} value={num(ads?.orders)} sub={`${t('Tracked revenue')} ${tk(ads?.revenue)}`} />
                 </div>
+
+                {m.connected && (
+                    <div className="adsx-stats4">
+                        <Stat label={t('Click rate (CTR)')} value={ads?.ctr === null || ads?.ctr === undefined ? '—' : `${num(ads.ctr)}%`} sub={t('Clicks per 100 views')} />
+                        <Stat label={t('Cost per click')} value={ads?.cpc === null || ads?.cpc === undefined ? '—' : tk(ads.cpc)} sub={t('Meta spend divided by clicks')} />
+                        <Stat label={t('Cost per 1,000 views')} value={ads?.cpm === null || ads?.cpm === undefined ? '—' : tk(ads.cpm)} sub={t('What reaching people costs')} />
+                        <Stat
+                            label={t('Purchases Meta reports')}
+                            value={ads?.meta_purchases === null || ads?.meta_purchases === undefined ? '—' : num(ads.meta_purchases)}
+                            sub={ads?.meta_messages ? `${num(ads.meta_messages)} ${t('conversations started')}` : t('From your pixel, not our orders')}
+                        />
+                    </div>
+                )}
 
                 <div className="adsx-card">
                     <h3>{t('Campaigns')}</h3>
@@ -339,6 +450,7 @@ export default function Meta({ ads }) {
                                             <th>{t('Campaign')}</th>
                                             <th>{t('Status')}</th>
                                             <th>{t('Objective')}</th>
+                                            <th className="num">{t('Spend (30 days)')}</th>
                                             <th className="num">{t('Daily budget')}</th>
                                             <th className="num">{t('Impressions')}</th>
                                             <th className="num">{t('Clicks')}</th>
@@ -364,6 +476,7 @@ export default function Meta({ ads }) {
                                                         </span>
                                                     </td>
                                                     <td>{c.objective || '—'}</td>
+                                                    <td className="num"><b>{tk(c.spend)}</b></td>
                                                     <td className="num">{c.daily_budget === null || c.daily_budget === undefined ? '—' : tk(c.daily_budget)}</td>
                                                     <td className="num">{num(c.impressions)}</td>
                                                     <td className="num">{num(c.clicks)}</td>
@@ -387,6 +500,7 @@ export default function Meta({ ads }) {
                                             </div>
                                             <div className="adsx-mobile-meta">
                                                 <span>{c.objective || '—'}</span>
+                                                <span>{t('Spend (30 days)')}: {tk(c.spend)}</span>
                                                 <span>{t('Daily budget')}: {c.daily_budget == null ? '—' : tk(c.daily_budget)}</span>
                                                 <span>{t('Impressions')}: {num(c.impressions)}</span>
                                                 <span>{t('Clicks')}: {num(c.clicks)}</span>
@@ -398,9 +512,9 @@ export default function Meta({ ads }) {
                         </>
                     )}
                     <div className="adsx-actions">
-                        <Link className="btn" href="/ads/record-spend">{t('Record Ad Spend')}</Link>
+                        <Link className="btn" href="/ads/record-spend">{t('Add spend manually')}</Link>
                         <Link className="btn" href="/ads/ad-profit">{t('Ad Profit')}</Link>
-                        <Link className="btn" href="/settings?group=api">{t('Pixel settings')}</Link>
+                        <Link className="btn" href="/settings?group=api&tab=website">{t('Pixel settings')}</Link>
                     </div>
                 </div>
             </div>

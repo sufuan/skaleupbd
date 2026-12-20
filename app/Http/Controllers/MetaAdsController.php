@@ -2,7 +2,7 @@
 namespace App\Http\Controllers;
 use App\Services\MetaAdsService;
 use App\Services\PixelService;
-use Illuminate\Http\{RedirectResponse, Request};
+use Illuminate\Http\{JsonResponse, RedirectResponse, Request};
 use Inertia\{Inertia, Response};
 
 /** Ads module (EcomDrive layout): Dashboard / Meta Ads / Record Ad
@@ -37,7 +37,9 @@ class MetaAdsController extends Controller {
     private function days(Request $r): int { return in_array((int) $r->query('days', 30), [7, 30, 90], true) ? (int) $r->query('days', 30) : 30; }
 
     public function index(Request $r): Response {
-        return Inertia::render('Ads/Dashboard', ['ads' => $this->ads->summary($this->biz($r), $this->days($r))]);
+        $biz = $this->biz($r);
+        return Inertia::render('Ads/Dashboard', ['ads' => $this->ads->summary($biz, $this->days($r))
+            + ['campaign_orders' => $this->ads->campaignOrders($biz)]]);
     }
     public function meta(Request $r): Response {
         $biz = $this->biz($r);
@@ -62,6 +64,23 @@ class MetaAdsController extends Controller {
             'ads' => $this->ads->summary($this->biz($r), $this->days($r)),
         ]);
     }
+    /** Token-only connect, step one: which ad accounts can this token
+     *  read? JSON for the page's own fetch; the token is used for this
+     *  one read-only Graph call and is never saved or logged here. */
+    public function accounts(Request $r): JsonResponse {
+        $token = trim((string) $r->input('token', ''));
+        if ($token === '') return response()->json(['ok' => false, 'error' => 'Paste your Meta access token first.'], 422);
+        if (mb_strlen($token) > 4000) return response()->json(['ok' => false, 'error' => 'That access token is too long to be valid - check what you pasted.'], 422);
+        if (mb_strlen($token) < 20) return response()->json(['ok' => false, 'error' => 'That token looks incomplete. Meta access tokens are usually over 100 characters long.'], 422);
+        $res = $this->ads->listAdAccounts($token);
+        return response()->json($res, $res['ok'] ? 200 : 422);
+    }
+    /** Background refresh the Ads pages call after rendering from cache:
+     *  syncs only when the data is stale, so a slow Meta never hangs a
+     *  page and nobody has to press Sync (owner 2026-12-20). */
+    public function autoSync(Request $r): JsonResponse {
+        return response()->json($this->ads->syncIfStale($this->biz($r)));
+    }
     public function connect(Request $r): RedirectResponse {
         $d = $this->valid($r, ['ad_account_id' => 'required|string|max:60', 'token' => 'required|string|max:4000'], [
             'ad_account_id.required' => 'Enter your Meta ad account ID (numbers only, without act_).',
@@ -81,8 +100,15 @@ class MetaAdsController extends Controller {
             return $this->refused('token', 'That token looks incomplete. Meta access tokens are usually over 100 characters long - nothing was saved.');
         }
         $res = $this->ads->connect($this->biz($r), $d['ad_account_id'], $d['token'], $r->user());
-        return $res['ok'] ? back()->with('success', 'Ad account connected: ' . $res['name'])
-            : $this->refused('token', $res['error']);
+        if (!$res['ok']) return $this->refused('token', $res['error']);
+        // Connect means the numbers show NOW (owner 2026-12-20) - the
+        // first sync runs here, nobody is sent hunting for a Sync
+        // button. A failed first sync never undoes the connection; it
+        // is said plainly and the automatic refresh retries it.
+        $sync = $this->ads->dashboard($this->biz($r));
+        return back()->with('success', empty($sync['error'])
+            ? 'Ad account connected: ' . $res['name'] . ' - ' . count($sync['campaigns'] ?? []) . ' campaign(s) synced. From now on it refreshes by itself.'
+            : 'Ad account connected: ' . $res['name'] . '. The first sync did not finish (' . $sync['error'] . ') - it will retry by itself within a few minutes.');
     }
     public function disconnect(Request $r): RedirectResponse {
         $this->ads->disconnect($this->biz($r), $r->user());

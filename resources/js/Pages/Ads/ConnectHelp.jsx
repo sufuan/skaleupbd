@@ -61,9 +61,8 @@ export function MetaTokenHelp({ defaultOpen = false }) {
                     {t('Click Generate new token, pick the app you created, tick ads_read, and generate. Choose "never expires" if Meta offers it.')}
                 </li>
                 <li>
-                    {t('Copy the token and paste it in the Access token box above. Also copy your Ad account ID from')}{' '}
-                    <Ext href="https://business.facebook.com/settings/ad-accounts">{t('Business Settings, Ad accounts')}</Ext>{' '}
-                    {t('(numbers only, without act_) and paste it in the Ad account ID box. Then click Connect Facebook Ads.')}
+                    {t('Copy the token and paste it in the Access token box above, then click Find my ad accounts. Your ad accounts appear by name — pick this shop\'s one and everything syncs by itself. No account ID to copy. Your accounts live in')}{' '}
+                    <Ext href="https://business.facebook.com/settings/ad-accounts">{t('Business Settings, Ad accounts')}</Ext>{'.'}
                 </li>
             </ol>
             <p>

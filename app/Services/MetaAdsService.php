@@ -27,6 +27,7 @@ class MetaAdsService {
             'usd_rate' => (float) $this->s->get("meta_ads.{$biz}.usd_rate", 120),
             'active' => (bool) $this->s->get("meta_ads.{$biz}.active", true),
             'last_sync' => $this->s->get("meta_ads.{$biz}.last_sync"),
+            'account_extra' => $this->s->get("meta_ads.{$biz}.account_extra"),
             'insights' => $this->s->get("meta_ads.{$biz}.insights"),
         ];
     }
@@ -35,6 +36,71 @@ class MetaAdsService {
     private function graph(string $url, array $query): array {
         try { return [Http::timeout(15)->get($url, $query), null]; }
         catch (\Throwable) { return [null, 'Meta could not be reached. Check the connection and try again.']; }
+    }
+    /** Token-only connect (owner 2026-12-20): the seller pastes ONLY the
+     *  token, Meta itself says which ad accounts it can read, the seller
+     *  picks one. Read-only Graph call; the token is never saved, logged
+     *  or returned here - saving happens in connect() after the pick. */
+    public function listAdAccounts(string $token): array {
+        $token = trim($token);
+        if ($token === '') return ['ok' => false, 'error' => 'Paste your Meta access token first.'];
+        [$r, $net] = $this->graph('https://graph.facebook.com/v21.0/me/adaccounts',
+            ['fields' => 'id,name,account_status,currency', 'limit' => 100, 'access_token' => $token]);
+        if (!$r) return ['ok' => false, 'error' => $net];
+        if (!$r->successful()) {
+            $code = (int) $r->json('error.code');
+            $msg = (string) ($r->json('error.message') ?? '');
+            // 190 = invalid/expired token; 10/200/3 = the token works but
+            // was not given ads permission. Say which, in plain words.
+            $plain = match (true) {
+                $code === 190 => 'This token is not valid, or it has expired. Make a new token with ads_read permission and paste that.',
+                in_array($code, [3, 10, 200, 294], true) => 'This token works, but it does not have permission to read ads. Make the token again with ads_read permission and give it access to your ad account.',
+                default => 'Meta refused this token.' . ($msg !== '' ? ' Meta said: ' . $msg : ''),
+            };
+            return ['ok' => false, 'error' => $plain];
+        }
+        $accounts = collect($r->json('data') ?? [])
+            ->filter(fn ($a) => !empty($a['id']))
+            ->map(fn ($a) => ['id' => (string) $a['id'],
+                'name' => (string) ($a['name'] ?? $a['id']),
+                'currency' => (string) ($a['currency'] ?? ''),
+                'account_status' => isset($a['account_status']) ? (int) $a['account_status'] : null])
+            ->values()->all();
+        if ($accounts === []) {
+            return ['ok' => false, 'error' => 'This token is valid, but no ad account is attached to it. In Business Settings, give the system user (or your app) access to your ad account, then try again.'];
+        }
+        return ['ok' => true, 'accounts' => $accounts];
+    }
+    /** Automatic refresh (owner 2026-12-20: nobody should have to press
+     *  Sync). Data older than 15 minutes is stale; a failed attempt is
+     *  not retried for 5 minutes, so a broken token never hammers Meta.
+     *  Meta's own insights update roughly every 15 minutes, so faster
+     *  polling would only spend rate limit. */
+    public function syncStale(int $biz): bool {
+        if (!$this->config($biz)['connected']) return false;
+        $at = (int) $this->s->get("meta_ads.{$biz}.last_sync_at", 0);
+        if ($at > 0 && $at > time() - 900) return false;
+        $attempt = (int) $this->s->get("meta_ads.{$biz}.last_sync_attempt_at", 0);
+        return $attempt <= time() - 300;
+    }
+    /** Sync only when stale, one sync per shop at a time. Called in the
+     *  background after a page has already rendered from cache, and by
+     *  the scheduler - a slow Meta never hangs a page. */
+    public function syncIfStale(int $biz): array {
+        if (!$this->syncStale($biz)) return ['synced' => false];
+        $lock = \Illuminate\Support\Facades\Cache::lock("meta_ads_sync_{$biz}", 120);
+        if (!$lock->acquire()) return ['synced' => false];
+        try {
+            $res = $this->dashboard($biz);
+            return ['synced' => empty($res['error']), 'error' => $res['error'] ?? null];
+        } finally { $lock->release(); }
+    }
+    /** Every shop with a saved Meta token (the scheduler sweep). */
+    public function connectedBusinessIds(): array {
+        return \App\Models\Setting::where('key', 'like', 'meta_ads.%.token_enc')->pluck('key')
+            ->map(fn ($k) => (int) explode('.', (string) $k)[1])
+            ->filter(fn ($id) => $id > 0 && $this->config($id)['connected'])
+            ->unique()->values()->all();
     }
     public function connect(int $biz, string $account, string $token, $actor): array {
         $digits = preg_replace('/\D/', '', $account);
@@ -51,7 +117,7 @@ class MetaAdsService {
         // campaigns/insights as if they were its own; a token refresh for
         // the same account keeps them.
         if ((string) $this->s->get("meta_ads.{$biz}.account", '') !== $account) {
-            foreach (['insights', 'insights_days', 'last_sync'] as $f) $this->s->set("meta_ads.{$biz}.{$f}", '');
+            foreach (['insights', 'insights_days', 'insights_daily', 'last_sync', 'last_sync_at', 'last_sync_attempt_at', 'account_extra'] as $f) $this->s->set("meta_ads.{$biz}.{$f}", '');
             if (Schema::hasTable('ad_campaigns')) AdCampaign::where('business_id', $biz)->where('platform', 'meta')->delete();
         }
         $this->s->setLogged("meta_ads.{$biz}.account", $account, $actor);
@@ -66,7 +132,7 @@ class MetaAdsService {
         // will stop": campaigns, currency (so their taka values still read
         // right) and last-sync stay; the token, account and the spend
         // insights that fed the totals go, so nothing keeps counting.
-        foreach (['token_enc', 'account', 'name', 'insights', 'insights_days', 'insights_daily'] as $f) {
+        foreach (['token_enc', 'account', 'name', 'insights', 'insights_days', 'insights_daily', 'last_sync_at', 'last_sync_attempt_at', 'account_extra'] as $f) {
             $this->s->setLogged("meta_ads.{$biz}.{$f}", '', $actor);
         }
     }
@@ -98,6 +164,7 @@ class MetaAdsService {
     public function dashboard(int $biz): array {
         $cfg = $this->config($biz);
         if (!$cfg['connected']) return ['connected' => false, 'campaigns' => [], 'insights' => null] + $cfg;
+        $this->s->set("meta_ads.{$biz}.last_sync_attempt_at", time());
         $token = MetaGraphService::decrypt((string) $this->s->get("meta_ads.{$biz}.token_enc"));
         $base = "https://graph.facebook.com/v21.0/{$cfg['ad_account_id']}";
         [$c, $net] = $this->graph("{$base}/campaigns", ['fields' => 'name,status,objective,daily_budget,insights.date_preset(last_30d){spend,impressions,clicks}', 'limit' => 50, 'access_token' => $token]);
@@ -121,7 +188,7 @@ class MetaAdsService {
                      'last_synced_at' => now()]);
             }
         }
-        [$i, $netI] = $this->graph("{$base}/insights", ['fields' => 'spend,impressions,clicks', 'date_preset' => 'last_90d', 'time_increment' => 1, 'access_token' => $token]);
+        [$i, $netI] = $this->graph("{$base}/insights", ['fields' => 'spend,impressions,clicks,actions', 'date_preset' => 'last_90d', 'time_increment' => 1, 'access_token' => $token]);
         if (!$i || !$i->successful()) {
             return ['connected' => true, 'campaigns' => $campaigns,
                 'error' => 'Campaigns synced, but Meta refused the spend insights: '
@@ -140,6 +207,18 @@ class MetaAdsService {
         $this->s->set("meta_ads.{$biz}.insights_days", $byDays);
         $this->s->set("meta_ads.{$biz}.insights", $byDays[30]);
         $this->s->set("meta_ads.{$biz}.last_sync", now('Asia/Dhaka')->format('d M Y, h:i A'));
+        $this->s->set("meta_ads.{$biz}.last_sync_at", time());
+        // Balance / lifetime spend / spend cap / account status, best
+        // effort: a refusal here never fails a sync that already worked.
+        // Meta reports these in the currency's minor unit (cents/paisa).
+        [$x] = $this->graph($base, ['fields' => 'balance,amount_spent,spend_cap,account_status', 'access_token' => $token]);
+        if ($x && $x->successful()) {
+            $minor = fn ($k) => $x->json($k) === null ? null : round((float) $x->json($k) / 100, 2);
+            $this->s->set("meta_ads.{$biz}.account_extra", [
+                'balance' => $minor('balance'), 'amount_spent' => $minor('amount_spent'),
+                'spend_cap' => $minor('spend_cap'),
+                'account_status' => $x->json('account_status') === null ? null : (int) $x->json('account_status')]);
+        }
         return ['connected' => true, 'ad_account_id' => $cfg['ad_account_id'],
             'campaigns' => $campaigns, 'insights' => $byDays[30], 'error' => null] + $this->config($biz);
     }
@@ -148,12 +227,20 @@ class MetaAdsService {
      *  reply) counts as the 30-day figure only. */
     private function insightsByDays(array $rows): array {
         $dated = collect($rows)->filter(fn ($r) => !empty($r['date_start']));
+        // Meta-reported results from the same daily rows: 'purchase' is
+        // Meta's own aggregated purchase action (summing the pixel and
+        // app variants too would double-count), plus conversations the
+        // ads started - the result most F-commerce sellers actually buy.
+        $act = fn ($rs, $type) => (int) round(collect($rs)->sum(fn ($r) => collect($r['actions'] ?? [])
+            ->where('action_type', $type)->sum(fn ($a) => (float) ($a['value'] ?? 0))));
         $sum = fn ($rs) => ['spend' => round(collect($rs)->sum(fn ($r) => (float) ($r['spend'] ?? 0)), 2),
             'impressions' => (int) collect($rs)->sum(fn ($r) => (int) ($r['impressions'] ?? 0)),
-            'clicks' => (int) collect($rs)->sum(fn ($r) => (int) ($r['clicks'] ?? 0))];
+            'clicks' => (int) collect($rs)->sum(fn ($r) => (int) ($r['clicks'] ?? 0)),
+            'purchases' => $act($rs, 'purchase'),
+            'messages' => $act($rs, 'onsite_conversion.messaging_conversation_started_7d')];
         if ($dated->isEmpty()) {
-            $only = $rows ? $sum($rows) : ['spend' => 0.0, 'impressions' => 0, 'clicks' => 0];
-            $zero = ['spend' => 0.0, 'impressions' => 0, 'clicks' => 0];
+            $zero = ['spend' => 0.0, 'impressions' => 0, 'clicks' => 0, 'purchases' => 0, 'messages' => 0];
+            $only = $rows ? $sum($rows) : $zero;
             return [7 => $zero, 30 => $only, 90 => $zero];
         }
         $last = $dated->max('date_start');
@@ -307,7 +394,75 @@ class MetaAdsService {
             'profit' => $profit, 'cogs' => $cogs, 'delivery' => $delivery,
             'orders' => $orders->count(),
             'impressions' => (int) ($ins['impressions'] ?? 0), 'clicks' => (int) ($ins['clicks'] ?? 0),
+            // Derived from the same synced sums, so they always reconcile
+            // with the spend/impressions/clicks printed beside them.
+            'ctr' => ($ins['impressions'] ?? 0) > 0 ? round((int) $ins['clicks'] / (int) $ins['impressions'] * 100, 2) : null,
+            'cpc' => ($ins['clicks'] ?? 0) > 0 && $metaSpend > 0 ? round($metaSpend / (int) $ins['clicks'], 2) : null,
+            'cpm' => ($ins['impressions'] ?? 0) > 0 && $metaSpend > 0 ? round($metaSpend / (int) $ins['impressions'] * 1000, 2) : null,
+            // Null on a cache synced before actions were fetched - the
+            // page shows a dash, never an invented zero.
+            'meta_purchases' => array_key_exists('purchases', $ins) ? (int) $ins['purchases'] : null,
+            'meta_messages' => array_key_exists('messages', $ins) ? (int) $ins['messages'] : null,
+            'sync_stale' => $this->syncStale($biz),
         ];
+    }
+    /** Campaign -> orders, the first thing on the Ads dashboard (owner
+     *  2026-12-20). Honest attribution only: an order belongs to a
+     *  campaign when the utm_campaign captured at order time (storefront
+     *  URL params, or the custom-website API) matches that campaign's
+     *  name or Meta id - Meta's {{campaign.name}} / {{campaign.id}} URL
+     *  tags both land here. A tag that matches no synced campaign keeps
+     *  its own row with unknown spend, and orders with no tag sit in one
+     *  plain bucket. Nothing is spread or invented across campaigns.
+     *  Campaign spend is synced as Meta's last 30 days, so the orders
+     *  window is the same 30 days whatever the page filter says.
+     *  Revenue/profit count Delivered orders only, like every other
+     *  Ads number; the orders count is every order the campaign brought. */
+    public function campaignOrders(int $biz): array {
+        $from = now('Asia/Dhaka')->subDays(29)->startOfDay()->setTimezone('UTC');
+        $orders = Order::where('business_id', $biz)->where('is_history', false)
+            ->where('created_at', '>=', $from)->with('items.product')->get();
+        $campaigns = $this->cachedCampaigns($biz);
+        $key = fn ($v) => mb_strtolower(trim((string) $v));
+        $byTag = [];
+        foreach ($campaigns as $c) {
+            $byTag[$key($c['id'])] = $c['id'];
+            $byTag['act_' . $key($c['id'])] = $c['id'];
+            if ($key($c['name']) !== '') $byTag[$key($c['name'])] = $c['id'];
+        }
+        $bucket = fn () => ['orders' => 0, 'delivered' => 0, 'revenue' => 0.0, 'cogs' => 0.0, 'delivery' => 0.0];
+        $per = []; $unmatched = []; $untagged = $bucket();
+        foreach ($orders as $o) {
+            $tag = trim((string) $o->utm_campaign);
+            if ($tag !== '' && isset($byTag[$key($tag)])) {
+                $id = $byTag[$key($tag)]; $per[$id] ??= $bucket(); $b = &$per[$id];
+            } elseif ($tag !== '') {
+                $unmatched[$tag] ??= $bucket(); $b = &$unmatched[$tag];
+            } else { $b = &$untagged; }
+            $b['orders']++;
+            if ($o->status === 'Delivered') {
+                $b['delivered']++;
+                $b['revenue'] += (float) $o->grand_total;
+                $b['delivery'] += (float) $o->delivery_charge;
+                $b['cogs'] += $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty);
+            }
+            unset($b);
+        }
+        $row = function (array $b, ?float $spend) {
+            $revenue = round($b['revenue'], 2);
+            return ['orders' => $b['orders'], 'delivered' => $b['delivered'], 'revenue' => $revenue,
+                'spend' => $spend,
+                'profit' => $spend === null ? null : round($revenue - $b['cogs'] - $b['delivery'] - $spend, 2),
+                'cost_per_order' => $spend === null || $b['orders'] === 0 ? null : round($spend / $b['orders'], 2)];
+        };
+        $rows = collect($campaigns)
+            ->map(fn ($c) => ['id' => $c['id'], 'name' => $c['name'], 'status' => $c['status']]
+                + $row($per[$c['id']] ?? $bucket(), (float) $c['spend']))
+            ->sortByDesc('spend')->values()->all();
+        return ['days' => 30, 'rows' => $rows,
+            'unmatched' => collect($unmatched)->map(fn ($b, $tag) => ['tag' => $tag] + $row($b, null))->values()->all(),
+            'untagged' => $row($untagged, null),
+            'attributed_orders' => collect($per)->sum('orders')];
     }
     /** Ad Profit page: one row per day, orders minus synced Meta + recorded spend. */
     public function profitByDay(int $biz, int $days = 30): array {

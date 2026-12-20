@@ -35,7 +35,7 @@ class AdsModuleTest extends TestCase {
         $menu = RouteRegistry::menuFor($this->owner);
         $ads = collect($menu['sections'])->flatMap(fn ($s) => $s['items'])->firstWhere('label', 'Ads');
         $this->assertNotNull($ads);
-        $this->assertSame(['Dashboard', 'Meta Ads', 'Record Ad Spend', 'Ad Profit', 'TikTok', 'Google'],
+        $this->assertSame(['Dashboard', 'Meta Ads', 'Add spend manually', 'Ad Profit', 'TikTok', 'Google'],
             array_column($ads['children'], 'label'));
         $this->assertSame(['/ads', '/ads/meta', '/ads/record-spend', '/ads/ad-profit', '/ads/tiktok', '/ads/google'],
             array_column($ads['children'], 'href'));
@@ -83,6 +83,7 @@ class AdsModuleTest extends TestCase {
             ->push(['name' => 'My Ads', 'currency' => 'USD'], 200)                       // connect
             ->push(['data' => [['id' => '11', 'name' => 'Eid', 'status' => 'ACTIVE', 'objective' => 'OUTCOME_SALES', 'daily_budget' => '500']]], 200)
             ->push(['data' => [['spend' => '10', 'impressions' => '1000', 'clicks' => '50']]], 200)
+            ->push(['balance' => '2500', 'amount_spent' => '47766', 'spend_cap' => '0', 'account_status' => 1], 200) // account extra
             ->push(['name' => 'My Ads', 'currency' => 'USD', 'account_status' => 1], 200)]); // test connection
         $svc = app(MetaAdsService::class);
         $this->assertTrue($svc->connect($this->biz->id, '123', 'tok', $this->owner)['ok']);
@@ -124,7 +125,7 @@ class AdsModuleTest extends TestCase {
         $this->assertTrue($view['meta']['has_token']);
         // TikTok + GA4 same pattern.
         foreach (['tiktok' => 'PIX1', 'ga4' => 'G-TEST123'] as $p => $id) {
-            $this->actingAs($this->owner)->post("/settings/pixel/{$p}", ['id' => $id, 'token' => 'tok-' . $p]);
+            $this->actingAs($this->owner)->post("/settings/pixel/{$p}", ['id' => $id, 'token' => 'tok-' . $p, 'test_event_code' => 'TEST99']);
             $this->actingAs($this->owner)->post("/settings/pixel/{$p}/test")->assertSessionHas('success');
             $this->assertSame(1, app(PixelService::class)->view($this->biz->id)[$p]['health']['sent']);
         }

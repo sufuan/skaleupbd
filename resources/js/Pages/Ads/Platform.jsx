@@ -97,7 +97,7 @@ export default function Platform({ platform = 'tiktok', config = {}, ads = {} })
                         </span>
                     </div>
                     <div className="adsx-warn-actions">
-                        <Link className="btn pri" href="/ads/record-spend">{t('Record Ad Spend')}</Link>
+                        <Link className="btn pri" href="/ads/record-spend">{t('Add spend manually')}</Link>
                     </div>
                 </div>
 
@@ -177,8 +177,8 @@ export default function Platform({ platform = 'tiktok', config = {}, ads = {} })
                                     {t('Disconnect')}
                                 </button>
                             )}
-                            <Link className="btn" href="/ads/record-spend">{t('Record Ad Spend')}</Link>
-                            <Link className="btn" href="/settings?group=api">{t('Pixel settings')}</Link>
+                            <Link className="btn" href="/ads/record-spend">{t('Add spend manually')}</Link>
+                            <Link className="btn" href="/settings?group=api&tab=website">{t('Pixel settings')}</Link>
                         </div>
                     </form>
                 </div>

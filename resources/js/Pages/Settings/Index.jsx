@@ -2215,6 +2215,7 @@ function RegistrationVerificationForm({ registration }) {
 
 export default function SettingsIndex({
     group: initial = 'home',
+    initialTab = null,
     totpEnabled = false,
     totpEnrolled = false,
     devices = null,
@@ -2285,6 +2286,10 @@ export default function SettingsIndex({
 
     useEffect(() => {
         pick(initial);
+        // ?group=api&tab=website opens that tab directly (Ads Pixel
+        // settings), but only a tab the opened group actually has.
+        const ng = groups.find((x) => x.id === validGroup(initial));
+        if (initialTab && ng?.tabs?.some(([id]) => id === initialTab)) setTab(initialTab);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [initial, scope.mode]);
 

@@ -263,6 +263,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/ads/tiktok', fn (\Illuminate\Http\Request $r) => app(\App\Http\Controllers\MetaAdsController::class)->platform($r, 'tiktok'))->name('ads.tiktok');
     Route::get('/ads/google', fn (\Illuminate\Http\Request $r) => app(\App\Http\Controllers\MetaAdsController::class)->platform($r, 'google'))->name('ads.google');
     Route::post('/ads/connect', [\App\Http\Controllers\MetaAdsController::class, 'connect'])->name('ads.connect');
+    Route::post('/ads/accounts', [\App\Http\Controllers\MetaAdsController::class, 'accounts'])->middleware('throttle:20,1')->name('ads.accounts');
+    Route::post('/ads/auto-sync', [\App\Http\Controllers\MetaAdsController::class, 'autoSync'])->middleware('throttle:30,1')->name('ads.autoSync');
     Route::post('/ads/disconnect', [\App\Http\Controllers\MetaAdsController::class, 'disconnect'])->name('ads.disconnect');
     Route::post('/ads/sync', [\App\Http\Controllers\MetaAdsController::class, 'sync'])->name('ads.sync');
     Route::post('/ads/sync-all', [\App\Http\Controllers\MetaAdsController::class, 'sync'])->name('ads.syncAll');

@@ -175,10 +175,14 @@ class AdsCrudTest extends TestCase {
   $this->assertEquals(1500,collect($a['campaigns'])->firstWhere('id','111')['spend'],'history still in taka');
   $this->assertEquals(0,$a['meta_spend']); $this->assertEquals(600,$a['spend']); $this->assertSame(0,$a['impressions']);
   $this->assertSame('',(string)$this->setting('meta_ads.1.token_enc'));
-  // a different account never inherits the old campaigns
-  $mode='ok'; $this->connectMeta($this->owner,'9999999999')->assertSessionHas('success');
+  // a different account never inherits the old campaigns: connect now
+  // syncs by itself (owner 2026-12-20), so with Meta refusing the sync
+  // the new account must show NOTHING of the old one - and the connect
+  // itself still succeeds, honestly.
+  $mode='insights-fail'; $this->connectMeta($this->owner,'9999999999')->assertSessionHas('success');
   $a=$this->props($this->owner,'/ads')['ads'];
-  $this->assertSame([],$a['campaigns']); $this->assertEquals(0,$a['meta_spend']); $this->assertEmpty($a['meta']['last_sync']);
+  $this->assertTrue($a['meta']['connected']); $this->assertSame('act_9999999999',$a['meta']['ad_account_id']);
+  $this->assertEquals(0,$a['meta_spend'],'old spend never inherited'); $this->assertEmpty($a['meta']['last_sync']);
  }
 
  public function test_record_spend_crud_void_and_isolation(): void {
