@@ -1026,7 +1026,7 @@ class OrderController extends Controller
             ],
             'couriers' => app(\App\Services\DeliveryMethodList::class)->forBusiness($biz),
             'courierMethods' => \App\Models\CourierMethod::where('business_id', $biz)->where('is_active', true)->with('pickupStores')->orderBy('name')->get()->map(function ($m) use ($order, $suggestion) {
-                return ['id' => $m->id, 'name' => $m->name, 'label' => $m->label(), 'type' => $m->courier_type,
+                return ['id' => $m->id, 'name' => $m->name, 'label' => $m->label(), 'type' => $m->courier_type, 'courier_type' => $m->courier_type,
                     'class' => $m->courierClass(), 'booking_mode' => $m->bookingMode(),
                     'charge' => $m->chargeFor($order->effectiveDistrict()),
                     'is_default' => $m->is_default, 'is_preferred' => $m->is_preferred,

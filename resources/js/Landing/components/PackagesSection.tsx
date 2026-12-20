@@ -40,7 +40,10 @@ export function PackagesSection({
   const [monthlyOrders, setMonthlyOrders] = useState<number>(1500);
 
   const recommended = recommendPack(monthlyOrders);
-  const monthlyPacks = PACKAGES.filter((p) => p.validityType === 'monthly');
+  // Custom-days packs are cycle packs, so they sit with the monthly
+  // cards (same grouping as PricingController); their card label
+  // carries their own days and their real Call Center strip.
+  const monthlyPacks = PACKAGES.filter((p) => p.validityType === 'monthly' || p.validityType === 'custom');
   const yearlyPacks = PACKAGES.filter((p) => p.validityType === 'yearly');
 
   const handleOrderNumberInput = (raw: string) => {
@@ -321,13 +324,17 @@ export function PackagesSection({
                   >
                     {wallet.adminFeatureList.map((feat) => (
                       <li key={feat.label.en} className="flex items-start gap-2.5 leading-snug">
-                        <Check
-                          className={`h-4 w-4 shrink-0 mt-0.5 ${
-                            isRecommended ? 'text-[#8CE2BF]' : 'text-[#0F8A5F]'
-                          }`}
-                          strokeWidth={2.3}
-                        />
-                        <span>{feat.label[locale]}</span>
+                        {feat.included ? (
+                          <Check
+                            className={`h-4 w-4 shrink-0 mt-0.5 ${
+                              isRecommended ? 'text-[#8CE2BF]' : 'text-[#0F8A5F]'
+                            }`}
+                            strokeWidth={2.3}
+                          />
+                        ) : (
+                          <X className="h-4 w-4 text-[#A992B5] shrink-0 mt-0.5" strokeWidth={2} />
+                        )}
+                        <span className={feat.included ? '' : 'line-through decoration-[#A992B5]/60'}>{feat.label[locale]}</span>
                       </li>
                     ))}
                   </ul>
@@ -355,9 +362,13 @@ export function PackagesSection({
                       isRecommended ? 'text-[#C9A6DF]' : 'text-[#5B4566]'
                     }`}
                   >
-                    {locale === 'bn'
-                      ? 'Call Center আছে · ১২ মাস মেয়াদ'
-                      : 'Call Center included · 12-month validity'}
+                    {wallet.hasCallCenter
+                      ? locale === 'bn'
+                        ? 'Call Center আছে · ১২ মাস মেয়াদ'
+                        : 'Call Center included · 12-month validity'
+                      : locale === 'bn'
+                        ? 'Call Center অন্তর্ভুক্ত নয় · ১২ মাস মেয়াদ'
+                        : 'Call Center not included · 12-month validity'}
                   </p>
                 </div>
               </div>

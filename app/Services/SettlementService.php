@@ -97,6 +97,28 @@ class SettlementService
             'still' => round($collected - $settled - $charges, 2)];
     }
 
+    /**
+     * Dashboard Pending COD: money on parcels that has not reached the
+     * seller yet. Two stages, never both for one parcel (statuses are
+     * exclusive): Shipped parcels at the COD the customer still has to
+     * pay (grand total - advance, courier-booked or by hand - the
+     * charge is not deducted yet, it is only known/committed at
+     * settlement), plus Delivered courier parcels' net still-with-
+     * courier figure (courierTotals). Hand-delivered is cash in hand,
+     * Pending/Processing has not gone out, Returned/Cancelled/
+     * Pending Return will not be collected, history is pre-Scalenow.
+     * This is wider than Finance's "Still with courier" (delivered
+     * courier only) on purpose: a shipped ৳384 parcel showed ৳0 here.
+     */
+    public function pendingCod(int $businessId): float
+    {
+        $shipped = Order::where('business_id', $businessId)
+            ->where('status', 'Shipped')->where('is_history', false)->get()
+            ->sum(fn (Order $o) => $o->codAmount());
+
+        return round($shipped + $this->courierTotals($businessId)['still'], 2);
+    }
+
     /** Delivered parcels with a courier that still owe money (or were short-paid). */
     public function receivables(int $businessId, ?int $methodId = null): Collection
     {

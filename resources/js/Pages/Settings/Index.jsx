@@ -2254,11 +2254,17 @@ export default function SettingsIndex({
         ] : []),
     ]), [staffRoles?.can_manage, hasShop, scope.canEditPlatform]);
 
-    const [group, setGroup] = useState(initial);
+    // A group this user does not have (seller + packages/platform_*,
+    // staff without can_manage, a stale link) rendered the Settings
+    // Dashboard heading over a blank body: g fell back to home but no
+    // panel matched the id. Unknown/ineligible always means home.
+    const validGroup = (id) => (groups.some((x) => x.id === id) ? id : 'home');
+    const [group, setGroup] = useState(() => validGroup(initial));
     const g = groups.find((x) => x.id === group) || groups[0];
     const [tab, setTab] = useState(g.tabs[0]?.[0]);
 
-    const pick = (id) => {
+    const pick = (rawId) => {
+        const id = validGroup(rawId);
         setGroup(id);
         const ng = groups.find((x) => x.id === id);
         if (scope.mode === 'platform_admin' && id === 'api') {
@@ -2288,7 +2294,8 @@ export default function SettingsIndex({
         ? group
         : (tab || group);
 
-    const go = (gid, tid) => {
+    const go = (rawGid, tid) => {
+        const gid = validGroup(rawGid);
         setGroup(gid);
         const ng = groups.find((x) => x.id === gid);
         setTab(tid || ng?.tabs[0]?.[0]);

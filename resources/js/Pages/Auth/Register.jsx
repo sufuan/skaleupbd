@@ -187,7 +187,7 @@ export default function Register({
                                             {chosen.name} - {tk(Number(chosen.price_bdt ?? chosen.price ?? 0))}
                                         </div>
                                         <div style={{ fontSize: 12.5, color: 'var(--mut)', marginTop: 2 }}>
-                                            {num(chosen.credits)} {t('points')} · {chosen.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
+                                            {num(chosen.credits)} {t('points')} · {chosen.validity_type === 'custom' ? `${t('Custom')} - ${toLocaleDigits(chosen.validity_days || 30)} ${t('days')}` : chosen.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
                                         </div>
                                         <div style={{ fontSize: 13, marginTop: 6, color: 'var(--ink)' }}>
                                             {t('Total to pay after signup:')} <b className="sn-num">{tk(Number(chosen.price_bdt ?? chosen.price ?? 0) + fee)}</b>

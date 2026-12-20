@@ -258,6 +258,7 @@ class PlatformController extends Controller
             'pack_name' => $c->pack_name,
             'pack_credits' => (int) $c->pack_credits,
             'validity_type' => $c->validity_type,
+            'validity_days' => $c->validity_days ? (int) $c->validity_days : ($c->validity_type === 'yearly_wallet' ? 365 : 30),
             'amount_bdt' => (float) $c->amount_bdt,
             'onboarding_fee_bdt' => (float) $c->onboarding_fee_bdt,
             'total_bdt' => (float) $c->total_bdt,

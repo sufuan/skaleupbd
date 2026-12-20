@@ -85,9 +85,16 @@ export default function SendCourierModal({
     const customerName = order.name || order.customer_name || '';
     const customerPhone = order.phone || order.customer_phone || '';
     const stores = Array.isArray(activeMethod?.stores) ? activeMethod.stores : [];
+    // Stale-page defence (the server refuses too): an order that is no
+    // longer Processing, or already carries a booking/CN, must never
+    // be bookable a second time from this modal.
+    const alreadySent =
+        (order.status && order.status !== 'Processing') ||
+        order.booking_status === 'booked' ||
+        Boolean(order.tracking_id || order.consignment_id);
 
     const handleSend = () => {
-        if (!activeMethod || isBusy) return;
+        if (!activeMethod || isBusy || alreadySent) return;
         if (isManual && !manualCn.trim()) return;
         if (typeof onConfirm === 'function') {
             onConfirm(activeMethod.id, {
@@ -186,7 +193,8 @@ export default function SendCourierModal({
                                     <span className="ord-courier-radio" aria-hidden="true">
                                         {active && <span className="ord-courier-dot" />}
                                     </span>
-                                    <CourierChip name={m.courier_type || m.label || m.name} compact showLabel={false} />
+                                    {/* Type first: a seller may name a connection anything (shop name, Bangla), and Order Show used to send only `type` - the label alone fell back to a monogram, no logo. */}
+                                    <CourierChip name={m.courier_type || m.type || m.label || m.name} compact showLabel={false} />
                                     <span className="ord-courier-body">
                                         <span className="ord-courier-name">
                                             {m.label || m.name}
@@ -277,6 +285,13 @@ export default function SendCourierModal({
                     </div>
                 )}
 
+                {alreadySent && (
+                    <div className="ord-err-box" role="alert">
+                        <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                        <span>{t('This order has already been sent to a courier - it cannot be sent again.')}</span>
+                    </div>
+                )}
+
                 <div className="ord-modal-foot">
                     <button type="button" className="sn-btn" onClick={onClose} disabled={isBusy}>
                         {t('Cancel')}
@@ -284,7 +299,7 @@ export default function SendCourierModal({
                     <button
                         type="button"
                         className="sn-btn sn-btn-pri"
-                        disabled={!activeMethod || isBusy || (isManual && !manualCn.trim())}
+                        disabled={!activeMethod || isBusy || alreadySent || (isManual && !manualCn.trim())}
                         onClick={handleSend}
                         data-testid="send-courier-submit"
                     >

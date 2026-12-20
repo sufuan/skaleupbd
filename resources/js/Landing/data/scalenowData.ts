@@ -16,7 +16,7 @@ export interface PackagePlan {
   name: string;
   priceBdt: number;
   points: number;
-  validityType: 'monthly' | 'yearly';
+  validityType: 'monthly' | 'yearly' | 'custom';
   validityDays: number;
   validityLabel: BilingualText;
   hasCallCenter: boolean;
@@ -627,17 +627,24 @@ export function configureLandingData(serverPacks:any[]=[], onboardingFee?:number
  const slug=(n:string)=>n.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
  PACKAGES=serverPacks.map((sp:any)=>{
   const d=DESIGN_PACKAGES.find(x=>x.id===slug(sp.name)||x.name.toLowerCase()===String(sp.name).toLowerCase());
-  const yearly=sp.validity_type!=='monthly'; const has=!!sp.has_call_center;
+  // A custom-days pack is a cycle pack (points reset after its own
+  // days, TokenService::purchase), never a yearly wallet - only
+  // yearly_wallet is yearly. Call Center comes from the pack's real
+  // has_call_center, the same value RegisterStudio shows.
+  const yearly=sp.validity_type==='yearly_wallet'; const custom=sp.validity_type==='custom'; const has=!!sp.has_call_center;
+  const days=Number(sp.validity_days)>0?Number(sp.validity_days):(yearly?365:30);
+  const vType=yearly?'yearly':custom?'custom':'monthly';
+  const vLabel=custom?{bn:'Custom · '+String(days).replace(/\d/g,c=>'০১২৩৪৫৬৭৮৯'[+c])+' দিন',en:'Custom · '+days+' days'}:yearly?{bn:'১২ মাস',en:'12 months'}:{bn:'৩০ দিন',en:'30 days'};
   const base:PackagePlan=d?{...d,adminFeatureList:d.adminFeatureList.map(f=>/Call Center/i.test(f.label.en)?{...f,included:has}:f)}:{
-   id:slug(sp.name)||String(sp.id),name:sp.name,priceBdt:0,points:0,validityType:yearly?'yearly':'monthly',validityDays:yearly?365:30,
-   validityLabel:yearly?{bn:'১২ মাস',en:'12 months'}:{bn:'৩০ দিন',en:'30 days'},hasCallCenter:has,tierGroup:yearly?'enterprise':'growth',
+   id:slug(sp.name)||String(sp.id),name:sp.name,priceBdt:0,points:0,validityType:vType,validityDays:days,
+   validityLabel:vLabel,hasCallCenter:has,tierGroup:yearly?'enterprise':'growth',
    summary:{bn:sp.name,en:sp.name},adminFeatureList:(sp.feature_labels||[]).map((x:string)=>({label:{bn:x,en:x},included:true}))};
   if(d){ const bn=(n:number)=>String(n.toLocaleString('en-US')).replace(/\d/g,c=>'০১২৩৪৫৬৭৮৯'[+c]);
    const fix=(t:string,bangla:boolean)=>t.split(bangla?bn(d.points):d.points.toLocaleString('en-US')).join(bangla?bn(Number(sp.credits)):Number(sp.credits).toLocaleString('en-US'))
      .replace(bangla?/৳[০-৯]+\.[০-৯]+/g:/৳[0-9]+\.[0-9]+/g,(bangla?'৳'+bn(Math.floor(Number(sp.price_bdt)/Math.max(1,Number(sp.credits))))+'.'+bn(Math.round((Number(sp.price_bdt)/Math.max(1,Number(sp.credits))%1)*100)).padStart(2,'০'):'৳'+(Number(sp.price_bdt)/Math.max(1,Number(sp.credits))).toFixed(2)));
    base.summary={bn:fix(base.summary.bn,true),en:fix(base.summary.en,false)};
    base.adminFeatureList=base.adminFeatureList.map(f=>({...f,label:{bn:fix(f.label.bn,true),en:fix(f.label.en,false)}})); }
-  return {...base,dbId:sp.id,name:sp.name,priceBdt:Number(sp.price_bdt),points:Number(sp.credits),validityType:yearly?'yearly':'monthly',validityDays:yearly?365:30,
-   validityLabel:yearly?{bn:'১২ মাস',en:'12 months'}:{bn:'৩০ দিন',en:'30 days'},hasCallCenter:has};
+  return {...base,dbId:sp.id,name:sp.name,priceBdt:Number(sp.price_bdt),points:Number(sp.credits),validityType:vType,validityDays:days,
+   validityLabel:vLabel,hasCallCenter:has};
  });
 }

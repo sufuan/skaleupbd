@@ -372,8 +372,8 @@ export default function FinanceDashboard({
                             <div className="card fin-card">
                                 <div className="fin-card-head">
                                     <div>
-                                        <h3>{t('Where your delivered COD money is')}</h3>
-                                        <p className="muted">{t('Every taka from delivered sales accounted for')}</p>
+                                        <h3>{t('Where your courier COD money is')}</h3>
+                                        <p className="muted">{t('Delivered courier parcels only — shipped COD is Pending COD on the Dashboard, hand deliveries are already in cash')}</p>
                                     </div>
                                     <Link href="/delivery/ledger" className="fin-link-sm">
                                         <span>{t('Courier ledger')}</span>
@@ -383,7 +383,7 @@ export default function FinanceDashboard({
 
                                 <div className="fin-bridge-grid">
                                     <Link href="/orders" className="fin-bridge-step">
-                                        <span className="fin-bridge-k">{t('Delivered sales')}</span>
+                                        <span className="fin-bridge-k">{t('Courier-delivered COD')}</span>
                                         <strong className="fin-bridge-v">{fmtMoney(bridgeRec.sales)}</strong>
                                     </Link>
                                     <Link href="/delivery/ledger" className="fin-bridge-step">

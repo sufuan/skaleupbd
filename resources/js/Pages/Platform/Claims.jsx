@@ -31,7 +31,8 @@ function ClaimActionControls({ c, allClaims }) {
 
     const approve = async () => {
         if (!guard.allowed) return;
-        const balNote = c.validity_type === 'monthly'
+        // Custom-days packs replace the balance too (cycle packs, TokenService).
+        const balNote = c.validity_type === 'monthly' || c.validity_type === 'custom'
             ? ` ${t('Their current balance of')} ${num(c.current_balance)} ${t('points will be replaced by the pack points - leftover points do not carry over.')}`
             : ` ${t('Their current balance is')} ${num(c.current_balance)} ${t('points.')}`;
         const msg = (c.seller_pending
@@ -248,7 +249,7 @@ export default function Claims({ claims = [], counts = {} }) {
                                                         <td>
                                                             <div style={{ fontWeight: 700 }}>{c.pack_name}</div>
                                                             <div className="pa-muted sn-num">
-                                                                {num(c.pack_credits)} {t('points')} · {c.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
+                                                                {num(c.pack_credits)} {t('points')} · {c.validity_type === 'custom' ? `${t('Custom')} - ${toLocaleDigits(c.validity_days || 30)} ${t('days')}` : c.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
                                                             </div>
                                                             {c.status === 'approved' && (
                                                                 <div className="pa-muted sn-num">

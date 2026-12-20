@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
-import { tk } from '@/lib/money';
+import { tk, toLocaleDigits } from '@/lib/money';
 import {
     computeDaysLeft,
     computePackTotal,
@@ -592,7 +592,7 @@ export default function Index({
                         </div>
                         <div className="bill-kpi-mid">{pack ? pack.name : t('No pack yet')}</div>
                         <div className="bill-kpi-desc">
-                            {pack && pack.validity_type === 'monthly' && pack.cycle_end
+                            {pack && (pack.validity_type === 'monthly' || pack.validity_type === 'custom') && pack.cycle_end
                                 ? `${t('Points reset on')} ${pack.cycle_end}`
                                 : null}
                             {pack && pack.validity_type === 'yearly_wallet' && pack.wallet_expires_at
@@ -684,9 +684,11 @@ export default function Index({
                                                         </span>
                                                     )}
                                                     <span className="bill-pack-validity">
-                                                        {p.validity_type === 'monthly'
-                                                            ? t('Monthly')
-                                                            : t('Yearly wallet')}
+                                                        {p.validity_type === 'custom'
+                                                            ? `${t('Custom')} - ${toLocaleDigits(p.validity_days || 30)} ${t('days')}`
+                                                            : p.validity_type === 'monthly'
+                                                                ? t('Monthly')
+                                                                : t('Yearly wallet')}
                                                     </span>
                                                 </div>
                                                 <div className="bill-pack-meta">

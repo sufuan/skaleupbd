@@ -112,7 +112,18 @@ class SettingsController extends Controller
             // connection row at all.
             'woo' => $wooSummary,
             'pixel' => $biz > 0 ? app(\App\Services\PixelService::class)->view($biz) : null,
-            'group' => $request->query('group', 'home') === 'courier' ? 'api' : $request->query('group', 'home'),
+            // An unknown group used to leave the page with the
+            // Settings Dashboard heading and a BLANK body (the JSX
+            // heading falls back to the first group, no panel
+            // matches the bad id). Unknown means home; groups this
+            // user may not open (packages/platform/staff) are
+            // normalised again in the JSX, which knows its groups.
+            'group' => match ($g = $request->query('group', 'home')) {
+                'courier' => 'api',
+                'home', 'business', 'api', 'calls', 'ai', 'security', 'features', 'staff',
+                'packages', 'platform_branding', 'platform_landing', 'platform_services' => $g,
+                default => 'home',
+            },
             'couriers' => [
                 'methods' => \App\Models\CourierMethod::where('business_id', $biz)->with('pickupStores')->orderBy('name')->get()
                     // Owner rule 2026-12-10: no view-as redaction -
@@ -1749,7 +1760,10 @@ class SettingsController extends Controller
             'is_active' => true, 'sort' => (int) (\App\Models\PointPack::max('sort') ?? 0) + 1,
         ];
         if (\Illuminate\Support\Facades\Schema::hasColumn('point_packs', 'validity_days')) {
-            $attrs['validity_days'] = isset($data['validity_days']) && $data['validity_days'] !== ''
+            // Days belong to custom packs only: a monthly pack is 30
+            // days and a yearly wallet 12 months, so stray days left in
+            // the hidden form field must never shorten/stretch them.
+            $attrs['validity_days'] = $data['validity_type'] === 'custom'
                 ? (int) $data['validity_days']
                 : null;
         }
@@ -1767,9 +1781,13 @@ class SettingsController extends Controller
             'is_active' => (bool) ($data['active'] ?? $package->is_active),
         ];
         if (\Illuminate\Support\Facades\Schema::hasColumn('point_packs', 'validity_days')) {
-            $attrs['validity_days'] = array_key_exists('validity_days', $data) && $data['validity_days'] !== null && $data['validity_days'] !== ''
+            // Days belong to custom packs only (see storePackage): the
+            // edit form carries the old effective days in a hidden
+            // field, so switching custom->monthly or monthly->yearly
+            // would otherwise keep 45/30 days under the new type.
+            $attrs['validity_days'] = $data['validity_type'] === 'custom'
                 ? (int) $data['validity_days']
-                : ($data['validity_type'] === 'custom' ? $package->validity_days : null);
+                : null;
         }
         $package->update($attrs);
 

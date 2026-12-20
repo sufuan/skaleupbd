@@ -1,7 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 import { t } from '@/lib/i18n';
-import { tk } from '@/lib/money';
+import { tk, toLocaleDigits } from '@/lib/money';
 
 // M19 - public pricing page. Same visual family as the landing page
 // (own pp- styles), but its own layout: pack cards rendered live from
@@ -85,15 +85,17 @@ function PackCard({ p, best, bestValue, loggedIn, fee = 0 }) {
     return (
         <div className={`pp-pack ${best ? 'best' : ''}`}>
             <div className="pp-pack-name">{p.name}{best && <span className="pp-best-tag">{t('Best for you')}</span>}{bestValue && <span className="pp-best-tag">{t('Best value per point')}</span>}</div>
-            <div className="pp-pack-price">{tk(p.price_bdt)}<span> {p.validity_type === 'monthly' ? t('/ month') : t('/ year')}</span></div>
+            <div className="pp-pack-price">{tk(p.price_bdt)}<span> {p.validity_type === 'custom' ? `/ ${toLocaleDigits(p.validity_days || 30)} ${t('days')}` : p.validity_type === 'monthly' ? t('/ month') : t('/ year')}</span></div>
             {fee > 0 && <div className="pp-pack-line">{t('Total to pay on your first purchase:')} <b>{tk(Number(p.price_bdt) + fee)}</b><br /><span style={{ fontSize: 12, color: '#5D5266' }}>({t('pack')} {tk(p.price_bdt)} + {t('one-time onboarding fee')} {tk(fee)})</span></div>}
             <div className="pp-pack-line"><b>{num(p.credits)}</b> {t('points')}</div>
             <div className="pp-pack-line">{t('Covers about')} <b>{num(p.orders)}</b> {t('orders')}</div>
             <div className="pp-pack-line">{tk(p.per_order)} {t('per order')}</div>
             {(p.feature_labels || []).map((f) => <div key={f} className="pp-pack-line" style={{ color: '#1E7B34', fontWeight: 600 }}>{t('Includes')} {f}</div>)}
-            <div className="pp-pack-note">{p.validity_type === 'monthly'
-                ? t('Points reset every 30 days - unused points do not carry over.')
-                : t('A wallet: points carry for the full 12 months.')}</div>
+            <div className="pp-pack-note">{p.validity_type === 'custom'
+                ? `${t('Points reset after')} ${toLocaleDigits(p.validity_days || 30)} ${t('days')} - ${t('unused points do not carry over.')}`
+                : p.validity_type === 'monthly'
+                    ? t('Points reset every 30 days - unused points do not carry over.')
+                    : t('A wallet: points carry for the full 12 months.')}</div>
             {loggedIn
                 ? <Link className="pp-pack-btn" href={`/billing?pack=${p.id}`}>{t('Buy this pack')}</Link>
                 : <Link className="pp-pack-btn" href={`/register?pack=${p.id}`}>{t('Create your store with this pack')}</Link>}

@@ -121,10 +121,21 @@ export default function Show({
     cancelReasons = [],
     pendingCount = 0,
 }) {
+    // Change Status opens on where the order really is. Inside the
+    // Pending/Processing flow that is the processing sub-status; outside
+    // it the stored sub-status is stale (a Shipped order still carries
+    // processing_status 'Processing', so the dropdown used to claim
+    // Processing) and the current status itself leads the server's
+    // option set. Saving it back unchanged is a server-side no-op.
+    const currentStatusValue =
+        !order.status || ['Pending', 'Processing'].includes(order.status)
+            ? order.processing_status || 'Processing'
+            : order.status;
+
     // Exact 13 contract useForm fields from docs/frontend-contract.md
     const form = useForm({
         source: order.source || '',
-        processing_status: order.processing_status || 'Processing',
+        processing_status: currentStatusValue,
         cancellation_reason: order.cancellation_reason || '',
         delivery_method: order.delivery_method_select || order.delivery_method || '',
         delivery_note: order.delivery_note || '',
@@ -143,7 +154,7 @@ export default function Show({
     // Keep local form status & items in sync when Inertia reloads the order (e.g. Mark Hand Delivered)
     useEffect(() => {
         setItems(Array.isArray(order.items) ? order.items : []);
-        form.setData('processing_status', order.processing_status || order.status || 'Processing');
+        form.setData('processing_status', currentStatusValue);
     }, [order.id, order.status, order.processing_status, order.updated_at]);
     const [prodQuery, setProdQuery] = useState('');
     const [prodDropOpen, setProdDropOpen] = useState(false);
@@ -311,6 +322,13 @@ export default function Show({
     }, [customer, order.status]);
 
     const courierState = getSendCourierState(order);
+    // Send is offered only for an order the server would actually book:
+    // Processing, not archived, no booking/CN yet (a merely queued order
+    // still counts). The CTA's fallback branch used to render Send for
+    // Shipped/Delivered/Returned/Cancelled too - a double-booking
+    // invitation the list page never made (it hides the button).
+    const canSendCourier =
+        order.status === 'Processing' && !order.archived && !courierState.booked;
     const rules = getOrderActionRules(order);
     const isWoo = order.source === 'WooCommerce' || Boolean(order.woo_status_label);
     const waUrl = formatWaUrl(order.phone);
@@ -1369,7 +1387,7 @@ export default function Show({
                                         {t('Approve Order')} ({fmt(totals.due)})
                                     </span>
                                 </button>
-                            ) : courierState.visible && courierState.isRetry ? (
+                            ) : !order.archived && courierState.visible && courierState.isRetry ? (
                                 <button
                                     type="button"
                                     className="osh-courier-cta is-retry"
@@ -1378,7 +1396,7 @@ export default function Show({
                                     <RefreshCw size={16} aria-hidden="true" />
                                     <span>{t('Retry Booking')}</span>
                                 </button>
-                            ) : (
+                            ) : canSendCourier ? (
                                 <button
                                     type="button"
                                     className="osh-courier-cta"
@@ -1390,7 +1408,7 @@ export default function Show({
                                         {t('Send to Courier')} ({t('COD')} {fmt(totals.due)})
                                     </span>
                                 </button>
-                            )}
+                            ) : null}
 
                             <div className="osh-bottom-sub-acts">
                                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

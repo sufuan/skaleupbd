@@ -3113,6 +3113,14 @@ table.sn-table td.num {
   border-radius: 50%;
   background: var(--sn-acc);
 }
+/* Send-to-Courier modal only: the real courier marks are wide wordmarks
+   (roughly 3-4:1), so the shared 22px square chip shrank them to an
+   unreadable ~5px strip - read on screen as "no logo". A wordmark-wide
+   box at the row's existing height; nothing else moves. */
+.ord-courier-opt .dlv-courier-chip.is-sm .dlv-courier-logo {
+  width: 56px;
+  height: 26px;
+}
 .ord-courier-body {
   display: flex;
   flex-direction: column;

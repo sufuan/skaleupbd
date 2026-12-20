@@ -21,7 +21,19 @@ class BookingService
      */
     public function send(Order $order, ?int $methodId, ?string $cn, int|string|null $pickupStoreId, User $actor, string $mode = 'manual_override'): array
     {
-        if ($order->status !== 'Processing') {
+        if ($order->archived_at !== null) {
+            return ['ok' => false, 'error' => 'This order is archived - unarchive it before sending it to a courier'];
+        }
+        // Idempotent refusal, said plainly: an order that already left
+        // (or already carries a booking/CN while still Processing) is
+        // never booked a second time, however stale the page that
+        // asked. The atomic claim below still settles true overlaps.
+        if ($order->status !== 'Processing' || $order->tracking_id || $order->consignment_id || $order->booking_status === 'booked') {
+            if ($order->tracking_id || $order->consignment_id || $order->booking_status === 'booked'
+                || in_array($order->status, ['Shipped', 'Delivered', 'Returned'], true)) {
+                return ['ok' => false, 'error' => 'This order has already been sent to a courier (status: ' . $order->status . ') - it cannot be sent again'];
+            }
+
             return ['ok' => false, 'error' => 'Only Processing orders can be sent to a courier'];
         }
         // Atomic claim: courier APIs can take ~60s, and a second overlapping
@@ -39,8 +51,12 @@ class BookingService
             ->update(['booking_status' => 'sending']);
         if ($claimed !== 1) {
             $fresh = Order::find($order->id);
-            if ($fresh && ($fresh->tracking_id || $fresh->consignment_id)) {
-                return ['ok' => true, 'method' => $fresh->courierMethod, 'tracking_id' => $fresh->tracking_id, 'already_booked' => true];
+            if ($fresh && ($fresh->tracking_id || $fresh->consignment_id || $fresh->booking_status === 'booked')) {
+                // The overlapping send won and booked it. Refuse this
+                // one plainly rather than claim a second success (the
+                // old ok:true also handed callers a possibly-null
+                // method to call label() on).
+                return ['ok' => false, 'already_booked' => true, 'error' => 'This order has already been sent to a courier (status: ' . $fresh->status . ') - it cannot be sent again'];
             }
             return ['ok' => false, 'error' => 'This order is already being sent to a courier'];
         }

@@ -328,7 +328,8 @@ class DashboardStatsService
         // next to a whole window's revenue and profit.)
         $courierCost = round((float) $orders->where('status', 'Delivered')
             ->sum(fn (Order $o) => app(SettlementService::class)->committedCharge($o)), 2);
-        $pendingCod = (float) app(SettlementService::class)->ledger($biz)['total']['still'];
+        // All-time, not the date cohort: shipped COD + delivered courier money still owed (SettlementService::pendingCod).
+        $pendingCod = app(SettlementService::class)->pendingCod($biz);
 
         return [
             'received' => $total,

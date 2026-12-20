@@ -22,7 +22,8 @@ function ClaimActions({ c, allClaims }) {
 
     const approve = async () => {
         if (!guard.allowed) return;
-        const balNote = c.validity_type === 'monthly'
+        // Custom-days packs replace the balance too (cycle packs, TokenService).
+        const balNote = c.validity_type === 'monthly' || c.validity_type === 'custom'
             ? ` ${t('Their current balance of')} ${num(c.current_balance)} ${t('points will be replaced by the pack points - leftover points do not carry over.')}`
             : ` ${t('Their current balance is')} ${num(c.current_balance)} ${t('points.')}`;
         const msg = (c.seller_pending
@@ -262,7 +263,7 @@ export default function SellerDetail({
         e.preventDefault();
         const pack = packages.find((x) => String(x.id) === String(sub.data.package_id));
         const bal = num(wallet?.balance || 0);
-        const msg = pack?.validity_type === 'monthly'
+        const msg = pack?.validity_type === 'monthly' || pack?.validity_type === 'custom'
             ? `${t('Record this purchase? It credits')} ${num(pack.credits)} ${t('points and replaces the current balance of')} ${bal} ${t('points - leftover points do not carry over.')}`
             : `${t('Record this purchase? It credits')} ${num(pack?.credits || 0)} ${t('points. Current balance:')} ${bal} ${t('points.')}`;
         if (await confirmDialog(msg)) {
@@ -388,7 +389,7 @@ export default function SellerDetail({
                                 <select className="pa-fld" name="package_id" value={sub.data.package_id} onChange={(e) => sub.setData('package_id', e.target.value)}>
                                     {packages.map((p) => (
                                         <option key={p.id} value={p.id}>
-                                            {p.name} - {tk(p.price)} · {num(p.credits)} {t('points')} · {p.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
+                                            {p.name} - {tk(p.price)} · {num(p.credits)} {t('points')} · {p.validity_type === 'custom' ? `${t('Custom')} - ${toLocaleDigits(p.validity_days || 30)} ${t('days')}` : p.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
                                         </option>
                                     ))}
                                 </select>
