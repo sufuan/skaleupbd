@@ -6,6 +6,7 @@ use App\Models\AppNotification;
 use App\Models\Business;
 use App\Models\PointPack;
 use App\Models\SellerPaymentClaim;
+use App\Models\User;
 use App\Services\Pbx\PbxSettings;
 use DomainException;
 use Illuminate\Support\Facades\DB;
@@ -59,13 +60,14 @@ class PaymentClaimService
     }
 
     /** Start a buy-call-minutes claim; admin approval credits balance. */
-    public function createCallMinutesClaim(int $businessId, string $packageKey): SellerPaymentClaim
+    public function createCallMinutesClaim(int $businessId, string $packageKey, ?User $actor = null): SellerPaymentClaim
     {
         $pkg = self::CALL_PACKAGES[$packageKey] ?? null;
         if (! $pkg) {
             throw new DomainException('Pick a call minutes package.');
         }
-        if (! app(PlanFeatureService::class)->businessHas($businessId, 'call_center')) {
+        // Admin is not pack-gated; the claim stays a real payable claim.
+        if (! $actor?->isPlatformAdmin() && ! app(PlanFeatureService::class)->businessHas($businessId, 'call_center')) {
             throw new DomainException('Your pack does not include the Call Center. Upgrade your pack first.');
         }
 

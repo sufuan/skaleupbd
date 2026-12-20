@@ -69,7 +69,7 @@ class AutoCallService
     }
 
     /** Dial queued orders and retries that are due, within the free line budget. */
-    public function dialDue(?array $onlyIds = null, ?int $onlyBiz = null): int
+    public function dialDue(?array $onlyIds = null, ?int $onlyBiz = null, ?User $adminActor = null): int
     {
         $dialed = 0;
         $q = Order::whereIn('auto_call_status', ['queued', 'no_answer'])->where('status', 'Pending')->orderBy('id')->limit(60);
@@ -85,7 +85,7 @@ class AutoCallService
                 break;
             }
             $biz = (int) $order->business_id;
-            if ($this->feeBlocked($biz)) {
+            if (! $adminActor && $this->feeBlocked($biz)) {
                 continue;
             }
 
@@ -101,7 +101,7 @@ class AutoCallService
                 }
             }
 
-            if ($this->dial($order) !== null) {
+            if ($this->dial($order, $adminActor) !== null) {
                 $dialed++;
             }
         }
@@ -112,6 +112,9 @@ class AutoCallService
     /** Monthly fee overdue / package expired: auto-call must stop too. */
     private function feeBlocked(int $biz): bool
     {
+        if (\App\Support\ShopContext::isAdminShop($biz)) {
+            return false; // the admin's own shop is never fee-blocked
+        }
         if (! \Illuminate\Support\Facades\Schema::hasTable('call_accounts')) {
             return false;
         }
@@ -146,7 +149,12 @@ class AutoCallService
         }
 
         $queued = Order::whereIn('id', $ids)->update(['auto_call_status' => 'queued']);
-        $dialed = $this->dialDue($ids, $biz);
+        // A batch the platform admin starts by hand is not fee- or
+        // balance-gated and takes no hold (owner rule 2026-12-20);
+        // the scheduler's own tick() passes no actor, so a seller
+        // shop's automatic calls still stop on fee/balance exactly
+        // as before.
+        $dialed = $this->dialDue($ids, $biz, ($actor instanceof User && $actor->isPlatformAdmin()) ? $actor : null);
 
         return ['queued' => $queued, 'dialed' => $dialed];
     }
@@ -154,9 +162,10 @@ class AutoCallService
     // --------------------------------------------------------------- dial
 
     /** Claim the order, hold the money, then ask the bridge to ring. Returns the call or null. */
-    public function dial(Order $order): ?CallLog
+    public function dial(Order $order, ?User $adminActor = null): ?CallLog
     {
         $biz = (int) $order->business_id;
+        $free = $adminActor !== null || \App\Support\ShopContext::isAdminShop($biz);
         $previous = (string) $order->auto_call_status;
 
         $claimed = Order::where('id', $order->id)->whereIn('auto_call_status', ['queued', 'no_answer'])
@@ -178,6 +187,7 @@ class AutoCallService
             'order_id' => $order->id,
             'customer_id' => DB::table('customers')->where('business_id', $biz)->where('phone', $phone)->value('id'),
             'phone' => $phone,
+            'staff_id' => $adminActor?->id,
             'staff_name' => 'Auto Call',
             'direction' => 'out',
             'source' => 'auto',
@@ -189,8 +199,11 @@ class AutoCallService
             'created_at' => now(),
         ]);
 
+        $hold = null;
         try {
-            $hold = $this->balance->hold($biz, $log, $this->s->autoMaxSec());
+            if (! $free) {
+                $hold = $this->balance->hold($biz, $log, $this->s->autoMaxSec());
+            }
         } catch (PbxRefused $e) {
             $log->delete();
             Order::where('id', $order->id)->update(['auto_call_status' => $previous]);
@@ -207,7 +220,7 @@ class AutoCallService
                 'business_id' => $biz,
                 'dest' => $phone,
                 'caller_id' => $this->s->trunkNumber(),
-                'max_sec' => (int) $hold->seconds,
+                'max_sec' => $hold ? (int) $hold->seconds : $this->s->autoMaxSec(),
                 'ring_timeout' => 30,
                 'announcement' => $this->announcement($order, $biz, (int) $log->id),
                 'transfer_endpoint' => PbxSeat::where('business_id', $biz)->value('endpoint'),

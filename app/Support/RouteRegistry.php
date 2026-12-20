@@ -521,7 +521,7 @@ class RouteRegistry
         'reports.courier' => ['shop', 'reports', 'view'],
         'reports.product' => ['shop', 'reports', 'view'],
         'reports.employee' => ['shop', 'reports', 'view'],
-        'reports.call' => ['shop', 'reports', 'view'],
+        'reports.call' => ['shop', 'reports', 'view', ['callCenterPack']],
         'reports.customer' => ['shop', 'reports', 'view'],
         'reports.limits' => ['shop', 'reports', 'view'],
         'reports.export' => ['shop', 'reports', 'export'],
@@ -743,7 +743,7 @@ class RouteRegistry
         // includes it. This one check gates the menu item (via
         // canViewModule) and every callcenter.* route at once, for
         // owners and staff alike.
-        if (($declaration['key'] ?? null) === 'callcenter'
+        if ((($declaration['key'] ?? null) === 'callcenter' || in_array('callCenterPack', $declaration['flags'] ?? [], true))
             && ! app(\App\Services\PlanFeatureService::class)->businessHas((int) $user->business_id, 'call_center')) {
             return false;
         }
@@ -1013,7 +1013,9 @@ class RouteRegistry
         // Reports) children are stripped. No shop in scope (the
         // platform admin's own full menu) keeps everything.
         $scopedBiz = $context === 'view' ? $payrollBiz : $user->business_id;
-        $stripCallChildren = $scopedBiz !== null
+        // Never for the platform admin: in view-as he keeps every
+        // menu even when that seller's pack has no Call Center.
+        $stripCallChildren = ! $user->isPlatformAdmin() && $scopedBiz !== null
             && ! app(\App\Services\PlanFeatureService::class)->businessHas((int) $scopedBiz, 'call_center');
 
         $sections = [];
@@ -1038,7 +1040,7 @@ class RouteRegistry
 
                     if ($isShopOwner) {
                         $item['children'] = $setupSvc->sidebarChildren($user, $bizInt);
-                        $item['href'] = $complete ? '/call-center/dashboard' : '/call-center/setup';
+                        $item['href'] = ($complete || $user->isPlatformAdmin()) ? '/call-center/dashboard' : '/call-center/setup';
                     } elseif (! $complete) {
                         $item['children'] = [['note' => 'Menu opens after the owner finishes setup']];
                         $item['href'] = '/call-center/orders';

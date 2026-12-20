@@ -99,7 +99,10 @@ class SetupStateService
         $complete = $this->isComplete($businessId);
 
         if ($isOwner) {
-            if (! $complete) {
+            // Platform admin always gets the full menu (owner rule
+            // 2026-12-20), even when the shop in scope has not
+            // finished - or even started - Call Center setup.
+            if (! $complete && ! $user->isPlatformAdmin()) {
                 return [
                     ['label' => 'Call Setup', 'href' => '/call-center/setup'],
                 ];

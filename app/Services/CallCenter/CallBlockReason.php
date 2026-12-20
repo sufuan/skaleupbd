@@ -3,6 +3,7 @@
 namespace App\Services\CallCenter;
 
 use App\Models\CallAccount;
+use App\Models\User;
 
 /**
  * Single `callBlockReason` check shared by every UI screen and API endpoint.
@@ -19,8 +20,18 @@ class CallBlockReason
      *
      * @return array{code: string, message: string}|null
      */
-    public function forBusiness(int $businessId): ?array
+    public function forBusiness(int $businessId, ?User $actor = null): ?array
     {
+        // Owner rule 2026-12-20: the platform admin is super admin -
+        // no package, setup, fee, suspension or minutes gate ever
+        // blocks HIS calls, in his own shop or inside a seller's
+        // through view-as. Seller/staff checks below are unchanged,
+        // and callers that pass no actor (scheduler, banners for a
+        // shop) still get the shop's real state.
+        if ($actor?->isPlatformAdmin()) {
+            return null;
+        }
+
         if (! $this->setup->isComplete($businessId)) {
             return [
                 'code' => 'setup_incomplete',

@@ -55,7 +55,7 @@ class MockTelephonyProvider implements TelephonyProvider
     {
         $this->guardNotProduction();
 
-        $block = $this->blocker->forBusiness($businessId);
+        $block = $this->blocker->forBusiness($businessId, $actor);
         if ($block !== null) {
             throw new DomainException($block['message']);
         }
@@ -204,7 +204,7 @@ class MockTelephonyProvider implements TelephonyProvider
     {
         $this->guardNotProduction();
 
-        if (! $this->setup->isStepUnlocked($businessId, 5)) {
+        if (! $actor->isPlatformAdmin() && ! $this->setup->isStepUnlocked($businessId, 5)) {
             throw new DomainException(__('Opens after the previous step'));
         }
 
@@ -218,7 +218,7 @@ class MockTelephonyProvider implements TelephonyProvider
     {
         $this->guardNotProduction();
 
-        $block = $this->blocker->forBusiness($businessId);
+        $block = $this->blocker->forBusiness($businessId, $actor);
         if ($block !== null) {
             throw new DomainException($block['message']);
         }
@@ -237,7 +237,7 @@ class MockTelephonyProvider implements TelephonyProvider
         $dialed = 0;
 
         foreach ($orders as $idx => $order) {
-            if ($this->blocker->forBusiness($businessId) !== null) {
+            if ($this->blocker->forBusiness($businessId, $actor) !== null) {
                 break;
             }
             $answered = ($idx % 3) !== 2; // deterministic dev simulation (2 answered, 1 no-answer)
@@ -247,7 +247,7 @@ class MockTelephonyProvider implements TelephonyProvider
                 'business_id' => $businessId,
                 'order_id' => $order->id,
                 'phone' => (string) $order->customer_phone,
-                'staff_id' => null,
+                'staff_id' => $actor->isPlatformAdmin() ? $actor->id : null,
                 'staff_name' => 'Auto Call',
                 'direction' => 'out',
                 'source' => 'auto',
@@ -274,6 +274,7 @@ class MockTelephonyProvider implements TelephonyProvider
                 'duration_seconds' => $dur,
                 'answered' => $answered,
                 'already_settled_by_engine' => false,
+                'free_call' => $actor->isPlatformAdmin(),
                 'auto_confirm' => $answered && $key1Confirm,
             ]);
 

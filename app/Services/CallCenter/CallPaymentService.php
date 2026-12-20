@@ -36,7 +36,7 @@ class CallPaymentService
     /**
      * @param  array{method?: string, from_number?: string, trx_id?: string, package_id?: int, number_id?: int, minute_pack_id?: int}  $input
      */
-    public function submitPayment(int $businessId, string $kind, array $input): CallPayment
+    public function submitPayment(int $businessId, string $kind, array $input, ?User $actor = null): CallPayment
     {
         if (! in_array($kind, CallPayment::KINDS, true)) {
             throw new DomainException(__('Invalid payment type.'));
@@ -67,10 +67,14 @@ class CallPaymentService
         }
 
         // Sequential wizard lock check before entering the transaction.
-        if ($kind === 'number' && ! $this->setup->isStepUnlocked($businessId, 2)) {
+        // The platform admin is not step-locked; the payment itself
+        // is still a real pending claim (amount, TrxID, approval) -
+        // nothing is credited or fabricated here.
+        $isAdmin = (bool) $actor?->isPlatformAdmin();
+        if (! $isAdmin && $kind === 'number' && ! $this->setup->isStepUnlocked($businessId, 2)) {
             throw new DomainException(__('Opens after the previous step'));
         }
-        if ($kind === 'minutes' && ! $this->setup->isStepUnlocked($businessId, 4)) {
+        if (! $isAdmin && $kind === 'minutes' && ! $this->setup->isStepUnlocked($businessId, 4)) {
             throw new DomainException(__('Opens after the previous step'));
         }
 
@@ -276,7 +280,7 @@ class CallPaymentService
     /** Step 2 Option A: free shared number, active immediately. */
     public function useSharedNumber(int $businessId, ?User $actor = null): CallAccount
     {
-        if (! $this->setup->isStepUnlocked($businessId, 2)) {
+        if (! $actor?->isPlatformAdmin() && ! $this->setup->isStepUnlocked($businessId, 2)) {
             throw new DomainException(__('Opens after the previous step'));
         }
 

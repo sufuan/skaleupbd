@@ -103,7 +103,12 @@ class CallService
             throw new PbxRefused('lines_busy', 'All lines are busy right now. Please try again in a minute.');
         }
 
-        $this->seats->ensure($biz, (int) $user->id);
+        // Admin on a shop that already HAS a seat uses that seat as
+        // it stands: ensure() would rotate it to him and break the
+        // seller's browser phone. No seat yet = create one.
+        if (! $adminBypass || ! PbxSeat::where('business_id', $biz)->exists()) {
+            $this->seats->ensure($biz, (int) $user->id);
+        }
 
         $allowed = $adminBypass ? 1800 : $this->balance->allowedSeconds($biz);
         if (! $adminBypass && $allowed < $this->s->minCallSec()) {
@@ -200,8 +205,16 @@ class CallService
 
         $hold = CallBalanceHold::where('call_log_id', $log->id)->first();
 
+        // A human call row with NO hold can only be one the platform
+        // admin placed (startHuman deletes a seller row whose hold
+        // fails, and seller calls always hold first). It is still
+        // bound to the app-created row, one-time token, destination
+        // and 90s expiry below - only the money/seat-setting gates
+        // are skipped, so this opens no toll-fraud path.
+        $adminFree = $hold === null;
+
         // The bridge may retry the same question; the same answer comes back.
-        if ($log->asterisk_id === $aid && $hold && in_array($log->state, CallLog::ACTIVE, true)) {
+        if ($log->asterisk_id === $aid && in_array($log->state, CallLog::ACTIVE, true)) {
             return $this->allowPayload($log, $hold);
         }
 
@@ -217,11 +230,21 @@ class CallService
         if (PbxPhone::norm($in['dest'] ?? null) !== $log->phone) {
             return $deny('wrong_number');
         }
-        if ((int) $log->staff_id !== (int) $seat->user_id || $this->s->seatUserId($biz) !== (int) $seat->user_id) {
-            return $deny('not_seat');
-        }
-        if (! $hold || $hold->state !== 'held') {
-            return $deny('no_hold');
+        if ($adminFree) {
+            // The caller on the row is the admin himself, or the
+            // shop's seat holder (admin working through view-as).
+            $staffIsAdmin = $log->staff_id
+                && (bool) User::whereKey($log->staff_id)->value('is_platform_admin');
+            if (! $staffIsAdmin && (int) $log->staff_id !== (int) $seat->user_id) {
+                return $deny('not_seat');
+            }
+        } else {
+            if ((int) $log->staff_id !== (int) $seat->user_id || $this->s->seatUserId($biz) !== (int) $seat->user_id) {
+                return $deny('not_seat');
+            }
+            if ($hold->state !== 'held') {
+                return $deny('no_hold');
+            }
         }
 
         // One-time: binding the line and burning the token in a single guarded update.
@@ -233,11 +256,12 @@ class CallService
         return $this->allowPayload($log->fresh(), $hold);
     }
 
-    private function allowPayload(CallLog $log, CallBalanceHold $hold): array
+    private function allowPayload(CallLog $log, ?CallBalanceHold $hold): array
     {
         return [
             'allow' => true,
-            'max_sec' => min((int) $hold->seconds, $this->s->maxCallSec()),
+            // No hold = admin call: same 1800s ceiling startHuman gave it.
+            'max_sec' => min($hold ? (int) $hold->seconds : 1800, $this->s->maxCallSec()),
             'caller_id' => $this->s->trunkNumber(),
             'dest' => $log->phone,
             'call_log_id' => (int) $log->id,

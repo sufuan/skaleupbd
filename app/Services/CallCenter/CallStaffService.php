@@ -79,7 +79,8 @@ class CallStaffService
 
     public function addStaff(int $businessId, int $userId, ?string $rawPhone, ?User $actor = null): CallStaff
     {
-        if (! $this->setup->isStepUnlocked($businessId, 3)) {
+        $isAdmin = (bool) $actor?->isPlatformAdmin();
+        if (! $isAdmin && ! $this->setup->isStepUnlocked($businessId, 3)) {
             throw new DomainException(__('Opens after the previous step'));
         }
 
@@ -88,15 +89,19 @@ class CallStaffService
             throw ValidationException::withMessages(['phone' => __('Enter a valid 11 digit number')]);
         }
 
-        $hrmUser = User::where('business_id', $businessId)
-            ->where('is_platform_admin', false)
-            ->where(fn ($q) => $q->whereNull('staff_active')->orWhere('staff_active', true))
-            ->find($userId);
+        // The admin may also add HIMSELF (his own shop has no HRM
+        // users); everybody else must be an HRM user of this shop.
+        $hrmUser = ($isAdmin && $userId === (int) $actor->id)
+            ? $actor
+            : User::where('business_id', $businessId)
+                ->where('is_platform_admin', false)
+                ->where(fn ($q) => $q->whereNull('staff_active')->orWhere('staff_active', true))
+                ->find($userId);
         if (! $hrmUser) {
             throw ValidationException::withMessages(['user_id' => __('Pick a staff member from HRM')]);
         }
 
-        $staff = DB::transaction(function () use ($businessId, $hrmUser, $phone) {
+        $staff = DB::transaction(function () use ($businessId, $hrmUser, $phone, $isAdmin) {
             CallAccount::forBusiness($businessId);
             $account = CallAccount::where('business_id', $businessId)->lockForUpdate()->firstOrFail();
             $limit = max(1, (int) ($account->package?->staff_limit ?? 3));
@@ -105,7 +110,7 @@ class CallStaffService
                 ->where('is_active', true)
                 ->lockForUpdate()
                 ->count();
-            if ($activeCount >= $limit) {
+            if (! $isAdmin && $activeCount >= $limit) {
                 throw new DomainException(__('Staff limit reached. Upgrade your package for more.'));
             }
 

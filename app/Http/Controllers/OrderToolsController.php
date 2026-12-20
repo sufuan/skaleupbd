@@ -144,7 +144,8 @@ class OrderToolsController extends Controller
                 $order->logActivity('action', "Call logged by {$request->user()->name} - outcome: {$data['outcome']}", $request->user());
             }
         }
-        \Illuminate\Support\Facades\Cache::lock('pbx-money', 15)->block(8, function () use ($biz, $data, $request) {
+        // Admin-logged calls never debit a shop's call balance.
+        if (! $request->user()->isPlatformAdmin()) \Illuminate\Support\Facades\Cache::lock('pbx-money', 15)->block(8, function () use ($biz, $data, $request) {
             $balance = (float) $this->settings->bizGet($biz, "autocall.{$biz}.balance", "autocall.{$biz}.balance", 0);
             $this->settings->set("autocall.{$biz}.balance", max(0, $balance - (float) ($data['minutes'] ?? 1) * 1.0), $request->user()->id);
         });

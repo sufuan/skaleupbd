@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Business;
 use App\Models\CallAccount;
 use App\Models\CallEvidence;
 use App\Models\CallLog;
@@ -84,12 +83,11 @@ class CallCenterController extends Controller
 
     private function biz(Request $request): int
     {
-        $id = ShopContext::id($request);
-        if ($id <= 0 && $request->user()?->is_platform_admin) {
-            $id = (int) (Business::query()->min('id') ?? 0);
-        }
-
-        return $id;
+        // ShopContext already resolves the platform admin to his OWN
+        // shop outside view-as. The old fallback to the lowest
+        // business id could silently put admin calls/settings inside
+        // a real seller's shop - never do that.
+        return ShopContext::id($request);
     }
 
     private function requireOwner(Request $request, int $biz): void
@@ -110,17 +108,33 @@ class CallCenterController extends Controller
             ? CallPayment::where('business_id', $biz)->where('kind', 'renewal')->where('status', CallPayment::PENDING)->latest('id')->first()
             : null;
 
+        // Owner rule 2026-12-20: the platform admin is super admin.
+        // For HIM the shell never gates: dial pad shows and dials
+        // with no call package, no setup, no minutes, fee overdue
+        // or suspension notwithstanding - in his own shop and in a
+        // seller's through view-as. This is access only: no package
+        // row, balance or points are fabricated ('minutes' and
+        // 'package_name' stay the shop's real values, the Setup
+        // page's own 'setup'/'account' props stay real too, and
+        // admin-placed calls simply take no hold and charge 0).
+        // 'minutes_left' is deliberately not sent: the dial pad
+        // reads it only as a 0-minutes gate, and the real balance
+        // is 'minutes'.
+        $isAdmin = $user->isPlatformAdmin();
+
         return [
             'is_owner' => $isOwner,
+            'is_admin' => $isAdmin,
             'actor_id' => (int) $user->id,
             'actor_name' => $isOwner ? __('Owner') : (string) $user->name,
-            'setup_done' => $setup['done'],
-            'fee_overdue' => (bool) ($account?->fee_overdue ?? false),
+            'setup_done' => $isAdmin || $setup['done'],
+            'has_package' => $isAdmin || $pkg !== null,
+            'fee_overdue' => ! $isAdmin && (bool) ($account?->fee_overdue ?? false),
             'package_name' => $pkg?->name,
             'package_price' => $pkg && $pkg->price_monthly !== null ? (float) $pkg->price_monthly : null,
             'minutes' => $this->callBalance->minutes($biz),
-            'low_balance' => $this->callBalance->isLow($biz),
-            'block_reason' => $setup['done'] ? $this->callBlocker->messageForPostSetup($biz) : __('Finish call setup first'),
+            'low_balance' => ! $isAdmin && $this->callBalance->isLow($biz),
+            'block_reason' => $isAdmin ? null : ($setup['done'] ? $this->callBlocker->messageForPostSetup($biz) : __('Finish call setup first')),
             'telephony_mode' => $this->telephony->mode(),
             'payment_numbers' => $this->callConfig->paymentNumbers(),
             'pending_renewal' => $pendingRenewal ? $this->formatPayment($pendingRenewal) : null,
@@ -207,8 +221,13 @@ class CallCenterController extends Controller
             'available_numbers' => $availableNumbers,
             'install_fee' => $this->callConfig->installFee(),
             'shared_number' => $this->callConfig->sharedNumber(),
-            'staff' => $this->callStaff->activeList($biz),
-            'hrm_candidates' => $this->callStaff->hrmCandidates($biz),
+            'staff' => $staffList = $this->callStaff->activeList($biz),
+            // The admin can add himself (his own shop has no HRM users).
+            'hrm_candidates' => ($request->user()->isPlatformAdmin()
+                    && ! collect($staffList)->contains('user_id', (int) $request->user()->id))
+                ? [['id' => (int) $request->user()->id, 'name' => (string) $request->user()->name, 'role' => 'admin'],
+                    ...$this->callStaff->hrmCandidates($biz)]
+                : $this->callStaff->hrmCandidates($biz),
             'minute_packs' => $this->callConfig->minutePacks(),
             'rate' => $this->callConfig->perMinuteRate(),
             'pending_payments' => $pending,
@@ -447,7 +466,7 @@ class CallCenterController extends Controller
 
         $kind = (string) $request->input('kind', '');
         try {
-            $this->callPayments->submitPayment($biz, $kind, $request->all());
+            $this->callPayments->submitPayment($biz, $kind, $request->all(), $request->user());
         } catch (DomainException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -549,8 +568,8 @@ class CallCenterController extends Controller
 
         if ($request->has('auto_call_enabled')) {
             $enabled = $request->boolean('auto_call_enabled');
-            if ($enabled && $this->callBlocker->forBusiness($biz) !== null) {
-                return back()->with('error', $this->callBlocker->forBusiness($biz)['message']);
+            if ($enabled && ($block = $this->callBlocker->forBusiness($biz, $request->user())) !== null) {
+                return back()->with('error', $block['message']);
             }
             $updates['auto_call_enabled'] = $enabled;
             $this->settings->setLogged("autocall.{$biz}.enabled", $enabled, $request->user());
@@ -604,7 +623,7 @@ class CallCenterController extends Controller
             'order_ids.*' => ['integer'],
         ]);
 
-        $block = $this->callBlocker->forBusiness($biz);
+        $block = $this->callBlocker->forBusiness($biz, $request->user());
         if ($block !== null) {
             return back()->with('error', $block['message']);
         }
@@ -614,7 +633,7 @@ class CallCenterController extends Controller
         if ($validCount === 0) {
             return back()->with('error', __('No orders waiting'));
         }
-        if ($this->callBalance->minutes($biz) < $validCount) {
+        if (! $request->user()->isPlatformAdmin() && $this->callBalance->minutes($biz) < $validCount) {
             return back()->with('error', __('Not enough balance'));
         }
 
@@ -834,7 +853,9 @@ class CallCenterController extends Controller
         $this->requireOwner($request, $biz);
         $actor = $request->user();
         $owner = User::where('business_id', $biz)->where('is_owner', true)->first()
-            ?? (isset($actor->business_id) && (int) $actor->business_id === $biz ? $actor : null);
+            ?? (isset($actor->business_id) && (int) $actor->business_id === $biz ? $actor : null)
+            // The admin's own shop has no owner user row; he is it.
+            ?? ($actor->isPlatformAdmin() ? $actor : null);
         abort_unless($owner !== null, 422);
 
         $number = $this->pbxSettings->trunkNumber();
@@ -861,7 +882,7 @@ class CallCenterController extends Controller
         $this->requireOwner($request, $biz);
         $data = $request->validate(['package' => ['required', 'string', 'max:30']]);
         try {
-            app(PaymentClaimService::class)->createCallMinutesClaim($biz, $data['package']);
+            app(PaymentClaimService::class)->createCallMinutesClaim($biz, $data['package'], $request->user());
         } catch (DomainException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -898,7 +919,11 @@ class CallCenterController extends Controller
             'ring_mode' => ['required', 'in:together,one_by_one'],
         ]);
         if (! empty($data['staff_id'])) {
-            abort_unless(User::where('business_id', $biz)->whereKey($data['staff_id'])->exists(), 422);
+            abort_unless(
+                ($request->user()->isPlatformAdmin() && (int) $data['staff_id'] === (int) $request->user()->id)
+                || User::where('business_id', $biz)->whereKey($data['staff_id'])->exists(),
+                422
+            );
         }
         $number = trim((string) ($data['number'] ?? ''));
         if ($number !== '' && $number !== $this->pbxSettings->trunkNumber()) {
@@ -1008,7 +1033,11 @@ class CallCenterController extends Controller
         $config = $isSeat ? $this->seats->phoneConfig($biz, $user) : null;
 
         if ($config === null && $user->is_platform_admin) {
-            if ($this->pbxSettings->seatUserId($biz) === null) {
+            // Only create a seat when the shop has NONE. ensure() on a
+            // seat row held by someone else ROTATES it - the admin
+            // opening his phone must never break the seller's seat
+            // credentials just because the staff_id setting is empty.
+            if ($biz > 0 && ! \App\Models\PbxSeat::where('business_id', $biz)->exists()) {
                 $this->seats->ensure($biz, (int) $user->id);
             }
             $config = $this->seats->phoneConfigForShop($biz, (string) $user->name);

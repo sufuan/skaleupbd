@@ -58,7 +58,7 @@ class SipBridgeProvider implements TelephonyProvider
 
     public function startOutboundCall(User $actor, int $businessId, string $toNumber, array $context = []): array
     {
-        $block = $this->blocker->forBusiness($businessId);
+        $block = $this->blocker->forBusiness($businessId, $actor);
         if ($block !== null) {
             throw new DomainException($block['message']);
         }
@@ -146,7 +146,7 @@ class SipBridgeProvider implements TelephonyProvider
 
     public function testCall(int $businessId, User $actor): array
     {
-        if (! $this->setup->isStepUnlocked($businessId, 5)) {
+        if (! $actor->isPlatformAdmin() && ! $this->setup->isStepUnlocked($businessId, 5)) {
             throw new DomainException(__('Opens after the previous step'));
         }
         if (! $this->pbx->bridgeConfigured()) {
@@ -161,7 +161,7 @@ class SipBridgeProvider implements TelephonyProvider
 
     public function runAutoBatch(int $businessId, array $orderIds, User $actor): array
     {
-        $block = $this->blocker->forBusiness($businessId);
+        $block = $this->blocker->forBusiness($businessId, $actor);
         if ($block !== null) {
             throw new DomainException($block['message']);
         }

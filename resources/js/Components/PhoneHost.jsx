@@ -23,10 +23,12 @@ import { router } from '@inertiajs/react';
  * - Timer counts ONLY after call is answered.
  */
 export default function PhoneHost() {
-    const urlNow = (typeof window !== 'undefined' && window.location.pathname) || '';
-    if (urlNow.startsWith('/admin')) {
-        return null;
-    }
+    // Owner rule 2026-12-20: the platform admin keeps his dial pad
+    // on platform/admin pages too, so /admin is no longer excluded.
+    // AppLayout still keeps this host off /call-center, where the
+    // Call Center shell renders its own phone (no duplicates). The
+    // FAB itself still needs a real SIP config (st.ready) - with no
+    // PBX bridge configured nothing fake is shown.
     return <PhoneHostInner />;
 }
 

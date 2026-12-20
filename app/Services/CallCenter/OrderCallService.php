@@ -196,6 +196,7 @@ class OrderCallService
      *   answered: bool,
      *   recording_url?: string|null,
      *   already_settled_by_engine?: bool,
+   *   free_call?: bool,
      *   auto_confirm?: bool
      * }  $payload
      */
@@ -218,8 +219,19 @@ class OrderCallService
         $alreadySettled = (bool) ($payload['already_settled_by_engine'] ?? false)
             || CallBalanceHold::where('call_log_id', $callLogId)->where('state', 'settled')->exists();
 
+        // Owner rule 2026-12-20: a call the PLATFORM ADMIN placed
+        // (or any outbound call in his own shop) is free - no hold
+        // was taken, no minutes are debited, and the evidence says
+        // 0 charged instead of inventing a charge. In view-as this
+        // also means the seller never pays for the admin's calls.
+        // Seller/staff/auto calls in a seller shop bill as before.
+        $callerId = ! empty($payload['user_id']) ? (int) $payload['user_id'] : null;
+        $freeCall = (bool) ($payload['free_call'] ?? false)
+            || \App\Support\ShopContext::isAdminShop($businessId)
+            || ($callerId !== null && (bool) User::whereKey($callerId)->value('is_platform_admin'));
+
         $chargedMinutes = 0;
-        if ($billableMinutes > 0) {
+        if ($billableMinutes > 0 && ! $freeCall) {
             $chargedMinutes = $alreadySettled
                 ? $billableMinutes
                 : $this->balance->debitMinutes($businessId, $billableMinutes);

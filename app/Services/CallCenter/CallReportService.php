@@ -163,7 +163,7 @@ class CallReportService
                 'late' => $lateCount,
                 'with_owner' => $ownerCount,
                 'minutes' => $minutes,
-                'low_balance' => $minutes < 30,
+                'low_balance' => ! $owner->isPlatformAdmin() && $minutes < 30,
                 'callbacks_due' => count($missed),
             ],
             'hours' => $hours,

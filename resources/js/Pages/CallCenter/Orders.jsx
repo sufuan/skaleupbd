@@ -72,7 +72,7 @@ function AutoCallTab({ auto, orders }) {
             notify(shell.block_reason, true);
             return;
         }
-        if (shell.minutes < selectedIds.length) {
+        if (!shell.is_admin && shell.minutes < selectedIds.length) {
             notify(t('Not enough balance'), true);
             return;
         }

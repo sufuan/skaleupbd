@@ -68,6 +68,14 @@ class CallLogEvidenceObserver
             'answered' => $answered,
             'recording_url' => $log->recording_path ? "/call-center/call/{$log->id}/recording" : null,
             'already_settled_by_engine' => $alreadySettledByEngine,
+            // Admin-placed engine calls take no balance hold (a
+            // seller human/auto call always has one, and reaches
+            // Asterisk); admin auto calls also stamp the admin as
+            // staff_id. Either way the evidence must charge 0.
+            'free_call' => $direction === 'out' && (
+                (! $log->hold_id && $log->asterisk_id && in_array($log->source, ['human', 'auto'], true))
+                || ($log->staff_id && (bool) \App\Models\User::whereKey($log->staff_id)->value('is_platform_admin'))
+            ),
             'auto_confirm' => $autoConfirm,
             ]);
         } catch (\Throwable $e) {

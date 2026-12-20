@@ -301,7 +301,7 @@ function Step2Numbers({ account, availableNumbers, installFee, pending, rejected
 }
 
 function Step3Staff({ staff, hrmCandidates, limit, setupDone, onNextStep }) {
-    const { notify } = useCallCenter();
+    const { notify, shell } = useCallCenter();
     const [userId, setUserId] = useState('');
     const [phone, setPhone] = useState('');
     const [err, setErr] = useState('');
@@ -324,7 +324,7 @@ function Step3Staff({ staff, hrmCandidates, limit, setupDone, onNextStep }) {
         ? orderIds.map((id) => staff.find((s) => s.id === id)).filter(Boolean)
         : staff;
 
-    const full = staff.length >= limit;
+    const full = !shell?.is_admin && staff.length >= limit;
 
     const changeRingMode = (nextMode) => {
         setRingMode(nextMode);
@@ -826,6 +826,7 @@ export default function Setup({
     }, [openOverride, prevStaffLenFound, setup.done]);
 
     const isUnlocked = (stepNo) => {
+        if (shell.is_admin) return true;
         for (let i = 0; i < stepNo - 1; i++) {
             if (!setup.steps[i]) return false;
         }
@@ -978,7 +979,17 @@ export default function Setup({
                                     ) : (
                                         <div className="cc2-stt">
                                             <b className="cc2-mut">{titles[n - 1]}</b>
-                                            <span className="cc2-mut cc2-sm">{t('Opens after the previous step')}</span>
+                                            {shell.is_admin ? (
+                                                <button
+                                                    type="button"
+                                                    className="cc2-link cc2-sm"
+                                                    onClick={() => setOpenOverride(n)}
+                                                >
+                                                    {t('Change')}
+                                                </button>
+                                            ) : (
+                                                <span className="cc2-mut cc2-sm">{t('Opens after the previous step')}</span>
+                                            )}
                                         </div>
                                     )}
                                 </div>

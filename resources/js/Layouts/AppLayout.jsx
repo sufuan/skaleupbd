@@ -157,7 +157,7 @@ function isItemActive(item, current, pageUrl, winHref) {
 // carry a badgeKey into the counts object). A parent with children shows
 // the SUM of its own + its children's counts, but only while collapsed —
 // once the dropdown opens, the badge moves down to the owning child.
-function NavGroup({ item, current, winHref, rail, open, onToggle }) {
+function NavGroup({ item, groupId, current, winHref, rail, open, onToggle }) {
     const page = usePage();
     const pageProps = page.props;
     const counts = useContext(CountsContext);
@@ -202,7 +202,7 @@ function NavGroup({ item, current, winHref, rail, open, onToggle }) {
             <button
                 type="button"
                 className={`nav-item nav-item-btn ${open ? 'open' : ''} ${active ? 'act' : ''}`}
-                onClick={() => onToggle(item.label)}
+                onClick={() => onToggle(groupId)}
                 aria-expanded={open}
                 title={rail ? labelText : undefined}
             >
@@ -510,11 +510,16 @@ export default function AppLayout({ children }) {
     })();
 
     // Find the single active dropdown group (if the current page lives inside one).
+    // Groups are keyed by section + label + href, not label alone:
+    // the admin sidebar has TWO "Call Center" groups (platform
+    // /admin/call-center and the shop one) and two Settings groups,
+    // and a label-only accordion opened both at once.
+    const navGroupId = (gi, it) => `${gi}|${it.label}|${it.href || ''}`;
     const activeGroupLabel = (() => {
-        for (const g of navGroups) {
-            for (const it of g.items) {
+        for (let gi = 0; gi < navGroups.length; gi++) {
+            for (const it of navGroups[gi].items) {
                 if (it.children && it.children.length > 0 && isItemActive(it, current, url, winHref).active) {
-                    return it.label;
+                    return navGroupId(gi, it);
                 }
             }
         }
@@ -684,12 +689,13 @@ export default function AppLayout({ children }) {
                             {group.sec && <div className="nav-sec">{t(group.sec).toUpperCase()}</div>}
                             {group.items.map((item) => (
                                 <NavGroup
-                                    key={item.label}
+                                    key={navGroupId(gi, item)}
                                     item={item}
+                                    groupId={navGroupId(gi, item)}
                                     current={current}
                                     winHref={winHref}
                                     rail={effectiveRail}
-                                    open={openGroup === item.label}
+                                    open={openGroup === navGroupId(gi, item)}
                                     onToggle={handleToggleGroup}
                                 />
                             ))}
@@ -889,7 +895,7 @@ export default function AppLayout({ children }) {
             {searchOpen && <SearchModal close={() => setSearchOpen(false)} index={searchIndex} />}
             {askOpen && <AskDrawer close={() => setAskOpen(false)} />}
             <ConfirmHost />
-            {!firstTimeLocked && shellContext !== 'platform' && !current.startsWith('/call-center') && !current.startsWith('/admin') && <PhoneHost />}
+            {!firstTimeLocked && !current.startsWith('/call-center') && <PhoneHost />}
             {bookingDone && (
                 <div className="overlay ord-booking-overlay" role="presentation">
                     <div
