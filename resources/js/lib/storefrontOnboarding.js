@@ -103,6 +103,8 @@ export function buildAdaptiveStorefrontMenu(mode = 'builder', serverMenu = null)
     if (Array.isArray(serverMenu) && serverMenu.length > 0) {
         const SF_LBL = {
             overview: ['Overview', '/storefront'],
+            wizard: ['Create Wizard', '/storefront/wizard'],
+            edit: ['Edit Store', '/storefront/edit'],
             pages: ['My Pages', '/storefront/pages'],
             settings: ['Store Settings', '/storefront/settings'],
             connect: ['Connect Website', '/storefront/connect'],

@@ -78,8 +78,10 @@ class StorefrontBuilderWiringTest extends TestCase
         $this->actingAs($admin)->get('/storefront')->assertOk()
             ->assertInertia(fn ($p) => $p->where('rootEditUrl', '/storefront/pages/'.$root->id.'/edit'));
         $this->actingAs($admin)->get('/storefront/pages/'.$root->id.'/edit')->assertOk();
-        // Wizard no longer loops into an empty pages screen.
-        $this->actingAs($admin)->get('/storefront/wizard')->assertRedirect('/storefront/pages');
+        // Owner rule 2026-12-20: the Create Wizard always opens,
+        // prefilled, even though the admin shop already exists.
+        $this->actingAs($admin)->get('/storefront/wizard')->assertOk()
+            ->assertInertia(fn ($p) => $p->component('Storefront/Wizard'));
     }
 
     public function test_create_page_accepts_all_templates_and_crud(): void

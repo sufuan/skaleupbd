@@ -602,6 +602,7 @@ class RouteRegistry
         'storefront.state' => ['shop', 'storefront', 'view'],
         'storefront.publish' => ['shop', 'storefront', 'edit'],
         'storefront.unpublish' => ['shop', 'storefront', 'edit'],
+        'storefront.edit' => ['shop', 'storefront', 'view'],
         'storefront.wizard' => ['shop', 'storefront', 'view'],
         'storefront.onboarding.save' => ['shop', 'storefront', 'edit'],
         'storefront.wizard.publish' => ['shop', 'storefront', 'edit'],

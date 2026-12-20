@@ -1151,20 +1151,25 @@ class StorefrontService
         $hasStore = $sf !== null && $sf->hasStore();
         $mode = $sf?->mode() ?? 'hosted';
         $suspended = $sf !== null && $sf->status === 'taken_down';
+        // Owner rule (2026-12-20): admin always gets the Create
+        // Wizard; a seller whose store exists gets Edit Store instead,
+        // never the wizard again.
+        $admin = (bool) auth()->user()?->isPlatformAdmin();
+        $created = $sf !== null && ! empty($sf->subdomain);
         $menu = [];
-        if ($suspended) {
+        if ($suspended && ! $admin) {
             $menu = ['overview'];
         } elseif ($hasStore) {
-            $menu = ['overview', 'pages', 'settings'];
+            $menu = ['overview', ($admin || ! $created) ? 'wizard' : 'edit', 'pages', 'settings'];
         } elseif ($mode === 'connect') {
-            $menu = ['overview', 'connect'];
+            $menu = ['overview', 'wizard', 'connect'];
         } else {
             // No store yet and no path chosen: the Overview child is
             // the door to the wizard / path choice. Never return an
             // empty menu for this state - the shell renders an empty
             // children list as a toggle that opens onto nothing, and
             // a new seller would have no sidebar path to the wizard.
-            $menu = ['overview'];
+            $menu = ['overview', 'wizard'];
         }
 
         return [
@@ -1188,10 +1193,20 @@ class StorefrontService
     public function wizardPublish(int $businessId, array $payload): array
     {
         $sf = $this->ensureFor($businessId);
-        if (! empty($sf->subdomain)) {
-            return ['ok' => false, 'error' => 'Your shop already has its link. It cannot be changed.'];
+        // Owner rule (2026-12-20): a seller whose store exists never
+        // uses the wizard again (Edit Store instead). The platform
+        // admin always can: in his own panel a new name/link/design
+        // creates his new store; in a seller's shop (view-as) it
+        // updates that shop on its same link.
+        $existing = ! empty($sf->subdomain);
+        $admin = (bool) auth()->user()?->isPlatformAdmin();
+        if ($existing && ! $admin) {
+            return ['ok' => false, 'error' => 'Your store is already created. Use Edit Store to change everything.'];
         }
-        if (! $this->lockExempt($businessId) && ! $this->hasPaid($businessId)) {
+        if ($sf->status === 'taken_down' && ! auth()->user()?->isPlatformAdmin()) {
+            return ['ok' => false, 'error' => 'Your storefront has been taken down by platform review. Please contact support to restore access.'];
+        }
+        if (! $existing && ! $this->lockExempt($businessId) && ! $this->hasPaid($businessId)) {
             return ['ok' => false, 'error' => 'Your shop unlocks after your first pack payment is confirmed. Buy a points pack first.'];
         }
         // No agree tick: the owner's builder design has no such
@@ -1206,6 +1221,9 @@ class StorefrontService
         }
         $template = in_array($payload['template'] ?? '', self::TEMPLATES, true) ? $payload['template'] : 'store';
         $slug = strtolower(trim((string) ($payload['slug'] ?? '')));
+        if ($existing && $slug !== $sf->subdomain && ! \App\Support\ShopContext::isAdminShop($businessId)) {
+            return ['ok' => false, 'error' => 'Your shop link is already set and cannot be changed. Only one subdomain will be applied.'];
+        }
         $avail = $this->availability($slug, $businessId);
         if ($avail['state'] !== 'available') {
             return ['ok' => false, 'error' => $avail['message'], 'suggestions' => $this->slugSuggestions($slug, $businessId)];
@@ -1223,8 +1241,11 @@ class StorefrontService
             $logo = null;
         }
 
+        if ($existing && $slug !== $sf->subdomain) {
+            Cache::forget('sfhost:'.$sf->subdomain.'.'.$this->platformDomain()); // admin's old link
+        }
         try {
-            $page = \Illuminate\Support\Facades\DB::transaction(function () use ($sf, $name, $template, $slug, $color, $logo, $payload) {
+            $page = \Illuminate\Support\Facades\DB::transaction(function () use ($sf, $name, $template, $slug, $color, $logo, $payload, $existing) {
                 $b = (array) $sf->branding;
                 $b['display_name'] = $name;
                 $b['theme_color'] = $color;
@@ -1233,9 +1254,11 @@ class StorefrontService
                 }
                 $sf->branding = $b;
                 $sf->subdomain = $slug;
-                $settings = (array) $sf->settings;
-                $settings['mode'] = 'hosted';
-                $sf->settings = $settings;
+                if (! $existing) {
+                    $settings = (array) $sf->settings;
+                    $settings['mode'] = 'hosted';
+                    $sf->settings = $settings;
+                }
                 $sf->status = 'published';
                 $sf->published_at = now();
                 $sf->unpublished_reason = null;
@@ -1247,17 +1270,23 @@ class StorefrontService
                 if (is_array($payload['design'] ?? null)) {
                     $this->applyDesignSetup($sf, $blocks['design'] ?? []);
                 }
-                $page = $sf->pages()->create([
-                    'business_id' => $sf->business_id,
-                    'name' => $name,
-                    'slug' => null,
-                    'template' => $template,
-                    'status' => 'live',
-                    'draft_blocks' => $blocks,
-                    'published_blocks' => $blocks,
-                    'published_at' => now(),
-                    'sort' => 0,
-                ]);
+                $page = $sf->rootPage();
+                if ($page) {
+                    $page->fill(['name' => $name, 'template' => $template, 'status' => 'live',
+                        'draft_blocks' => $blocks, 'published_blocks' => $blocks, 'published_at' => now()])->save();
+                } else {
+                    $page = $sf->pages()->create([
+                        'business_id' => $sf->business_id,
+                        'name' => $name,
+                        'slug' => null,
+                        'template' => $template,
+                        'status' => 'live',
+                        'draft_blocks' => $blocks,
+                        'published_blocks' => $blocks,
+                        'published_at' => now(),
+                        'sort' => 0,
+                    ]);
+                }
                 \App\Models\StorefrontOnboarding::where('business_id', $sf->business_id)->delete();
 
                 return $page;

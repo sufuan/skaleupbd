@@ -559,6 +559,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/storefront/publish', [\App\Http\Controllers\StorefrontController::class, 'publish'])->name('storefront.publish');
     Route::post('/storefront/unpublish', [\App\Http\Controllers\StorefrontController::class, 'unpublish'])->name('storefront.unpublish');
     // Wizard
+    Route::get('/storefront/edit', [\App\Http\Controllers\StorefrontController::class, 'editStore'])->name('storefront.edit');
     Route::get('/storefront/wizard', [\App\Http\Controllers\StorefrontController::class, 'wizard'])->name('storefront.wizard');
     Route::post('/storefront/onboarding', [\App\Http\Controllers\StorefrontController::class, 'saveOnboarding'])->name('storefront.onboarding.save');
     Route::post('/storefront/wizard/publish', [\App\Http\Controllers\StorefrontController::class, 'wizardPublish'])->name('storefront.wizard.publish');

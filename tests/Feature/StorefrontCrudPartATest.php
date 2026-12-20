@@ -95,13 +95,13 @@ class StorefrontCrudPartATest extends TestCase
         $this->actingAs($user)->get('/storefront')->assertRedirect('/storefront/wizard');
         $this->actingAs($user)->getJson('/storefront/state')->assertOk()
             ->assertJson(['hasStore' => false, 'mode' => 'hosted', 'suspended' => false,
-                'hasPaid' => true, 'menu' => ['overview'], 'subdomain' => null]);
+                'hasPaid' => true, 'menu' => ['overview', 'wizard'], 'subdomain' => null]);
 
         // Door 2 chosen, still no store: overview renders (connect case).
         $this->actingAs($user)->postJson('/storefront/onboarding',
             ['step' => 0, 'payload' => ['has_website' => true]])->assertOk();
         $this->actingAs($user)->getJson('/storefront/state')->assertOk()
-            ->assertJson(['hasStore' => false, 'mode' => 'connect', 'menu' => ['overview', 'connect']]);
+            ->assertJson(['hasStore' => false, 'mode' => 'connect', 'menu' => ['overview', 'wizard', 'connect']]);
         $this->actingAs($user)->get('/storefront')->assertOk()
             ->assertInertia(fn ($p) => $p->component('Storefront/Overview')->where('state.mode', 'connect'));
 
@@ -111,7 +111,7 @@ class StorefrontCrudPartATest extends TestCase
         $this->actingAs($user)->post('/storefront/pages', ['name' => 'Eid Offer', 'template' => 'offer']);
         $root = $sf->rootPage();
         $this->actingAs($user)->getJson('/storefront/state')->assertOk()
-            ->assertJson(['hasStore' => true, 'menu' => ['overview', 'pages', 'settings'],
+            ->assertJson(['hasStore' => true, 'menu' => ['overview', 'edit', 'pages', 'settings'],
                 'subdomain' => 'shop-'.$biz->id]);
         $this->actingAs($user)->get('/storefront')->assertOk()
             ->assertInertia(fn ($p) => $p->component('Storefront/Overview')
@@ -285,8 +285,9 @@ class StorefrontCrudPartATest extends TestCase
             ->assertInertia(fn ($p) => $p->component('Storefront/Published')
                 ->where('rootEditUrl', '/storefront/pages/'.$root->id.'/edit')
                 ->where('design.theme', 'noksha')->where('products.0.name', 'Real Kurti'));
-        // The wizard is done with him, and the link can never be re-claimed.
-        $this->actingAs($user)->get('/storefront/wizard')->assertRedirect('/storefront/pages');
+        // Owner rule 2026-12-20: a seller whose store exists never
+        // sees the wizard again - Edit Store instead.
+        $this->actingAs($user)->get('/storefront/wizard')->assertRedirect('/storefront/edit');
         $this->actingAs($user)->post('/storefront/wizard/publish', [
             'template' => 'store', 'name' => 'Second Shop', 'color' => '#411550', 'slug' => 'second-'.$biz->id,
         ])->assertSessionHas('error');
@@ -965,8 +966,10 @@ class StorefrontCrudPartATest extends TestCase
         ]])->assertSessionHas('success');
         $this->actingAs($admin)->getJson('/storefront/availability?slug=some-free-name')
             ->assertOk()->assertJson(['state' => 'available']);
-        // His link is already set, so the wizard and a re-claim stay shut.
-        $this->actingAs($admin)->get('/storefront/wizard')->assertRedirect('/storefront/pages');
+        // His link is already set, but the wizard still opens prefilled
+        // (owner rule 2026-12-20); a re-claim of another link stays shut.
+        $this->actingAs($admin)->get('/storefront/wizard')->assertOk()
+            ->assertInertia(fn ($p) => $p->component('Storefront/Wizard'));
         $this->actingAs($admin)->post('/storefront/subdomain', ['subdomain' => 'admin-new-name'])
             ->assertSessionHas('error');
 

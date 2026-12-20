@@ -445,11 +445,23 @@ class StorefrontController extends Controller
 
     // ------------------------------------------------------------- wizard
 
+    /** Edit Store: the one door a seller with a store edits through. */
+    public function editStore(Request $request)
+    {
+        $sf = $this->sf($request);
+
+        return redirect($this->rootEditUrl($sf) ?? '/storefront/pages');
+    }
+
     public function wizard(Request $request)
     {
         $sf = $this->sf($request);
-        if (! empty($sf->subdomain)) {
-            return redirect('/storefront/pages');
+        // Owner rule (2026-12-20): the platform ADMIN's Create Wizard
+        // always shows and opens, anytime, and can create a new store.
+        // A SELLER whose store is already created never sees the wizard
+        // again - he lands on Edit Store and edits everything there.
+        if (! empty($sf->subdomain) && ! $request->user()?->isPlatformAdmin()) {
+            return redirect('/storefront/edit');
         }
         $ob = \App\Models\StorefrontOnboarding::firstOrCreate(['business_id' => $sf->business_id], ['step' => 0, 'payload' => []]);
         // The name step starts filled with the name the shop already
@@ -461,10 +473,24 @@ class StorefrontController extends Controller
             $shopName = (string) (\App\Models\Business::where('id', $sf->business_id)->value('name') ?? '');
         }
 
+        // Prefill only what a saved draft has not already chosen:
+        // a half-finished edit is never overwritten by the live shop.
+        $root = $sf->rootPage();
+        $payload = (array) $ob->payload;
+        foreach (array_filter([
+            'name' => $shopName,
+            'slug' => $sf->subdomain,
+            'color' => $branding['theme_color'] ?? null,
+            'template' => $root?->template,
+            'design' => $root?->draft_blocks['design'] ?? $root?->published_blocks['design'] ?? null,
+        ]) as $key => $value) {
+            $payload[$key] ??= $value;
+        }
+
         return Inertia::render('Storefront/Wizard', [
             'sf' => $this->view($request, $sf),
             'shopName' => $shopName,
-            'onboarding' => ['step' => (int) $ob->step, 'payload' => (array) $ob->payload],
+            'onboarding' => ['step' => (int) $ob->step, 'payload' => $payload],
             'presetColors' => StorefrontService::PRESET_COLORS,
             'state' => $this->svc->menuState($sf->business_id),
             'products' => $this->builderProducts($sf),
