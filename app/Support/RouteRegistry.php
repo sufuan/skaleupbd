@@ -67,6 +67,7 @@ class RouteRegistry
         'sf.report' => ['public'],
         'sf.report.store' => ['public'],
         'sf.page' => ['public'],
+        'simulation.shop' => ['public'],
         // Machine endpoints (API key / provider signature checked in
         // the controllers; no session permission applies).
         'api.external.orders' => ['public'],

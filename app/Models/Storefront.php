@@ -90,6 +90,12 @@ class Storefront extends Model
         if (! $this->subdomain) {
             return null;
         }
+        // Simulation has no wildcard shop subdomains, so the shop
+        // opens on the simulation domain itself (/shop/<slug>) -
+        // same public shop code, no 404. Production unchanged.
+        if (config('simulation.enabled')) {
+            return url('/shop/'.$this->subdomain);
+        }
         $scheme = str_ends_with(config('storefront.domain'), '.test') ? 'http' : 'https';
 
         return $scheme.'://'.$this->subdomain.'.'.config('storefront.domain');
@@ -97,7 +103,7 @@ class Storefront extends Model
 
     public function customDomainUrl(): ?string
     {
-        if (! $this->custom_domain || $this->domain_status !== 'active') {
+        if (config('simulation.enabled') || ! $this->custom_domain || $this->domain_status !== 'active') {
             return null;
         }
 

@@ -18,7 +18,9 @@ class FinancePlatformAdminTest extends TestCase
         $admin = User::factory()->create(['is_platform_admin' => true, 'business_id' => null]);
 
         $this->actingAs($admin)->get('/finance')->assertOk();
-        $this->assertSame(0, FinanceCategory::count());
+        // Admin works in his OWN shop (2026-12-20), so its defaults exist.
+        $own = \App\Models\Business::where('public_id', \App\Support\ShopContext::ADMIN_SHOP)->value('id');
+        $this->assertSame(FinanceCategory::count(), FinanceCategory::where('business_id', $own)->count());
     }
 
     public function test_ensure_categories_ignores_missing_business(): void

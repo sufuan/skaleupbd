@@ -210,16 +210,16 @@ class ViewAsFullAccessTest extends TestCase
         $this->assertSame(1, PbxSeat::where('business_id', $this->biz->id)->count());
     }
 
-    public function test_admin_without_a_shop_in_scope_is_still_refused(): void
+    public function test_admin_without_view_as_works_in_his_own_shop(): void
     {
-        // No view-as entered: the shop-scoped saves keep refusing a
-        // platform admin, exactly as before (his scope is the
-        // platform's own surfaces).
+        // Owner 2026-12-20: no view-as = admin's OWN shop, never refused,
+        // and the seller's shop is untouched.
         $this->actingAs($this->admin)->post('/settings/templates', [
             'reminder' => 'Reminder',
             'advance' => 'Advance',
             'invoice_template' => 't80',
             'slip_template' => 'label',
-        ])->assertForbidden();
+        ])->assertRedirect();
+        $this->assertNotNull(\App\Models\Business::where('public_id', \App\Support\ShopContext::ADMIN_SHOP)->first());
     }
 }

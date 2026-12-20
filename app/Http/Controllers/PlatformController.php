@@ -46,7 +46,7 @@ class PlatformController extends Controller
     public function sellers(Request $request): Response
     {
         $q = trim((string) $request->query('q', ''));
-        $sellers = Business::orderBy('name')
+        $sellers = Business::where('public_id', '!=', \App\Support\ShopContext::ADMIN_SHOP)->orderBy('name')
             ->when($q !== '', fn ($x) => $x->where(fn ($w) => $w->where('name', 'like', "%{$q}%")->orWhere('phone', 'like', "%{$q}%")->orWhere('owner_name', 'like', "%{$q}%")))
             ->get()->map(fn ($b) => $this->sellerRow($b));
 

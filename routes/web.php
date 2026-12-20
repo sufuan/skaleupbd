@@ -718,6 +718,18 @@ if (config('simulation.enabled')) {
             \App\Http\Middleware\StoreSetupGate::class,
         ])
         ->name('simulation.switch');
+    // Shop subdomains do not exist in simulation, so a shop opens
+    // here: /shop/<slug>[/...] = the same public shop code.
+    Route::any('/shop/{slug}/{path?}', [\App\Http\Controllers\SimulationShopController::class, 'show'])
+        ->where('slug', '[a-z0-9][a-z0-9-]*')->where('path', '.*')
+        ->withoutMiddleware([
+            \App\Http\Middleware\PermissionGate::class,
+            \App\Http\Middleware\CheckInGate::class,
+            \App\Http\Middleware\TokenGate::class,
+            \App\Http\Middleware\SellerApprovalGate::class,
+            \App\Http\Middleware\StoreSetupGate::class,
+        ])
+        ->name('simulation.shop');
 }
 
 // M18: storefront page slugs (/{page-slug}) on tenant hosts are

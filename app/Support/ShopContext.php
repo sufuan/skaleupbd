@@ -42,6 +42,9 @@ class ShopContext
 
     public const SESSION_ADMIN = 'view_as.admin_id';
 
+    /** The platform admin's OWN shop (owner rule 2026-12-20). */
+    public const ADMIN_SHOP = 'scalenow-admin';
+
     /** Idle view lifetime in seconds (12 hours, sliding, owner rule 2026-12-10). */
     public const TTL = 43200;
 
@@ -145,9 +148,46 @@ class ShopContext
             return (int) $request->attributes->get('shop_context.id');
         }
 
-        $id = self::viewingAs($request) ?? (int) ($request->user()?->business_id ?? 0);
+        $user = $request->user();
+        $id = self::viewingAs($request) ?? (int) ($user?->business_id ?? 0);
+        // Owner rule 2026-12-20: admin has ALL seller menus working
+        // DIRECTLY plus the extra admin Overview - no "choose a shop",
+        // no 403. Outside view-as he works in his OWN shop (created
+        // once, never a seller's shop, so nothing he does here can
+        // touch a seller); view-as still enters any seller shop.
+        if ($id <= 0 && $user?->isPlatformAdmin()) {
+            $id = self::adminShopId();
+        }
         $request->attributes->set('shop_context.id', $id);
 
         return $id;
+    }
+
+    /** Admin's own shop id, creating + provisioning it once. */
+    public static function adminShopId(): int
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('businesses')) {
+            return 0;
+        }
+        $biz = Business::where('public_id', self::ADMIN_SHOP)->first();
+        if (! $biz) {
+            $biz = Business::create(['public_id' => self::ADMIN_SHOP, 'name' => 'Scalenow Bd', 'status' => 'approved']);
+            try {
+                app(\App\Services\BusinessProvisioner::class)->ensureSeeds($biz);
+            } catch (\Throwable) {
+                // Defaults can be seeded later; pages must still open.
+            }
+        }
+
+        // A draft address from day one, so Storefront Overview /
+        // My Pages / Settings open directly (no wizard bounce).
+        if (\Illuminate\Support\Facades\Schema::hasTable('storefronts')) {
+            $sf = \App\Models\Storefront::firstOrCreate(['business_id' => $biz->id], ['status' => 'draft']);
+            if (! $sf->subdomain && ! \App\Models\Storefront::where('subdomain', self::ADMIN_SHOP)->exists()) {
+                $sf->update(['subdomain' => self::ADMIN_SHOP]);
+            }
+        }
+
+        return (int) $biz->id;
     }
 }

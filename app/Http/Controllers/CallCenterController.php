@@ -261,7 +261,7 @@ class CallCenterController extends Controller
     public function missed(Request $request): Response
     {
         $biz = $this->biz($request);
-        $adminAll = $request->user()?->is_platform_admin && ShopContext::id($request) <= 0;
+        $adminAll = $request->user()?->is_platform_admin && ! ShopContext::isViewMode($request);
 
         if ($adminAll) {
             $rows = self::pendingCallbacks(null);
@@ -978,7 +978,7 @@ class CallCenterController extends Controller
 
     private function scopedLog(Request $request, int $id): CallLog
     {
-        if ($request->user()?->is_platform_admin && ShopContext::id($request) <= 0) {
+        if ($request->user()?->is_platform_admin && ! ShopContext::isViewMode($request)) {
             return CallLog::findOrFail($id);
         }
 
@@ -1137,7 +1137,7 @@ class CallCenterController extends Controller
     {
         $biz = $this->biz($request);
         $log = CallLog::query()
-            ->when(! ($request->user()?->is_platform_admin && ShopContext::id($request) <= 0),
+            ->when(! ($request->user()?->is_platform_admin && ! ShopContext::isViewMode($request)),
                 fn ($q) => $q->where('business_id', $biz))
             ->where('direction', 'in')
             ->where('state', 'ringing')
@@ -1164,7 +1164,7 @@ class CallCenterController extends Controller
     {
         $biz = $this->biz($request);
         $logs = CallLog::query()
-            ->when(! ($request->user()?->is_platform_admin && ShopContext::id($request) <= 0),
+            ->when(! ($request->user()?->is_platform_admin && ! ShopContext::isViewMode($request)),
                 fn ($q) => $q->where('business_id', $biz))
             ->whereIn('state', ['done', 'ending'])
             ->whereNotNull('phone')->where('phone', '!=', '')

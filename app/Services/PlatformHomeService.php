@@ -174,7 +174,7 @@ class PlatformHomeService
     /** The full prop set for the Platform/Dashboard page. */
     public function dashboardData(): array
     {
-        $sellers = Business::orderBy('name')->get()->map(fn ($b) => $this->sellerRow($b));
+        $sellers = Business::where('public_id', '!=', \App\Support\ShopContext::ADMIN_SHOP)->orderBy('name')->get()->map(fn ($b) => $this->sellerRow($b));
         $payments = SellerPayment::with('business')->latest('paid_at')->limit(10)->get();
 
         // Dhaka calendar month bounds (the old whereYear/whereMonth on
@@ -195,7 +195,7 @@ class PlatformHomeService
                 'expiring_soon' => $sellers->filter(fn ($s) => $s['status'] === 'active' && $s['days_left'] !== null && $s['days_left'] <= 7)->count(),
                 // ধাপ ৩ additions (prep map section 2, items 2-6).
                 'pending_approvals' => Business::where('status', 'pending')->count(),
-                'new_today' => Business::whereBetween('created_at', [$todayFrom, $todayTo])->count(),
+                'new_today' => Business::where('public_id', '!=', \App\Support\ShopContext::ADMIN_SHOP)->whereBetween('created_at', [$todayFrom, $todayTo])->count(),
                 'orders_total' => Order::count(),
                 'sales_total' => (float) Order::whereNotIn('status', ['Cancelled'])->sum('grand_total'),
                 'points_sold' => (int) TokenLedger::where('kind', 'purchase')->sum('amount'),
