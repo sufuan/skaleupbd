@@ -3915,6 +3915,7 @@
     "Warranty refund - claim :claim": "Warranty refund - claim :claim",
     "This adjustment would take the salary below zero.": "This adjustment would take the salary below zero.",
     "This payroll total is negative - fix the adjustments before paying.": "This payroll total is negative - fix the adjustments before paying.",
+    "This payroll total is zero - check attendance and salaries before paying.": "This payroll total is zero - check attendance and salaries before paying.",
     "This entry was created by Payroll and is locked - the payroll run is the record for this payment.": "This entry was created by Payroll and is locked - the payroll run is the record for this payment.",
     "Seller decisions": "Seller decisions",
     "Every approval and rejection of a shop, with who decided and the note they gave. A rejection stays here even if the shop is approved later.": "Every approval and rejection of a shop, with who decided and the note they gave. A rejection stays here even if the shop is approved later.",

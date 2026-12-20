@@ -26,18 +26,39 @@ class HrmController extends Controller
         return \App\Support\ShopContext::id($request);
     }
 
+    /**
+     * Who may run HRM day to day. This must say exactly what the
+     * RouteRegistry gate says, or the design shows buttons that 403
+     * (a legacy 'manager' string carries view ticks only) and hides
+     * buttons from people the owner ticked HRM edit for. So: platform
+     * admin, the shop owner (is_owner counts even without the legacy
+     * role string), or the HRM edit tick itself.
+     */
     private function canManage(Request $request): bool
     {
         $u = $request->user();
 
-        return $u->is_platform_admin || in_array($u->role, ['admin', 'manager'], true);
+        return $u->is_platform_admin || $u->isShopOwner()
+            || ($u->business_id !== null && $u->role === 'admin')
+            || ! empty(\App\Support\RolePermissions::ticksFor($u)['hrm']['edit']);
     }
 
     private function adminOnly(Request $request): bool
     {
         $u = $request->user();
 
-        return $u->is_platform_admin || $u->role === 'admin';
+        return $u->is_platform_admin || $u->isShopOwner()
+            || ($u->business_id !== null && $u->role === 'admin');
+    }
+
+    /** A real Y-m month, or this month: ?month=garbage / 2026-13 is not a 500. */
+    private function month(Request $request): string
+    {
+        $month = (string) $request->query('month', '');
+
+        return preg_match('/^(\d{4})-(\d{2})$/', $month, $m) && checkdate((int) $m[2], 1, (int) $m[1])
+            ? $month
+            : substr($this->att->todayDate(), 0, 7);
     }
 
     private function deny(): RedirectResponse
@@ -46,11 +67,11 @@ class HrmController extends Controller
     }
 
     /** Shared "today" row shape for the dashboard and attendance pages. */
-    private function todayRows(int $biz): array
+    private function todayRows(int $biz, bool $withSalary = false): array
     {
         $grace = (int) $this->att->setting($biz, 'late_grace', 15);
 
-        return $this->att->todayList($biz)->map(function (array $row) use ($grace) {
+        return $this->att->todayList($biz)->map(function (array $row) use ($grace, $withSalary) {
             $u = $row['user'];
             $r = $row['record'];
             $dept = $u->department();
@@ -85,6 +106,15 @@ class HrmController extends Controller
                 'status_label' => $label,
                 'late_minutes' => (int) ($r?->late_minutes ?? 0),
                 'in_grace' => $key === 'grace',
+                // The dashboard table's Salary column and Joined line
+                // (parts.jsx). Salary only for people who run HRM -
+                // a view-only staffer never receives it in the payload.
+                // Users carry no phone/photo columns, so those stay
+                // null (the design falls back to initials).
+                'salary' => $withSalary && (float) $u->monthly_salary > 0 ? (float) $u->monthly_salary : null,
+                'joining_date' => $u->created_at?->format('d M Y'),
+                'phone' => null,
+                'photo' => null,
             ];
         })->all();
     }
@@ -109,7 +139,7 @@ class HrmController extends Controller
     public function dashboard(Request $request): InertiaResponse
     {
         $biz = $this->biz($request);
-        $rows = $this->todayRows($biz);
+        $rows = $this->todayRows($biz, $this->canManage($request));
 
         return Inertia::render('Hrm/Dashboard', [
             'stats' => [
@@ -128,10 +158,10 @@ class HrmController extends Controller
     {
         $biz = $this->biz($request);
         $user = $request->user();
-        $tab = $request->query('tab', 'today');
-        $month = $request->query('month', substr($this->att->todayDate(), 0, 7));
+        $tab = in_array($request->query('tab'), ['today', 'report', 'shifts'], true) ? $request->query('tab') : 'today';
+        $month = $this->month($request);
 
-        $mine = $this->att->recordFor($user, $this->att->todayDate());
+        $mine = $this->att->currentRecord($user);
         $myRecord = $mine ? [
             'check_in' => DhakaTime::fmtWall($mine->check_in_at, 'h:i A'),
             'check_out' => DhakaTime::fmtWall($mine->check_out_at, 'h:i A'),
@@ -157,21 +187,22 @@ class HrmController extends Controller
             ];
         }
 
-        $shifts = null;
-        if ($tab === 'shifts') {
-            $shifts = Shift::where('business_id', $biz)->with('members')->orderBy('start_time')->get()
-                ->map(fn (Shift $s) => [
-                    'id' => $s->id,
-                    'name' => $s->name,
-                    'start' => substr((string) $s->start_time, 0, 5),
-                    'end' => substr((string) $s->end_time, 0, 5),
-                    'members' => $s->members->map(fn (User $m) => ['id' => $m->id, 'name' => $m->name])->all(),
-                ])->all();
-        }
+        // ALWAYS an array, on every tab: Attendance.jsx renders
+        // shifts.length in the tab bar, and a default parameter does
+        // not rescue an explicit null - null here crashed the whole
+        // Attendance page on Today and Monthly Report.
+        $shifts = Shift::where('business_id', $biz)->with('members')->orderBy('start_time')->get()
+            ->map(fn (Shift $s) => [
+                'id' => $s->id,
+                'name' => $s->name,
+                'start' => substr((string) $s->start_time, 0, 5),
+                'end' => substr((string) $s->end_time, 0, 5),
+                'members' => $s->members->map(fn (User $m) => ['id' => $m->id, 'name' => $m->name])->all(),
+            ])->all();
 
         return Inertia::render('Hrm/Attendance', [
             'tab' => $tab,
-            'can_checkin' => $user->role !== 'admin',
+            'can_checkin' => ! $user->is_platform_admin && $user->business_id !== null && $user->role !== 'admin',
             'my_record' => $myRecord,
             'today' => $this->todayRows($biz),
             'pending_leaves' => $this->pendingLeaves($biz),
@@ -196,7 +227,7 @@ class HrmController extends Controller
     public function exportReport(Request $request)
     {
         $biz = $this->biz($request);
-        $month = $request->query('month', substr($this->att->todayDate(), 0, 7));
+        $month = $this->month($request);
         $rows = $this->att->monthSummary($biz, $month);
 
         return response()->streamDownload(function () use ($rows) {
@@ -215,7 +246,10 @@ class HrmController extends Controller
         // list and the month report both skip role admin - so an owner
         // check-in would create a record nothing ever shows. Refuse it
         // here; the page does not offer the button either.
-        if ($request->user()->role === 'admin') {
+        // The platform admin too: he belongs to no shop, so his
+        // check-in used to write business_id 0 and crash.
+        $u = $request->user();
+        if ($u->is_platform_admin || $u->business_id === null || $u->role === 'admin') {
             return back()->with('error', __('Admin logins are not counted in attendance.'));
         }
         try {
@@ -241,7 +275,7 @@ class HrmController extends Controller
     public function breakToggle(Request $request): RedirectResponse
     {
         try {
-            $record = $this->att->recordFor($request->user(), $this->att->todayDate());
+            $record = $this->att->currentRecord($request->user());
             if ($record && $record->break_started_at) {
                 $this->att->endBreak($request->user());
 

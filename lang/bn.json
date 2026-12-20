@@ -3916,6 +3916,7 @@
     "Warranty refund - claim :claim": "ওয়ারেন্টি ফেরত - দাবি :claim",
     "This adjustment would take the salary below zero.": "এই সমন্বয়ে বেতন শূন্যের নিচে নেমে যাবে।",
     "This payroll total is negative - fix the adjustments before paying.": "এই পে-রোলের মোট অঙ্ক ঋণাত্মক - টাকা দেওয়ার আগে সমন্বয়গুলো ঠিক করুন।",
+    "This payroll total is zero - check attendance and salaries before paying.": "এই পে-রোলের মোট অঙ্ক শূন্য - টাকা দেওয়ার আগে উপস্থিতি ও বেতন দেখে নিন।",
     "This entry was created by Payroll and is locked - the payroll run is the record for this payment.": "এই এন্ট্রিটি পে-রোল থেকে তৈরি এবং লক করা - এই পেমেন্টের রেকর্ড হলো পে-রোল রানটাই।",
     "Seller decisions": "সেলারদের বিষয়ে সিদ্ধান্ত",
     "Every approval and rejection of a shop, with who decided and the note they gave. A rejection stays here even if the shop is approved later.": "প্রতিটি দোকানের অনুমোদন ও বাতিলের রেকর্ড, কে সিদ্ধান্ত দিয়েছেন এবং তিনি যে নোট দিয়েছেন তা সহ। দোকান পরে অনুমোদন পেলেও বাতিলের রেকর্ড এখানে থেকে যায়।",

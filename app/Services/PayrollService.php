@@ -49,6 +49,10 @@ class PayrollService
         $staff = User::where('business_id', $businessId)
             ->where('staff_active', true)
             ->where('role', '!=', 'admin')
+            // The owner is never his own salaried staff, whatever the
+            // legacy role string says; platform admins belong to no shop.
+            ->where('is_owner', false)
+            ->where('is_platform_admin', false)
             ->where('monthly_salary', '>', 0)
             ->orderBy('name')
             ->get();
@@ -62,7 +66,20 @@ class PayrollService
                     throw new \RuntimeException('এই মাসের বেতন ইতিমধ্যে দেওয়া হয়ে গেছে।');
                 }
             }
-            $run = $existing ?? PayrollRun::create(['business_id' => $businessId, 'month' => $month, 'status' => 'draft']);
+            // createOrFirst: two simultaneous builds race the unique
+            // (business_id, month) key - the loser must rebuild the
+            // winner's draft, not 500.
+            $run = $existing ?? PayrollRun::createOrFirst(
+                ['business_id' => $businessId, 'month' => $month],
+                ['status' => 'draft'],
+            );
+            if ($run->status === 'paid') {
+                throw new \RuntimeException('এই মাসের বেতন ইতিমধ্যে দেওয়া হয়ে গেছে।');
+            }
+            // "Calculate again" re-reads salary + attendance; the
+            // owner's hand-entered advance cuts / adjustments are
+            // money he already decided and used to be silently wiped.
+            $kept = $run->items()->get()->keyBy('user_id');
             $run->items()->delete();
 
             $total = 0;
@@ -78,8 +95,8 @@ class PayrollService
                     'working_days' => $workingDays,
                     'absent_days' => $absent,
                     'absent_cut' => $absentCut,
-                    'advance_cut' => 0,
-                    'other_adjust' => 0,
+                    'advance_cut' => (float) ($kept[$user->id]->advance_cut ?? 0),
+                    'other_adjust' => (float) ($kept[$user->id]->other_adjust ?? 0),
                     'net' => 0,
                 ]);
                 $item->recomputeNet();
@@ -121,8 +138,20 @@ class PayrollService
                 throw new \RuntimeException(__('Salary for the current month can be paid after the month ends.'));
             }
 
+            // The paying account must be this shop's own, still active
+            // (the controller checks too - money checks live here).
+            $accountOk = \App\Models\FinanceAccount::where('business_id', $run->business_id)
+                ->where('active', true)->whereKey($accountId)->exists();
+            if (! $accountOk) {
+                throw new \RuntimeException(__('Account not found.'));
+            }
+
+            $items = $run->items()->lockForUpdate()->get();
+            if ($items->isEmpty()) {
+                throw new \RuntimeException(__('No one has a monthly salary set - go to Settings → Staff & Roles and set the salaries.'));
+            }
             $total = 0.0;
-            foreach ($run->items()->lockForUpdate()->get() as $item) {
+            foreach ($items as $item) {
                 $item->recomputeNet();
                 if ((float) $item->net < 0) {
                     throw new \RuntimeException(__('This payroll total is negative - fix the adjustments before paying.'));
@@ -135,6 +164,12 @@ class PayrollService
             // paid — it posted a NEGATIVE expense into Finance.
             if ($total < 0) {
                 throw new \RuntimeException(__('This payroll total is negative - fix the adjustments before paying.'));
+            }
+            // A 0-taka "payment" posted a 0 expense and locked the
+            // month paid forever (no rebuild, no correction) - e.g.
+            // a month where nobody had attendance records yet.
+            if ($total <= 0) {
+                throw new \RuntimeException(__('This payroll total is zero - check attendance and salaries before paying.'));
             }
             $run->total = $total;
 

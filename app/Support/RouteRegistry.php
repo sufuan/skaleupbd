@@ -983,7 +983,14 @@ class RouteRegistry
         // panels, and the admin's panel is the complete one.
 
         return [
-            'sections' => array_merge($sections, self::shopSections($user, null, 'shop')),
+            // His OWN shop's payroll switch (2026-12-20 admin shop):
+            // passing null meant the Payroll child NEVER appeared in
+            // the platform admin's sidebar, switch on or off.
+            'sections' => array_merge($sections, self::shopSections(
+                $user,
+                $user->business_id ? (int) $user->business_id : (\App\Support\ShopContext::adminShopId() ?: null),
+                'shop',
+            )),
             'topbar' => ['new_order' => false, 'order_list' => false, 'send_message' => false],
         ];
     }

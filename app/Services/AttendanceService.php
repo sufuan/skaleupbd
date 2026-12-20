@@ -87,6 +87,24 @@ class AttendanceService
         return AttendanceRecord::where('user_id', $user->id)->whereDate('date', $date)->first();
     }
 
+    /**
+     * The record the person is living in right now: today's, or -
+     * for a night shift that crossed midnight - yesterday's still
+     * open one. Without this a 22:00-06:00 worker was told "check in
+     * first" at 05:30 and could never check out of their own shift.
+     */
+    public function currentRecord(User $user): ?AttendanceRecord
+    {
+        $today = $this->recordFor($user, $this->todayDate());
+        if ($today) {
+            return $today;
+        }
+        $yesterday = Carbon::parse($this->todayDate())->subDay()->toDateString();
+        $open = $this->recordFor($user, $yesterday);
+
+        return $open && $open->check_in_at && ! $open->check_out_at ? $open : null;
+    }
+
     public function approvedLeaveOn(int $businessId, int $userId, string $date): ?LeaveRequest
     {
         return LeaveRequest::where('business_id', $businessId)
@@ -158,8 +176,7 @@ class AttendanceService
 
     public function checkOut(User $user): AttendanceRecord
     {
-        $today = $this->todayDate();
-        $record = $this->recordFor($user, $today);
+        $record = $this->currentRecord($user);
         if (! $record || ! $record->check_in_at) {
             throw new \RuntimeException(__('Please check in first.'));
         }
@@ -178,7 +195,7 @@ class AttendanceService
 
     public function startBreak(User $user): AttendanceRecord
     {
-        $record = $this->recordFor($user, $this->todayDate());
+        $record = $this->currentRecord($user);
         if (! $record || ! $record->check_in_at || $record->check_out_at) {
             throw new \RuntimeException(__('Please check in before taking a break.'));
         }
@@ -202,12 +219,12 @@ class AttendanceService
     {
         $cap = max(0, (int) $this->setting((int) $record->business_id, 'max_break', 60));
 
-        return min((int) $record->break_minutes + $addMinutes, $cap);
+        return min((int) $record->break_minutes + max(0, $addMinutes), $cap);
     }
 
     public function endBreak(User $user): AttendanceRecord
     {
-        $record = $this->recordFor($user, $this->todayDate());
+        $record = $this->currentRecord($user);
         if (! $record || ! $record->break_started_at) {
             throw new \RuntimeException(__('No break is running.'));
         }
@@ -218,25 +235,43 @@ class AttendanceService
         return $record;
     }
 
-    /** Lazy auto check-out: open records past shift end + 10 min close at shift end. */
+    /**
+     * Lazy auto check-out: an open record past its OWN shift end + 10
+     * min closes at the shift end. Three people are never touched:
+     *  - no shift assigned (there is no end to close at; the old 18:00
+     *    fallback closed a 19:30 check-in at 18:00, in the past),
+     *  - a check-in at/after the shift end (closing it at the end
+     *    would again be before the check-in),
+     *  - a night shift still running (22:00-06:00 ends TOMORROW;
+     *    yesterday's open record is swept too, once its real end -
+     *    this morning - has passed).
+     */
     public function sweepAutoCheckout(int $businessId): void
     {
         if (! $this->setting($businessId, 'auto_checkout', true)) {
             return;
         }
         $today = $this->todayDate();
+        $yesterday = Carbon::parse($today)->subDay()->toDateString();
         $open = AttendanceRecord::where('business_id', $businessId)
-            ->whereDate('date', $today)
+            ->where(fn ($q) => $q->whereDate('date', $yesterday)->orWhereDate('date', $today))
             ->whereNotNull('check_in_at')
             ->whereNull('check_out_at')
             ->with('user')
             ->get();
 
         foreach ($open as $record) {
-            if (! $record->user) {
+            if (! $record->user || ! $this->shiftFor($record->user)) {
                 continue;
             }
-            $end = $this->shiftEnd($record->user, $today);
+            $date = Carbon::parse($record->date)->toDateString();
+            $end = $this->shiftEnd($record->user, $date);
+            if ($end->lessThanOrEqualTo($this->shiftStart($record->user, $date))) {
+                $end->addDay(); // overnight shift
+            }
+            if ($end->lessThanOrEqualTo($record->check_in_at)) {
+                continue;
+            }
             if ($this->nowDhaka()->greaterThan($end->copy()->addMinutes(10))) {
                 if ($record->break_started_at) {
                     $record->break_minutes = $this->countedBreak($record, (int) $record->break_started_at->diffInMinutes($end));
@@ -301,8 +336,12 @@ class AttendanceService
 
         return $staff->map(function (User $user) use ($records, $elapsedWorkingDays) {
             $mine = $records->get($user->id, collect());
-            $present = $mine->where('status', 'present')->count();
+            // "Came in" includes the late days (late is the subset
+            // shown in its own column) - the report's attendance rate
+            // is present/working-days, so excluding late read a
+            // person who came every day, late, as 0%.
             $late = $mine->where('status', 'late')->count();
+            $present = $mine->where('status', 'present')->count() + $late;
             $leave = $mine->where('status', 'leave')->count();
             $attendedDates = $mine->pluck('date')->map(fn ($d) => Carbon::parse($d)->toDateString())->all();
             $absent = count(array_filter($elapsedWorkingDays, fn ($d) => ! in_array($d, $attendedDates, true)));

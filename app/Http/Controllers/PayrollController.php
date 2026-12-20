@@ -12,8 +12,13 @@ use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
 /**
- * Payroll pages (M13). Built but DISABLED by default: every action sits
- * behind the hr.{biz}.payroll_enabled switch in HR Settings.
+ * Payroll pages (M13). Built but DISABLED by default: every WRITE sits
+ * behind the hr.{biz}.payroll_enabled switch in HR Settings. The page
+ * itself always opens (owner rule: no 403/404/bounce for admin or
+ * seller) - while off it is read-only, can_manage is false so the
+ * design hides every build/edit/pay control, and payroll_enabled
+ * tells the truth about the switch. Existing runs stay visible:
+ * turning the switch off must not hide salary already paid.
  */
 class PayrollController extends Controller
 {
@@ -27,7 +32,7 @@ class PayrollController extends Controller
     private function guard(Request $request): ?RedirectResponse
     {
         if (! $this->payroll->enabled($this->biz($request))) {
-            return redirect('/hrm')->with('error', __('Payroll is off right now - go to HR Settings to turn it on.'));
+            return redirect('/hrm/payroll')->with('error', __('Payroll is off right now - go to HR Settings to turn it on.'));
         }
 
         return null;
@@ -37,28 +42,46 @@ class PayrollController extends Controller
     {
         $u = $request->user();
 
-        return $u->is_platform_admin || in_array($u->role, ['admin', 'accountant'], true);
+        // Owner-level, not just the legacy role string: an is_owner
+        // seller whose role column is not 'admin' was locked out of
+        // his own payroll. Accountant keeps the historic right; a
+        // custom staff role's HRM edit tick alone still does NOT buy
+        // payroll money (owner decision pending).
+        return $u->is_platform_admin
+            || \App\Support\RouteRegistry::isOwnerLevel($u)
+            || $u->role === 'accountant';
     }
 
     public function index(Request $request): InertiaResponse|RedirectResponse
     {
-        if ($deny = $this->guard($request)) {
-            return $deny;
-        }
         $biz = $this->biz($request);
-        $month = $request->query('month', substr(now('Asia/Dhaka')->toDateString(), 0, 7));
+        $enabled = $this->payroll->enabled($biz);
+        // ?month=garbage / 2026-13 / month[]=x must not 500 or feed
+        // the design a month it cannot parse - fall back to now.
+        $month = $request->query('month');
+        if (! is_string($month) || ! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
+            $month = now('Asia/Dhaka')->format('Y-m');
+        }
         $run = PayrollRun::where('business_id', $biz)->where('month', $month)
-            ->with('items.user')->first();
+            ->with('items.user.departments')->first();
 
         return Inertia::render('Hrm/Payroll', [
             'month' => $month,
+            'payroll_enabled' => $enabled,
+            // The design reads page.props.workspace/business for the
+            // payslip shop name and falls back to a DEMO name - the
+            // shared prop is auth.business, so alias the real shop.
+            'business' => \App\Models\Business::whereKey($biz)->first(['id', 'name'])?->only(['id', 'name']),
             'run' => $run ? [
                 'id' => $run->id,
+                'month' => $run->month,
                 'status' => $run->status,
                 'total' => (float) $run->total,
                 'items' => $run->items->map(fn (PayrollItem $i) => [
                     'id' => $i->id,
+                    'user_id' => $i->user_id,
                     'name' => $i->user?->name,
+                    'department' => $i->user?->departments->first()?->name,
                     'basic' => (float) $i->basic,
                     'working_days' => (int) $i->working_days,
                     'absent_days' => (int) $i->absent_days,
@@ -70,9 +93,9 @@ class PayrollController extends Controller
             ] : null,
             'runs' => PayrollRun::where('business_id', $biz)->orderByDesc('month')->limit(12)->get()
                 ->map(fn (PayrollRun $r) => ['month' => $r->month, 'total' => (float) $r->total, 'status' => $r->status])->all(),
-            'accounts' => FinanceAccount::where('business_id', $biz)->orderBy('name')->get()
+            'accounts' => FinanceAccount::where('business_id', $biz)->where('active', true)->orderBy('name')->get()
                 ->map(fn (FinanceAccount $a) => ['id' => $a->id, 'name' => $a->name])->all(),
-            'can_manage' => $this->canManage($request),
+            'can_manage' => $enabled && $this->canManage($request),
         ]);
     }
 
@@ -114,23 +137,26 @@ class PayrollController extends Controller
             return back()->with('error', __('Salary has been paid - it cannot be changed anymore.'));
         }
         $data = $request->validate([
-            'advance_cut' => 'nullable|numeric|min:0',
-            'other_adjust' => 'nullable|numeric',
+            'advance_cut' => 'nullable|numeric|min:0|max:9999999999.99',
+            'other_adjust' => 'nullable|numeric|between:-9999999999.99,9999999999.99',
         ]);
         // Money floor (Hunt Y4 F8): an adjustment may never push this
         // item's net below zero - an unbounded negative other_adjust
         // once produced a negative run that was then PAID, posting a
         // negative expense into Finance. The bound depends on this
         // item's own basic and cuts, so it is checked per item here.
-        $net = round((float) $item->basic - (float) $item->absent_cut
-            - (float) ($data['advance_cut'] ?? 0) + (float) ($data['other_adjust'] ?? 0), 2);
-        if ($net < 0) {
+        // Partial edit: an ABSENT field keeps its stored value (it
+        // used to be wiped to 0); a field sent empty means 0.
+        $advance = array_key_exists('advance_cut', $data) ? (float) ($data['advance_cut'] ?? 0) : (float) $item->advance_cut;
+        $adjust = array_key_exists('other_adjust', $data) ? (float) ($data['other_adjust'] ?? 0) : (float) $item->other_adjust;
+        $net = round((float) $item->basic - (float) $item->absent_cut - $advance + $adjust, 2);
+        if ($net < 0 || $net > 9999999999.99) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'other_adjust' => __('This adjustment would take the salary below zero.'),
             ]);
         }
-        $item->advance_cut = $data['advance_cut'] ?? 0;
-        $item->other_adjust = $data['other_adjust'] ?? 0;
+        $item->advance_cut = $advance;
+        $item->other_adjust = $adjust;
         $item->recomputeNet();
         $item->save();
         $this->payroll->refreshTotal($run);
@@ -151,7 +177,7 @@ class PayrollController extends Controller
             return back()->with('error', __('You do not have permission for this action.'));
         }
         $data = $request->validate(['account_id' => 'required|integer']);
-        $account = FinanceAccount::where('business_id', $this->biz($request))->find($data['account_id']);
+        $account = FinanceAccount::where('business_id', $this->biz($request))->where('active', true)->find($data['account_id']);
         if (! $account) {
             return back()->with('error', __('Account not found.'));
         }

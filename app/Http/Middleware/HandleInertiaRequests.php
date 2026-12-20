@@ -84,8 +84,11 @@ class HandleInertiaRequests extends Middleware
                 'permission_ticks' => ($request->user() && Schema::hasColumn('users', 'role_id'))
                     ? $request->user()->permissionTicks()
                     : [],
-                'payroll_enabled' => ($request->user() && $request->user()->business_id && Schema::hasTable('settings'))
-                    ? (bool) app(\App\Services\SettingsService::class)->get('hr.'.$request->user()->business_id.'.payroll_enabled', false)
+                // The shop in CONTEXT (viewed shop / admin's own shop),
+                // not the signed-in user's column - in view-as this
+                // used to report the admin's (empty) switch.
+                'payroll_enabled' => ($request->user() && $contextBiz && Schema::hasTable('settings'))
+                    ? (bool) app(\App\Services\SettingsService::class)->get('hr.'.$contextBiz.'.payroll_enabled', false)
                     : false,
             ],
             // ধাপ ২: the sidebar menu, Quick Search source and topbar
