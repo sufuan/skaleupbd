@@ -83,7 +83,14 @@ class RegisteredUserController extends Controller
             'name' => 'required|string|max:255',
             'shop_name' => 'required|string|max:120',
             'email' => 'required|string|lowercase|email|max:255|unique:'.User::class,
-            'mobile' => [$mobileRequired ? 'required' : 'nullable', 'string', 'max:20'],
+            // Optional, but never silently dropped or stored as
+            // garbage: a typed mobile must be a real BD number.
+            'mobile' => [$mobileRequired ? 'required' : 'nullable', 'string', 'max:20',
+                function (string $attribute, mixed $value, \Closure $fail) {
+                    if (trim((string) $value) !== '' && ! PhoneNormalizer::isValid((string) $value)) {
+                        $fail(__('Enter a valid Bangladeshi mobile number (01XXXXXXXXX).'));
+                    }
+                }],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             // A pack is mandatory (owner rule): no pack, no signup —
             // and the pack must be a real, active one, never ignored.

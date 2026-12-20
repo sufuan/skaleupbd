@@ -37,6 +37,7 @@ class TokenGate
                 || $name === 'billing.pay.complete' // the payment simulation submits the claim — same class as claims.submit
                 || $name === 'storefront.onboarding.save' // wizard draft steps: an unpaid seller must be able to walk onboarding; publish stays refused by the service (Rule 2)
                 || $name === 'storefront.wizard.publish' // reaches the service so the Rule 2 refusal (not the generic block) surfaces; changes nothing while unpaid
+                || $name === 'password.update' || $name === 'password.confirm.store' || $name === 'profile.update' // account-keeping: zero balance must never trap the seller's own sign-in
                 || str_starts_with($name, 'totp.')
                 // Y1-F5 (owner rule): an order that already entered -
                 // and was already charged its point - keeps its

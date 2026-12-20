@@ -58,7 +58,7 @@ class DashboardStatsService
             'orders' => $orders,
             // Same booked-value definition as everywhere: grand_total
             // with Cancelled excluded.
-            'booked_value' => (float) (clone $q)->whereNotIn('status', ['Cancelled','Returned','Incomplete','Lost','Pending Cancel','Pending Return'])->sum('grand_total'),
+            'booked_value' => (float) (clone $q)->where('status', '!=', 'Cancelled')->sum('grand_total'),
             'delivered' => (clone $q)->where('status', 'Delivered')->count(),
             'revenue' => (float) (clone $q)->where('status', 'Delivered')->sum('grand_total'),
             'returned' => (clone $q)->where('status', 'Returned')->count(),
@@ -177,7 +177,7 @@ class DashboardStatsService
         // Counting Cancelled here made the seller's Orders by Source
         // total higher than the platform's number for the same shop.
         // The count stays the count of orders received.
-        $bookedValue = fn ($g) => (float) $g->whereNotIn('status', ['Cancelled','Returned','Incomplete','Lost','Pending Cancel','Pending Return'])->sum('grand_total');
+        $bookedValue = fn ($g) => (float) $g->where('status', '!=', 'Cancelled')->sum('grand_total');
         $srcRows = $curOrders->groupBy('source')
             ->map(fn ($g, $code) => ['label' => $sourceLabels[$code] ?? $code, 'count' => $g->count(), 'value' => $bookedValue($g)])
             ->sortByDesc('count')->values();
@@ -269,6 +269,15 @@ class DashboardStatsService
         ];
     }
 
+    /** Ad spend in a Dhaka date window: the Finance "Ad" expense rows (voided/reversals out). One definition for Overview and Marketing. */
+    private function adSpend(int $biz, string $fromStr, string $toStr): float
+    {
+        return round((float) \App\Models\FinanceTransaction::where('business_id', $biz)->where('type', 'expense')
+            ->whereNull('voided_at')->whereNull('reversal_of')
+            ->whereHas('category', fn ($q) => $q->where('name', 'Ad'))
+            ->whereDate('txn_date', '>=', $fromStr)->whereDate('txn_date', '<=', $toStr)->sum('amount'), 2);
+    }
+
     // ---------------------------------------------------------------- Overview
 
     /** The selected Dhaka date range (created_at cohort), compared with the equal-length window before it. */
@@ -309,10 +318,7 @@ class DashboardStatsService
             'revenue_prev' => $prevRev,
             'revenue_pct' => $this->pct($rev, $prevRev),
             'profit' => $profit,
-            'ad_spend' => round((float) \App\Models\FinanceTransaction::where('business_id', $biz)->where('type', 'expense')
-                ->whereNull('voided_at')->whereNull('reversal_of')
-                ->whereHas('category', fn ($q) => $q->where('name', 'Ad'))
-                ->whereDate('txn_date', '>=', $fromStr)->whereDate('txn_date', '<=', $toStr)->sum('amount'), 2),
+            'ad_spend' => $this->adSpend($biz, $fromStr, $toStr),
             'courier_cost' => $courierCost,
             'pending_cod' => $pendingCod,
             'sent' => $orders->whereNotNull('shipped_at')->count(),
@@ -459,8 +465,18 @@ class DashboardStatsService
 
         return [
             'profit_days' => $profitDays,
-            'ad_spend' => 0.0,
-            'ad_revenue' => 0.0,
+            // Same Ad expense as Overview (a hard-coded 0 here made the
+            // two tabs disagree), and revenue from ads under the Ads
+            // module's own definition (MetaAdsService::adOrders):
+            // Delivered, post-connect, an ad source / fbclid / ad utm -
+            // bounded to the selected range instead of a fixed window.
+            'ad_spend' => $this->adSpend($biz, $fromStr, $toStr),
+            'ad_revenue' => round((float) $this->inRange($this->base($biz)->where('status', 'Delivered'), 'created_at', $fromStr, $toStr)
+                ->where(function ($q) {
+                    $q->whereIn('source', ['FB', 'INSTAGRAM', 'IG', 'TIKTOK'])
+                        ->orWhere(fn ($w) => $w->whereNotNull('fbclid')->where('fbclid', '!=', ''))
+                        ->orWhereRaw("lower(coalesce(utm_source, '')) in ('facebook','meta','instagram','tiktok','google')");
+                })->sum('grand_total'), 2),
             'heatmap_hours' => $hours,
             'heatmap_weekday' => $len === 1 ? $from->format('l') : $this->rangeShort($fromStr, $toStr),
         ];

@@ -29,6 +29,8 @@ class SellerApprovalGate
         'billing',
         'billing.claims.store',
         'billing.claims.submit',
+        'billing.pay', // the Pay Now page of that same claim - paying must never deadlock
+        'billing.pay.complete',
         'logout',
         'locale.switch',
         'verification.send',

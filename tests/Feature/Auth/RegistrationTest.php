@@ -18,11 +18,16 @@ class RegistrationTest extends TestCase
 
     public function test_new_users_can_register(): void
     {
+        // A shop name and a real, active pack are mandatory (owner rule).
+        $pack = \App\Models\PointPack::where('is_active', true)->firstOrFail();
         $response = $this->post('/register', [
             'name' => 'Test User',
+            'shop_name' => 'Test Shop',
             'email' => 'test@example.com',
+            'mobile' => '01812345678',
             'password' => 'password',
             'password_confirmation' => 'password',
+            'pack_id' => $pack->id,
         ]);
 
         $this->assertAuthenticated();
