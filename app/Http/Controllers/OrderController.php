@@ -356,7 +356,8 @@ class OrderController extends Controller
                         ->where('method', $paymentMethod)->select('order_id')));
             }
             if ($statusFilter === 'due') {
-                $q->whereRaw('grand_total > advance');
+                // A cancelled/returned sale owes nothing at the counter.
+                $q->where('status', 'Delivered')->whereRaw('grand_total > advance');
             } elseif ($statusFilter === 'Exchanged') {
                 $q->whereIn('id', \App\Models\PosReturn::where('type', 'exchange')->select('order_id'));
             } elseif ($statusFilter !== '') {
@@ -381,11 +382,14 @@ class OrderController extends Controller
         $dhaka = \Carbon\Carbon::now('Asia/Dhaka');
         $todayWindow = [$dhaka->copy()->startOfDay()->utc(), $dhaka->copy()->endOfDay()->utc()];
         $monthWindow = [$dhaka->copy()->startOfMonth()->utc(), $dhaka->copy()->endOfMonth()->utc()];
+        // Same rule as the terminal's today strip: a sale later Returned
+        // or Cancelled is not takings, so the two screens agree.
+        $standing = (clone $base)->whereNotIn('status', ['Returned', 'Cancelled']);
         $summary = [
-            'today_sales' => (float) (clone $base)->whereBetween('created_at', $todayWindow)->sum('grand_total'),
-            'today_orders' => (clone $base)->whereBetween('created_at', $todayWindow)->count(),
-            'month_sales' => (float) (clone $base)->whereBetween('created_at', $monthWindow)->sum('grand_total'),
-            'month_orders' => (clone $base)->whereBetween('created_at', $monthWindow)->count(),
+            'today_sales' => (float) (clone $standing)->whereBetween('created_at', $todayWindow)->sum('grand_total'),
+            'today_orders' => (clone $standing)->whereBetween('created_at', $todayWindow)->count(),
+            'month_sales' => (float) (clone $standing)->whereBetween('created_at', $monthWindow)->sum('grand_total'),
+            'month_orders' => (clone $standing)->whereBetween('created_at', $monthWindow)->count(),
             'range_sales' => (float) $filtered()->sum('grand_total'),
             'range_orders' => $filtered()->count(),
         ];
@@ -438,16 +442,22 @@ class OrderController extends Controller
                 'when' => DhakaTime::fmt($o->created_at, 'd M Y, h:i A'),
                 'customer' => $o->customer_name,
                 'phone' => $o->customer_phone,
-                'items' => $o->items->map(fn ($i) => $i->name . ' x' . (int) $i->qty)->implode(', '),
+                'items' => $o->items->filter(fn ($i) => (int) $i->qty > 0)->map(fn ($i) => $i->name . ' x' . (int) $i->qty)->implode(', '),
                 'total' => (float) $o->grand_total,
                 'paid' => (float) $o->advance,
                 'due' => \App\Services\PosService::due($o),
                 'payment_method' => $o->payment_method,
                 // Split lines + who took the sale: the badge and the
                 // staff search the redesign already draws.
-                'payments' => ($posPayments[$o->id] ?? collect())
-                    ->map(fn ($l) => ['method' => $l->method, 'amount' => (float) $l->amount, 'reference' => $l->reference])
+                // Grouped by method: a due collected later in cash is
+                // still one cash sale, not a "Split" badge.
+                'payments' => ($posPayments[$o->id] ?? collect())->groupBy('method')
+                    ->map(fn ($lines, $m) => ['method' => $m, 'amount' => round((float) $lines->sum('amount'), 2),
+                        'reference' => $lines->pluck('reference')->filter()->implode(', ') ?: null])
                     ->values()->all(),
+                // The row's Return & Exchange button opens the modal on
+                // these lines; without them it invented a fake line.
+                'items_detail' => \App\Services\PosService::saleArray($o)['items_detail'],
                 'staff_name' => $o->taken_by,
                 'status' => in_array($o->id, $exchangedIds, true) ? 'Exchanged' : $o->status,
             ]),
@@ -1604,18 +1614,34 @@ class OrderController extends Controller
     {
         $this->own($request, $order);
         $order->load('items');
+        // Counter money on the receipt, net by method (a refund comes
+        // off its method), so the printed lines foot to what was
+        // actually collected. The design already draws order.payments;
+        // nothing ever sent them, so split sales printed one label.
+        $payments = \Illuminate\Support\Facades\Schema::hasTable('pos_payments')
+            ? \App\Models\PosPayment::where('order_id', $order->id)->orderBy('id')->get()
+                ->groupBy('method')
+                ->map(fn ($lines, $m) => ['method' => $m,
+                    'amount' => round($lines->sum(fn ($l) => $l->kind === 'refund' ? -(float) $l->amount : (float) $l->amount), 2),
+                    'reference' => $lines->pluck('reference')->filter()->implode(', ') ?: null])
+                ->filter(fn ($l) => $l['amount'] > 0)->values()->all()
+            : [];
+        // Settings stores t80/t58/thermal; the print screen's paper keys
+        // are 80mm/58mm, so a thermal shop silently printed A4.
+        $template = (string) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.template", 'invoice.template', 'a4');
+        $template = ['t80' => '80mm', 'thermal' => '80mm', 't58' => '58mm'][$template] ?? $template;
 
         return Inertia::render('Orders/Invoice', [
             'order' => [...$this->row($order),
                 'subtotal' => (float) $order->subtotal, 'discount' => (float) $order->discount,
                 'delivery_charge' => (float) $order->delivery_charge, 'advance' => (float) $order->advance,
-                'due' => $order->due, 'payment_method' => $order->payment_method],
+                'due' => $order->due, 'payment_method' => $order->payment_method, 'payments' => $payments],
             'business' => [
                 'name' => $this->settings->shopName($order->business_id),
                 'mobile' => $this->settings->shopContact($order->business_id, 'mobile'),
                 'address' => $this->settings->shopContact($order->business_id, 'address'),
             ],
-            'template' => (string) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.template", 'invoice.template', 'a4'),
+            'template' => $template,
             'showSku' => (bool) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.show_sku", 'invoice.show_sku', true),
         ]);
     }

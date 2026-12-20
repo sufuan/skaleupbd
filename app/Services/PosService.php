@@ -43,7 +43,9 @@ class PosService
     {
         $subtotal = 0.0;
         foreach ($items as $i) {
-            $product = Product::where('business_id', $biz)->find($i['product_id']);
+            // The catalogue only lists active products; a held bill or a
+            // hand-made request must not sell one the shop switched off.
+            $product = Product::where('business_id', $biz)->where('is_active', true)->find($i['product_id']);
             if (! $product) {
                 throw ValidationException::withMessages(['items' => __('One of the products is no longer available.')]);
             }
@@ -60,9 +62,12 @@ class PosService
 
     /**
      * Clean payment lines and check them against what may still be
-     * collected. Amounts are APPLIED money, so they can never pass
-     * the bill: change for a big note is the till's business, not a
-     * payment larger than the sale.
+     * collected. The counter screen sends the CASH NOTE tendered
+     * (a 2000 note for an 1800 bill, change shown on screen), so
+     * cash above the bill is change handed back, never collected
+     * money: the cash lines come down to what the bill can take.
+     * Mobile money, bank and card have no change to give, so an
+     * overpayment there is still refused outright.
      */
     public function cleanPayments(array $payments, float $collectable): array
     {
@@ -81,8 +86,20 @@ class PosService
                 'reference' => isset($p['reference']) ? trim((string) $p['reference']) ?: null : null,
             ];
         }
-        if (round(array_sum(array_column($lines, 'amount')), 2) > round($collectable, 2) + 0.005) {
-            throw ValidationException::withMessages(['payments' => __('The payments add up to more than the bill.')]);
+        $excess = round(array_sum(array_column($lines, 'amount')) - $collectable, 2);
+        if ($excess > 0.005) {
+            foreach ($lines as $k => $l) {
+                if ($excess <= 0.005 || $l['method'] !== 'Cash') {
+                    continue;
+                }
+                $cut = min($excess, $l['amount']);
+                $lines[$k]['amount'] = round($l['amount'] - $cut, 2);
+                $excess = round($excess - $cut, 2);
+            }
+            if ($excess > 0.005) {
+                throw ValidationException::withMessages(['payments' => __('The payments add up to more than the bill.')]);
+            }
+            $lines = array_values(array_filter($lines, fn ($l) => $l['amount'] > 0));
         }
 
         return $lines;
@@ -148,7 +165,7 @@ class PosService
             'discount' => $discount,
             'delivery_charge' => 0,
             'advance' => $paid,
-            'payment_method' => self::methodLabel($allLines, $paid),
+            'payment_method' => $total <= 0 ? 'Cash' : self::methodLabel($allLines, $paid),
         ], $actor, $via);
         $this->recordPayments($order, $allLines, $actor);
         // Goods leave with the customer: same status flow as a
@@ -205,9 +222,9 @@ class PosService
      * sale is a new unique order, so it spends its point like every
      * order (points are never given back).
      */
-    public function returnOrExchange(Order $order, array $returnLines, ?string $reason, string $refundMethod, array $exchangeItems, float $exchangeDiscount, array $payments, User $actor): PosReturn
+    public function returnOrExchange(Order $order, array $returnLines, ?string $reason, string $refundMethod, array $exchangeItems, float $exchangeDiscount, array $payments, User $actor, ?string $settleMethod = null): PosReturn
     {
-        return DB::transaction(function () use ($order, $returnLines, $reason, $refundMethod, $exchangeItems, $exchangeDiscount, $payments, $actor) {
+        return DB::transaction(function () use ($order, $returnLines, $reason, $refundMethod, $exchangeItems, $exchangeDiscount, $payments, $actor, $settleMethod) {
             $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
             if ($order->source !== 'POS' || $order->status !== 'Delivered') {
                 throw ValidationException::withMessages(['order' => __('Only a delivered POS sale can be returned at the counter.')]);
@@ -220,7 +237,7 @@ class PosService
                 if (! $item || $qty < 1 || $qty > (int) $item->qty || isset($lines[$item->id])) {
                     throw ValidationException::withMessages(['items' => __('A return line does not match this sale.')]);
                 }
-                $lines[$item->id] = ['item' => $item, 'qty' => $qty];
+                $lines[$item->id] = ['item' => $item, 'qty' => $qty, 'restock' => ($l['restock'] ?? true) !== false];
             }
             if (! $lines) {
                 throw ValidationException::withMessages(['items' => __('Choose what is being returned.')]);
@@ -233,7 +250,9 @@ class PosService
             // handed back is worth its share of what was charged.
             $value = $subtotal > 0 ? round(min($grand, $gross * $grand / $subtotal), 2) : 0.0;
 
-            $this->orders->restockReturnedLines($order, array_values($lines), $actor);
+            // The modal's "Restock to inventory" tick: a defective unit
+            // is refunded but never goes back on the shelf.
+            $this->orders->restockReturnedLines($order, array_values(array_filter($lines, fn ($l) => $l['restock'])), $actor);
             foreach ($lines as $l) {
                 $l['item']->qty = (int) $l['item']->qty - $l['qty'];
                 $l['item']->save();
@@ -248,6 +267,15 @@ class PosService
             if ($exchangeItems) {
                 [, , $exchangeTotal] = $this->priceCart((int) $order->business_id, $exchangeItems, $exchangeDiscount);
                 $credit = round(min($refundable, $exchangeTotal), 2);
+                if ($settleMethod !== null) {
+                    // The counter modal settles on the spot ("Collect
+                    // balance via ...") but its own arithmetic ignores
+                    // the sale's discount share and any due, so the
+                    // balance taken is the SERVER's: exchange total
+                    // minus the credit actually carried in.
+                    $extra = round($exchangeTotal - $credit, 2);
+                    $payments = $extra > 0 ? [['method' => $settleMethod, 'amount' => $extra]] : [];
+                }
             }
             $refund = round($refundable - $credit, 2);
             $order->advance = round((float) $order->advance - $refundable, 2);
@@ -338,6 +366,12 @@ class PosService
                 'sku' => $i->sku,
                 'qty' => (int) $i->qty,
                 'price' => (float) $i->price,
+            ])->values()->all(),
+            // The return/exchange modal reads its lines from items_detail.
+            'items_detail' => $order->items->filter(fn ($i) => (int) $i->qty > 0)->map(fn ($i) => [
+                'order_item_id' => $i->id, 'product_id' => $i->product_id, 'variant_id' => $i->variant_id,
+                'name' => $i->name, 'variant_name' => $i->variant_name, 'sku' => $i->sku,
+                'qty' => (int) $i->qty, 'price' => (float) $i->price,
             ])->values()->all(),
             'payments' => $payments->map(fn ($p) => [
                 'id' => $p->id, 'kind' => $p->kind, 'method' => $p->method,

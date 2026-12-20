@@ -88,9 +88,12 @@ class PosSplitDueReturnTest extends TestCase
     public function test_overpayment_and_walkin_due_are_refused(): void
     {
         $p = $this->product();
+        // Mobile money has no change to give back: still refused. Cash
+        // above the bill is the note tendered (the redesign screen sends
+        // it and shows the change) - covered in PosCrudTest.
         $this->actingAs($this->seller)->postJson('/pos', [
             'items' => [['product_id' => $p->id, 'qty' => 1]],
-            'payments' => [['method' => 'Cash', 'amount' => 600]],
+            'payments' => [['method' => 'bKash', 'amount' => 600]],
         ])->assertUnprocessable();
         $this->actingAs($this->seller)->postJson('/pos', [
             'items' => [['product_id' => $p->id, 'qty' => 1]],

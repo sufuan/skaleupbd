@@ -45,6 +45,11 @@ class PosController extends Controller
     public static function catalogueFor(int $biz): array
     {
         $categoryNames = ProductCategory::where('business_id', $biz)->pluck('name', 'id');
+        // Stock management switched off in Settings: OrderService sells
+        // without a shelf check, so the tile must not sit disabled at 0.
+        // The screen reads `true` as "in stock, quantity unknown".
+        $stockOff = (bool) app(\App\Services\SettingsService::class)
+            ->bizGet($biz, "inventory.{$biz}.stock_management_disabled", 'inventory.stock_management_disabled', false);
 
         return Product::where('business_id', $biz)
             ->where('is_active', true)
@@ -60,13 +65,13 @@ class PosController extends Controller
                 'category' => $p->category_id ? ($categoryNames[$p->category_id] ?? null) : null,
                 'price' => $p->effectivePrice(),
                 'image' => $p->imageUrl(),
-                'available' => $p->available(),
+                'available' => $stockOff ? true : $p->available(),
                 'variants' => $p->variants->map(fn ($v) => [
                     'id' => $v->id,
                     'name' => $v->name,
                     'sku' => $v->sku,
                     'price' => $v->effectivePrice(),
-                    'available' => $v->available(),
+                    'available' => $stockOff ? true : $v->available(),
                 ])->all(),
             ])->all();
     }
@@ -90,14 +95,22 @@ class PosController extends Controller
             ->whereBetween('created_at', [$dayStart, $dayEnd])
             ->orderByDesc('id');
 
-        $recent = (clone $today)->limit(8)->get()->map(fn (Order $o) => [
+        $recent = (clone $today)->with('items')->limit(8)->get()->map(fn (Order $o) => [
             'id' => $o->id,
             'invoice' => $o->invoice_no,
             'total' => (float) $o->grand_total,
             'paid' => (float) $o->advance,
             'due' => PosService::due($o),
-            'items' => (int) $o->items()->sum('qty'),
+            'items' => (int) $o->items->sum('qty'),
             'at' => DhakaTime::fmt($o->created_at, 'h:i A'),
+            // The recent row draws the method tag, and its Return &
+            // Exchange button opens the modal on these very lines -
+            // without items_detail the modal invented a fake line.
+            'payment_method' => $o->payment_method,
+            'status' => $o->status,
+            'customer' => $o->customer_name,
+            'phone' => $o->customer_phone,
+            'items_detail' => PosService::saleArray($o)['items_detail'],
         ])->all();
 
         // Money that moved through the till today, by method: fresh
@@ -159,7 +172,10 @@ class PosController extends Controller
             // Old screens send one payment_method and pay in full;
             // new screens send payments[] (split, partial, or [] for
             // a full due with a phone number).
-            'payment_method' => ['required_without:payments', 'nullable', 'string', 'in:'.implode(',', self::PAYMENT_METHODS)],
+            // The redesign always sends payments[] AND a primary label,
+            // which is 'Split' for two lines and 'Due' for none - the old
+            // in: list refused every split and full-due sale it drew.
+            'payment_method' => ['required_without:payments', 'nullable', 'string', 'in:'.implode(',', [...self::PAYMENT_METHODS, 'Split', 'Due'])],
             'payments' => ['sometimes', 'array', 'max:10'],
             'payments.*.method' => ['required', 'string', 'in:'.implode(',', self::PAYMENT_METHODS)],
             'payments.*.amount' => ['required', 'numeric', 'min:0'],
@@ -176,7 +192,9 @@ class PosController extends Controller
                     $lines = $data['payments'] ?? [];
                 } else {
                     [, , $total] = $this->pos->priceCart($biz, $items, (float) ($data['discount'] ?? 0));
-                    $lines = $total > 0 ? [['method' => $data['payment_method'], 'amount' => $total]] : [];
+                    $method = in_array($data['payment_method'] ?? '', self::PAYMENT_METHODS, true) ? $data['payment_method'] : 'Cash';
+                    $lines = $total > 0 && ($data['payment_method'] ?? '') !== 'Due'
+                        ? [['method' => $method, 'amount' => $total]] : [];
                 }
 
                 return $this->pos->createSale(
@@ -203,9 +221,25 @@ class PosController extends Controller
     public function customer(Request $request): JsonResponse
     {
         $biz = (int) ShopContext::id($request);
-        $phone = PhoneNormalizer::normalize((string) $request->query('phone', ''));
+        $raw = (string) $request->query('phone', '');
+        $phone = PhoneNormalizer::normalize($raw);
+        // The counter starts searching at 6 digits and draws a match
+        // dropdown; only a full valid number used to answer, so the
+        // dropdown never appeared while typing.
         if (! PhoneNormalizer::isValid($phone)) {
-            return response()->json(['found' => false, 'due_total' => 0, 'orders' => []]);
+            $digits = preg_replace('/\D+/', '', $raw);
+            if (str_starts_with($digits, '880')) {
+                $digits = '0'.substr($digits, 3);
+            }
+            $matches = strlen($digits) >= 6
+                ? Customer::where('business_id', $biz)->where('phone', 'like', "%{$digits}%")
+                    ->orderBy('name')->limit(6)->get()
+                : collect();
+
+            return response()->json([
+                'found' => $matches->isNotEmpty(), 'due_total' => 0, 'orders' => [],
+                'customers' => $matches->map(fn ($c) => $this->customerCard($biz, $c))->all(),
+            ]);
         }
         $customer = Customer::where('business_id', $biz)->where('phone', $phone)->first();
         $orders = Order::where('business_id', $biz)->where('source', 'POS')
@@ -215,10 +249,8 @@ class PosController extends Controller
 
         return response()->json([
             'found' => (bool) $customer,
-            'customer' => $customer ? [
-                'id' => $customer->id, 'name' => $customer->name,
-                'phone' => $customer->phone, 'address' => $customer->address,
-            ] : null,
+            'customer' => $customer ? $this->customerCard($biz, $customer) : null,
+            'customers' => $customer ? [$this->customerCard($biz, $customer)] : [],
             'due_total' => round($orders->sum(fn ($o) => PosService::due($o)), 2),
             'orders' => $orders->map(fn ($o) => [
                 'id' => $o->id, 'invoice' => $o->invoice_no,
@@ -229,6 +261,34 @@ class PosController extends Controller
             'previous_pos_orders' => Order::where('business_id', $biz)->where('source', 'POS')
                 ->where('customer_phone', $phone)->count(),
         ]);
+    }
+
+    /**
+     * One customer as the counter card draws him: old due, order count,
+     * spent and the history list. Counter sales only - an online COD
+     * order's money is the courier's to collect, never a till due, and
+     * "spent" is money actually collected (advance), not billed.
+     */
+    private function customerCard(int $biz, Customer $c): array
+    {
+        $sales = Order::where('business_id', $biz)->where('source', 'POS')
+            ->where('customer_phone', $c->phone)->with('items')->orderByDesc('id')->get();
+        $standing = $sales->where('status', 'Delivered');
+
+        return [
+            'id' => $c->id, 'name' => $c->name, 'phone' => $c->phone, 'address' => $c->address,
+            'previous_due' => round($standing->sum(fn ($o) => PosService::due($o)), 2),
+            'total_orders' => $sales->count(),
+            'total_spent' => round((float) $sales->sum('advance'), 2),
+            'recent_orders' => $sales->take(5)->map(fn ($o) => [
+                'id' => $o->id, 'invoice' => $o->invoice_no,
+                'date' => DhakaTime::fmt($o->created_at, 'd M Y'),
+                'total' => (float) $o->grand_total, 'due' => PosService::due($o),
+                'items_summary' => $o->items->filter(fn ($i) => (int) $i->qty > 0)
+                    ->map(fn ($i) => $i->name.($i->variant_name ? " ({$i->variant_name})" : '').' x'.(int) $i->qty)
+                    ->implode(', '),
+            ])->all(),
+        ];
     }
 
     /** Find a counter sale for return/exchange, by invoice or id. */
@@ -244,7 +304,14 @@ class PosController extends Controller
             return response()->json(['found' => false], 404);
         }
 
-        return response()->json(['found' => true, 'sale' => PosService::saleArray($order)]);
+        $sale = PosService::saleArray($order);
+        // PosIndex reads payload.order and hands it straight to the
+        // return modal (customer / phone / items_detail); 'sale' alone
+        // made every real receipt answer "Receipt not found".
+        return response()->json(['found' => true, 'sale' => $sale, 'order' => [
+            ...$sale, 'customer' => $order->customer_name, 'phone' => $order->customer_phone,
+            'items' => (int) $order->items->sum('qty'),
+        ]]);
     }
 
     public function collectDue(Request $request, Order $order): RedirectResponse|JsonResponse
@@ -275,6 +342,53 @@ class PosController extends Controller
     public function returnSale(Request $request, Order $order): RedirectResponse|JsonResponse
     {
         $this->ownPos($request, $order);
+        // The redesign modal speaks its own shape (return_items by
+        // product/variant, settlement_method, its own money totals).
+        // Translate it onto the existing service here: lines are matched
+        // to THIS sale's rows, and every taka is recalculated server-side
+        // - the client's settlement_amount is never read.
+        $design = $request->has('return_items');
+        $settleMethod = null;
+        if ($design) {
+            $d = $request->validate([
+                'return_items' => ['required', 'array', 'min:1', 'max:100'],
+                'return_items.*.product_id' => ['nullable', 'integer'],
+                'return_items.*.variant_id' => ['nullable', 'integer'],
+                'return_items.*.qty' => ['required', 'integer', 'min:1', 'max:100000'],
+                'return_items.*.restock' => ['nullable', 'boolean'],
+                'exchange_items' => ['sometimes', 'array', 'max:100'],
+                'exchange_items.*.product_id' => ['required', 'integer'],
+                'exchange_items.*.variant_id' => ['nullable', 'integer'],
+                'exchange_items.*.qty' => ['required', 'integer', 'min:1', 'max:100000'],
+                'mode' => ['nullable', 'string', 'in:return,exchange'],
+                'reason' => ['nullable', 'string', 'max:160'],
+                'note' => ['nullable', 'string', 'max:160'],
+                'settlement_method' => ['nullable', 'string', 'in:'.implode(',', self::PAYMENT_METHODS)],
+            ]);
+            $sold = $order->items()->get();
+            $items = [];
+            foreach ($d['return_items'] as $l) {
+                $row = $sold->first(fn ($i) => (int) $i->qty > 0
+                    && (int) $i->product_id === (int) ($l['product_id'] ?? 0)
+                    && (int) ($i->variant_id ?? 0) === (int) ($l['variant_id'] ?? 0));
+                if (! $row) {
+                    return $this->fail($request, ValidationException::withMessages(
+                        ['items' => __('A return line does not match this sale.')]));
+                }
+                $items[] = ['order_item_id' => $row->id, 'qty' => (int) $l['qty'],
+                    'restock' => ($l['restock'] ?? true) !== false];
+            }
+            $settleMethod = $d['settlement_method'] ?? 'Cash';
+            $reason = trim(($d['reason'] ?? '').(! empty($d['note']) ? ' - '.$d['note'] : ''));
+            $data = [
+                'items' => $items,
+                'reason' => $reason !== '' ? mb_substr($reason, 0, 255) : null,
+                'refund_method' => $settleMethod,
+                'exchange_items' => ($d['mode'] ?? 'return') === 'exchange' ? ($d['exchange_items'] ?? []) : [],
+                'exchange_discount' => 0,
+                'payments' => [],
+            ];
+        } else {
         $data = $request->validate([
             'items' => ['required', 'array', 'min:1'],
             'items.*.order_item_id' => ['required', 'integer'],
@@ -290,7 +404,9 @@ class PosController extends Controller
             'payments.*.method' => ['required', 'string', 'in:'.implode(',', self::PAYMENT_METHODS)],
             'payments.*.amount' => ['required', 'numeric', 'min:0'],
             'payments.*.reference' => ['nullable', 'string', 'max:120'],
+            'items.*.restock' => ['nullable', 'boolean'],
         ]);
+        }
 
         try {
             $return = $this->pos->returnOrExchange(
@@ -298,7 +414,7 @@ class PosController extends Controller
                 $data['refund_method'] ?? 'Cash',
                 $this->cartItems($data['exchange_items'] ?? []),
                 (float) ($data['exchange_discount'] ?? 0),
-                $data['payments'] ?? [], $request->user()
+                $data['payments'] ?? [], $request->user(), $settleMethod
             );
         } catch (InsufficientTokensException|ValidationException $e) {
             return $this->fail($request, $e);
@@ -323,8 +439,12 @@ class PosController extends Controller
             ], 201);
         }
 
-        return redirect('/pos?sale='.($return->exchange_order_id ?: $order->id))
-            ->with('success', $return->type === 'exchange' ? __('Exchange completed') : __('Return completed'));
+        $done = $return->type === 'exchange' ? __('Exchange completed') : __('Return completed');
+        // The modal keeps the seller on the page he opened it from
+        // (preserveScroll + its own notice); the old screen lands on
+        // the sale banner with the new receipt.
+        return $design ? back()->with('success', $done)
+            : redirect('/pos?sale='.($return->exchange_order_id ?: $order->id))->with('success', $done);
     }
 
     private function cartItems(array $items): array
