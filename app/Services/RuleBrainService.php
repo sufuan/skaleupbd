@@ -3383,10 +3383,15 @@ class RuleBrainService
             return null;
         }
         $source = ['facebook' => 'FB', 'whatsapp' => 'WA', 'instagram' => 'IG'][$conversation->channel] ?? 'FB';
-        $name = (string) ($conversation->customer_name ?? '');
-        if (str_starts_with($name, '+')) {
-            $name = 'Karim Sheikh';
+        // No invented customer (2026-12-20 Messages gate): a WhatsApp
+        // thread whose name is still the number keeps that number as
+        // its name, and a chat with no collected phone creates NO
+        // order - the old fallbacks booked a real point against a
+        // made-up name and a made-up mobile number.
+        if (PhoneNormalizer::normalize($conversation->customer_phone ?? '') === '') {
+            return null;
         }
+        $name = trim((string) ($conversation->customer_name ?? '')) ?: (string) $conversation->customer_phone;
         // The delivery charge the summary quoted (batch 13): the
         // snapshot on the summary itself — the area's figure at the
         // rate in force when the customer saw it — so the order's
@@ -3400,7 +3405,7 @@ class RuleBrainService
             : (isset($pendingNow['delivery']) ? (float) $pendingNow['delivery'] : $this->insideDeliveryCost($biz));
         $order = app(OrderService::class)->create($biz, [
             'customer_name' => $name,
-            'customer_phone' => $conversation->customer_phone ?: '01712345678',
+            'customer_phone' => $conversation->customer_phone,
             'customer_address' => $conversation->customer_address,
             'source' => $source,
             'status' => 'Pending',

@@ -32,6 +32,30 @@ class MessagesController extends Controller
         return \App\Support\ShopContext::id($request);
     }
 
+    /**
+     * Live units the chat can still promise for a product. A product
+     * sold in variants keeps its stock on the variant rows (its own
+     * row sits at 0), so the thread's stock card must read the
+     * variants or every such product reads "Stock: 0, order blocked"
+     * while the shelf is full. Combos/plain products use the one
+     * Product::available() definition.
+     */
+    private function liveAvailable(Product $product): int
+    {
+        $variants = $product->variants()->get();
+        if ($variants->isNotEmpty() && $product->type !== 'combo') {
+            return (int) $variants->sum(fn ($v) => $v->available());
+        }
+
+        return max(0, $product->available());
+    }
+
+    /** The shop's inside-Dhaka delivery charge (Business Profile), never a screen default. */
+    private function insideDelivery(int $biz): float
+    {
+        return (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', 60);
+    }
+
     public function inbox(Request $request): Response
     {
         $biz = $this->biz($request);
@@ -119,11 +143,25 @@ class MessagesController extends Controller
                 'ai_paused' => (bool) $sel->ai_paused,
                 'needs_human' => (bool) $sel->needs_human,
                 'window_open' => $windowOpen,
+                'window_hours_left' => $windowOpen ? max(1, (int) ceil(now()->diffInMinutes($expiresAt) / 60)) : null,
+                // The pane, the saved replies and the product insert all
+                // quote this figure: it is the shop's own Business
+                // Profile charge, not the screen's 60 fallback.
+                'delivery_charge' => $this->insideDelivery($biz),
                 // The 300-message cap must be visible, not silent
                 // (Hunt Y2-13): the thread shows a note when older
                 // messages exist beyond the ones shipped.
                 'thread_truncated' => ChatMessage::where('conversation_id', $sel->id)->count() > $msgs->count(),
-                'product' => $product ? ['id' => $product->id, 'name' => $product->name, 'price' => (float) $product->price] : null,
+                // Everything the live-inventory card reads. Without
+                // available/stock the design could never see stock 0
+                // (the order button stayed live on a sold-out product)
+                // and the live-stock line was blank; price is the
+                // price a customer pays today, offer included.
+                'product' => $product ? [
+                    'id' => $product->id, 'name' => $product->name, 'sku' => $product->sku,
+                    'image' => $product->imageUrl(), 'price' => $product->effectivePrice(),
+                    'available' => $this->liveAvailable($product), 'stock' => $this->liveAvailable($product),
+                ] : null,
                 'ladder' => $product ? $this->negotiation->ladder($product) : [],
                 'neg_offer' => $sel->neg_offer !== null ? (float) $sel->neg_offer : null,
                 'floor' => $product ? $this->negotiation->floor($product) : null,
@@ -140,17 +178,47 @@ class MessagesController extends Controller
                     'rule' => $m->ai_rule_id ? \App\Models\AiRule::find($m->ai_rule_id)?->name : null,
                     'time' => DhakaTime::fmt($m->created_at, 'h:i A'),
                 ])->values()->all(),
-                'drafts' => $drafts->map(fn ($m) => [
-                    'id' => $m->id, 'body' => $m->body, 'status' => $m->status,
-                    'rule' => $m->ai_rule_id ? \App\Models\AiRule::find($m->ai_rule_id)?->name : null,
-                    'kind' => $m->meta['kind'] ?? null,
-                    'no_rule' => (bool) ($m->meta['no_rule'] ?? false),
-                    'ladder_step' => $m->meta['ladder_step'] ?? null,
-                    // Every draft card carries its creation time (Round
-                    // 2 finding 1): without it a stale card in the stack
-                    // reads as the newest one.
-                    'time' => DhakaTime::fmt($m->created_at, 'd M, h:i A'),
-                ])->values()->all(),
+                'drafts' => $drafts->map(function ($m) use ($sel, $product, $biz) {
+                    $meta = (array) ($m->meta ?? []);
+                    $isSummary = ($meta['kind'] ?? null) === 'order_summary';
+                    $summaryProduct = $isSummary && ! empty($meta['product_id'])
+                        ? Product::where('business_id', $biz)->find((int) $meta['product_id']) : $product;
+                    $qty = max(1, (int) ($meta['qty'] ?? 1));
+                    $unit = isset($meta['unit_price']) ? (float) $meta['unit_price'] : null;
+                    $delivery = isset($meta['delivery']) ? (float) $meta['delivery'] : $this->insideDelivery($biz);
+
+                    return [
+                        'id' => $m->id, 'body' => $m->body, 'status' => $m->status,
+                        'rule' => $m->ai_rule_id ? \App\Models\AiRule::find($m->ai_rule_id)?->name : null,
+                        'kind' => $meta['kind'] ?? null,
+                        'no_rule' => (bool) ($meta['no_rule'] ?? false),
+                        'ladder_step' => $meta['ladder_step'] ?? null,
+                        // The order card the design draws (customer,
+                        // product x qty, subtotal + delivery = total)
+                        // from the summary's own quoted snapshot - the
+                        // figures the customer saw, never re-priced here.
+                        'order_summary' => $isSummary ? [
+                            'customer_name' => $sel->customer_name,
+                            'customer_phone' => $sel->customer_phone,
+                            'customer_address' => $sel->customer_address,
+                            'product_name' => ($summaryProduct?->name ?? '') . (! empty($meta['variant_name']) ? ' (' . $meta['variant_name'] . ')' : ''),
+                            'qty' => $qty,
+                            'subtotal' => $unit !== null ? $unit * $qty : (float) ($meta['total'] ?? 0) - $delivery,
+                            'delivery_charge' => $delivery,
+                            'total' => (float) ($meta['total'] ?? (($unit ?? 0) * $qty + $delivery)),
+                        ] : null,
+                        // Figures for the design's money-guard line; the
+                        // server still re-verifies live data at approval.
+                        'money_check' => $unit !== null && isset($meta['total']) ? [
+                            'unit_price' => $unit, 'qty' => $qty, 'delivery_charge' => $delivery,
+                            'discount' => 0, 'draft_total' => (float) $meta['total'],
+                        ] : null,
+                        // Every draft card carries its creation time (Round
+                        // 2 finding 1): without it a stale card in the stack
+                        // reads as the newest one.
+                        'time' => DhakaTime::fmt($m->created_at, 'd M, h:i A'),
+                    ];
+                })->values()->all(),
             ];
         }
 
@@ -167,14 +235,30 @@ class MessagesController extends Controller
         $aiConvs = $listIds === [] ? [] : ChatMessage::whereIn('conversation_id', $listIds)
             ->where('sender', 'ai')->where('status', 'sent')->distinct()->pluck('conversation_id')->flip()->all();
 
-        $list = $conversations->map(function ($c) use ($lastByConv, $draftConvs, $aiConvs) {
+        // The list row names its product and the search reads name +
+        // SKU; the Order Taken tab reads order_taken. None of the
+        // three was ever sent, so the product line, product search
+        // and that whole tab were dead. An order counts as taken in
+        // this chat when the chat itself placed it (last_order_id) or
+        // the customer's phone holds a chat-source order.
+        $listProducts = Product::where('business_id', $biz)
+            ->whereIn('id', $conversations->pluck('product_id')->filter()->unique()->all() ?: [0])
+            ->get(['id', 'name', 'sku'])->keyBy('id');
+        $chatPhones = Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])
+            ->whereNotNull('customer_phone')->distinct()->pluck('customer_phone')->flip()->all();
+
+        $list = $conversations->map(function ($c) use ($lastByConv, $draftConvs, $aiConvs, $listProducts, $chatPhones) {
             $last = $lastByConv->get($c->id);
             $hasDraft = isset($draftConvs[$c->id]);
             $aiReplied = isset($aiConvs[$c->id]);
+            $lp = $c->product_id ? $listProducts->get($c->product_id) : null;
+            $phone = $c->customer_phone ? PhoneNormalizer::normalize($c->customer_phone) : '';
 
             return [
                 'id' => $c->id, 'customer_name' => $c->customer_name, 'channel' => $c->channel,
-                'phone' => $c->customer_phone,
+                'phone' => $c->customer_phone, 'customer_phone' => $c->customer_phone,
+                'product_name' => $lp?->name, 'product_sku' => $lp?->sku,
+                'order_taken' => ! empty(($c->state_data ?? [])['last_order_id']) || ($phone !== '' && isset($chatPhones[$phone])),
                 'snippet' => $last ? mb_strimwidth($last->body, 0, 60, '…') : '',
                 'time' => $c->last_message_at?->diffForHumans(null, true) ?? '',
                 'unread' => (int) $c->unread_count, 'has_draft' => $hasDraft, 'ai_replied' => $aiReplied && !$hasDraft,
@@ -225,7 +309,11 @@ class MessagesController extends Controller
         [$sentOk, $sendErr] = app(\App\Services\MetaGraphService::class)->dispatch($msg);
         $conversation->last_message_at = now();
         $conversation->last_outbound_at = now();
-        $conversation->needs_human = false;
+        // A reply Meta refused reached nobody: the chat stays on the
+        // needs-a-human list instead of silently dropping off it.
+        if ($sentOk) {
+            $conversation->needs_human = false;
+        }
         $conversation->save();
 
         return $sentOk ? back()->with('success', __('Message sent')) : back()->with('error', __('Saved, but Meta did not accept it: :error', ['error' => $sendErr]));
@@ -254,8 +342,35 @@ class MessagesController extends Controller
             // order or a second point.
             return back()->with('error', __('This draft was already handled - it cannot be approved or rejected again.'));
         }
+        $request->validate(['body' => ['nullable', 'string', 'max:4000']]);
         $edited = $request->input('body');
         $kind = $message->meta['kind'] ?? null;
+        if ($kind === 'order_summary') {
+            // Stock 0 = no order, ever (owner rule), and no order
+            // without the customer's real phone. The full-auto path
+            // already re-checks the shelf at confirmation; the seller
+            // approval path did not, so a summary drafted while stock
+            // lasted still created (and charged a point for) an order
+            // after the shelf emptied. Refused BEFORE anything is sent,
+            // the draft stays waiting.
+            $conv = $message->conversation;
+            $summaryProduct = Product::where('business_id', $message->business_id)->find($message->meta['product_id'] ?? 0);
+            if (! $conv || ! $summaryProduct) {
+                return back()->with('error', __('This order summary no longer points at a product in your shop - it cannot create an order.'));
+            }
+            if (PhoneNormalizer::normalize($conv->customer_phone ?? '') === '') {
+                return back()->with('error', __('No phone number was collected in this chat yet - an order cannot be created without it.'));
+            }
+            $stockOff = (bool) $this->settings->bizGet((int) $message->business_id, "inventory.{$message->business_id}.stock_management_disabled", 'inventory.stock_management_disabled', false);
+            if (! $stockOff) {
+                $variant = ! empty($message->meta['variant_name'])
+                    ? $summaryProduct->variants()->where('name', (string) $message->meta['variant_name'])->first() : null;
+                $available = $variant ? $variant->available() : $this->liveAvailable($summaryProduct);
+                if ($available < max(1, (int) ($message->meta['qty'] ?? 1))) {
+                    return back()->with('error', __('Stock is 0 or below the ordered quantity - the order is blocked until restocked.'));
+                }
+            }
+        }
         if ($kind === 'order_summary' && $this->chatCustomerBlocklisted($message)) {
             // The blocklist binds at the till too (Hunt Y2-16): no
             // order, no point for a customer the shop has blocked.
@@ -304,6 +419,9 @@ class MessagesController extends Controller
 
                     return back()->with('success', __('Order created from chat'));
                 }
+
+                // Never a clean "Reply sent" for an order that was not created.
+                return back()->with('error', __('The summary was sent, but the order could not be created - check the product, stock and phone number, then create it from the chat.'));
             }
         }
 
@@ -422,8 +540,33 @@ class MessagesController extends Controller
                     + \App\Models\CommentReply::where('business_id', $biz)->where('sender', 'ai')->where('status', 'sent')->whereDate('created_at', today())->count(),
                 'drafts_waiting' => count($drafts) + count($commentDrafts),
                 'handed' => count($handed),
+                // The two card sub-lines the design reads (same TODAY
+                // window; revenue Delivered-only, as everywhere).
+                'orders_taken' => Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])->whereDate('created_at', today())->count(),
+                'orders_revenue' => (float) Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])->where('status', 'Delivered')->whereDate('created_at', today())->sum('grand_total'),
             ],
             'draftQueue' => array_merge($drafts, $commentDrafts),
+            // Pending Rule Brain proposals, in the shape the suggested-
+            // rules cards read. They were never sent, so that whole
+            // section could not appear; approving still happens in
+            // Settings - nothing enters the Rule Brain from here.
+            'suggestedRules' => \App\Models\AiRuleProposal::where('business_id', $biz)->where('status', 'pending')
+                ->orderByDesc('id')->limit(20)->get()
+                ->map(function ($p) use ($biz) {
+                    $data = (array) ($p->rule_data ?? []);
+                    $pattern = $data['pattern_key'] ?? null;
+
+                    return [
+                        'id' => $p->id,
+                        'title' => $p->title,
+                        'occurrences' => $pattern
+                            ? \App\Models\AiRuleProposal::where('business_id', $biz)->where('status', '!=', 'rejected')->get()
+                                ->filter(fn ($x) => ($x->rule_data['pattern_key'] ?? null) === $pattern)->count()
+                            : 1,
+                        'trigger_sample' => $data['customer_message'] ?? ($data['new_rule']['match_text'] ?? $p->detail),
+                        'proposed_reply' => $data['edited_body'] ?? ($data['new_rule']['reply_template'] ?? $p->detail),
+                    ];
+                })->all(),
             'handed' => $handed,
             'ruleStats' => \App\Models\AiRule::where('business_id', $biz)->get()->map(function ($r) use ($biz) {
                 // The section heading says "today" — scope the counts to

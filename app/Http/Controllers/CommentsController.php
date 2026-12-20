@@ -28,6 +28,14 @@ class CommentsController extends Controller
         $comments = Comment::where('business_id', $biz)->with(['replies' => fn ($q) => $q->where('status', '!=', 'rejected')->orderBy('id')])
             ->orderByDesc('id')->get();
         [$todayFrom, $todayTo] = DhakaTime::dayBoundsUtc(DhakaTime::today());
+        // "Open in Inbox" on a private reply points at the commenter's
+        // own chat (author_ref is the PSID/IG id the conversation is
+        // keyed by) - the id was never sent, so the link always fell
+        // back to the plain inbox.
+        $convByRef = \App\Models\Conversation::where('business_id', $biz)
+            ->whereIn('external_id', $comments->pluck('author_ref')->filter()->unique()->all() ?: [''])
+            ->get(['id', 'channel', 'external_id'])
+            ->mapWithKeys(fn ($c) => [$c->channel . '|' . $c->external_id => $c->id])->all();
 
         return Inertia::render('Messages/Comments', [
             'shop_name' => app(\App\Services\SettingsService::class)->shopName($biz),
@@ -37,6 +45,7 @@ class CommentsController extends Controller
                 'liked' => (bool) $c->liked, 'hidden_by_ai' => (bool) $c->hidden_by_ai,
                 'private_reply_at' => $c->private_reply_at?->toIso8601String(),
                 'private_reply_body' => $c->private_reply_body,
+                'conversation_id' => $c->author_ref ? ($convByRef[$c->channel . '|' . $c->author_ref] ?? null) : null,
                 'rule' => $c->ai_rule_id ? \App\Models\AiRule::find($c->ai_rule_id)?->name : null,
                 'time' => $c->created_at?->diffForHumans(null, true),
                 'replies' => $c->replies->map(fn ($r) => [
@@ -62,10 +71,17 @@ class CommentsController extends Controller
             return back()->with('error', __('Hidden comment - unhide it first'));
         }
         $data = $request->validate(['body' => ['required', 'string', 'max:2000']]);
-        CommentReply::create(['business_id' => $comment->business_id, 'comment_id' => $comment->id, 'kind' => 'public', 'sender' => 'staff', 'body' => $data['body'], 'status' => 'sent']);
         [$ok, $err] = app(\App\Services\MetaGraphService::class)->replyToComment($comment, $data['body']);
-        $comment->status = 'replied';
-        $comment->save();
+        // The Meta result decides (same discipline as approveReply):
+        // a refused post used to be stored as "sent" and the comment
+        // marked replied, so the panel showed the Page's answer in
+        // public while the customer saw nothing. The text stays on
+        // the record as failed and the comment stays awaiting.
+        CommentReply::create(['business_id' => $comment->business_id, 'comment_id' => $comment->id, 'kind' => 'public', 'sender' => 'staff', 'body' => $data['body'], 'status' => $ok ? 'sent' : 'failed']);
+        if ($ok) {
+            $comment->status = 'replied';
+            $comment->save();
+        }
 
         return $ok ? back()->with('success', __('Reply sent')) : back()->with('error', __('Saved, but Meta did not accept it: :error', ['error' => $err]));
     }
@@ -81,8 +97,32 @@ class CommentsController extends Controller
             return back()->with('error', __('An AI draft is already waiting for your approval'));
         }
         $reply = app(\App\Services\RuleBrainService::class)->handleComment($comment);
+        $graph = app(\App\Services\MetaGraphService::class);
         if ($comment->fresh()->status === 'hidden') {
-            return back()->with('success', __('The AI hid this comment - spam pattern matched'));
+            // The webhook path hides it on the platform too; the
+            // on-demand button only hid the local row.
+            [$ok, $err] = $graph->setCommentHidden($comment->fresh(), true);
+
+            return $ok
+                ? back()->with('success', __('The AI hid this comment - spam pattern matched'))
+                : back()->with('error', __('Hidden here, but Meta did not accept it: :error', ['error' => $err]));
+        }
+        if ($reply && $reply->status === 'sent') {
+            // Full-auto: the brain marked it sent, but nobody ever
+            // posted it from this button (the webhook dispatches, this
+            // path did not). Post it now; a refusal puts it back to a
+            // waiting draft instead of a fake public reply.
+            [$ok, $err] = $reply->kind === 'private'
+                ? $graph->privateReplyToComment($comment, (string) $reply->body)
+                : $graph->replyToComment($comment, (string) $reply->body);
+            if (! $ok) {
+                $reply->status = 'draft';
+                $reply->save();
+                $comment->status = 'awaiting';
+                $comment->save();
+
+                return back()->with('error', __('AI draft is waiting - Meta did not accept the auto reply: :error', ['error' => $err]));
+            }
         }
 
         return $reply
@@ -102,20 +142,27 @@ class CommentsController extends Controller
         if ($comment->created_at && $comment->created_at->lt(now()->subDays(7))) {
             return back()->with('error', __('Private reply window closed (7 days)'));
         }
+        $request->validate(['body' => ['nullable', 'string', 'max:2000']]);
         $body = trim((string) $request->input('body', ''));
         if ($body === '') {
-            $product = $comment->product_id ? \App\Models\Product::find($comment->product_id) : null;
+            // Own shop's product only, at the price paid today.
+            $product = $comment->product_id ? \App\Models\Product::where('business_id', $comment->business_id)->find($comment->product_id) : null;
             $prefix = app(\App\Services\HonorificService::class)->forName((int) $comment->business_id, $comment->author_name ?? null);
             $prefix = $prefix !== '' ? $prefix . ', ' : '';
             $body = $product
-                ? $prefix . $product->name . '-এর দাম ৳' . number_format((float) $product->price) . '। অর্ডার করতে চাইলে নাম, ঠিকানা আর ফোন নম্বরটা এখানে পাঠিয়ে দিন।'
+                ? $prefix . $product->name . '-এর দাম ৳' . number_format($product->effectivePrice()) . '। অর্ডার করতে চাইলে নাম, ঠিকানা আর ফোন নম্বরটা এখানে পাঠিয়ে দিন।'
                 : $prefix . 'বিস্তারিত এখানে পাঠিয়ে দিলাম। অর্ডার করতে চাইলে নাম, ঠিকানা আর ফোন নম্বরটা পাঠিয়ে দিন।';
         }
-        $comment->private_reply_body = $body;
-        $comment->private_reply_at = now();
-        $comment->status = 'private_sent';
-        $comment->save();
         [$ok, $err] = app(\App\Services\MetaGraphService::class)->privateReplyToComment($comment, $body);
+        // One private reply per comment: stamping it sent BEFORE Meta
+        // answered burned that single chance on every failure (no
+        // token, closed window) and the retry was refused forever.
+        if ($ok) {
+            $comment->private_reply_body = $body;
+            $comment->private_reply_at = now();
+            $comment->status = 'private_sent';
+            $comment->save();
+        }
 
         return $ok ? back()->with('success', __('Private reply sent')) : back()->with('error', __('Saved, but Meta did not accept it: :error', ['error' => $err]));
     }
@@ -123,7 +170,12 @@ class CommentsController extends Controller
     public function like(Request $request, Comment $comment): RedirectResponse
     {
         $this->guard($request, $comment);
-        $comment->liked = !$comment->liked;
+        $liked = ! $comment->liked;
+        [$ok, $err] = app(\App\Services\MetaGraphService::class)->setCommentLiked($comment, $liked);
+        if (! $ok) {
+            return back()->with('error', __('Meta did not accept it: :error', ['error' => $err]));
+        }
+        $comment->liked = $liked;
         $comment->save();
 
         return back();
@@ -150,9 +202,11 @@ class CommentsController extends Controller
             $nowHidden = true;
         }
         $comment->save();
-        app(\App\Services\MetaGraphService::class)->setCommentHidden($comment, $nowHidden);
+        [$ok, $err] = app(\App\Services\MetaGraphService::class)->setCommentHidden($comment, $nowHidden);
 
-        return back();
+        // The local state stands, but a platform refusal is said out
+        // loud - the comment may still be public out there.
+        return $ok ? back() : back()->with('error', __('Changed here, but Meta did not accept it: :error', ['error' => $err]));
     }
 
     public function done(Request $request, Comment $comment): RedirectResponse
@@ -173,6 +227,13 @@ class CommentsController extends Controller
     public function destroy(Request $request, Comment $comment): RedirectResponse
     {
         $this->guard($request, $comment);
+        // Delete means delete on the platform too: dropping only the
+        // local row left the comment public with no way left to reach
+        // it from the panel. A refusal keeps the row.
+        [$ok, $err] = app(\App\Services\MetaGraphService::class)->deleteComment($comment);
+        if (! $ok) {
+            return back()->with('error', __('Not deleted - Meta did not accept it: :error', ['error' => $err]));
+        }
         $comment->replies()->delete();
         $comment->delete();
 
@@ -188,6 +249,7 @@ class CommentsController extends Controller
             // to the platform a second time.
             return back()->with('error', __('This reply was already handled - it cannot be approved or rejected again.'));
         }
+        $request->validate(['body' => ['nullable', 'string', 'max:2000']]);
         $body = trim((string) $request->input('body', ''));
         if ($body !== '' && $body !== $reply->body) {
             \App\Models\AiRuleProposal::create([
@@ -217,7 +279,14 @@ class CommentsController extends Controller
         $reply->status = 'sent';
         $reply->save();
         if ($comment) {
-            $comment->status = 'replied';
+            if ($reply->kind === 'private') {
+                // The one private reply is now used up, on the record.
+                $comment->private_reply_body = $reply->body;
+                $comment->private_reply_at = now();
+                $comment->status = 'private_sent';
+            } else {
+                $comment->status = 'replied';
+            }
             $comment->save();
         }
 

@@ -435,6 +435,51 @@ class MetaGraphService
         }
     }
 
+    /**
+     * Like / unlike a comment as the Page, and delete a comment on
+     * the platform (2026-12-20 Messages gate): the design's Like and
+     * Delete buttons only flipped or dropped the local row, so the
+     * panel claimed a moderation the customer never saw. A comment
+     * with no Meta id (local record only) needs no call.
+     *
+     * @return array{0: bool, 1: ?string}
+     */
+    public function setCommentLiked(Comment $comment, bool $liked): array
+    {
+        return $this->commentGraphCall($comment, $liked ? 'post' : 'delete', '/likes');
+    }
+
+    /** @return array{0: bool, 1: ?string} */
+    public function deleteComment(Comment $comment): array
+    {
+        return $this->commentGraphCall($comment, 'delete', '');
+    }
+
+    /** @return array{0: bool, 1: ?string} */
+    private function commentGraphCall(Comment $comment, string $method, string $suffix): array
+    {
+        if (! $comment->external_id) {
+            return [true, null];
+        }
+        [$cfg, $conn] = $this->resolveForComment($comment);
+        if (empty($cfg['token'])) {
+            return [false, self::NOT_CONNECTED];
+        }
+        try {
+            $url = self::API . "/{$comment->external_id}{$suffix}?access_token=" . urlencode($cfg['token']);
+            $res = $method === 'post' ? Http::timeout(12)->post($url) : Http::timeout(12)->delete($url);
+            if ($res->successful()) {
+                return [true, null];
+            }
+            $detail = $this->graphError($res);
+            $this->noteConnectionFailure($conn, $detail['code'], $detail['message']);
+
+            return [false, $detail['message']];
+        } catch (\Throwable $e) {
+            return [false, $e->getMessage()];
+        }
+    }
+
     /** Live check used by the Settings "Check connection" button (platform global config). */
     public function check(string $channel): array
     {

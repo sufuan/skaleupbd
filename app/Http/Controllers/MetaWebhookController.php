@@ -468,10 +468,16 @@ class MetaWebhookController extends Controller
         $this->brain->handleComment($comment);
         $comment->refresh();
         foreach ($comment->replies()->where('status', 'sent')->get() as $replyRow) {
-            if ($replyRow->kind === 'private') {
-                $this->graph->privateReplyToComment($comment, (string) $replyRow->body);
-            } else {
-                $this->graph->replyToComment($comment, (string) $replyRow->body);
+            [$ok] = $replyRow->kind === 'private'
+                ? $this->graph->privateReplyToComment($comment, (string) $replyRow->body)
+                : $this->graph->replyToComment($comment, (string) $replyRow->body);
+            if (! $ok) {
+                // A refused auto reply is a waiting draft, never a
+                // public reply that exists only in our panel.
+                $replyRow->status = 'draft';
+                $replyRow->save();
+                $comment->status = 'awaiting';
+                $comment->save();
             }
         }
         if ($comment->status === 'hidden') {
