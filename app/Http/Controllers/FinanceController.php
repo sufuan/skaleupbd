@@ -54,7 +54,7 @@ class FinanceController extends Controller
             'income' => __('Income'), 'expense' => __('Expense'), 'transfer' => __('Transfer'),
             'owner_in' => __('Owner deposit'), 'owner_out' => __('Owner withdrawal'),
             'advance' => __('Order advance'), 'advance_refund' => __('Advance refund'), 'courier_payout' => __('Courier payout'),
-            'deposit' => __('Deposit'), 'withdrawal' => __('Withdrawal'), default => $t->type,
+            'deposit' => __('Deposit'), 'withdrawal' => __('Withdrawal'), 'cod_received' => __('Cash received on delivery'), default => $t->type,
         };
     }
 

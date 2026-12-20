@@ -1044,7 +1044,12 @@ class OrderController extends Controller
             // Mark as Delivered shows only when the courier has no
             // status feed of its own (Round 2 finding 12) — the same
             // guard Scan To Delivery applies.
-            'deliverableByHand' => $order->deliverableByHand(),
+            // ...and only in a state the endpoint accepts (approved,
+            // not finished/archived): the button used to sit on Pending
+            // and Delivered orders too, where every click was refused.
+            'deliverableByHand' => $order->deliverableByHand()
+                && in_array($order->status, ['Processing', 'Shipped'], true)
+                && $order->archived_at === null,
             'cancelReasons' => Order::CANCEL_REASONS,
             'pendingCount' => Order::where('business_id', $biz)->where('status', 'Pending')->count(),
         ]);

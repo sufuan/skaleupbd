@@ -81,6 +81,11 @@ class DeliveryController extends Controller
             return [
                 'id' => $o->id, 'invoice' => $o->invoice, 'customer_name' => $o->customer_name,
                 'customer_phone' => $o->customer_phone, 'district' => $district, 'area' => $o->area,
+                // SendCourierModal reads order.address; this row never
+                // carried one, so the modal's delivery address was
+                // always blank from Ready to Ship. Same composed
+                // address the courier drivers book with.
+                'address' => OrderService::composeAddress($o->address, $o->area, $district),
                 'date' => DhakaTime::fmt($o->created_at, 'j M, g:i a'),
                 'zone' => CourierMethod::isInsideDhaka($district) ? 'Inside Dhaka' : 'Outside Dhaka',
                 'items_count' => (int) $o->items->sum('qty'),
@@ -221,10 +226,42 @@ class DeliveryController extends Controller
         return back()->with($result['ok'] ? 'success' : 'error', $result['ok'] ? __('Booking cancelled') : $result['error']);
     }
 
+    /** The sub-status pills the Courier Management design draws. */
+    private const PARCEL_PILLS = ['In Transit', 'Assigned for Delivery', 'Delivered', 'Cancelled', 'Pending Entry', 'Return Pending', 'Returned', 'Damage & Lost'];
+
+    /** One parcel's pill, from the same facts the counts/pill queries
+     *  use (terminal order status wins; a shipped parcel is its
+     *  exception first, then plain In Transit). */
+    private function parcelPill(Order $o): string
+    {
+        if (in_array($o->status, ['Delivered', 'Returned', 'Cancelled'], true)) {
+            return $o->status;
+        }
+        $courier = strtolower(trim((string) $o->courier_status));
+        if ($o->claim_status || str_contains($courier, 'lost') || str_contains($courier, 'damage')) {
+            return 'Damage & Lost';
+        }
+        if ($o->courier_status === 'Assigned for Delivery') {
+            return 'Assigned for Delivery';
+        }
+        if ($o->return_tag || in_array($courier, ['return pending', 'partial return', 'return initiated'], true)) {
+            return 'Return Pending';
+        }
+        if (! $o->tracking_id) {
+            return 'Pending Entry';
+        }
+
+        return 'In Transit';
+    }
+
     public function parcels(Request $request)
     {
         $biz = $this->biz($request);
-        $status = (string) $request->query('status', 'In Transit'); // the prototype's default pill; 'all' = no status filter
+        // The design's default is 'all' (Parcels.jsx status='all', All
+        // Parcels tab, header KPIs counted from this prop). Defaulting
+        // to the 'In Transit' pill hid every delivered/returned parcel
+        // and zeroed the header on first load.
+        $status = (string) $request->query('status', 'all');
         $base = Order::with(['items', 'courierMethod'])
             ->where('business_id', $biz)
             ->whereNotNull('courier_method_id')
@@ -283,7 +320,16 @@ class DeliveryController extends Controller
             'product_name' => $o->items->first()?->name, 'product_sku' => $o->items->first()?->sku,
             'courier' => $o->courierMethod ? (\App\Models\CourierMethod::LABELS[$o->courierMethod->courier_type] ?? $o->courierMethod->label()) : null,
             'courier_label' => $o->courierMethod?->label(), 'tracking_id' => $o->tracking_id, 'consignment_id' => $o->consignment_id,
-            'status' => $o->status, 'courier_status' => $o->courier_status, 'cod' => $o->codAmount(),
+            'status' => $o->status,
+            // The design re-filters these rows client-side by
+            // resolveEffectiveParcelStatus() against its pill names,
+            // so the row must wear a pill name: a booking writes
+            // Shipped + courier_status 'Booked', which matches no
+            // pill - "Showing 0 of 1" and 0 in every header KPI. A
+            // requested pill was already proven by the query above;
+            // 'all' wears the parcel's own pill. Raw word kept beside.
+            'courier_status' => in_array($status, self::PARCEL_PILLS, true) ? $status : $this->parcelPill($o),
+            'courier_status_raw' => $o->courier_status, 'cod' => $o->codAmount(),
             'call_slot' => $o->call_slot, 'call_status' => $o->call_status, 'in_charge' => $o->in_charge,
             'return_tag' => $o->return_tag, 'claim_status' => $o->claim_status, 'claim_amount' => $o->claim_amount ? (float) $o->claim_amount : null,
             'shipped_at' => DhakaTime::fmt($o->shipped_at, 'd M, h:i A'), 'district' => $o->district,
@@ -397,8 +443,14 @@ class DeliveryController extends Controller
             'all_biz' => 'nullable|boolean',
         ]);
         // Order Details' hand-deliver button says 'delivered'; the
-        // scan console says 'delivery'. One existing path for both.
-        if ($data['type'] === 'delivered') {
+        // scan console says 'delivery'. One existing path for both,
+        // but they are not the same act: a scan completes a shipped
+        // parcel, while hand delivery is the seller delivering an
+        // approved order himself - it may never have been shipped,
+        // so requiring Shipped made the button a silent no-op on
+        // exactly the orders it exists for.
+        $byHand = $data['type'] === 'delivered';
+        if ($byHand) {
             $data['type'] = 'delivery';
         }
         $biz = $this->biz($request);
@@ -458,8 +510,13 @@ class DeliveryController extends Controller
 
                     return response()->json(['ok' => false, 'duplicate' => true, 'note' => 'Already delivered']);
                 }
-                if ($order->status !== 'Shipped') {
-                    return $fail('Order is ' . $order->status . ' - only a shipped parcel can be marked delivered');
+                if ($byHand ? ! in_array($order->status, ['Processing', 'Shipped'], true) : $order->status !== 'Shipped') {
+                    return $fail('Order is ' . $order->status . ($byHand
+                        ? ' - approve it first, then it can be hand delivered'
+                        : ' - only a shipped parcel can be marked delivered'));
+                }
+                if ($order->archived_at) {
+                    return $fail('This order is archived');
                 }
                 if (! $this->deliverableByHand($order)) {
                     return $fail('This courier confirms delivery itself - it cannot be marked delivered by a scan');
@@ -467,7 +524,9 @@ class DeliveryController extends Controller
                 $order->delivered_at = now();
                 $order->courier_status = 'Delivered';
                 $order->save();
-                $orders->changeStatus($order, 'Delivered', $request->user(), 'Scanned as delivered');
+                // changeStatus owns the stock: Processing -> Delivered
+                // consumes exactly like a shipment, once, ledger-exact.
+                $orders->changeStatus($order, 'Delivered', $request->user(), $byHand ? 'Hand delivered' : 'Scanned as delivered');
 
                 return $done('Delivered');
             case 'return':

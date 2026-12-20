@@ -375,6 +375,7 @@ class SettlementService
             ]);
             $created++;
             $seenOrders = [];
+            $allocatedTotal = 0.0;
             foreach ($driver->getPaymentConsignments($method, $p['payment_id']) as $c) {
                 // No amount from the courier means NO allocation: the
                 // expected net is our estimate, and booking it as
@@ -399,9 +400,31 @@ class SettlementService
                     'amount' => $amount,
                 ]);
                 $allocated++;
+                $allocatedTotal = round($allocatedTotal + $amount, 2);
                 if ($amount < $this->expectedNet($order) - 0.01) {
                     $this->raiseDifferenceEvent($method, 'Payout ' . $p['payment_id'] . ' paid ৳' . number_format($amount) . ' for ' . $order->invoice . ' but ৳' . number_format($this->expectedNet($order)) . ' was expected.');
                 }
+            }
+            // An API payout is received money, not only allocations:
+            // until now the parcels read settled and Finance showed
+            // nothing at all. Only a payout the courier says it PAID
+            // posts, and only what it settled on this shop's parcels -
+            // the payout's headline amount can also carry parcels
+            // already recorded by hand, and posting that whole figure
+            // would count the same money twice.
+            $label = mb_strtolower((string) ($p['status_label'] ?? ''));
+            $paid = ! empty($p['paid_at']) || (str_contains($label, 'paid') && ! str_contains($label, 'unpaid'));
+            if ($paid && $allocatedTotal > 0) {
+                $payment = CourierPayment::create([
+                    'business_id' => $method->business_id, 'courier_method_id' => $method->id,
+                    'amount' => $allocatedTotal,
+                    'date' => ! empty($p['paid_at']) ? \Carbon\Carbon::parse($p['paid_at'])->toDateString() : now('Asia/Dhaka')->toDateString(),
+                    'reference' => 'API payout ' . $p['payment_id'],
+                    'deposit_account' => $p['method'] ?? null,
+                    'status' => 'allocated', 'settlement_id' => $settlement->id,
+                ]);
+                $payment->setRelation('method', $method);
+                app(FinanceService::class)->syncCourierPayment($payment);
             }
         }
 

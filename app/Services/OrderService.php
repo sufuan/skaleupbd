@@ -828,6 +828,24 @@ class OrderService
             if ($order->approved_at === null && in_array($to, self::APPROVED_STATUSES, true)) {
                 $order->approved_at = now();
             }
+            // The lifecycle stamps belong to the transition, not to the
+            // caller (browser QA 2026-12-20): only courier booking and
+            // the delivery scans stamped shipped_at / delivered_at /
+            // returned_at, so an order shipped from the order list's
+            // bulk move or Super Edit never entered the dashboard's
+            // Sent to Courier, its 30-day sent bars or the Courier-date
+            // basis - the counts read stale however often the seller
+            // reloaded. Exactly once: a caller that already stamped the
+            // real moment (booking, courier webhook, scan) keeps it,
+            // and a cancelled booking clears shipped_at before moving
+            // back to Processing, so nothing here re-stamps it. A POS
+            // counter sale goes Processing -> Delivered and is never
+            // "shipped", so it stays out of the courier figures.
+            foreach (['Shipped' => 'shipped_at', 'Delivered' => 'delivered_at', 'Returned' => 'returned_at'] as $status => $stamp) {
+                if ($to === $status && $order->{$stamp} === null) {
+                    $order->{$stamp} = now();
+                }
+            }
             $order->status = $to;
             if ($to === 'Cancelled') {
                 $order->cancellation_reason = $reason;
@@ -849,6 +867,13 @@ class OrderService
             } catch (\Throwable) {
                 // Marketing must never break the lifecycle.
             }
+
+            // Cash in hand follows the status in the same transaction:
+            // a parcel delivered with no courier booked was paid for on
+            // the spot, and one that comes back hands the cash back.
+            // Courier parcels and POS dues post nothing here (see
+            // FinanceService::syncOrderDeliveryMoney).
+            app(\App\Services\FinanceService::class)->syncOrderDeliveryMoney($order, $actor);
 
             $this->pushStockToWoo($order);
             $approvedNow = true;

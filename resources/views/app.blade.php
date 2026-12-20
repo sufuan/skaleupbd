@@ -3,6 +3,11 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        {{-- The design's plain fetch() POSTs (hand-delivered, scan
+             console, phone, storefront, settings) read this token;
+             without it they sent an empty X-CSRF-TOKEN and every one
+             died 419 in a real browser (tests bypass CSRF). --}}
+        <meta name="csrf-token" content="{{ csrf_token() }}">
 
         <title inertia>{{ config('app.name', 'Scalenow Bd') }}</title>
 

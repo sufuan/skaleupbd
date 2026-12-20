@@ -186,8 +186,13 @@ class HandleInertiaRequests extends Middleware
             'notifications' => $notifications,
             // Sidebar badge counts (same SidebarCountsService the shell
             // polls) so the first paint already shows watermarked values.
+            // The shop in CONTEXT, like every other prop here: this used
+            // to pass only the viewed shop, and the service fell back to
+            // the user's business_id - both empty for the platform
+            // admin, so his OWN shop (owner rule 2026-12-20, all seller
+            // menus directly) badged 0 however much work it held.
             'sidebarCounts' => $request->user()
-                ? app(\App\Services\SidebarCountsService::class)->countsFor($request->user(), $viewState['business_id'] ?? null)
+                ? app(\App\Services\SidebarCountsService::class)->countsFor($request->user(), $contextBiz ?: null)
                 : null,
             'tokenGate' => ($request->user() && $request->user()->business_id && Schema::hasTable('business_wallets'))
                 ? (function () use ($request) {

@@ -17,6 +17,23 @@ class MetaAdsController extends Controller {
     private function refused(string $key, string $message): RedirectResponse {
         return back()->withErrors([$key => $message])->with('error', $message);
     }
+    /** $r->validate() was the silent no-op browser QA found (2026-12-20):
+     *  it bounces with the error bag only, and NO Ads page renders
+     *  form.errors (Meta / Platform show a client-side message,
+     *  PixelSettings shows test feedback) - the one error surface the
+     *  design has is AppLayout's flash.error toast. So a validation
+     *  refusal carries the same flash every other refusal here does,
+     *  in plain words naming the field, and the error bag rides along
+     *  so the design's onSuccess handlers never run on a failure.
+     *  @return array|RedirectResponse the validated data, or the refusal */
+    private function valid(Request $r, array $rules, array $messages = []): array|RedirectResponse {
+        $v = \Illuminate\Support\Facades\Validator::make($r->all(), $rules, $messages);
+        if ($v->fails()) {
+            $key = (string) array_key_first($v->errors()->toArray());
+            return back()->withErrors($v->errors())->with('error', $v->errors()->first($key))->withInput($r->except('token'));
+        }
+        return $v->validated();
+    }
     private function days(Request $r): int { return in_array((int) $r->query('days', 30), [7, 30, 90], true) ? (int) $r->query('days', 30) : 30; }
 
     public function index(Request $r): Response {
@@ -46,7 +63,22 @@ class MetaAdsController extends Controller {
         ]);
     }
     public function connect(Request $r): RedirectResponse {
-        $d = $r->validate(['ad_account_id' => 'required|string', 'token' => 'required|string']);
+        $d = $this->valid($r, ['ad_account_id' => 'required|string', 'token' => 'required|string'], [
+            'ad_account_id.required' => 'Enter your Meta ad account ID (numbers only, without act_).',
+            'token.required' => 'Paste your Meta access token with ads_read permission.']);
+        if ($d instanceof RedirectResponse) return $d;
+        // The design's own shape rules (validateMetaConnect), said again
+        // at the HTTP door in the same words: the browser check is a
+        // courtesy, never the gate, and a half-pasted ID/token must be
+        // refused by name instead of spending a Graph call to learn
+        // nothing the seller can act on.
+        $digits = preg_replace('/\D/', '', $d['ad_account_id']);
+        if (!preg_match('/^\d{5,22}$/', $digits)) {
+            return $this->refused('ad_account_id', 'Ad account ID should contain digits only (for example 1234567890) - nothing was saved.');
+        }
+        if (mb_strlen(trim($d['token'])) < 20) {
+            return $this->refused('token', 'That token looks incomplete. Meta access tokens are usually over 100 characters long - nothing was saved.');
+        }
         $res = $this->ads->connect($this->biz($r), $d['ad_account_id'], $d['token'], $r->user());
         return $res['ok'] ? back()->with('success', 'Ad account connected: ' . $res['name'])
             : $this->refused('token', $res['error']);
@@ -63,8 +95,11 @@ class MetaAdsController extends Controller {
             : $this->refused('ads', $res['error']);
     }
     public function options(Request $r): RedirectResponse {
-        $d = $r->validate(['usd_rate' => 'nullable|numeric|min:1|max:1000',
-            'active' => 'nullable|boolean', 'billed_to' => 'nullable|string|max:120']);
+        $d = $this->valid($r, ['usd_rate' => 'nullable|numeric|min:1|max:1000',
+            'active' => 'nullable|boolean', 'billed_to' => 'nullable|string|max:120'], [
+            'usd_rate.min' => 'The USD rate must be at least 1 taka per dollar - nothing was saved.',
+            'usd_rate.numeric' => 'The USD rate must be a number - nothing was saved.']);
+        if ($d instanceof RedirectResponse) return $d;
         $this->ads->saveOptions($this->biz($r), $d, $r->user());
         return back()->with('success', 'Ads options saved.');
     }
@@ -74,10 +109,11 @@ class MetaAdsController extends Controller {
             : $this->refused('ads', $res['error']);
     }
     public function storeSpend(Request $r): RedirectResponse {
-        $d = $r->validate(['platform' => 'required|in:Meta,TikTok,Google,Other',
+        $d = $this->valid($r, ['platform' => 'required|in:Meta,TikTok,Google,Other',
             'amount' => 'required|numeric|min:0.01', 'txn_date' => 'nullable|date',
             'campaign' => 'nullable|string|max:160', 'note' => 'nullable|string|max:300',
             'account_id' => 'nullable|integer']);
+        if ($d instanceof RedirectResponse) return $d;
         try { $this->ads->recordSpend($this->biz($r), $d, $r->user()); }
         catch (\RuntimeException $e) { return $this->refused('amount', $e->getMessage()); }
         return back()->with('success', 'Ad spend recorded in Finance expenses.');
@@ -90,8 +126,10 @@ class MetaAdsController extends Controller {
     }
     public function platformConnect(Request $r, string $platform): RedirectResponse {
         abort_unless(in_array($platform, ['tiktok', 'google'], true), 404);
-        $d = $r->validate(['advertiser_id' => 'required|string|max:120',
-            'token' => 'nullable|string', 'name' => 'nullable|string|max:120']);
+        $d = $this->valid($r, ['advertiser_id' => 'required|string|max:120',
+            'token' => 'nullable|string', 'name' => 'nullable|string|max:120'], [
+            'advertiser_id.required' => 'Enter your advertiser or customer ID - nothing was saved.']);
+        if ($d instanceof RedirectResponse) return $d;
         // The masked form says "leave blank to keep it" once saved; a first
         // save still needs the token.
         if (trim((string) ($d['token'] ?? '')) === ''
@@ -109,8 +147,17 @@ class MetaAdsController extends Controller {
     // ---- Pixel / CAPI (Settings > Website Integration) ----
     public function pixelSave(Request $r, string $provider): RedirectResponse {
         abort_unless(in_array($provider, PixelService::PROVIDERS, true), 404);
-        $d = $r->validate(['id' => 'nullable|string|max:120', 'token' => 'nullable|string',
-            'test_event_code' => 'nullable|string|max:120', 'clear_token' => 'nullable|boolean']);
+        $d = $this->valid($r, ['id' => 'nullable|string|max:120', 'token' => 'nullable|string',
+            'test_event_code' => 'nullable|string|max:120', 'clear_token' => 'nullable|boolean'], [
+            'id.max' => 'That Pixel / Dataset ID is too long to be an ID - check the paste. Nothing was saved.']);
+        if ($d instanceof RedirectResponse) return $d;
+        // A token with no ID used to save into a card that still read
+        // "Not configured", under a green "settings saved" toast: the
+        // seller had pasted a real secret and had nothing working.
+        // Blank-everything is the clear road and stays allowed.
+        if (trim((string) ($d['token'] ?? '')) !== '' && trim((string) ($d['id'] ?? '')) === '') {
+            return $this->refused('id', 'Enter the Pixel / Dataset ID as well as the token - a token alone cannot send events, so nothing was saved.');
+        }
         $this->pixel->save($this->biz($r), $provider, $d, $r->user());
         return back()->with('success', strtoupper($provider) . ' pixel settings saved.');
     }

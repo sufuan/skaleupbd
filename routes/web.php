@@ -83,9 +83,13 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     // them onto a collapsed parent. Watermarked keys clear when the user
     // visits the owning page (POST /sidebar-counts/seen).
     Route::get('/sidebar-counts', function (\Illuminate\Http\Request $request) {
+        // The shop in context (viewed shop / own shop / the admin's own
+        // shop), exactly as the shared prop resolves it - the poll used
+        // to pass only the viewed shop, so the admin's badges reset to
+        // 0 on the first poll even where the paint had them right.
         return response()->json(app(\App\Services\SidebarCountsService::class)->countsFor(
             $request->user(),
-            \App\Support\ShopContext::viewingAs($request),
+            \App\Support\ShopContext::id($request) ?: null,
         ));
     })->name('sidebar.counts');
 
@@ -94,7 +98,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
         $key = (string) $request->input('key', '');
         abort_unless($svc->isWatermarked($key), 422);
 
-        return response()->json($svc->markSeen($request->user(), $key));
+        return response()->json($svc->markSeen($request->user(), $key, \App\Support\ShopContext::id($request) ?: null));
     })->name('sidebar.counts.seen');
 
     Route::get('/settings', [SettingsController::class, 'index'])->name('settings');

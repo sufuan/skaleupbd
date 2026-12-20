@@ -305,6 +305,10 @@ class DashboardStatsService
 
         return [
             'received' => $total,
+            // The one status this block never reported: a day of only
+            // new Pending orders showed Received with every stage at
+            // 0 and no number anywhere saying where they sat.
+            'pending' => $byStatus('Pending'),
             'approved' => $byStatus('Processing') + $byStatus('Shipped') + $byStatus('Delivered'),
             'processing' => $byStatus('Processing'),
             'shipped' => $byStatus('Shipped'),
@@ -537,16 +541,32 @@ class DashboardStatsService
 
     public function activity(int $biz, string $fromStr, string $toStr): array
     {
-        $feed = OrderActivity::query()
+        // Activities AND status history: approve / ship / deliver /
+        // return write a history row only (one action, one timeline
+        // entry on the order page), so an activities-only feed heard
+        // about intake and then never moved again - the seller worked
+        // all day and the dashboard's activity read stale.
+        $activities = OrderActivity::query()
             ->join('orders', 'orders.id', '=', 'order_activities.order_id')
             ->where('orders.business_id', $biz)->where('orders.is_history', false)
-            ->orderByDesc('order_activities.created_at')->limit(12)
+            ->orderByDesc('order_activities.created_at')->orderByDesc('order_activities.id')->limit(12)
             ->get(['order_activities.text', 'order_activities.created_at', 'orders.invoice_no'])
-            ->map(fn ($a) => [
-                'text' => $a->text,
-                'invoice' => $a->invoice_no,
-                'when' => DhakaTime::fmt($a->created_at, 'j M, g:i A'),
-            ])->all();
+            ->map(fn ($a) => ['text' => $a->text, 'invoice' => $a->invoice_no, 'at' => $a->created_at]);
+        $moves = \App\Models\OrderStatusHistory::query()
+            ->join('orders', 'orders.id', '=', 'order_status_history.order_id')
+            ->where('orders.business_id', $biz)->where('orders.is_history', false)
+            ->orderByDesc('order_status_history.created_at')->orderByDesc('order_status_history.id')->limit(12)
+            ->get(['order_status_history.from_status', 'order_status_history.to_status',
+                'order_status_history.note', 'order_status_history.created_at', 'orders.invoice_no'])
+            ->map(fn ($h) => [
+                'text' => ($h->from_status ? $h->from_status.' → '.$h->to_status : 'Order created · '.$h->to_status)
+                    .($h->note ? ' · '.$h->note : ''),
+                'invoice' => $h->invoice_no, 'at' => $h->created_at,
+            ]);
+        $feed = $activities->concat($moves)
+            ->sortByDesc(fn ($r) => $r['at']?->timestamp ?? 0)->take(12)->values()
+            ->map(fn ($r) => ['text' => $r['text'], 'invoice' => $r['invoice'],
+                'when' => DhakaTime::fmt($r['at'], 'j M, g:i A')])->all();
 
         return [
             'feed' => $feed,

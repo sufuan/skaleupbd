@@ -138,7 +138,13 @@ class SidebarCountsService
             // the admin while the page filled up (owner 2026-12-14).
             'callcenter_missed' => Schema::hasTable('call_logs') && ($biz || $user?->is_platform_admin)
                 ? (function () use ($biz, $user) {
-                    $adminAll = ! $biz && $user?->is_platform_admin;
+                    // Platform context, not "no shop": the admin now
+                    // resolves his own shop for every other badge, and
+                    // that must not shrink this one back to one shop
+                    // (owner 2026-12-14 above). In view-as the viewed
+                    // shop is not his own, so it reads that shop only.
+                    $adminAll = $user?->is_platform_admin
+                        && (! $biz || \App\Support\ShopContext::isAdminShop((int) $biz));
                     if (! $adminAll && $biz && Schema::hasTable('missed_callbacks') && Schema::hasTable('call_accounts')) {
                         if (! app(\App\Services\CallCenter\SetupStateService::class)->isComplete((int) $biz)) {
                             return 0;
@@ -172,7 +178,7 @@ class SidebarCountsService
     }
 
     /** Mark a watermarked key as seen "now" for this user; returns fresh counts. */
-    public function markSeen(User $user, string $key): array
+    public function markSeen(User $user, string $key, ?int $bizOverride = null): array
     {
         $maxId = match ($key) {
             'orders_list', 'delivery_ready' => Schema::hasTable('orders') ? (int) Order::max('id') : 0,
@@ -187,6 +193,8 @@ class SidebarCountsService
             ['business_id' => $user->business_id, 'seen_at' => now(), 'seen_id' => $maxId],
         );
 
-        return $this->countsFor($user);
+        // The same shop the counts were read for, or clearing a badge
+        // answered with another shop's (or no shop's) numbers.
+        return $this->countsFor($user, $bizOverride);
     }
 }

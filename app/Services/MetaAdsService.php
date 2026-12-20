@@ -43,8 +43,10 @@ class MetaAdsService {
         $account = 'act_' . $digits;
         [$r, $net] = $this->graph("https://graph.facebook.com/v21.0/{$account}",
             ['fields' => 'name,currency,account_status', 'access_token' => $token]);
-        if (!$r) return ['ok' => false, 'error' => $net];
-        if (!$r->successful()) return ['ok' => false, 'error' => $r->json('error.message') ?? 'Meta refused this token/account.'];
+        if (!$r) return ['ok' => false, 'error' => $net . ' Nothing was saved.'];
+        if (!$r->successful()) return ['ok' => false, 'error' => 'Meta refused this token, so nothing was saved. Meta said: '
+            . ($r->json('error.message') ?? 'this token cannot read that ad account.')
+            . ' Check the ad account ID and that the token has ads_read permission and is not expired.'];
         // A DIFFERENT account must never inherit the old account's synced
         // campaigns/insights as if they were its own; a token refresh for
         // the same account keeps them.

@@ -436,16 +436,160 @@ class FinanceService
         ], $actor);
     }
 
-    /** Courier payout recorded in Delivery → mirror it into the named finance account (idempotent). */
+    /**
+     * Where received money lives when nobody named an account: the
+     * shop's Cash account. A shop provisioned before Cash existed (or
+     * one that never set Finance up) gets it here, at the moment real
+     * money arrives - received money must never vanish for want of a
+     * drawer to put it in. If the seller switched their cash account
+     * off, any account they still use is better than a switched-off one.
+     */
+    public function defaultCashAccount(int $businessId): ?FinanceAccount
+    {
+        if ($businessId <= 0 || ! DB::table('businesses')->where('id', $businessId)->exists()) {
+            return null;
+        }
+        $cash = FinanceAccount::where('business_id', $businessId)->where('type', 'cash')->where('active', true)
+            ->orderBy('sort')->orderBy('id')->first();
+        if ($cash) {
+            return $cash;
+        }
+        if (! FinanceAccount::where('business_id', $businessId)->where('type', 'cash')->exists()) {
+            return FinanceAccount::create(['business_id' => $businessId, 'name' => 'Cash', 'type' => 'cash', 'opening_balance' => 0, 'sort' => 0]);
+        }
+
+        return FinanceAccount::where('business_id', $businessId)->where('active', true)->orderBy('sort')->orderBy('id')->first()
+            ?? FinanceAccount::where('business_id', $businessId)->orderBy('id')->first();
+    }
+
+    /**
+     * The account a courier deposit name means. The delivery design
+     * never sends an account id: its manual-settlement select offers
+     * only the hard-coded names "Main Cash" / "bKash Merchant" /
+     * "DBBL Business", its one-line payment is a free-text box the
+     * seller may leave blank, and a statement upload sends no name at
+     * all. Matching the name exactly against a shop whose only account
+     * is "Cash" therefore dropped every one of those payouts on the
+     * floor - the courier ledger said settled, Finance showed nothing
+     * (browser QA 2026-12-20). So: an exact account wins, a known kind
+     * of account finds the shop's account of that kind (creating the
+     * wallet or bank the seller just told us the money went into), and
+     * anything else - blank included - lands in Cash, where the seller
+     * can see it and transfer it on.
+     */
+    public function resolveDepositAccount(int $businessId, ?string $name): ?FinanceAccount
+    {
+        $name = trim((string) $name);
+        if ($name === '') {
+            return $this->defaultCashAccount($businessId);
+        }
+        $exact = FinanceAccount::where('business_id', $businessId)->where('active', true)
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->first();
+        if ($exact) {
+            return $exact;
+        }
+        $lower = mb_strtolower($name);
+        $type = match (true) {
+            str_contains($lower, 'bkash') || str_contains($lower, 'nagad') || str_contains($lower, 'rocket')
+                || str_contains($lower, 'upay') || str_contains($lower, 'mobile') => 'mobile',
+            str_contains($lower, 'bank') || str_contains($lower, 'dbbl') || str_contains($lower, 'dutch') => 'bank',
+            str_contains($lower, 'cash') => 'cash',
+            default => null,
+        };
+        if ($type === 'cash') {
+            return $this->defaultCashAccount($businessId);
+        }
+        if ($type) {
+            $ofKind = FinanceAccount::where('business_id', $businessId)->where('type', $type)->where('active', true)
+                ->orderBy('sort')->orderBy('id')->first();
+            if ($ofKind) {
+                return $ofKind;
+            }
+            // A generic word ("Bank", as an API payout reports its method)
+            // is not an account the seller named; a real name is.
+            if (! in_array($lower, ['bank', 'mobile'], true)
+                && $businessId > 0 && DB::table('businesses')->where('id', $businessId)->exists()) {
+                return FinanceAccount::create(['business_id' => $businessId, 'name' => $name, 'type' => $type, 'opening_balance' => 0]);
+            }
+        }
+
+        return $this->defaultCashAccount($businessId);
+    }
+
+    /**
+     * Money for a parcel delivered by hand. No courier booked means the
+     * customer paid the seller directly - SettlementService has always
+     * called that cash in hand, but no ledger row was ever written, so
+     * Finance Cash stayed at 0 entries however much was delivered
+     * (browser QA 2026-12-20). The COD (grand total minus the advance,
+     * which posts as its own row) lands in Cash exactly once, keyed per
+     * order, and leaves again if the order stops being Delivered.
+     *
+     * Deliberately NOT here: a courier-booked parcel (the courier holds
+     * the money until a settlement - syncCourierPayment posts it then,
+     * and posting it on delivery too would count it twice), a POS sale
+     * (its paid part is the advance row; the rest is a due, not cash),
+     * and imported history (old money, never this ledger's). The type
+     * is its own, never 'income': P&L already counts the delivered
+     * order as revenue, so an income row would double the profit.
+     */
+    public function syncOrderDeliveryMoney(Order $order, ?User $actor = null): void
+    {
+        try {
+            $key = 'cod-order-' . $order->id;
+            $family = FinanceTransaction::where('business_id', $order->business_id)
+                ->where(fn ($q) => $q->where('idempotency_key', $key)->orWhere('idempotency_key', 'like', $key . '-v%'))
+                ->get();
+            $existing = $family->whereNull('voided_at')->whereNull('reversal_of')->first();
+
+            $received = $order->status === 'Delivered' && ! $order->courier_method_id
+                && $order->source !== 'POS' && ! $order->is_history;
+            $amount = $received ? round($order->codAmount(), 2) : 0.0;
+            if ($amount <= 0) {
+                if ($existing) {
+                    $this->void($existing, $actor); // returned / no longer delivered: the cash went back
+                }
+
+                return;
+            }
+            if ($existing && abs((float) $existing->amount - $amount) < 0.01) {
+                return;
+            }
+            if ($existing) {
+                $this->void($existing, $actor);
+            }
+            $account = $this->defaultCashAccount($order->business_id);
+            if (! $account) {
+                return;
+            }
+            // The advance may have been skipped when the shop had no
+            // account at all; it has one now, and the two rows together
+            // are the whole order, never more.
+            $this->syncOrderAdvance($order, $actor);
+            $this->post($order->business_id, [
+                'account_id' => $account->id, 'direction' => 'in', 'type' => 'cod_received',
+                'amount' => $amount, 'source' => 'order', 'ref_type' => 'order', 'ref_id' => $order->id,
+                'note' => __('Order :invoice - cash received on delivery', ['invoice' => $order->invoice_no]),
+                'idempotency_key' => $family->isEmpty() ? $key : $key . '-v' . ($family->count() + 1),
+                'txn_date' => now('Asia/Dhaka')->toDateString(),
+            ], $actor);
+        } catch (\Throwable $e) {
+            report($e); // finance must never break an order
+        }
+    }
+
+    /** Courier payout recorded in Delivery → mirror it into Finance (idempotent). */
     public function syncCourierPayment(\App\Models\CourierPayment $payment): void
     {
         try {
-            $businessId = $payment->method?->business_id;
-            if (! $businessId || ! $payment->deposit_account) {
+            $businessId = (int) ($payment->business_id ?: $payment->method?->business_id);
+            if (! $businessId || (float) $payment->amount <= 0) {
                 return;
             }
-            $account = FinanceAccount::where('business_id', $businessId)->where('active', true)
-                ->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($payment->deposit_account))])->first();
+            // A blank or unrecognised deposit name is not a reason to
+            // lose received money: resolveDepositAccount always finds
+            // the drawer it belongs in, Cash if nothing was named.
+            $account = $this->resolveDepositAccount($businessId, $payment->deposit_account);
             if (! $account) {
                 return;
             }
