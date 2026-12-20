@@ -46,6 +46,47 @@ class OrderController extends Controller
     }
 
     /**
+     * The redesign source selects send the LABEL ("Facebook"), while
+     * orders store the code ("FB") and every count/filter/report keys
+     * on the code. Resolve a label (or a code, any case) inside this
+     * shop back to its code; an unknown value is kept verbatim so a
+     * custom source the shop has not seeded still round-trips.
+     */
+    private function sourceCode(int $biz, ?string $value): ?string
+    {
+        $value = trim((string) $value);
+        if ($value === '') {
+            return null;
+        }
+        $row = OrderSource::where('business_id', $biz)
+            ->where(fn ($q) => $q->whereRaw('LOWER(code) = ?', [mb_strtolower($value)])
+                ->orWhereRaw('LOWER(label) = ?', [mb_strtolower($value)]))
+            ->first();
+
+        return $row?->code ?? $value;
+    }
+
+    /** A Dhaka calendar date from a query string, or null when it is not one. */
+    private function dhakaDate(mixed $value, bool $end = false): ?\Carbon\Carbon
+    {
+        $value = trim((string) $value);
+        if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+            return null;
+        }
+        try {
+            $d = \Carbon\Carbon::createFromFormat('Y-m-d', $value, 'Asia/Dhaka');
+        } catch (\Throwable) {
+            return null;
+        }
+        // createFromFormat rolls 2026-02-31 into March; that is not a date the seller typed.
+        if (! $d || $d->format('Y-m-d') !== $value) {
+            return null;
+        }
+
+        return ($end ? $d->endOfDay() : $d->startOfDay())->utc();
+    }
+
+    /**
      * The product picker list, ONE shape for every order screen
      * (Hunt Z4-M2): the New Order form and the order-detail Add
      * Product picker used to compute stock differently - the detail
@@ -158,6 +199,13 @@ class OrderController extends Controller
             // value never came back and reload always showed off.
             'cross_sale' => (bool) $o->cross_sale,
             'archived' => $o->archived_at !== null,
+            // The redesign action helper asks the server; without these
+            // it guessed (Archive on every status, no delete for an
+            // unbooked Processing order the backend does allow).
+            'can_archive' => $o->archived_at === null && $o->status === 'Delivered',
+            'can_delete' => $o->archived_at === null
+                && in_array($o->status, ['Pending', 'Incomplete', 'Processing', 'Cancelled'], true)
+                && ! in_array($o->booking_status, ['booked', 'sending', 'queued'], true),
         ];
     }
 
@@ -283,21 +331,48 @@ class OrderController extends Controller
         $from = (string) $request->query('from', '');
         $to = (string) $request->query('to', '');
         $perPage = in_array((int) $request->query('per_page', 20), [20, 50, 100], true) ? (int) $request->query('per_page', 20) : 20;
+        // The redesign toolbar sends these two; they must narrow the
+        // SERVER query, not only the 20 rows already on screen.
+        $paymentMethod = trim((string) $request->query('payment_method', ''));
+        $statusFilter = trim((string) $request->query('status', ''));
 
         $base = Order::where('business_id', $biz)->where('source', 'POS');
 
-        $filtered = function () use ($base, $search, $from, $to) {
+        $fromAt = $this->dhakaDate($from);
+        $toAt = $this->dhakaDate($to, end: true);
+        $filtered = function () use ($base, $search, $fromAt, $toAt, $paymentMethod, $statusFilter) {
             $q = (clone $base);
-            if ($from !== '') {
-                $q->where('created_at', '>=', \Carbon\Carbon::parse($from, 'Asia/Dhaka')->startOfDay()->utc());
+            if ($fromAt) {
+                $q->where('created_at', '>=', $fromAt);
             }
-            if ($to !== '') {
-                $q->where('created_at', '<=', \Carbon\Carbon::parse($to, 'Asia/Dhaka')->endOfDay()->utc());
+            if ($toAt) {
+                $q->where('created_at', '<=', $toAt);
+            }
+            if ($paymentMethod !== '') {
+                // A split sale says "Split" on the order but its lines
+                // name the real methods, so a bKash filter must find it.
+                $q->where(fn ($w) => $w->where('payment_method', $paymentMethod)
+                    ->orWhereIn('id', \App\Models\PosPayment::where('kind', 'payment')
+                        ->where('method', $paymentMethod)->select('order_id')));
+            }
+            if ($statusFilter === 'due') {
+                $q->whereRaw('grand_total > advance');
+            } elseif ($statusFilter === 'Exchanged') {
+                $q->whereIn('id', \App\Models\PosReturn::where('type', 'exchange')->select('order_id'));
+            } elseif ($statusFilter !== '') {
+                $q->where('status', $statusFilter);
+                if ($statusFilter === 'Delivered') {
+                    // An exchanged sale is presented as Exchanged below.
+                    $q->whereNotIn('id', \App\Models\PosReturn::where('type', 'exchange')->select('order_id'));
+                }
             }
             if ($search !== '') {
                 $q->where(fn ($w) => $w->where('invoice_no', 'like', "%{$search}%")
                     ->orWhere('customer_name', 'like', "%{$search}%")
-                    ->orWhere('customer_phone', 'like', "%{$search}%"));
+                    ->orWhere('customer_phone', 'like', "%{$search}%")
+                    ->orWhere('taken_by', 'like', "%{$search}%")
+                    ->orWhereHas('items', fn ($i) => $i->where('name', 'like', "%{$search}%")
+                        ->orWhere('sku', 'like', "%{$search}%")));
             }
 
             return $q;
@@ -314,8 +389,47 @@ class OrderController extends Controller
             'range_sales' => (float) $filtered()->sum('grand_total'),
             'range_orders' => $filtered()->count(),
         ];
+        // The KPI strip the redesign draws: real money by method for
+        // TODAY (Dhaka), the open counter dues, and today's refunds.
+        // Without these the page printed range sales as "Cash in hand"
+        // and a permanent 0 for dues. Payment lines are the truth
+        // (a due collected today counts today); a legacy sale with no
+        // lines falls back to its own advance + method. Refunds leave
+        // the till, so they come off their method.
+        $byMethod = [];
+        $refundsToday = 0.0;
+        if (\Illuminate\Support\Facades\Schema::hasTable('pos_payments')) {
+            foreach (\App\Models\PosPayment::where('business_id', $biz)
+                ->whereBetween('created_at', $todayWindow)->get() as $line) {
+                $sign = $line->kind === 'refund' ? -1 : 1;
+                $byMethod[$line->method] = ($byMethod[$line->method] ?? 0.0) + $sign * (float) $line->amount;
+                if ($line->kind === 'refund') {
+                    $refundsToday += (float) $line->amount;
+                }
+            }
+            $lined = \App\Models\PosPayment::where('business_id', $biz)->pluck('order_id')->unique();
+            foreach ((clone $base)->whereBetween('created_at', $todayWindow)
+                ->whereNotIn('id', $lined)->get() as $legacy) {
+                $m = $legacy->payment_method ?: 'Cash';
+                $byMethod[$m] = ($byMethod[$m] ?? 0.0) + (float) $legacy->advance;
+            }
+        }
+        $summary['cash_in_hand'] = round((float) ($byMethod['Cash'] ?? 0), 2);
+        $summary['bkash_sales'] = round((float) ($byMethod['bKash'] ?? 0), 2);
+        $summary['nagad_sales'] = round((float) ($byMethod['Nagad'] ?? 0), 2);
+        $summary['total_due'] = round((float) (clone $base)->where('status', 'Delivered')
+            ->whereRaw('grand_total > advance')->sum(\Illuminate\Support\Facades\DB::raw('grand_total - advance')), 2);
+        $summary['refunds_today'] = round($refundsToday, 2);
 
         $page = $filtered()->with('items')->latest()->paginate($perPage)->withQueryString();
+        $pageIds = collect($page->items())->pluck('id');
+        $posPayments = \Illuminate\Support\Facades\Schema::hasTable('pos_payments')
+            ? \App\Models\PosPayment::whereIn('order_id', $pageIds)->where('kind', 'payment')
+                ->orderBy('id')->get()->groupBy('order_id')
+            : collect();
+        $exchangedIds = \Illuminate\Support\Facades\Schema::hasTable('pos_returns')
+            ? \App\Models\PosReturn::whereIn('order_id', $pageIds)->where('type', 'exchange')->pluck('order_id')->all()
+            : [];
 
         return Inertia::render('Orders/PosIndex', [
             'rows' => collect($page->items())->map(fn ($o) => [
@@ -329,14 +443,20 @@ class OrderController extends Controller
                 'paid' => (float) $o->advance,
                 'due' => \App\Services\PosService::due($o),
                 'payment_method' => $o->payment_method,
-                'status' => $o->status,
+                // Split lines + who took the sale: the badge and the
+                // staff search the redesign already draws.
+                'payments' => ($posPayments[$o->id] ?? collect())
+                    ->map(fn ($l) => ['method' => $l->method, 'amount' => (float) $l->amount, 'reference' => $l->reference])
+                    ->values()->all(),
+                'staff_name' => $o->taken_by,
+                'status' => in_array($o->id, $exchangedIds, true) ? 'Exchanged' : $o->status,
             ]),
             'summary' => $summary,
             // Exchange/return and due collection on this page need the
             // shop's real catalogue and the real till methods.
             'products' => \App\Http\Controllers\PosController::catalogueFor($biz),
             'paymentMethods' => \App\Http\Controllers\PosController::PAYMENT_METHODS,
-            'filters' => ['search' => $search, 'from' => $from, 'to' => $to, 'per_page' => $perPage],
+            'filters' => ['search' => $search, 'from' => $from, 'to' => $to, 'per_page' => $perPage, 'payment_method' => $paymentMethod, 'status' => $statusFilter],
             'pagination' => ['current' => $page->currentPage(), 'last' => $page->lastPage(), 'total' => $page->total()],
         ]);
     }
@@ -360,21 +480,36 @@ class OrderController extends Controller
             // contains those digits (e.g. 01312349876 contains "312").
             $phoneLike = (bool) preg_match('/^[\d+\s-]+$/', $search);
             $query->where(function ($q) use ($search, $digits, $phoneLike) {
+                // Everything the list's own search box promises on
+                // screen: invoice, customer, address, tracking and
+                // the products on the order - the server used to know
+                // only invoice/name/phone, so a tracking search came
+                // back empty however well the page filtered locally.
                 $q->where('invoice_no', 'like', "%{$search}%")
-                    ->orWhere('customer_name', 'like', "%{$search}%");
+                    ->orWhere('customer_name', 'like', "%{$search}%")
+                    ->orWhere('customer_address', 'like', "%{$search}%")
+                    ->orWhere('tracking_id', 'like', "%{$search}%")
+                    ->orWhere('consignment_id', 'like', "%{$search}%")
+                    ->orWhereHas('items', fn ($i) => $i->where('name', 'like', "%{$search}%")
+                        ->orWhere('sku', 'like', "%{$search}%"));
                 if ($phoneLike && strlen($digits) >= 3) {
                     $q->orWhere('customer_phone', 'like', "%{$digits}%");
                 }
             });
         }
-        if ($from = $request->query('from')) {
-            $query->whereDate('created_at', '>=', $from);
+        // Dhaka calendar days (stored UTC), and a typed non-date is
+        // ignored instead of erroring the whole list.
+        if ($from = $this->dhakaDate($request->query('from'))) {
+            $query->where('created_at', '>=', $from);
         }
-        if ($to = $request->query('to')) {
-            $query->whereDate('created_at', '<=', $to);
+        if ($to = $this->dhakaDate($request->query('to'), end: true)) {
+            $query->where('created_at', '<=', $to);
         }
-        if ($source = $request->query('source')) {
-            $query->where('source', $source);
+        if ($source = trim((string) $request->query('source', ''))) {
+            // The select sends the label; orders store the code (a few
+            // legacy rows may hold the label, so both match).
+            $code = $this->sourceCode($this->businessId($request), $source);
+            $query->whereIn('source', array_values(array_unique([$code, $source])));
         }
         if ($by = trim((string) $request->query('processed_by', ''))) {
             // The redesign select sends the staff NAME; older links send
@@ -393,7 +528,7 @@ class OrderController extends Controller
             $query->whereHas('items', fn ($q) => $q->where('sku', 'like', "%{$code}%")->orWhere('name', 'like', "%{$code}%"));
         }
         if ($tag = trim((string) $request->query('tag', ''))) {
-            $query->where('tags', 'like', '%"'.$tag.'"%');
+            $query->where('tags', 'like', '%'.$tag.'%');
         }
         // Call Center chips: Not Called / Tried 1x / Tried 2x /
         // Tried 3+ / Talked - counted on this order's own PBX call logs.
@@ -545,7 +680,7 @@ class OrderController extends Controller
             'delivery_method' => ['nullable', 'string', 'max:120'],
             'shipping_note' => [$mandatoryNote ? 'required' : 'nullable', 'string', 'max:350'],
             'delivery_note' => ['nullable', 'string', 'max:500'],
-            'mode' => ['required', 'in:manual,approved,preorder'],
+            'mode' => ['nullable', 'in:manual,approved,preorder'],
             'preorder_reason' => ['nullable', 'string', 'max:80'],
             'notify_date' => ['nullable', 'date'],
             'discount' => ['nullable', 'numeric', 'min:0'],
@@ -565,11 +700,21 @@ class OrderController extends Controller
             'items.*.variant_name' => ['nullable', 'string', 'max:160'],
             'items.*.qty' => ['required', 'integer', 'min:1'],
             'items.*.price' => ['required', 'numeric', 'min:0'],
-            'attachment' => ['nullable', 'file', 'max:5120'],
+            'attachment' => ['nullable', 'file', 'max:5120', 'mimes:jpg,jpeg,png,webp,gif,pdf'],
             // Z1-3: one token per form mount, minted by the form -
             // a resubmission of the same form instance is the same act.
             'submit_token' => ['nullable', 'string', 'max:64'],
         ]);
+
+        // The redesign New Order form keeps its mode switcher in page
+        // state and never sends it, so a required mode bounced EVERY
+        // order the seller typed. No mode = the manual order the form
+        // opens on; the preorder-only fields (reason / notify date,
+        // shown only in Pre-Order mode) still land as a preorder.
+        // Approved mode cannot be inferred from the payload - the
+        // design has to send mode for that button to mean anything.
+        $data['mode'] = $data['mode'] ?? ((filled($data['preorder_reason'] ?? null) || filled($data['notify_date'] ?? null)) ? 'preorder' : 'manual');
+        $data['source'] = $this->sourceCode($storeBiz, $data['source'] ?? null);
 
         if (! PhoneNormalizer::isValid($data['customer_phone'])) {
             return back()->withErrors(['customer_phone' => 'Enter a valid mobile number (01XXXXXXXXX)'])->withInput();
@@ -608,6 +753,11 @@ class OrderController extends Controller
             }
             $product = Product::where('business_id', $storeBiz)->find($i['product_id']);
             if (! $product) {
+                // Another shop's (or a deleted) product id links to
+                // nothing here: the line stands as free text only.
+                $i['product_id'] = null;
+                $i['variant_id'] = null;
+
                 return $i;
             }
             $variant = null;
@@ -618,6 +768,13 @@ class OrderController extends Controller
                 $variant = $product->variants()->where('name', $i['variant_name'])->first();
             }
             $i['price'] = $variant ? (float) $variant->effectivePrice() : (float) $product->effectivePrice();
+            // Name/SKU are the catalogue's too: the variant picker
+            // sends "Product (Red)" as the name and every screen then
+            // appended the variant again - "Product (Red) (Red)".
+            $i['name'] = $product->name;
+            $i['sku'] = $product->sku;
+            $i['variant_id'] = $variant?->id;
+            $i['variant_name'] = $variant?->name;
 
             return $i;
         })->all();
@@ -820,6 +977,13 @@ class OrderController extends Controller
                 'network' => $rate['network'] ?? [],
                 'headline' => $rate['headline'] ?? 'history',
                 'is_returning' => $rate['orders'] > 1,
+                // "Our record" pills: this shop's real counts for the
+                // phone, instead of the page guessing 1 for the
+                // current status.
+                'status_counts' => Order::where('business_id', $biz)
+                    ->where('customer_phone', $order->customer_phone)
+                    ->selectRaw('status, count(*) as c')->groupBy('status')
+                    ->pluck('c', 'status')->map(fn ($c) => (int) $c)->all(),
             ],
             'couriers' => app(\App\Services\DeliveryMethodList::class)->forBusiness($biz),
             'courierMethods' => \App\Models\CourierMethod::where('business_id', $biz)->where('is_active', true)->with('pickupStores')->orderBy('name')->get()->map(function ($m) use ($order, $suggestion) {
@@ -854,7 +1018,7 @@ class OrderController extends Controller
         $this->own($request, $order);
         $data = $request->validate([
             'source' => ['nullable', 'string', 'max:40'],
-            'processing_status' => ['nullable', 'in:'.implode(',', Order::PROCESSING_STATUSES)],
+            'processing_status' => ['nullable', 'string', 'max:60'],
             'cancellation_reason' => ['nullable', 'in:'.implode(',', Order::CANCEL_REASONS)],
             'delivery_method' => ['nullable', 'string', 'max:120'],
             'delivery_note' => ['nullable', 'string', 'max:500'],
@@ -867,6 +1031,21 @@ class OrderController extends Controller
             'cross_sale' => ['nullable', 'boolean'],
             'is_preorder' => ['nullable', 'boolean'],
         ]);
+
+        // The Change Status select also offers the order's own current
+        // status (Delivered/Shipped/...) beside the sub-statuses.
+        // Picking what it already is changes nothing - it must not
+        // bounce the whole save on a validation rule. Anything else
+        // outside the sub-status set is still refused.
+        if (($data['processing_status'] ?? null) === $order->status) {
+            $data['processing_status'] = null;
+        } elseif (! empty($data['processing_status'])
+            && ! in_array($data['processing_status'], Order::PROCESSING_STATUSES, true)) {
+            return back()->with('error', __('That is not a valid order status.'));
+        }
+        if (array_key_exists('source', $data)) {
+            $data['source'] = $this->sourceCode($order->business_id, $data['source']);
+        }
 
         if (($data['processing_status'] ?? null) === 'Cancel') {
             try {
@@ -888,7 +1067,21 @@ class OrderController extends Controller
         // advance already collected.) A finished order's money is
         // locked - Finance and courier settlement already booked it -
         // unless a platform admin is correcting it.
-        $moneyTouched = ! empty($data['advance_payment'])
+        // Two callers, two meanings of advance_payment, told apart by
+        // the payload itself: the redesign order page always sends its
+        // whole form and its Advance box holds the TOTAL advance (it
+        // opens on the stored figure), while a partial caller sends a
+        // new payment to add. Treating the redesign box as a new
+        // payment doubled the advance on every ordinary save - and
+        // refused every save once the advance passed half the bill.
+        $fullForm = array_key_exists('cross_sale', $data) && array_key_exists('is_preorder', $data)
+            && array_key_exists('tags', $data) && $request->has('processing_status');
+        $newAdvance = $fullForm
+            ? (isset($data['advance_payment']) && $data['advance_payment'] !== null
+                ? round((float) $data['advance_payment'], 2) : (float) $order->advance)
+            : (float) $order->advance + (float) ($data['advance_payment'] ?? 0);
+        $advanceTouched = abs($newAdvance - (float) $order->advance) > 0.004;
+        $moneyTouched = $advanceTouched
             || (isset($data['discount']) && $data['discount'] !== null && (float) $data['discount'] !== (float) $order->discount)
             || (isset($data['delivery_charge']) && $data['delivery_charge'] !== null && (float) $data['delivery_charge'] !== (float) $order->delivery_charge);
         if ($moneyTouched && in_array($order->status, ['Delivered', 'Returned', 'Cancelled'], true)
@@ -897,7 +1090,6 @@ class OrderController extends Controller
         }
         $newDiscount = isset($data['discount']) && $data['discount'] !== null ? (float) $data['discount'] : (float) $order->discount;
         $newDelivery = isset($data['delivery_charge']) && $data['delivery_charge'] !== null ? (float) $data['delivery_charge'] : (float) $order->delivery_charge;
-        $newAdvance = (float) $order->advance + (float) ($data['advance_payment'] ?? 0);
         $newGrand = round((float) $order->subtotal - $newDiscount + $newDelivery, 2);
         if ($moneyTouched) {
             if ($newDiscount > (float) $order->subtotal || $newGrand < 0) {
@@ -909,20 +1101,29 @@ class OrderController extends Controller
         }
 
         $oldSource = $order->source;
+        // A field the form sent empty was CLEARED by the seller; only a
+        // field that never arrived keeps its stored value. (Filtering
+        // nulls out made a deleted shipping note come straight back.)
+        $presentedNote = $order->activities()->where('kind', 'note')->latest('created_at')->value('text')
+            ?? $order->shipping_note ?? $order->delivery_note;
+        foreach (['delivery_method', 'delivery_note', 'shipping_note'] as $clearable) {
+            if (array_key_exists($clearable, $data)) {
+                $order->{$clearable} = $data[$clearable];
+            }
+        }
         $order->fill(array_filter([
             'source' => $data['source'] ?? null,
             'processing_status' => $data['processing_status'] ?? null,
-            'delivery_method' => $data['delivery_method'] ?? null,
-            'delivery_note' => $data['delivery_note'] ?? null,
-            'shipping_note' => $data['shipping_note'] ?? null,
             'tags' => $data['tags'] ?? null,
             'cross_sale' => array_key_exists('cross_sale', $data) ? (bool) $data['cross_sale'] : null,
             'is_preorder' => array_key_exists('is_preorder', $data) ? (bool) $data['is_preorder'] : null,
         ], fn ($v) => $v !== null));
 
-        if (! empty($data['advance_payment'])) {
+        if ($advanceTouched) {
             $order->advance = $newAdvance;
-            $order->logActivity('action', 'Advance payment recorded: ৳'.number_format((float) $data['advance_payment'])." by {$request->user()->name}", $request->user());
+            $order->logActivity('action', ($fullForm ? 'Advance set to: ৳' : 'Advance payment recorded: ৳')
+                .number_format($fullForm ? $newAdvance : (float) $data['advance_payment'])
+                ." by {$request->user()->name}", $request->user());
         }
 
         // Order-total edits from the detail page (the Discount and
@@ -936,7 +1137,7 @@ class OrderController extends Controller
             $order->logActivity('action', "Order totals edited by {$request->user()->name}: discount ৳{$order->discount}, delivery charge ৳{$order->delivery_charge}", $request->user());
         }
         $order->save();
-        if (! empty($data['advance_payment'])) {
+        if ($advanceTouched) {
             app(\App\Services\FinanceService::class)->syncOrderAdvance($order, $request->user());
         }
 
@@ -946,7 +1147,9 @@ class OrderController extends Controller
         if (! empty($data['source']) && $data['source'] !== $oldSource) {
             $order->logActivity('action', "Source changed from {$oldSource} to {$data['source']} by {$request->user()->name}", $request->user());
         }
-        if (! empty($data['note'])) {
+        // The redesign note box opens on the note already shown, so an
+        // unchanged box on an ordinary save is not a new note.
+        if (! empty($data['note']) && trim($data['note']) !== trim((string) $presentedNote)) {
             $order->logActivity('note', $data['note'], $request->user());
         }
 
@@ -961,10 +1164,15 @@ class OrderController extends Controller
         }
         $data = $request->validate([
             'product_id' => ['required', 'integer'],
+            'variant_id' => ['nullable', 'integer'],
             'qty' => ['required', 'integer', 'min:1', 'max:999'],
         ]);
         $product = Product::where('business_id', $order->business_id)->where('is_active', true)->find($data['product_id']);
         if (! $product) {
+            return back()->withErrors(['items' => 'Product not found']);
+        }
+        $variant = ! empty($data['variant_id']) ? $product->variants()->find($data['variant_id']) : null;
+        if (! empty($data['variant_id']) && ! $variant) {
             return back()->withErrors(['items' => 'Product not found']);
         }
         // R5: on a Processing order the new line reserves immediately
@@ -975,7 +1183,7 @@ class OrderController extends Controller
         // and the later ship drove the row negative.
         if ($order->status === 'Processing') {
             $short = $this->orders->shortagesForAdditionalItems($order, [
-                ['product_id' => $product->id, 'qty' => (int) $data['qty']],
+                ['product_id' => $product->id, 'variant_id' => $variant?->id, 'qty' => (int) $data['qty']],
             ]);
             if ($short) {
                 return back()->withErrors(['items' => 'Not enough stock - '.implode('; ', $short)]);
@@ -986,7 +1194,9 @@ class OrderController extends Controller
             'product_id' => $product->id, 'name' => $product->name, 'sku' => $product->sku,
             // The one cost definition (Round 6, P7/P8): a combo added here
             // books its component sum, not its own (usually 0) cost field.
-            'qty' => $data['qty'], 'price' => $product->effectivePrice(), 'cost' => $this->orders->lineUnitCost($product, null),
+            'variant_id' => $variant?->id, 'variant_name' => $variant?->name,
+            'qty' => $data['qty'], 'price' => $variant ? $variant->effectivePrice() : $product->effectivePrice(),
+            'cost' => $this->orders->lineUnitCost($product, $variant),
         ]);
         if ($order->status === 'Processing') {
             // Through the shared exactly-once routine (Round 3, H1): it
@@ -1046,7 +1256,7 @@ class OrderController extends Controller
         $delta = (int) $data['qty'] - (int) $item->qty;
         if ($order->status === 'Processing' && $delta > 0 && $item->product_id) {
             $short = $this->orders->shortagesForAdditionalItems($order, [
-                ['product_id' => $item->product_id, 'qty' => $delta],
+                ['product_id' => $item->product_id, 'variant_id' => $item->variant_id, 'variant_name' => $item->variant_name, 'qty' => $delta],
             ]);
             if ($short) {
                 return back()->withErrors(['items' => 'Not enough stock - '.implode('; ', $short)]);
@@ -1103,7 +1313,12 @@ class OrderController extends Controller
         }
 
         if ($request->boolean('next')) {
-            $next = Order::where('business_id', $order->business_id)->where('status', 'Pending')->oldest()->first();
+            $nextQuery = Order::where('business_id', $order->business_id)->where('status', 'Pending')
+                ->where(fn ($w) => $w->where('source', '!=', 'POS')->orWhereNull('source'));
+            if (\Illuminate\Support\Facades\Schema::hasColumn('orders', 'archived_at')) {
+                $nextQuery->whereNull('archived_at');
+            }
+            $next = $nextQuery->oldest()->first();
             if ($next) {
                 return redirect()->route('orders.show', $next)->with('success', __('Order :invoice approved - next order loaded', ['invoice' => $order->invoice_no]));
             }
@@ -1127,9 +1342,18 @@ class OrderController extends Controller
         $data = $request->validate([
             'ids' => ['required', 'array', 'min:1', 'max:100'],
             'ids.*' => ['integer'],
-            'status' => ['required', 'in:Processing,Shipped,Delivered,Returned,Cancelled'],
+            'status' => ['required', 'in:'.implode(',', array_merge(Order::STATUSES, Order::EXTRA_STATUSES))],
         ]);
         $to = $data['status'];
+        // The list dropdown offers every status, but only the moves
+        // below have an agreed stock/money meaning. The rest answer in
+        // plain words the seller can see, never an invisible
+        // validation bounce and never a silent success. (Pending /
+        // Incomplete / Pending Return / Pending Cancel / Lost from
+        // the list need the owner's transition rules first.)
+        if (! in_array($to, ['Processing', 'Shipped', 'Delivered', 'Returned', 'Cancelled'], true)) {
+            return back()->with('error', __('Orders cannot be moved to :status from the order list yet.', ['status' => $to]));
+        }
         $orders = Order::where('business_id', $biz)->whereIn('id', $data['ids'])->get();
 
         $moved = 0;
@@ -1155,7 +1379,7 @@ class OrderController extends Controller
                         'Shipped' => ['Processing'],
                         'Delivered' => ['Processing', 'Shipped'],
                         'Returned' => ['Shipped', 'Delivered'],
-                        'Cancelled' => ['Pending', 'Processing', 'Shipped'],
+                        'Cancelled' => ['Pending', 'Incomplete', 'Processing', 'Shipped'],
                     ][$to];
                     if (! in_array($from, $allowedFrom, true)) {
                         $skipped++;
@@ -1190,9 +1414,9 @@ class OrderController extends Controller
     public function sendSms(Request $request, Order $order): RedirectResponse
     {
         $this->own($request, $order);
-        $type = $request->validate(['type' => ['required', 'in:reminder,advance']])['type'];
+        $type = $request->validate(['type' => ['required', 'in:reminder,advance,confirm']])['type'];
         $biz = $order->business_id;
-        $label = $type === 'reminder' ? 'Reminder SMS' : 'Advance SMS';
+        $label = ['reminder' => 'Reminder SMS', 'advance' => 'Advance SMS', 'confirm' => 'Confirmation SMS'][$type];
 
         $template = MessageTemplate::where('business_id', $biz)->where('key', $type)->first();
         // Substitute the FULL placeholder set the templates use - the
@@ -1201,7 +1425,13 @@ class OrderController extends Controller
         // {number}; leaving them raw sent literal braces to customers
         // (who were charged for the send).
         $contact = $this->settings->shopContact($biz, 'mobile');
-        $rendered = strtr($template?->body ?? '', [
+        // The order page's third button (Send Confirmation SMS) had no
+        // backend type at all. A shop template keyed 'confirm' wins;
+        // otherwise the automation defaults / this plain confirmation
+        // body are used, so an empty template never sends a blank SMS.
+        $body = $template?->body ?: (\App\Services\AutomationService::DEFAULT_BODIES[$type]
+            ?? 'আপনার order {invoice} confirm হয়েছে। মোট ৳{amount}। ধন্যবাদ - {shop}');
+        $rendered = strtr($body, [
             '{name}' => $order->customer_name, '{invoice}' => $order->invoice_no,
             '{amount}' => number_format((float) $order->grand_total), '{advance}' => number_format(max(100, (float) $order->due)),
             '{shop}' => $this->settings->shopName($biz),
@@ -1239,7 +1469,12 @@ class OrderController extends Controller
     {
         $this->own($request, $order);
         $type = $request->validate(['type' => ['required', 'in:ip,phone,device']])['type'];
-        $value = $type === 'phone' ? $order->customer_phone : ($type === 'ip' ? ($order->ip ?? 'unknown') : ($order->device ?? 'unknown'));
+        $value = $type === 'phone' ? $order->customer_phone : ($type === 'ip' ? $order->ip : $order->device);
+        if (! filled($value)) {
+            // Blocking the literal word "unknown" protected nobody and
+            // still flashed success.
+            return back()->with('error', __('This order has no :type recorded, so there is nothing to block.', ['type' => $type === 'ip' ? 'IP address' : $type]));
+        }
         \App\Models\IpPhoneBlock::firstOrCreate(
             ['business_id' => $order->business_id, 'type' => $type, 'value' => $value],
             ['reason' => "Blocked from order {$order->invoice_no}", 'added_by' => $request->user()->name]

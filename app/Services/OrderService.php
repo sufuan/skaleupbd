@@ -164,6 +164,11 @@ class OrderService
                 'customer_name' => $data['customer_name'] ?? $customer->name ?? '',
                 'customer_phone' => $phone,
                 'customer_email' => $data['customer_email'] ?? null,
+                // Typed on the New Order form and shown on the order
+                // page, but never stored: the bKash TrxID the seller
+                // was forced to enter vanished on save.
+                'alt_phone' => $data['alt_phone'] ?? null,
+                'txn_id' => $data['txn_id'] ?? null,
                 'customer_address' => $data['customer_address'] ?? null,
                 'district' => $data['district'] ?? null,
                 'area' => $data['area'] ?? null,
