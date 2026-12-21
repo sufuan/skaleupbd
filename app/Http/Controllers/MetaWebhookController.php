@@ -627,8 +627,17 @@ class MetaWebhookController extends Controller
 
     private function handleFeedChange(array $value, int $biz, ?ChannelConnection $conn): void
     {
+        // One line per feed delivery (no body, no token): when a comment
+        // "never arrives" this log is the proof of whether Meta sent it
+        // at all - in Development mode / Standard Access Meta only
+        // delivers for people with a role on the app, and drops the
+        // rest silently, which no code here can fix.
+        Log::info('Meta feed webhook', ['business_id' => $biz, 'item' => (string) ($value['item'] ?? ''), 'verb' => (string) ($value['verb'] ?? '')]);
         if (($value['item'] ?? '') !== 'comment' || ($value['verb'] ?? '') !== 'add') {
             return;
+        }
+        if ($conn && (string) ($value['from']['id'] ?? '') === (string) $conn->external_id) {
+            return; // the Page's own comment/reply - never answer ourselves
         }
         $commentId = (string) ($value['comment_id'] ?? '');
         if ($commentId === '') {

@@ -118,8 +118,11 @@ class RouteRegistry
         'push.unsubscribe' => ['account', null, 'edit'],
         'account.status' => ['account', null, 'view'],
         // Placeholder shells for the deferred modules (Task & Follow-up,
-        // Call Center, Ads, Support). The route itself whitelists the
-        // slugs; any signed-in user may open a shell, as today.
+        // Call Center, Ads, Support). One route serves every slug, so
+        // the registry can only say "signed in"; the route itself
+        // whitelists the slugs AND gates each one by its module view
+        // tick via canViewModule() (Round 3 fix 3). Support has no
+        // module key and stays shell chrome.
         'module' => ['account', null, 'view'],
         'support.redirect' => ['account', null, 'view'],
         'account.redirect' => ['account', null, 'view'],
@@ -446,7 +449,7 @@ class RouteRegistry
         // ------------------------------------------------ shop: purchase
         'purchase.dashboard' => ['shop', 'purchase', 'view'],
         'purchases.index' => ['shop', 'purchase', 'view'],
-        'purchases.create' => ['shop', 'purchase', 'view'],
+        'purchases.create' => ['shop', 'purchase', 'edit'], // create form rides edit tick, like orders/products
         'purchases.store' => ['shop', 'purchase', 'edit'],
         'purchases.quick' => ['shop', 'purchase', 'view'],
         'purchases.quick.store' => ['shop', 'purchase', 'edit'],
@@ -540,7 +543,11 @@ class RouteRegistry
         'inventory.dashboard' => ['shop', 'inventory', 'view'],
         'inventory.redirect' => ['shop', 'inventory', 'view'],
         'inventory.products' => ['shop', 'inventory', 'view'],
-        'inventory.products.create' => ['shop', 'inventory', 'view'],
+        // The create FORM rides the edit tick, like orders.create:
+        // view-only staff keep the list, but the form whose every
+        // write the server would refuse does not render for them
+        // (Round 3 fix 2).
+        'inventory.products.create' => ['shop', 'inventory', 'edit'],
         'inventory.products.store' => ['shop', 'inventory', 'edit'],
         'inventory.products.import' => ['shop', 'inventory', 'edit'],
         'inventory.products.export' => ['shop', 'inventory', 'export'],

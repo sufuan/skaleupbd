@@ -688,6 +688,7 @@ class Part2SellerFullE2eTest extends TestCase
             'https://graph.facebook.com/*/me/permissions*' => Http::response(['data' => [
                 ['permission' => 'pages_messaging', 'status' => 'granted'],
                 ['permission' => 'pages_manage_engagement', 'status' => 'granted'],
+                ['permission' => 'pages_manage_metadata', 'status' => 'granted'],
                 ['permission' => 'pages_read_engagement', 'status' => 'granted'],
             ]], 200),
             'https://graph.facebook.com/*/me*' => function (\Illuminate\Http\Client\Request $req) {

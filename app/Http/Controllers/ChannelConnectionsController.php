@@ -201,6 +201,17 @@ class ChannelConnectionsController extends Controller
             return response()->json(['ok' => false, 'detail' => 'Not connected yet']);
         }
         $result = $this->connections->check($conn);
+        if ($result['ok'] && $channel === 'facebook') {
+            // Test connection must also repair the webhook subscription:
+            // a token check can pass while subscribed_apps is missing or
+            // stale (Meta drops a Page after failed deliveries), and then
+            // no message or comment ever arrives despite "Connected".
+            $sub = $this->connections->subscribeFacebook($conn);
+            if (! $sub['ok']) {
+                $conn->forceFill(['status' => 'error', 'last_error' => $sub['detail'], 'last_checked_at' => now()])->save();
+                $result = ['ok' => false, 'detail' => __('Saved, but the app could not subscribe to this Page: :detail', ['detail' => $sub['detail']])];
+            }
+        }
 
         return response()->json(['ok' => $result['ok'], 'detail' => $result['detail'], 'name' => $conn->fresh()?->display_name, 'status' => $conn->fresh()?->status]);
     }

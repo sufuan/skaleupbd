@@ -503,7 +503,7 @@ class MetaGraphService
             return 'টোকেনটি ভুল বা বাতিল হয়ে গেছে — সঠিক Facebook Page Token দিন।';
         }
         if (in_array($code, [10, 200, 294], true) || str_contains($low, 'permission')) {
-            return 'টোকেনে প্রয়োজনীয় অনুমতি (Permission) নেই — pages_messaging ও pages_manage_engagement চালু করে নতুন টোকেন দিন।';
+            return 'টোকেনে প্রয়োজনীয় অনুমতি (Permission) নেই — pages_messaging, pages_manage_engagement ও pages_manage_metadata চালু করে নতুন টোকেন দিন।';
         }
 
         return $rawMessage !== '' ? $rawMessage : 'Meta-এর সাথে সংযোগ ব্যর্থ হয়েছে।';
@@ -558,7 +558,7 @@ class MetaGraphService
                 $perms = Http::timeout(12)->get(self::API . '/me/permissions', ['access_token' => $cfg['token']]);
                 if ($perms->successful() && is_array($perms->json('data'))) {
                     $granted = collect($perms->json('data'))->where('status', 'granted')->pluck('permission')->all();
-                    $missing = array_values(array_diff(['pages_messaging', 'pages_manage_engagement'], $granted));
+                    $missing = array_values(array_diff(['pages_messaging', 'pages_manage_engagement', 'pages_manage_metadata'], $granted));
                     if ($granted && $missing) {
                         return [
                             'ok' => false,

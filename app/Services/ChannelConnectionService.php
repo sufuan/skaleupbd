@@ -115,7 +115,7 @@ class ChannelConnectionService
             return __('This token is not valid. Check that you pasted the whole Page token, or ask our team for a new one.');
         }
         if (in_array($code, [3, 10, 200, 294], true) || str_contains(strtolower($msg), 'permission')) {
-            return __('This token works, but it does not have the needed permission (pages_messaging, pages_manage_engagement). Our team must turn those on in the Meta app and make a new token.');
+            return __('This token works, but it does not have the needed permission (pages_messaging, pages_manage_engagement, pages_manage_metadata). Our team must turn those on in the Meta app and make a new token.');
         }
 
         return __('Meta refused this token.') . ($msg !== '' ? ' ' . __('Meta said:') . ' ' . $msg : '');
@@ -324,7 +324,10 @@ class ChannelConnectionService
         try {
             $res = Http::timeout(12)->post(self::API . "/{$conn->external_id}/subscribed_apps", [
                 'access_token' => $token,
-                'subscribed_fields' => 'messages,messaging_postbacks,feed',
+                // Every field MetaWebhookController actually handles. feed =
+                // comments; echoes/deliveries/reads/reactions were handled
+                // in code but never subscribed, so they never arrived.
+                'subscribed_fields' => 'messages,messaging_postbacks,message_echoes,message_deliveries,message_reads,message_reactions,feed',
             ]);
             if ($res->successful() && $res->json('success')) {
                 return ['ok' => true, 'detail' => 'Subscribed'];

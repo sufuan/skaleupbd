@@ -338,6 +338,7 @@ class AiMessagingProductionE2eTest extends TestCase
             'graph.facebook.com/*/me/permissions*' => Http::response(['data' => [
                 ['permission' => 'pages_messaging', 'status' => 'granted'],
                 ['permission' => 'pages_manage_engagement', 'status' => 'granted'],
+                ['permission' => 'pages_manage_metadata', 'status' => 'granted'],
             ]]),
             'graph.facebook.com/*/me*' => Http::response([
                 'id' => '555111',

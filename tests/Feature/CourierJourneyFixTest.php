@@ -123,6 +123,16 @@ class CourierJourneyFixTest extends TestCase
     {
         $this->unlockSetup();
         $seller = $this->seller();
+        // Saving an API courier proves the credentials against the courier
+        // itself (owner order 2026-12-11, covered by the rejected/accepted
+        // tests below), so the connect here must fake Steadfast accepting
+        // them - without this the test made a real network call with dummy
+        // keys and the (correct) refusal left nothing to delete.
+        config(['couriers.mock' => false]);
+        Http::fake([
+            'https://portal.packzy.com/api/v1/ping' => Http::response(['message' => 'pong'], 200),
+            'https://portal.packzy.com/api/v1/get_balance' => Http::response(['current_balance' => 500], 200),
+        ]);
 
         $this->actingAs($seller)->post('/settings/couriers', [
             'name' => 'Steadfast', 'courier_type' => 'STEADFAST',

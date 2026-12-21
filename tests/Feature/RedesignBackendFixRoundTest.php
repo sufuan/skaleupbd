@@ -245,7 +245,10 @@ class RedesignBackendFixRoundTest extends TestCase
                 ->component('Orders/PosIndex')->has('products', 1)->has('paymentMethods'));
 
         auth()->logout();
-        $this->get('/login')->assertOk()->assertInertia(fn (Assert $p) => $p
+        // The login lives at /admin/login; /login is only a shortcut
+        // redirect (routes/web.php, AuthenticationTest).
+        $this->get('/login')->assertRedirect('/admin/login');
+        $this->get('/admin/login')->assertOk()->assertInertia(fn (Assert $p) => $p
             ->where('maintenance', false)->where('registrationOpen', true));
         $this->get('/register')->assertOk()->assertInertia(fn (Assert $p) => $p
             ->has('paymentInstructions')->where('registrationOpen', true));

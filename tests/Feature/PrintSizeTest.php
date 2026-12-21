@@ -94,9 +94,14 @@ class PrintSizeTest extends TestCase
         $this->assertSame('t80', $settings->bizGet(1, 'invoice.1.template', 'invoice.template', 'a4'));
         $this->assertSame('label', $settings->bizGet(1, 'invoice.1.slip_template', 'invoice.slip_template', 'a4'));
 
+        // The prop carries the PRINT SCREEN's paper key, not the Settings
+        // key: t80 -> 80mm and label -> label100 (OrderController::invoice,
+        // DeliveryController::packingSlip). Passing t80/label through was
+        // the bug those mappings fixed - the screens knew neither key, so
+        // a thermal shop silently printed A4 / the 100x150 label.
         $this->actingAs($seller)->get("/orders/{$order->id}/invoice")
-            ->assertInertia(fn (Assert $page) => $page->where('template', 't80'));
+            ->assertInertia(fn (Assert $page) => $page->where('template', '80mm'));
         $this->actingAs($seller)->get("/orders/{$order->id}/packing-slip")
-            ->assertInertia(fn (Assert $page) => $page->where('template', 'label'));
+            ->assertInertia(fn (Assert $page) => $page->where('template', 'label100'));
     }
 }

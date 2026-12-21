@@ -28,7 +28,11 @@ const Ext = ({ href, children }) => (
     </a>
 );
 
-const PERMISSIONS = 'pages_show_list, pages_read_engagement, pages_manage_engagement, pages_messaging';
+// pages_manage_metadata is NOT optional: without it Meta refuses
+// /{page}/subscribed_apps, so no message or comment webhook ever flows
+// (proved on the first real Page connect, 2026-12-21).
+const PERMISSIONS = 'pages_show_list, pages_read_engagement, pages_manage_engagement, pages_manage_metadata, pages_messaging';
+const WEBHOOK_FIELDS = 'messages, messaging_postbacks, message_echoes, message_deliveries, message_reads, message_reactions, feed';
 
 function CopyBtn({ label, value }) {
     const [done, setDone] = useState(false);
@@ -305,7 +309,7 @@ export default function FacebookChannelCard({ conn, webhook, readOnly = false })
                         <li className="sm"><Ext href={appUrl}>{t('Your Meta app')}</Ext> - {t('Add product, then Webhooks, Set up.')}</li>
                         <li className="sm">{t('Pick Page, press Subscribe to this object.')}</li>
                         <li className="sm">{t('Copy the Webhook URL and Verify Token above (Copy buttons), paste them there, press Verify and save.')}</li>
-                        <li className="sm">{t('Subscribe to messages and feed.')}</li>
+                        <li className="sm">{t('Subscribe to these fields - feed is the one that brings comments:')}{' '}<code>{WEBHOOK_FIELDS}</code><CopyBtn label="Copy fields" value={WEBHOOK_FIELDS} /></li>
                         <li className="sm"><Ext href={messengerUrl}>{t('Messenger Settings')}</Ext> - {t('pick your Page.')}</li>
                     </ol>
                 </>

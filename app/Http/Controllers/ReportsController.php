@@ -121,9 +121,16 @@ class ReportsController extends Controller
             // last month and still on the road is exactly what this card
             // is about, and windowing on created_at dropped it.
             $pending = Order::where('business_id', $biz)->where('is_history', false)->whereIn('status', ['Processing', 'Shipped'])
-                ->with('items.product')->get();
+                ->with(['items.product', 'courierMethod'])->get();
+            // A booked parcel will cost the courier's rate-card charge,
+            // not the delivery billed to the customer (150 charged, 120
+            // rate: the 30 is the seller's - money cycle 2026-12-21).
+            // An unbooked order has no rate yet, so its charged delivery
+            // stays the honest estimate of what delivering it will cost.
+            $settlements = app(\App\Services\SettlementService::class);
             $potential = $pending->sum(fn (Order $o) => (float) $o->grand_total
-                - $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty) - (float) $o->delivery_charge);
+                - $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty)
+                - ($o->courier_method_id ? $settlements->committedCharge($o) : (float) $o->delivery_charge));
             $estimate = ['rate' => round($rate * 100, 1), 'orders' => $pending->count(),
                 'amount' => round($potential * $rate, 2),
                 // the design's names for the same three numbers

@@ -39,6 +39,7 @@ class PageTokenConnectTest extends TestCase
             'graph.facebook.com/*/me/permissions*' => Http::response(['data' => [
                 ['permission' => 'pages_messaging', 'status' => 'granted'],
                 ['permission' => 'pages_manage_engagement', 'status' => 'granted'],
+                ['permission' => 'pages_manage_metadata', 'status' => 'granted'],
             ]]),
             'graph.facebook.com/*/me*' => Http::response(['id' => '123456', 'name' => 'Sitara Fashion']),
             'graph.facebook.com/*/123456/conversations*' => Http::response(['data' => []]),

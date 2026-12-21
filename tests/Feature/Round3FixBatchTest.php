@@ -32,7 +32,11 @@ use Tests\TestCase;
  *     for combos and variant products (the picker definition).
  *  6. A check-in with NO shift assigned is Present, never Late.
  *  7. Order deletion from the list honours the delete tick and the
- *     Pending / Cancelled only rule the backend already enforces.
+ *     backend status rule. That rule was deliberately widened by
+ *     the owner order of 2026-12-17 (OrderDeleteTest, S-F9 in
+ *     OrderController::destroy): Pending, Incomplete, UNBOOKED
+ *     Processing and Cancelled delete; Shipped, Delivered, Returned
+ *     and courier-booked orders stay for the money/courier record.
  */
 class Round3FixBatchTest extends TestCase
 {
@@ -47,8 +51,23 @@ class Round3FixBatchTest extends TestCase
             'password' => bcrypt('password123'), 'role' => 'admin',
             'business_id' => $biz->id, 'is_owner' => true,
         ]);
-        $pack = PointPack::where('is_active', true)->orderBy('price_bdt')->firstOrFail();
+        // A pack that includes the Call Center: the callcenter tick
+        // rides the pack-feature gate (owner order 2026-12-08, a
+        // Startup shop has no Call Center at all), so the tick tests
+        // below need a shop whose pack carries the feature.
+        $pack = PointPack::where('is_active', true)->orderBy('price_bdt')->get()
+            ->first(fn (PointPack $p) => in_array('call_center', $p->features ?? [], true))
+            ?? PointPack::where('is_active', true)->orderBy('price_bdt')->firstOrFail();
         app(TokenService::class)->purchase($biz->id, $pack->id, null, 'test', 'r3 test', $owner->id);
+        // An established shop, not a brand-new one: StoreSetupGate
+        // (owner order 2026-12-07) locks every menu of a seller who
+        // has set nothing up and redirects to the setup wizard, so a
+        // shop with no store, connection, key or trading activity
+        // never reaches the permission rules under test here. One
+        // existing product is the documented established-shop safety
+        // net in StorefrontService::storeSetupComplete(). Named to
+        // sort last so the products-payload ordering is untouched.
+        Product::create(['business_id' => $biz->id, 'name' => 'ZZZ R3 Established Item', 'sku' => 'R3-EST-' . uniqid(), 'price' => 100, 'cost' => 50, 'stock_qty' => 1]);
 
         return [$biz, $owner];
     }
@@ -230,18 +249,23 @@ class Round3FixBatchTest extends TestCase
 
     public function test_checkin_with_a_shift_keeps_the_late_math(): void
     {
+        // Frozen at Dhaka midday. The old shape ("a shift that
+        // started three hours ago") was a clock flake: run between
+        // 00:00 and 03:15 Dhaka, three hours ago is YESTERDAY
+        // evening, the shift start lands in today's future and the
+        // (correct) math says Present - the suite failed every night.
+        $this->travelTo(\Carbon\Carbon::create(2026, 12, 21, 12, 0, 0, 'Asia/Dhaka'));
         [$biz] = $this->shop();
         $withShift = $this->staff($biz, ['hrm' => ['view' => true, 'edit' => true]]);
-        // A shift that started three Dhaka hours ago: well past the
+        // 09:00 shift, noon check-in: 180 minutes, well past the
         // 15-minute grace, so the with-shift math must still say Late.
-        $start = now('Asia/Dhaka')->subHours(3)->format('H:i');
-        $shift = Shift::create(['business_id' => $biz->id, 'name' => 'R3 Shift', 'start_time' => $start, 'end_time' => '23:59']);
+        $shift = Shift::create(['business_id' => $biz->id, 'name' => 'R3 Shift', 'start_time' => '09:00', 'end_time' => '18:00']);
         $withShift->shifts()->attach($shift->id);
 
         $record = app(AttendanceService::class)->checkIn($withShift->fresh());
 
         $this->assertSame('late', $record->status);
-        $this->assertGreaterThan(15, (int) $record->late_minutes);
+        $this->assertSame(180, (int) $record->late_minutes);
     }
 
     // ---------------------------------------------------------- fix 7
@@ -264,11 +288,29 @@ class Round3FixBatchTest extends TestCase
             ->assertRedirect(route('orders.index'));
         $this->assertDatabaseMissing('orders', ['id' => $cancelled->id]);
 
-        // Processing: the backend rule refuses even with the tick.
+        // Unbooked Processing (Ready to Ship, not yet with a courier):
+        // deletable since the owner order of 2026-12-17 - the old
+        // Pending/Cancelled-only expectation here predated it.
         $processing = $this->makeOrder($biz, $owner);
         $processing->forceFill(['status' => 'Processing'])->save();
-        $this->actingAs($deleter)->delete('/orders/' . $processing->id);
-        $this->assertDatabaseHas('orders', ['id' => $processing->id]);
+        $this->actingAs($deleter)->delete('/orders/' . $processing->id)
+            ->assertRedirect(route('orders.index'));
+        $this->assertDatabaseMissing('orders', ['id' => $processing->id]);
+
+        // The orders that must NEVER vanish, even with the tick: a
+        // courier-booked Processing parcel, and Shipped / Delivered /
+        // Returned (Finance history is computed from this table).
+        $booked = $this->makeOrder($biz, $owner);
+        $booked->forceFill(['status' => 'Processing', 'booking_status' => 'booked'])->save();
+        $this->actingAs($deleter)->delete('/orders/' . $booked->id)->assertSessionHas('error');
+        $this->assertDatabaseHas('orders', ['id' => $booked->id]);
+
+        foreach (['Shipped', 'Delivered', 'Returned'] as $status) {
+            $kept = $this->makeOrder($biz, $owner);
+            $kept->forceFill(['status' => $status])->save();
+            $this->actingAs($deleter)->delete('/orders/' . $kept->id)->assertSessionHas('error');
+            $this->assertDatabaseHas('orders', ['id' => $kept->id]);
+        }
     }
 
     public function test_order_delete_is_forbidden_without_the_delete_tick(): void

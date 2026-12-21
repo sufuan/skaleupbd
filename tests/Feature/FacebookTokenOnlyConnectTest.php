@@ -44,7 +44,8 @@ class FacebookTokenOnlyConnectTest extends TestCase {
             }
             if (str_contains($url, '/me/permissions')) return Http::response(['data' => [
                 ['permission' => 'pages_messaging', 'status' => 'granted'],
-                ['permission' => 'pages_manage_engagement', 'status' => 'granted']]], 200);
+                ['permission' => 'pages_manage_engagement', 'status' => 'granted'],
+                ['permission' => 'pages_manage_metadata', 'status' => 'granted']]], 200);
             if (preg_match('#/me(\?|$)#', $url)) {
                 if ($mode === 'invalid') return Http::response(['error' => ['code' => 190, 'message' => 'Invalid OAuth access token.']], 400);
                 $id = str_contains($url, '222222') || str_contains((string) $req['access_token'], '222222') ? '222222' : '111111';

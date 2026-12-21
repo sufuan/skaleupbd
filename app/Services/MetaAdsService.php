@@ -351,6 +351,15 @@ class MetaAdsService {
     }
 
     // ---- Numbers: orders from ads, spend, ROAS, adjusted profit ----
+    /** Delivery COST of a delivered order: the courier's committed
+     *  rate-card charge, the same definition Finance prices - never
+     *  the delivery charge billed to the customer. Charging 80 while
+     *  the courier takes 60 earns the seller 20; subtracting the 80
+     *  here erased it and put Ads profit behind the P&L on every such
+     *  parcel (money cycle 2026-12-21). */
+    private function deliveryCost(Order $o): float {
+        return app(SettlementService::class)->committedCharge($o);
+    }
     private function adOrders(int $biz, int $days) {
         $from = now('Asia/Dhaka')->subDays($days - 1)->startOfDay()->setTimezone('UTC');
         return Order::where('business_id', $biz)->where('is_history', false)
@@ -410,13 +419,13 @@ class MetaAdsService {
         // in another platform's profit.
         $spend = round(($platform === null || $platform === 'meta' ? $metaSpend : 0.0) + $recorded, 2);
 
-        $orders = $this->adOrders($biz, $days)->with('items.product')->get();
+        $orders = $this->adOrders($biz, $days)->with(['items.product', 'courierMethod'])->get();
         if ($platform !== null) {
             $orders = $orders->filter(fn ($o) => $this->orderPlatform($o) === $platform)->values();
         }
         $revenue = round($orders->sum(fn ($o) => (float) $o->grand_total), 2);
         $cogs = round($orders->sum(fn ($o) => $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty)), 2);
-        $delivery = round($orders->sum(fn ($o) => (float) $o->delivery_charge), 2);
+        $delivery = round($orders->sum(fn ($o) => $this->deliveryCost($o)), 2);
         $profit = round($revenue - $cogs - $delivery - $spend, 2);
 
         return [
@@ -458,7 +467,7 @@ class MetaAdsService {
     public function campaignOrders(int $biz): array {
         $from = now('Asia/Dhaka')->subDays(29)->startOfDay()->setTimezone('UTC');
         $orders = Order::where('business_id', $biz)->where('is_history', false)
-            ->where('created_at', '>=', $from)->with('items.product')->get();
+            ->where('created_at', '>=', $from)->with(['items.product', 'courierMethod'])->get();
         $campaigns = $this->cachedCampaigns($biz);
         $key = fn ($v) => mb_strtolower(trim((string) $v));
         $byTag = [];
@@ -480,7 +489,7 @@ class MetaAdsService {
             if ($o->status === 'Delivered') {
                 $b['delivered']++;
                 $b['revenue'] += (float) $o->grand_total;
-                $b['delivery'] += (float) $o->delivery_charge;
+                $b['delivery'] += $this->deliveryCost($o);
                 $b['cogs'] += $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty);
             }
             unset($b);
@@ -504,7 +513,7 @@ class MetaAdsService {
     /** Ad Profit page: one row per day, orders minus synced Meta + recorded spend. */
     public function profitByDay(int $biz, int $days = 30): array {
         $summary = $this->summary($biz, $days);
-        $orders = $this->adOrders($biz, $days)->with('items.product')->get()
+        $orders = $this->adOrders($biz, $days)->with(['items.product', 'courierMethod'])->get()
             ->groupBy(fn ($o) => $o->created_at->timezone('Asia/Dhaka')->toDateString());
         $spend = collect($this->spendRows($biz, $days, null))->groupBy('date'); // uncapped: daily totals must reconcile
 
@@ -533,7 +542,7 @@ class MetaAdsService {
             $os = $orders->get($date, collect());
             $rev = round($os->sum(fn ($o) => (float) $o->grand_total), 2);
             $cogs = round($os->sum(fn ($o) => $o->items->sum(fn ($i) => $this->fin->itemUnitCost($i) * (int) $i->qty)), 2);
-            $del = round($os->sum(fn ($o) => (float) $o->delivery_charge), 2);
+            $del = round($os->sum(fn ($o) => $this->deliveryCost($o)), 2);
             $sp = round(collect($spend->get($date, []))->sum('amount') + (float) ($metaDaily[$date] ?? 0), 2);
             return ['date' => $date, 'orders' => $os->count(), 'revenue' => $rev, 'cogs' => $cogs,
                 'delivery' => $del, 'spend' => $sp, 'profit' => round($rev - $cogs - $del - $sp, 2),

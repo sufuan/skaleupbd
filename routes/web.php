@@ -673,9 +673,18 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
 
     // Placeholder shells for the deferred modules. Only the slugs
     // the menu actually links to render a shell — an arbitrary slug
-    // is a plain 404 (gap G-A).
-    Route::get('/module/{slug}', function (string $slug) {
+    // is a plain 404 (gap G-A). Round 3 fix 3: one route serves
+    // every slug, so the RouteRegistry cannot carry the tick; each
+    // slug is gated here by its own module view tick through the
+    // same canViewModule() the menu uses (owner and platform admin
+    // always pass, the Call Center pack rule rides along). Support
+    // has no module key: shell chrome for every signed-in user.
+    Route::get('/module/{slug}', function (\Illuminate\Http\Request $request, string $slug) {
         abort_unless(in_array($slug, ['task', 'call-center', 'ads', 'support'], true), 404);
+        $key = ['task' => 'tasks', 'call-center' => 'callcenter', 'ads' => 'ads'][$slug] ?? null;
+        if ($key !== null && ! \App\Support\RouteRegistry::canViewModule($request->user(), $key)) {
+            abort(403, __('You do not have permission to see this page.'));
+        }
 
         return Inertia::render('Module/Placeholder', [
             'title' => ucwords(str_replace('-', ' ', $slug)),

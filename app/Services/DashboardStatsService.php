@@ -22,8 +22,15 @@ use Carbon\Carbon;
  *  - A "day" is a Dhaka calendar day; stored timestamps are UTC instants,
  *    so day windows use DhakaTime::dayBoundsUtc().
  *  - Revenue of a set of orders = Σ grand_total of the Delivered ones.
- *  - Profit of a set of orders = revenue − Σ(item cost × qty) − Σ delivery
- *    charge of those same Delivered orders.
+ *  - Profit of a set of orders = revenue − Σ(item cost × qty) − Σ the
+ *    courier's committed (rate-card) charge of those same Delivered
+ *    orders - never the delivery charge billed to the customer. A
+ *    seller who charges 80 while the courier takes 60 earned the 20;
+ *    subtracting the customer's 80 erased it and put this page 20
+ *    behind Finance, whose Courier Cost card here already said 60
+ *    (money cycle 2026-12-21). SettlementService::committedCharge is
+ *    the one definition: hand delivery keeps its delivery charge,
+ *    POS is 0.
  *  - A "cohort" is the set of orders counted on one date basis
  *    (approved_at / created_at / shipped_at) for one day.
  */
@@ -125,9 +132,11 @@ class DashboardStatsService
     private function money($orders): array
     {
         $fin = app(FinanceService::class);
+        $settlements = app(SettlementService::class);
         $delivered = $orders->where('status', 'Delivered');
+        $delivered->loadMissing('courierMethod');
         $revenue = (float) $delivered->sum('grand_total');
-        $costs = (float) $delivered->sum(fn ($o) => $o->items->sum(fn ($i) => $fin->itemUnitCost($i) * $i->qty) + (float) $o->delivery_charge);
+        $costs = (float) $delivered->sum(fn ($o) => $o->items->sum(fn ($i) => $fin->itemUnitCost($i) * $i->qty) + $settlements->committedCharge($o));
 
         return [$revenue, $revenue - $costs];
     }

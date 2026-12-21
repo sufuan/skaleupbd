@@ -42,14 +42,15 @@ class DeliveryCourierCrudTest extends TestCase {
  private function props($u,string $url): array { return $this->actingAs($u)->get($url)->assertOk()->viewData('page')['props']; }
 
  public function test_every_design_logo_path_serves_a_real_logo(): void {
-  // Every /images/courier/*.webp the JSX references, plus Paperfly/eCourier.
+  // Every /images/courier/*.webp the JSX references (Paperfly/eCourier
+  // joined the design lists too - deliveryHelpers.js, Orders/Show.jsx).
   $jsx=collect(glob(resource_path('js/**/*.jsx')))->merge(glob(resource_path('js/**/*.js')))
    ->merge(glob(resource_path('js/*/*.jsx')))->merge(glob(resource_path('js/*/*/*.jsx')))->merge(glob(resource_path('js/*/*/*.js')));
   $refs=[];
   foreach($jsx as $f) if(preg_match_all('#/images/courier/([a-z]+)\.webp#',file_get_contents($f),$m)) $refs=array_merge($refs,$m[1]);
   $refs=array_values(array_unique($refs)); sort($refs);
-  $this->assertSame(['carrybee','pathao','redx','steadfast'],$refs);
-  foreach([...$refs,'paperfly','ecourier'] as $name){
+  $this->assertSame(['carrybee','ecourier','paperfly','pathao','redx','steadfast'],$refs);
+  foreach($refs as $name){
    $this->assertFileExists(public_path("images/courier/{$name}.svg"));
    $r=$this->get("/images/courier/{$name}.webp");
    $r->assertOk(); $this->assertStringContainsString('image/svg+xml',(string)$r->headers->get('Content-Type'));
