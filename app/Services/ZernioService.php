@@ -118,6 +118,18 @@ class ZernioService
         return null;
     }
 
+    /** The shop's live Zernio mapping for a Facebook Page ID, if any. */
+    public static function linkedForPage(int $businessId, string $pageId): ?ChannelConnection
+    {
+        if ($pageId === '') {
+            return null;
+        }
+
+        return ChannelConnection::where('business_id', $businessId)
+            ->where('channel', self::CHANNEL)->where('status', '!=', 'disconnected')->get()
+            ->first(fn ($c) => (string) (($c->meta ?? [])['page_id'] ?? '') === $pageId);
+    }
+
     /**
      * Send one finished chat message through Zernio. Same gating and
      * bookkeeping as MetaGraphService::dispatch: only an outgoing

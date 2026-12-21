@@ -93,8 +93,23 @@ class MetaWebhookController extends Controller
                         Log::warning('Meta webhook for unknown connection', ['channel' => $channel, 'external_id' => (string) ($entry['id'] ?? '')]);
                         continue; // not one of our shops' Pages — drop, never guess a shop
                     }
-                    foreach ((array) ($entry['messaging'] ?? []) as $event) {
-                        $this->handleMessagingEvent($channel, $event, $route['biz'], $route['conn']);
+                    // One Page, one DM door (live 2026-12-21): a Page
+                    // connected BOTH directly and through Zernio gets
+                    // every customer message twice, seconds apart -
+                    // the bargain ladder dropped two steps for one
+                    // message, and the direct send is the one Meta
+                    // refuses anyway. When a live Zernio mapping
+                    // carries this Page, Zernio owns Messenger DMs
+                    // (echoes included: our Zernio send must never
+                    // come back here as a human takeover). Comments
+                    // stay on this direct path - they work free here,
+                    // and ZernioWebhookController skips its copy.
+                    $zernioOwnsDms = $channel === 'facebook'
+                        && \App\Services\ZernioService::linkedForPage($route['biz'], (string) ($entry['id'] ?? '')) !== null;
+                    if (! $zernioOwnsDms) {
+                        foreach ((array) ($entry['messaging'] ?? []) as $event) {
+                            $this->handleMessagingEvent($channel, $event, $route['biz'], $route['conn']);
+                        }
                     }
                     foreach ((array) ($entry['changes'] ?? []) as $change) {
                         if (($change['field'] ?? '') === 'feed') {

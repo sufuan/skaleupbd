@@ -2326,6 +2326,59 @@ class RuleBrainService
     }
 
     /**
+     * Should THIS conversation be answered in English? Live
+     * 2026-12-21: "Cotton panaji dam koto?" was answered in Bangla,
+     * then the customer's one-word pick "Blue" flipped the reply to
+     * English, because a bare colour/product name is Latin letters
+     * with no Bangla marker. A name is not a language. English now
+     * needs an actual English word ("what", "how", "price",
+     * "hello"...); an ambiguous message (a colour, a size, a product
+     * name) keeps the language the customer already established in
+     * this thread, and a thread with no established language stays
+     * Bangla - these are Bangladeshi shops.
+     */
+    private function replyInEnglish(Conversation $conversation, string $text): bool
+    {
+        $signal = $this->languageSignal($text);
+        if ($signal !== null) {
+            return $signal;
+        }
+        $previous = ChatMessage::where('conversation_id', $conversation->id)
+            ->where('direction', 'in')->orderByDesc('id')->limit(10)->pluck('body');
+        foreach ($previous as $body) {
+            if (trim((string) $body) === trim($text)) {
+                continue; // the message being answered, already stored
+            }
+            $signal = $this->languageSignal((string) $body);
+            if ($signal !== null) {
+                return $signal;
+            }
+        }
+
+        return false;
+    }
+
+    /** True = clearly English, false = clearly Bangla/Banglish, null = a name/number that says neither. */
+    private function languageSignal(string $text): ?bool
+    {
+        if (preg_match('/[\x{0980}-\x{09FF}]/u', $text)) {
+            return false;
+        }
+        if (! $this->isEnglishDominant($text)) {
+            // Latin letters with a Banglish marker is Bangla; almost
+            // no letters at all (a number, an emoji) says nothing.
+            return preg_match_all('/[a-zA-Z]/', $text) >= 3 ? false : null;
+        }
+        foreach (['what', 'how', 'when', 'where', 'why', 'is', 'are', 'the', 'this', 'that', 'price', 'cost', 'delivery', 'charge', 'stock', 'available', 'hello', 'hi', 'please', 'want', 'need', 'order', 'much', 'many', 'can', 'could', 'would', 'do', 'does', 'you', 'your', 'there', 'thanks', 'thank', 'size', 'colour', 'color', 'cash', 'payment', 'discount', 'offer', 'in', 'for', 'to', 'me', 'my', 'i'] as $w) {
+            if (preg_match('/\b' . $w . '\b/', mb_strtolower($text))) {
+                return true;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Multi-intent joining (batch 15, Step 7 / finding #17): when
      * ONE message clearly carries two or three INDEPENDENT
      * informational questions, produce each part through its own
@@ -2384,7 +2437,7 @@ class RuleBrainService
         if (count($intents) < 2 || count($intents) > 3) {
             return null;
         }
-        $english = $this->isEnglishDominant($text);
+        $english = $this->replyInEnglish($conversation, $text);
         if ($english) {
             foreach ($intents as $intent) {
                 if (! isset(self::ENGLISH_TEMPLATES[$intent])) {
@@ -5587,7 +5640,7 @@ class RuleBrainService
             // honest version; the rest of the catalog stays Bangla,
             // and romanised Bangla is not English (see
             // isEnglishDominant).
-            $english = $this->isEnglishDominant($text);
+            $english = $this->replyInEnglish($conversation, $text);
             if ($english && isset(self::ENGLISH_TEMPLATES[$rule->match_text])) {
                 $enRule = clone $rule;
                 $enRule->reply_template = self::ENGLISH_TEMPLATES[$rule->match_text];

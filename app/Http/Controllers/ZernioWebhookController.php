@@ -212,6 +212,16 @@ class ZernioWebhookController extends Controller
             return;
         }
         $biz = (int) $conn->business_id;
+        // The mirror of MetaWebhookController's DM rule: when this
+        // Page is also connected directly, comments arrive there
+        // too (and public replies work free on that path), so this
+        // copy is dropped. A Zernio-only shop keeps its comments.
+        $mappedPage = (string) (($conn->meta ?? [])['page_id'] ?? '');
+        if ($mappedPage !== '' && ChannelConnection::where('business_id', $biz)
+            ->where('channel', 'facebook')->where('external_id', $mappedPage)
+            ->where('status', '!=', 'disconnected')->exists()) {
+            return;
+        }
         $c = (array) ($payload['comment'] ?? []);
         // Meta re-delivers the Page's own replies as comment events;
         // Zernio marks them isOwnAccount. Never answer ourselves.

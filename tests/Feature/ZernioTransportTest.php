@@ -228,4 +228,97 @@ class ZernioTransportTest extends TestCase
         $this->assertContains($res->getStatusCode(), [302, 403]);
         $this->assertSame('9876', app(\App\Services\ZernioService::class)->adminView()['api_key_last4']);
     }
+
+    private function directMeta(Business $biz): void
+    {
+        ChannelConnection::create([
+            'business_id' => $biz->id, 'channel' => 'facebook', 'external_id' => '1456854980854682',
+            'display_name' => 'Scalenow Bd Test', 'status' => 'connected',
+            'token_enc' => MetaGraphService::encrypt('page-token'),
+        ]);
+    }
+
+    private function metaDm(string $mid, string $text)
+    {
+        return $this->postJson('/api/webhooks/meta', [
+            'object' => 'page',
+            'entry' => [[
+                'id' => '1456854980854682',
+                'messaging' => [[
+                    'sender' => ['id' => 'psid-99'],
+                    'recipient' => ['id' => '1456854980854682'],
+                    'message' => ['mid' => $mid, 'text' => $text],
+                ]],
+            ]],
+        ]);
+    }
+
+    /** Live 2026-12-21: one Page on both doors got every DM twice and
+     *  the bargain ladder dropped two steps for one message. */
+    public function test_page_on_both_doors_takes_dms_once_and_bargain_drops_one_step(): void
+    {
+        $biz = $this->shop();
+        $this->directMeta($biz);
+        Http::fake(['api.zernio.com/*' => Http::response(['messageId' => 'sent-x'], 200), 'graph.facebook.com/*' => Http::response([], 200)]);
+
+        // Same customer message on both transports, Meta first (live order).
+        $this->metaDm('mid.1', 'PNJ-101 er dam koto?')->assertOk();
+        $this->deliver($this->messagePayload())->assertOk();
+        $this->assertSame(1, ChatMessage::where('direction', 'in')->count(), 'one DM, stored once');
+
+        $this->metaDm('mid.2', 'একটু দাম কমান')->assertOk();
+        $this->deliver($this->messagePayload([
+            'id' => 'evt-bargain',
+            'message' => ['id' => 'zmsg-bargain', 'text' => 'একটু দাম কমান'],
+        ]))->assertOk();
+
+        $this->assertSame(2, ChatMessage::where('direction', 'in')->count());
+        $conv = Conversation::where('business_id', $biz->id)->sole();
+        $this->assertSame(1, (int) $conv->neg_step, 'one bargain message = one ladder step, never two');
+        $bargainReplies = ChatMessage::where('conversation_id', $conv->id)->where('direction', 'out')
+            ->get()->filter(fn ($m) => isset($m->meta['ladder_step']));
+        $this->assertCount(1, $bargainReplies);
+    }
+
+    public function test_zernio_comment_copy_is_dropped_when_page_is_also_direct(): void
+    {
+        $biz = $this->shop();
+        $this->directMeta($biz);
+        Http::fake();
+        $this->deliver([
+            'id' => 'evt-c9', 'event' => 'comment.received',
+            'account' => ['id' => 'acct-1', 'accountId' => 'acct-1', 'profileId' => 'prof-1', 'pageId' => '1456854980854682', 'platform' => 'facebook'],
+            'comment' => ['id' => 'cmt-9', 'platformPostId' => '1456854980854682_777', 'platform' => 'facebook',
+                'text' => 'dam koto', 'author' => ['id' => 'psid-99', 'name' => 'Customer']],
+        ])->assertOk();
+        $this->assertSame(0, Comment::count(), 'direct Meta path owns comments for this Page');
+    }
+
+    /** Live 2026-12-21: "dam koto?" in Bangla, then a bare "Blue"
+     *  flipped the reply to English. A colour is not a language. */
+    public function test_bare_colour_pick_keeps_the_customers_bangla(): void
+    {
+        $biz = $this->shop();
+        foreach (['White', 'Blue'] as $colour) {
+            Product::create([
+                'business_id' => $biz->id, 'name' => "Cotton Panjabi - {$colour}", 'sku' => 'CP-' . $colour,
+                'price' => 1250, 'cost' => 800, 'stock_qty' => 9, 'is_active' => true,
+            ]);
+        }
+        Http::fake(['api.zernio.com/*' => Http::response(['messageId' => 'sent-y'], 200)]);
+
+        $this->deliver($this->messagePayload([
+            'id' => 'evt-lang1',
+            'message' => ['id' => 'zmsg-lang1', 'text' => 'Cotton Panjabi dam koto?'],
+        ]))->assertOk();
+        $this->deliver($this->messagePayload([
+            'id' => 'evt-lang2',
+            'message' => ['id' => 'zmsg-lang2', 'text' => 'Blue'],
+        ]))->assertOk();
+
+        $out = ChatMessage::where('direction', 'out')->latest('id')->first();
+        $this->assertNotNull($out);
+        $this->assertStringNotContainsString('The price of', $out->body, 'a bare colour must not flip the thread to English: ' . $out->body);
+        $this->assertMatchesRegularExpression('/[\x{0980}-\x{09FF}]/u', $out->body);
+    }
 }
