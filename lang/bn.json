@@ -4692,5 +4692,21 @@
     "Messenger Settings": "Messenger Settings",
     "pick your Page.": "আপনার Page বেছে নিন।",
     "Show the steps": "ধাপগুলো দেখান",
-    "Your Webhook URL and Verify Token - ready to copy": "আপনার Webhook URL ও Verify Token — copy করার জন্য তৈরি"
+    "Your Webhook URL and Verify Token - ready to copy": "আপনার Webhook URL ও Verify Token — copy করার জন্য তৈরি",
+    "How to set up TikTok Ads and get your Advertiser ID": "TikTok Ads কীভাবে চালু করবেন আর Advertiser ID কোথায় পাবেন",
+    "TikTok Ads Manager": "TikTok Ads Manager",
+    "Sign up with your email or phone number and a password, then enter the verification code TikTok sends you. If you already have an account, log in.": "ইমেইল বা ফোন নম্বর আর পাসওয়ার্ড দিয়ে sign up করুন, তারপর TikTok যে verification code পাঠাবে সেটা দিন। অ্যাকাউন্ট থাকলে log in করুন।",
+    "Create the advertiser account: country Bangladesh, your industry, legal business name, time zone Asia/Dhaka, phone number and currency. Click Register. Time zone, country, business name and currency cannot be changed later.": "Advertiser account তৈরি করুন: দেশ Bangladesh, আপনার industry, ব্যবসার আসল আইনি নাম, time zone Asia/Dhaka, ফোন নম্বর আর currency। Register চাপুন। Time zone, দেশ, ব্যবসার নাম আর currency পরে বদলানো যায় না।",
+    "Add your billing address and tax information if TikTok asks, then choose a payment method supported in Bangladesh.": "TikTok চাইলে billing address আর tax information দিন, তারপর বাংলাদেশে চলে এমন payment method বেছে নিন।",
+    "TikTok reviews the account by itself. Check the status in Account Settings. Ads run only after the account is approved.": "TikTok নিজে অ্যাকাউন্ট review করবে। Account Settings-এ status দেখুন। অ্যাকাউন্ট approved হলেই কেবল ad চলবে।",
+    "TikTok Business Center": "TikTok Business Center",
+    "Log in with the same account, choose I am an advertiser, fill in your company details and confirm. Then Accounts, Advertiser accounts: add the advertiser account you just made, or create a new one there.": "একই অ্যাকাউন্ট দিয়ে log in করুন, I am an advertiser বেছে নিন, কোম্পানির তথ্য দিয়ে confirm করুন। তারপর Accounts, Advertiser accounts: সদ্য বানানো advertiser account যোগ করুন, অথবা ওখানেই নতুন বানান।",
+    "Copy your Advertiser ID: in Ads Manager it is the long number under your account name at the top, and in Business Center it is beside your account in Accounts, Advertiser accounts. Paste that number in the Advertiser ID box above.": "Advertiser ID copy করুন: Ads Manager-এ উপরে আপনার অ্যাকাউন্টের নামের নিচের লম্বা নম্বরটা, আর Business Center-এ Accounts, Advertiser accounts-এ আপনার অ্যাকাউন্টের পাশে। ওই নম্বরটা উপরের Advertiser ID ঘরে বসান।",
+    "For website sales tracking, in Ads Manager open Tools, Events, click Connect data source, choose Web and create your pixel. Copy the Pixel ID and put it in Settings, Website Integration on this site.": "ওয়েবসাইটের বিক্রি ধরতে Ads Manager-এ Tools, Events খুলুন, Connect data source চাপুন, Web বেছে pixel তৈরি করুন। Pixel ID copy করে এই সাইটের Settings, Website Integration-এ বসান।",
+    "Access token: there is no token button inside Ads Manager. A TikTok Marketing API token comes only from an approved developer app. Scalenow Bd will give you its authorization link after TikTok approves our app: open the link, check the permissions, click Confirm, click Send Code, enter the code sent to your ad account email and click Confirm.": "Access token: Ads Manager-এর ভেতরে token-এর কোনো বাটন নেই। TikTok Marketing API token শুধু approved developer app থেকে আসে। TikTok আমাদের app approve করলে Scalenow Bd আপনাকে authorization link দেবে: link খুলুন, permission দেখুন, Confirm চাপুন, Send Code চাপুন, আপনার ad account-এর ইমেইলে আসা code দিয়ে Confirm করুন।",
+    "TikTok Marketing API authorization": "TikTok Marketing API authorization",
+    "Until that approval, do not buy a token from anyone. Run your ads in Ads Manager and record the spend here by hand with Add spend manually, so Ad Profit stays correct.": "ওই approval না আসা পর্যন্ত কারো কাছ থেকে token কিনবেন না। Ads Manager-এ ad চালান আর এখানে Add spend manually দিয়ে খরচ হাতে লিখুন, তাহলে Ad Profit ঠিক থাকবে।",
+    "Video tutorial:": "ভিডিও টিউটোরিয়াল:",
+    "How To Set Up A TikTok Ads Manager and Business Center (in 2026) - YouTube": "How To Set Up A TikTok Ads Manager and Business Center (in 2026) - YouTube",
+    "TikTok official account setup guide": "TikTok-এর অফিসিয়াল অ্যাকাউন্ট setup guide"
 }

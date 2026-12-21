@@ -6,6 +6,7 @@ import { confirmDialog } from '@/lib/confirm';
 import { maskTokenDisplay, validatePlatformConnect } from '@/lib/step13Modules';
 import { AlertCircle, CheckCircle2, Info, ShieldCheck } from 'lucide-react';
 import { Shortcuts, Stat, tk, num } from './shared';
+import { TikTokAdsHelp } from './ConnectHelp';
 
 const COPY = {
     tiktok: {
@@ -180,6 +181,7 @@ export default function Platform({ platform = 'tiktok', config = {}, ads = {} })
                             <Link className="btn" href="/ads/record-spend">{t('Add spend manually')}</Link>
                             <Link className="btn" href="/settings?group=api&tab=website">{t('Pixel settings')}</Link>
                         </div>
+                        {activePlatform === 'tiktok' && <TikTokAdsHelp defaultOpen={!config?.connected} />}
                     </form>
                 </div>
             </div>

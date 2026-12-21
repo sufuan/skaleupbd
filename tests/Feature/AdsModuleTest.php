@@ -150,4 +150,20 @@ class AdsModuleTest extends TestCase {
         app(OrderService::class)->approve($order->fresh(), $this->owner);
         $this->assertSame(1, PixelEvent::where('business_id', $this->biz->id)->count());
     }
+
+    public function test_tiktok_page_has_numbered_instructions_and_video(): void
+    {
+        $help = file_get_contents(resource_path('js/Pages/Ads/ConnectHelp.jsx'));
+        $page = file_get_contents(resource_path('js/Pages/Ads/Platform.jsx'));
+        $this->assertStringContainsString("activePlatform === 'tiktok' && <TikTokAdsHelp", $page);
+        foreach (['https://ads.tiktok.com/business/en/how-it-works',
+            'https://ads.tiktok.com/resources/help/article/create-tiktok-business-center',
+            'https://business-api.tiktok.com/portal/docs/marketing-api-authorization/v1.3',
+            'https://www.youtube.com/watch?v=pR34FCQmFkU',
+            'there is no token button inside Ads Manager'] as $needle) {
+            $this->assertStringContainsString($needle, $help);
+        }
+        $bn = json_decode(file_get_contents(lang_path('bn.json')), true);
+        $this->assertArrayHasKey('How to set up TikTok Ads and get your Advertiser ID', $bn);
+    }
 }
