@@ -29,7 +29,11 @@ class RuleBrainService
 {
     /** Intent name => words that mean it (Bangla + English + common romanised). */
     public const INTENTS = [
-        'price' => ['দাম', 'price', 'কত', 'koto', 'dam koto', 'দামটা', 'dam ki', 'dam bolen', 'koto taka', 'কত টাকা', 'মূল্য', 'রেট'],
+        // Banglish spellings included on purpose (live 2026-12-21: a
+        // real "Dam koto" comment produced no draft at all). 'koto'
+        // already carries dam/price koto and koto taka; daam/damta/
+        // mulyo/koto kore cover the spellings without it.
+        'price' => ['দাম', 'price', 'কত', 'koto', 'dam koto', 'price koto', 'দামটা', 'dam ki', 'dam bolen', 'dam janaben', 'dam ta', 'damta', 'daam', 'koto taka', 'koto kore', 'koto porbe', 'mulyo', 'কত টাকা', 'মূল্য', 'রেট'],
         'delivery' => ['delivery', 'ডেলিভারি', 'চার্জ', 'charge', 'shipping', 'পাঠাতে কত'],
         'stock' => ['স্টক', 'stock', 'আছে কি', 'available', 'ache ki', 'আছেনি'],
         'greeting' => ['আসসালামু', 'salam', 'hello', 'hi', 'হ্যালো', 'আদাব'],
@@ -6233,7 +6237,29 @@ class RuleBrainService
         }
         $draftRendered = $this->renderSlots($slottedBody, $product, $biz);
         if (trim($slottedBody) === '' || $this->hasBrokenFigure($draftRendered)) {
-            // Never post a public reply with a blank figure in it.
+            // Never post a public reply with a blank figure in it. But
+            // a price/stock question on a post with no product linked
+            // ("Dam koto", live 2026-12-21) DID match its rule - it
+            // must not vanish as "no rule matched" with no draft. It
+            // gets an honest waiting draft that asks which product,
+            // inventing no figure; a human sends or edits it.
+            if (! $product && in_array($rule->match_text, ['price', 'stock'], true)) {
+                $reply = CommentReply::create([
+                    'business_id' => $biz,
+                    'comment_id' => $comment->id,
+                    'kind' => 'public',
+                    'sender' => 'ai',
+                    'body' => 'আসসালামু আলাইকুম, কোন পণ্যটার দাম জানতে চাচ্ছেন একটু ছবি বা নামটা ইনবক্সে পাঠিয়ে দিন, সাথে সাথে দামটা জানিয়ে দিচ্ছি।',
+                    'status' => 'draft',
+                    'ai_rule_id' => $rule->id,
+                ]);
+                $comment->ai_rule_id = $rule->id;
+                $comment->save();
+                $this->log($biz, 'draft_created', $comment->author_name . ' — comment: ' . $rule->name . ' (no product linked to the post, clarification draft)', $rule, null, $comment);
+
+                return $reply;
+            }
+
             return null;
         }
         $phrased = $this->talker->phrase([

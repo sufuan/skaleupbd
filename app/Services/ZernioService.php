@@ -1,0 +1,259 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Business;
+use App\Models\ChannelConnection;
+use App\Models\ChatMessage;
+use App\Models\Comment;
+use App\Models\Conversation;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Zernio is only the DOOR for Messenger/Instagram: Meta refuses our own
+ * app's Messenger sends until pages_messaging is reviewed, while a
+ * Page connected through Zernio can be answered through their API.
+ * Nothing here writes a reply - the Rule Brain / Gemini pipeline
+ * decides every word and every guard (money, stock, draft/auto,
+ * zero points) exactly as on the Meta path; this class only carries
+ * the finished message out and records the honest outcome.
+ *
+ * A shop's Zernio link is a channel_connections row with
+ * channel='zernio', external_id = Zernio accountId,
+ * parent_external_id = Zernio profileId, meta.page_id = Facebook
+ * Page ID. A conversation/comment stamped with that row sends
+ * through Zernio; every other row keeps the Meta path untouched, so
+ * the two transports can never steal each other's threads.
+ *
+ * Docs (docs.zernio.com, checked 2026-12-21):
+ *  - DM: POST https://api.zernio.com/v2/messages, body conversationId
+ *    (+ optional accountId) and `message` (NOT text), required
+ *    Idempotency-Key header. conversationId may be Zernio's id or
+ *    the platform's; accountId + platformConversationId answers a
+ *    message request (our fallback when no conversationId is stored).
+ *  - Comment reply: POST /v2/comments/{commentId}/replies, body
+ *    `text`, required Idempotency-Key. commentId is the composite
+ *    {accountId}:{platformPostId}:{platformCommentId}, each part
+ *    URL-encoded and the whole id URL-encoded again in the path.
+ * Whether a v1 webhook conversationId is accepted by the v2 send is
+ * documented as the same Zernio conversation id, but it is NOT yet
+ * proven against the live account - a refusal lands in
+ * meta.send_error verbatim instead of being hidden.
+ */
+class ZernioService
+{
+    public const CHANNEL = 'zernio';
+
+    private const API = 'https://api.zernio.com/v2';
+
+    public function __construct(private readonly SettingsService $settings) {}
+
+    public function apiKey(): ?string
+    {
+        $key = MetaGraphService::decrypt($this->settings->get('zernio.api_key_enc'));
+
+        return $key !== null && $key !== '' ? $key : null;
+    }
+
+    public function webhookSecret(): ?string
+    {
+        $secret = MetaGraphService::decrypt($this->settings->get('zernio.webhook_secret_enc'));
+
+        return $secret !== null && $secret !== '' ? $secret : null;
+    }
+
+    /** The live Zernio row a conversation is stamped with, or null (Meta path). */
+    public function connectionForConversation(Conversation $conv): ?ChannelConnection
+    {
+        return $this->stamped($conv->channel_connection_id, (int) $conv->business_id);
+    }
+
+    public function connectionForComment(Comment $comment): ?ChannelConnection
+    {
+        return $this->stamped($comment->channel_connection_id, (int) $comment->business_id);
+    }
+
+    private function stamped(mixed $id, int $businessId): ?ChannelConnection
+    {
+        if (! $id) {
+            return null;
+        }
+        $conn = ChannelConnection::find($id);
+
+        return $conn && $conn->channel === self::CHANNEL && $conn->isLive()
+            && (int) $conn->business_id === $businessId ? $conn : null;
+    }
+
+    /**
+     * Webhook routing: accountId is the exact key; a Page ID routes
+     * only when exactly one live mapping carries it, and a bare
+     * profileId only when that profile holds exactly one mapping.
+     * Ambiguous or unknown = null (the caller logs and drops - a shop
+     * is never guessed).
+     */
+    public function resolveMapping(string $accountId, string $pageId, string $profileId): ?ChannelConnection
+    {
+        if ($accountId !== '') {
+            $conn = ChannelConnection::forWebhook(self::CHANNEL, $accountId);
+            if ($conn) {
+                return $conn;
+            }
+        }
+        $live = ChannelConnection::where('channel', self::CHANNEL)->where('status', '!=', 'disconnected')->get();
+        if ($pageId !== '') {
+            $byPage = $live->filter(fn ($c) => (string) (($c->meta ?? [])['page_id'] ?? '') === $pageId);
+            if ($byPage->count() === 1) {
+                return $byPage->first();
+            }
+        }
+        if ($profileId !== '') {
+            $byProfile = $live->where('parent_external_id', $profileId);
+            if ($byProfile->count() === 1) {
+                return $byProfile->first();
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Send one finished chat message through Zernio. Same gating and
+     * bookkeeping as MetaGraphService::dispatch: only an outgoing
+     * 'sent' row goes out, the 24-hour window is honoured, and the
+     * outcome (including Zernio's own error text) is recorded on the
+     * message so the inbox can show it. Returns [ok, error|null].
+     */
+    public function dispatch(ChatMessage $msg, ChannelConnection $conn): array
+    {
+        if ($msg->direction !== 'out' || $msg->status !== 'sent') {
+            return [true, null];
+        }
+        $conv = $msg->conversation ?? Conversation::find($msg->conversation_id);
+        if (! $conv) {
+            return [true, null];
+        }
+        $meta = (array) ($msg->meta ?? []);
+        $fail = function (string $error) use ($msg, $meta): array {
+            $meta['send_status'] = 'failed';
+            $meta['send_error'] = $error;
+            $meta['transport'] = 'zernio';
+            $msg->meta = $meta;
+            $msg->save();
+            Log::warning('Zernio send failed', ['message_id' => $msg->id, 'error' => $error]);
+
+            return [false, $error];
+        };
+        if ($conv->window_expires_at && now()->gte($conv->window_expires_at)) {
+            return $fail('২৪ ঘণ্টার মেসেজিং উইন্ডো শেষ হয়ে গেছে — কাস্টমার নতুন মেসেজ দিলে আবার উত্তর পাঠানো যাবে।');
+        }
+        $key = $this->apiKey();
+        if (! $key) {
+            return $fail('Zernio API key is not set - add it in Settings, AI Integration, Zernio');
+        }
+        $state = (array) ($conv->state_data ?? []);
+        $conversationId = (string) ($state['zernio_conversation_id'] ?? '');
+        $body = ['accountId' => (string) $conn->external_id, 'message' => (string) $msg->body];
+        if ($conversationId !== '') {
+            $body['conversationId'] = $conversationId;
+        } elseif ((string) $conv->external_id !== '') {
+            // Documented fallback shape (message request): on Facebook
+            // the platform conversation id is usually the person's
+            // page-scoped id. Unproven live - a refusal is recorded.
+            $body['platformConversationId'] = (string) $conv->external_id;
+        } else {
+            return $fail('No Zernio conversation id on this thread yet - the customer must message first');
+        }
+        // One key per outbound row, rooted in the webhook event that
+        // opened the turn: a retry of THIS send replays Zernio's first
+        // answer, while a later staff reply is a different row and a
+        // different key (same key + different body would 422).
+        $eventId = (string) ($state['zernio_last_event_id'] ?? '');
+        $idempotency = ($eventId !== '' ? substr($eventId, 0, 180) : 'scalenow') . '-' . $msg->id;
+        try {
+            $res = Http::timeout(12)->withToken($key)
+                ->withHeaders(['Idempotency-Key' => $idempotency])
+                ->post(self::API . '/messages', $body);
+        } catch (\Throwable $e) {
+            return $fail($e->getMessage());
+        }
+        if (! $res->successful()) {
+            return $fail($this->errorText($res));
+        }
+        $meta['send_status'] = 'delivered_to_zernio';
+        $meta['transport'] = 'zernio';
+        unset($meta['send_error']);
+        $msg->meta = $meta;
+        $sentId = (string) ($res->json('messageId') ?? $res->json('id') ?? $res->json('data.messageId') ?? '');
+        if ($sentId !== '') {
+            $msg->external_id = $sentId;
+        }
+        $msg->save();
+
+        return [true, null];
+    }
+
+    /** Public reply under a comment that arrived through Zernio. Returns [ok, error|null]. */
+    public function replyToComment(Comment $comment, string $text, ChannelConnection $conn): array
+    {
+        $key = $this->apiKey();
+        if (! $key) {
+            return [false, 'Zernio API key is not set - add it in Settings, AI Integration, Zernio'];
+        }
+        $platformPostId = (string) $comment->post_ref;
+        $platformCommentId = (string) $comment->external_id;
+        if ($platformPostId === '' || $platformCommentId === '') {
+            return [false, 'This comment carries no Zernio post/comment id to reply to'];
+        }
+        $composite = implode(':', array_map('rawurlencode', [(string) $conn->external_id, $platformPostId, $platformCommentId]));
+        try {
+            $res = Http::timeout(12)->withToken($key)
+                ->withHeaders(['Idempotency-Key' => 'comment-' . sha1($composite . '|' . $text)])
+                ->post(self::API . '/comments/' . rawurlencode($composite) . '/replies', ['text' => $text]);
+        } catch (\Throwable $e) {
+            return [false, $e->getMessage()];
+        }
+
+        return $res->successful() ? [true, null] : [false, $this->errorText($res)];
+    }
+
+    private function errorText(Response $res): string
+    {
+        $error = $res->json('error');
+        $text = is_array($error) ? (string) ($error['message'] ?? $error['code'] ?? '') : (string) ($error ?? '');
+        if ($text === '') {
+            $text = (string) ($res->json('message') ?? '');
+        }
+
+        return 'Zernio HTTP ' . $res->status() . ($text !== '' ? ': ' . $text : '');
+    }
+
+    /** Platform-admin view: set-flags and last 4 only, never a secret value. */
+    public function adminView(): array
+    {
+        $key = $this->apiKey();
+        $secret = $this->webhookSecret();
+
+        return [
+            'webhook_url' => url('/api/webhooks/zernio'),
+            'api_key_set' => $key !== null,
+            'api_key_last4' => $key ? substr($key, -4) : null,
+            'webhook_secret_set' => $secret !== null,
+            'webhook_secret_last4' => $secret ? substr($secret, -4) : null,
+            'shops' => Business::orderBy('name')->get(['id', 'name'])
+                ->map(fn ($b) => ['id' => $b->id, 'name' => $b->name])->all(),
+            'mappings' => ChannelConnection::where('channel', self::CHANNEL)->with('business:id,name')->orderBy('id')->get()
+                ->map(fn ($c) => [
+                    'id' => $c->id,
+                    'business_id' => $c->business_id,
+                    'shop' => $c->business?->name,
+                    'account_id' => (string) $c->external_id,
+                    'profile_id' => (string) ($c->parent_external_id ?? ''),
+                    'page_id' => (string) (($c->meta ?? [])['page_id'] ?? ''),
+                    'display_name' => (string) ($c->display_name ?? ''),
+                    'status' => $c->status,
+                ])->all(),
+        ];
+    }
+}

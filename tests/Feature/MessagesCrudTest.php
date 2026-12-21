@@ -267,9 +267,10 @@ class MessagesCrudTest extends TestCase {
   $r2=CommentReply::where('comment_id',$c2->id)->firstOrFail();
   $this->actingAs($this->owner)->post("/messages/comment-replies/{$r2->id}/reject",[])->assertSessionHas('success');
   $this->assertSame('rejected',$r2->fresh()->status);
-  // no product, no honest price: refused, nothing invented
+  // no product, no honest price: a waiting clarification draft, nothing invented (live "Dam koto", 2026-12-21)
   $c3=$this->comment(['product_id'=>null,'body'=>'dam koto?']);
-  $this->actingAs($this->owner)->post("/messages/comments/{$c3->id}/ai-draft",[])->assertSessionHas('error');
+  $this->actingAs($this->owner)->post("/messages/comments/{$c3->id}/ai-draft",[])->assertRedirect();
+  $this->assertSame('draft',$c3->replies()->sole()->status);
   // full-auto on a live comment with no token: dispatched, refused, back to a waiting draft
   app(SettingsService::class)->set('ai.1.autonomy',['facebook'=>'draft','whatsapp'=>'draft','instagram'=>'draft','comment'=>'full_auto']);
   $live=$this->comment(['external_id'=>'CMT-2']);

@@ -212,6 +212,15 @@ class MetaGraphService
         if (! $conv || ! $conv->external_id) {
             return [true, null]; // not a live channel conversation
         }
+        // A thread stamped with the shop's Zernio row leaves through
+        // Zernio (Meta refuses our own app's Messenger sends until
+        // pages_messaging is reviewed); every other thread is the
+        // Meta path below, untouched. This one choke point covers
+        // the webhook, the queued AI job, staff replies and drafts.
+        $zernio = app(ZernioService::class);
+        if ($zConn = $zernio->connectionForConversation($conv)) {
+            return $zernio->dispatch($msg, $zConn);
+        }
         [$ok, $error, $sentId, $detail] = $this->sendText($conv, (string) $msg->body);
         $meta = (array) ($msg->meta ?? []);
         $meta['send_status'] = $ok ? 'delivered_to_meta' : 'failed';
@@ -331,8 +340,8 @@ class MetaGraphService
         if (! $conv || ! $conv->external_id) {
             return [true, null]; // not a live channel conversation
         }
-        if ($conv->channel === 'whatsapp') {
-            return $this->dispatch($msg);
+        if ($conv->channel === 'whatsapp' || app(ZernioService::class)->connectionForConversation($conv)) {
+            return $this->dispatch($msg); // Zernio: plain text, buttons not wired
         }
         [$ok, $error, $sentId, $detail] = $this->sendQuickReplies($conv, (string) $msg->body, $options);
         $meta = (array) ($msg->meta ?? []);
@@ -357,6 +366,10 @@ class MetaGraphService
     {
         if (! $comment->external_id) {
             return [true, null];
+        }
+        $zernio = app(ZernioService::class);
+        if ($zConn = $zernio->connectionForComment($comment)) {
+            return $zernio->replyToComment($comment, $text, $zConn);
         }
         [$cfg, $conn] = $this->resolveForComment($comment);
         if (empty($cfg['token'])) {
@@ -383,6 +396,12 @@ class MetaGraphService
     {
         if (! $comment->external_id) {
             return [true, null];
+        }
+        if (app(ZernioService::class)->connectionForComment($comment)) {
+            // Honest refusal, never a fake send: the Zernio private
+            // reply shape is not wired/proven yet, so the reply stays
+            // a waiting draft for a human.
+            return [false, 'Private reply through Zernio is not wired yet - reply publicly or from the inbox'];
         }
         [$cfg, $conn] = $this->resolveForComment($comment);
         if (empty($cfg['token']) || empty($cfg['account_id'])) {

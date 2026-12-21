@@ -36,16 +36,20 @@ class CommentAiDraftTest extends TestCase
         return [$biz, $user, $comment];
     }
 
-    public function test_ai_draft_without_product_reports_no_rule_matched(): void
+    public function test_ai_draft_without_product_asks_which_product_instead_of_inventing_a_price(): void
     {
-        // Price rule needs a product to quote live figures; with none,
-        // the brain must refuse honestly instead of inventing a price.
+        // Live 2026-12-21: a real "Dam koto" comment matched the price
+        // rule but, with no product linked to the post, vanished as
+        // "no rule matched" with no draft. It now gets an honest
+        // waiting draft asking which product - still no invented price.
         [, $user, $comment] = $this->shopWithComment();
         $this->actingAs($user)
             ->post("/messages/comments/{$comment->id}/ai-draft")
-            ->assertRedirect()
-            ->assertSessionHas('error');
-        $this->assertSame(0, $comment->replies()->count());
+            ->assertRedirect();
+        $reply = $comment->replies()->sole();
+        $this->assertSame('draft', $reply->status);
+        $this->assertStringNotContainsString('টাকা।', $reply->body);
+        $this->assertNotNull($reply->ai_rule_id);
     }
 
     public function test_ai_draft_refused_when_not_awaiting(): void

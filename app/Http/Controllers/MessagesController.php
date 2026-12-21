@@ -197,6 +197,9 @@ class MessagesController extends Controller
                     // A send Meta refused must be visible as failed in
                     // the thread, not presented as delivered (Y2-17).
                     'send_status' => $m->meta['send_status'] ?? null,
+                    // The provider's OWN refusal text (Meta or Zernio),
+                    // so a failed send says why, not just that it failed.
+                    'send_error' => $m->meta['send_error'] ?? null,
                     'delivery_status' => $m->meta['delivery_status'] ?? null,
                     'reaction' => $m->meta['customer_reaction'] ?? null,
                     'model' => $m->meta['talker_model'] ?? null,

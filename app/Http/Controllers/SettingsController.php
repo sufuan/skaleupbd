@@ -126,7 +126,7 @@ class SettingsController extends Controller
             'group' => match ($g = $request->query('group', 'home')) {
                 'courier' => 'api',
                 'home', 'business', 'api', 'calls', 'ai', 'security', 'features', 'staff',
-                'packages', 'platform_branding', 'platform_landing', 'platform_services' => $g,
+                'packages', 'platform_branding', 'platform_landing', 'platform_services', 'platform_ai' => $g,
                 default => 'home',
             },
             // A deep link may name the tab too (?group=api&tab=website -
@@ -202,6 +202,10 @@ class SettingsController extends Controller
                 ? app(\App\Services\PlatformDynamicSettings::class)->adminView() : null,
             'aiAnalytics' => $isPlatform
                 ? app(\App\Services\AiTalkerService::class)->analytics() : null,
+            // Zernio transport card (AI Integration): platform admins
+            // only; set-flags/last-4 and mappings, never a secret.
+            'zernio' => $isPlatform
+                ? app(\App\Services\ZernioService::class)->adminView() : null,
             // Payment Gateway: seller scope for the shop in scope;
             // platform scope only for platform admins. Same form, both.
             // No view-as redaction (owner rule 2026-12-10): the form

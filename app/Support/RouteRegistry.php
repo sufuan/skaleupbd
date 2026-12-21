@@ -79,6 +79,7 @@ class RouteRegistry
         'api.webhooks.woo-auth' => ['public'],
         'api.webhooks.meta.verify' => ['public'],
         'api.webhooks.meta' => ['public'],
+        'api.webhooks.zernio' => ['public'],
         'api.webhooks.steadfast' => ['public'],
         'api.webhooks.pathao' => ['public'],
         'api.webhooks.carrybee' => ['public'],
@@ -202,6 +203,8 @@ class RouteRegistry
         'platform.settings.aiIntegration.test' => ['platform', 'settings', 'edit'],
         'platform.settings.aiIntegration.seller' => ['platform', 'settings', 'edit'],
         'platform.settings.aiIntegration.testMessage' => ['platform', 'settings', 'edit'],
+        'platform.settings.zernio' => ['platform', 'settings', 'edit'],
+        'platform.settings.zernio.mapping' => ['platform', 'settings', 'edit'],
         // AI behaviour (reply levels, negotiation, behaviour, and the
         // read-only provider check) is each shop's own: shop context,
         // owner-only via the settings key. A platform admin passes the

@@ -568,6 +568,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/ai-integration/test', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTest'])->name('platform.settings.aiIntegration.test');
     Route::post('/admin/settings/ai-integration/seller/{business}', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationSeller'])->name('platform.settings.aiIntegration.seller');
     Route::post('/admin/settings/ai-integration/test-message', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTestMessage'])->name('platform.settings.aiIntegration.testMessage');
+    // Zernio transport (platform admin only): encrypted key/secret + account-to-shop mapping.
+    Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->name('platform.settings.zernio');
+    Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->name('platform.settings.zernio.mapping');
 
     // M19 Pricing — the seller's points page + self-serve purchase flow
     Route::get('/account/status', [\App\Http\Controllers\AccountStatusController::class, 'index'])->name('account.status');
@@ -721,6 +724,10 @@ Route::post('/api/webhooks/woo/{token}/{type}/{event}', [\App\Http\Controllers\I
 Route::post('/api/webhooks/woo-auth', [\App\Http\Controllers\Integrations\WooAuthCallbackController::class, 'receive'])->name('api.webhooks.woo-auth');
 Route::get('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'verify'])->name('api.webhooks.meta.verify');
 Route::post('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'receive'])->name('api.webhooks.meta');
+// Zernio v1 webhook (message.received + comment.received): HMAC
+// verified fail-closed inside when a secret is saved; Zernio is only
+// the transport, the Rule Brain writes every reply.
+Route::post('/api/webhooks/zernio', [\App\Http\Controllers\ZernioWebhookController::class, 'receive'])->name('api.webhooks.zernio');
 Route::post('/api/webhooks/steadfast/dm/{method}', [WebhookController::class, 'steadfast'])->name('api.webhooks.steadfast');
 Route::post('/api/webhooks/pathao/dm/{method}', [WebhookController::class, 'pathao'])->name('api.webhooks.pathao');
 Route::post('/api/webhooks/carrybee/dm/{method}', [WebhookController::class, 'carrybee'])->name('api.webhooks.carrybee');

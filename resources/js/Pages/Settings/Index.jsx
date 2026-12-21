@@ -2230,6 +2230,7 @@ export default function SettingsIndex({
     staffRoles = null,
     platformDynamic = null,
     aiAnalytics = null,
+    zernio = null,
 }) {
     const pageProps = usePage().props;
     const viewing = !!pageProps.viewAs;
@@ -2489,7 +2490,7 @@ export default function SettingsIndex({
                         <PlatformServicesSettings platformDynamic={activeDyn} />
                     )}
                     {group === 'platform_ai' && scope.canEditPlatform && (
-                        <PlatformAiIntegration platformDynamic={activeDyn} aiAnalytics={aiAnalytics} />
+                        <PlatformAiIntegration platformDynamic={activeDyn} aiAnalytics={aiAnalytics} zernio={zernio} />
                     )}
                     {group === 'staff' && staffRoles?.can_manage && hasShop && <StaffRoles data={staffRoles} />}
                     {group === 'features' && (hasShop ? <FeaturesMenu m2={m2} /> : <ShopScopeNotice />)}

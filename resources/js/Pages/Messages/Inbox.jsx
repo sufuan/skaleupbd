@@ -781,7 +781,7 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
 
                                                     {m.direction === 'out' && m.send_status === 'failed' && (
                                                         <div className="text-[11.5px] font-semibold text-[var(--bad)]">
-                                                            {t('Failed to send - Meta did not accept it')}
+                                                            {t('Failed to send - Meta did not accept it')}{m.send_error ? ` — ${m.send_error}` : ''}
                                                         </div>
                                                     )}
 

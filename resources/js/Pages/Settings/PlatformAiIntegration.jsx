@@ -3,13 +3,14 @@ import { router, useForm } from '@inertiajs/react';
 import { Activity, AlertTriangle, Bot, CheckCircle2, Cpu, KeyRound, Play, ShieldCheck, Sliders, Users } from 'lucide-react';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
+import ZernioSettingsCard from './ZernioSettingsCard';
 
 /**
  * Platform Admin — AI Integration Control Panel.
  * Strictly platform-admin only (never rendered or accessible for sellers).
  * Matches the existing Settings card / form / table style identically.
  */
-export default function PlatformAiIntegration({ platformDynamic = null, aiAnalytics = null }) {
+export default function PlatformAiIntegration({ platformDynamic = null, aiAnalytics = null, zernio = null }) {
     const ai = platformDynamic?.ai_integration || {};
     const analytics = aiAnalytics || { summary: {}, by_model: [], sellers: [], broken_tokens: [] };
     const summary = analytics.summary || {};
@@ -468,6 +469,8 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                     </div>
                 )}
             </form>
+
+            <ZernioSettingsCard zernio={zernio} />
 
             {/* Per-Seller Limit Edit Modal */}
             {editingSeller && (
