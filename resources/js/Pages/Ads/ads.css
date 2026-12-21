@@ -893,7 +893,7 @@ html.dark .adsx-help-head { color: #E9D5FF; }
 .adsx-help-chev.open { transform: rotate(180deg); }
 .adsx-help-body { padding: 2px 18px 16px; font-size: 13px; line-height: 1.65; color: var(--ink, #374151); }
 .adsx-help-body p { margin: 10px 0; }
-.adsx-help-body ol { margin: 8px 0 12px; padding-left: 20px; }
+.adsx-help-body ol { margin: 8px 0 12px; padding-left: 20px; list-style: decimal outside; }
 .adsx-help-body li { margin: 8px 0; }
 .adsx-help-link {
     color: var(--ads-brand);
