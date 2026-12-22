@@ -35,6 +35,7 @@ class Phase6L7AndFallbackTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        \App\Services\Ai\SchemaGuard::reset();
 
         $this->shop = Business::create([
             'public_id' => 'p6-shop-a',
