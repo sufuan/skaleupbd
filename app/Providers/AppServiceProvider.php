@@ -15,6 +15,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->bind(
+            \App\Services\Ai\Contracts\LLMClient::class,
+            \App\Services\Ai\Clients\RoutedLLMClient::class
+        );
+
         $this->app->bind(\App\Services\CallCenter\Contracts\TelephonyProvider::class, function ($app) {
             $pbx = $app->make(\App\Services\Pbx\PbxSettings::class);
             if ($app->environment('production') || $pbx->bridgeConfigured()) {

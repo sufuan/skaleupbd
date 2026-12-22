@@ -139,6 +139,7 @@ class PlatformDynamicSettings
                 'training_fallback' => 'gemini-3.5-flash-lite',
                 'comment_model' => 'gemini-3.5-flash-lite',
                 'comment_fallback' => '',
+                'embedding_model' => 'gemini-embedding-001',
                 'temperature' => 0.4,
                 'max_output_tokens' => 300,
                 'default_monthly_conversation_limit' => 0,

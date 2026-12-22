@@ -203,6 +203,7 @@ class PlatformSettingsController extends Controller
             'training_fallback' => ['sometimes', 'nullable', 'string', 'max:120'],
             'comment_model' => ['sometimes', 'nullable', 'string', 'max:120'],
             'comment_fallback' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'embedding_model' => ['sometimes', 'nullable', 'string', 'max:120'],
             'temperature' => ['sometimes', 'numeric', 'min:0', 'max:1.5'],
             'max_output_tokens' => ['sometimes', 'integer', 'min:50', 'max:2000'],
             'default_monthly_conversation_limit' => ['sometimes', 'integer', 'min:0', 'max:1000000'],
