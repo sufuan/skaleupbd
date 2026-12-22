@@ -368,13 +368,21 @@ class ZernioWebhookProcessor
         $attachment = null;
         $first = (array) (((array) ($message['attachments'] ?? []))[0] ?? []);
         if (! empty($first)) {
+            $firstPayload = (array) ($first['payload'] ?? []);
+            $attType = (string) ($first['type'] ?? 'file');
+            if (! empty($firstPayload['voice']) && $attType === 'file') {
+                $attType = 'audio';
+            }
             $attachment = [
-                'type' => (string) ($first['type'] ?? 'file'),
+                'type' => $attType,
                 'path' => null,
                 'meta' => array_filter([
-                    'url' => (string) ($first['url'] ?? ''),
-                    'mime' => (string) ($first['mimeType'] ?? ''),
-                ], fn ($v) => $v !== ''),
+                    'url' => (string) ($first['url'] ?? $firstPayload['url'] ?? ''),
+                    'mime' => (string) ($first['mimeType'] ?? $first['mime_type'] ?? ''),
+                    'title' => (string) ($first['title'] ?? $firstPayload['title'] ?? ''),
+                    'post_id' => (string) ($first['postId'] ?? $firstPayload['post_id'] ?? ''),
+                    'voice' => ! empty($firstPayload['voice']) ? true : null,
+                ], fn ($v) => $v !== '' && $v !== null),
             ];
         }
         if ($text === '' && $attachment === null) {
@@ -397,7 +405,9 @@ class ZernioWebhookProcessor
 
         $metadata = (array) ($payload['metadata'] ?? []);
         $isStandby = ! empty($metadata['standby']);
-        $referral = is_array($metadata['referral'] ?? null) ? $metadata['referral'] : null;
+        $referral = is_array($metadata['referral'] ?? null)
+            ? $metadata['referral']
+            : (is_array($metadata['ad'] ?? null) ? $metadata['ad'] : (is_array($payload['referral'] ?? null) ? $payload['referral'] : null));
 
         $opts = [
             'external_id' => $externalId !== '' ? $externalId : null,

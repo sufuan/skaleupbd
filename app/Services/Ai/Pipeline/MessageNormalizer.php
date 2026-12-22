@@ -32,10 +32,15 @@ class MessageNormalizer
 {
     private const ALLOWED_MEDIA_HOSTS = [
         'fbcdn.net',
+        'fbsbx.com',
         'cdninstagram.com',
         'whatsapp.net',
         'lookaside.fbsbx.com',
         'zernio.com',
+        'cloudfront.net',
+        'amazonaws.com',
+        'r2.cloudflarestorage.com',
+        'storage.googleapis.com',
     ];
 
     public function __construct(
@@ -70,15 +75,21 @@ class MessageNormalizer
 
         $matchedProductId = null;
         $isPaymentProof = false;
+        $imageUnmatched = false;
+        $voiceFailed = false;
+        $voiceError = null;
         $addressCandidate = null;
         $cachedPath = $message->attachment_path ? (string) $message->attachment_path : null;
         $contextSourceId = null;
+        $postUnmapped = null;
         $status = 'ok';
         $error = null;
         $parts = [];
 
-        // 1. Capture post / ad / story / comment context sources if present.
-        $contextSourceId = $this->captureContextSources($biz, $conversation, $message, $attMeta, $msgMeta);
+        // 1. Capture post / ad / story / comment context sources if present (resolves products.post_ids & context_sources).
+        $ctxCapture = $this->captureContextSources($biz, $conversation, $message, $attMeta, $msgMeta);
+        $contextSourceId = $ctxCapture['context_source_id'];
+        $postUnmapped = $ctxCapture['post_unmapped'];
 
         // 2. Normalize textual content.
         $normText = $original !== '' ? $this->normalizeText($original) : '';
@@ -106,17 +117,38 @@ class MessageNormalizer
                     $existingTranscript = trim((string) ($msgMeta['transcript'] ?? ''));
                     if ($existingTranscript !== '') {
                         $parts[] = '[voice_transcript: '.$this->normalizeText($existingTranscript).']';
+                        $msgMeta['transcript_status'] = 'ok';
+                        unset($msgMeta['transcript_error']);
+                        $message->meta = $msgMeta;
                     } else {
                         $cachedPath = $cachedPath ?: $this->cacheRemoteMedia($biz, $message, (string) ($attMeta['url'] ?? ''), 'ogg');
-                        $transcript = $cachedPath ? $this->transcribeCachedAudio($biz, $conversation->id, $cachedPath) : null;
-                        if ($transcript !== null && $transcript !== '') {
-                            $parts[] = '[voice_transcript: '.$this->normalizeText($transcript).']';
-                            $msgMeta['transcript'] = $transcript;
-                            $message->meta = $msgMeta;
-                        } else {
+                        if (! $cachedPath) {
                             $status = 'partial_media_failure';
-                            $error = 'voice_transcription_failed';
+                            $error = 'voice_download_failed';
+                            $voiceFailed = true;
+                            $voiceError = 'voice_download_failed';
+                            $msgMeta['transcript_status'] = 'failed';
+                            $msgMeta['transcript_error'] = $voiceError;
+                            $message->meta = $msgMeta;
                             $parts[] = '[voice_message_untranscribed]';
+                        } else {
+                            $stt = $this->transcribeCachedAudio($biz, $conversation->id, $cachedPath, (string) ($attMeta['mime'] ?? ''));
+                            if ($stt['transcript'] !== null && $stt['transcript'] !== '') {
+                                $parts[] = '[voice_transcript: '.$this->normalizeText($stt['transcript']).']';
+                                $msgMeta['transcript'] = $stt['transcript'];
+                                $msgMeta['transcript_status'] = 'ok';
+                                unset($msgMeta['transcript_error']);
+                                $message->meta = $msgMeta;
+                            } else {
+                                $status = 'partial_media_failure';
+                                $error = $stt['error'] ?: 'voice_transcription_failed';
+                                $voiceFailed = true;
+                                $voiceError = $error;
+                                $msgMeta['transcript_status'] = 'failed';
+                                $msgMeta['transcript_error'] = $voiceError;
+                                $message->meta = $msgMeta;
+                                $parts[] = '[voice_message_untranscribed]';
+                            }
                         }
                     }
                 } elseif ($type === 'image') {
@@ -125,6 +157,9 @@ class MessageNormalizer
                         $imgResult = $this->analyzeImage($biz, $conversation->id, $cachedPath, $original);
                         $matchedProductId = $imgResult['matched_product_id'];
                         $isPaymentProof = $imgResult['is_payment_proof'];
+                        if ($matchedProductId === null && ! $isPaymentProof) {
+                            $imageUnmatched = true;
+                        }
                         if ($imgResult['description'] !== '') {
                             $parts[] = '[image_description: '.$imgResult['description'].']';
                         }
@@ -134,6 +169,7 @@ class MessageNormalizer
                     } else {
                         $status = 'partial_media_failure';
                         $error = 'image_download_failed';
+                        $imageUnmatched = true;
                         $parts[] = '[image_unreadable]';
                     }
                 } else {
@@ -182,9 +218,13 @@ class MessageNormalizer
             'media_type' => $type,
             'cached_media_path' => $cachedPath,
             'matched_product_id' => $matchedProductId,
+            'image_unmatched' => $imageUnmatched,
             'is_payment_proof' => $isPaymentProof,
+            'voice_failed' => $voiceFailed,
+            'voice_error' => $voiceError,
             'address_candidate' => $addressCandidate,
             'context_source_id' => $contextSourceId,
+            'post_unmapped' => $postUnmapped,
             'status' => $status,
             'error' => $error,
         ];
@@ -291,21 +331,23 @@ class MessageNormalizer
         }
     }
 
-    private function transcribeCachedAudio(int $biz, int $conversationId, string $relPath): ?string
+    /** @return array{transcript: ?string, error: ?string} */
+    private function transcribeCachedAudio(int $biz, int $conversationId, string $relPath, string $hintMime = ''): array
     {
         $budget = $this->usage->checkBudget($biz, $conversationId);
         if (! $budget['allowed']) {
-            return null;
+            return ['transcript' => null, 'error' => 'budget_blocked:'.$budget['reason']];
         }
         if (! Storage::disk('public')->exists($relPath)) {
-            return null;
+            return ['transcript' => null, 'error' => 'audio_file_missing'];
         }
         $abs = Storage::disk('public')->path($relPath);
         $bytes = is_file($abs) ? (string) file_get_contents($abs) : '';
         if ($bytes === '') {
-            return null;
+            return ['transcript' => null, 'error' => 'audio_file_empty'];
         }
-        $mime = mime_content_type($abs) ?: 'audio/ogg';
+        $detected = is_file($abs) ? (string) (mime_content_type($abs) ?: '') : '';
+        $mime = $this->normalizeAudioMime($hintMime, $detected, $relPath);
         $res = $this->llm->transcribeAudio(
             new LLMRequest(
                 taskType: 'light',
@@ -335,7 +377,35 @@ class MessageNormalizer
             'cost_bdt' => $res->costBdt,
         ]);
 
-        return $res->ok ? trim($res->text) : null;
+        if (! $res->ok || trim($res->text) === '') {
+            return ['transcript' => null, 'error' => $res->errorReason ?: 'empty_transcript'];
+        }
+
+        return ['transcript' => trim($res->text), 'error' => null];
+    }
+
+    /**
+     * Normalize Messenger/WhatsApp audio MIME types so Gemini multimodal accepts
+     * ogg/opus, mp4/m4a (often misdetected as video/mp4), aac, mp3, wav, and webm.
+     */
+    private function normalizeAudioMime(string $hintMime, string $detectedMime, string $relPath): string
+    {
+        $ext = strtolower(pathinfo($relPath, PATHINFO_EXTENSION));
+        $candidate = strtolower(trim($hintMime !== '' ? $hintMime : $detectedMime));
+        // Strip codec params like "audio/ogg; codecs=opus"
+        if (str_contains($candidate, ';')) {
+            $candidate = trim(explode(';', $candidate)[0]);
+        }
+
+        return match (true) {
+            $candidate === 'video/mp4', $candidate === 'audio/x-m4a', $candidate === 'audio/m4a', $ext === 'm4a', $ext === 'mp4' => 'audio/mp4',
+            $candidate === 'audio/aac', $candidate === 'audio/x-aac', $ext === 'aac' => 'audio/aac',
+            $candidate === 'audio/mpeg', $candidate === 'audio/mp3', $ext === 'mp3' => 'audio/mpeg',
+            $candidate === 'audio/wav', $candidate === 'audio/x-wav', $ext === 'wav' => 'audio/wav',
+            $candidate === 'audio/webm', $candidate === 'video/webm', $ext === 'webm' => 'audio/webm',
+            str_starts_with($candidate, 'audio/') => $candidate,
+            default => 'audio/ogg',
+        };
     }
 
     /** @return array{matched_product_id: ?int, description: string, is_payment_proof: bool} */
@@ -422,10 +492,11 @@ class MessageNormalizer
         return false;
     }
 
-    private function captureContextSources(int $biz, Conversation $conversation, ChatMessage $message, array $attMeta, array $msgMeta): ?int
+    /** @return array{context_source_id: ?int, post_unmapped: ?array{post_id: string, source_type: string}} */
+    private function captureContextSources(int $biz, Conversation $conversation, ChatMessage $message, array $attMeta, array $msgMeta): array
     {
         if (! SchemaGuard::hasTable('context_sources')) {
-            return null;
+            return ['context_source_id' => null, 'post_unmapped' => null];
         }
 
         $referral = is_array($msgMeta['referral'] ?? null) ? $msgMeta['referral'] : null;
@@ -438,12 +509,12 @@ class MessageNormalizer
 
         if ($referral !== null) {
             $adId = trim((string) ($referral['ad_id'] ?? ''));
-            $postId = trim((string) ($referral['ads_context_data']['post_id'] ?? ''));
+            $postId = trim((string) ($referral['ads_context_data']['post_id'] ?? $referral['post_id'] ?? ''));
             $ref = trim((string) ($referral['ref'] ?? ''));
-            $sourceType = $adId !== '' ? 'ad' : ($postId !== '' ? 'post' : 'ref_link');
+            $sourceType = $postId !== '' ? 'post' : ($adId !== '' ? 'ad' : 'ref_link');
             $externalRef = $postId !== '' ? $postId : ($adId !== '' ? $adId : ($ref !== '' ? $ref : null));
             $meta = array_filter([
-                'ref' => $ref,
+                'ref' => $ref ?: null,
                 'source' => $referral['source'] ?? null,
                 'ad_id' => $adId ?: null,
                 'ad_title' => $referral['ads_context_data']['ad_title'] ?? null,
@@ -455,15 +526,35 @@ class MessageNormalizer
             }
         } elseif (in_array($type, ['share', 'story_reply', 'story_mention', 'post'], true)) {
             $sourceType = str_starts_with((string) $type, 'story') ? 'story' : 'post';
-            $externalRef = trim((string) ($attMeta['post_id'] ?? $attMeta['url'] ?? '')) ?: null;
-            $meta = array_filter(['title' => $attMeta['title'] ?? null, 'url' => $attMeta['url'] ?? null]);
+            $rawUrl = trim((string) ($attMeta['url'] ?? ''));
+            $parsedPostId = trim((string) ($attMeta['post_id'] ?? '')) ?: $this->extractPostIdFromUrl($rawUrl);
+            $externalRef = $parsedPostId ?: ($rawUrl !== '' ? $rawUrl : null);
+            $meta = array_filter([
+                'title' => $attMeta['title'] ?? null,
+                'url' => $rawUrl !== '' ? $rawUrl : null,
+                'post_id' => $parsedPostId ?: null,
+            ]);
         }
 
         if ($sourceType === null) {
-            return null;
+            return ['context_source_id' => null, 'post_unmapped' => null];
         }
 
-        // Resolve product_id from an existing shop-level post-to-product mapping if present.
+        // 1. Resolve product_id from products.post_ids (Phase 4 A7)
+        if ($productId === null && $externalRef !== null && SchemaGuard::hasColumn('products', 'post_ids')) {
+            $candidates = Product::where('business_id', $biz)
+                ->whereNotNull('post_ids')
+                ->get(['id', 'post_ids']);
+            foreach ($candidates as $prod) {
+                $ids = array_map('strval', (array) ($prod->post_ids ?? []));
+                if (in_array($externalRef, $ids, true)) {
+                    $productId = (int) $prod->id;
+                    break;
+                }
+            }
+        }
+
+        // 2. Fallback: resolve product_id from an existing shop-level context_sources mapping.
         if ($productId === null && $externalRef !== null) {
             $mapped = ContextSource::forBusiness($biz)
                 ->where('external_ref', $externalRef)
@@ -473,6 +564,15 @@ class MessageNormalizer
             if ($mapped) {
                 $productId = (int) $mapped;
             }
+        }
+
+        $postUnmapped = null;
+        if ($productId === null && $externalRef !== null && in_array($sourceType, ['post', 'ad', 'story'], true)) {
+            $meta['unmapped'] = true;
+            $postUnmapped = [
+                'post_id' => substr($externalRef, 0, 191),
+                'source_type' => $sourceType,
+            ];
         }
 
         $row = ContextSource::create([
@@ -485,6 +585,24 @@ class MessageNormalizer
             'captured_at' => now(),
         ]);
 
-        return $row->id;
+        return ['context_source_id' => $row->id, 'post_unmapped' => $postUnmapped];
+    }
+
+    private function extractPostIdFromUrl(string $url): ?string
+    {
+        if ($url === '') {
+            return null;
+        }
+        if (preg_match('/[?&]story_fbid=([A-Za-z0-9_]+)/', $url, $m)) {
+            return $m[1];
+        }
+        if (preg_match('#/(?:posts|videos|reel)/([A-Za-z0-9_]+)#', $url, $m)) {
+            return $m[1];
+        }
+        if (preg_match('/[?&]fbid=([A-Za-z0-9_]+)/', $url, $m)) {
+            return $m[1];
+        }
+
+        return null;
     }
 }

@@ -63,7 +63,33 @@ class RoutedLLMClient implements LLMClient
 
     public function transcribeAudio(LLMRequest $request, string $mimeType, string $base64Data): LLMResponse
     {
-        return $this->describeImage($request, $mimeType, $base64Data);
+        if (! $this->config->isEnabled()) {
+            return LLMResponse::failure('gemini', '', 'ai_disabled');
+        }
+
+        // Phase 4 A5: Audio transcription uses the `light` model slot first
+        // (matching AiTalkerService::transcribe), falling back to `light_fallback`
+        // and finally `vision` if configured differently.
+        $candidates = array_values(array_unique(array_filter([
+            $request->modelOverride ?: $this->config->modelFor('light'),
+            $this->config->fallbackFor('light'),
+            $this->config->modelFor('vision'),
+            $this->config->fallbackFor('vision'),
+        ])));
+
+        if ($candidates === []) {
+            return LLMResponse::failure('gemini', '', 'missing_audio_model');
+        }
+
+        $last = LLMResponse::failure('gemini', $candidates[0], 'missing_audio_model');
+        foreach ($candidates as $idx => $model) {
+            $last = $this->gemini->multimodal($request, $model, $mimeType, $base64Data, $idx > 0);
+            if ($last->ok) {
+                return $last;
+            }
+        }
+
+        return $last;
     }
 
     public function embedText(string $text, ?int $businessId = null): EmbeddingResponse

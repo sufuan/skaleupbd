@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai\Pipeline;
 
+use App\Models\ChatMessage;
 use App\Models\Conversation;
 use App\Services\Ai\Contracts\LLMClient;
 use App\Services\Ai\DTO\LLMRequest;
@@ -39,6 +40,7 @@ class UnderstandingService
     public const VALID_RISK_FLAGS = [
         'refund', 'complaint', 'legal_threat', 'payment_issue',
         'abuse', 'spam', 'bot_question', 'payment_proof',
+        'voice_transcription_failed',
     ];
 
     public const ENTITY_KEYS = [
@@ -49,6 +51,8 @@ class UnderstandingService
         private readonly LLMClient $llm,
         private readonly PromptLoader $prompts,
         private readonly UsageMeterService $usage,
+        private readonly ?LanguageDetector $languageDetector = null,
+        private readonly ?EntityEvidenceVerifier $entityVerifier = null,
     ) {}
 
     /**
@@ -165,10 +169,41 @@ class UnderstandingService
 
             $validated = $this->validateAndNormalize($res->json, $turnMeta);
             if ($validated['valid']) {
+                $data = $validated['data'];
+
+                // Phase 4 A3: Deterministic language override (never trust model on bn / banglish / en).
+                $rawForLang = trim((string) ($turnMeta['raw_customer_text'] ?? $currentTurnText));
+                $detector = $this->languageDetector ?? app(LanguageDetector::class);
+                $data['language'] = $detector->resolve($rawForLang, (string) $data['language']);
+
+                // Phase 4 A4: Drop any extracted entity lacking verbatim customer evidence.
+                $customerHistory = (array) ($turnMeta['customer_messages'] ?? []);
+                if ($customerHistory === []) {
+                    $customerHistory = ChatMessage::where('business_id', $biz)
+                        ->where('conversation_id', $conversation->id)
+                        ->where('direction', 'in')
+                        ->orderByDesc('id')
+                        ->limit(30)
+                        ->get(['body', 'normalized_text'])
+                        ->flatMap(fn ($m) => array_filter([(string) $m->body, (string) ($m->normalized_text ?? '')]))
+                        ->all();
+                }
+                if ($rawForLang !== '') {
+                    $customerHistory[] = $rawForLang;
+                }
+                if ($currentTurnText !== '') {
+                    $customerHistory[] = $currentTurnText;
+                }
+                $verifier = $this->entityVerifier ?? app(EntityEvidenceVerifier::class);
+                $verified = $verifier->verify((array) $data['entities'], $customerHistory);
+                $data['entities'] = $verified['entities'];
+                $data['entity_evidence'] = $verified['evidence'];
+                $data['dropped_entities'] = $verified['dropped'];
+
                 return [
                     'ok' => true,
-                    'understanding' => $validated['data'],
-                    'confidence' => (float) $validated['data']['confidence'],
+                    'understanding' => $data,
+                    'confidence' => (float) $data['confidence'],
                     'failure_reason' => null,
                     'prompt_version_id' => $promptVersion->id,
                     'model' => $modelUsed,
@@ -295,6 +330,9 @@ class UnderstandingService
         }
         if (! empty($turnMeta['is_payment_proof']) && ! in_array('payment_proof', $riskFlags, true)) {
             $riskFlags[] = 'payment_proof';
+        }
+        if (! empty($turnMeta['voice_failed']) && ! in_array('voice_transcription_failed', $riskFlags, true)) {
+            $riskFlags[] = 'voice_transcription_failed';
         }
 
         $refersTo = isset($raw['refers_to_message_id']) && is_numeric($raw['refers_to_message_id'])

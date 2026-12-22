@@ -349,6 +349,31 @@ class HybridRetriever
     {
         $ids = [];
 
+        // Phase 4 A2: When the deterministic ProductResolver already ran for this turn,
+        // trust ONLY its verified candidate list! Never let stale conversation.product_id
+        // or stale summary products_discussed hijack an explicit/ambiguous/post/image turn.
+        if (is_array($understanding) && array_key_exists('product_resolution_source', $understanding)) {
+            foreach ((array) ($understanding['candidate_product_ids'] ?? []) as $cid) {
+                if (is_numeric($cid) && (int) $cid > 0) {
+                    $ids[] = (int) $cid;
+                }
+            }
+            if (! empty($understanding['resolved_product_id']) && is_numeric($understanding['resolved_product_id'])) {
+                $ids[] = (int) $understanding['resolved_product_id'];
+            }
+
+            $ids = array_values(array_unique($ids));
+            if ($ids === []) {
+                return [];
+            }
+
+            return Product::where('business_id', $businessId)
+                ->whereIn('id', $ids)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+        }
+
         if ($conversation && $conversation->product_id) {
             $ids[] = (int) $conversation->product_id;
         }

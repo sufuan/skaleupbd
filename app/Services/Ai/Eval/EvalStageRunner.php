@@ -19,6 +19,7 @@ use App\Services\Ai\Pipeline\ContextBuilder;
 use App\Services\Ai\Pipeline\HybridRetriever;
 use App\Services\Ai\Pipeline\KnowledgeIndexer;
 use App\Services\Ai\Pipeline\MessageNormalizer;
+use App\Services\Ai\Pipeline\ProductResolver;
 use App\Services\Ai\Pipeline\UnderstandingService;
 use App\Services\Ai\PromptLoader;
 use App\Services\Ai\SellerAiSettingsService;
@@ -226,8 +227,20 @@ class EvalStageRunner
 
                 if ($runUnderstand) {
                     $fixtureClient->setCaseHint($case);
-                    $uRes = $understandingSvc->understand($conv, $ctx['prompt_text'], $normalizer->normalizeText($lastCustomerMsg) ?: $lastCustomerMsg);
+                    $uRes = $understandingSvc->understand(
+                        $conv,
+                        $ctx['prompt_text'],
+                        $normalizer->normalizeText($lastCustomerMsg) ?: $lastCustomerMsg,
+                        ['raw_customer_text' => $lastCustomerMsg],
+                    );
                     $uData = $uRes['understanding'];
+                    if (is_array($uData)) {
+                        $resolver = new ProductResolver($normalizer);
+                        $resolution = $resolver->resolve($bizA->id, $lastCustomerMsg, $conv, [
+                            'intents' => (array) ($uData['intents'] ?? []),
+                        ]);
+                        $uData = $resolver->applyToUnderstanding($uData, $resolution, $bizA->id);
+                    }
                     $totalInputTokens += $uRes['input_tokens'] ?: $ctx['estimated_tokens'];
                     $totalOutputTokens += $uRes['output_tokens'] ?: 180;
 

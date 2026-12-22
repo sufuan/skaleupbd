@@ -15,9 +15,7 @@ use Illuminate\Support\Facades\Storage;
  */
 class ImageMatchService
 {
-    public function __construct(private AiVisionService $vision)
-    {
-    }
+    public function __construct(private AiVisionService $vision) {}
 
     /** 64-bit dHash of an image file, as 16 hex chars. Null when GD is unavailable. */
     public function dHash(string $absolutePath): ?string
@@ -63,38 +61,64 @@ class ImageMatchService
         return $d;
     }
 
+    /** Normalize a stored public disk path (strips leading /storage/ prefix; rejects remote URLs). */
+    public static function normalizeStoragePath(string $path): ?string
+    {
+        $clean = trim($path);
+        if ($clean === '' || str_starts_with($clean, 'http://') || str_starts_with($clean, 'https://')) {
+            return null;
+        }
+        $clean = ltrim($clean, '/');
+        if (str_starts_with($clean, 'storage/')) {
+            $clean = substr($clean, strlen('storage/'));
+        }
+
+        return $clean !== '' ? $clean : null;
+    }
+
     public function hashOf(string $relativePath): ?string
     {
-        if (! Storage::disk('public')->exists($relativePath)) {
+        $norm = self::normalizeStoragePath($relativePath);
+        if ($norm === null || ! Storage::disk('public')->exists($norm)) {
             return null;
         }
 
-        return $this->dHash(Storage::disk('public')->path($relativePath));
+        return $this->dHash(Storage::disk('public')->path($norm));
     }
 
     /** Remember this photo as a reference for the product (gallery, confirmed customer photo, post). */
     public function learn(int $businessId, int $productId, string $relativePath, string $source): void
     {
-        $hash = $this->hashOf($relativePath);
+        $norm = self::normalizeStoragePath($relativePath);
+        if ($norm === null) {
+            return;
+        }
+        $hash = $this->hashOf($norm);
         if ($hash === null) {
             return;
         }
         ProductImageHash::updateOrCreate(
-            ['business_id' => $businessId, 'image_path' => $relativePath],
+            ['business_id' => $businessId, 'image_path' => $norm],
             ['product_id' => $productId, 'hash' => $hash, 'source' => $source]
         );
     }
 
-    /** Hash the shop's product photos once, so matching has something to compare against. */
+    /** Hash any missing product gallery photos for this shop so newly added products are always matchable. */
     public function seedProductHashes(int $businessId): void
     {
-        if (ProductImageHash::where('business_id', $businessId)->exists()) {
-            return;
-        }
-        foreach (Product::where('business_id', $businessId)->get() as $p) {
+        $existingPaths = ProductImageHash::where('business_id', $businessId)
+            ->pluck('image_path')
+            ->flip()
+            ->all();
+
+        foreach (Product::where('business_id', $businessId)->get(['id', 'image', 'gallery']) as $p) {
             $paths = array_filter(array_merge([(string) ($p->image ?? '')], (array) ($p->gallery ?? [])));
-            foreach ($paths as $path) {
-                $this->learn($businessId, $p->id, (string) $path, 'gallery');
+            foreach ($paths as $rawPath) {
+                $norm = self::normalizeStoragePath((string) $rawPath);
+                if ($norm !== null && ! isset($existingPaths[$norm])) {
+                    $this->learn($businessId, (int) $p->id, $norm, 'gallery');
+                    $existingPaths[$norm] = true;
+                }
             }
         }
     }

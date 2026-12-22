@@ -47,6 +47,7 @@ class AiPipelineOrchestrator
         private readonly UnderstandingService $understanding,
         private readonly HybridRetriever $retriever,
         private readonly ToolRegistry $tools,
+        private readonly ?ProductResolver $productResolver = null,
     ) {}
 
     /**
@@ -166,30 +167,76 @@ class AiPipelineOrchestrator
 
         // Step 2: Normalize every message in the burst (never throws; preserves original body).
         $normTexts = [];
+        $rawTexts = [];
         $normStatuses = [];
         $isPaymentProof = false;
+        $imageUnmatched = false;
+        $voiceFailed = false;
         $matchedProductId = null;
+        $contextSourceId = null;
+        $postUnmapped = null;
         foreach ($burst as $msg) {
             $norm = $this->normalizer->normalizeMessage($msg, $conv);
             $normTexts[] = $norm['normalized_text'];
+            if (trim((string) $msg->body) !== '') {
+                $rawTexts[] = trim((string) $msg->body);
+            } elseif (! empty($msg->meta['transcript'])) {
+                $rawTexts[] = trim((string) $msg->meta['transcript']);
+            }
             $normStatuses[(int) $msg->id] = $norm['status'];
             if ($norm['is_payment_proof']) {
                 $isPaymentProof = true;
             }
+            if (! empty($norm['image_unmatched'])) {
+                $imageUnmatched = true;
+            }
+            if (! empty($norm['voice_failed'])) {
+                $voiceFailed = true;
+            }
             if ($norm['matched_product_id'] !== null) {
                 $matchedProductId = $norm['matched_product_id'];
             }
+            if (! empty($norm['context_source_id'])) {
+                $contextSourceId = (int) $norm['context_source_id'];
+            }
+            if (! empty($norm['post_unmapped'])) {
+                $postUnmapped = $norm['post_unmapped'];
+            }
         }
         $mergedTurnText = trim(implode("\n", array_filter($normTexts)));
+        $mergedRawText = trim(implode("\n", array_filter($rawTexts)));
 
         // Step 3: Build 9-section context + encrypted snapshot.
         $context = $this->contextBuilder->build($conv);
 
-        // Step 5: Structured understanding via prompts/understanding/v2.md (light model).
+        // Step 5: Structured understanding via prompts/understanding/v2.md (light model)
+        // + deterministic LanguageDetector (A3) + EntityEvidenceVerifier (A4).
         $uRes = $this->understanding->understand($conv, $context['prompt_text'], $mergedTurnText, [
             'is_payment_proof' => $isPaymentProof,
+            'voice_failed' => $voiceFailed,
             'matched_product_id' => $matchedProductId,
+            'raw_customer_text' => $mergedRawText !== '' ? $mergedRawText : $mergedTurnText,
         ]);
+
+        // Phase 4 A2: Deterministic ProductResolver overrides stale focus & drops hallucinated LLM product_ids.
+        $resolver = $this->productResolver ?? app(ProductResolver::class);
+        $productResolution = $resolver->resolve(
+            $biz,
+            $mergedRawText !== '' ? $mergedRawText : $mergedTurnText,
+            $conv,
+            [
+                'matched_product_id' => $matchedProductId,
+                'image_unmatched' => $imageUnmatched,
+                'context_source_id' => $contextSourceId,
+                'post_unmapped' => $postUnmapped,
+                'intents' => is_array($uRes['understanding']) ? (array) ($uRes['understanding']['intents'] ?? []) : [],
+            ],
+        );
+
+        $understandingData = $uRes['understanding'];
+        if (is_array($understandingData)) {
+            $understandingData = $resolver->applyToUnderstanding($understandingData, $productResolution, $biz);
+        }
 
         // Stale-run check: did a newer inbound customer message arrive while we were analyzing?
         $newerInboundId = (int) (ChatMessage::where('business_id', $biz)
@@ -230,10 +277,10 @@ class AiPipelineOrchestrator
         }
 
         // Step 6: Hybrid retrieval (exact + Bangla/Banglish lexical + semantic, <=800 tokens).
-        $retrieval = $this->retriever->retrieve($biz, $mergedTurnText, $conv, $uRes['understanding']);
+        $retrieval = $this->retriever->retrieve($biz, $mergedTurnText, $conv, $understandingData);
 
-        // Step 7: Execute READ-ONLY tools based on understanding & retrieved products.
-        $toolTraces = $this->executeReadOnlyTools($biz, $conv, $uRes['understanding'], $retrieval, $matchedProductId);
+        // Step 7: Execute READ-ONLY tools based on deterministic ProductResolver + understanding.
+        $toolTraces = $this->executeReadOnlyTools($biz, $conv, $understandingData, $retrieval, $productResolution);
 
         $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
 
@@ -246,7 +293,7 @@ class AiPipelineOrchestrator
             'prompt_version_id' => $uRes['prompt_version_id'],
             'model_understanding' => $uRes['model'] ?: null,
             'model_generation' => null,
-            'understanding_json' => $uRes['understanding'],
+            'understanding_json' => $understandingData,
             'retrieved_ids_json' => $retrieval['retrieved_ids'],
             'tool_calls_json' => $toolTraces,
             'context_snapshot_enc' => $context['snapshot'],
@@ -260,6 +307,9 @@ class AiPipelineOrchestrator
                 'understanding_ok' => $uRes['ok'],
                 'understanding_failure_reason' => $uRes['failure_reason'],
                 'understanding_attempts' => $uRes['attempts'],
+                'product_resolution' => $productResolution,
+                'post_unmapped' => $postUnmapped,
+                'dropped_entities' => is_array($understandingData) ? ($understandingData['dropped_entities'] ?? []) : [],
                 'retrieval_tokens' => $retrieval['total_tokens'],
                 'retrieval_semantic_used' => $retrieval['semantic_used'],
                 'discussed_product_ids' => $retrieval['discussed_product_ids'],
@@ -449,46 +499,29 @@ class AiPipelineOrchestrator
         Conversation $conv,
         ?array $understanding,
         array $retrieval,
-        ?int $matchedProductId,
+        array $productResolution,
     ): array {
         $traces = [];
         $intents = is_array($understanding) ? (array) ($understanding['intents'] ?? []) : [];
         $entities = is_array($understanding) ? (array) ($understanding['entities'] ?? []) : [];
-        $productRefs = is_array($understanding) ? (array) ($understanding['product_refs'] ?? []) : [];
 
-        // Gather candidate product IDs from pHash match, discussed products, and retrieved product chunks.
-        $productIds = [];
-        if ($matchedProductId !== null) {
-            $productIds[] = $matchedProductId;
-        }
-        foreach ((array) ($retrieval['discussed_product_ids'] ?? []) as $pid) {
-            $productIds[] = (int) $pid;
-        }
-        foreach ((array) ($retrieval['chunks'] ?? []) as $c) {
-            if (($c['source_type'] ?? '') === 'product' && ! empty($c['source_id'])) {
-                $productIds[] = (int) $c['source_id'];
-            }
-        }
-        $productIds = array_values(array_unique(array_filter($productIds, fn ($id) => $id > 0)));
+        // Phase 4 A2: Use ONLY ProductResolver's verified product_id (never fall back to stale focus
+        // or unverified retrieval IDs when clarification is required!).
+        $primaryProductId = $productResolution['resolved_product_id'] !== null
+            ? (int) $productResolution['resolved_product_id']
+            : null;
+        $candidateIds = array_map('intval', (array) ($productResolution['candidate_product_ids'] ?? []));
 
-        // If the customer named a product not yet matched by ID, run SearchProductsTool.
-        if ($productIds === [] && $productRefs !== []) {
-            $q = trim((string) ($productRefs[0]['text'] ?? ''));
-            if ($q !== '') {
-                $searchTrace = $this->tools->execute('SearchProductsTool', $biz, ['query' => $q, 'limit' => 5]);
-                $traces[] = $searchTrace;
-                foreach ((array) ($searchTrace['result']['products'] ?? []) as $found) {
-                    if (! empty($found['id'])) {
-                        $productIds[] = (int) $found['id'];
-                    }
-                }
-            }
-        }
-
-        $primaryProductId = $productIds[0] ?? null;
-
-        // Product details & stock check when price/stock/size_color/place_order/authenticity is relevant.
+        // If 2+ ambiguous candidates matched (e.g. Cotton Panjabi 1 & 2), fetch candidate names/prices
+        // ONLY for those verified candidates so ReplyGenerator can ask "which one?" accurately.
         $needsProduct = array_intersect($intents, ['price', 'stock', 'size_color', 'place_order', 'bargain', 'authenticity', 'collect_info']) !== [];
+        if ($primaryProductId === null && $candidateIds !== [] && $needsProduct) {
+            foreach (array_slice($candidateIds, 0, 3) as $cid) {
+                $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $cid]);
+            }
+        }
+
+        // Product details & stock check when a single verified product is resolved.
         if ($primaryProductId !== null && $needsProduct) {
             $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $primaryProductId]);
             $traces[] = $this->tools->execute('CheckStockTool', $biz, [

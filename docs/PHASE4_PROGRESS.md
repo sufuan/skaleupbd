@@ -9,14 +9,14 @@
 - [x] Save verbatim prompt to `docs/prompts/PHASE4_PROMPT.md` and create `docs/PHASE4_PROGRESS.md`
 
 ## Part A — Phase 3 Shadow-Test Corrections
-- [ ] **A1**: Reproduce all 8 shadow-test cases in fixture regression tests & document exact `file:line` root causes in `docs/PHASE4_NOTES.md`
-- [ ] **A2**: Deterministic `ProductResolver` (typo tolerance, focus override rules, context_source priority, ambiguity -> `needs_clarification`, drop unknown LLM `product_id`s)
-- [ ] **A3**: Deterministic `LanguageDetector` + maintained Banglish lexicon file (`bn` / `banglish` / `en` / `mixed`; `"dam?"` = `banglish`)
-- [ ] **A4**: Evidence-backed entity verifier (verbatim quote in customer messages required; drop invented entities like `"blue"`)
-- [ ] **A5**: Voice root-cause diagnosis & fix (`transcript_status=failed` + reason + placeholder + risk flag for honest reply)
-- [ ] **A6**: Image root-cause diagnosis & fix (`product_image_hashes` backfill command with `--dry-run` + cost note, no guessing -> `needs_clarification`, preserve payment-proof flag)
-- [ ] **A7**: Post DM root-cause diagnosis & fix (Zernio/Meta exact fields documented in `docs/PHASE4_NOTES.md`, `context_sources` / `products.post_ids` resolution, `post_unmapped` signal)
-- [ ] **PART A GATE**: All 8 regression cases pass, `ai:eval --stage=understand` verified, full PHPUnit suite green
+- [x] **A1**: Reproduce all 8 shadow-test cases in fixture regression tests & document exact `file:line` root causes in `docs/PHASE4_NOTES.md`
+- [x] **A2**: Deterministic `ProductResolver` (typo tolerance, focus override rules, context_source priority, ambiguity -> `needs_clarification`, drop unknown LLM `product_id`s)
+- [x] **A3**: Deterministic `LanguageDetector` + maintained Banglish lexicon file (`bn` / `banglish` / `en` / `mixed`; `"dam?"` = `banglish`)
+- [x] **A4**: Evidence-backed entity verifier (verbatim quote in customer messages required; drop invented entities like `"blue"`)
+- [x] **A5**: Voice root-cause diagnosis & fix (`transcript_status=failed` + reason + placeholder + risk flag for honest reply)
+- [x] **A6**: Image root-cause diagnosis & fix (`product_image_hashes` backfill command with `--dry-run` + cost note, no guessing -> `needs_clarification`, preserve payment-proof flag)
+- [x] **A7**: Post DM root-cause diagnosis & fix (Zernio/Meta exact fields documented in `docs/PHASE4_NOTES.md`, `context_sources` / `products.post_ids` resolution, `post_unmapped` signal)
+- [x] **PART A GATE**: All 8 regression cases pass, `ai:eval --stage=understand` verified, full PHPUnit suite green (1274/1276 passed, 0 failures)
 
 ## Part B — Phase 4 Reply Engine Build
 - [ ] **B1**: `PolicyEngine` (deterministic hard handoffs, seller `ai_mode`, business hours, `outside_hours_action`, human pause, panic switch, opt-out pause, spam/abuse silence-only)
