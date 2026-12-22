@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import { AlertTriangle, CheckCircle2, Eye, EyeOff, Lock } from 'lucide-react';
 import GuestLayout from '@/Layouts/GuestLayout';
@@ -19,17 +19,6 @@ export default function Login({
         remember: false,
     });
 
-    // Local dev convenience script kept compatible with checklist contract.
-    useEffect(() => {
-        const script = document.createElement('script');
-        script.src = '/dev-autofill.js';
-        script.async = true;
-        document.body.appendChild(script);
-        return () => {
-            script.remove();
-        };
-    }, []);
-
     const edge = resolveAuthEdgeState({
         authState,
         maintenance,
@@ -37,8 +26,21 @@ export default function Login({
         errors,
     });
 
-    const isDevHost = ['localhost', '127.0.0.1', 'simulation.scalenowbd.com'].includes(window.location.hostname);
+    // ONE pair of dev buttons, nowhere else. On localhost they hit the
+    // local-only /dev-login route (creates/logs in the seeded test
+    // account, so a drifted local password cannot break them). On
+    // simulation that route 404s by design, so there they only fill
+    // the form as before. Never shown on production.
+    const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    const isDevHost = isLocalHost || window.location.hostname === 'simulation.scalenowbd.com';
     const fillDevLogin = (email) => setData((d) => ({ ...d, email, password: 'password' }));
+    const devLogin = (role, email) => {
+        if (isLocalHost) {
+            window.location.href = `/dev-login/${role}`;
+        } else {
+            fillDevLogin(email);
+        }
+    };
 
     const submit = (e) => {
         e.preventDefault();
@@ -147,8 +149,8 @@ export default function Login({
 
             {isDevHost && (
                 <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
-                    <button type="button" className="sn-auth-submit" style={{ flex: 1 }} onClick={() => fillDevLogin('platform@skaleup.test')}>Login as Admin</button>
-                    <button type="button" className="sn-auth-submit" style={{ flex: 1 }} onClick={() => fillDevLogin('admin@skaleup.test')}>Login as Seller</button>
+                    <button type="button" className="sn-auth-submit" style={{ flex: 1 }} onClick={() => devLogin('admin', 'platform@skaleup.test')}>Login as Admin</button>
+                    <button type="button" className="sn-auth-submit" style={{ flex: 1 }} onClick={() => devLogin('seller', 'admin@skaleup.test')}>Login as Seller</button>
                 </div>
             )}
 

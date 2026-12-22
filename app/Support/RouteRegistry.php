@@ -49,6 +49,8 @@ class RouteRegistry
         'landing' => ['public'],
         'locale.switch' => ['public'],
         'login.redirect' => ['public'],
+        // Local-only dev login; the route itself 404s off localhost.
+        'dev-login' => ['public'],
         'messages.redirect' => ['public'],
         'pricing' => ['public'],
         'privacy-policy' => ['public'],

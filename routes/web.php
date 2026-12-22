@@ -34,6 +34,51 @@ Route::post('/locale/{locale}', [LocaleController::class, 'switch'])
 Route::redirect('/login', '/admin/login')->name('login.redirect');
 Route::redirect('/messages', '/messages/inbox')->name('messages.redirect');
 
+// Local-only one-click dev login (owner's Laragon). 404s unless
+// APP_ENV=local and the host is localhost/127.0.0.1, so it is inert
+// on simulation and production. Inline closure (no new class) so it
+// works right after git pull, no composer dump-autoload needed.
+// (Re)creates the seeded test account exactly as the seeders do, so
+// a drifted local password can never break the login buttons again.
+Route::get('/dev-login/{role}', function (\Illuminate\Http\Request $request, string $role) {
+    abort_unless(
+        app()->environment('local')
+            && in_array($request->getHost(), ['localhost', '127.0.0.1'], true),
+        404
+    );
+
+    if ($role === 'admin') {
+        // Same account PlatformSeeder creates.
+        $user = \App\Models\User::updateOrCreate(
+            ['email' => 'platform@skaleup.test'],
+            ['name' => 'Abu Sufian (Platform)', 'password' => 'password',
+                'business_id' => null, 'is_platform_admin' => true, 'role' => 'admin'],
+        );
+    } else {
+        // Same account + shop DatabaseSeeder / OrdersSeeder create.
+        $biz = \App\Models\Business::firstOrCreate(
+            ['public_id' => 'demo-shop'],
+            ['name' => 'Demo Shop'],
+        );
+        if ($biz->status !== 'approved') {
+            $biz->forceFill(['status' => 'approved', 'approved_at' => now()])->save();
+        }
+        $user = \App\Models\User::updateOrCreate(
+            ['email' => 'admin@skaleup.test'],
+            ['name' => 'Abu Sufian', 'password' => 'password',
+                'business_id' => $biz->id, 'is_platform_admin' => false,
+                'is_owner' => true, 'role' => 'admin'],
+        );
+    }
+    $user->forceFill(['totp_secret' => null, 'totp_confirmed_at' => null,
+        'email_verified_at' => now()])->save();
+
+    \Illuminate\Support\Facades\Auth::login($user);
+    $request->session()->regenerate();
+
+    return redirect()->route('dashboard');
+})->whereIn('role', ['admin', 'seller'])->name('dev-login');
+
 // Public pricing page (M19) — renders live from the point packs.
 Route::get('/pricing', [\App\Http\Controllers\PricingController::class, 'index'])->name('pricing');
 
