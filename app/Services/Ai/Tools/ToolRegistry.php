@@ -25,6 +25,8 @@ class ToolRegistry
         QuoteNegotiationTool $quoteNegotiation,
         LookupOrderStatusTool $lookupOrderStatus,
         GetShopPolicyTool $getShopPolicy,
+        CreateOrderDraftTool $createOrderDraft,
+        EscalateToHumanTool $escalateToHuman,
     ) {
         foreach ([
             $searchProducts,
@@ -34,6 +36,8 @@ class ToolRegistry
             $quoteNegotiation,
             $lookupOrderStatus,
             $getShopPolicy,
+            $createOrderDraft,
+            $escalateToHuman,
         ] as $tool) {
             $this->tools[$tool->name()] = $tool;
         }

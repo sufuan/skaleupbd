@@ -4744,6 +4744,11 @@ class RuleBrainService
      */
     public function processPending(Conversation $conversation): ?ChatMessage
     {
+        // Phase 4 B7: `ai_first` shops are exclusively handled by RunAiPipelineJob.
+        if (app(\App\Services\Ai\SellerAiSettingsService::class)->isAiFirst((int) $conversation->business_id)) {
+            return null;
+        }
+
         // One runner at a time per conversation: the queued job and the
         // ai:process-pending sweep can overlap (both run every minute),
         // and each used to see the same unprocessed burst — the customer

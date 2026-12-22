@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\Conversation;
+use App\Services\Ai\SellerAiSettingsService;
 use App\Services\MetaGraphService;
 use App\Services\RuleBrainService;
 use Illuminate\Bus\Queueable;
@@ -20,15 +21,13 @@ use Illuminate\Queue\SerializesModels;
  * only one of them may sit in the queue — the rest would find the burst
  * already answered (RuleBrainService::processPending also locks).
  */
-class ProcessAiReplyJob implements ShouldQueue, ShouldBeUnique
+class ProcessAiReplyJob implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
     public int $uniqueFor = 180;
 
-    public function __construct(public int $conversationId)
-    {
-    }
+    public function __construct(public int $conversationId) {}
 
     public function uniqueId(): string
     {
@@ -38,7 +37,13 @@ class ProcessAiReplyJob implements ShouldQueue, ShouldBeUnique
     public function handle(RuleBrainService $brain, MetaGraphService $graph): void
     {
         $conv = Conversation::find($this->conversationId);
-        if (!$conv) {
+        if (! $conv) {
+            return;
+        }
+        // Phase 4 B7: When a shop is on `ai_first`, the new RunAiPipelineJob
+        // exclusively owns the turn — bypass legacy ProcessAiReplyJob so zero
+        // double replies can ever happen.
+        if (app(SellerAiSettingsService::class)->isAiFirst((int) $conv->business_id)) {
             return;
         }
         $reply = $brain->processPending($conv);

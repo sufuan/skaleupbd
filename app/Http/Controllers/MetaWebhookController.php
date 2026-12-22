@@ -457,6 +457,12 @@ class MetaWebhookController extends Controller
             'attachment' => $attachment,
             'referral' => $referral,
         ];
+        // Phase 4 B7: `ai_first` shops route exclusively through RunAiPipelineJob (dispatched inside storeIncoming).
+        if (app(\App\Services\Ai\SellerAiSettingsService::class)->isAiFirst($biz)) {
+            $this->brain->storeIncoming($conv, $text, $opts);
+
+            return;
+        }
         $shouldQueue = $this->debounceSeconds($biz) > 0 || (string) config('queue.default', 'sync') !== 'sync';
         if ($shouldQueue) {
             // Fast 200 OK for Meta: store message immediately and run AI asynchronously on the queue.

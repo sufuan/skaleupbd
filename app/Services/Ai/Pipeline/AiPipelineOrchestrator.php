@@ -7,34 +7,32 @@ use App\Jobs\Ai\UpdateConversationSummaryJob;
 use App\Models\AiRun;
 use App\Models\ChatMessage;
 use App\Models\Conversation;
-use App\Models\Customer;
+use App\Models\Handoff;
 use App\Models\SellerSetting;
 use App\Services\Ai\SchemaGuard;
 use App\Services\Ai\SellerAiSettingsService;
+use App\Services\Ai\Tools\QuoteNegotiationTool;
 use App\Services\Ai\Tools\ToolRegistry;
 use App\Services\Ai\UsageMeterService;
-use App\Services\PhoneNormalizer;
-use App\Services\RuleBrainService;
 use App\Services\SettingsService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Phase 3 AI-first Core Pipeline Orchestrator (Steps 1 to 6 — ANALYSIS ONLY).
+ * Full AI-first Messaging Pipeline Orchestrator (Phases 3 + 4).
  *
- * Runs ONLY when seller_settings.ai_pipeline_mode is `shadow` or `ai_first`.
- * Executes:
- *   1. Per-conversation Cache::lock + burst merging + skip/safety/budget guards
- *   2. MessageNormalizer (original preserved, normalized_text + media/context_sources)
- *   3. ContextBuilder (9 labeled sections + untrusted delimiters + encrypted snapshot)
- *   4. UnderstandingService (prompts/understanding/v2.md, strict JSON, retry once)
- *   5. HybridRetriever (exact + Bangla/Banglish lexical + semantic cosine, <=800 tokens)
- *   6. Read-only ToolRegistry execution (never mutates orders/stock/points/negotiation)
- *   7. Persists complete audit trace in `ai_runs` with `final_action='shadow'` and
- *      dispatches async `UpdateConversationSummaryJob`.
- *
- * ZERO customer-facing replies are generated or sent in Phase 3.
+ * Modes (`seller_settings.ai_pipeline_mode`):
+ *   - `legacy`:   100% bypassed (existing RuleBrainService runs unchanged).
+ *   - `shadow`:   Legacy sends to customer; new pipeline runs full analysis +
+ *                 optional reply generation/validation (`shadow_generate_replies`),
+ *                 stores candidate reply strictly in `ai_runs.draft_text` with
+ *                 `final_action='shadow'` — NEVER sends to customer.
+ *   - `ai_first`: New pipeline owns the turn (legacy reply path is bypassed so
+ *                 zero double replies occur). Runs PolicyEngine -> ReplyGenerator
+ *                 -> ReplyValidator (regenerate once on failure) -> FallbackResponder
+ *                 (5-level ZERO SILENCE guarantee) -> OutboundReplySender via WindowGuard,
+ *                 committing negotiation steps ONLY after send succeeds.
  */
 class AiPipelineOrchestrator
 {
@@ -48,6 +46,13 @@ class AiPipelineOrchestrator
         private readonly HybridRetriever $retriever,
         private readonly ToolRegistry $tools,
         private readonly ?ProductResolver $productResolver = null,
+        private readonly ?PolicyEngine $policyEngine = null,
+        private readonly ?ReplyGenerator $replyGenerator = null,
+        private readonly ?ReplyValidator $replyValidator = null,
+        private readonly ?FallbackResponder $fallbackResponder = null,
+        private readonly ?HandoffService $handoffService = null,
+        private readonly ?OutboundReplySender $outboundSender = null,
+        private readonly ?QuoteNegotiationTool $quoteNegotiationTool = null,
     ) {}
 
     /**
@@ -82,9 +87,6 @@ class AiPipelineOrchestrator
         }
     }
 
-    /**
-     * Compute clamped debounce window (5 to 10 seconds per Phase 3 specification).
-     */
     public function debounceSeconds(int $businessId): int
     {
         $min = max(1, (int) config('ai_retrieval.debounce.min_seconds', 5));
@@ -99,9 +101,6 @@ class AiPipelineOrchestrator
         return max($min, min($max, $configured));
     }
 
-    /**
-     * Entry point executed by RunAiPipelineJob under a per-conversation Cache::lock.
-     */
     public function runForConversation(int $conversationId, ?int $triggerMessageId = null): ?AiRun
     {
         if (! SchemaGuard::hasTable('ai_runs') || ! SchemaGuard::hasTable('seller_settings')) {
@@ -116,7 +115,7 @@ class AiPipelineOrchestrator
         try {
             return $this->runLocked($conversationId, $triggerMessageId);
         } catch (\Throwable $e) {
-            Log::error('AI-first pipeline run caught unexpected exception (legacy unaffected)', [
+            Log::error('AI-first pipeline run caught unexpected exception', [
                 'conversation_id' => $conversationId,
                 'error_class' => get_class($e),
             ]);
@@ -142,8 +141,12 @@ class AiPipelineOrchestrator
             return null;
         }
 
-        // Collect merged burst of consecutive customer messages since the last
-        // outbound reply OR the last completed shadow/ai_first run.
+        $isAiFirst = $mode === SellerSetting::PIPELINE_AI_FIRST;
+        $policy = $this->policyEngine ?? app(PolicyEngine::class);
+        $fallback = $this->fallbackResponder ?? app(FallbackResponder::class);
+        $handoffs = $this->handoffService ?? app(HandoffService::class);
+        $sender = $this->outboundSender ?? app(OutboundReplySender::class);
+
         $burst = $this->collectUnprocessedBurst($conv, $triggerMessageId);
         if ($burst->isEmpty()) {
             return null;
@@ -153,19 +156,58 @@ class AiPipelineOrchestrator
         $latestMsg = $burst->last();
         $burstIds = $burst->pluck('id')->map(fn ($id) => (int) $id)->all();
 
-        // Loop prevention & operational skip checks (record skip reason in ai_runs).
-        $skipReason = $this->detectSkipReason($conv, $sellerSetting, $burst);
-        if ($skipReason !== null) {
-            return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, $skipReason, $burstIds, $startedAt);
+        // 1. Pre-LLM PolicyEngine guards (panic, ai_mode off, human paused, recent human reply, standby, opt-out, spam/abuse).
+        $pre = $policy->evaluatePreGuards($conv, $sellerSetting, $burst);
+        if ($pre['action'] === 'skip') {
+            return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, (string) $pre['reason'], $burstIds, $startedAt, 'skipped');
+        }
+        if ($pre['action'] === 'silence') {
+            return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, (string) $pre['reason'], $burstIds, $startedAt, 'ignored');
+        }
+        if ($pre['action'] === 'opt_out') {
+            return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, (string) $pre['reason'], $burstIds, $startedAt, 'ignored');
         }
 
-        // Budget gate before any LLM/STT/vision/embed call.
+        // 2. Budget gate before any LLM/STT/vision/embed call.
         $budget = $this->usage->checkBudget($biz, $conv->id);
         if (! $budget['allowed']) {
-            return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, 'budget_exceeded:'.$budget['reason'], $burstIds, $startedAt);
+            if (! $isAiFirst) {
+                return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, 'budget_exceeded:'.$budget['reason'], $burstIds, $startedAt, 'skipped');
+            }
+
+            // ZERO SILENCE in ai_first mode even when budget is exceeded: Level 4 deterministic holding reply!
+            $lang = app(LanguageDetector::class)->detect((string) $latestMsg->body, 'banglish');
+            $existingHandoff = $handoffs->findOpen($biz, $conv->id);
+            $hold = $fallback->level4Holding($conv, $lang, 'budget_exceeded', $existingHandoff);
+            $handoff = $handoffs->openOrTouch($conv, 'budget_exceeded', 'normal', null, 'AI budget exceeded: '.$budget['reason']);
+            $aiMode = $policy->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'));
+            $withinHours = $policy->isWithinBusinessHours($biz, $sellerSetting);
+            $delivery = $hold['throttled']
+                ? ['final_action' => 'handoff', 'sent' => false, 'message_id' => null, 'error' => null, 'window_blocked' => false]
+                : $sender->deliver($conv, $hold['text'], $aiMode, $withinHours, (string) ($sellerSetting->outside_hours_action ?: 'draft'), true, 4);
+            if ($handoff && $delivery['sent']) {
+                $handoffs->markHoldingSent($handoff);
+            }
+
+            return AiRun::create([
+                'business_id' => $biz,
+                'conversation_id' => $conv->id,
+                'inbound_message_id' => $latestMsg->id,
+                'reply_message_id' => $delivery['message_id'],
+                'pipeline_mode' => $mode,
+                'draft_text' => $hold['text'] ?: null,
+                'validator_result_json' => [
+                    'skip_reason' => 'budget_exceeded:'.$budget['reason'],
+                    'burst_message_ids' => $burstIds,
+                    'holding_throttled' => $hold['throttled'],
+                ],
+                'final_action' => $delivery['final_action'],
+                'fallback_level' => 4,
+                'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+            ]);
         }
 
-        // Step 2: Normalize every message in the burst (never throws; preserves original body).
+        // 3. Normalize burst messages (original preserved; media cached; voice/image/post signals captured).
         $normTexts = [];
         $rawTexts = [];
         $normStatuses = [];
@@ -205,40 +247,42 @@ class AiPipelineOrchestrator
         }
         $mergedTurnText = trim(implode("\n", array_filter($normTexts)));
         $mergedRawText = trim(implode("\n", array_filter($rawTexts)));
+        $effectiveRaw = $mergedRawText !== '' ? $mergedRawText : $mergedTurnText;
 
-        // Step 3: Build 9-section context + encrypted snapshot.
+        // 4. Build 9-section context + encrypted snapshot.
         $context = $this->contextBuilder->build($conv);
 
-        // Step 5: Structured understanding via prompts/understanding/v2.md (light model)
-        // + deterministic LanguageDetector (A3) + EntityEvidenceVerifier (A4).
+        // 5. Structured understanding (prompts/understanding/v2.md) + deterministic LanguageDetector + EntityEvidenceVerifier.
         $uRes = $this->understanding->understand($conv, $context['prompt_text'], $mergedTurnText, [
             'is_payment_proof' => $isPaymentProof,
             'voice_failed' => $voiceFailed,
             'matched_product_id' => $matchedProductId,
-            'raw_customer_text' => $mergedRawText !== '' ? $mergedRawText : $mergedTurnText,
+            'raw_customer_text' => $effectiveRaw,
         ]);
 
-        // Phase 4 A2: Deterministic ProductResolver overrides stale focus & drops hallucinated LLM product_ids.
+        // 6. Deterministic ProductResolver (Part A2): overrides stale focus & drops hallucinated LLM product_ids.
         $resolver = $this->productResolver ?? app(ProductResolver::class);
-        $productResolution = $resolver->resolve(
-            $biz,
-            $mergedRawText !== '' ? $mergedRawText : $mergedTurnText,
-            $conv,
-            [
-                'matched_product_id' => $matchedProductId,
-                'image_unmatched' => $imageUnmatched,
-                'context_source_id' => $contextSourceId,
-                'post_unmapped' => $postUnmapped,
-                'intents' => is_array($uRes['understanding']) ? (array) ($uRes['understanding']['intents'] ?? []) : [],
-            ],
-        );
+        $productResolution = $resolver->resolve($biz, $effectiveRaw, $conv, [
+            'matched_product_id' => $matchedProductId,
+            'image_unmatched' => $imageUnmatched,
+            'context_source_id' => $contextSourceId,
+            'post_unmapped' => $postUnmapped,
+            'intents' => is_array($uRes['understanding']) ? (array) ($uRes['understanding']['intents'] ?? []) : [],
+        ]);
 
         $understandingData = $uRes['understanding'];
         if (is_array($understandingData)) {
             $understandingData = $resolver->applyToUnderstanding($understandingData, $productResolution, $biz);
         }
 
-        // Stale-run check: did a newer inbound customer message arrive while we were analyzing?
+        // Update conversation focus ONLY when deterministic resolver identified one exact product (in ai_first mode).
+        if ($isAiFirst && $productResolution['resolved_product_id'] !== null) {
+            $conv->product_id = (int) $productResolution['resolved_product_id'];
+            $conv->focus_at = now();
+            $conv->save();
+        }
+
+        // Stale-run check: did a newer inbound customer message arrive during analysis?
         $newerInboundId = (int) (ChatMessage::where('business_id', $biz)
             ->where('conversation_id', $conv->id)
             ->where('direction', 'in')
@@ -253,10 +297,9 @@ class AiPipelineOrchestrator
                 'pipeline_mode' => $mode,
                 'prompt_version_id' => $uRes['prompt_version_id'],
                 'model_understanding' => $uRes['model'] ?: null,
-                'understanding_json' => $uRes['understanding'],
+                'understanding_json' => $understandingData,
                 'context_snapshot_enc' => $context['snapshot'],
                 'validator_result_json' => [
-                    'phase3_analysis_only' => true,
                     'stale_reason' => 'newer_inbound_arrived',
                     'newer_inbound_message_id' => $newerInboundId,
                     'burst_message_ids' => $burstIds,
@@ -269,37 +312,221 @@ class AiPipelineOrchestrator
                 'cost_bdt' => $uRes['cost_bdt'],
             ]);
 
-            // Re-dispatch cleanly for the newer burst (outside current lock after return).
             RunAiPipelineJob::dispatch($conv->id, $newerInboundId)
                 ->delay(now()->addSeconds($this->debounceSeconds($biz)));
 
             return $staleRun;
         }
 
-        // Step 6: Hybrid retrieval (exact + Bangla/Banglish lexical + semantic, <=800 tokens).
+        // 7. Hybrid retrieval + initial read-only live tool execution.
         $retrieval = $this->retriever->retrieve($biz, $mergedTurnText, $conv, $understandingData);
-
-        // Step 7: Execute READ-ONLY tools based on deterministic ProductResolver + understanding.
         $toolTraces = $this->executeReadOnlyTools($biz, $conv, $understandingData, $retrieval, $productResolution);
+
+        // 8. Post-understanding PolicyEngine routing (hard handoffs, spam/abuse, voice failure, business hours, ai_mode).
+        $postPolicy = $policy->evaluatePostUnderstanding($conv, $sellerSetting, $understandingData, $effectiveRaw);
+        $customerLang = is_array($understandingData)
+            ? (string) ($understandingData['language'] ?? 'banglish')
+            : app(LanguageDetector::class)->detect($effectiveRaw, 'banglish');
+
+        $genModel = null;
+        $draftText = null;
+        $quickReplies = [];
+        $fallbackLevel = 1;
+        $validatorTrace = ['passed' => true, 'violations' => [], 'regenerated' => false];
+        $usedNegotiationOffer = null;
+        $createdOrderId = null;
+        $openHandoffForRun = null;
+        $isHandoffReply = false;
+        $holdingThrottled = false;
+
+        $totalIn = $uRes['input_tokens'];
+        $totalOut = $uRes['output_tokens'];
+        $totalUsd = $uRes['cost_usd'];
+        $totalBdt = $uRes['cost_bdt'];
+
+        $shouldGenerateInShadow = ! SchemaGuard::hasColumn('seller_settings', 'shadow_generate_replies')
+            || (bool) ($sellerSetting->shadow_generate_replies ?? true);
+
+        if ($postPolicy['action'] === 'silence') {
+            $draftText = null;
+            $fallbackLevel = 0;
+        } elseif ($postPolicy['action'] === 'voice_failed_handoff' || $postPolicy['action'] === 'hard_handoff') {
+            $isHandoffReply = true;
+            $fallbackLevel = 4;
+            $reasonCode = (string) ($postPolicy['reason'] ?? 'handoff');
+            $existingOpen = $handoffs->findOpen($biz, $conv->id);
+            $hold = $fallback->level4Holding($conv, $customerLang, $reasonCode, $existingOpen);
+            $draftText = $hold['text'];
+            $holdingThrottled = $hold['throttled'];
+            if ($isAiFirst) {
+                $openHandoffForRun = $handoffs->openOrTouch(
+                    $conv,
+                    $reasonCode,
+                    (string) $postPolicy['priority'],
+                    null,
+                    "AI pipeline hard handoff ({$reasonCode})"
+                );
+            }
+        } elseif (! $isAiFirst && ! $shouldGenerateInShadow) {
+            // Shadow mode with reply generation explicitly switched off for this shop -> analysis only.
+            $draftText = null;
+            $fallbackLevel = 0;
+        } elseif (! $postPolicy['within_business_hours'] && $postPolicy['outside_hours_action'] === 'holding_reply') {
+            $draftText = $fallback->outsideHoursHolding($customerLang);
+            $fallbackLevel = 4;
+            $isHandoffReply = true;
+        } else {
+            // Normal generation -> validation -> regenerate-once -> deterministic fallback ladder!
+            $generator = $this->replyGenerator ?? app(ReplyGenerator::class);
+            $validator = $this->replyValidator ?? app(ReplyValidator::class);
+            $customerHistory = ChatMessage::where('business_id', $biz)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'in')
+                ->orderByDesc('id')
+                ->limit(30)
+                ->pluck('body')
+                ->filter()
+                ->values()
+                ->all();
+
+            $gen1 = $generator->generate($conv, $context['prompt_text'], (array) $understandingData, $retrieval, $toolTraces);
+            $toolTraces = $gen1['tool_traces'];
+            $genModel = $gen1['model'] ?: null;
+            $totalIn += $gen1['input_tokens'];
+            $totalOut += $gen1['output_tokens'];
+            $totalUsd += $gen1['cost_usd'];
+            $totalBdt += $gen1['cost_bdt'];
+
+            // Inspect tool traces for order creation or zero-points hold!
+            $zeroPointsHeld = false;
+            foreach ($toolTraces as $tr) {
+                if (($tr['tool'] ?? '') === 'CreateOrderDraftTool' && is_array($tr['result'] ?? null)) {
+                    if (($tr['result']['status'] ?? '') === 'order_created' && ! empty($tr['result']['order_id'])) {
+                        $createdOrderId = (int) $tr['result']['order_id'];
+                    } elseif (($tr['result']['status'] ?? '') === 'held_zero_points') {
+                        $zeroPointsHeld = true;
+                    }
+                }
+            }
+
+            if ($zeroPointsHeld) {
+                // Zero-points hold ALWAYS gives the customer a polite holding reply (never silent!).
+                $isHandoffReply = true;
+                $fallbackLevel = 4;
+                $hold = $fallback->level4Holding($conv, $customerLang, 'zero_points', null);
+                $draftText = $hold['text'];
+                $openHandoffForRun = $handoffs->findOpen($biz, $conv->id);
+            } elseif ($gen1['ok']) {
+                $val1 = $validator->validate($biz, $gen1['text'], (array) $understandingData, $toolTraces, $customerHistory);
+                if ($val1['passed']) {
+                    $draftText = $gen1['text'];
+                    $quickReplies = $gen1['quick_replies'];
+                    $usedNegotiationOffer = $gen1['used_negotiation_offer'];
+                    $fallbackLevel = ! empty($understandingData['needs_clarification']) ? 2 : 1;
+                    $validatorTrace = ['passed' => true, 'violations' => [], 'regenerated' => false];
+                } else {
+                    // Regenerate ONCE with validator critique (B3)
+                    $gen2 = $generator->generate($conv, $context['prompt_text'], (array) $understandingData, $retrieval, $toolTraces, $val1['critique']);
+                    $toolTraces = $gen2['tool_traces'];
+                    $genModel = $gen2['model'] ?: $genModel;
+                    $totalIn += $gen2['input_tokens'];
+                    $totalOut += $gen2['output_tokens'];
+                    $totalUsd += $gen2['cost_usd'];
+                    $totalBdt += $gen2['cost_bdt'];
+
+                    $val2 = $gen2['ok']
+                        ? $validator->validate($biz, $gen2['text'], (array) $understandingData, $toolTraces, $customerHistory)
+                        : ['passed' => false, 'violations' => ['regeneration_failed'], 'critique' => ''];
+
+                    if ($gen2['ok'] && $val2['passed']) {
+                        $draftText = $gen2['text'];
+                        $quickReplies = $gen2['quick_replies'];
+                        $usedNegotiationOffer = $gen2['used_negotiation_offer'];
+                        $fallbackLevel = ! empty($understandingData['needs_clarification']) ? 2 : 1;
+                        $validatorTrace = ['passed' => true, 'violations' => [], 'regenerated' => true, 'first_violations' => $val1['violations']];
+                    } else {
+                        // Validator failed twice -> deterministic fallback ladder (Level 2 / 3 / 4)
+                        $validatorTrace = [
+                            'passed' => false,
+                            'violations' => $val2['violations'],
+                            'first_violations' => $val1['violations'],
+                            'regenerated' => true,
+                        ];
+                        [$draftText, $quickReplies, $fallbackLevel, $isHandoffReply, $holdingThrottled, $openHandoffForRun] =
+                            $this->applyFallbackLadder($biz, $conv, $customerLang, $productResolution, $understandingData, $isAiFirst, 'validator_failed_twice', $fallback, $handoffs);
+                    }
+                }
+            } else {
+                // LLM generation down/failed -> deterministic fallback ladder (NEVER silent!)
+                $validatorTrace = ['passed' => false, 'violations' => ['generation_error:'.($gen1['error'] ?? 'unknown')], 'regenerated' => false];
+                [$draftText, $quickReplies, $fallbackLevel, $isHandoffReply, $holdingThrottled, $openHandoffForRun] =
+                    $this->applyFallbackLadder($biz, $conv, $customerLang, $productResolution, $understandingData, $isAiFirst, 'llm_failure', $fallback, $handoffs);
+            }
+        }
+
+        // 9. Delivery (B7): shadow stores draft ONLY; ai_first delivers via OutboundReplySender + WindowGuard.
+        $replyMessageId = null;
+        $finalAction = 'shadow';
+        $deliveryError = null;
+        $windowBlocked = false;
+
+        if ($postPolicy['action'] === 'silence') {
+            $finalAction = $isAiFirst ? 'ignored' : 'shadow';
+        } elseif ($isAiFirst) {
+            if ($holdingThrottled) {
+                $finalAction = 'handoff';
+            } else {
+                $delivery = $sender->deliver(
+                    conversation: $conv,
+                    text: (string) $draftText,
+                    aiMode: (string) $postPolicy['ai_mode'],
+                    withinBusinessHours: (bool) $postPolicy['within_business_hours'],
+                    outsideHoursAction: (string) $postPolicy['outside_hours_action'],
+                    isHandoffReply: $isHandoffReply,
+                    fallbackLevel: $fallbackLevel,
+                    quickReplies: $quickReplies,
+                    meta: ['order_id' => $createdOrderId],
+                );
+                $finalAction = $delivery['final_action'];
+                $replyMessageId = $delivery['message_id'];
+                $deliveryError = $delivery['error'];
+                $windowBlocked = $delivery['window_blocked'];
+
+                // B6: Commit negotiation step ONLY AFTER outbound send actually succeeded!
+                if ($delivery['sent'] && is_array($usedNegotiationOffer) && ! empty($usedNegotiationOffer['product_id']) && isset($usedNegotiationOffer['offer'])) {
+                    ($this->quoteNegotiationTool ?? app(QuoteNegotiationTool::class))->commitAfterSend(
+                        $conv,
+                        (int) $usedNegotiationOffer['product_id'],
+                        (float) $usedNegotiationOffer['offer'],
+                        (string) ($usedNegotiationOffer['kind'] ?? 'counter'),
+                    );
+                }
+
+                // B4: Stamp holding-line throttle timestamp after successful send!
+                if ($openHandoffForRun && $delivery['sent']) {
+                    $handoffs->markHoldingSent($openHandoffForRun);
+                }
+            }
+        }
 
         $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
 
-        // Phase 3 NEVER sends customer replies — final_action is ALWAYS 'shadow'.
         $run = AiRun::create([
             'business_id' => $biz,
             'conversation_id' => $conv->id,
             'inbound_message_id' => $latestMsg->id,
+            'reply_message_id' => $replyMessageId,
+            'order_id' => $createdOrderId,
             'pipeline_mode' => $mode,
             'prompt_version_id' => $uRes['prompt_version_id'],
             'model_understanding' => $uRes['model'] ?: null,
-            'model_generation' => null,
+            'model_generation' => $genModel,
             'understanding_json' => $understandingData,
             'retrieved_ids_json' => $retrieval['retrieved_ids'],
             'tool_calls_json' => $toolTraces,
             'context_snapshot_enc' => $context['snapshot'],
-            'draft_text' => null,
+            'draft_text' => $draftText,
             'validator_result_json' => [
-                'phase3_analysis_only' => true,
                 'burst_message_ids' => $burstIds,
                 'normalization_statuses' => $normStatuses,
                 'trimmed_sections' => $context['trimmed_sections'],
@@ -310,31 +537,47 @@ class AiPipelineOrchestrator
                 'product_resolution' => $productResolution,
                 'post_unmapped' => $postUnmapped,
                 'dropped_entities' => is_array($understandingData) ? ($understandingData['dropped_entities'] ?? []) : [],
+                'policy' => $postPolicy,
+                'validator' => $validatorTrace,
+                'quick_replies' => $quickReplies,
+                'delivery_error' => $deliveryError,
+                'window_blocked' => $windowBlocked,
+                'holding_throttled' => $holdingThrottled,
                 'retrieval_tokens' => $retrieval['total_tokens'],
                 'retrieval_semantic_used' => $retrieval['semantic_used'],
                 'discussed_product_ids' => $retrieval['discussed_product_ids'],
             ],
-            'final_action' => 'shadow',
-            'fallback_level' => 0,
+            'final_action' => $finalAction,
+            'fallback_level' => $fallbackLevel,
             'latency_ms' => $latencyMs,
-            'input_tokens' => $uRes['input_tokens'],
-            'output_tokens' => $uRes['output_tokens'],
-            'cost_usd' => $uRes['cost_usd'],
-            'cost_bdt' => $uRes['cost_bdt'],
+            'input_tokens' => $totalIn,
+            'output_tokens' => $totalOut,
+            'cost_usd' => round($totalUsd, 6),
+            'cost_bdt' => round($totalBdt, 4),
         ]);
 
-        // Increment daily ai_runs_count on usage_meter (tokens/cost already logged per call).
+        if ($openHandoffForRun && ! $openHandoffForRun->ai_run_id) {
+            $openHandoffForRun->ai_run_id = $run->id;
+            $openHandoffForRun->save();
+        }
+        if (SchemaGuard::hasColumn('conversations', 'last_ai_run_id')) {
+            $conv->last_ai_run_id = $run->id;
+            $conv->save();
+        }
+        if ($replyMessageId !== null && SchemaGuard::hasColumn('chat_messages', 'ai_run_id')) {
+            ChatMessage::whereKey($replyMessageId)->update(['ai_run_id' => $run->id]);
+        }
+
         $this->usage->recordCall($biz, [
             'conversation_id' => $conv->id,
             'task_type' => 'pipeline_turn',
             'provider' => 'pipeline',
-            'model' => $uRes['model'] ?: 'shadow',
+            'model' => $genModel ?: ($uRes['model'] ?: $mode),
             'status' => $uRes['ok'] ? 'ok' : 'degraded',
             'latency_ms' => $latencyMs,
             'count_as_run' => true,
         ]);
 
-        // Step 4: Dispatch async structured summary updater (never blocks turn).
         try {
             UpdateConversationSummaryJob::dispatch($conv->id);
         } catch (\Throwable) {
@@ -344,17 +587,63 @@ class AiPipelineOrchestrator
     }
 
     /**
-     * Collect all consecutive customer inbound messages forming the current turn burst.
+     * Deterministic fallback ladder selector when generation/validation fails.
      *
-     * @return Collection<int, ChatMessage>
+     * @param  array<string, mixed>  $productResolution
+     * @param  array<string, mixed>|null  $understanding
+     * @return array{0: string, 1: list<array{title: string, payload: string}>, 2: int, 3: bool, 4: bool, 5: ?Handoff}
      */
+    private function applyFallbackLadder(
+        int $biz,
+        Conversation $conv,
+        string $lang,
+        array $productResolution,
+        ?array $understanding,
+        bool $isAiFirst,
+        string $reasonCode,
+        FallbackResponder $fallback,
+        HandoffService $handoffs,
+    ): array {
+        $channel = (string) ($conv->channel ?: 'facebook');
+
+        // Level 2: Ambiguous products / unmatched image / unmapped post (when LLM did not fail outright)
+        if ($reasonCode !== 'llm_failure' && ! empty($productResolution['needs_clarification'])) {
+            $l2 = $fallback->level2Clarify(
+                $biz,
+                $lang,
+                (string) ($productResolution['source'] ?? 'none'),
+                (array) ($productResolution['candidate_product_ids'] ?? []),
+                $channel,
+            );
+
+            return [$l2['text'], $l2['quick_replies'], 2, false, false, null];
+        }
+
+        // Level 3: Very low confidence & unclear message (non-fatal)
+        if ($reasonCode !== 'llm_failure' && $reasonCode !== 'validator_failed_twice' && is_array($understanding) && (float) ($understanding['confidence'] ?? 1.0) < 0.45) {
+            $l3 = $fallback->level3NotUnderstood($biz, $lang, $channel);
+
+            return [$l3['text'], $l3['quick_replies'], 3, false, false, null];
+        }
+
+        // Level 4: Deterministic holding line + handoff + seller notification (works even if LLM is completely down!)
+        $existingOpen = $handoffs->findOpen($biz, $conv->id);
+        $l4 = $fallback->level4Holding($conv, $lang, $reasonCode, $existingOpen);
+        $handoff = $isAiFirst
+            ? $handoffs->openOrTouch($conv, $reasonCode, 'normal', null, "Fallback Level 4 triggered ({$reasonCode})")
+            : null;
+
+        return [$l4['text'], [], 4, true, $l4['throttled'], $handoff];
+    }
+
+    /** @return Collection<int, ChatMessage> */
     private function collectUnprocessedBurst(Conversation $conv, ?int $triggerMessageId)
     {
         $biz = (int) $conv->business_id;
 
         $lastProcessedId = (int) (AiRun::forBusiness($biz)
             ->where('conversation_id', $conv->id)
-            ->whereIn('final_action', ['shadow', 'sent', 'draft', 'handoff', 'fallback', 'skipped'])
+            ->whereIn('final_action', ['shadow', 'sent', 'draft', 'handoff', 'fallback', 'skipped', 'ignored'])
             ->max('inbound_message_id') ?? 0);
 
         $lastOutId = (int) (ChatMessage::where('business_id', $biz)
@@ -373,8 +662,6 @@ class AiPipelineOrchestrator
             ->limit(20)
             ->get();
 
-        // Fallback if legacy already sent an outbound reply BEFORE the debounced shadow job ran:
-        // still analyze the triggered inbound burst so shadow runs are not starved by legacy replies!
         if ($burst->isEmpty() && $triggerMessageId !== null && $triggerMessageId > $lastProcessedId) {
             $burst = ChatMessage::where('business_id', $biz)
                 ->where('conversation_id', $conv->id)
@@ -390,73 +677,6 @@ class AiPipelineOrchestrator
         return $burst;
     }
 
-    /**
-     * Evaluate all safety, loop-prevention, pause, standby, and spam skip guards.
-     *
-     * @param  Collection<int, ChatMessage>  $burst
-     */
-    private function detectSkipReason(Conversation $conv, SellerSetting $sellerSetting, $burst): ?string
-    {
-        $biz = (int) $conv->business_id;
-
-        // 1. Platform-wide panic switch
-        $globalAutonomy = (array) $this->settings->get('ai.autonomy', []);
-        if (! empty($globalAutonomy['panic'])) {
-            return 'platform_panic_enabled';
-        }
-
-        // 2. Shop AI mode off (either seller_settings.ai_mode or legacy channel autonomy = off)
-        if ($sellerSetting->ai_mode === 'off') {
-            return 'ai_mode_off';
-        }
-        $channel = (string) ($conv->channel ?: 'facebook');
-        $shopAutonomy = (array) $this->settings->bizGet($biz, "ai.{$biz}.autonomy", 'ai.autonomy', []);
-        if (($shopAutonomy[$channel] ?? null) === 'off') {
-            return 'channel_ai_mode_off';
-        }
-
-        // 3. Conversation human-paused
-        if ((bool) $conv->ai_paused) {
-            return 'conversation_human_paused';
-        }
-
-        // 4. Standby flag from Zernio/Meta handover protocol (another app owns thread)
-        foreach ($burst as $msg) {
-            $meta = (array) ($msg->meta ?? []);
-            if (! empty($meta['standby'])) {
-                return 'conversation_in_standby';
-            }
-        }
-
-        // 5. Recent human/seller manual reply inside the conversation
-        $recentHumanMins = max(1, (int) config('ai_retrieval.debounce.recent_human_reply_minutes', 10));
-        $recentHumanReply = ChatMessage::where('business_id', $biz)
-            ->where('conversation_id', $conv->id)
-            ->where('direction', 'out')
-            ->whereIn('sender', ['staff', 'human', 'seller', 'agent'])
-            ->where('created_at', '>=', now()->subMinutes($recentHumanMins))
-            ->exists();
-        if ($recentHumanReply) {
-            return 'recent_human_reply';
-        }
-
-        // 6. Blacklisted customer
-        $phone = PhoneNormalizer::normalize((string) ($conv->customer_phone ?? ''));
-        if ($phone !== '' && Customer::where('business_id', $biz)->where('phone', $phone)->where('is_blacklisted', true)->exists()) {
-            return 'customer_blacklisted';
-        }
-
-        // 7. Obvious spam burst (matches RuleBrainService spam keywords)
-        $joined = mb_strtolower($burst->pluck('body')->implode(' '), 'UTF-8');
-        foreach ((array) (RuleBrainService::INTENTS['spam'] ?? []) as $spamWord) {
-            if ($spamWord !== '' && str_contains($joined, mb_strtolower($spamWord, 'UTF-8'))) {
-                return 'spam_detected';
-            }
-        }
-
-        return null;
-    }
-
     /** @param list<int> $burstIds */
     private function recordSkippedRun(
         int $biz,
@@ -466,6 +686,7 @@ class AiPipelineOrchestrator
         string $reason,
         array $burstIds,
         float $startedAt,
+        string $finalAction = 'skipped',
     ): AiRun {
         return AiRun::create([
             'business_id' => $biz,
@@ -473,11 +694,10 @@ class AiPipelineOrchestrator
             'inbound_message_id' => $latestMsg->id,
             'pipeline_mode' => $mode,
             'validator_result_json' => [
-                'phase3_analysis_only' => true,
                 'skip_reason' => $reason,
                 'burst_message_ids' => $burstIds,
             ],
-            'final_action' => 'skipped',
+            'final_action' => $finalAction,
             'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
             'input_tokens' => 0,
             'output_tokens' => 0,
@@ -487,11 +707,9 @@ class AiPipelineOrchestrator
     }
 
     /**
-     * Select and run relevant whitelisted READ-ONLY tools based on structured
-     * understanding + hybrid retrieval results.
-     *
      * @param  array<string, mixed>|null  $understanding
      * @param  array<string, mixed>  $retrieval
+     * @param  array<string, mixed>  $productResolution
      * @return list<array<string, mixed>>
      */
     private function executeReadOnlyTools(
@@ -505,15 +723,11 @@ class AiPipelineOrchestrator
         $intents = is_array($understanding) ? (array) ($understanding['intents'] ?? []) : [];
         $entities = is_array($understanding) ? (array) ($understanding['entities'] ?? []) : [];
 
-        // Phase 4 A2: Use ONLY ProductResolver's verified product_id (never fall back to stale focus
-        // or unverified retrieval IDs when clarification is required!).
         $primaryProductId = $productResolution['resolved_product_id'] !== null
             ? (int) $productResolution['resolved_product_id']
             : null;
         $candidateIds = array_map('intval', (array) ($productResolution['candidate_product_ids'] ?? []));
 
-        // If 2+ ambiguous candidates matched (e.g. Cotton Panjabi 1 & 2), fetch candidate names/prices
-        // ONLY for those verified candidates so ReplyGenerator can ask "which one?" accurately.
         $needsProduct = array_intersect($intents, ['price', 'stock', 'size_color', 'place_order', 'bargain', 'authenticity', 'collect_info']) !== [];
         if ($primaryProductId === null && $candidateIds !== [] && $needsProduct) {
             foreach (array_slice($candidateIds, 0, 3) as $cid) {
@@ -521,7 +735,6 @@ class AiPipelineOrchestrator
             }
         }
 
-        // Product details & stock check when a single verified product is resolved.
         if ($primaryProductId !== null && $needsProduct) {
             $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $primaryProductId]);
             $traces[] = $this->tools->execute('CheckStockTool', $biz, [
@@ -531,14 +744,12 @@ class AiPipelineOrchestrator
             ]);
         }
 
-        // Delivery info
         if (array_intersect($intents, ['delivery', 'place_order', 'payment']) !== []) {
             $traces[] = $this->tools->execute('GetDeliveryInfoTool', $biz, [
                 'area' => (string) ($entities['area'] ?? $entities['address'] ?? ''),
             ]);
         }
 
-        // Bargaining quote (STRICTLY READ-ONLY in Phase 3!)
         if (in_array('bargain', $intents, true) && $primaryProductId !== null) {
             $traces[] = $this->tools->execute('QuoteNegotiationTool', $biz, [
                 'product_id' => $primaryProductId,
@@ -547,7 +758,6 @@ class AiPipelineOrchestrator
             ]);
         }
 
-        // Order status lookup (privacy-strict)
         if (array_intersect($intents, ['order_status', 'modify_order', 'cancel_order']) !== []) {
             $orderArgs = ['conversation_id' => $conv->id];
             if (! empty($entities['order_id'])) {
@@ -556,7 +766,6 @@ class AiPipelineOrchestrator
             $traces[] = $this->tools->execute('LookupOrderStatusTool', $biz, $orderArgs);
         }
 
-        // Shop policies
         if (array_intersect($intents, ['return_refund', 'payment', 'delivery', 'authenticity']) !== []) {
             $policyType = match (true) {
                 in_array('return_refund', $intents, true) => 'return',

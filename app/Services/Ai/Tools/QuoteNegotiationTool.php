@@ -99,4 +99,41 @@ class QuoteNegotiationTool implements AiTool
             'decision' => $decision ?? ['kind' => 'handover_needed', 'offer' => null],
         ];
     }
+
+    /**
+     * Phase 4 Part B6: Advance persisted negotiation state ONLY AFTER the
+     * outbound reply was successfully delivered, so a failed send never burns
+     * a discount step!
+     */
+    public function commitAfterSend(Conversation $conversation, int $productId, float $offer, string $kind): bool
+    {
+        $product = Product::where('business_id', (int) $conversation->business_id)->find($productId);
+        if (! $product) {
+            return false;
+        }
+        $floor = $this->negotiation->floor($product);
+        if ($offer < $floor - 0.01) {
+            return false;
+        }
+
+        if ($kind === 'floor_repeat') {
+            $state = (array) ($conversation->state_data ?? []);
+            $state['floor_repeats'] = (int) ($state['floor_repeats'] ?? 0) + 1;
+            $conversation->state_data = $state;
+            $conversation->save();
+
+            return true;
+        }
+
+        if (in_array($kind, ['counter', 'accept'], true)) {
+            $conversation->product_id = $product->id;
+            $conversation->neg_step = (int) $conversation->neg_step + 1;
+            $conversation->neg_offer = round($offer, 2);
+            $conversation->save();
+
+            return true;
+        }
+
+        return false;
+    }
 }

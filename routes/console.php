@@ -34,6 +34,7 @@ Schedule::command('courier:sync-statuses')->everyFifteenMinutes()->withoutOverla
 Schedule::command('ads:sync-meta')->everyFifteenMinutes()->withoutOverlapping();
 Schedule::command('zernio:delete-expired-accounts')->daily()->withoutOverlapping();
 Schedule::command('ai:purge-retention')->daily()->withoutOverlapping();
+Schedule::command('ai:handoff-sla')->everyFiveMinutes()->withoutOverlapping();
 
 Artisan::command('growth:rollup', function () {
     $svc = app(\App\Services\InsightService::class);
@@ -150,6 +151,9 @@ Artisan::command('ai:process-pending', function () {
     foreach ($ids as $cid) {
         $conv = \App\Models\Conversation::find($cid);
         if (!$conv) {
+            continue;
+        }
+        if (app(\App\Services\Ai\SellerAiSettingsService::class)->isAiFirst((int) $conv->business_id)) {
             continue;
         }
         $reply = $brain->processPending($conv);

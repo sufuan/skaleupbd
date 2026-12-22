@@ -21,6 +21,8 @@ class Handoff extends Model
         'ai_run_id' => 'integer',
         'sla_due_at' => 'datetime',
         'notified_at' => 'datetime',
+        'last_holding_sent_at' => 'datetime',
+        'level5_sent_at' => 'datetime',
         'claimed_by' => 'integer',
         'claimed_at' => 'datetime',
         'resolved_by' => 'integer',

@@ -13,6 +13,7 @@ use App\Models\ContextSource;
 use App\Models\Conversation;
 use App\Models\WebhookEvent;
 use App\Services\Ai\SchemaGuard;
+use App\Services\Ai\SellerAiSettingsService;
 use App\Services\MetaGraphService;
 use App\Services\RuleBrainService;
 use App\Services\SettingsService;
@@ -416,6 +417,13 @@ class ZernioWebhookProcessor
             'meta' => $isStandby ? ['standby' => true] : [],
         ];
         if ($isStandby) {
+            $this->brain->storeIncoming($conv, $text, $opts);
+
+            return;
+        }
+        // Phase 4 B7: When shop is in `ai_first` mode, storeIncoming dispatches
+        // RunAiPipelineJob exclusively; never run the legacy reply path alongside it.
+        if (app(SellerAiSettingsService::class)->isAiFirst($biz)) {
             $this->brain->storeIncoming($conv, $text, $opts);
 
             return;
