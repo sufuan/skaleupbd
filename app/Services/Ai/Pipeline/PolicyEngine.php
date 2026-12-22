@@ -186,8 +186,14 @@ class PolicyEngine
         if (in_array('payment_issue', $riskFlags, true)) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'payment_issue', 'priority' => 'high']);
         }
-        if (in_array('refund', $riskFlags, true) || in_array('return_refund', $intents, true)) {
+        if (in_array('refund', $riskFlags, true) || (in_array('return_refund', $intents, true) && ! $this->isInformationalReturnPolicyQuestion($rawCustomerText))) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'refund', 'priority' => 'high']);
+        }
+        if (in_array('modify_order', $intents, true)) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'modify_order', 'priority' => 'high']);
+        }
+        if (in_array('cancel_order', $intents, true) && empty($understanding['customer_changed_mind'])) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'cancel_order', 'priority' => 'high']);
         }
         if (in_array('complaint', $riskFlags, true) || in_array('complaint', $intents, true)) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'complaint', 'priority' => 'high']);
@@ -333,9 +339,36 @@ class PolicyEngine
         if ($lowerText === '') {
             return false;
         }
+        // Legal threats or genuine order/product complaints must ALWAYS hand off (never silent spam!).
+        foreach (['police', 'court', 'consumer protection', 'lawsuit', 'refund', 'মামলা', 'ভোক্তা', 'পুলিশ', 'থানা'] as $legal) {
+            if (str_contains($lowerText, $legal)) {
+                return false;
+            }
+        }
         foreach (array_merge((array) (RuleBrainService::INTENTS['spam'] ?? []), (array) (RuleBrainService::INTENTS['abuse'] ?? [])) as $kw) {
             $k = mb_strtolower(trim((string) $kw), 'UTF-8');
             if ($k !== '' && str_contains($lowerText, $k)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isInformationalReturnPolicyQuestion(string $text): bool
+    {
+        $lower = mb_strtolower(trim($text), 'UTF-8');
+        if ($lower === '') {
+            return false;
+        }
+        // Actual refund/damage demand ALWAYS hands off
+        foreach (['refund', 'টাকা ফেরত', 'taka ferot', 'ferot chai', 'ফেরত চাই', 'ভুল প্রোডাক্ট', 'wrong product', 'damage', 'নষ্ট', 'broken', 'ছেঁড়া', 'ভাঙা'] as $demand) {
+            if (str_contains($lower, $demand)) {
+                return false;
+            }
+        }
+        foreach (['policy', 'নিয়ম', 'নিয়ম', 'নীতি', 'পলিসি', 'exchange', 'এক্সচেঞ্জ', 'warranty', 'ওয়ারেন্টি', 'রিটার্ন করা যাবে', 'return kora jabe', 'korte parbo', 'করতে পারব', 'পছন্দ না হলে'] as $info) {
+            if (str_contains($lower, $info)) {
                 return true;
             }
         }

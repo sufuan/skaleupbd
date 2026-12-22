@@ -24,7 +24,7 @@ return [
         'ami', 'amar', 'amader', 'tumi', 'tomar', 'apni', 'apnar', 'apnader',
         'eta', 'eita', 'oita', 'seta', 'sheta', 'ei', 'oi', 'ta', 'ti', 'gulo', 'gula',
         'ager', 'agerta', 'pore', 'ekhon', 'akhon', 'ekta', 'ekti', 'duita', 'tinta',
-        'ar', 'r', 'to', 'na', 'ha', 'hae', 'han', 'ji', 'jee', 'accha', 'acha', 'thik', 'thk',
+        'ar', 'r', 'na', 'ha', 'hae', 'han', 'ji', 'jee', 'accha', 'acha', 'thik', 'thk',
         'bolo', 'bolen', 'bolun', 'janan', 'janaben', 'dao', 'den', 'din', 'deben', 'diben',
         'dibo', 'debo', 'nibo', 'nebo', 'nite', 'niben', 'chai', 'lagbe', 'lagbena',
         'hobe', 'hobena', 'hoy', 'hoyni', 'hoye', 'hoyeche', 'korbo', 'korte', 'koren',

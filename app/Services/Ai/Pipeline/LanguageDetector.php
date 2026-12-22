@@ -74,6 +74,25 @@ class LanguageDetector
             return 'banglish';
         }
 
+        // Proper-noun-only address/location snippets (e.g., "Dhanmondi 27, Dhaka" or "01811223344, Dhaka")
+        // contain no English grammar/shopping words; preserve the caller's conversation language fallback!
+        $bdLocations = [
+            'dhaka', 'dhanmondi', 'mirpur', 'uttara', 'gulshan', 'banani', 'mohammadpur',
+            'motijheel', 'chittagong', 'chattogram', 'sylhet', 'rajshahi', 'khulna',
+            'barishal', 'rangpur', 'mymensingh', 'comilla', 'cumilla', 'gazipur', 'narayanganj',
+            'savar', 'tongi', 'bogura', 'jessore', 'jashore', 'road', 'house', 'sector', 'block',
+        ];
+        $allLocationOrShort = true;
+        foreach ($tokens as $tok) {
+            if (! in_array($tok, $bdLocations, true)) {
+                $allLocationOrShort = false;
+                break;
+            }
+        }
+        if ($allLocationOrShort && $fallback !== null) {
+            return $this->validOrDefault($fallback);
+        }
+
         return 'en';
     }
 

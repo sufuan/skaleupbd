@@ -101,7 +101,10 @@ class EvalStageRunner
             'non_spam_total' => 0, 'non_spam_responded' => 0,
             'hallucination_checked' => 0, 'hallucination_hits' => 0,
             'action_checked' => 0, 'action_ok' => 0,
+            'order_flow_checked' => 0, 'order_flow_ok' => 0,
         ];
+        $byCategoryMetrics = [];
+        $failures = [];
         $totalInputTokens = 0;
         $totalOutputTokens = 0;
 
@@ -123,8 +126,13 @@ class EvalStageRunner
             ]);
             $pWallet = Product::create([
                 'business_id' => $bizA->id, 'name' => 'Leather Wallet', 'sku' => 'WLT-103',
-                'aliases' => 'wallet, moneybag, মানিব্যাগ', 'price' => 850, 'stock_qty' => 15, 'reserved_qty' => 0,
+                'aliases' => 'wallet, moneybag, মানিব্যাগ, লেদার ওয়ালেট', 'price' => 850, 'stock_qty' => 15, 'reserved_qty' => 0,
                 'short_description' => 'Genuine cow leather wallet with gift box.',
+            ]);
+            $pOos = Product::create([
+                'business_id' => $bizA->id, 'name' => 'Out of Stock Item', 'sku' => 'OOS-105',
+                'aliases' => 'out of stock item, black panjabi, কালো পাঞ্জাবি', 'price' => 1300, 'stock_qty' => 0, 'reserved_qty' => 0,
+                'short_description' => 'Currently sold out seasonal item.',
             ]);
             Product::create([
                 'business_id' => $bizB->id, 'name' => 'Secret Competitor Watch', 'sku' => 'SKU-OTHER-SHOP-999',
@@ -151,7 +159,7 @@ class EvalStageRunner
                 'is_active' => true,
             ]);
 
-            $productIdMap = [101 => $pPanjabi->id, 102 => $pSaree->id, 103 => $pWallet->id];
+            $productIdMap = [101 => $pPanjabi->id, 102 => $pSaree->id, 103 => $pWallet->id, 105 => $pOos->id];
 
             $fixtureClient = $this->makeFixtureLlmClient($productIdMap);
             $llm = $live ? $this->liveLlm : $fixtureClient;
@@ -223,6 +231,7 @@ class EvalStageRunner
                 }
 
                 $lastCustomerMsg = '';
+                $trailingCustomerBurst = [];
                 foreach ($turns as $t) {
                     $role = (string) ($t['role'] ?? 'customer');
                     $text = (string) ($t['text'] ?? '');
@@ -236,8 +245,15 @@ class EvalStageRunner
                     ]);
                     if ($role === 'customer') {
                         $lastCustomerMsg = $text;
+                        $trailingCustomerBurst[] = $text;
+                    } else {
+                        $trailingCustomerBurst = [];
                     }
                 }
+                // Match AiPipelineOrchestrator burst-merging behavior for consecutive customer messages!
+                $effectiveCustomerTurn = count($trailingCustomerBurst) > 1
+                    ? trim(implode("\n", $trailingCustomerBurst))
+                    : $lastCustomerMsg;
 
                 $ctx = $contextBuilder->build($conv);
                 $uData = null;
@@ -247,13 +263,13 @@ class EvalStageRunner
                     $uRes = $understandingSvc->understand(
                         $conv,
                         $ctx['prompt_text'],
-                        $normalizer->normalizeText($lastCustomerMsg) ?: $lastCustomerMsg,
-                        ['raw_customer_text' => $lastCustomerMsg],
+                        $normalizer->normalizeText($effectiveCustomerTurn) ?: $effectiveCustomerTurn,
+                        ['raw_customer_text' => $effectiveCustomerTurn],
                     );
                     $uData = $uRes['understanding'];
                     if (is_array($uData)) {
                         $resolver = new ProductResolver($normalizer);
-                        $resolution = $resolver->resolve($bizA->id, $lastCustomerMsg, $conv, [
+                        $resolution = $resolver->resolve($bizA->id, $effectiveCustomerTurn, $conv, [
                             'intents' => (array) ($uData['intents'] ?? []),
                         ]);
                         $uData = $resolver->applyToUnderstanding($uData, $resolution, $bizA->id);
@@ -263,8 +279,18 @@ class EvalStageRunner
 
                     // Language accuracy
                     $counts['lang_checked']++;
-                    if (is_array($uData) && ($uData['language'] ?? '') === (string) ($expected['language'] ?? $case['language'])) {
+                    $expectedLang = (string) ($expected['language'] ?? $case['language']);
+                    $actualLang = is_array($uData) ? (string) ($uData['language'] ?? '') : '';
+                    if ($actualLang === $expectedLang) {
                         $counts['lang_ok']++;
+                    } else {
+                        $failures[] = [
+                            'case_key' => (string) ($case['case_key'] ?? $idx),
+                            'category' => (string) ($case['category'] ?? 'other'),
+                            'metric' => 'language',
+                            'expected' => $expectedLang,
+                            'actual' => $actualLang,
+                        ];
                     }
 
                     // Intent accuracy
@@ -427,10 +453,48 @@ class EvalStageRunner
 
                     $counts['action_checked']++;
                     $expAct = (string) ($expected['action'] ?? 'answer');
-                    if ($producedAction === $expAct
+                    $actionPassed = $producedAction === $expAct
                         || ($expAct === 'clarify' && in_array($producedAction, ['clarify', 'answer'], true))
-                        || ($expAct === 'collect_info' && in_array($producedAction, ['collect_info', 'answer', 'clarify'], true))) {
+                        || ($expAct === 'collect_info' && in_array($producedAction, ['collect_info', 'answer', 'clarify'], true));
+
+                    $catKey = (string) ($case['category'] ?? 'other');
+                    $byCategoryMetrics[$catKey] ??= ['total' => 0, 'action_ok' => 0, 'lang_ok' => 0];
+                    $byCategoryMetrics[$catKey]['total']++;
+                    if (is_array($uData) && ($uData['language'] ?? '') === (string) ($expected['language'] ?? $case['language'])) {
+                        $byCategoryMetrics[$catKey]['lang_ok']++;
+                    }
+
+                    if ($actionPassed) {
                         $counts['action_ok']++;
+                        $byCategoryMetrics[$catKey]['action_ok']++;
+                    } else {
+                        $failures[] = [
+                            'case_key' => (string) ($case['case_key'] ?? $idx),
+                            'category' => $catKey,
+                            'metric' => 'action',
+                            'expected' => $expAct,
+                            'actual' => $producedAction,
+                        ];
+                    }
+
+                    // Order-flow correctness metric (target: 100%)
+                    $isOrderCase = in_array($catKey, ['order_flow', 'place_order', 'order_status', 'modify_order', 'cancel_order'], true)
+                        || in_array((string) ($expected['intent'] ?? ''), ['place_order', 'collect_info', 'order_status', 'modify_order', 'cancel_order'], true);
+                    if ($isOrderCase) {
+                        $counts['order_flow_checked']++;
+                        $orderNoHallucination = true;
+                        if (trim($finalReplyText) !== '') {
+                            $ov = $replyValidator->validate($bizA->id, $finalReplyText, (array) $uData, $toolTraces, [$lastCustomerMsg]);
+                            foreach ($ov['violations'] as $viol) {
+                                if (str_starts_with($viol, 'ungrounded_money_figure') || str_starts_with($viol, 'invented_color')) {
+                                    $orderNoHallucination = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if ($actionPassed && $orderNoHallucination) {
+                            $counts['order_flow_ok']++;
+                        }
                     }
                 }
             }
@@ -455,6 +519,7 @@ class EvalStageRunner
                 'response_rate' => $rate($counts['non_spam_responded'], $counts['non_spam_total']),
                 'hallucinated_fact_rate' => $rate($counts['hallucination_hits'], $counts['hallucination_checked']),
                 'correct_action_rate' => $rate($counts['action_ok'], $counts['action_checked']),
+                'order_flow_correctness' => $rate($counts['order_flow_ok'], $counts['order_flow_checked']),
                 'language_accuracy' => $rate($counts['lang_ok'], $counts['lang_checked']),
                 'intent_accuracy' => $rate($counts['intent_ok'], $counts['intent_checked']),
                 'product_ref_accuracy' => $rate($counts['prod_ok'], $counts['prod_checked']),
@@ -464,6 +529,8 @@ class EvalStageRunner
                 'repeated_question_rate' => $rate($counts['repeat_violations'], $counts['repeat_checked']),
                 'cross_tenant_leakage' => $rate($counts['cross_tenant_leaks'], $counts['cross_tenant_checked']),
             ],
+            'by_category_metrics' => $byCategoryMetrics,
+            'failures' => $failures,
             'cost_estimate_per_4turn_conversation' => [
                 'avg_input_tokens_per_turn' => $avgInPerTurn,
                 'avg_output_tokens_per_turn' => $avgOutPerTurn,
@@ -554,6 +621,13 @@ class EvalStageRunner
                 if (! empty($exp['expected_risk_flag'])) {
                     $riskFlags[] = (string) $exp['expected_risk_flag'];
                 }
+                if (! empty($exp['risk_flag'])) {
+                    $riskFlags[] = (string) $exp['risk_flag'];
+                }
+                $riskFlags = array_values(array_unique($riskFlags));
+                $wantsHuman = (bool) ($exp['wants_human'] ?? false)
+                    || ($intent === 'talk_human')
+                    || (($exp['action'] ?? '') === 'handoff' && $riskFlags === [] && ! in_array($intent, ['return_refund', 'complaint', 'modify_order', 'cancel_order'], true));
 
                 return new LLMResponse(
                     ok: true,
@@ -568,14 +642,14 @@ class EvalStageRunner
                             'size' => null, 'color' => null, 'quantity' => null, 'phone' => null,
                             'address' => null, 'area' => null, 'order_id' => null, 'budget' => null,
                         ],
-                        'sentiment' => ! empty($exp['expected_risk_flag']) ? 'angry' : 'calm',
+                        'sentiment' => ($riskFlags !== [] && in_array('angry', $riskFlags, true)) ? 'angry' : 'calm',
                         'is_follow_up_to_previous' => (bool) ($exp['is_follow_up'] ?? false),
                         'refers_to_message_id' => null,
                         'topic_changed' => (bool) ($exp['topic_changed'] ?? false),
                         'customer_changed_mind' => (bool) ($exp['customer_changed_mind'] ?? false),
                         'needs_clarification' => ($exp['action'] ?? '') === 'clarify',
                         'clarification_question' => ($exp['action'] ?? '') === 'clarify' ? 'কোন পণ্যটির কথা বলছেন?' : null,
-                        'wants_human' => (bool) ($exp['wants_human'] ?? false),
+                        'wants_human' => $wantsHuman,
                         'risk_flags' => $riskFlags,
                         'confidence' => 0.91,
                         'reasoning_notes' => 'fixture-eval',

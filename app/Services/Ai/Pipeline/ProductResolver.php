@@ -175,6 +175,20 @@ class ProductResolver
             }
         }
 
+        // 4b. Summary / open-order fallback when customer uses anaphora or order/variant follow-up
+        //     (strictly tenant-scoped: resolved ID must exist in $products for $businessId).
+        $summaryPid = $this->resolveFromConversationSummary($businessId, $conversation, $products, $currentTurnText, (array) ($turnSignals['intents'] ?? []));
+        if ($summaryPid !== null) {
+            return [
+                'resolved_product_id' => $summaryPid,
+                'candidate_product_ids' => [$summaryPid],
+                'source' => 'summary_focus',
+                'needs_clarification' => false,
+                'explicit_match_found' => false,
+                'scores' => [$summaryPid => 0.72],
+            ];
+        }
+
         // 5. Nothing matched: require clarification if intent is product-dependent.
         $intents = (array) ($turnSignals['intents'] ?? []);
         $needsClarification = $intents === [] || array_intersect($intents, self::PRODUCT_DEPENDENT_INTENTS) !== [];
@@ -243,9 +257,14 @@ class ProductResolver
             if ($needsProd) {
                 $understanding['needs_clarification'] = true;
             }
-        } elseif ($resolvedId !== null && in_array((string) ($resolution['source'] ?? ''), ['explicit_text', 'context_source', 'recent_focus', 'image_match'], true)) {
-            // Deterministic single product resolved cleanly -> clear false-positive clarification if intent is clear.
-            $understanding['needs_clarification'] = false;
+        } elseif ($resolvedId !== null && in_array((string) ($resolution['source'] ?? ''), ['explicit_text', 'context_source', 'recent_focus', 'summary_focus', 'image_match'], true)) {
+            // Deterministic single product resolved cleanly -> clear product-ambiguity clarification,
+            // EXCEPT when the turn still needs order/customer details (place_order, collect_info, order_status).
+            $intents = (array) ($understanding['intents'] ?? []);
+            $needsNonProductClarification = array_intersect($intents, ['place_order', 'collect_info', 'order_status']) !== [];
+            if (! $needsNonProductClarification) {
+                $understanding['needs_clarification'] = false;
+            }
         }
 
         return $understanding;
@@ -257,11 +276,25 @@ class ProductResolver
      * @param  Collection<int, Product>  $products
      * @return list<array{id: int, score: float}>
      */
-    private function scoreCatalog(string $currentTurnText, $products): array
+    private function scoreCatalog(string $currentTurnText, $products, bool $allowSwitchSplit = true): array
     {
-        $cleanRaw = trim((string) preg_replace('/\[[^\]]+\]/u', ' ', $currentTurnText));
+        // Unwrap [voice_transcript: ...] so spoken product mentions resolve deterministically!
+        $unwrapped = (string) preg_replace('/\[voice_transcript:\s*([^\]]+)\]/iu', ' $1 ', $currentTurnText);
+        $cleanRaw = trim((string) preg_replace('/\[[^\]]+\]/u', ' ', $unwrapped));
         if ($cleanRaw === '') {
             return [];
+        }
+
+        // Topic-switch / rejection cue ("Cotton Panjabi na, Leather Wallet..." or "Never mind the wallet, show me Silk Saree"):
+        // score the replacement clause after the switch marker first so the rejected product doesn't tie with the wanted one!
+        if ($allowSwitchSplit && preg_match('/(?:bad\s+den|বাদ\s+দিন|na\s*,|না\s*,|never\s+mind[^,]*,)\s*(.+)$/iu', $cleanRaw, $swMatch)) {
+            $afterSwitch = trim($swMatch[1]);
+            if ($afterSwitch !== '' && $afterSwitch !== $cleanRaw && mb_strlen($afterSwitch, 'UTF-8') >= 3) {
+                $switchScores = $this->scoreCatalog($afterSwitch, $products, false);
+                if ($switchScores !== []) {
+                    return $switchScores;
+                }
+            }
         }
 
         $normalized = $this->normalizer->normalizeText($cleanRaw);
@@ -499,6 +532,81 @@ class ProductResolver
             ->value('product_id');
 
         return $recentPid ? (int) $recentPid : null;
+    }
+
+    /**
+     * Resolve product from ConversationSummary (open_order_state / products_discussed)
+     * ONLY when the customer's turn clearly references a prior discussed item
+     * (anaphora, variant change, or order confirmation) and the product belongs to $businessId.
+     *
+     * @param  Collection<int, Product>  $products
+     * @param  list<string>  $intents
+     */
+    private function resolveFromConversationSummary(
+        int $businessId,
+        Conversation $conversation,
+        Collection $products,
+        string $currentTurnText,
+        array $intents,
+    ): ?int {
+        if (! SchemaGuard::hasTable('conversation_summaries')) {
+            return null;
+        }
+        $lower = mb_strtolower(trim($currentTurnText), 'UTF-8');
+        if ($lower === '') {
+            return null;
+        }
+
+        $isFollowUpCue = (bool) preg_match(
+            '/(oita|eita|eta|seta|sheta|ager\s*ta|agerta|same\s*ta|ওইটা|এটা|আগেরটা|একইটা|কনফার্ম|confirm|order|অর্ডার|\b(xl|xxl|l|m|s)\b|size|সাইজ|color|কালার|রং|black|white|blue|red|green|কালো|সাদা|নীল|লাল)/iu',
+            $lower
+        );
+        if (! $isFollowUpCue && ! in_array('place_order', $intents, true) && ! in_array('size_color', $intents, true)) {
+            return null;
+        }
+
+        $summaryRow = \App\Models\ConversationSummary::forBusiness($businessId)
+            ->where('conversation_id', $conversation->id)
+            ->first();
+        if (! $summaryRow || ! is_array($summaryRow->summary_json_enc)) {
+            return null;
+        }
+
+        $sum = $summaryRow->summary_json_enc;
+
+        // 1. Open order state items (e.g. awaiting confirmation)
+        foreach ((array) ($sum['open_order_state']['items'] ?? []) as $item) {
+            $itemName = is_array($item) ? (string) ($item['name'] ?? '') : (string) $item;
+            $itemId = is_array($item) && isset($item['product_id']) ? (int) $item['product_id'] : null;
+            if ($itemId !== null && $products->contains('id', $itemId)) {
+                return $itemId;
+            }
+            if ($itemName !== '') {
+                $hit = $this->scoreCatalog($itemName, $products);
+                if ($hit !== []) {
+                    return (int) $hit[0]['id'];
+                }
+            }
+        }
+
+        // 2. Discussed products list (use most recently discussed valid product for this business)
+        $discussed = array_reverse((array) ($sum['products_discussed'] ?? []));
+        foreach ($discussed as $pd) {
+            if (! is_array($pd)) {
+                continue;
+            }
+            if (! empty($pd['id']) && $products->contains('id', (int) $pd['id'])) {
+                return (int) $pd['id'];
+            }
+            if (! empty($pd['name'])) {
+                $hit = $this->scoreCatalog((string) $pd['name'], $products);
+                if ($hit !== []) {
+                    return (int) $hit[0]['id'];
+                }
+            }
+        }
+
+        return null;
     }
 
     /** @return array{resolved_product_id: null, candidate_product_ids: list<int>, source: string, needs_clarification: bool, explicit_match_found: bool, scores: array<int, float>} */

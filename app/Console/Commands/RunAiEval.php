@@ -110,6 +110,8 @@ class RunAiEval extends Command
                 'repeated_question_rate' => null,
                 'cross_tenant_leakage' => null,
             ],
+            'by_category_metrics' => $stageResult['by_category_metrics'] ?? [],
+            'failures' => $stageResult['failures'] ?? [],
             'cost_estimate_per_4turn_conversation' => $stageResult['cost_estimate_per_4turn_conversation'] ?? null,
         ];
 
