@@ -96,6 +96,19 @@ class ReplyValidator
         // 3. Tenant ownership check on all tool traces
         $allowedNumbers = $this->extractAllowedNumbers($toolTraces, $businessId, $violations);
 
+        // Allow customer-stated budget figure (e.g. "2000 takar moddhe") when NOT a bargain floor check
+        $hasNegotiation = false;
+        foreach ($toolTraces as $t) {
+            if (($t['tool'] ?? '') === 'QuoteNegotiationTool') {
+                $hasNegotiation = true;
+                break;
+            }
+        }
+        $budgetEntity = $understanding['entities']['budget'] ?? null;
+        if (! $hasNegotiation && is_numeric($budgetEntity) && (float) $budgetEntity > 0) {
+            $allowedNumbers[] = (float) $budgetEntity;
+        }
+
         // 4. Monetary figure grounding (via AiGuardService::extractFigures)
         $replyFigures = $this->guard->extractFigures($trimmed);
         if ($replyFigures !== []) {
@@ -227,6 +240,12 @@ class ReplyValidator
                     }
                 }
             } elseif ($tool === 'SearchProductsTool') {
+                if (isset($res['max_price']) && is_numeric($res['max_price'])) {
+                    $nums[] = (float) $res['max_price'];
+                }
+                if (isset($res['min_price']) && is_numeric($res['min_price'])) {
+                    $nums[] = (float) $res['min_price'];
+                }
                 foreach ((array) ($res['products'] ?? []) as $p) {
                     foreach (['price', 'effective_price'] as $k) {
                         if (isset($p[$k]) && is_numeric($p[$k])) {

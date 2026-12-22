@@ -751,7 +751,7 @@ class AiPipelineOrchestrator
         if (in_array($r, ['no_data', 'missing_data', 'not_found'], true)) {
             return 'no_data';
         }
-        if (in_array($r, ['angry', 'complaint', 'refund', 'legal_threat', 'payment_proof', 'human_request', 'zero_points', 'voice_transcription_failed'], true)) {
+        if (in_array($r, ['angry', 'complaint', 'refund', 'legal_threat', 'payment_proof', 'human_request', 'customer_requested', 'zero_points', 'voice_transcription_failed'], true)) {
             return 'policy_handoff';
         }
         foreach ($toolTraces as $tr) {
@@ -885,6 +885,22 @@ class AiPipelineOrchestrator
                 'product_id' => $primaryProductId,
                 'variant' => trim(implode(' ', array_filter([$entities['size'] ?? null, $entities['color'] ?? null]))),
                 'quantity' => is_numeric($entities['quantity'] ?? null) ? max(1, (int) $entities['quantity']) : 1,
+            ]);
+        }
+
+        $budgetNum = is_numeric($entities['budget'] ?? null) && (float) $entities['budget'] > 0
+            ? (float) $entities['budget']
+            : null;
+        if ($primaryProductId === null && $budgetNum !== null) {
+            $traces[] = $this->tools->execute('SearchProductsTool', $biz, [
+                'query' => '',
+                'max_price' => $budgetNum,
+                'limit' => 5,
+            ]);
+        } elseif ($primaryProductId === null && $candidateIds === [] && array_intersect($intents, ['browse', 'gift', 'product_recommendation', 'general_question']) !== []) {
+            $traces[] = $this->tools->execute('SearchProductsTool', $biz, [
+                'query' => '',
+                'limit' => 5,
             ]);
         }
 

@@ -61,7 +61,7 @@ class ReplyGenerator
         ?string $validatorCritique = null,
     ): array {
         $biz = (int) $conversation->business_id;
-        $promptVersion = $this->prompts->load('reply_generator', 'v2');
+        $promptVersion = $this->prompts->load('reply_generator', 'v3');
         $taskSlot = $this->selectTaskSlot($understanding);
 
         $toolTraces = $initialToolTraces;
