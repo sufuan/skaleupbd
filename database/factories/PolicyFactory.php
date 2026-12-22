@@ -16,7 +16,7 @@ class PolicyFactory extends Factory
         return [
             'business_id' => fn () => Business::create([
                 'name' => fake()->company(),
-                'public_id' => 'shop-' . uniqid(),
+                'public_id' => 'shop-'.uniqid(),
                 'status' => 'approved',
             ])->id,
             'type' => 'delivery',

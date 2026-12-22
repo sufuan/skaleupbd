@@ -44,7 +44,7 @@ class AiConfigService
         $task = in_array($taskType, self::VALID_TASKS, true) ? $taskType : 'light';
         $int = $this->integration();
 
-        return trim((string) ($int[$task . '_model'] ?? ''));
+        return trim((string) ($int[$task.'_model'] ?? ''));
     }
 
     public function fallbackFor(string $taskType): string
@@ -52,7 +52,7 @@ class AiConfigService
         $task = in_array($taskType, self::VALID_TASKS, true) ? $taskType : 'light';
         $int = $this->integration();
 
-        return trim((string) ($int[$task . '_fallback'] ?? ''));
+        return trim((string) ($int[$task.'_fallback'] ?? ''));
     }
 
     /** Single canonical embedding model configured in Admin Settings. */
@@ -83,7 +83,7 @@ class AiConfigService
     public function apiKey(string $provider): ?string
     {
         $int = $this->integration();
-        $enc = $int[$provider . '_key_enc'] ?? null;
+        $enc = $int[$provider.'_key_enc'] ?? null;
         if ($enc) {
             try {
                 $key = trim(Crypt::decryptString((string) $enc));
@@ -95,9 +95,9 @@ class AiConfigService
         }
 
         $legacy = $this->settings->get('ai.talker', []);
-        if (is_array($legacy) && ! empty($legacy[$provider . '_key_enc'])) {
+        if (is_array($legacy) && ! empty($legacy[$provider.'_key_enc'])) {
             try {
-                $key = trim(Crypt::decryptString((string) $legacy[$provider . '_key_enc']));
+                $key = trim(Crypt::decryptString((string) $legacy[$provider.'_key_enc']));
                 if ($key !== '') {
                     return $key;
                 }

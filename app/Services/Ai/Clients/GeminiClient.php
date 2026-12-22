@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Http;
 class GeminiClient
 {
     private const INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+
     private const MODELS_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
     public function __construct(private readonly AiConfigService $config) {}
@@ -33,7 +34,7 @@ class GeminiClient
         }
 
         $input = $request->systemPrompt !== null && trim($request->systemPrompt) !== ''
-            ? $request->systemPrompt . "\n\n" . $request->prompt
+            ? $request->systemPrompt."\n\n".$request->prompt
             : $request->prompt;
 
         $payload = [
@@ -56,7 +57,7 @@ class GeminiClient
 
         $latency = $this->elapsedMs($started);
         if (! $res->successful()) {
-            return LLMResponse::failure('gemini', $model, 'http_' . $res->status(), $latency, $fallbackUsed);
+            return LLMResponse::failure('gemini', $model, 'http_'.$res->status(), $latency, $fallbackUsed);
         }
 
         $body = (array) $res->json();
@@ -84,7 +85,7 @@ class GeminiClient
         }
 
         $promptText = $request->systemPrompt !== null && trim($request->systemPrompt) !== ''
-            ? $request->systemPrompt . "\n\n" . $request->prompt
+            ? $request->systemPrompt."\n\n".$request->prompt
             : $request->prompt;
 
         $payload = [
@@ -100,7 +101,7 @@ class GeminiClient
             ],
         ];
 
-        $url = self::MODELS_BASE . '/' . rawurlencode($model) . ':generateContent';
+        $url = self::MODELS_BASE.'/'.rawurlencode($model).':generateContent';
 
         try {
             $res = Http::timeout(30)
@@ -113,7 +114,7 @@ class GeminiClient
 
         $latency = $this->elapsedMs($started);
         if (! $res->successful()) {
-            return LLMResponse::failure('gemini', $model, 'http_' . $res->status(), $latency, $fallbackUsed);
+            return LLMResponse::failure('gemini', $model, 'http_'.$res->status(), $latency, $fallbackUsed);
         }
 
         $body = (array) $res->json();
@@ -141,14 +142,14 @@ class GeminiClient
             return EmbeddingResponse::failure($model, 'missing_embedding_model');
         }
 
-        $url = self::MODELS_BASE . '/' . rawurlencode($model) . ':embedContent';
+        $url = self::MODELS_BASE.'/'.rawurlencode($model).':embedContent';
 
         try {
             $res = Http::timeout(15)
                 ->withHeaders(['x-goog-api-key' => $key])
                 ->acceptJson()
                 ->post($url, [
-                    'model' => 'models/' . $model,
+                    'model' => 'models/'.$model,
                     'content' => ['parts' => [['text' => $text]]],
                 ]);
         } catch (\Throwable) {
@@ -157,7 +158,7 @@ class GeminiClient
 
         $latency = $this->elapsedMs($started);
         if (! $res->successful()) {
-            return EmbeddingResponse::failure($model, 'http_' . $res->status(), $latency);
+            return EmbeddingResponse::failure($model, 'http_'.$res->status(), $latency);
         }
 
         $values = $res->json('embedding.values');

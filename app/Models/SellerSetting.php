@@ -12,7 +12,9 @@ class SellerSetting extends Model
     use HasFactory;
 
     public const PIPELINE_LEGACY = 'legacy';
+
     public const PIPELINE_SHADOW = 'shadow';
+
     public const PIPELINE_AI_FIRST = 'ai_first';
 
     public const PIPELINE_MODES = [

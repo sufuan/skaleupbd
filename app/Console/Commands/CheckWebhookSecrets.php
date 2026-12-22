@@ -84,10 +84,10 @@ class CheckWebhookSecrets extends Command
         }
 
         $this->info('Webhook Secret Audit (read-only — no secret values shown)');
-        $this->line('Environment: ' . $summary['environment']);
-        $this->line('Global Meta App Secret (meta.app_secret_enc): ' . $summary['global_meta_secret']);
-        $this->line('Global Zernio Webhook Secret (zernio.webhook_secret_enc): ' . $summary['global_zernio_secret']);
-        $this->line('Live connections checked: ' . $summary['live_connections']);
+        $this->line('Environment: '.$summary['environment']);
+        $this->line('Global Meta App Secret (meta.app_secret_enc): '.$summary['global_meta_secret']);
+        $this->line('Global Zernio Webhook Secret (zernio.webhook_secret_enc): '.$summary['global_zernio_secret']);
+        $this->line('Live connections checked: '.$summary['live_connections']);
 
         if ($rows !== []) {
             $this->table(
@@ -108,7 +108,7 @@ class CheckWebhookSecrets extends Command
         }
 
         if ($unprotected !== []) {
-            $this->warn('UNPROTECTED connections (will receive HTTP 403 in production once fail-closed is active): ' . count($unprotected));
+            $this->warn('UNPROTECTED connections (will receive HTTP 403 in production once fail-closed is active): '.count($unprotected));
         } else {
             $this->info('All live connections have a valid signing secret path.');
         }

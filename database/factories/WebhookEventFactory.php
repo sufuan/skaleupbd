@@ -14,7 +14,7 @@ class WebhookEventFactory extends Factory
     {
         return [
             'provider' => 'zernio',
-            'event_id' => 'evt-' . uniqid(),
+            'event_id' => 'evt-'.uniqid(),
             'event_type' => 'message.received',
             'business_id' => null,
             'payload_enc' => ['event' => 'message.received', 'message' => ['text' => 'dam koto?']],

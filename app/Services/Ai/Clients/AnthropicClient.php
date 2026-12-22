@@ -59,7 +59,7 @@ class AnthropicClient
 
         $latency = $this->elapsedMs($started);
         if (! $res->successful()) {
-            return LLMResponse::failure('claude', $model, 'http_' . $res->status(), $latency, $fallbackUsed);
+            return LLMResponse::failure('claude', $model, 'http_'.$res->status(), $latency, $fallbackUsed);
         }
 
         $body = (array) $res->json();

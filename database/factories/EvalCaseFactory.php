@@ -13,7 +13,7 @@ class EvalCaseFactory extends Factory
     public function definition(): array
     {
         return [
-            'case_key' => 'case-' . uniqid(),
+            'case_key' => 'case-'.uniqid(),
             'category' => 'price',
             'language' => 'banglish',
             'turns_json' => [['role' => 'customer', 'text' => 'dam koto?']],

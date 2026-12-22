@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /**
@@ -27,10 +28,10 @@ class AiPhase1SecurityTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function postMeta(array $payload, string $secret, string $uri = '/api/webhooks/meta'): \Illuminate\Testing\TestResponse
+    private function postMeta(array $payload, string $secret, string $uri = '/api/webhooks/meta'): TestResponse
     {
         $json = json_encode($payload);
-        $sig = $secret !== '' ? 'sha256=' . hash_hmac('sha256', $json, $secret) : '';
+        $sig = $secret !== '' ? 'sha256='.hash_hmac('sha256', $json, $secret) : '';
 
         return $this->call('POST', $uri, [], [], [], [
             'CONTENT_TYPE' => 'application/json',
@@ -42,14 +43,14 @@ class AiPhase1SecurityTest extends TestCase
     {
         $biz = Business::create([
             'name' => $name,
-            'public_id' => 'shop-' . uniqid(),
+            'public_id' => 'shop-'.uniqid(),
             'status' => 'approved',
         ]);
         ChannelConnection::create([
             'business_id' => $biz->id,
             'channel' => 'facebook',
             'external_id' => $pageId,
-            'display_name' => $name . ' Page',
+            'display_name' => $name.' Page',
             'status' => 'connected',
             'app_secret_enc' => $appSecret !== null ? MetaGraphService::encrypt($appSecret) : null,
         ]);

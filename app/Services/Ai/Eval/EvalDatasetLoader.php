@@ -12,6 +12,7 @@ use RuntimeException;
 class EvalDatasetLoader
 {
     public const REQUIRED_TOP_KEYS = ['case_key', 'category', 'language', 'turns', 'expected'];
+
     public const REQUIRED_EXPECTED_KEYS = ['intent', 'action', 'language'];
 
     /**
@@ -28,7 +29,7 @@ class EvalDatasetLoader
         $errors = [];
         $seenKeys = [];
 
-        foreach (File::glob($path . DIRECTORY_SEPARATOR . '*.jsonl') as $file) {
+        foreach (File::glob($path.DIRECTORY_SEPARATOR.'*.jsonl') as $file) {
             $lines = preg_split("/\r\n|\n|\r/", (string) File::get($file));
             foreach ($lines as $idx => $rawLine) {
                 $line = trim($rawLine);
@@ -38,19 +39,22 @@ class EvalDatasetLoader
                 $lineNo = $idx + 1;
                 $decoded = json_decode($line, true);
                 if (! is_array($decoded)) {
-                    $errors[] = basename($file) . ":{$lineNo} invalid JSON";
+                    $errors[] = basename($file).":{$lineNo} invalid JSON";
+
                     continue;
                 }
 
-                $lineErrors = $this->validateCase($decoded, basename($file) . ":{$lineNo}");
+                $lineErrors = $this->validateCase($decoded, basename($file).":{$lineNo}");
                 if ($lineErrors !== []) {
                     $errors = array_merge($errors, $lineErrors);
+
                     continue;
                 }
 
                 $key = (string) $decoded['case_key'];
                 if (isset($seenKeys[$key])) {
-                    $errors[] = basename($file) . ":{$lineNo} duplicate case_key '{$key}'";
+                    $errors[] = basename($file).":{$lineNo} duplicate case_key '{$key}'";
+
                     continue;
                 }
                 $seenKeys[$key] = true;
@@ -89,7 +93,7 @@ class EvalDatasetLoader
     }
 
     /**
-     * @param array<string, mixed> $case
+     * @param  array<string, mixed>  $case
      * @return list<string>
      */
     private function validateCase(array $case, string $ref): array

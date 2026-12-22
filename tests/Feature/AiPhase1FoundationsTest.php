@@ -46,7 +46,7 @@ class AiPhase1FoundationsTest extends TestCase
     {
         return Business::create([
             'name' => $name,
-            'public_id' => 'shop-' . uniqid(),
+            'public_id' => 'shop-'.uniqid(),
             'status' => 'approved',
         ]);
     }
