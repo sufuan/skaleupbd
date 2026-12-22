@@ -34,16 +34,16 @@ Route::post('/locale/{locale}', [LocaleController::class, 'switch'])
 Route::redirect('/login', '/admin/login')->name('login.redirect');
 Route::redirect('/messages', '/messages/inbox')->name('messages.redirect');
 
-// Local-only one-click dev login (owner's Laragon). 404s unless
-// APP_ENV=local and the host is localhost/127.0.0.1, so it is inert
-// on simulation and production. Inline closure (no new class) so it
-// works right after git pull, no composer dump-autoload needed.
-// (Re)creates the seeded test account exactly as the seeders do, so
-// a drifted local password can never break the login buttons again.
+// One-click dev login (owner's Laragon + simulation). Host allowlist
+// only: localhost/127.0.0.1 or simulation.scalenowbd.com — 404s on
+// production scalenowbd.com and every other host, whatever APP_ENV
+// says. Inline closure (no new class) so it works right after git
+// pull, no composer dump-autoload needed. (Re)creates the seeded
+// test account exactly as the seeders do, so a drifted password can
+// never break the login buttons again.
 Route::get('/dev-login/{role}', function (\Illuminate\Http\Request $request, string $role) {
     abort_unless(
-        app()->environment('local')
-            && in_array($request->getHost(), ['localhost', '127.0.0.1'], true),
+        in_array($request->getHost(), ['localhost', '127.0.0.1', 'simulation.scalenowbd.com'], true),
         404
     );
 
