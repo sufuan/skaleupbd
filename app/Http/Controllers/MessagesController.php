@@ -90,6 +90,50 @@ class MessagesController extends Controller
         $allRules = \App\Models\AiRule::where('business_id', $biz)->get(['id', 'name']);
         $ruleNameMap = $allRules->pluck('name', 'id')->all();
 
+        $activeHandoffsByConv = collect();
+        $handoffQueue = [];
+        try {
+            $openHandoffs = \App\Models\Handoff::forBusiness($biz)
+                ->whereIn('status', ['open', 'claimed'])
+                ->orderByRaw("CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END ASC")
+                ->orderByRaw('CASE WHEN sla_due_at IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('sla_due_at')
+                ->orderBy('id')
+                ->limit(100)
+                ->get();
+
+            if ($openHandoffs->isNotEmpty()) {
+                $openHandoffs->load('conversation:id,customer_name,channel,customer_phone,needs_human');
+                $claimantIds = $openHandoffs->pluck('claimed_by')->filter()->unique()->all();
+                $claimantNames = $claimantIds !== []
+                    ? \App\Models\User::whereIn('id', $claimantIds)->pluck('name', 'id')->all()
+                    : [];
+                $handoffConvIds = $openHandoffs->pluck('conversation_id')->filter()->unique()->all();
+                $handoffLastIn = $handoffConvIds !== []
+                    ? ChatMessage::whereIn('id', function ($q) use ($handoffConvIds) {
+                        $q->selectRaw('MAX(id)')->from('chat_messages')
+                            ->whereIn('conversation_id', $handoffConvIds)
+                            ->where('direction', 'in')
+                            ->groupBy('conversation_id');
+                    })->get()->keyBy('conversation_id')
+                    : collect();
+
+                foreach ($openHandoffs as $h) {
+                    $formatted = $this->formatHandoffRow(
+                        $h,
+                        $h->conversation,
+                        $h->claimed_by ? ($claimantNames[$h->claimed_by] ?? null) : null,
+                        $handoffLastIn->get($h->conversation_id)?->body,
+                    );
+                    $handoffQueue[] = $formatted;
+                    if (! $activeHandoffsByConv->has($h->conversation_id)) {
+                        $activeHandoffsByConv->put($h->conversation_id, $formatted);
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
+
         $selected = null;
         $selId = (int) $request->query('c', 0);
         $sel = $selId
@@ -151,20 +195,10 @@ class MessagesController extends Controller
                 ->orderBy('name')->get(['id', 'name'])
                 ->map(fn ($u) => ['id' => (int) $u->id, 'name' => (string) $u->name])->all();
 
-            $activeHandoff = null;
-            if (\App\Services\Ai\SchemaGuard::hasTable('handoffs')) {
-                $hRow = \App\Models\Handoff::forBusiness($biz)
-                    ->where('conversation_id', $sel->id)
-                    ->whereIn('status', ['open', 'claimed'])
-                    ->latest('id')
-                    ->first();
-                if ($hRow) {
-                    $activeHandoff = $this->formatHandoffRow($hRow, $sel);
-                }
-            }
+            $activeHandoff = $activeHandoffsByConv->get($sel->id);
 
             $summaryPayload = null;
-            if (\App\Services\Ai\SchemaGuard::hasTable('conversation_summaries')) {
+            try {
                 $sumRow = \App\Models\ConversationSummary::forBusiness($biz)
                     ->where('conversation_id', $sel->id)
                     ->first();
@@ -178,9 +212,11 @@ class MessagesController extends Controller
                         'updated_at' => $sumRow->updated_at ? DhakaTime::fmt($sumRow->updated_at, 'd M, h:i A') : null,
                     ];
                 }
+            } catch (\Throwable) {
             }
 
-            $aiRunTrace = $this->buildAiRunTrace($biz, $sel, $isPlatformAdmin);
+            $aiRunTrace = $this->buildAiRunTrace($biz, $sel, $isPlatformAdmin, $product);
+            $selAttrs = $sel->getAttributes();
 
             $selected = [
                 'id' => $sel->id,
@@ -189,9 +225,7 @@ class MessagesController extends Controller
                 'customer_phone' => $sel->customer_phone,
                 'customer_address' => $sel->customer_address,
                 'ai_paused' => (bool) $sel->ai_paused,
-                'ai_mode_override' => \App\Services\Ai\SchemaGuard::hasColumn('conversations', 'ai_mode_override')
-                    ? ($sel->ai_mode_override ?: null)
-                    : null,
+                'ai_mode_override' => ! empty($selAttrs['ai_mode_override']) ? (string) $selAttrs['ai_mode_override'] : null,
                 'needs_human' => (bool) $sel->needs_human || $activeHandoff !== null,
                 'handoff' => $activeHandoff,
                 'summary' => $summaryPayload,
@@ -238,7 +272,7 @@ class MessagesController extends Controller
                     // The provider's OWN refusal text (Meta or Zernio),
                     // so a failed send says why, not just that it failed.
                     'send_error' => $m->meta['send_error'] ?? null,
-                    'delivery_status' => (\App\Services\Ai\SchemaGuard::hasColumn('chat_messages', 'delivery_status') ? $m->delivery_status : null)
+                    'delivery_status' => ($m->getAttributes()['delivery_status'] ?? null)
                         ?? ($m->meta['delivery_status'] ?? null),
                     'reaction' => $m->meta['customer_reaction'] ?? null,
                     'model' => $m->meta['talker_model'] ?? null,
@@ -318,47 +352,6 @@ class MessagesController extends Controller
             ->get(['id', 'name', 'sku'])->keyBy('id');
         $chatPhones = Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])
             ->whereNotNull('customer_phone')->distinct()->pluck('customer_phone')->flip()->all();
-
-        $activeHandoffsByConv = collect();
-        $handoffQueue = [];
-        if (\App\Services\Ai\SchemaGuard::hasTable('handoffs')) {
-            $openHandoffs = \App\Models\Handoff::forBusiness($biz)
-                ->whereIn('status', ['open', 'claimed'])
-                ->with('conversation:id,customer_name,channel,customer_phone,needs_human')
-                ->orderByRaw("CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END ASC")
-                ->orderByRaw('CASE WHEN sla_due_at IS NULL THEN 1 ELSE 0 END ASC')
-                ->orderBy('sla_due_at')
-                ->orderBy('id')
-                ->limit(100)
-                ->get();
-
-            $claimantIds = $openHandoffs->pluck('claimed_by')->filter()->unique()->all();
-            $claimantNames = $claimantIds !== []
-                ? \App\Models\User::whereIn('id', $claimantIds)->pluck('name', 'id')->all()
-                : [];
-            $handoffConvIds = $openHandoffs->pluck('conversation_id')->filter()->unique()->all();
-            $handoffLastIn = $handoffConvIds !== []
-                ? ChatMessage::whereIn('id', function ($q) use ($handoffConvIds) {
-                    $q->selectRaw('MAX(id)')->from('chat_messages')
-                        ->whereIn('conversation_id', $handoffConvIds)
-                        ->where('direction', 'in')
-                        ->groupBy('conversation_id');
-                })->get()->keyBy('conversation_id')
-                : collect();
-
-            foreach ($openHandoffs as $h) {
-                $formatted = $this->formatHandoffRow(
-                    $h,
-                    $h->conversation,
-                    $h->claimed_by ? ($claimantNames[$h->claimed_by] ?? null) : null,
-                    $handoffLastIn->get($h->conversation_id)?->body,
-                );
-                $handoffQueue[] = $formatted;
-                if (! $activeHandoffsByConv->has($h->conversation_id)) {
-                    $activeHandoffsByConv->put($h->conversation_id, $formatted);
-                }
-            }
-        }
 
         $list = $conversations->map(function ($c) use ($lastByConv, $draftConvs, $aiConvs, $listProducts, $chatPhones, $activeHandoffsByConv) {
             $last = $lastByConv->get($c->id);
@@ -467,15 +460,16 @@ class MessagesController extends Controller
     }
 
     /** @return array<string, mixed>|null */
-    private function buildAiRunTrace(int $biz, Conversation $sel, bool $fullAccess): ?array
+    private function buildAiRunTrace(int $biz, Conversation $sel, bool $fullAccess, ?Product $loadedProduct = null): ?array
     {
-        if (! \App\Services\Ai\SchemaGuard::hasTable('ai_runs')) {
+        try {
+            $run = \App\Models\AiRun::forBusiness($biz)
+                ->where('conversation_id', $sel->id)
+                ->latest('id')
+                ->first();
+        } catch (\Throwable) {
             return null;
         }
-        $run = \App\Models\AiRun::forBusiness($biz)
-            ->where('conversation_id', $sel->id)
-            ->latest('id')
-            ->first();
         if (! $run) {
             return null;
         }
@@ -489,7 +483,11 @@ class MessagesController extends Controller
         ))));
 
         $resolvedProdId = $u['resolved_product_id'] ?? ($v['product_resolution']['resolved_product_id'] ?? null);
-        $prodName = $resolvedProdId ? Product::where('business_id', $biz)->whereKey((int) $resolvedProdId)->value('name') : null;
+        $prodName = $resolvedProdId
+            ? ($loadedProduct && (int) $loadedProduct->id === (int) $resolvedProdId
+                ? $loadedProduct->name
+                : Product::where('business_id', $biz)->whereKey((int) $resolvedProdId)->value('name'))
+            : null;
         $handoffReason = $v['policy']['reason'] ?? ($v['skip_reason'] ?? null);
 
         $simple = [
