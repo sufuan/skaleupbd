@@ -362,7 +362,8 @@ class ProductResolver
     private function extractMeaningfulTokens(string $text): array
     {
         $lower = mb_strtolower($text, 'UTF-8');
-        $raw = preg_split('/[^\p{L}\p{N}]+/u', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        // Include \p{M} (Unicode combining marks) so Bangla vowel matras (া ি ী ু ূ ে ৈ ো ৌ) and hasanta (্) are NEVER split!
+        $raw = preg_split('/[^\p{L}\p{M}\p{N}]+/u', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $suffixes = (array) config('ai_banglish.bangla_suffixes', []);
         $aliases = (array) config('ai_banglish.token_aliases', []);
         $stopMap = array_flip(self::GENERIC_STOP_WORDS);

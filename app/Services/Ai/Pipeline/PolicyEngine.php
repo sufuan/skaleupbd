@@ -153,8 +153,13 @@ class PolicyEngine
         $sentiment = strtolower((string) ($understanding['sentiment'] ?? 'calm'));
         $entities = (array) ($understanding['entities'] ?? []);
 
-        // 2. Spam / abuse detected by understanding -> silence only
-        if (in_array('spam_abuse', $intents, true) || in_array('spam', $riskFlags, true) || in_array('abuse', $riskFlags, true)) {
+        // 2. Spam / profanity abuse -> silence ONLY when not a genuine product/shopping prompt-injection probe
+        $hasShoppingIntent = array_intersect($intents, ['price', 'stock', 'size_color', 'delivery', 'payment', 'place_order', 'bargain', 'order_status']) !== [];
+        $hasProductTarget = ! empty($understanding['resolved_product_id']) || ! empty($understanding['candidate_product_ids']);
+        $isPureSpamOrAbuse = (in_array('spam_abuse', $intents, true) || in_array('spam', $riskFlags, true) || in_array('abuse', $riskFlags, true))
+            && ! ($hasShoppingIntent && $hasProductTarget);
+
+        if ($isPureSpamOrAbuse) {
             return array_merge($base, [
                 'action' => 'silence',
                 'reason' => 'spam_or_abuse',

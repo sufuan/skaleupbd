@@ -263,7 +263,8 @@ class HybridRetriever
     public function tokenize(string $text): array
     {
         $lower = mb_strtolower($text, 'UTF-8');
-        $rawTokens = preg_split('/[^\p{L}\p{N}\-]+/u', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        // Include \p{M} so Bengali vowel signs & virama stay attached to their base letters.
+        $rawTokens = preg_split('/[^\p{L}\p{M}\p{N}\-]+/u', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $suffixes = (array) config('ai_banglish.bangla_suffixes', []);
         $aliases = (array) config('ai_banglish.token_aliases', []);
         $stop = ['the', 'and', 'for', 'are', 'you', 'this', 'that', 'with', 'have', 'কি', 'কী', 'এর', 'আর', 'একটা', 'একটি'];

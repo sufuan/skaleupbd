@@ -174,7 +174,7 @@ class EntityEvidenceVerifier
             return $str;
         }
         $tokens = array_values(array_filter(
-            preg_split('/[^\p{L}\p{N}]+/u', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [],
+            preg_split('/[^\p{L}\p{M}\p{N}]+/u', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [],
             fn (string $t) => mb_strlen($t, 'UTF-8') >= 2
         ));
         if ($tokens === []) {

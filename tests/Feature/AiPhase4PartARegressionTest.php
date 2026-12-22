@@ -64,12 +64,12 @@ class AiPhase4PartARegressionTest extends TestCase
             'usd_to_bdt' => 122.0,
         ]);
 
-        // Seed exact Demo-Shop-like catalog: two Cotton Panjabis (1 & 2) + Silk (3).
+        // Seed exact Demo-Shop-like catalog with EMPTY aliases (matching real simulation Demo Shop!).
         $this->panjabi1 = Product::create([
             'business_id' => $this->demoShop->id,
-            'name' => 'Cotton Panjabi Classic White',
+            'name' => 'Cotton Panjabi - White',
             'sku' => 'PNJ-001',
-            'aliases' => 'cotton panjabi, কটন পাঞ্জাবি, পাঞ্জাবি',
+            'aliases' => '',
             'price' => 1250,
             'stock_qty' => 15,
             'reserved_qty' => 2,
@@ -78,13 +78,13 @@ class AiPhase4PartARegressionTest extends TestCase
 
         $this->panjabi2 = Product::create([
             'business_id' => $this->demoShop->id,
-            'name' => 'Cotton Panjabi Premium Navy',
+            'name' => 'Cotton Panjabi - Blue',
             'sku' => 'PNJ-002',
-            'aliases' => 'cotton panjabi, কটন পাঞ্জাবি, পাঞ্জাবি',
-            'price' => 1450,
+            'aliases' => '',
+            'price' => 1250,
             'stock_qty' => 10,
             'reserved_qty' => 1,
-            'short_description' => 'Premium navy combed cotton panjabi.',
+            'short_description' => 'Premium blue combed cotton panjabi.',
         ]);
 
         $this->silk3 = Product::create([
