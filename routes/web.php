@@ -372,6 +372,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/purchases/{purchase}/voucher', [\App\Http\Controllers\PurchaseController::class, 'voucher'])->name('purchases.voucher');
     Route::delete('/purchases/{purchase}', [\App\Http\Controllers\PurchaseController::class, 'destroy'])->name('purchases.destroy');
     Route::get('/suppliers', [\App\Http\Controllers\PurchaseController::class, 'suppliers'])->name('suppliers.index');
+    Route::get('/suppliers/{supplier}', [\App\Http\Controllers\PurchaseController::class, 'supplierShow'])->name('suppliers.show');
     Route::post('/suppliers', [\App\Http\Controllers\PurchaseController::class, 'storeSupplier'])->name('suppliers.store');
     Route::patch('/suppliers/{supplier}', [\App\Http\Controllers\PurchaseController::class, 'updateSupplier'])->name('suppliers.update');
     Route::delete('/suppliers/{supplier}', [\App\Http\Controllers\PurchaseController::class, 'destroySupplier'])->name('suppliers.destroy');
@@ -472,6 +473,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/inventory/products/{product}/variants', [\App\Http\Controllers\InventoryController::class, 'storeVariant'])->name('inventory.variants.store');
     Route::patch('/inventory/variants/{variant}', [\App\Http\Controllers\InventoryController::class, 'updateVariant'])->name('inventory.variants.update');
     Route::delete('/inventory/variants/{variant}', [\App\Http\Controllers\InventoryController::class, 'destroyVariant'])->name('inventory.variants.destroy');
+    Route::get('/inventory/products/{product}/purchase-history', [\App\Http\Controllers\PurchaseController::class, 'productHistory'])->name('inventory.products.purchase-history');
     Route::get('/inventory/ledger', [\App\Http\Controllers\InventoryOpsController::class, 'ledger'])->name('inventory.ledger');
     Route::post('/inventory/reconcile', [\App\Http\Controllers\InventoryOpsController::class, 'reconcile'])->name('inventory.reconcile');
     Route::get('/inventory/branches', [\App\Http\Controllers\InventoryOpsController::class, 'branches'])->name('inventory.branches');

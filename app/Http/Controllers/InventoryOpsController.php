@@ -6,7 +6,9 @@ use App\Models\Branch;
 use App\Models\BranchStock;
 use App\Models\Product;
 use App\Models\StockLedger;
+use App\Models\Purchase;
 use App\Models\StockTransfer;
+use App\Models\Supplier;
 use App\Models\User;
 use App\Models\WarrantyClaim;
 use App\Services\StockService;
@@ -41,6 +43,13 @@ class InventoryOpsController extends Controller
         }
         if ($t = $request->query('type')) {
             $q->where('type', $t);
+        }
+        if ($supplierId = $request->query('supplier')) {
+            // Purchase stock-ins carry reference PUR-{id}; the supplier
+            // lives on that purchase. Filter to those ledger rows only.
+            $refs = Purchase::where('business_id', $biz)->where('supplier_id', (int) $supplierId)
+                ->pluck('id')->map(fn ($id) => 'PUR-' . $id)->all();
+            $q->whereIn('reference', $refs ?: ['PUR-0']);
         }
         if ($d = $request->query('direction')) {
             $q->whereIn('type', $d === 'in'
@@ -111,6 +120,11 @@ class InventoryOpsController extends Controller
         }
         $accuracy = $products->count() ? round($accurate / $products->count() * 100, 1) : 100;
 
+        $purIds = collect($rows->items())->map(fn ($r) => preg_match('/^PUR-(\d+)$/', (string) $r->reference, $m) ? (int) $m[1] : null)->filter()->unique()->all();
+        $supplierByPurchase = Purchase::where('business_id', $biz)->whereIn('id', $purIds ?: [0])
+            ->with('supplier:id,name,phone')->get()
+            ->mapWithKeys(fn ($pur) => [$pur->id => $pur->supplier ? ['id' => $pur->supplier->id, 'name' => $pur->supplier->name, 'phone' => $pur->supplier->phone] : null])->all();
+
         return Inertia::render('Inventory/Ledger', [
             'rows' => $rows->through(fn ($r) => [
                 'id' => $r->id,
@@ -126,6 +140,8 @@ class InventoryOpsController extends Controller
                 'unit_cost' => $r->unit_cost,
                 'value_impact' => $r->value_impact,
                 'reference' => $r->reference,
+                'purchase_id' => preg_match('/^PUR-(\d+)$/', (string) $r->reference, $m) ? (int) $m[1] : null,
+                'supplier' => (preg_match('/^PUR-(\d+)$/', (string) $r->reference, $m) ? ($supplierByPurchase[(int) $m[1]] ?? null) : null),
                 'branch' => $r->branch_id ? Branch::find($r->branch_id)?->name : null,
                 'updated_by' => $r->user?->name,
                 'reason' => $r->reason,
@@ -162,7 +178,8 @@ class InventoryOpsController extends Controller
                 'fast_moving' => StockLedger::where('business_id', $biz)->where('type', 'ship_out')->select('product_id', DB::raw('SUM(qty) as total'))->groupBy('product_id')->having('total', '>=', 10)->count(),
                 'high_adjustments' => StockLedger::where('business_id', $biz)->whereIn('type', ['adjust_in', 'adjust_out'])->select('product_id', DB::raw('COUNT(*) as c'))->groupBy('product_id')->having('c', '>=', 3)->count(),
             ],
-            'filters' => $request->only(['search', 'type', 'direction', 'from', 'to']),
+            'filters' => $request->only(['search', 'type', 'direction', 'from', 'to', 'supplier']),
+            'suppliers' => Supplier::where('business_id', $biz)->orderBy('name')->get(['id', 'name'])->all(),
         ]);
     }
 

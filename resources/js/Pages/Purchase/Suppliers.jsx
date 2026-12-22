@@ -7,6 +7,7 @@ import { EmptyState, Tabs } from '@/Components/UI/DesignSystem';
 import StockBadge from '@/Components/Inventory/StockBadge';
 import { CopyButton } from '@/Pages/Orders/ui';
 import { calcSupplierLedgerSummary } from '@/Pages/Inventory/inventoryHelpers';
+import { Link } from '@inertiajs/react';
 import { PageHead, PayModal, fmt, fmtDate } from './shared';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
@@ -209,7 +210,7 @@ export default function Suppliers({
                                                                     {r.initials}
                                                                 </span>
                                                                 <div>
-                                                                    <div className="font-bold leading-snug">{r.name}</div>
+                                                                    <Link href={`/suppliers/${r.id}`} className="font-bold leading-snug" style={{ color: 'var(--sn-acc)' }}>{r.name}</Link>
                                                                     <div className="text-[11.5px] sn-num" style={{ color: 'var(--mut)' }}>
                                                                         {toLocaleDigits(r.terms_days)}d {t('Terms')}
                                                                         {r.last_purchase ? ` · ${t('Last purchase')}: ${fmtDate(r.last_purchase)}` : ''}
@@ -231,6 +232,7 @@ export default function Suppliers({
                                                         <td className="whitespace-nowrap">{r.overdue > 0 ? <span className="sn-badge bad">{t('Overdue')} {fmt(r.overdue)}</span> : '—'}</td>
                                                         <td>
                                                             <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                                                                <Link href={`/suppliers/${r.id}`} className="sn-btn sm">{t('View')}</Link>
                                                                 {r.due > 0 && <button type="button" className="sn-btn sm pri" onClick={() => setPayFor(r)}>{t('Pay')}</button>}
                                                                 <button type="button" className="sn-btn sm" onClick={() => setFormFor(r)}>{t('Edit')}</button>
                                                                 {!r.has_purchases && <button type="button" className="sn-btn sm is-danger" onClick={() => del(r)}>{t('Delete')}</button>}
@@ -251,7 +253,7 @@ export default function Suppliers({
                                         <div key={r.id} className={`ord-mcard ${r.overdue > 0 ? 'is-st-returned' : r.due > 0 ? 'is-st-pending' : 'is-st-delivered'}`}>
                                             <div className="ord-mcard-head">
                                                 <div>
-                                                    <div className="font-bold text-sm">{r.name}</div>
+                                                    <Link href={`/suppliers/${r.id}`} className="font-bold text-sm" style={{ color: 'var(--sn-acc)' }}>{r.name}</Link>
                                                     <div className="sn-num text-xs" style={{ color: 'var(--mut)' }}>{r.phone || '—'} · {toLocaleDigits(r.terms_days)}d</div>
                                                 </div>
                                                 {r.overdue > 0 && <span className="sn-badge bad">{t('Overdue')} {fmt(r.overdue)}</span>}
@@ -263,6 +265,7 @@ export default function Suppliers({
                                                 </div>
                                             </div>
                                             <div className="ord-mcard-foot">
+                                                <Link href={`/suppliers/${r.id}`} className="sn-btn sm">{t('View')}</Link>
                                                 <button type="button" className="sn-btn sm" onClick={() => setFormFor(r)}>{t('Edit')}</button>
                                                 <div className="flex gap-1.5">
                                                     {r.due > 0 && <button type="button" className="sn-btn sm pri" onClick={() => setPayFor(r)}>{t('Pay')}</button>}
@@ -321,7 +324,7 @@ export default function Suppliers({
                                     <div key={r.id} className={`ord-mcard ${r.stock <= 0 ? 'is-st-returned' : 'is-st-pending'}`}>
                                         <div className="ord-mcard-head">
                                             <div>
-                                                <div className="font-bold text-sm">{r.name}</div>
+                                                <Link href={`/suppliers/${r.id}`} className="font-bold text-sm" style={{ color: 'var(--sn-acc)' }}>{r.name}</Link>
                                                 <div className="inv-mono text-xs" style={{ color: 'var(--mut)' }}>{r.sku}</div>
                                             </div>
                                             <StockBadge item={{ stock_qty: r.stock, available: r.stock, alert_qty: r.alert_qty }} compact />

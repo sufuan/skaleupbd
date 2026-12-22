@@ -793,6 +793,9 @@ export default function Products({
                             {t('Variant')}
                         </button>
                     )}
+                    <button type="button" className="block w-full rounded-lg px-2.5 py-2 text-left font-medium hover:bg-black/5 cursor-pointer" onClick={() => { const id = menu.p.id; setMenu(null); router.visit(`/inventory/products/${id}/purchase-history`); }}>
+                        {t('Purchase History')}
+                    </button>
                     <button type="button" className="block w-full rounded-lg px-2.5 py-2 text-left font-medium hover:bg-black/5 cursor-pointer" onClick={() => { setBarcodeFor(menu.p); setMenu(null); }}>
                         {t('Print Barcode Labels')}
                     </button>

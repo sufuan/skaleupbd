@@ -82,7 +82,9 @@ export default function Show({ purchase = { items: [], payments: [], attachments
                         <b className="text-right">
                             {purchase.kind === 'quick'
                                 ? t('Quick Stock Increase')
-                                : `${purchase.supplier?.name || ''}${purchase.supplier?.phone ? ' · ' + purchase.supplier.phone : ''}`}
+                                : purchase.supplier?.id
+                                    ? <Link href={`/suppliers/${purchase.supplier.id}`} style={{ color: 'var(--sn-acc)' }}>{`${purchase.supplier.name}${purchase.supplier.phone ? ' · ' + purchase.supplier.phone : ''}`}</Link>
+                                    : `${purchase.supplier?.name || ''}${purchase.supplier?.phone ? ' · ' + purchase.supplier.phone : ''}`}
                         </b>
                     </div>
                     <div className="flex justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--line)' }}>
@@ -161,6 +163,24 @@ export default function Show({ purchase = { items: [], payments: [], attachments
                                 </div>
                             </div>
                         ))}
+                    </div>
+                </div>
+
+                <div className="sn-card p-4 space-y-2.5 text-sm">
+                    <div className="flex justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--line)' }}>
+                        <span style={{ color: 'var(--mut)' }}>{t('Subtotal')}</span><b className="sn-num">{fmt(purchase.subtotal ?? purchase.total)}</b>
+                    </div>
+                    <div className="flex justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--line)' }}>
+                        <span style={{ color: 'var(--mut)' }}>{t('Discount')}</span><b className="sn-num">{fmt(purchase.discount || 0)}</b>
+                    </div>
+                    <div className="flex justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--line)' }}>
+                        <span style={{ color: 'var(--mut)' }}>{t('Bill Total')}</span><b className="sn-num">{fmt(purchase.total)}</b>
+                    </div>
+                    <div className="flex justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--line)' }}>
+                        <span style={{ color: 'var(--mut)' }}>{t('Paid')}</span><b className="sn-num" style={{ color: 'var(--ok)' }}>{fmt(purchase.paid)}</b>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                        <span style={{ color: 'var(--mut)' }}>{t('Due Balance')}</span><b className="sn-num" style={{ color: purchase.due > 0 ? 'var(--bad)' : 'var(--ok)' }}>{fmt(purchase.due)}</b>
                     </div>
                 </div>
 

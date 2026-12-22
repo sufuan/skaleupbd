@@ -357,7 +357,9 @@ class PurchaseController extends Controller
             'purchase' => [
                 'id' => $purchase->id, 'date' => $purchase->date->toDateString(),
                 'kind' => $purchase->kind, 'note' => $purchase->note, 'tags' => $purchase->tags,
-                'supplier' => $purchase->supplier ? ['name' => $purchase->supplier->name, 'phone' => $purchase->supplier->phone] : null,
+                'supplier' => $purchase->supplier ? ['id' => $purchase->supplier->id, 'name' => $purchase->supplier->name, 'phone' => $purchase->supplier->phone, 'address' => $purchase->supplier->address] : null,
+                'subtotal' => round((float) $purchase->items->sum(fn (PurchaseItem $i) => $i->lineTotal()), 2),
+                'discount' => round(max(0, (float) $purchase->items->sum(fn (PurchaseItem $i) => $i->lineTotal()) - (float) $purchase->total), 2),
                 'total' => (float) $purchase->total,
                 'paid' => $purchase->paidAmount(),
                 'due' => $purchase->due(),
@@ -585,6 +587,109 @@ class PurchaseController extends Controller
             'reportFrom' => $from, 'reportTo' => $to,
             'accounts' => $this->accounts($biz),
             'today' => $this->today(),
+        ]);
+    }
+
+
+    /** Supplier detail: every product bought from them + money totals. */
+    public function supplierShow(Request $request, Supplier $supplier): Response
+    {
+        $biz = $this->biz($request);
+        abort_unless($supplier->business_id === $biz, 404);
+        $summary = collect($this->svc->supplierSummaries($biz))->firstWhere(fn ($r) => $r['supplier']->id === $supplier->id);
+        $purchases = Purchase::where('business_id', $biz)->where('supplier_id', $supplier->id)->where('kind', 'bill')
+            ->with(['items.product'])->orderByDesc('date')->orderByDesc('id')->get();
+        $items = PurchaseItem::where('business_id', $biz)
+            ->whereIn('purchase_id', $purchases->pluck('id'))->with(['product', 'purchase'])->get();
+        $products = $items->groupBy('product_id')->map(function ($rows) {
+            $prod = $rows->first()->product;
+            $last = $rows->sortByDesc(fn ($i) => $i->purchase->date->timestamp . '-' . $i->id)->first();
+            return [
+                'id' => (int) $rows->first()->product_id,
+                'name' => $prod?->name ?? '', 'sku' => $prod?->sku ?? '',
+                'qty_ordered' => (int) $rows->sum('qty_ordered'),
+                'qty_received' => (int) $rows->sum('qty_received'),
+                'total_cost' => round((float) $rows->sum(fn ($i) => $i->qty_ordered * (float) $i->unit_cost), 2),
+                'last_unit_cost' => (float) $last->unit_cost,
+                'last_date' => $last->purchase->date->toDateString(),
+                'min_unit_cost' => (float) $rows->min('unit_cost'),
+                'max_unit_cost' => (float) $rows->max('unit_cost'),
+                'purchases' => $rows->pluck('purchase_id')->unique()->count(),
+            ];
+        })->sortByDesc('total_cost')->values()->all();
+        $paidAllocated = round((float) PurchasePayment::where('business_id', $biz)->where('supplier_id', $supplier->id)->whereNotNull('purchase_id')->sum('amount'), 2);
+        $credit = round((float) PurchasePayment::where('business_id', $biz)->where('supplier_id', $supplier->id)->whereNull('purchase_id')->sum('amount'), 2);
+
+        return Inertia::render('Purchase/SupplierShow', [
+            'supplier' => [
+                'id' => $supplier->id, 'name' => $supplier->name, 'initials' => $supplier->initials(),
+                'phone' => $supplier->phone, 'email' => $supplier->email, 'address' => $supplier->address,
+                'terms_days' => (int) $supplier->terms_days, 'note' => $supplier->note,
+            ],
+            'stats' => [
+                'purchases' => $purchases->count(),
+                'total_purchased' => round((float) $purchases->sum('total'), 2),
+                'paid' => $paidAllocated, 'credit' => $credit,
+                'due' => $summary['due'] ?? 0,
+                'overdue' => $summary['overdue'] ?? 0,
+                'last_purchase' => $purchases->max('date')?->toDateString(),
+            ],
+            'products' => $products,
+            'purchases' => $purchases->map(fn (Purchase $pur) => [
+                'id' => $pur->id, 'date' => $pur->date->toDateString(),
+                'items' => $pur->items->map(fn (PurchaseItem $i) => $i->product?->name ?? '')->filter()->implode(', '),
+                'total' => (float) $pur->total, 'paid' => $pur->paidAmount(), 'due' => $pur->due(),
+                'status' => $pur->receiveStatus(),
+            ])->all(),
+            'payments' => PurchasePayment::where('business_id', $biz)->where('supplier_id', $supplier->id)
+                ->orderByDesc('date')->orderByDesc('id')->limit(50)->get()
+                ->map(fn (PurchasePayment $pay) => [
+                    'id' => $pay->id, 'date' => $pay->date->toDateString(), 'amount' => (float) $pay->amount,
+                    'purchase_id' => $pay->purchase_id,
+                ])->all(),
+            'accounts' => $this->accounts($biz),
+            'today' => $this->today(),
+        ]);
+    }
+
+    /** Product purchase history: who it was bought from, when, at what cost. */
+    public function productHistory(Request $request, Product $product): Response
+    {
+        $biz = $this->biz($request);
+        abort_unless($product->business_id === $biz, 404);
+        $items = PurchaseItem::where('business_id', $biz)->where('product_id', $product->id)
+            ->with(['purchase.supplier'])->get()
+            ->sortByDesc(fn ($i) => $i->purchase->date->timestamp . '-' . $i->id)->values();
+        $bills = $items->filter(fn ($i) => $i->purchase->kind === 'bill');
+        $last = $items->first();
+
+        return Inertia::render('Inventory/ProductPurchaseHistory', [
+            'product' => [
+                'id' => $product->id, 'name' => $product->name, 'sku' => $product->sku,
+                'image' => $product->imageUrl(), 'stock' => (int) $product->stock_qty,
+                'cost' => (float) $product->cost, 'price' => (float) $product->price,
+            ],
+            'stats' => [
+                'purchases' => $items->pluck('purchase_id')->unique()->count(),
+                'qty_ordered' => (int) $items->sum('qty_ordered'),
+                'qty_received' => (int) $items->sum('qty_received'),
+                'total_cost' => round((float) $items->sum(fn ($i) => $i->qty_ordered * (float) $i->unit_cost), 2),
+                'last_unit_cost' => $last ? (float) $last->unit_cost : null,
+                'last_date' => $last?->purchase->date->toDateString(),
+                'last_supplier' => $last?->purchase->supplier?->name,
+                'min_unit_cost' => $bills->isNotEmpty() ? (float) $bills->min('unit_cost') : null,
+                'max_unit_cost' => $bills->isNotEmpty() ? (float) $bills->max('unit_cost') : null,
+                'suppliers' => $bills->pluck('purchase.supplier_id')->filter()->unique()->count(),
+            ],
+            'rows' => $items->map(fn (PurchaseItem $i) => [
+                'id' => $i->id, 'purchase_id' => $i->purchase_id,
+                'date' => $i->purchase->date->toDateString(),
+                'kind' => $i->purchase->kind,
+                'supplier' => $i->purchase->supplier ? ['id' => $i->purchase->supplier->id, 'name' => $i->purchase->supplier->name, 'phone' => $i->purchase->supplier->phone] : null,
+                'qty_ordered' => $i->qty_ordered, 'qty_received' => $i->qty_received, 'qty_damaged' => $i->qty_damaged,
+                'unit_cost' => (float) $i->unit_cost, 'line_total' => $i->lineTotal(),
+                'status' => $i->purchase->receiveStatus(),
+            ])->all(),
         ]);
     }
 

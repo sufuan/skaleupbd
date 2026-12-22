@@ -4801,5 +4801,13 @@
     "AI Governance Audit Log": "AI পরিচালনা অডিট লগ",
     "No AI governance changes logged yet.": "এখনো কোনো AI পরিচালনা পরিবর্তন লগ হয়নি।",
     "Knowledge & Shop Policies": "নলেজ ও দোকানের নীতিমালা",
-    "AI Integration & Pipeline Controls": "AI ইন্টিগ্রেশন ও পাইপলাইন নিয়ন্ত্রণ"
+    "AI Integration & Pipeline Controls": "AI ইন্টিগ্রেশন ও পাইপলাইন নিয়ন্ত্রণ",
+    "Purchase History": "কেনার ইতিহাস",
+    "Products bought from this supplier": "এই supplier-এর কাছ থেকে কেনা product",
+    "No purchases from this supplier yet.": "এই supplier-এর কাছ থেকে এখনো কেনা হয়নি।",
+    "This product has not been purchased yet.": "এই product এখনো কেনা হয়নি।",
+    "Last unit cost": "শেষ কেনার দাম",
+    "Lowest": "সবচেয়ে কম",
+    "Highest": "সবচেয়ে বেশি",
+    "Weighted Avg Cost": "গড় কেনার দাম"
 }

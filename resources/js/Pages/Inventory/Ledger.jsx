@@ -41,14 +41,16 @@ export default function Ledger({
     insights = {},
     filters = {},
     products = [],
+    suppliers = [],
 }) {
     const [tab, setTab] = useState('Stock Ledger');
     const [search, setSearch] = useState(filters.search || '');
     const [type, setType] = useState(filters.type || '');
     const [direction, setDirection] = useState(filters.direction || '');
+    const [supplier, setSupplier] = useState(filters.supplier || '');
     const [adjustOpen, setAdjustOpen] = useState(false);
 
-    const apply = (extra = {}) => router.get('/inventory/ledger', { search, type, direction, ...extra }, { preserveState: true });
+    const apply = (extra = {}) => router.get('/inventory/ledger', { search, type, direction, supplier, ...extra }, { preserveState: true });
     const exportCsv = () => {
         const csv = ['Date,Product,SKU,Type,Direction,Qty,Previous,New,Unit Cost,Value Impact,Reference', ...(rows.data || []).map((r) => [r.created_at, '"' + (r.product?.name || '') + '"', r.product?.sku || '', r.type, r.direction, r.qty, r.prev_stock, r.new_stock, r.unit_cost, r.value_impact, r.reference].join(','))].join('\n');
         const a = document.createElement('a');
@@ -151,6 +153,10 @@ export default function Ledger({
                                 <option value="in">{t('In')}</option>
                                 <option value="out">{t('Out')}</option>
                             </select>
+                            <select className="sn-select sm:w-48" value={supplier} onChange={(e) => { setSupplier(e.target.value); apply({ supplier: e.target.value }); }}>
+                                <option value="">{t('All suppliers')}</option>
+                                {(suppliers || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                            </select>
                             <button type="button" className="sn-btn" onClick={() => apply()}>{t('Filter')}</button>
                         </div>
 
@@ -167,7 +173,7 @@ export default function Ledger({
                                                 <table className="sn-table whitespace-nowrap">
                                                     <thead>
                                                         <tr>
-                                                            {[t('Date & Time'), t('Image'), t('Product'), t('SKU'), t('Movement Type'), t('Direction'), t('Qty'), t('Previous Stock'), t('New Stock'), t('Unit Cost'), t('Value Impact'), t('Reference'), t('Warehouse'), t('Updated By'), t('Reason'), t('Note'), t('Status')].map((h) => (
+                                                            {[t('Date & Time'), t('Image'), t('Product'), t('SKU'), t('Movement Type'), t('Direction'), t('Qty'), t('Previous Stock'), t('New Stock'), t('Unit Cost'), t('Value Impact'), t('Reference'), t('Supplier'), t('Warehouse'), t('Updated By'), t('Reason'), t('Note'), t('Status')].map((h) => (
                                                                 <th key={h}>{h}</th>
                                                             ))}
                                                         </tr>
@@ -203,6 +209,7 @@ export default function Ledger({
                                                                             {r.reference && <CopyButton value={r.reference} compact />}
                                                                         </div>
                                                                     </td>
+                                                                    <td className="text-xs">{r.supplier ? r.supplier.name : '—'}</td>
                                                                     <td className="text-xs">{r.branch || '—'}</td>
                                                                     <td className="text-xs">{r.updated_by || '—'}</td>
                                                                     <td className="text-xs">{r.reason || '—'}</td>

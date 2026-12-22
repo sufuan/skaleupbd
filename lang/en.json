@@ -4392,5 +4392,13 @@
     "TikTok official account setup guide": "TikTok official account setup guide",
     "Count synced Meta spend in Finance": "Count synced Meta spend in Finance",
     "Your choice. On means synced Meta spend lowers Finance profit at your USD rate, never counted twice with hand-recorded Meta spend. Off keeps it on the Ads pages only.": "Your choice. On means synced Meta spend lowers Finance profit at your USD rate, never counted twice with hand-recorded Meta spend. Off keeps it on the Ads pages only.",
-    "USD rate is yours to set - the rate you bought your dollars at. It converts a USD-billed Meta account into taka. Turning the account off stops its spend counting here.": "USD rate is yours to set - the rate you bought your dollars at. It converts a USD-billed Meta account into taka. Turning the account off stops its spend counting here."
+    "USD rate is yours to set - the rate you bought your dollars at. It converts a USD-billed Meta account into taka. Turning the account off stops its spend counting here.": "USD rate is yours to set - the rate you bought your dollars at. It converts a USD-billed Meta account into taka. Turning the account off stops its spend counting here.",
+    "Purchase History": "Purchase History",
+    "Products bought from this supplier": "Products bought from this supplier",
+    "No purchases from this supplier yet.": "No purchases from this supplier yet.",
+    "This product has not been purchased yet.": "This product has not been purchased yet.",
+    "Last unit cost": "Last unit cost",
+    "Lowest": "Lowest",
+    "Highest": "Highest",
+    "Weighted Avg Cost": "Weighted Avg Cost"
 }
