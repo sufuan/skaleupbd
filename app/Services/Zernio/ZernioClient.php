@@ -293,8 +293,8 @@ class ZernioClient
                 'business_id' => null,
                 'kind' => 'zernio_billing_blocked',
                 'title' => 'Zernio Billing Blocked (HTTP 402)',
-                'body' => 'Zernio returned 402 Payment Required. All Zernio API calls are paused to prevent failures. Please update Zernio billing/card and resume in Settings -> AI Integration.',
-                'link' => '/settings?group=platform_ai',
+                'body' => 'Zernio returned 402 Payment Required. All Zernio API calls are paused to prevent failures. Please update Zernio billing/card and resume in Settings -> API Connection -> Messaging Channels.',
+                'link' => '/settings?group=api&tab=channels',
             ]);
         }
     }

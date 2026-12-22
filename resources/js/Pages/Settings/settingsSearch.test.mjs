@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    buildSettingsSearchIndex,
+    searchSettingsIndex,
+} from './settingsSearch.js';
+
+test('platform admin search finds Zernio Messenger Transport by English, Bangla, and Banglish queries', () => {
+    const adminIndex = buildSettingsSearchIndex({ mode: 'platform_admin' });
+
+    const queries = [
+        'Zernio',
+        'Max connected',
+        'Max connected accounts',
+        'Seller Self-Connect',
+        'seller self connect',
+        'Messenger Transport',
+        'মেসেঞ্জার',
+        'ফেসবুক পেজ',
+        'সংযোগ',
+    ];
+
+    for (const q of queries) {
+        const hits = searchSettingsIndex(adminIndex, q);
+        const zernioHit = hits.find((h) => h.targetId === 'admin-zernio-transport-card');
+        assert.ok(zernioHit, `Expected admin search for "${q}" to match Zernio Messenger Transport`);
+        assert.equal(zernioHit.gid, 'api');
+        assert.equal(zernioHit.tid, 'channels');
+        assert.equal(zernioHit.adminOnly, true);
+    }
+});
+
+test('normal seller index strictly excludes all admin-only entries including Zernio transport', () => {
+    const sellerIndex = buildSettingsSearchIndex({ mode: 'seller' });
+
+    assert.equal(sellerIndex.some((item) => item.adminOnly), false);
+
+    for (const adminQuery of ['Zernio', 'Max connected', 'Seller Self-Connect', 'Zernio Messenger Transport']) {
+        const hits = searchSettingsIndex(sellerIndex, adminQuery);
+        assert.equal(hits.length, 0, `Seller search must NOT return admin-only result for "${adminQuery}"`);
+    }
+});
+
+test('seller and view-as-seller search finds Facebook Page (Messenger) / Marketing Connector', () => {
+    for (const mode of ['seller', 'view_as_seller']) {
+        const index = buildSettingsSearchIndex({ mode });
+
+        for (const q of ['Facebook Page', 'Messenger', 'Marketing Connector', 'মেসেঞ্জার', 'ফেসবুক পেজ', 'সংযোগ']) {
+            const hits = searchSettingsIndex(index, q);
+            const sellerCard = hits.find((h) => h.targetId === 'seller-zernio-messenger-card');
+            assert.ok(sellerCard, `Expected ${mode} search for "${q}" to match Facebook Page (Messenger) card`);
+            assert.equal(sellerCard.gid, 'api');
+            assert.equal(sellerCard.tid, 'channels');
+            assert.equal(sellerCard.adminOnly, false);
+        }
+    }
+});

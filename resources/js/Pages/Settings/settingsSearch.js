@@ -1,0 +1,292 @@
+/**
+ * Pure, framework-free Settings search catalog & matcher.
+ *
+ * Permission model:
+ * - `seller`: sees ONLY SELLER_SETTINGS_CATALOG (never admin-only items like
+ *   Zernio Messenger Transport, Max connected accounts, Seller Self-Connect).
+ * - `view_as_seller`: sees SELLER_SETTINGS_CATALOG (full shop owner access
+ *   for the viewed shop, including Facebook Page (Messenger) / Marketing Connector).
+ * - `platform_admin`: sees ADMIN_SETTINGS_CATALOG + SELLER_SETTINGS_CATALOG.
+ */
+
+export const SELLER_SETTINGS_CATALOG = [
+    {
+        keywords: 'courier pathao steadfast paperfly carrybee redx delivery কুরিয়ার ডেলিভারি',
+        gid: 'api',
+        tid: 'courier',
+        label: 'Courier Integration',
+        groupLabel: 'API Connection',
+        adminOnly: false,
+    },
+    {
+        keywords: 'whatsapp facebook messenger instagram channel page token messaging channels মেসেঞ্জার ফেসবুক পেজ সংযোগ হোয়াটসঅ্যাপ চ্যানেল',
+        gid: 'api',
+        tid: 'channels',
+        label: 'Messaging Channels',
+        groupLabel: 'API Connection',
+        adminOnly: false,
+    },
+    {
+        keywords: 'facebook page messenger marketing connector connect reconnect disconnect page messaging fb page মেসেঞ্জার ফেসবুক পেজ সংযোগ মার্কেটিং কানেক্টর পেজ কানেক্ট রিকানেক্ট',
+        gid: 'api',
+        tid: 'channels',
+        targetId: 'seller-zernio-messenger-card',
+        label: 'Facebook Page (Messenger) — Marketing Connector',
+        groupLabel: 'API Connection · Messaging Channels',
+        adminOnly: false,
+    },
+    {
+        keywords: 'api key app integration external webhook এপিআই',
+        gid: 'api',
+        tid: 'app',
+        label: 'App Integration',
+        groupLabel: 'API Connection',
+        adminOnly: false,
+    },
+    {
+        keywords: 'website woocommerce store pixel capi ga4 tiktok ওয়েবসাইট পিক্সেল',
+        gid: 'api',
+        tid: 'website',
+        label: 'Website & Pixel Integration',
+        groupLabel: 'API Connection',
+        adminOnly: false,
+    },
+    {
+        keywords: 'payment gateway bkash nagad rocket sslcommerz bank payout পেমেন্ট বিকাশ নগদ',
+        gid: 'api',
+        tid: 'gateway',
+        label: 'Payment Gateway',
+        groupLabel: 'API Connection',
+        adminOnly: false,
+    },
+    {
+        keywords: 'business profile shop name address prefix delivery charge ব্যবসা প্রোফাইল দোকান ঠিকানা',
+        gid: 'business',
+        tid: 'profile',
+        label: 'Business Profile',
+        groupLabel: 'Business Settings',
+        adminOnly: false,
+    },
+    {
+        keywords: 'merchant trade licence tin bank account branch ট্রেড লাইসেন্স ব্যাংক',
+        gid: 'business',
+        tid: 'merchant',
+        label: 'Merchant Profile',
+        groupLabel: 'Business Settings',
+        adminOnly: false,
+    },
+    {
+        keywords: 'order sources facebook website manual pos অর্ডার সোর্স',
+        gid: 'calls',
+        tid: 'sources',
+        label: 'Order Sources',
+        groupLabel: 'Calls & Orders',
+        adminOnly: false,
+    },
+    {
+        keywords: 'templates sms invoice slip sticker voucher label thermal a4 ইনভয়েস টেমপ্লেট এসএমএস',
+        gid: 'calls',
+        tid: 'templates',
+        label: 'Templates & Marketing SMS',
+        groupLabel: 'Calls & Orders',
+        adminOnly: false,
+    },
+    {
+        keywords: 'pbx call auto call minutes voice agent কল সেন্টার',
+        gid: 'calls',
+        tid: 'pbx',
+        label: 'PBX & Auto Call',
+        groupLabel: 'Calls & Orders',
+        adminOnly: false,
+    },
+    {
+        keywords: 'ai training shop rules saved q&a delivery test teach এআই ট্রেনিং',
+        gid: 'ai',
+        tid: 'training',
+        label: 'AI Training',
+        groupLabel: 'AI & Auto Reply',
+        adminOnly: false,
+    },
+    {
+        keywords: 'ai rule brain reply intent keyword রুল ব্রেইন',
+        gid: 'ai',
+        tid: 'brain',
+        label: 'Rule Brain',
+        groupLabel: 'AI & Auto Reply',
+        adminOnly: false,
+    },
+    {
+        keywords: 'ai reply level model working hours honorific অটো রিপ্লাই',
+        gid: 'ai',
+        tid: 'ailvl',
+        label: 'AI Reply & Behaviour',
+        groupLabel: 'AI & Auto Reply',
+        adminOnly: false,
+    },
+    {
+        keywords: 'negotiation price discount floor bargain দরদাম ডিসকাউন্ট দাম',
+        gid: 'ai',
+        tid: 'negotiation',
+        label: 'Price & Negotiation',
+        groupLabel: 'AI & Auto Reply',
+        adminOnly: false,
+    },
+    {
+        keywords: 'knowledge notes custom faq নলেজ তথ্য',
+        gid: 'ai',
+        tid: 'knowledge',
+        label: 'Knowledge',
+        groupLabel: 'AI & Auto Reply',
+        adminOnly: false,
+    },
+    {
+        keywords: 'device approval login security two factor ডিভাইস নিরাপত্তা',
+        gid: 'security',
+        tid: 'devices',
+        label: 'Device Approvals',
+        groupLabel: 'Security & Records',
+        adminOnly: false,
+    },
+    {
+        keywords: 'deletion logs history restore audit ডিলিশন লগ',
+        gid: 'security',
+        tid: 'records',
+        label: 'Deletion Logs & History',
+        groupLabel: 'Security & Records',
+        adminOnly: false,
+    },
+    {
+        keywords: 'advanced order form inventory finance toggles archive cache totp অ্যাডভান্সড',
+        gid: 'security',
+        tid: 'advanced',
+        label: 'Advanced Settings',
+        groupLabel: 'Security & Records',
+        adminOnly: false,
+    },
+    {
+        keywords: 'staff roles permissions salary user স্টাফ রোল পারমিশন',
+        gid: 'staff',
+        tid: null,
+        label: 'Staff & Roles',
+        groupLabel: 'Shop Team',
+        adminOnly: false,
+    },
+    {
+        keywords: 'features menu sidebar hide show modules মেনু সাইডবার',
+        gid: 'features',
+        tid: null,
+        label: 'Features & Menu',
+        groupLabel: 'Shop Customization',
+        adminOnly: false,
+    },
+];
+
+export const ADMIN_SETTINGS_CATALOG = [
+    {
+        keywords: 'zernio messenger transport api connection messaging channels webhook url zernio api key webhook secret max connected accounts max connected seller self connect seller self-connect access billing blocked resume link shop accountid profileid facebook page id মেসেঞ্জার ফেসবুক পেজ সংযোগ জার্নিও ম্যাক্স কানেক্টেড সেলফ কানেক্ট',
+        gid: 'api',
+        tid: 'channels',
+        targetId: 'admin-zernio-transport-card',
+        label: 'Zernio Messenger Transport',
+        groupLabel: 'API Connection · Messaging Channels',
+        adminOnly: true,
+    },
+    {
+        keywords: 'brand site name logo announcement registration open maintenance ব্র্যান্ড লোগো মেইনটেন্যান্স',
+        gid: 'platform_branding',
+        tid: null,
+        label: 'Brand, Logo & Access',
+        groupLabel: 'Platform Control',
+        adminOnly: true,
+    },
+    {
+        keywords: 'landing page hero features faq how it works footer phone whatsapp ল্যান্ডিং পেজ',
+        gid: 'platform_landing',
+        tid: null,
+        label: 'Dynamic Landing Page',
+        groupLabel: 'Platform Control',
+        adminOnly: true,
+    },
+    {
+        keywords: 'packages points price onboarding fee verification pbx call center প্যাকেজ পয়েন্টস',
+        gid: 'packages',
+        tid: null,
+        label: 'Seller Packages & Pricing',
+        groupLabel: 'Platform Control',
+        adminOnly: true,
+    },
+    {
+        keywords: 'sms otp courier platform call center rate minute ai quota এসএমএস ওটিপি কোটা',
+        gid: 'platform_services',
+        tid: null,
+        label: 'SMS/OTP, Courier & Voice',
+        groupLabel: 'Platform Control',
+        adminOnly: true,
+    },
+    {
+        keywords: 'payment gateway bkash nagad rocket billing topup প্ল্যাটফর্ম পেমেন্ট',
+        gid: 'api',
+        tid: 'gateway',
+        label: 'Platform Payment Gateway',
+        groupLabel: 'Platform Channels',
+        adminOnly: true,
+    },
+    {
+        keywords: 'meta app facebook whatsapp instagram webhook verify token মেটা অ্যাপ ওয়েবহুক চ্যানেল',
+        gid: 'api',
+        tid: 'channels',
+        label: 'Meta App Webhook & Channels',
+        groupLabel: 'API Connection · Messaging Channels',
+        adminOnly: true,
+    },
+    {
+        keywords: 'ai model gemini claude talker integration cost limit fallback heavy light vision এআই মডেল জেমিনি',
+        gid: 'platform_ai',
+        tid: null,
+        label: 'AI Integration',
+        groupLabel: 'Platform Control',
+        adminOnly: true,
+    },
+    {
+        keywords: 'totp two factor 2fa global security টু ফ্যাক্টর',
+        gid: 'security',
+        tid: 'advanced',
+        label: 'Global 2FA Security',
+        groupLabel: 'Platform Security',
+        adminOnly: true,
+    },
+];
+
+/**
+ * Return the searchable catalog permitted for the active settings scope mode.
+ * @param {{ mode?: 'platform_admin' | 'view_as_seller' | 'seller' }} options
+ */
+export function buildSettingsSearchIndex({ mode = 'seller' } = {}) {
+    if (mode === 'platform_admin') {
+        return [...ADMIN_SETTINGS_CATALOG, ...SELLER_SETTINGS_CATALOG];
+    }
+
+    // Both `seller` and `view_as_seller` search the seller's own shop settings
+    // (admin-only platform settings are excluded for normal sellers).
+    return [...SELLER_SETTINGS_CATALOG];
+}
+
+/**
+ * Multi-token case-insensitive search (supports English, Bangla, and Banglish;
+ * ignores hyphens/punctuation so "seller self-connect" matches "seller self connect").
+ */
+export function searchSettingsIndex(items = [], query = '') {
+    const normalize = (str) => String(str || '')
+        .toLowerCase()
+        .replace(/[-_/·—]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const words = normalize(query).split(' ').filter(Boolean);
+    if (!words.length) return [];
+
+    return (Array.isArray(items) ? items : []).filter((item) => {
+        const hay = normalize(`${item?.label || ''} ${item?.groupLabel || ''} ${item?.keywords || ''}`);
+        return words.every((w) => hay.includes(w));
+    });
+}

@@ -9,7 +9,7 @@ import { t } from '@/lib/i18n';
  * stored encrypted and never shown back (last 4 only). A mapping
  * links one Zernio account to one shop.
  */
-export default function ZernioSettingsCard({ zernio = null }) {
+export default function ZernioSettingsCard({ zernio = null, highlighted = false }) {
     const keys = useForm({
         api_key: '',
         webhook_secret: '',
@@ -42,7 +42,11 @@ export default function ZernioSettingsCard({ zernio = null }) {
         : <span className="pill amber" style={{ marginLeft: 6 }}>{t('Not set')}</span>);
 
     return (
-        <div className="card setx-card">
+        <div
+            id="admin-zernio-transport-card"
+            className="card setx-card"
+            style={highlighted ? { outline: '2px solid var(--acc)', outlineOffset: 2 } : undefined}
+        >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                 <KeyRound size={18} style={{ color: 'var(--acc)' }} aria-hidden="true" />
                 <h3 style={{ margin: 0 }}>{t('Zernio Messenger Transport')}</h3>

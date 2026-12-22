@@ -1,10 +1,15 @@
 import { useState } from 'react';
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { AlertTriangle } from 'lucide-react';
 import { t } from '@/lib/i18n';
 import { confirmDialog } from '@/lib/confirm';
 
 const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+const FALLBACK_NOTICE_BN = 'পরবর্তী ধাপে Facebook-এর অনুমতির পর্দায় অ্যাপের নাম হিসেবে "Marketing Connector" দেখাবে — এতে চিন্তার কিছু নেই, এটি আমাদের অনুমোদিত মেসেঞ্জার সংযোগ মাধ্যম। সেখান থেকে আপনার দোকানের Facebook Page নির্বাচন করুন। আমরা কখনোই আপনার বিজ্ঞাপন বা Ads চালানোর কোনো অনুমতি চাই না — শুধু Messenger মেসেজের অনুমতি নেওয়া হয়।';
+const FALLBACK_NOTICE_EN = "On the next screen Facebook will show the app name 'Marketing Connector'. This is our approved Messenger connection tool. Select your shop's Facebook Page. We never ask for any Ads permission, only Messenger permission.";
+const FALLBACK_RECONNECT_BN = 'পুনরায় সংযোগ করার সময় Facebook-এ "Marketing Connector" দেখাবে — আপনার দোকানের Page নির্বাচন করুন। কোনো Ads অনুমতি চাওয়া হয় না।';
+const FALLBACK_RECONNECT_EN = "When reconnecting, Facebook will show 'Marketing Connector' — select your shop's Page. We never ask for Ads permission.";
 
 /**
  * Seller Facebook Page (Messenger) self-connect card via Zernio.
@@ -12,9 +17,10 @@ const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content ||
  * this shop (or when an existing Zernio connection/reconnect notice exists).
  * Uses strictly existing Settings card/button/pill classes — zero redesign.
  */
-export default function ZernioMessengerCard({ zernio = null, readOnly = false }) {
+export default function ZernioMessengerCard({ zernio = null, readOnly = false, highlighted = false }) {
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState('');
+    const locale = usePage().props?.locale === 'en' ? 'en' : 'bn';
 
     if (!zernio || (!zernio.enabled && !zernio.connection)) {
         return null;
@@ -24,6 +30,21 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false })
     const isConnected = !!conn?.is_connected;
     const needsReconnect = !!conn?.needs_reconnect;
     const blocked = !!zernio.billing_blocked || (!!zernio.cap_reached && !isConnected);
+
+    const noticeBn = zernio.notice_bn || FALLBACK_NOTICE_BN;
+    const noticeEn = zernio.notice_en || FALLBACK_NOTICE_EN;
+    const reconnectBn = zernio.reconnect_notice_bn || FALLBACK_RECONNECT_BN;
+    const reconnectEn = zernio.reconnect_notice_en || FALLBACK_RECONNECT_EN;
+
+    // Show both Bangla and English directly on the card (never hidden behind a
+    // click or modal), ordering the active app locale first with the companion
+    // language right underneath.
+    const primaryNotice = needsReconnect
+        ? (locale === 'en' ? reconnectEn : reconnectBn)
+        : (locale === 'en' ? noticeEn : noticeBn);
+    const secondaryNotice = needsReconnect
+        ? (locale === 'en' ? reconnectBn : reconnectEn)
+        : (locale === 'en' ? noticeBn : noticeEn);
 
     const startConnect = async () => {
         if (busy || readOnly || !zernio.enabled) return;
@@ -69,7 +90,11 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false })
     };
 
     return (
-        <div className="card setx-card">
+        <div
+            id="seller-zernio-messenger-card"
+            className="card setx-card"
+            style={highlighted ? { outline: '2px solid var(--acc)', outlineOffset: 2 } : undefined}
+        >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <h3 style={{ margin: 0 }}>{t('Facebook Page (Messenger)')}</h3>
                 {isConnected ? (
@@ -116,9 +141,14 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false })
                 </div>
             )}
 
-            {!isConnected && zernio.notice_bn && (
-                <div className="sm" style={{ marginTop: 12, padding: '10px 12px', border: '1px solid var(--line)', borderRadius: 8 }}>
-                    {zernio.notice_bn}
+            {!isConnected && (
+                <div
+                    data-testid="marketing-connector-notice"
+                    className="sm"
+                    style={{ marginTop: 12, padding: '10px 12px', border: '1px solid var(--line)', borderRadius: 8 }}
+                >
+                    <div>{primaryNotice}</div>
+                    <div className="mut" style={{ marginTop: 6 }}>{secondaryNotice}</div>
                 </div>
             )}
 

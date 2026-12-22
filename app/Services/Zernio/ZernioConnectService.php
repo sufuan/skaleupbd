@@ -38,6 +38,14 @@ class ZernioConnectService
     /** Exact Bangla notice shown to sellers before Facebook OAuth redirect. */
     public const BANGLA_CONNECT_NOTICE = 'পরবর্তী ধাপে Facebook-এর অনুমতির পর্দায় অ্যাপের নাম হিসেবে "Marketing Connector" দেখাবে — এতে চিন্তার কিছু নেই, এটি আমাদের অনুমোদিত মেসেঞ্জার সংযোগ মাধ্যম। সেখান থেকে আপনার দোকানের Facebook Page নির্বাচন করুন। আমরা কখনোই আপনার বিজ্ঞাপন বা Ads চালানোর কোনো অনুমতি চাই না — শুধু Messenger মেসেজের অনুমতি নেওয়া হয়।';
 
+    /** Exact English notice shown alongside Bangla before Facebook OAuth redirect. */
+    public const ENGLISH_CONNECT_NOTICE = "On the next screen Facebook will show the app name 'Marketing Connector'. This is our approved Messenger connection tool. Select your shop's Facebook Page. We never ask for any Ads permission, only Messenger permission.";
+
+    /** Short notice shown on the reconnect state (Bangla & English). */
+    public const BANGLA_RECONNECT_NOTICE = 'পুনরায় সংযোগ করার সময় Facebook-এ "Marketing Connector" দেখাবে — আপনার দোকানের Page নির্বাচন করুন। কোনো Ads অনুমতি চাওয়া হয় না।';
+
+    public const ENGLISH_RECONNECT_NOTICE = "When reconnecting, Facebook will show 'Marketing Connector' — select your shop's Page. We never ask for Ads permission.";
+
     public function __construct(
         private readonly ZernioClient $client,
         private readonly ZernioProfileService $profiles,
@@ -101,6 +109,9 @@ class ZernioConnectService
             'billing_blocked' => $this->client->isBillingBlocked(),
             'cap_reached' => ! $isConnected && $this->activeConnectedAccountCount() >= $this->maxConnectedAccounts(),
             'notice_bn' => self::BANGLA_CONNECT_NOTICE,
+            'notice_en' => self::ENGLISH_CONNECT_NOTICE,
+            'reconnect_notice_bn' => self::BANGLA_RECONNECT_NOTICE,
+            'reconnect_notice_en' => self::ENGLISH_RECONNECT_NOTICE,
             'connection' => $conn ? [
                 'id' => $conn->id,
                 'status' => $conn->status,
@@ -521,8 +532,8 @@ class ZernioConnectService
             'business_id' => null,
             'kind' => 'zernio_account_cap_reached',
             'title' => 'Zernio Connected Account Cap Reached',
-            'body' => "{$shopName} tried to connect a Facebook Page, but the global cap ({$cap} connected Zernio accounts) has been reached. Raise the cap in Settings -> AI Integration if billing is ready.",
-            'link' => '/settings?group=platform_ai',
+            'body' => "{$shopName} tried to connect a Facebook Page, but the global cap ({$cap} connected Zernio accounts) has been reached. Raise the cap in Settings -> API Connection -> Messaging Channels if billing is ready.",
+            'link' => '/settings?group=api&tab=channels',
         ]);
     }
 

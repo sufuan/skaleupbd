@@ -1,6 +1,8 @@
 import CourierSettings from './CourierSettings';
 import FacebookChannelCard from './FacebookChannelCard';
 import ZernioMessengerCard from './ZernioMessengerCard';
+import ZernioSettingsCard from './ZernioSettingsCard';
+import { buildSettingsSearchIndex, searchSettingsIndex } from './settingsSearch';
 import PixelSettings from './PixelSettings';
 import PaymentGatewayForm from './PaymentGatewayForm';
 import StaffRoles from './StaffRoles';
@@ -242,11 +244,12 @@ function ReadinessRing({ pct }) {
     );
 }
 
-function Home({ home, onSetup, onGo, onToggleLocale, onToggleTheme, currentLocale, currentTheme }) {
+function Home({ home, onSetup, onGo, onToggleLocale, onToggleTheme, currentLocale, currentTheme, scopeMode = 'seller' }) {
     const readiness = useMemo(() => computeSetupReadiness(home), [home]);
     const cards = home?.cards || [];
     const [q, setQ] = useState('');
-    const results = useMemo(() => filterSettingsCatalog(SELLER_CATALOG, q), [q]);
+    const searchIndex = useMemo(() => buildSettingsSearchIndex({ mode: scopeMode }), [scopeMode]);
+    const results = useMemo(() => searchSettingsIndex(searchIndex, q), [searchIndex, q]);
 
     const summaryFor = (id) => {
         const c = cards.find((x) => (x.label || '').toLowerCase().startsWith(id === 'api' ? 'api' : id));
@@ -272,7 +275,7 @@ function Home({ home, onSetup, onGo, onToggleLocale, onToggleTheme, currentLocal
                                 key={`${item.gid}-${item.tid}-${item.label}`}
                                 type="button"
                                 className="setx-result"
-                                onClick={() => { setQ(''); onGo(item.gid, item.tid); }}
+                                onClick={() => { setQ(''); onGo(item.gid, item.tid, item.targetId || null); }}
                             >
                                 <b>{t(item.label)}</b>
                                 <span>{t(item.groupLabel)}</span>
@@ -536,12 +539,13 @@ function AutoApproveForm({ data }) {
     );
 }
 
-function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatform, channelsReadOnly, paymentGateway, platformPaymentGateway, integration, woo = null, pixel = null, hasShop = true, m2 = null, onGo = null }) {
+function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatform, channelsReadOnly, zernio = null, highlightTarget = null, paymentGateway, platformPaymentGateway, integration, woo = null, pixel = null, hasShop = true, m2 = null, onGo = null }) {
     if (tab === 'channels') {
         return (
             <>
                 {channelsPlatform && <ChannelsForm channels={channels} />}
-                {myChannels && <SellerChannelsForm data={myChannels} readOnly={channelsReadOnly} />}
+                {channelsPlatform && <ZernioSettingsCard zernio={zernio} highlighted={highlightTarget === 'admin-zernio-transport-card'} />}
+                {myChannels && <SellerChannelsForm data={myChannels} readOnly={channelsReadOnly} highlightTarget={highlightTarget} />}
             </>
         );
     }
@@ -843,10 +847,14 @@ function SellerChannelCard({ channel, title, intro, conn, fields, readOnly }) {
     );
 }
 
-function SellerChannelsForm({ data, readOnly = false }) {
+function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) {
     return (
         <>
-            <ZernioMessengerCard zernio={data?.zernio} readOnly={readOnly} />
+            <ZernioMessengerCard
+                zernio={data?.zernio}
+                readOnly={readOnly}
+                highlighted={highlightTarget === 'seller-zernio-messenger-card'}
+            />
             <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
             <SellerChannelCard
                 channel="whatsapp"
@@ -2294,18 +2302,34 @@ export default function SettingsIndex({
 
     const [colQ, setColQ] = useState('');
     const [mView, setMView] = useState('list');
+    const [highlightTarget, setHighlightTarget] = useState(null);
     const pageId = (group === 'staff' || group === 'features' || group === 'home' || group.startsWith('platform_') || group === 'packages')
         ? group
         : (tab || group);
 
-    const go = (rawGid, tid) => {
+    const go = (rawGid, tid, targetId = null) => {
         const gid = validGroup(rawGid);
         setGroup(gid);
         const ng = groups.find((x) => x.id === gid);
         setTab(tid || ng?.tabs[0]?.[0]);
         setMView('content');
-        window.scrollTo(0, 0);
+        if (targetId) {
+            setHighlightTarget(targetId);
+            setTimeout(() => {
+                const el = document.getElementById(targetId);
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 80);
+            setTimeout(() => {
+                setHighlightTarget((cur) => (cur === targetId ? null : cur));
+            }, 2600);
+        } else {
+            setHighlightTarget(null);
+            window.scrollTo(0, 0);
+        }
     };
+
+    const railSearchIndex = useMemo(() => buildSettingsSearchIndex({ mode: scope.mode }), [scope.mode]);
+    const railSearchHits = useMemo(() => searchSettingsIndex(railSearchIndex, colQ), [railSearchIndex, colQ]);
 
     const toggleLocale = () => {
         const next = currentLocale === 'bn' ? 'en' : 'bn';
@@ -2330,12 +2354,34 @@ export default function SettingsIndex({
                     <h2>{scope.mode === 'platform_admin' ? t('Admin Settings') : t('Settings')}</h2>
                     <input className="inp" placeholder={t('Search settings')} value={colQ} onChange={(e) => setColQ(e.target.value)} />
 
-                    {navSections.map(([sec, items]) => {
-                        const vis = items.filter(([, label, , , sub]) => {
-                            if (!colQ) return true;
-                            const needle = colQ.toLowerCase();
-                            return label.toLowerCase().includes(needle) || (sub && sub.toLowerCase().includes(needle));
-                        });
+                    {colQ.trim() ? (
+                        <div>
+                            <div className="setx-col-sec">{t('Search Results')}</div>
+                            {railSearchHits.length === 0 ? (
+                                <div className="sm mut" style={{ padding: '8px 10px' }}>{t('No matching settings')}</div>
+                            ) : (
+                                railSearchHits.map((item) => {
+                                    const Icon = NAV_ICONS[item.tid || item.gid] || SettingsIcon;
+                                    return (
+                                        <button
+                                            key={`${item.gid}-${item.tid || 'main'}-${item.label}`}
+                                            type="button"
+                                            className="setx-col-item"
+                                            onClick={() => { setColQ(''); go(item.gid, item.tid, item.targetId || null); }}
+                                        >
+                                            <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                                            <span style={{ flex: 1, minWidth: 0 }}>
+                                                <span style={{ display: 'block' }}>{t(item.label)}</span>
+                                                <span className="setx-col-sub">{t(item.groupLabel)}</span>
+                                            </span>
+                                            <ChevronRight className="setx-chev" size={17} aria-hidden="true" />
+                                        </button>
+                                    );
+                                })
+                            )}
+                        </div>
+                    ) : navSections.map(([sec, items]) => {
+                        const vis = items;
                         if (!vis.length) return null;
                         return (
                             <div key={sec}>
@@ -2427,6 +2473,7 @@ export default function SettingsIndex({
                                     <div style={{ marginTop: 22 }}>
                                         <Home
                                             home={home}
+                                            scopeMode={scope.mode}
                                             onGo={go}
                                             onToggleLocale={toggleLocale}
                                             onToggleTheme={toggleTheme}
@@ -2443,6 +2490,7 @@ export default function SettingsIndex({
                         ) : hasShop ? (
                             <Home
                                 home={home}
+                                scopeMode={scope.mode}
                                 onGo={go}
                                 onToggleLocale={toggleLocale}
                                 onToggleTheme={toggleTheme}
@@ -2466,6 +2514,8 @@ export default function SettingsIndex({
                             myChannels={myChannels}
                             channelsPlatform={channelsPlatform}
                             channelsReadOnly={false}
+                            zernio={zernio}
+                            highlightTarget={highlightTarget}
                             paymentGateway={paymentGateway}
                             platformPaymentGateway={platformPaymentGateway}
                             integration={integration}
@@ -2492,7 +2542,7 @@ export default function SettingsIndex({
                         <PlatformServicesSettings platformDynamic={activeDyn} />
                     )}
                     {group === 'platform_ai' && scope.canEditPlatform && (
-                        <PlatformAiIntegration platformDynamic={activeDyn} aiAnalytics={aiAnalytics} zernio={zernio} />
+                        <PlatformAiIntegration platformDynamic={activeDyn} aiAnalytics={aiAnalytics} />
                     )}
                     {group === 'staff' && staffRoles?.can_manage && hasShop && <StaffRoles data={staffRoles} />}
                     {group === 'features' && (hasShop ? <FeaturesMenu m2={m2} /> : <ShopScopeNotice />)}
