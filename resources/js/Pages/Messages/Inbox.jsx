@@ -41,10 +41,13 @@ import {
     countConversationTabs,
     evaluateDraftMoneyGuard,
     filterConversations,
+    formatHandoffSla,
     formatSuccessVerdict,
     getSavedReplies,
     isProductOutOfStock,
+    sortHandoffsQueue,
 } from './messagesHelpers';
+import { confirmDialog } from '@/lib/confirm';
 
 const CH = {
     facebook: { label: 'Messenger', tone: 'info', avatar: '#411550' },
@@ -207,7 +210,169 @@ function DraftCard({ draft, isNewest, product }) {
     );
 }
 
-export default function Inbox({ conversations = [], selected, report = {}, aiMode, aiPanic, listTruncated, zernioReconnect = null }) {
+function HandoffQueuePanel({ handoffs = [], locale = 'en' }) {
+    const [resolvingId, setResolvingId] = useState(null);
+    const [note, setNote] = useState('');
+    const [teachAi, setTeachAi] = useState(false);
+    const [teachQ, setTeachQ] = useState('');
+    const [teachA, setTeachA] = useState('');
+    const [busy, setBusy] = useState(false);
+
+    const sorted = useMemo(() => sortHandoffsQueue(handoffs), [handoffs]);
+
+    const priorityTone = (p) => (p === 'urgent' || p === 'high' ? 'bad' : p === 'normal' ? 'warn' : 'neutral');
+
+    const openResolve = (h) => {
+        setResolvingId(h.id);
+        setNote('');
+        setTeachAi(false);
+        setTeachQ(h.last_customer_message || h.reason_code || '');
+        setTeachA('');
+    };
+
+    const claim = (h) => {
+        setBusy(true);
+        router.post(`/messages/handoffs/${h.id}/claim`, {}, {
+            preserveScroll: true,
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const submitResolve = (e, h) => {
+        e.preventDefault();
+        if (!note.trim()) return;
+        setBusy(true);
+        router.post(`/messages/handoffs/${h.id}/resolve`, {
+            resolution_note: note,
+            teach_ai: teachAi,
+            teach_question: teachAi ? teachQ : null,
+            teach_answer: teachAi ? (teachA || note) : null,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setResolvingId(null);
+                setNote('');
+                setTeachAi(false);
+            },
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    if (!sorted.length) {
+        return (
+            <div className="sn-card">
+                <EmptyState
+                    icon={CheckCircle2}
+                    title={t('No open handoffs')}
+                    description={t('Escalated conversations requiring human help will appear here sorted by priority and SLA.')}
+                />
+            </div>
+        );
+    }
+
+    return (
+        <div className="space-y-3">
+            {sorted.map((h) => {
+                const sla = formatHandoffSla(h, locale);
+                const ch = CH[h.channel] || CH.facebook;
+                const isResolving = resolvingId === h.id;
+                return (
+                    <div key={h.id} className="sn-card !p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <strong className="text-[14px] text-[var(--ink)]">{h.customer_name}</strong>
+                                <StatusBadge label={ch.label} tone={ch.tone} dot={false} />
+                                <StatusBadge label={h.priority} tone={priorityTone(h.priority)} dot={false} />
+                                <StatusBadge label={h.reason_code} tone="plum" dot={false} />
+                                <StatusBadge label={sla.label} tone={sla.tone} dot={false} />
+                                {h.status === 'claimed' && (
+                                    <StatusBadge label={`${t('Claimed')}${h.claimed_by_name ? `: ${h.claimed_by_name}` : ''}`} tone="ok" dot={false} />
+                                )}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                <Link href={`/messages/inbox?c=${h.conversation_id}`} className="sn-btn sn-btn-sm">
+                                    {t('Open chat')}
+                                </Link>
+                                {h.status === 'open' && (
+                                    <Button variant="secondary" size="sm" disabled={busy} onClick={() => claim(h)}>
+                                        {t('Claim')}
+                                    </Button>
+                                )}
+                                <Button variant="primary" size="sm" disabled={busy} onClick={() => (isResolving ? setResolvingId(null) : openResolve(h))}>
+                                    {isResolving ? t('Cancel') : t('Resolve')}
+                                </Button>
+                            </div>
+                        </div>
+
+                        {h.summary_note && (
+                            <div className="mt-1.5 text-[12.5px] text-[var(--mut)]">{h.summary_note}</div>
+                        )}
+                        {h.last_customer_message && (
+                            <div className="mt-1.5 rounded-lg border border-[var(--line)] bg-[var(--track-bg)] px-3 py-2 text-[12.5px] text-[var(--ink)]">
+                                {t('Customer')}: &ldquo;{h.last_customer_message}&rdquo;
+                            </div>
+                        )}
+
+                        {isResolving && (
+                            <form onSubmit={(e) => submitResolve(e, h)} className="mt-3 space-y-2.5 border-t border-[var(--line)] pt-3">
+                                <div>
+                                    <label className="mb-1 block text-[12px] font-bold text-[var(--ink)]">
+                                        {t('Resolution note')}
+                                    </label>
+                                    <textarea
+                                        rows={2}
+                                        required
+                                        value={note}
+                                        onChange={(e) => {
+                                            setNote(e.target.value);
+                                            if (!teachA) setTeachA(e.target.value);
+                                        }}
+                                        placeholder={t('How did you resolve this?')}
+                                        className="sn-input !h-auto"
+                                    />
+                                </div>
+                                <label className="inline-flex items-center gap-2 text-[12.5px] font-semibold text-[var(--ink)] cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={teachAi}
+                                        onChange={(e) => setTeachAi(e.target.checked)}
+                                    />
+                                    <span>{t('Teach the AI — save this answer to shop knowledge')}</span>
+                                </label>
+                                {teachAi && (
+                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                        <input
+                                            className="sn-input !min-h-[36px] !text-[12.5px]"
+                                            value={teachQ}
+                                            onChange={(e) => setTeachQ(e.target.value)}
+                                            placeholder={t('Customer question')}
+                                        />
+                                        <input
+                                            className="sn-input !min-h-[36px] !text-[12.5px]"
+                                            value={teachA}
+                                            onChange={(e) => setTeachA(e.target.value)}
+                                            placeholder={t('Correct answer for AI')}
+                                        />
+                                    </div>
+                                )}
+                                <div className="flex justify-end gap-2">
+                                    <Button type="button" variant="ghost" size="sm" onClick={() => setResolvingId(null)}>
+                                        {t('Cancel')}
+                                    </Button>
+                                    <Button type="submit" variant="primary" size="sm" disabled={busy || !note.trim()} loading={busy}>
+                                        {teachAi ? t('Resolve & Teach AI') : t('Resolve Handoff')}
+                                    </Button>
+                                </div>
+                            </form>
+                        )}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+export default function Inbox({ conversations = [], selected, handoffs = [], initialView = 'main', initialFilter = 'all', report = {}, aiMode, aiPanic, listTruncated, zernioReconnect = null }) {
     const pageProps = usePage().props;
     const isPlatformAdmin = !!pageProps.auth?.user?.is_platform_admin;
     const canCreateOrder = pageProps.auth?.permission_ticks?.orders?.edit !== undefined
@@ -215,12 +380,16 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
         : true;
     const locale = pageProps.locale === 'bn' ? 'bn' : 'en';
 
-    const [view, setView] = useState('main');
-    const [statusFilter, setStatusFilter] = useState('all');
+    const [view, setView] = useState(initialView || 'main');
+    const [statusFilter, setStatusFilter] = useState(initialFilter || 'all');
     const [channel, setChannel] = useState('all');
     const [search, setSearch] = useState('');
     const [detailOpen, setDetailOpen] = useState(false);
     const [savedOpen, setSavedOpen] = useState(false);
+    const [staffNote, setStaffNote] = useState(selected?.staff_note || '');
+    const [summaryEditing, setSummaryEditing] = useState(false);
+    const [summaryDraft, setSummaryDraft] = useState(selected?.summary?.text || '');
+    const [inspectorBusy, setInspectorBusy] = useState(false);
     const [mobilePane, setMobilePane] = useState(() => {
         if (typeof window === 'undefined') return 'list';
         const srcUrl = window.__PREVIEW_URL__ || window.location.search || '';
@@ -288,7 +457,7 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
             if (pollingRef.current || sendingRef.current) return;
             pollingRef.current = true;
             router.reload({
-                only: ['conversations', 'selected', 'report'],
+                only: ['conversations', 'selected', 'handoffs', 'report'],
                 preserveState: true,
                 preserveScroll: true,
                 onFinish: () => {
@@ -306,8 +475,11 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
             prevSelRef.current = selId;
             setSavedOpen(false);
             setDetailOpen(false);
+            setSummaryEditing(false);
         }
-    }, [selected?.id]);
+        setStaffNote(selected?.staff_note || '');
+        setSummaryDraft(selected?.summary?.text || '');
+    }, [selected?.id, selected?.staff_note, selected?.summary?.text]);
 
     const sortedDrafts = useMemo(() => {
         if (!selected?.drafts?.length) return [];
@@ -352,6 +524,17 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
                                 <button
                                     type="button"
                                     className={`rounded-[7px] px-3 py-1.5 text-[12.5px] font-bold transition ${
+                                        view === 'handoffs'
+                                            ? 'bg-[var(--sn-acc)] text-white'
+                                            : 'text-[var(--mut)] hover:text-[var(--ink)]'
+                                    }`}
+                                    onClick={() => setView('handoffs')}
+                                >
+                                    {t('Handoffs')}{handoffs.length > 0 ? ` (${handoffs.length})` : ''}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`rounded-[7px] px-3 py-1.5 text-[12.5px] font-bold transition ${
                                         view === 'report'
                                             ? 'bg-[var(--sn-acc)] text-white'
                                             : 'text-[var(--mut)] hover:text-[var(--ink)]'
@@ -372,6 +555,10 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
                         </>
                     }
                 />
+
+                {view === 'handoffs' && (
+                    <HandoffQueuePanel handoffs={handoffs} locale={locale} />
+                )}
 
                 {view === 'report' && (
                     <div className="space-y-4">
@@ -567,7 +754,15 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
                                                         )}
                                                         <div className="msg-conv-meta">
                                                             <StatusBadge label={cc.label} tone={cc.tone} dot={false} />
-                                                            {c.needs_human && <StatusBadge label={t('Needs a human')} tone="bad" dot={false} />}
+                                                            {c.handoff ? (
+                                                                <StatusBadge
+                                                                    label={`${c.handoff.reason_code} · ${formatHandoffSla(c.handoff, locale).label}`}
+                                                                    tone={formatHandoffSla(c.handoff, locale).overdue ? 'bad' : 'warn'}
+                                                                    dot={false}
+                                                                />
+                                                            ) : (
+                                                                c.needs_human && <StatusBadge label={t('Needs a human')} tone="bad" dot={false} />
+                                                            )}
                                                             {c.has_draft && !c.needs_human && <StatusBadge label={t('Draft ready')} tone="warn" dot={false} />}
                                                             {c.order_taken && <StatusBadge label={t('Order taken')} tone="ok" dot={false} />}
                                                             {c.ai_replied && !c.order_taken && !c.needs_human && (
@@ -1032,6 +1227,239 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
                                         )}
                                     </div>
 
+                                    {/* Staff Controls: Assign, Per-Conversation AI Mode, Note, Block/Unblock */}
+                                    <div className="mt-3.5 space-y-2.5 border-t border-[var(--line)] pt-3">
+                                        <div className="text-[12.5px] font-bold text-[var(--ink)]">{t('Staff controls')}</div>
+
+                                        <div>
+                                            <label className="mb-1 block text-[11.5px] font-semibold text-[var(--mut)]">{t('Assign to staff')}</label>
+                                            <select
+                                                className="sn-input !min-h-[34px] !text-[12px]"
+                                                aria-label={t('Assign to staff')}
+                                                value={selected.assigned_to || ''}
+                                                disabled={inspectorBusy}
+                                                onChange={(e) => {
+                                                    setInspectorBusy(true);
+                                                    router.post(
+                                                        `/messages/conversations/${selected.id}/assign`,
+                                                        { user_id: e.target.value ? Number(e.target.value) : null },
+                                                        { preserveScroll: true, onFinish: () => setInspectorBusy(false) },
+                                                    );
+                                                }}
+                                            >
+                                                <option value="">{t('Unassigned')}</option>
+                                                {(selected.staff_options || []).map((st) => (
+                                                    <option key={st.id} value={st.id}>{st.name}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+
+                                        <div>
+                                            <label className="mb-1 block text-[11.5px] font-semibold text-[var(--mut)]">{t('AI mode for this chat')}</label>
+                                            <select
+                                                className="sn-input !min-h-[34px] !text-[12px]"
+                                                aria-label={t('AI mode for this chat')}
+                                                value={selected.ai_mode_override || ''}
+                                                disabled={inspectorBusy}
+                                                onChange={(e) => {
+                                                    setInspectorBusy(true);
+                                                    router.post(
+                                                        `/messages/conversations/${selected.id}/ai-mode`,
+                                                        { ai_mode_override: e.target.value || null },
+                                                        { preserveScroll: true, onFinish: () => setInspectorBusy(false) },
+                                                    );
+                                                }}
+                                            >
+                                                <option value="">{t('Shop default')}</option>
+                                                <option value="off">{t('Off')}</option>
+                                                <option value="draft">{t('Draft only')}</option>
+                                                <option value="auto">{t('Auto')}</option>
+                                                <option value="full_auto">{t('Full auto')}</option>
+                                            </select>
+                                        </div>
+
+                                        <form
+                                            onSubmit={(e) => {
+                                                e.preventDefault();
+                                                setInspectorBusy(true);
+                                                router.post(
+                                                    `/messages/conversations/${selected.id}/note`,
+                                                    { note: staffNote },
+                                                    { preserveScroll: true, onFinish: () => setInspectorBusy(false) },
+                                                );
+                                            }}
+                                            className="space-y-1.5"
+                                        >
+                                            <label className="block text-[11.5px] font-semibold text-[var(--mut)]">{t('Internal note')}</label>
+                                            <textarea
+                                                rows={2}
+                                                className="sn-input !h-auto !text-[12px]"
+                                                value={staffNote}
+                                                onChange={(e) => setStaffNote(e.target.value)}
+                                                placeholder={t('Private note for your team...')}
+                                            />
+                                            <div className="flex items-center justify-between gap-2">
+                                                <Button type="submit" variant="secondary" size="sm" disabled={inspectorBusy}>
+                                                    {t('Save note')}
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant={selected.is_blocked ? 'secondary' : 'danger'}
+                                                    size="sm"
+                                                    disabled={inspectorBusy}
+                                                    onClick={() => {
+                                                        setInspectorBusy(true);
+                                                        router.post(
+                                                            `/messages/conversations/${selected.id}/block`,
+                                                            {},
+                                                            { preserveScroll: true, onFinish: () => setInspectorBusy(false) },
+                                                        );
+                                                    }}
+                                                >
+                                                    {selected.is_blocked ? t('Unblock customer') : t('Block customer')}
+                                                </Button>
+                                            </div>
+                                        </form>
+                                    </div>
+
+                                    {/* Collapsible Conversation Summary (View & Edit, versioned + audit-logged) */}
+                                    <details className="mt-3.5 rounded-lg border border-[var(--line)] bg-[var(--track-bg)] p-2.5 text-[12px]">
+                                        <summary className="cursor-pointer font-bold text-[var(--ink)]">
+                                            {t('Conversation Summary')}
+                                            {selected.summary ? ` (v${selected.summary.version})` : ''}
+                                        </summary>
+                                        <div className="mt-2 space-y-2">
+                                            {summaryEditing ? (
+                                                <form
+                                                    onSubmit={(e) => {
+                                                        e.preventDefault();
+                                                        if (!summaryDraft.trim()) return;
+                                                        setInspectorBusy(true);
+                                                        router.post(
+                                                            `/messages/conversations/${selected.id}/summary`,
+                                                            { summary_text: summaryDraft },
+                                                            {
+                                                                preserveScroll: true,
+                                                                onSuccess: () => setSummaryEditing(false),
+                                                                onFinish: () => setInspectorBusy(false),
+                                                            },
+                                                        );
+                                                    }}
+                                                    className="space-y-1.5"
+                                                >
+                                                    <textarea
+                                                        rows={3}
+                                                        className="sn-input !h-auto !text-[12px]"
+                                                        value={summaryDraft}
+                                                        onChange={(e) => setSummaryDraft(e.target.value)}
+                                                        placeholder={t('Write or edit conversation summary...')}
+                                                        required
+                                                    />
+                                                    <div className="flex gap-1.5">
+                                                        <Button type="submit" variant="primary" size="sm" disabled={inspectorBusy}>
+                                                            {t('Save summary')}
+                                                        </Button>
+                                                        <Button type="button" variant="ghost" size="sm" onClick={() => setSummaryEditing(false)}>
+                                                            {t('Cancel')}
+                                                        </Button>
+                                                    </div>
+                                                </form>
+                                            ) : (
+                                                <>
+                                                    <div className="whitespace-pre-wrap text-[var(--ink)]">
+                                                        {selected.summary?.text || t('No conversation summary yet.')}
+                                                    </div>
+                                                    {selected.summary?.updated_at && (
+                                                        <div className="text-[11px] text-[var(--mut)]">{selected.summary.updated_at}</div>
+                                                    )}
+                                                    <Button type="button" variant="secondary" size="sm" onClick={() => setSummaryEditing(true)}>
+                                                        {t('Edit summary')}
+                                                    </Button>
+                                                </>
+                                            )}
+                                        </div>
+                                    </details>
+
+                                    {/* Collapsible AI Run Trace (Simple for seller; Full trace for admin & view-as) */}
+                                    {selected.ai_run_trace && (
+                                        <details className="mt-3 rounded-lg border border-[var(--line)] bg-[var(--track-bg)] p-2.5 text-[12px]">
+                                            <summary className="cursor-pointer font-bold text-[var(--ink)]">
+                                                {selected.ai_run_trace.is_full ? t('AI Run Trace (Admin)') : t('Why the AI replied this way')}
+                                            </summary>
+                                            <div className="mt-2 space-y-1.5 text-[11.5px] text-[var(--ink)]">
+                                                <div>
+                                                    <span className="text-[var(--mut)]">{t('Action')}: </span>
+                                                    <strong>{selected.ai_run_trace.final_action}</strong>
+                                                </div>
+                                                {selected.ai_run_trace.intents?.length > 0 && (
+                                                    <div>
+                                                        <span className="text-[var(--mut)]">{t('Intent')}: </span>
+                                                        <span>{selected.ai_run_trace.intents.join(', ')}</span>
+                                                    </div>
+                                                )}
+                                                {selected.ai_run_trace.product_used && (
+                                                    <div>
+                                                        <span className="text-[var(--mut)]">{t('Product used')}: </span>
+                                                        <strong>{selected.ai_run_trace.product_used}</strong>
+                                                    </div>
+                                                )}
+                                                {selected.ai_run_trace.tools_used?.length > 0 && (
+                                                    <div>
+                                                        <span className="text-[var(--mut)]">{t('Tools used')}: </span>
+                                                        <span>{selected.ai_run_trace.tools_used.join(', ')}</span>
+                                                    </div>
+                                                )}
+                                                {selected.ai_run_trace.handoff_reason && (
+                                                    <div>
+                                                        <span className="text-[var(--mut)]">{t('Handoff reason')}: </span>
+                                                        <strong>{selected.ai_run_trace.handoff_reason}</strong>
+                                                    </div>
+                                                )}
+                                                {selected.ai_run_trace.is_full && (
+                                                    <div className="mt-2 space-y-1.5 border-t border-[var(--line)] pt-2">
+                                                        <div>
+                                                            <span className="text-[var(--mut)]">{t('Pipeline')}: </span>
+                                                            <strong>{selected.ai_run_trace.pipeline_mode}</strong> · {t('Fallback L')}{selected.ai_run_trace.fallback_level}
+                                                        </div>
+                                                        <div>
+                                                            <span className="text-[var(--mut)]">{t('Cost / Latency')}: </span>
+                                                            <span className="sn-num">
+                                                                ৳{Number(selected.ai_run_trace.cost_bdt || 0).toFixed(4)} (${Number(selected.ai_run_trace.cost_usd || 0).toFixed(6)}) · {selected.ai_run_trace.latency_ms}ms
+                                                            </span>
+                                                        </div>
+                                                        {selected.ai_run_trace.context_sections?.length > 0 && (
+                                                            <div>
+                                                                <span className="text-[var(--mut)]">{t('Context sections')}: </span>
+                                                                <span>{selected.ai_run_trace.context_sections.join(', ')}</span>
+                                                                {selected.ai_run_trace.trimmed_sections?.length > 0 && (
+                                                                    <span className="text-[var(--warn)]"> ({t('Trimmed')}: {selected.ai_run_trace.trimmed_sections.join(', ')})</span>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                        <details>
+                                                            <summary className="cursor-pointer font-semibold text-[var(--acc-ink)]">{t('Understanding JSON')}</summary>
+                                                            <pre className="mt-1 max-h-36 overflow-auto rounded bg-[var(--card)] p-1.5 text-[10.5px]">
+                                                                {JSON.stringify(selected.ai_run_trace.understanding_json, null, 2)}
+                                                            </pre>
+                                                        </details>
+                                                        <details>
+                                                            <summary className="cursor-pointer font-semibold text-[var(--acc-ink)]">{t('Tool calls & results')}</summary>
+                                                            <pre className="mt-1 max-h-36 overflow-auto rounded bg-[var(--card)] p-1.5 text-[10.5px]">
+                                                                {JSON.stringify(selected.ai_run_trace.tool_calls, null, 2)}
+                                                            </pre>
+                                                        </details>
+                                                        <details>
+                                                            <summary className="cursor-pointer font-semibold text-[var(--acc-ink)]">{t('Validator result')}</summary>
+                                                            <pre className="mt-1 max-h-36 overflow-auto rounded bg-[var(--card)] p-1.5 text-[10.5px]">
+                                                                {JSON.stringify(selected.ai_run_trace.validator_result, null, 2)}
+                                                            </pre>
+                                                        </details>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </details>
+                                    )}
+
                                     <div className="mt-4 space-y-2 border-t border-[var(--line)] pt-3">
                                         <Button
                                             variant={selected.ai_paused ? 'primary' : 'secondary'}
@@ -1053,6 +1481,25 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
                                                 </Button>
                                             )
                                         )}
+
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            className="w-full"
+                                            disabled={inspectorBusy}
+                                            onClick={async () => {
+                                                if (await confirmDialog(t('Delete this contact\'s messages, summaries, and AI context snapshots? Past orders are retained as required by law.'))) {
+                                                    setInspectorBusy(true);
+                                                    router.post(
+                                                        `/messages/conversations/${selected.id}/delete-contact-data`,
+                                                        {},
+                                                        { preserveScroll: true, onFinish: () => setInspectorBusy(false) },
+                                                    );
+                                                }
+                                            }}
+                                        >
+                                            {t('Delete contact data')}
+                                        </Button>
                                     </div>
                                 </div>
                             )}

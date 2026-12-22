@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
 import {
     Activity,
     AlertCircle,
+    Ban,
     Bot,
     CheckCircle2,
     Clock,
@@ -22,8 +23,143 @@ import {
     StatusBadge,
 } from '@/Components/UI/DesignSystem';
 import { t } from '@/lib/i18n';
+import { canApproveAiActivityDraft } from './messagesHelpers';
 
 const CH = { facebook: 'Messenger', whatsapp: 'WhatsApp', instagram: 'Instagram' };
+
+function ActivityDraftCard({ d, onEditingChange }) {
+    const [editing, setEditing] = useState(false);
+    const [body, setBody] = useState(d.body || '');
+    const [busy, setBusy] = useState(false);
+
+    useEffect(() => {
+        setBody(d.body || '');
+    }, [d.id, d.body]);
+
+    const toggleEdit = () => {
+        const next = !editing;
+        setEditing(next);
+        onEditingChange?.(next);
+    };
+
+    const isFlagged = d.status === 'flagged';
+    const isOrderSummary = d.summary_kind === 'order_summary';
+    const gate = canApproveAiActivityDraft(d);
+    const stockBlocked = !gate.allowed && gate.reason === 'out_of_stock';
+
+    const approveUrl = d.kind === 'chat'
+        ? `/messages/drafts/${d.id}/approve`
+        : `/messages/comment-replies/${d.id}/approve`;
+    const rejectUrl = d.kind === 'chat'
+        ? `/messages/drafts/${d.id}/reject`
+        : `/messages/comment-replies/${d.id}/reject`;
+
+    const approve = () => {
+        if (stockBlocked) return;
+        setBusy(true);
+        router.post(approveUrl, editing ? { body } : {}, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setEditing(false);
+                onEditingChange?.(false);
+            },
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const reject = () => {
+        setBusy(true);
+        router.post(rejectUrl, {}, {
+            preserveScroll: true,
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    return (
+        <div className={`sn-card !p-4 ${isFlagged ? 'border-[var(--bad-line)]' : ''}`.trim()}>
+            <div className="flex flex-wrap items-center gap-2">
+                <strong className="text-[14px] text-[var(--ink)]">{d.customer}</strong>
+                <StatusBadge label={CH[d.channel] || d.channel} tone="info" dot={false} />
+                {isOrderSummary && <StatusBadge label={t('AI Order Summary')} tone="ok" dot={false} />}
+                {isFlagged && <StatusBadge label={t('Money figures did not match')} tone="bad" />}
+            </div>
+
+            {d.customer_text && (
+                <div className="mt-1.5 text-[12.5px] text-[var(--mut)]">
+                    {t('Customer')}: &ldquo;{d.customer_text}&rdquo;
+                </div>
+            )}
+
+            {editing ? (
+                <textarea
+                    rows={3}
+                    value={body}
+                    onChange={(e) => setBody(e.target.value)}
+                    aria-label={t('Edit draft reply')}
+                    className="sn-input my-2 !h-auto"
+                />
+            ) : (
+                <div className="mt-1.5 text-[13.5px] text-[var(--ink)]">
+                    {isOrderSummary ? (
+                        <span>{d.body || t('Order details came in - the AI made an order summary.')}</span>
+                    ) : (
+                        <span>
+                            {t('AI draft')}: &ldquo;{d.body}&rdquo;
+                            {d.rule ? <span className="text-[var(--mut)]"> ({d.rule})</span> : ''}
+                        </span>
+                    )}
+                </div>
+            )}
+
+            {isFlagged && (
+                <div className="msg-guard-alert mt-2">
+                    <ShieldAlert size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{t('Money Guard blocked auto-send until you verify the figures.')}</span>
+                </div>
+            )}
+
+            {stockBlocked && (
+                <div className="mt-2 flex items-center gap-2 rounded-lg border border-[var(--bad-line)] bg-[var(--bad-bg)] px-2.5 py-2 text-[12px] font-bold text-[var(--bad)]">
+                    <Ban size={14} aria-hidden="true" />
+                    <span>{t('Stock is 0 — order blocked until restocked')}</span>
+                </div>
+            )}
+
+            <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={approve}
+                    disabled={busy || stockBlocked}
+                    loading={busy}
+                >
+                    {stockBlocked
+                        ? t('Order Blocked (Stock 0)')
+                        : isOrderSummary
+                            ? t('Approve & Create Order')
+                            : t('Approve & Send')}
+                </Button>
+                {!isOrderSummary && (
+                    <Button variant="secondary" size="sm" onClick={toggleEdit} disabled={busy}>
+                        {editing ? t('Done editing') : t('Edit')}
+                    </Button>
+                )}
+                <Button variant="ghost" size="sm" onClick={reject} disabled={busy}>
+                    {t('Reject')}
+                </Button>
+                {d.kind === 'chat' ? (
+                    <Link href={`/messages/inbox?c=${d.conversation_id}`} className="sn-btn sn-btn-sm">
+                        {t('Open chat')}
+                    </Link>
+                ) : (
+                    <Link href="/messages/comments" className="sn-btn sn-btn-sm">
+                        {t('Open comments')}
+                    </Link>
+                )}
+            </div>
+        </div>
+    );
+}
 
 export default function AiActivity({
     stats = {},
@@ -34,8 +170,28 @@ export default function AiActivity({
     ruleStats = [],
     feed = [],
 }) {
-    const [dismissedRules, setDismissedRules] = useState([]);
-    const visibleRules = (suggestedRules || []).filter((r) => !dismissedRules.includes(r.id));
+    const [editingCount, setEditingCount] = useState(0);
+    const editingRef = useRef(false);
+    editingRef.current = editingCount > 0;
+    const pollingRef = useRef(false);
+
+    useEffect(() => {
+        const id = setInterval(() => {
+            if (pollingRef.current || editingRef.current) return;
+            pollingRef.current = true;
+            router.reload({
+                only: ['stats', 'metrics', 'draftQueue', 'suggestedRules', 'handed', 'ruleStats', 'feed'],
+                preserveState: true,
+                preserveScroll: true,
+                onFinish: () => {
+                    pollingRef.current = false;
+                },
+            });
+        }, 15000);
+        return () => clearInterval(id);
+    }, []);
+
+    const visibleRules = suggestedRules || [];
 
     return (
         <AppLayout title={t('AI Activity')}>
@@ -144,74 +300,13 @@ export default function AiActivity({
 
                     {draftQueue.length > 0 ? (
                         <div className="space-y-2.5">
-                            {draftQueue.map((d) => {
-                                const isFlagged = d.status === 'flagged';
-                                const isOrderSummary = d.summary_kind === 'order_summary';
-                                return (
-                                    <div key={`${d.kind}-${d.id}`} className={`sn-card !p-4 ${isFlagged ? 'border-[var(--bad-line)]' : ''}`.trim()}>
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <strong className="text-[14px] text-[var(--ink)]">{d.customer}</strong>
-                                            <StatusBadge label={CH[d.channel] || d.channel} tone="info" dot={false} />
-                                            {isOrderSummary && <StatusBadge label={t('AI Order Summary')} tone="ok" dot={false} />}
-                                            {isFlagged && <StatusBadge label={t('Money figures did not match')} tone="bad" />}
-                                        </div>
-
-                                        {d.customer_text && (
-                                            <div className="mt-1.5 text-[12.5px] text-[var(--mut)]">
-                                                {t('Customer')}: "{d.customer_text}"
-                                            </div>
-                                        )}
-
-                                        <div className="mt-1.5 text-[13.5px] text-[var(--ink)]">
-                                            {isOrderSummary ? (
-                                                <span>{d.body || t('Order details came in - the AI made an order summary.')}</span>
-                                            ) : (
-                                                <span>
-                                                    {t('AI draft')}: "{d.body}"
-                                                    {d.rule ? <span className="text-[var(--mut)]"> ({d.rule})</span> : ''}
-                                                </span>
-                                            )}
-                                        </div>
-
-                                        {isFlagged && (
-                                            <div className="msg-guard-alert mt-2">
-                                                <ShieldAlert size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
-                                                <span>{t('Money Guard blocked auto-send until you verify the figures.')}</span>
-                                            </div>
-                                        )}
-
-                                        <div className="mt-3 flex flex-wrap gap-2">
-                                            {d.kind === 'chat' ? (
-                                                <>
-                                                    <Button
-                                                        variant="primary"
-                                                        size="sm"
-                                                        onClick={() => router.post(`/messages/drafts/${d.id}/approve`, {}, { preserveScroll: true })}
-                                                    >
-                                                        {isOrderSummary ? t('Approve & Create Order') : t('Approve & Send')}
-                                                    </Button>
-                                                    <Link href={`/messages/inbox?c=${d.conversation_id}`} className="sn-btn sn-btn-sm">
-                                                        {t('Open chat')}
-                                                    </Link>
-                                                </>
-                                            ) : (
-                                                <>
-                                                    <Button
-                                                        variant="primary"
-                                                        size="sm"
-                                                        onClick={() => router.post(`/messages/comment-replies/${d.id}/approve`, {}, { preserveScroll: true })}
-                                                    >
-                                                        {t('Approve & Send')}
-                                                    </Button>
-                                                    <Link href="/messages/comments" className="sn-btn sn-btn-sm">
-                                                        {t('Open comments')}
-                                                    </Link>
-                                                </>
-                                            )}
-                                        </div>
-                                    </div>
-                                );
-                            })}
+                            {draftQueue.map((d) => (
+                                <ActivityDraftCard
+                                    key={`${d.kind}-${d.id}`}
+                                    d={d}
+                                    onEditingChange={(isEd) => setEditingCount((c) => Math.max(0, c + (isEd ? 1 : -1)))}
+                                />
+                            ))}
                         </div>
                     ) : (
                         <div className="sn-card">
@@ -258,7 +353,7 @@ export default function AiActivity({
                                         <Button
                                             variant="ghost"
                                             size="sm"
-                                            onClick={() => setDismissedRules((prev) => [...prev, sr.id])}
+                                            onClick={() => router.post(`/settings/ai-proposals/${sr.id}/dismiss`, {}, { preserveScroll: true })}
                                         >
                                             {t('Dismiss')}
                                         </Button>

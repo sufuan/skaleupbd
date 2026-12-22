@@ -56,9 +56,10 @@ class MessagesController extends Controller
         return (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', 60);
     }
 
-    public function inbox(Request $request): Response
+    public function inbox(Request $request, string $initialView = 'main'): Response
     {
         $biz = $this->biz($request);
+        $isPlatformAdmin = (bool) ($request->user()?->is_platform_admin);
         // The list is capped at the 100 most recent conversations: a shop's
         // full history made every inbox open ship (and probe) every
         // conversation it ever had. Report counts below stay global.
@@ -150,6 +151,37 @@ class MessagesController extends Controller
                 ->orderBy('name')->get(['id', 'name'])
                 ->map(fn ($u) => ['id' => (int) $u->id, 'name' => (string) $u->name])->all();
 
+            $activeHandoff = null;
+            if (\App\Services\Ai\SchemaGuard::hasTable('handoffs')) {
+                $hRow = \App\Models\Handoff::forBusiness($biz)
+                    ->where('conversation_id', $sel->id)
+                    ->whereIn('status', ['open', 'claimed'])
+                    ->latest('id')
+                    ->first();
+                if ($hRow) {
+                    $activeHandoff = $this->formatHandoffRow($hRow, $sel);
+                }
+            }
+
+            $summaryPayload = null;
+            if (\App\Services\Ai\SchemaGuard::hasTable('conversation_summaries')) {
+                $sumRow = \App\Models\ConversationSummary::forBusiness($biz)
+                    ->where('conversation_id', $sel->id)
+                    ->first();
+                if ($sumRow) {
+                    $sumData = (array) ($sumRow->summary_json_enc ?? []);
+                    $summaryPayload = [
+                        'id' => (int) $sumRow->id,
+                        'version' => (int) $sumRow->version,
+                        'text' => (string) ($sumData['manual_summary'] ?? $sumData['summary'] ?? $sumData['notes'] ?? ''),
+                        'data' => $sumData,
+                        'updated_at' => $sumRow->updated_at ? DhakaTime::fmt($sumRow->updated_at, 'd M, h:i A') : null,
+                    ];
+                }
+            }
+
+            $aiRunTrace = $this->buildAiRunTrace($biz, $sel, $isPlatformAdmin);
+
             $selected = [
                 'id' => $sel->id,
                 'customer_name' => $sel->customer_name,
@@ -157,7 +189,13 @@ class MessagesController extends Controller
                 'customer_phone' => $sel->customer_phone,
                 'customer_address' => $sel->customer_address,
                 'ai_paused' => (bool) $sel->ai_paused,
-                'needs_human' => (bool) $sel->needs_human,
+                'ai_mode_override' => \App\Services\Ai\SchemaGuard::hasColumn('conversations', 'ai_mode_override')
+                    ? ($sel->ai_mode_override ?: null)
+                    : null,
+                'needs_human' => (bool) $sel->needs_human || $activeHandoff !== null,
+                'handoff' => $activeHandoff,
+                'summary' => $summaryPayload,
+                'ai_run_trace' => $aiRunTrace,
                 'assigned_to' => $sel->assigned_to ? (int) $sel->assigned_to : null,
                 'staff_note' => (string) ($sel->staff_note ?? ''),
                 'is_blocked' => $isBlocked,
@@ -281,12 +319,54 @@ class MessagesController extends Controller
         $chatPhones = Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])
             ->whereNotNull('customer_phone')->distinct()->pluck('customer_phone')->flip()->all();
 
-        $list = $conversations->map(function ($c) use ($lastByConv, $draftConvs, $aiConvs, $listProducts, $chatPhones) {
+        $activeHandoffsByConv = collect();
+        $handoffQueue = [];
+        if (\App\Services\Ai\SchemaGuard::hasTable('handoffs')) {
+            $openHandoffs = \App\Models\Handoff::forBusiness($biz)
+                ->whereIn('status', ['open', 'claimed'])
+                ->with('conversation:id,customer_name,channel,customer_phone,needs_human')
+                ->orderByRaw("CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END ASC")
+                ->orderByRaw('CASE WHEN sla_due_at IS NULL THEN 1 ELSE 0 END ASC')
+                ->orderBy('sla_due_at')
+                ->orderBy('id')
+                ->limit(100)
+                ->get();
+
+            $claimantIds = $openHandoffs->pluck('claimed_by')->filter()->unique()->all();
+            $claimantNames = $claimantIds !== []
+                ? \App\Models\User::whereIn('id', $claimantIds)->pluck('name', 'id')->all()
+                : [];
+            $handoffConvIds = $openHandoffs->pluck('conversation_id')->filter()->unique()->all();
+            $handoffLastIn = $handoffConvIds !== []
+                ? ChatMessage::whereIn('id', function ($q) use ($handoffConvIds) {
+                    $q->selectRaw('MAX(id)')->from('chat_messages')
+                        ->whereIn('conversation_id', $handoffConvIds)
+                        ->where('direction', 'in')
+                        ->groupBy('conversation_id');
+                })->get()->keyBy('conversation_id')
+                : collect();
+
+            foreach ($openHandoffs as $h) {
+                $formatted = $this->formatHandoffRow(
+                    $h,
+                    $h->conversation,
+                    $h->claimed_by ? ($claimantNames[$h->claimed_by] ?? null) : null,
+                    $handoffLastIn->get($h->conversation_id)?->body,
+                );
+                $handoffQueue[] = $formatted;
+                if (! $activeHandoffsByConv->has($h->conversation_id)) {
+                    $activeHandoffsByConv->put($h->conversation_id, $formatted);
+                }
+            }
+        }
+
+        $list = $conversations->map(function ($c) use ($lastByConv, $draftConvs, $aiConvs, $listProducts, $chatPhones, $activeHandoffsByConv) {
             $last = $lastByConv->get($c->id);
             $hasDraft = isset($draftConvs[$c->id]);
             $aiReplied = isset($aiConvs[$c->id]);
             $lp = $c->product_id ? $listProducts->get($c->product_id) : null;
             $phone = $c->customer_phone ? PhoneNormalizer::normalize($c->customer_phone) : '';
+            $hoff = $activeHandoffsByConv->get($c->id);
 
             return [
                 'id' => $c->id, 'customer_name' => $c->customer_name, 'channel' => $c->channel,
@@ -296,7 +376,8 @@ class MessagesController extends Controller
                 'snippet' => $last ? mb_strimwidth($last->body, 0, 60, '…') : '',
                 'time' => $c->last_message_at?->diffForHumans(null, true) ?? '',
                 'unread' => (int) $c->unread_count, 'has_draft' => $hasDraft, 'ai_replied' => $aiReplied && !$hasDraft,
-                'needs_human' => (bool) $c->needs_human,
+                'needs_human' => (bool) $c->needs_human || $hoff !== null,
+                'handoff' => $hoff,
             ];
         })->all();
 
@@ -338,10 +419,117 @@ class MessagesController extends Controller
             // the report count is global, the list is not.
             'listTruncated' => $report['conversations'] > count($list),
             'selected' => $selected,
+            'handoffs' => $handoffQueue,
+            'initialView' => in_array($request->query('view', $initialView), ['main', 'report', 'handoffs'], true)
+                ? (string) $request->query('view', $initialView)
+                : $initialView,
+            'initialFilter' => (string) $request->query('filter', 'all'),
             'report' => $report,
             'aiMode' => $modeLabel,
             'aiPanic' => (bool) $auto['panic'],
             'zernioReconnect' => $zernioReconnect,
+        ]);
+    }
+
+    public function handoffs(Request $request): Response
+    {
+        return $this->inbox($request, 'handoffs');
+    }
+
+    /** @return array<string, mixed> */
+    private function formatHandoffRow(
+        \App\Models\Handoff $h,
+        ?Conversation $conv = null,
+        ?string $claimedByName = null,
+        ?string $lastCustomerMsg = null,
+    ): array {
+        $slaDue = $h->sla_due_at;
+        $minsLeft = $slaDue ? (int) now()->diffInMinutes($slaDue, false) : null;
+
+        return [
+            'id' => (int) $h->id,
+            'conversation_id' => (int) $h->conversation_id,
+            'customer_name' => $conv?->customer_name ?: 'Customer',
+            'channel' => $conv?->channel ?: 'facebook',
+            'reason_code' => (string) $h->reason_code,
+            'priority' => (string) ($h->priority ?: 'normal'),
+            'status' => (string) ($h->status ?: 'open'),
+            'summary_note' => (string) ($h->summary_note ?? ''),
+            'sla_due_at' => $slaDue?->toIso8601String(),
+            'sla_due_label' => $slaDue ? DhakaTime::fmt($slaDue, 'd M, h:i A') : null,
+            'sla_minutes_left' => $minsLeft,
+            'sla_overdue' => $minsLeft !== null && $minsLeft < 0,
+            'claimed_by' => $h->claimed_by ? (int) $h->claimed_by : null,
+            'claimed_by_name' => $claimedByName,
+            'last_customer_message' => $lastCustomerMsg,
+            'created_at' => $h->created_at ? DhakaTime::fmt($h->created_at, 'd M, h:i A') : null,
+        ];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function buildAiRunTrace(int $biz, Conversation $sel, bool $fullAccess): ?array
+    {
+        if (! \App\Services\Ai\SchemaGuard::hasTable('ai_runs')) {
+            return null;
+        }
+        $run = \App\Models\AiRun::forBusiness($biz)
+            ->where('conversation_id', $sel->id)
+            ->latest('id')
+            ->first();
+        if (! $run) {
+            return null;
+        }
+
+        $u = is_array($run->understanding_json) ? $run->understanding_json : [];
+        $v = is_array($run->validator_result_json) ? $run->validator_result_json : [];
+        $tools = is_array($run->tool_calls_json) ? $run->tool_calls_json : [];
+        $toolNames = array_values(array_unique(array_filter(array_map(
+            fn ($t) => is_array($t) ? (string) ($t['tool'] ?? $t['name'] ?? '') : '',
+            $tools
+        ))));
+
+        $resolvedProdId = $u['resolved_product_id'] ?? ($v['product_resolution']['resolved_product_id'] ?? null);
+        $prodName = $resolvedProdId ? Product::where('business_id', $biz)->whereKey((int) $resolvedProdId)->value('name') : null;
+        $handoffReason = $v['policy']['reason'] ?? ($v['skip_reason'] ?? null);
+
+        $simple = [
+            'id' => (int) $run->id,
+            'is_full' => $fullAccess,
+            'intents' => array_values((array) ($u['intents'] ?? [])),
+            'language' => (string) ($u['language'] ?? ''),
+            'product_used' => $prodName ?: ($resolvedProdId ? '#'.$resolvedProdId : null),
+            'tools_used' => $toolNames,
+            'handoff_reason' => $handoffReason,
+            'final_action' => (string) $run->final_action,
+            'created_at' => $run->created_at ? DhakaTime::fmt($run->created_at, 'd M, h:i A') : null,
+        ];
+
+        if (! $fullAccess) {
+            return $simple;
+        }
+
+        $snapshot = is_array($run->context_snapshot_enc) ? $run->context_snapshot_enc : [];
+        $contextSections = isset($snapshot['sections']) && is_array($snapshot['sections'])
+            ? array_keys($snapshot['sections'])
+            : array_keys($snapshot);
+
+        return array_merge($simple, [
+            'pipeline_mode' => (string) $run->pipeline_mode,
+            'model_understanding' => $run->model_understanding,
+            'model_generation' => $run->model_generation,
+            'understanding_json' => $u,
+            'context_sections' => $contextSections,
+            'trimmed_sections' => array_values((array) ($v['trimmed_sections'] ?? [])),
+            'truncated_message_ids' => array_values((array) ($v['truncated_message_ids'] ?? [])),
+            'tool_calls' => $tools,
+            'validator_result' => $v['validator'] ?? $v,
+            'fallback_level' => (int) ($run->fallback_level ?? 0),
+            'input_tokens' => (int) ($run->input_tokens ?? 0),
+            'output_tokens' => (int) ($run->output_tokens ?? 0),
+            'cost_usd' => (float) ($run->cost_usd ?? 0),
+            'cost_bdt' => (float) ($run->cost_bdt ?? 0),
+            'latency_ms' => (int) ($run->latency_ms ?? 0),
+            'draft_text' => $run->draft_text,
         ]);
     }
 
@@ -516,10 +704,190 @@ class MessagesController extends Controller
     public function toggleAi(Request $request, Conversation $conversation): RedirectResponse
     {
         abort_unless((int) $conversation->business_id === $this->biz($request), 403);
-        $conversation->ai_paused = !$conversation->ai_paused;
+        $conversation->ai_paused = ! $conversation->ai_paused;
+        if (! $conversation->ai_paused && \App\Services\Ai\SchemaGuard::hasColumn('conversations', 'ai_opted_out_at')) {
+            $conversation->ai_opted_out_at = null;
+        }
         $conversation->save();
 
-        return back();
+        return back()->with('success', $conversation->ai_paused ? __('AI paused for this chat') : __('AI resumed for this chat'));
+    }
+
+    /** Seller or admin edits conversation summary -> increments version and writes audit log. */
+    public function updateSummary(Request $request, Conversation $conversation): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $conversation->business_id === $biz, 403);
+        $data = $request->validate([
+            'summary_text' => ['required', 'string', 'max:4000'],
+        ]);
+
+        if (! \App\Services\Ai\SchemaGuard::hasTable('conversation_summaries')) {
+            return back()->with('error', __('Conversation summaries are not available until migrations are applied.'));
+        }
+
+        $existing = \App\Models\ConversationSummary::forBusiness($biz)
+            ->where('conversation_id', $conversation->id)
+            ->first();
+
+        $oldData = $existing ? (array) ($existing->summary_json_enc ?? []) : [];
+        $oldText = (string) ($oldData['manual_summary'] ?? $oldData['summary'] ?? '');
+        $newText = trim($data['summary_text']);
+        $nextVersion = $existing ? ((int) $existing->version + 1) : 1;
+
+        $merged = array_merge($oldData, [
+            'manual_summary' => $newText,
+            'summary' => $newText,
+            'edited_by' => $request->user()?->name ?: 'staff',
+            'edited_at' => now()->toIso8601String(),
+        ]);
+
+        if ($existing) {
+            $existing->version = $nextVersion;
+            $existing->summary_json_enc = $merged;
+            $existing->save();
+            $summaryId = (int) $existing->id;
+        } else {
+            $created = \App\Models\ConversationSummary::create([
+                'business_id' => $biz,
+                'conversation_id' => $conversation->id,
+                'version' => 1,
+                'summary_json_enc' => $merged,
+                'turn_count' => 0,
+            ]);
+            $summaryId = (int) $created->id;
+        }
+
+        app(\App\Services\Ai\AiAuditService::class)->record(
+            action: 'summary_edited',
+            actor: $request->user(),
+            businessId: $biz,
+            targetType: 'conversation_summary',
+            targetId: $summaryId,
+            from: $oldText,
+            to: $newText,
+            meta: ['conversation_id' => $conversation->id, 'version' => $nextVersion],
+        );
+
+        return back()->with('success', __('Conversation summary updated (v:v)', ['v' => $nextVersion]));
+    }
+
+    /** Per-conversation AI mode override (null = shop default, or off|draft|auto|full_auto). */
+    public function updateAiMode(Request $request, Conversation $conversation): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $conversation->business_id === $biz, 403);
+        $data = $request->validate([
+            'ai_mode_override' => ['nullable', 'string', 'in:off,draft,auto,full_auto'],
+        ]);
+        if (\App\Services\Ai\SchemaGuard::hasColumn('conversations', 'ai_mode_override')) {
+            $conversation->ai_mode_override = $data['ai_mode_override'] ?: null;
+            $conversation->save();
+        }
+
+        return back()->with('success', __('Conversation AI mode updated'));
+    }
+
+    /** Seller-initiated contact data deletion (retains orders per law/accounting). */
+    public function deleteContactData(Request $request, Conversation $conversation): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $conversation->business_id === $biz, 403);
+        $res = app(\App\Services\Ai\ContactDataDeletionService::class)->deleteForContact(
+            externalUserId: $conversation->external_id,
+            businessId: $biz,
+            conversationId: $conversation->id,
+            provider: 'seller',
+            actor: $request->user(),
+        );
+
+        return back()->with('success', __('Contact data deleted (code: :code). Order records retained as required by law.', ['code' => $res['confirmation_code']]));
+    }
+
+    /** Claim a handoff from the queue and pause AI for the conversation. */
+    public function claimHandoff(Request $request, \App\Models\Handoff $handoff): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $handoff->business_id === $biz, 403);
+        if ($handoff->status === 'resolved') {
+            return back()->with('error', __('This handoff is already resolved.'));
+        }
+        $handoff->status = 'claimed';
+        $handoff->claimed_by = $request->user()?->id;
+        $handoff->claimed_at = now();
+        $handoff->save();
+
+        if ($handoff->conversation) {
+            $handoff->conversation->ai_paused = true;
+            $handoff->conversation->assigned_to = $request->user()?->id;
+            $handoff->conversation->save();
+        }
+
+        return back()->with('success', __('Handoff claimed'));
+    }
+
+    /** Resolve a handoff with note, and optionally save Q&A as knowledge ("Teach the AI"). */
+    public function resolveHandoff(Request $request, \App\Models\Handoff $handoff): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $handoff->business_id === $biz, 403);
+        $data = $request->validate([
+            'resolution_note' => ['required', 'string', 'max:2000'],
+            'teach_ai' => ['sometimes', 'boolean'],
+            'teach_question' => ['nullable', 'string', 'max:300'],
+            'teach_answer' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $handoff->status = 'resolved';
+        $handoff->resolved_by = $request->user()?->id;
+        $handoff->resolved_at = now();
+        $handoff->resolution_note = trim($data['resolution_note']);
+        $handoff->save();
+
+        $conv = $handoff->conversation;
+        if ($conv) {
+            $conv->needs_human = false;
+            $conv->save();
+        }
+
+        $taughtEntryId = null;
+        if (! empty($data['teach_ai'])) {
+            $lastCustomerText = $conv
+                ? (string) (ChatMessage::where('conversation_id', $conv->id)->where('direction', 'in')->latest('id')->value('body') ?? '')
+                : '';
+            $q = trim((string) ($data['teach_question'] ?? '')) ?: mb_substr($lastCustomerText !== '' ? $lastCustomerText : $handoff->reason_code, 0, 160, 'UTF-8');
+            $a = trim((string) ($data['teach_answer'] ?? '')) ?: trim($data['resolution_note']);
+
+            if ($q !== '' && $a !== '') {
+                $entry = \App\Models\KnowledgeEntry::create([
+                    'business_id' => $biz,
+                    'title' => mb_substr($q, 0, 160, 'UTF-8'),
+                    'body' => mb_substr($a, 0, 4000, 'UTF-8'),
+                ]);
+                $taughtEntryId = (int) $entry->id;
+                try {
+                    // Index lexically immediately so the very next turn finds it, then queue embedding refresh.
+                    app(\App\Services\Ai\Pipeline\KnowledgeIndexer::class)->indexKnowledgeEntry($entry, false);
+                    \App\Jobs\Ai\ReindexSellerKnowledgeJob::dispatch($biz, 'knowledge_entry', $entry->id, true);
+                } catch (\Throwable) {
+                }
+            }
+        }
+
+        app(\App\Services\Ai\AiAuditService::class)->record(
+            action: 'handoff_resolved',
+            actor: $request->user(),
+            businessId: $biz,
+            targetType: 'handoff',
+            targetId: (int) $handoff->id,
+            from: 'open',
+            to: 'resolved',
+            meta: ['teach_ai' => ! empty($data['teach_ai']), 'knowledge_entry_id' => $taughtEntryId],
+        );
+
+        return back()->with('success', $taughtEntryId
+            ? __('Handoff resolved and saved to AI Knowledge')
+            : __('Handoff resolved'));
     }
 
     /** Save an internal staff note on a conversation (persisted in DB, never sent to customer). */
@@ -680,15 +1048,28 @@ class MessagesController extends Controller
 
         $drafts = ChatMessage::where('business_id', $biz)->whereIn('status', ['draft', 'flagged'])
             ->with('conversation')->orderBy('id')->get()
-            ->map(fn ($m) => [
-                'id' => $m->id, 'kind' => 'chat', 'customer' => $m->conversation?->customer_name, 'channel' => $m->conversation?->channel,
-                'customer_text' => ChatMessage::where('conversation_id', $m->conversation_id)->where('direction', 'in')->latest('id')->first()?->body,
-                'body' => $m->body, 'status' => $m->status, 'conversation_id' => $m->conversation_id,
-                'rule' => $m->ai_rule_id ? ($ruleNames[$m->ai_rule_id] ?? null) : null,
-                'summary_kind' => $m->meta['kind'] ?? null,
-                'draft_reason' => $m->meta['draft_reason'] ?? null,
-                'hold_reason' => $m->meta['hold_reason'] ?? null,
-            ])->all();
+            ->map(function ($m) use ($biz, $ruleNames) {
+                $meta = (array) ($m->meta ?? []);
+                $prodId = ! empty($meta['product_id']) ? (int) $meta['product_id'] : (int) ($m->conversation?->product_id ?? 0);
+                $prod = $prodId > 0 ? Product::where('business_id', $biz)->find($prodId) : null;
+                $avail = $prod ? $this->liveAvailable($prod) : null;
+
+                return [
+                    'id' => $m->id, 'kind' => 'chat', 'customer' => $m->conversation?->customer_name, 'channel' => $m->conversation?->channel,
+                    'customer_text' => ChatMessage::where('conversation_id', $m->conversation_id)->where('direction', 'in')->latest('id')->first()?->body,
+                    'body' => $m->body, 'status' => $m->status, 'conversation_id' => $m->conversation_id,
+                    'rule' => $m->ai_rule_id ? ($ruleNames[$m->ai_rule_id] ?? null) : null,
+                    'summary_kind' => $meta['kind'] ?? null,
+                    'draft_reason' => $meta['draft_reason'] ?? null,
+                    'hold_reason' => $meta['hold_reason'] ?? null,
+                    'product' => $prod ? [
+                        'id' => $prod->id,
+                        'name' => $prod->name,
+                        'available' => $avail,
+                        'stock' => $avail,
+                    ] : null,
+                ];
+            })->all();
         $commentDrafts = \App\Models\CommentReply::where('business_id', $biz)->whereIn('status', ['draft', 'flagged'])
             ->with('comment')->orderBy('id')->get()
             ->map(fn ($r) => [
@@ -757,6 +1138,10 @@ class MessagesController extends Controller
             // section could not appear; approving still happens in
             // Settings - nothing enters the Rule Brain from here.
             'suggestedRules' => \App\Models\AiRuleProposal::where('business_id', $biz)->where('status', 'pending')
+                ->when(
+                    \App\Services\Ai\SchemaGuard::hasColumn('ai_rule_proposals', 'dismissed_at'),
+                    fn ($q) => $q->whereNull('dismissed_at')
+                )
                 ->orderByDesc('id')->limit(20)->get()
                 ->map(function ($p) use ($biz) {
                     $data = (array) ($p->rule_data ?? []);

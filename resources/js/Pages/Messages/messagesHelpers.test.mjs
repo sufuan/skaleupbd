@@ -10,6 +10,9 @@ import {
     buildProductReplyText,
     getSavedReplies,
     filterComments,
+    canApproveAiActivityDraft,
+    formatHandoffSla,
+    sortHandoffsQueue,
 } from './messagesHelpers.js';
 
 test('Stock 0 blocks order creation strictly', () => {
@@ -95,4 +98,38 @@ test('Comment filtering handles channel, status, post, and search text', () => {
     assert.equal(filterComments(comments, { status: 'awaiting' }).length, 1);
     assert.equal(filterComments(comments, { channel: 'instagram' })[0].id, 2);
     assert.equal(filterComments(comments, { search: 'Dam' })[0].id, 1);
+});
+
+test('Phase 5: AiActivity stock-0 guard blocks order drafts and allows normal replies', () => {
+    assert.deepEqual(
+        canApproveAiActivityDraft({ kind: 'chat', summary_kind: 'order_summary', product: { id: 1, available: 0 } }),
+        { allowed: false, reason: 'out_of_stock' },
+    );
+    assert.deepEqual(
+        canApproveAiActivityDraft({ kind: 'chat', summary_kind: 'order_summary', product: { id: 1, available: 3 } }),
+        { allowed: true, reason: null },
+    );
+    assert.deepEqual(
+        canApproveAiActivityDraft({ kind: 'chat', summary_kind: null, product: { id: 1, available: 0 } }),
+        { allowed: true, reason: null },
+    );
+});
+
+test('Phase 5: Handoff SLA formatter and queue priority/SLA sorting', () => {
+    const overdue = formatHandoffSla({ sla_minutes_left: -5 }, 'en');
+    assert.equal(overdue.overdue, true);
+    assert.equal(overdue.tone, 'bad');
+    assert.match(overdue.label, /overdue/i);
+
+    const bnLeft = formatHandoffSla({ sla_minutes_left: 8 }, 'bn');
+    assert.equal(bnLeft.tone, 'warn');
+    assert.match(bnLeft.label, /8/);
+
+    const sorted = sortHandoffsQueue([
+        { id: 10, priority: 'normal', sla_due_at: '2026-12-22T12:00:00Z' },
+        { id: 11, priority: 'urgent', sla_due_at: '2026-12-22T14:00:00Z' },
+        { id: 12, priority: 'high', sla_due_at: '2026-12-22T11:00:00Z' },
+        { id: 13, priority: 'high', sla_due_at: '2026-12-22T10:00:00Z' },
+    ]);
+    assert.deepEqual(sorted.map((x) => x.id), [11, 13, 12, 10]);
 });

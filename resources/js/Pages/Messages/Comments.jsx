@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
 import {
     Bot,
@@ -294,6 +294,25 @@ export default function Comments({ comments = [], counts = {}, posts = [], shop_
     const [status, setStatus] = useState('all');
     const [post, setPost] = useState('all');
     const [search, setSearch] = useState('');
+    const pollingRef = useRef(false);
+
+    useEffect(() => {
+        const id = setInterval(() => {
+            if (pollingRef.current) return;
+            const activeTag = typeof document !== 'undefined' ? document.activeElement?.tagName : '';
+            if (activeTag === 'TEXTAREA' || activeTag === 'INPUT') return;
+            pollingRef.current = true;
+            router.reload({
+                only: ['comments', 'counts', 'posts'],
+                preserveState: true,
+                preserveScroll: true,
+                onFinish: () => {
+                    pollingRef.current = false;
+                },
+            });
+        }, 15000);
+        return () => clearInterval(id);
+    }, []);
 
     const list = useMemo(
         () => filterComments(comments, { channel, status, post, search }),

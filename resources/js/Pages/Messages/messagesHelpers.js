@@ -30,7 +30,7 @@ export function matchesInboxFilter(conversation, filterKey = 'all') {
         case 'ai_handled':
             return Boolean(conversation.ai_replied) && !conversation.needs_human;
         case 'needs_human':
-            return Boolean(conversation.needs_human) || Boolean(conversation.has_draft);
+            return Boolean(conversation.needs_human) || Boolean(conversation.has_draft) || Boolean(conversation.handoff);
         case 'order_taken':
             return Boolean(conversation.order_taken);
         case 'all':
@@ -212,5 +212,55 @@ export function filterComments(comments = [], { channel = 'all', status = 'all',
             if (!hay.includes(q)) return false;
         }
         return true;
+    });
+}
+
+export function canApproveAiActivityDraft(draft) {
+    if (!draft) return { allowed: false, reason: 'missing' };
+    if (draft.kind === 'chat' && draft.summary_kind === 'order_summary' && isProductOutOfStock(draft.product)) {
+        return { allowed: false, reason: 'out_of_stock' };
+    }
+    return { allowed: true, reason: null };
+}
+
+export function formatHandoffSla(handoff, locale = 'en') {
+    if (!handoff) return { label: '', tone: 'neutral', overdue: false };
+    const mins = handoff.sla_minutes_left;
+    if (mins === null || mins === undefined || !Number.isFinite(Number(mins))) {
+        return { label: locale === 'bn' ? 'SLA নির্ধারিত নেই' : 'No SLA', tone: 'neutral', overdue: false };
+    }
+    const n = Number(mins);
+    if (n < 0) {
+        const over = Math.abs(n);
+        return {
+            label: locale === 'bn' ? `SLA শেষ (${over} মি.)` : `SLA overdue (${over}m)`,
+            tone: 'bad',
+            overdue: true,
+        };
+    }
+    if (n <= 10) {
+        return {
+            label: locale === 'bn' ? `${n} মি. বাকি` : `${n}m left`,
+            tone: 'warn',
+            overdue: false,
+        };
+    }
+    return {
+        label: locale === 'bn' ? `${n} মি. বাকি` : `${n}m left`,
+        tone: 'info',
+        overdue: false,
+    };
+}
+
+export function sortHandoffsQueue(handoffs = []) {
+    const rank = { urgent: 1, high: 2, normal: 3, low: 4 };
+    return [...(handoffs || [])].sort((a, b) => {
+        const pa = rank[a?.priority] ?? 3;
+        const pb = rank[b?.priority] ?? 3;
+        if (pa !== pb) return pa - pb;
+        const ta = a?.sla_due_at ? Date.parse(a.sla_due_at) : Number.MAX_SAFE_INTEGER;
+        const tb = b?.sla_due_at ? Date.parse(b.sla_due_at) : Number.MAX_SAFE_INTEGER;
+        if (ta !== tb) return ta - tb;
+        return Number(a?.id || 0) - Number(b?.id || 0);
     });
 }
