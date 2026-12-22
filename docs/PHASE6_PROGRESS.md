@@ -38,12 +38,12 @@ Prompt saved verbatim at: `docs/prompts/PHASE6_PROMPT.md`
   - [x] G6: `webhooks:check-secrets` logic & production fail-closed prerequisites
 - [x] **H. Cost Audit** (fixture + live estimate vs `ARCHITECTURE.md`, prompt caching, recommendations)
 - [x] **I. Retrieval Performance Benchmark** (`HybridRetriever` at 10, 100, 500, 2,000 chunks/seller)
-- [ ] **Gate L Verification (`docs/PHASE6_GATE_L.md`)**
-  - [ ] Full PHPUnit suite green (only pre-existing Windows `WebPushTest` OpenSSL error accepted)
-  - [ ] `npm run build` + `node --test` green
-  - [ ] `ai:eval --validate` + `ai:eval --stage=full` green at targets
-  - [ ] Local checklist L1–L10 complete (including Playwright headless screenshots for touched pages)
-  - [ ] Ask owner remaining Stage S questions in ONE message before opening SSH
+- [x] **Gate L Verification (`docs/PHASE6_GATE_L.md`)**
+  - [x] Full PHPUnit suite green (`1,310` passed, `0` failed, `1` skipped, `1` accepted pre-existing Windows `WebPushTest` OpenSSL error)
+  - [x] `npm run build` (`14.26s`) + `node --test` (`31/31`) green
+  - [x] `ai:eval --validate` + `ai:eval --stage=full` green at all targets (`320` golden cases)
+  - [x] Local checklist L1–L10 complete (including 5/5 Playwright headless screenshots)
+  - [x] Push Stage L commits to `ui-redesign` and ask owner remaining Stage S questions in ONE message before opening SSH
 
 ## Stage S — Simulation Server Verification (SSH — ONLY after Gate L green + owner answers)
 - [ ] S0: Identity check (hard-refuse production)
