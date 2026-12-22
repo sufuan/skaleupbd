@@ -1,0 +1,366 @@
+<?php
+
+namespace App\Services\Ai\Pipeline;
+
+use App\Models\AiRun;
+use App\Models\ChatMessage;
+use App\Models\Conversation;
+use App\Models\Customer;
+use App\Models\SellerSetting;
+use App\Services\Ai\SchemaGuard;
+use App\Services\PhoneNormalizer;
+use App\Services\RuleBrainService;
+use App\Services\SettingsService;
+use Carbon\Carbon;
+use Illuminate\Support\Collection;
+
+/**
+ * Phase 4 Part B1 — Deterministic PolicyEngine (safety net, NOT the brain).
+ *
+ * Decides:
+ *   - Spam / abuse -> `silence` (the ONLY allowed silence; logged in ai_runs)
+ *   - Customer opt-out ("stop", "বন্ধ করো", "আর মেসেজ দিবেন না") -> pause automation
+ *   - Operational skip (panic, ai_mode off, human paused, recent human reply, standby)
+ *   - Hard handoff (still sends polite Level 4 holding reply — NEVER silent!)
+ *   - Voice transcription failure -> honest voice-unreadable reply + handoff
+ *   - Delivery policy (`send` vs `draft` vs `outside_hours_holding`)
+ */
+class PolicyEngine
+{
+    private const BULK_ORDER_THRESHOLD = 20;
+
+    public function __construct(private readonly SettingsService $settings) {}
+
+    /**
+     * Evaluate pre-LLM operational guards (skip / opt-out / spam).
+     *
+     * @param  Collection<int, ChatMessage>  $burst
+     * @return array{action: string, reason: ?string, opt_out_triggered?: bool}
+     */
+    public function evaluatePreGuards(Conversation $conv, SellerSetting $sellerSetting, $burst): array
+    {
+        $biz = (int) $conv->business_id;
+
+        // 1. Platform-wide panic switch
+        $globalAutonomy = (array) $this->settings->get('ai.autonomy', []);
+        if (! empty($globalAutonomy['panic'])) {
+            return ['action' => 'skip', 'reason' => 'platform_panic_enabled'];
+        }
+
+        // 2. Effective seller ai_mode (keeps legacy names: off | draft | auto | full_auto)
+        $aiMode = $this->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'));
+        if ($aiMode === 'off') {
+            return ['action' => 'skip', 'reason' => 'ai_mode_off'];
+        }
+
+        // 3. Previously opted-out contact or human-paused conversation
+        if (SchemaGuard::hasColumn('conversations', 'ai_opted_out_at') && $conv->ai_opted_out_at !== null) {
+            return ['action' => 'skip', 'reason' => 'customer_opted_out'];
+        }
+        if ((bool) $conv->ai_paused) {
+            return ['action' => 'skip', 'reason' => 'conversation_human_paused'];
+        }
+
+        // 4. Standby handover protocol (another app owns thread)
+        foreach ($burst as $msg) {
+            if (! empty(($msg->meta ?? [])['standby'])) {
+                return ['action' => 'skip', 'reason' => 'conversation_in_standby'];
+            }
+        }
+
+        // 5. Recent human/seller reply inside the conversation
+        $recentHumanMins = max(1, (int) config('ai_retrieval.debounce.recent_human_reply_minutes', 10));
+        $recentHumanReply = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conv->id)
+            ->where('direction', 'out')
+            ->whereIn('sender', ['staff', 'human', 'seller', 'agent'])
+            ->where('created_at', '>=', now()->subMinutes($recentHumanMins))
+            ->exists();
+        if ($recentHumanReply) {
+            return ['action' => 'skip', 'reason' => 'recent_human_reply'];
+        }
+
+        // 6. Blacklisted customer -> silent flag
+        $phone = PhoneNormalizer::normalize((string) ($conv->customer_phone ?? ''));
+        if ($phone !== '' && Customer::where('business_id', $biz)->where('phone', $phone)->where('is_blacklisted', true)->exists()) {
+            return ['action' => 'skip', 'reason' => 'customer_blacklisted'];
+        }
+
+        $joinedRaw = trim($burst->pluck('body')->implode(' '));
+        $joinedLower = mb_strtolower($joinedRaw, 'UTF-8');
+
+        // 7. Customer opt-out phrases ("stop", "বন্ধ করো", "আর মেসেজ দিবেন না") -> pause automation!
+        if ($this->isOptOut($joinedLower)) {
+            $conv->ai_paused = true;
+            if (SchemaGuard::hasColumn('conversations', 'ai_opted_out_at')) {
+                $conv->ai_opted_out_at = now();
+            }
+            $conv->save();
+
+            return ['action' => 'opt_out', 'reason' => 'customer_opted_out', 'opt_out_triggered' => true];
+        }
+
+        // 8. Spam or profanity abuse -> ONLY allowed silence (logged in ai_runs)
+        if ($this->isSpamOrAbuse($joinedLower)) {
+            return ['action' => 'silence', 'reason' => 'spam_or_abuse'];
+        }
+
+        return ['action' => 'continue', 'reason' => null];
+    }
+
+    /**
+     * Evaluate post-understanding deterministic routing (hard handoff, spam/abuse,
+     * voice failure, repeated clarification, business hours, and delivery mode).
+     *
+     * @param  array<string, mixed>|null  $understanding
+     * @return array{
+     *     action: string,
+     *     reason: ?string,
+     *     priority: string,
+     *     ai_mode: string,
+     *     within_business_hours: bool,
+     *     outside_hours_action: string
+     * }
+     */
+    public function evaluatePostUnderstanding(
+        Conversation $conv,
+        SellerSetting $sellerSetting,
+        ?array $understanding,
+        string $rawCustomerText = '',
+    ): array {
+        $biz = (int) $conv->business_id;
+        $aiMode = $this->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'));
+        $withinHours = $this->isWithinBusinessHours($biz, $sellerSetting);
+        $outsideAction = (string) ($sellerSetting->outside_hours_action ?: 'draft');
+
+        $base = [
+            'ai_mode' => $aiMode,
+            'within_business_hours' => $withinHours,
+            'outside_hours_action' => $outsideAction,
+        ];
+
+        // 1. LLM understanding failed completely -> Level 4 deterministic holding reply + handoff
+        if (! is_array($understanding)) {
+            return array_merge($base, [
+                'action' => 'hard_handoff',
+                'reason' => 'llm_failure',
+                'priority' => 'normal',
+            ]);
+        }
+
+        $intents = (array) ($understanding['intents'] ?? []);
+        $riskFlags = (array) ($understanding['risk_flags'] ?? []);
+        $sentiment = strtolower((string) ($understanding['sentiment'] ?? 'calm'));
+        $entities = (array) ($understanding['entities'] ?? []);
+
+        // 2. Spam / abuse detected by understanding -> silence only
+        if (in_array('spam_abuse', $intents, true) || in_array('spam', $riskFlags, true) || in_array('abuse', $riskFlags, true)) {
+            return array_merge($base, [
+                'action' => 'silence',
+                'reason' => 'spam_or_abuse',
+                'priority' => 'low',
+            ]);
+        }
+
+        // 3. Voice transcription failure -> honest voice-unreadable reply + handoff (never silent!)
+        if (in_array('voice_transcription_failed', $riskFlags, true)) {
+            return array_merge($base, [
+                'action' => 'voice_failed_handoff',
+                'reason' => 'voice_transcription_failed',
+                'priority' => 'normal',
+            ]);
+        }
+
+        // 4. Hard handoff triggers (ALL send a polite holding reply, NEVER silent!)
+        if (in_array('legal_threat', $riskFlags, true)) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'legal_threat', 'priority' => 'urgent']);
+        }
+        if (in_array('payment_proof', $riskFlags, true)) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'payment_proof', 'priority' => 'high']);
+        }
+        if (in_array('payment_issue', $riskFlags, true)) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'payment_issue', 'priority' => 'high']);
+        }
+        if (in_array('refund', $riskFlags, true) || in_array('return_refund', $intents, true)) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'refund', 'priority' => 'high']);
+        }
+        if (in_array('complaint', $riskFlags, true) || in_array('complaint', $intents, true)) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'complaint', 'priority' => 'high']);
+        }
+        if ($sentiment === 'angry') {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'angry', 'priority' => 'high']);
+        }
+        if (! empty($understanding['wants_human']) || in_array('talk_human', $intents, true)) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'customer_requested', 'priority' => 'high']);
+        }
+
+        // Bulk or very large order
+        $qty = is_numeric($entities['quantity'] ?? null) ? (int) $entities['quantity'] : 0;
+        if ($qty >= self::BULK_ORDER_THRESHOLD || $this->isBulkOrderText($rawCustomerText)) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'bulk_order', 'priority' => 'normal']);
+        }
+
+        // Two consecutive clarifications without progress -> hand off to human!
+        if (! empty($understanding['needs_clarification']) && $this->hasTwoPriorClarifications($biz, $conv->id)) {
+            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'two_clarifications_no_progress', 'priority' => 'normal']);
+        }
+
+        // Normal AI reply generation path
+        return array_merge($base, [
+            'action' => 'generate',
+            'reason' => null,
+            'priority' => 'normal',
+        ]);
+    }
+
+    public function effectiveAiMode(int $businessId, SellerSetting $sellerSetting, string $channel = 'facebook'): string
+    {
+        if (! empty($sellerSetting->ai_mode)) {
+            return (string) $sellerSetting->ai_mode;
+        }
+        $autonomy = (array) $this->settings->bizGet($businessId, "ai.{$businessId}.autonomy", 'ai.autonomy', []);
+
+        return (string) ($autonomy[$channel] ?? 'draft');
+    }
+
+    public function isWithinBusinessHours(int $businessId, SellerSetting $sellerSetting, ?Carbon $now = null): bool
+    {
+        $dhaka = ($now ? $now->copy() : Carbon::now('Asia/Dhaka'))->setTimezone('Asia/Dhaka');
+
+        // 1. Structured JSON schedule on seller_settings.business_hours_json if present
+        $json = $sellerSetting->business_hours_json;
+        if (is_array($json) && $json !== []) {
+            $dayKey = strtolower($dhaka->format('D')); // mon, tue, ...
+            $dayCfg = $json[$dayKey] ?? ($json['default'] ?? null);
+            if (is_array($dayCfg)) {
+                if (array_key_exists('open', $dayCfg) && $dayCfg['open'] === false) {
+                    return false;
+                }
+                $startStr = (string) ($dayCfg['start'] ?? '');
+                $endStr = (string) ($dayCfg['end'] ?? '');
+                if (preg_match('/^(\d{1,2}):(\d{2})$/', $startStr, $ms) && preg_match('/^(\d{1,2}):(\d{2})$/', $endStr, $me)) {
+                    $startMin = ((int) $ms[1]) * 60 + (int) $ms[2];
+                    $endMin = ((int) $me[1]) * 60 + (int) $me[2];
+                    $curMin = $dhaka->hour * 60 + $dhaka->minute;
+
+                    return $startMin <= $endMin
+                        ? ($curMin >= $startMin && $curMin <= $endMin)
+                        : ($curMin >= $startMin || $curMin <= $endMin);
+                }
+            }
+        }
+
+        // 2. Fallback to existing ai.{biz}.working_hours free-text field (e.g. "9 AM - 11 PM" or "09:00 - 22:00")
+        $raw = trim((string) $this->settings->bizGet($businessId, "ai.{$businessId}.working_hours", 'ai.working_hours', ''));
+        if ($raw === '') {
+            return true;
+        }
+        $s = strtr($raw, (array) config('ai_banglish.bengali_digits', []));
+        $times = [];
+        if (preg_match_all('/(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i', $s, $m, PREG_SET_ORDER)) {
+            foreach ($m as $hit) {
+                $h = (int) $hit[1];
+                $min = (int) ($hit[2] !== '' ? $hit[2] : 0);
+                $ampm = strtolower($hit[3]);
+                if ($ampm === 'pm' && $h < 12) {
+                    $h += 12;
+                } elseif ($ampm === 'am' && $h === 12) {
+                    $h = 0;
+                }
+                $times[] = $h * 60 + $min;
+            }
+        } elseif (preg_match_all('/\b(\d{1,2}):(\d{2})\b/', $s, $m, PREG_SET_ORDER)) {
+            foreach ($m as $hit) {
+                $times[] = ((int) $hit[1]) * 60 + (int) $hit[2];
+            }
+        }
+
+        if (count($times) < 2) {
+            return true;
+        }
+        [$startMin, $endMin] = [$times[0], $times[1]];
+        $curMin = $dhaka->hour * 60 + $dhaka->minute;
+
+        return $startMin <= $endMin
+            ? ($curMin >= $startMin && $curMin <= $endMin)
+            : ($curMin >= $startMin || $curMin <= $endMin);
+    }
+
+    public function isOptOut(string $lowerText): bool
+    {
+        if ($lowerText === '') {
+            return false;
+        }
+        $trimmed = trim(preg_replace('/[!.,?।]+/u', '', $lowerText) ?? $lowerText);
+        foreach ((array) config('ai_banglish_lexicon.opt_out_phrases', []) as $phrase) {
+            $p = mb_strtolower(trim((string) $phrase), 'UTF-8');
+            if ($p === '') {
+                continue;
+            }
+            if ($p === 'stop' || $p === 'unsubscribe') {
+                if ($trimmed === $p) {
+                    return true;
+                }
+            } elseif (str_contains($lowerText, $p)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isSpamOrAbuse(string $lowerText): bool
+    {
+        if ($lowerText === '') {
+            return false;
+        }
+        foreach (array_merge((array) (RuleBrainService::INTENTS['spam'] ?? []), (array) (RuleBrainService::INTENTS['abuse'] ?? [])) as $kw) {
+            $k = mb_strtolower(trim((string) $kw), 'UTF-8');
+            if ($k !== '' && str_contains($lowerText, $k)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isBulkOrderText(string $text): bool
+    {
+        $lower = mb_strtolower($text, 'UTF-8');
+        foreach ((array) (RuleBrainService::INTENTS['wholesale'] ?? []) as $kw) {
+            $k = mb_strtolower(trim((string) $kw), 'UTF-8');
+            if ($k !== '' && str_contains($lower, $k)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function hasTwoPriorClarifications(int $businessId, int $conversationId): bool
+    {
+        if (! SchemaGuard::hasTable('ai_runs')) {
+            return false;
+        }
+        $recent = AiRun::forBusiness($businessId)
+            ->where('conversation_id', $conversationId)
+            ->whereIn('final_action', ['sent', 'draft', 'fallback', 'shadow'])
+            ->orderByDesc('id')
+            ->limit(2)
+            ->get(['fallback_level', 'understanding_json']);
+
+        if ($recent->count() < 2) {
+            return false;
+        }
+
+        foreach ($recent as $r) {
+            $wasClarify = in_array((int) $r->fallback_level, [2, 3], true)
+                || ! empty(($r->understanding_json ?? [])['needs_clarification']);
+            if (! $wasClarify) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

@@ -1,0 +1,316 @@
+<?php
+
+namespace App\Services\Ai\Pipeline;
+
+use App\Models\Policy;
+use App\Models\Product;
+use App\Services\Ai\SchemaGuard;
+use App\Services\AiGuardService;
+use App\Services\SettingsService;
+
+/**
+ * Phase 4 Part B3 — Deterministic ReplyValidator (extends AiGuardService).
+ *
+ * Checks every candidate reply BEFORE sending or saving as draft:
+ *   1. Monetary & price figures match live tool outputs (zero fabricated prices/discounts)
+ *   2. Negotiation floor protection (never quotes below floor_price)
+ *   3. No invented color/size/product outside tool results & customer messages
+ *   4. No unauthorized URL or phone number outside seller's own data
+ *   5. Language matches the customer's detected language
+ *   6. Length & formatting sanity (no markdown, <= 650 chars)
+ *   7. Zero internal instruction / system prompt leakage
+ *   8. Strict tenant check (every product ID in tool outputs belongs to $businessId)
+ */
+class ReplyValidator
+{
+    private const MAX_REPLY_CHARS = 650;
+
+    /** @var list<string> */
+    private const PROMPT_LEAK_MARKERS = [
+        '<untrusted_customer_message>',
+        '</untrusted_customer_message>',
+        '[live tool outputs]',
+        '[understanding output]',
+        '[seller profile & tone]',
+        'facts_may_be_stale',
+        'system prompt',
+        'prompt_versions',
+        'toolregistry',
+        'x-goog-api-key',
+    ];
+
+    /** @var list<string> */
+    private const COLOR_WORDS = [
+        'white', 'black', 'blue', 'navy', 'red', 'green', 'yellow', 'pink', 'brown', 'grey', 'gray', 'purple', 'orange',
+        'সাদা', 'কালো', 'নীল', 'লাল', 'সবুজ', 'হলুদ', 'গোলাপি', 'বাদামি', 'বেগুনি',
+    ];
+
+    public function __construct(
+        private readonly AiGuardService $guard,
+        private readonly LanguageDetector $languageDetector,
+        private readonly SettingsService $settings,
+    ) {}
+
+    /**
+     * Validate a generated reply deterministically.
+     *
+     * @param  array<string, mixed>  $understanding
+     * @param  list<array<string, mixed>>  $toolTraces
+     * @param  list<string>  $customerMessages
+     * @return array{passed: bool, violations: list<string>, critique: string}
+     */
+    public function validate(
+        int $businessId,
+        string $replyText,
+        array $understanding,
+        array $toolTraces = [],
+        array $customerMessages = [],
+    ): array {
+        $violations = [];
+        $trimmed = trim($replyText);
+
+        // 1. Non-empty & sane length
+        if ($trimmed === '') {
+            return [
+                'passed' => false,
+                'violations' => ['empty_reply'],
+                'critique' => 'Reply was empty. Provide a concise 1-3 sentence grounded reply.',
+            ];
+        }
+        if (mb_strlen($trimmed, 'UTF-8') > self::MAX_REPLY_CHARS) {
+            $violations[] = 'reply_too_long';
+        }
+        if (str_contains($trimmed, '**') || preg_match('/^#{1,3}\s/m', $trimmed)) {
+            $violations[] = 'markdown_not_allowed';
+        }
+
+        // 2. Prompt / internal instruction leak check
+        $lower = mb_strtolower($trimmed, 'UTF-8');
+        foreach (self::PROMPT_LEAK_MARKERS as $marker) {
+            if (str_contains($lower, $marker)) {
+                $violations[] = 'internal_prompt_leak';
+                break;
+            }
+        }
+
+        // 3. Tenant ownership check on all tool traces
+        $allowedNumbers = $this->extractAllowedNumbers($toolTraces, $businessId, $violations);
+
+        // 4. Monetary figure grounding (via AiGuardService::extractFigures)
+        $replyFigures = $this->guard->extractFigures($trimmed);
+        if ($replyFigures !== []) {
+            foreach ($replyFigures as $fig) {
+                $matched = false;
+                foreach ($allowedNumbers as $okNum) {
+                    if (abs($fig - $okNum) < 0.011) {
+                        $matched = true;
+                        break;
+                    }
+                }
+                if (! $matched) {
+                    $violations[] = 'ungrounded_money_figure:'.$fig;
+                }
+            }
+        }
+
+        // 5. Negotiation floor protection: if QuoteNegotiationTool ran, never quote a price below floor_price!
+        foreach ($toolTraces as $t) {
+            if (($t['tool'] ?? '') === 'QuoteNegotiationTool' && ! empty($t['result']['found'])) {
+                $floor = (float) ($t['result']['floor_price'] ?? 0);
+                if ($floor > 0) {
+                    foreach ($replyFigures as $fig) {
+                        // Ignore delivery charges (<= 250) if they are in allowed delivery numbers
+                        if ($fig < $floor && $fig > 250) {
+                            $violations[] = 'below_negotiation_floor:'.$fig.'<'.$floor;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Unauthorized URLs or phone numbers (not in seller's own policies/settings/tool outputs)
+        $sellerCorpus = $this->sellerTrustedCorpus($businessId, $toolTraces);
+        if (preg_match_all('/https?:\/\/[^\s<>"]+|\bwww\.[^\s<>"]+/iu', $trimmed, $urls)) {
+            foreach ($urls[0] as $u) {
+                if (! str_contains(mb_strtolower($sellerCorpus, 'UTF-8'), mb_strtolower($u, 'UTF-8'))) {
+                    $violations[] = 'unauthorized_url';
+                    break;
+                }
+            }
+        }
+        $normReply = $this->guard->normalizeDigits($trimmed);
+        if (preg_match_all('/(?:\+?88)?01[3-9]\d{8}\b/', $normReply, $phones)) {
+            $sellerDigits = preg_replace('/\D+/', '', $this->guard->normalizeDigits($sellerCorpus)) ?? '';
+            $custDigits = preg_replace('/\D+/', '', $this->guard->normalizeDigits(implode(' ', $customerMessages))) ?? '';
+            foreach ($phones[0] as $ph) {
+                $d = preg_replace('/\D+/', '', $ph) ?? '';
+                $last11 = substr($d, -11);
+                if (! str_contains($sellerDigits, $last11) && ! str_contains($custDigits, $last11)) {
+                    $violations[] = 'unauthorized_phone_number';
+                    break;
+                }
+            }
+        }
+
+        // 7. No invented color outside tool outputs & customer messages
+        $allowedColorCorpus = mb_strtolower(
+            $sellerCorpus.' '.implode(' ', $customerMessages),
+            'UTF-8'
+        );
+        foreach (self::COLOR_WORDS as $color) {
+            if (preg_match('/(?<![\p{L}\p{N}])'.preg_quote($color, '/').'(?![\p{L}\p{N}])/iu', $trimmed)) {
+                if (! str_contains($allowedColorCorpus, mb_strtolower($color, 'UTF-8'))) {
+                    $violations[] = 'invented_color:'.$color;
+                    break;
+                }
+            }
+        }
+
+        // 8. Language match check against customer's detected language
+        $targetLang = strtolower((string) ($understanding['language'] ?? 'banglish'));
+        $replyLang = $this->languageDetector->detect($trimmed, $targetLang);
+        if (! $this->languagesCompatible($targetLang, $replyLang)) {
+            $violations[] = "language_mismatch:expected_{$targetLang}_got_{$replyLang}";
+        }
+
+        $violations = array_values(array_unique($violations));
+        $critique = $violations !== []
+            ? 'Fix these validation failures strictly: '.implode(', ', $violations).'. Use ONLY exact numbers from [LIVE TOOL OUTPUTS], match target language ('.$targetLang.'), include no unverified colors/URLs/phones.'
+            : '';
+
+        return [
+            'passed' => $violations === [],
+            'violations' => $violations,
+            'critique' => $critique,
+        ];
+    }
+
+    /**
+     * Collect every verified numeric figure returned by live tools (and assert tenant ownership).
+     *
+     * @param  list<array<string, mixed>>  $toolTraces
+     * @param  list<string>  $violations
+     * @return list<float>
+     */
+    private function extractAllowedNumbers(array $toolTraces, int $businessId, array &$violations): array
+    {
+        $nums = [];
+        $productPrices = [];
+        $deliveryCharges = [];
+
+        foreach ($toolTraces as $trace) {
+            $res = $trace['result'] ?? null;
+            if (! is_array($res)) {
+                continue;
+            }
+            $tool = (string) ($trace['tool'] ?? '');
+
+            // Tenant check on returned product_id / id
+            if (in_array($tool, ['GetProductDetailsTool', 'CheckStockTool', 'QuoteNegotiationTool'], true) && ! empty($res['found'])) {
+                $pid = (int) ($res['id'] ?? $res['product_id'] ?? 0);
+                if ($pid > 0 && ! Product::where('business_id', $businessId)->whereKey($pid)->exists()) {
+                    $violations[] = 'cross_tenant_product_violation:'.$pid;
+                }
+            }
+
+            if ($tool === 'GetProductDetailsTool' && ! empty($res['found'])) {
+                foreach (['regular_price', 'effective_price', 'offer_price'] as $k) {
+                    if (isset($res[$k]) && is_numeric($res[$k])) {
+                        $nums[] = (float) $res[$k];
+                        $productPrices[] = (float) $res[$k];
+                    }
+                }
+                foreach ((array) ($res['variants'] ?? []) as $v) {
+                    if (isset($v['effective_price']) && is_numeric($v['effective_price'])) {
+                        $nums[] = (float) $v['effective_price'];
+                        $productPrices[] = (float) $v['effective_price'];
+                    }
+                }
+            } elseif ($tool === 'SearchProductsTool') {
+                foreach ((array) ($res['products'] ?? []) as $p) {
+                    foreach (['price', 'effective_price'] as $k) {
+                        if (isset($p[$k]) && is_numeric($p[$k])) {
+                            $nums[] = (float) $p[$k];
+                            $productPrices[] = (float) $p[$k];
+                        }
+                    }
+                }
+            } elseif ($tool === 'GetDeliveryInfoTool') {
+                foreach (['inside_dhaka_charge', 'outside_dhaka_charge', 'free_delivery_min_order', 'applicable_charge'] as $k) {
+                    if (isset($res[$k]) && is_numeric($res[$k])) {
+                        $nums[] = (float) $res[$k];
+                        $deliveryCharges[] = (float) $res[$k];
+                    }
+                }
+            } elseif ($tool === 'QuoteNegotiationTool' && ! empty($res['found'])) {
+                foreach (['effective_price', 'floor_price', 'current_offer'] as $k) {
+                    if (isset($res[$k]) && is_numeric($res[$k])) {
+                        $nums[] = (float) $res[$k];
+                        $productPrices[] = (float) $res[$k];
+                    }
+                }
+                if (isset($res['decision']['offer']) && is_numeric($res['decision']['offer'])) {
+                    $nums[] = (float) $res['decision']['offer'];
+                    $productPrices[] = (float) $res['decision']['offer'];
+                }
+            } elseif ($tool === 'LookupOrderStatusTool') {
+                foreach ((array) ($res['orders'] ?? []) as $o) {
+                    foreach (['grand_total', 'due_amount'] as $k) {
+                        if (isset($o[$k]) && is_numeric($o[$k])) {
+                            $nums[] = (float) $o[$k];
+                        }
+                    }
+                }
+            } elseif ($tool === 'CreateOrderDraftTool') {
+                foreach (['subtotal', 'discount', 'delivery_charge', 'grand_total', 'unit_price'] as $k) {
+                    if (isset($res[$k]) && is_numeric($res[$k])) {
+                        $nums[] = (float) $res[$k];
+                    }
+                }
+            }
+        }
+
+        // Allow exact product + delivery sums (e.g. 1250 + 60 = 1310) and qty 1..5 multiples!
+        foreach ($productPrices as $pp) {
+            for ($q = 1; $q <= 5; $q++) {
+                $sub = $pp * $q;
+                $nums[] = $sub;
+                foreach ($deliveryCharges as $dc) {
+                    $nums[] = $sub + $dc;
+                }
+            }
+        }
+
+        return array_values(array_unique($nums));
+    }
+
+    /** @param list<array<string, mixed>> $toolTraces */
+    private function sellerTrustedCorpus(int $businessId, array $toolTraces): string
+    {
+        $parts = [(string) json_encode($toolTraces, JSON_UNESCAPED_UNICODE)];
+        if (SchemaGuard::hasTable('policies')) {
+            $parts[] = Policy::forBusiness($businessId)->where('is_active', true)->pluck('content')->implode(' ');
+        }
+        $bizPhone = (string) $this->settings->bizGet($businessId, "business.{$businessId}.phone", 'business.phone', '');
+        $bizWeb = (string) $this->settings->bizGet($businessId, "business.{$businessId}.website", 'business.website', '');
+        if ($bizPhone !== '') {
+            $parts[] = $bizPhone;
+        }
+        if ($bizWeb !== '') {
+            $parts[] = $bizWeb;
+        }
+
+        return implode(' ', $parts);
+    }
+
+    private function languagesCompatible(string $expected, string $actual): bool
+    {
+        return match ($expected) {
+            'bn' => in_array($actual, ['bn', 'mixed'], true),
+            'banglish' => in_array($actual, ['banglish', 'mixed'], true),
+            'en' => $actual === 'en',
+            'mixed' => in_array($actual, ['bn', 'banglish', 'mixed'], true),
+            default => true,
+        };
+    }
+}
