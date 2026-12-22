@@ -9,6 +9,8 @@ use App\Models\ChatMessage;
 use App\Models\Conversation;
 use App\Models\Handoff;
 use App\Models\SellerSetting;
+use App\Services\Ai\AiAlertService;
+use App\Services\Ai\AiLog;
 use App\Services\Ai\SchemaGuard;
 use App\Services\Ai\SellerAiSettingsService;
 use App\Services\Ai\Tools\QuoteNegotiationTool;
@@ -107,24 +109,35 @@ class AiPipelineOrchestrator
             return null;
         }
 
-        $lock = Cache::lock('ai-pipeline-conv-'.$conversationId, 120);
-        if (! $lock->acquire()) {
-            return null;
+        try {
+            $lock = Cache::lock('ai-pipeline-conv-'.$conversationId, 120);
+            if (! $lock->acquire()) {
+                return null;
+            }
+        } catch (\Throwable $lockErr) {
+            // Cache/lock store failure must NEVER silently drop a turn!
+            AiLog::warning('pipeline_cache_lock_unavailable', [
+                'conversation_id' => $conversationId,
+                'error_class' => get_class($lockErr),
+            ]);
+            $lock = null;
         }
 
         try {
             return $this->runLocked($conversationId, $triggerMessageId);
         } catch (\Throwable $e) {
-            Log::error('AI-first pipeline run caught unexpected exception', [
+            AiLog::error('pipeline_unexpected_exception', [
                 'conversation_id' => $conversationId,
                 'error_class' => get_class($e),
                 'error_at' => basename($e->getFile()).':'.$e->getLine(),
-                'error_msg' => mb_substr($e->getMessage(), 0, 200),
             ]);
 
             return null;
         } finally {
-            $lock->release();
+            try {
+                $lock?->release();
+            } catch (\Throwable) {
+            }
         }
     }
 
@@ -633,6 +646,17 @@ class AiPipelineOrchestrator
             'count_as_run' => true,
         ]);
 
+        AiLog::info('pipeline_run_completed', [
+            'business_id' => $biz,
+            'conversation_id' => $conv->id,
+            'ai_run_id' => $run->id,
+            'pipeline_mode' => $mode,
+            'final_action' => $finalAction,
+            'fallback_level' => $fallbackLevel,
+            'fallback_reason' => $fallbackReason,
+            'latency_ms' => $latencyMs,
+        ]);
+
         try {
             UpdateConversationSummaryJob::dispatch($conv->id);
         } catch (\Throwable) {
@@ -784,23 +808,13 @@ class AiPipelineOrchestrator
     private function notifyBudgetCapAlert(int $businessId, string $reason): void
     {
         try {
-            if (! SchemaGuard::hasTable('app_notifications')) {
-                return;
-            }
-            $recent = \App\Models\AppNotification::where('business_id', $businessId)
-                ->where('kind', 'ai_budget_cap')
-                ->where('created_at', '>=', now()->subHour())
-                ->exists();
-            if ($recent) {
-                return;
-            }
-            \App\Models\AppNotification::create([
-                'business_id' => $businessId,
-                'kind' => 'ai_budget_cap',
-                'title' => 'AI budget cap reached',
-                'body' => "Automated LLM calls paused ({$reason}). Customers receive a polite holding reply until the cap resets or is raised.",
-                'link' => '/settings?group=ai',
-            ]);
+            app(AiAlertService::class)->notify(
+                kind: 'ai_budget_cap',
+                title: 'AI budget cap reached',
+                body: "Automated LLM calls paused ({$reason}). Customers receive a polite holding reply until the cap resets or is raised.",
+                businessId: $businessId,
+                link: '/settings?group=ai',
+            );
         } catch (\Throwable) {
         }
     }

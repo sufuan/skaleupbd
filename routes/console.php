@@ -35,6 +35,10 @@ Schedule::command('ads:sync-meta')->everyFifteenMinutes()->withoutOverlapping();
 Schedule::command('zernio:delete-expired-accounts')->daily()->withoutOverlapping();
 Schedule::command('ai:purge-retention')->daily()->withoutOverlapping();
 Schedule::command('ai:handoff-sla')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('ai:silence-audit')->everyFiveMinutes()->withoutOverlapping();
+Schedule::call(function () {
+    \Illuminate\Support\Facades\Cache::put('ai:heartbeat:scheduler', now()->toDateTimeString(), now()->addHours(24));
+})->everyMinute()->name('ai-scheduler-heartbeat');
 
 Artisan::command('growth:rollup', function () {
     $svc = app(\App\Services\InsightService::class);

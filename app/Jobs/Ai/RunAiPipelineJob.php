@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Ai;
 
+use App\Services\Ai\AiLog;
 use App\Services\Ai\Pipeline\AiPipelineOrchestrator;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
@@ -9,7 +10,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Debounced, unique-per-conversation queued job for the Phase 3 AI-first
@@ -42,9 +43,10 @@ class RunAiPipelineJob implements ShouldBeUnique, ShouldQueue
     public function handle(AiPipelineOrchestrator $orchestrator): void
     {
         try {
+            Cache::put('ai:heartbeat:worker', now()->toDateTimeString(), now()->addHours(24));
             $orchestrator->runForConversation($this->conversationId, $this->triggerMessageId);
         } catch (\Throwable $e) {
-            Log::error('RunAiPipelineJob failed safely', [
+            AiLog::error('pipeline_job_failed', [
                 'conversation_id' => $this->conversationId,
                 'trigger_message_id' => $this->triggerMessageId,
                 'error_class' => get_class($e),

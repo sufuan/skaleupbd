@@ -56,6 +56,14 @@ class AppPreflight extends Command
             $warnings[] = 'public/build/manifest.json is missing (run npm run build)';
         }
 
+        // Phase 6 Task E: non-blocking WARNING when global Meta app secret is not set.
+        if (SchemaGuard::hasTable('settings')) {
+            $globalMetaSecret = (string) (MetaGraphService::decrypt($settings->get('meta.app_secret_enc')) ?? '');
+            if ($globalMetaSecret === '') {
+                $warnings[] = 'Global meta.app_secret_enc is not set — /api/meta/data-deletion and /api/meta/deauthorize return HTTP 503 until configured in Settings > API Connection > Messaging Channels.';
+            }
+        }
+
         $failed = $pendingMigrations !== [] || $missingSchema !== [] || $missingSettings !== [];
 
         $report = [

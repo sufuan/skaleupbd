@@ -4,10 +4,10 @@ namespace App\Services\Ai\Pipeline;
 
 use App\Models\ChatMessage;
 use App\Models\Conversation;
+use App\Services\Ai\AiLog;
 use App\Services\Ai\SchemaGuard;
 use App\Services\MetaGraphService;
 use App\Services\Zernio\WindowGuard;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Phase 4 Part B7 — Unified outbound sender for the AI-first pipeline.
@@ -131,7 +131,7 @@ class OutboundReplySender
         } catch (\Throwable $e) {
             $ok = false;
             $error = get_class($e);
-            Log::warning('AI outbound send threw exception; demoting to draft', [
+            AiLog::warning('outbound_send_exception', [
                 'business_id' => $biz,
                 'conversation_id' => $conversation->id,
                 'error_class' => get_class($e),

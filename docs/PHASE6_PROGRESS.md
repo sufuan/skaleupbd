@@ -18,12 +18,12 @@ Prompt saved verbatim at: `docs/prompts/PHASE6_PROMPT.md`
   - [x] Expand `eval/cases/` to 300+ distinct golden cases covering all scripts, styles, attachments, intents, context switches, number-format cases, and injection
   - [x] Pass `ai:eval --validate` and `ai:eval --stage=full` at all Phase 6 targets
   - [x] Write `docs/EVAL_REPORT.md`
-- [ ] **E. Observability & Preflight Warning**
-  - [ ] Structured correlation logs (`business_id`, `conversation_id`, `ai_run_id`, zero secrets/bodies)
-  - [ ] Deduplicated admin alerts (`AiAlertService`) for LLM failure rate, 402, 429 bursts, webhook failure rate, queue backlog age, budget cap hits, `account.disconnected`
-  - [ ] `php artisan ai:silence-audit` (scheduled every 5 min)
-  - [ ] `php artisan ai:health` one-screen status command
-  - [ ] `app:preflight` non-blocking WARNING when global `meta.app_secret_enc` is missing + verify clear secret-free 503 body
+- [x] **E. Observability & Preflight Warning**
+  - [x] Structured correlation logs (`business_id`, `conversation_id`, `ai_run_id`, zero secrets/bodies)
+  - [x] Deduplicated admin alerts (`AiAlertService`) for LLM failure rate, 402, 429 bursts, webhook failure rate, queue backlog age, budget cap hits, `account.disconnected`
+  - [x] `php artisan ai:silence-audit` (scheduled every 5 min)
+  - [x] `php artisan ai:health` one-screen status command
+  - [x] `app:preflight` non-blocking WARNING when global `meta.app_secret_enc` is missing + verify clear secret-free 503 body
 - [ ] **D. Load & Concurrency (LOCAL ONLY, fake LLM + latency)**
   - [ ] 50 & 100 simultaneous conversations, bursts, duplicate webhooks, mixed legacy + `ai_first`
   - [ ] Measure backlog, p50/p95, worker memory, DB queries/turn (fix N+1), `EXPLAIN` on 10 hottest queries
