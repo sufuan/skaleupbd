@@ -68,8 +68,8 @@ class AiGuardService
                 $out[] = (float) $n;
             }
         }
-        // 550 টাকা / 550 taka / 550 tk / 550 BDT / 550/-
-        if (preg_match_all('/(\d+(?:\.\d+)?)\s*(?:টাকা|বিডিটি|taka|tk|bdt|\/-)(?![\p{L}\p{N}])/iu', $clean, $m)) {
+        // 550 টাকা / 550 টাকায় / 550 taka / 550 takay / 550 tk / 550 BDT / 550/-
+        if (preg_match_all('/(\d+(?:\.\d+)?)\s*(?:টাকা|বিডিটি|taka|tk|bdt|\/-)/iu', $clean, $m)) {
             foreach ($m[1] as $n) {
                 $out[] = (float) $n;
             }

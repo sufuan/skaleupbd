@@ -22,8 +22,8 @@ class DevLoginTest extends TestCase
 
     public function test_dev_login_works_on_simulation_host(): void
     {
-        // Simulation runs APP_ENV=production; host allowlist decides.
-        app()->detectEnvironment(fn () => 'production');
+        // Phase 6 G1 fail-closed gate: simulation runs APP_ENV=simulation + allowlisted host.
+        app()->detectEnvironment(fn () => 'simulation');
         config(['app.url' => 'https://simulation.scalenowbd.com']); // simulation is the main host there
 
         $this->get('https://simulation.scalenowbd.com/dev-login/admin')->assertRedirect(route('dashboard'));
@@ -48,7 +48,7 @@ class DevLoginTest extends TestCase
 
     public function test_dev_login_seller_creates_demo_shop_owner_and_repairs_password_drift(): void
     {
-        app()->detectEnvironment(fn () => 'production');
+        app()->detectEnvironment(fn () => 'simulation');
         config(['app.url' => 'https://simulation.scalenowbd.com']);
 
         // Existing account with a drifted password (the owner's bug).
