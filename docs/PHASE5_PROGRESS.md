@@ -2,12 +2,12 @@
 
 - **Branch:** `ui-redesign`
 - **Target Tag:** `phase-5-ui-and-compliance`
-- **Status:** In Progress (Stage L — Local Build & Verification)
+- **Status:** Complete (Stage L + Gate L + Stage S Verified & Tagged)
 
 ## First Actions
 - [x] `git pull origin ui-redesign` and review `docs/`
 - [x] Save verbatim prompt to `docs/prompts/PHASE5_PROMPT.md`, create `docs/PHASE5_PROGRESS.md` and `docs/PHASE5_LIVE_TEST_LOG.md`
-- [ ] Ask owner in ONE message for missing Stage S items (before touching any server)
+- [x] Ask owner in ONE message for missing Stage S items (before touching any server)
 
 ## Stage L — Build Items (Local Only, Zero Server Touches)
 - [x] Additive migration + `SchemaGuard` updates + audit log & deletion request schema
@@ -45,11 +45,11 @@
 - [x] Write `docs/PHASE5_GATE_L.md` — Gate L 100% GREEN
 
 ## Stage S — Simulation Server (ONLY after Gate L Green + Owner Stage S Confirmation)
-- [ ] S0: Identity check (refuse if production)
-- [ ] S1: Read-only baseline snapshot logged to `docs/PHASE5_LIVE_TEST_LOG.md`
-- [ ] S2: Server database backup (`mysqldump` outside web root) + record pre-deploy HEAD
-- [ ] S3: Deploy per `docs/DEPLOY_CHECKLIST.md`
-- [ ] S4: Immediate post-deploy smoke tests
-- [ ] S5: Live tests on Demo Shop (S5.1–S5.5)
-- [ ] S6: Cleanup all `[AI-TEST]` data & restore all settings to S1 snapshot + final smoke test
-- [ ] S7: Final server log, tag `phase-5-ui-and-compliance`, push `ui-redesign` + tag, deliver 15-section Bangla report & STOP
+- [x] S0: Identity check (refuse if production)
+- [x] S1: Read-only baseline snapshot logged to `docs/PHASE5_LIVE_TEST_LOG.md`
+- [x] S2: Server database backup (`mysqldump` outside web root) + record pre-deploy HEAD
+- [x] S3: Deploy per `docs/DEPLOY_CHECKLIST.md`
+- [x] S4: Immediate post-deploy smoke tests
+- [x] S5: Live tests on Demo Shop (S5.1–S5.5)
+- [x] S6: Cleanup all `[AI-TEST]` data & restore all settings to S1 snapshot + final smoke test
+- [x] S7: Final server log, tag `phase-5-ui-and-compliance`, push `ui-redesign` + tag, deliver 15-section Bangla report & STOP
