@@ -9,6 +9,7 @@ use App\Models\Business;
 use App\Models\ChannelConnection;
 use App\Models\ChatMessage;
 use App\Models\Comment;
+use App\Models\ContextSource;
 use App\Models\Conversation;
 use App\Models\WebhookEvent;
 use App\Services\Ai\SchemaGuard;
@@ -54,6 +55,7 @@ class ZernioWebhookProcessor
         try {
             $handled = match ($event) {
                 'message.received' => $this->handleMessage($payload, $webhookEvent),
+                'referral.received' => $this->handleReferral($payload, $webhookEvent),
                 'comment.received' => $this->handleComment($payload, $webhookEvent),
                 'account.connected' => $this->handleAccountConnected($payload, $webhookEvent),
                 'account.disconnected', 'account.error', 'account.restricted', 'account.permissions_changed' => $this->handleAccountProblem($event, $payload, $webhookEvent),
@@ -92,6 +94,7 @@ class ZernioWebhookProcessor
 
         return match ($event) {
             'message.received' => $this->handleMessage($payload, $ephemeral),
+            'referral.received' => $this->handleReferral($payload, $ephemeral),
             'comment.received' => $this->handleComment($payload, $ephemeral),
             'account.connected' => $this->handleAccountConnected($payload, $ephemeral),
             'account.disconnected', 'account.error', 'account.restricted', 'account.permissions_changed' => $this->handleAccountProblem($event, $payload, $ephemeral),
@@ -392,7 +395,21 @@ class ZernioWebhookProcessor
         $conv->state_data = $state;
         $conv->save();
 
-        $opts = ['external_id' => $externalId !== '' ? $externalId : null, 'attachment' => $attachment];
+        $metadata = (array) ($payload['metadata'] ?? []);
+        $isStandby = ! empty($metadata['standby']);
+        $referral = is_array($metadata['referral'] ?? null) ? $metadata['referral'] : null;
+
+        $opts = [
+            'external_id' => $externalId !== '' ? $externalId : null,
+            'attachment' => $attachment,
+            'referral' => $referral,
+            'meta' => $isStandby ? ['standby' => true] : [],
+        ];
+        if ($isStandby) {
+            $this->brain->storeIncoming($conv, $text, $opts);
+
+            return;
+        }
         $debounce = $this->debounceSeconds($biz);
         if ($debounce > 0 || (string) config('queue.default', 'sync') !== 'sync') {
             $stored = $this->brain->storeIncoming($conv, $text, $opts);
@@ -413,6 +430,54 @@ class ZernioWebhookProcessor
         if ($reply) {
             $this->graph->dispatch($reply);
         }
+    }
+
+    private function handleReferral(array $payload, WebhookEvent $webhookEvent): string
+    {
+        $conn = $this->resolveConnection($payload);
+        if (! $conn || $conn->status === 'disconnected') {
+            return 'ignored';
+        }
+        $biz = (int) $conn->business_id;
+        $webhookEvent->business_id = $biz;
+
+        if (! SchemaGuard::hasTable('context_sources')) {
+            return 'ignored';
+        }
+
+        $senderId = (string) ($payload['sender']['id'] ?? '');
+        $referral = (array) ($payload['referral'] ?? ($payload['metadata']['referral'] ?? []));
+        if ($senderId === '' || $referral === []) {
+            return 'ignored';
+        }
+
+        $conv = Conversation::firstOrCreate(
+            ['business_id' => $biz, 'channel' => $this->channel($payload), 'external_id' => $senderId],
+            ['customer_name' => (string) ($payload['sender']['name'] ?? 'Messenger user'), 'channel_connection_id' => $conn->id],
+        );
+
+        $adId = trim((string) ($referral['ad_id'] ?? ''));
+        $postId = trim((string) ($referral['ads_context_data']['post_id'] ?? ''));
+        $ref = trim((string) ($referral['ref'] ?? ''));
+        $externalRef = $postId !== '' ? $postId : ($adId !== '' ? $adId : ($ref !== '' ? $ref : null));
+        $sourceType = $adId !== '' ? 'ad' : ($postId !== '' ? 'post' : 'ref_link');
+
+        ContextSource::create([
+            'business_id' => $biz,
+            'conversation_id' => $conv->id,
+            'source_type' => $sourceType,
+            'external_ref' => $externalRef !== null ? substr($externalRef, 0, 191) : null,
+            'meta_json' => array_filter([
+                'ref' => $ref ?: null,
+                'source' => $referral['source'] ?? null,
+                'ad_id' => $adId ?: null,
+                'ad_title' => $referral['ads_context_data']['ad_title'] ?? null,
+                'post_id' => $postId ?: null,
+            ]) ?: null,
+            'captured_at' => now(),
+        ]);
+
+        return 'processed';
     }
 
     private function handleComment(array $payload, WebhookEvent $webhookEvent): string

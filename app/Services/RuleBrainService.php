@@ -4706,9 +4706,10 @@ class RuleBrainService
             'attachment_type' => $attachment['type'] ?? null,
             'attachment_path' => $attachment['path'] ?? null,
             'attachment_meta' => $attachment['meta'] ?? null,
-            'meta' => array_filter([
-                'referral' => $opts['referral'] ?? null,
-            ]) ?: null,
+            'meta' => array_filter(array_merge(
+                (array) ($opts['meta'] ?? []),
+                ['referral' => $opts['referral'] ?? null],
+            ), fn ($v) => $v !== null) ?: null,
         ]);
         $conversation->unread_count = (int) $conversation->unread_count + 1;
         $conversation->last_message_at = now();
@@ -4718,6 +4719,13 @@ class RuleBrainService
         // evidence. Insights must never break message intake.
         try {
             app(StageService::class)->noteInbound($conversation, $incoming);
+        } catch (\Throwable) {
+        }
+
+        // Phase 3 AI-first pipeline shadow/ai_first hook: strictly a no-op for
+        // legacy shops and wrapped so any failure can NEVER affect legacy replies.
+        try {
+            app(\App\Services\Ai\Pipeline\AiPipelineOrchestrator::class)->dispatchIfEnabled($conversation, $incoming);
         } catch (\Throwable) {
         }
 

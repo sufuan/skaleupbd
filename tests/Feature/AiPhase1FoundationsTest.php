@@ -240,10 +240,10 @@ class AiPhase1FoundationsTest extends TestCase
         $report = json_decode(Artisan::output(), true);
         $this->assertIsArray($report);
         $this->assertSame('ok', $report['status']);
-        $this->assertSame(50, $report['total_cases']);
-        $this->assertSame(50, $report['golden_cases']);
-        $this->assertSame(50, $report['seeded_to_db']);
+        $this->assertGreaterThanOrEqual(50, $report['total_cases']);
+        $this->assertSame($report['total_cases'], $report['golden_cases']);
+        $this->assertSame($report['total_cases'], $report['seeded_to_db']);
         $this->assertSame([], $report['schema_errors']);
-        $this->assertSame(50, EvalCase::count());
+        $this->assertSame($report['total_cases'], EvalCase::count());
     }
 }

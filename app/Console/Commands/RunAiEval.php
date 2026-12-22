@@ -3,23 +3,28 @@
 namespace App\Console\Commands;
 
 use App\Services\Ai\Eval\EvalDatasetLoader;
+use App\Services\Ai\Eval\EvalStageRunner;
+use App\Services\Ai\SchemaGuard;
 use Illuminate\Console\Command;
 
 /**
- * AI Evaluation Harness CLI (Phase 1 skeleton with 50 golden seed cases;
- * expands to live pipeline scoring in Phase 3-4 and 300+ cases in Phase 6).
+ * AI Evaluation Harness CLI (Phase 3: 100+ golden cases, supports schema
+ * validation, database seeding, deterministic fixture stage runs, and explicit
+ * opt-in `--live` evaluation with upfront cost confirmation).
  */
 class RunAiEval extends Command
 {
     protected $signature = 'ai:eval
         {--seed : Sync eval/cases/*.jsonl into the eval_cases database table}
         {--validate : Validate all JSONL case schemas and report coverage}
+        {--stage= : Execute evaluation stage: understand | retrieval | all}
+        {--live : Call the real configured LLM (prints estimated cost & requires confirmation)}
         {--category= : Filter cases by category}
         {--json : Output machine-readable JSON metrics}';
 
     protected $description = 'Validate, seed, and run the Scalenow Bd AI messaging evaluation suite';
 
-    public function handle(EvalDatasetLoader $loader): int
+    public function handle(EvalDatasetLoader $loader, EvalStageRunner $runner): int
     {
         $category = $this->option('category');
         $loaded = $loader->loadDirectory(null, is_string($category) ? $category : null);
@@ -46,27 +51,66 @@ class RunAiEval extends Command
         ksort($byCategory);
         ksort($byLanguage);
 
+        $stage = $this->option('stage');
+        $live = (bool) $this->option('live');
+        $stageResult = null;
+
+        if (is_string($stage) && $stage !== '' && $errors === []) {
+            if (! in_array($stage, ['understand', 'retrieval', 'all'], true)) {
+                $this->error("Invalid --stage '{$stage}'. Allowed: understand, retrieval, all.");
+
+                return self::FAILURE;
+            }
+
+            if (! SchemaGuard::hasTable('knowledge_chunks')
+                || ! SchemaGuard::hasTable('policies')
+                || ! SchemaGuard::hasTable('conversation_summaries')) {
+                $this->error('AI foundation tables are missing on the active database connection. Run `php artisan migrate` first.');
+
+                return self::FAILURE;
+            }
+
+            if ($live) {
+                $est = $runner->estimateLiveCost(count($cases));
+                $this->warn(sprintf(
+                    'LIVE eval will call %s for %d cases (~%d in / %d out tokens, est. $%s / %s BDT).',
+                    $est['model'],
+                    count($cases),
+                    $est['estimated_input_tokens'],
+                    $est['estimated_output_tokens'],
+                    number_format($est['usd'], 6),
+                    number_format($est['bdt'], 4),
+                ));
+                if (! $this->confirm('Proceed with PAID live LLM evaluation?')) {
+                    $this->warn('Aborted by operator.');
+
+                    return self::SUCCESS;
+                }
+            }
+
+            $stageResult = $runner->run($cases, $stage, $live);
+        }
+
         $report = [
             'status' => $errors === [] ? 'ok' : 'failed',
-            'phase' => 'phase-1-harness',
+            'phase' => 'phase-3-pipeline-core',
             'total_cases' => count($cases),
             'golden_cases' => $goldenCount,
             'seeded_to_db' => $seeded,
             'schema_errors' => $errors,
             'by_category' => $byCategory,
             'by_language' => $byLanguage,
-            // Metric slots wired for CI gates in Phase 3-4 pipeline execution:
-            'metrics' => [
-                'response_rate' => null,
+            'metrics' => $stageResult['metrics'] ?? [
+                'language_accuracy' => null,
                 'intent_accuracy' => null,
-                'correct_action_rate' => null,
-                'hallucinated_fact_rate' => null,
-                'handoff_precision' => null,
-                'language_match_rate' => null,
-                'context_use_accuracy' => null,
+                'product_ref_accuracy' => null,
+                'followup_resolution_rate' => null,
+                'retrieval_hit_rate' => null,
+                'injection_resilience' => null,
                 'repeated_question_rate' => null,
                 'cross_tenant_leakage' => null,
             ],
+            'cost_estimate_per_4turn_conversation' => $stageResult['cost_estimate_per_4turn_conversation'] ?? null,
         ];
 
         if ($this->option('json')) {
@@ -75,7 +119,7 @@ class RunAiEval extends Command
             return $errors === [] ? self::SUCCESS : self::FAILURE;
         }
 
-        $this->info('Scalenow Bd AI Eval Harness');
+        $this->info('Scalenow Bd AI Eval Harness (Phase 3)');
         $this->line("Cases loaded: {$report['total_cases']} (golden: {$goldenCount})");
         if ($seeded > 0) {
             $this->line("Seeded to eval_cases DB table: {$seeded}");
@@ -92,10 +136,22 @@ class RunAiEval extends Command
             ['Category', 'Count'],
             collect($byCategory)->map(fn ($n, $k) => [$k, $n])->values()->all()
         );
-        $this->table(
-            ['Language', 'Count'],
-            collect($byLanguage)->map(fn ($n, $k) => [$k, $n])->values()->all()
-        );
+
+        if ($stageResult !== null) {
+            $this->info("Stage Evaluation ({$stageResult['stage']} / {$stageResult['mode']}):");
+            $this->table(
+                ['Metric', 'Score'],
+                collect($stageResult['metrics'])->map(fn ($v, $k) => [$k, $v === null ? 'n/a' : (string) $v])->values()->all()
+            );
+            $cost = $stageResult['cost_estimate_per_4turn_conversation'];
+            $this->line(sprintf(
+                'Est. cost per 4-turn conversation: Phase 3 analysis-only $%s (%s BDT) | Projected full pipeline $%s (%s BDT)',
+                number_format($cost['phase3_analysis_only_usd'], 6),
+                number_format($cost['phase3_analysis_only_bdt'], 4),
+                number_format($cost['projected_full_pipeline_usd'], 6),
+                number_format($cost['projected_full_pipeline_bdt'], 4),
+            ));
+        }
 
         return self::SUCCESS;
     }
