@@ -66,8 +66,8 @@ class GeminiClient
             return LLMResponse::failure('gemini', $model, 'empty_response', $latency, $fallbackUsed);
         }
 
-        $inTok = (int) ($body['usage']['total_input_tokens'] ?? $body['usage']['input_tokens'] ?? 0);
-        $outTok = (int) ($body['usage']['total_output_tokens'] ?? $body['usage']['output_tokens'] ?? 0);
+        $inTok = (int) ($body['usage']['total_input_tokens'] ?? $body['usage']['input_tokens'] ?? $body['usageMetadata']['promptTokenCount'] ?? 0);
+        $outTok = (int) ($body['usage']['total_output_tokens'] ?? $body['usage']['output_tokens'] ?? $body['usageMetadata']['candidatesTokenCount'] ?? 0);
         $cost = $this->config->estimateCost($model, $inTok, $outTok);
 
         return $this->finalize($request, 'gemini', $model, $text, $fallbackUsed, $inTok, $outTok, $latency, $cost);
@@ -176,6 +176,24 @@ class GeminiClient
 
     private function extractInteractionsText(array $body): string
     {
+        // Real Interactions API shape (proven live via AiTalkerService):
+        // steps[].type === 'model_output' -> content[].text. The Phase 3
+        // client only read outputs[].text, so every live reply parsed as
+        // empty_response while the settings connection test still passed.
+        $parts = [];
+        foreach ((array) ($body['steps'] ?? []) as $step) {
+            if (! is_array($step) || ($step['type'] ?? '') !== 'model_output') {
+                continue;
+            }
+            foreach ((array) ($step['content'] ?? []) as $content) {
+                if (is_array($content) && isset($content['text']) && trim((string) $content['text']) !== '') {
+                    $parts[] = (string) $content['text'];
+                }
+            }
+        }
+        if ($parts !== []) {
+            return trim(implode("\n", $parts));
+        }
         foreach ((array) ($body['outputs'] ?? []) as $output) {
             if (! is_array($output)) {
                 continue;
@@ -187,11 +205,15 @@ class GeminiClient
                 return trim($output['content']);
             }
         }
+        if (isset($body['output_text']) && is_string($body['output_text'])) {
+            return trim($body['output_text']);
+        }
         if (isset($body['text']) && is_string($body['text'])) {
             return trim($body['text']);
         }
+        $legacy = $body['candidates'][0]['content']['parts'][0]['text'] ?? null;
 
-        return '';
+        return is_string($legacy) ? trim($legacy) : '';
     }
 
     /** @param array{usd: float, bdt: float} $cost */
@@ -239,3 +261,4 @@ class GeminiClient
         return (int) round((hrtime(true) - $started) / 1_000_000);
     }
 }
+
