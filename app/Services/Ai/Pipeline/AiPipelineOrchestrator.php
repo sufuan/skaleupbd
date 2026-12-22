@@ -118,6 +118,8 @@ class AiPipelineOrchestrator
             Log::error('AI-first pipeline run caught unexpected exception', [
                 'conversation_id' => $conversationId,
                 'error_class' => get_class($e),
+                'error_at' => basename($e->getFile()).':'.$e->getLine(),
+                'error_msg' => mb_substr($e->getMessage(), 0, 200),
             ]);
 
             return null;
@@ -136,7 +138,7 @@ class AiPipelineOrchestrator
 
         $biz = (int) $conv->business_id;
         $sellerSetting = $this->sellerSettings->forBusiness($biz);
-        $mode = (string) ($sellerSetting->ai_pipeline_mode ?: SellerSetting::PIPELINE_LEGACY);
+        $mode = $this->sellerSettings->pipelineMode($biz);
         if ($mode === SellerSetting::PIPELINE_LEGACY) {
             return null;
         }
@@ -175,12 +177,13 @@ class AiPipelineOrchestrator
                 return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, 'budget_exceeded:'.$budget['reason'], $burstIds, $startedAt, 'skipped');
             }
 
-            // ZERO SILENCE in ai_first mode even when budget is exceeded: Level 4 deterministic holding reply!
+            // ZERO SILENCE in ai_first mode even when budget is exceeded: Level 4 deterministic holding reply + alert!
             $lang = app(LanguageDetector::class)->detect((string) $latestMsg->body, 'banglish');
             $existingHandoff = $handoffs->findOpen($biz, $conv->id);
             $hold = $fallback->level4Holding($conv, $lang, 'budget_exceeded', $existingHandoff);
             $handoff = $handoffs->openOrTouch($conv, 'budget_exceeded', 'normal', null, 'AI budget exceeded: '.$budget['reason']);
-            $aiMode = $policy->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'));
+            $this->notifyBudgetCapAlert($biz, (string) $budget['reason']);
+            $aiMode = $policy->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'), $conv);
             $withinHours = $policy->isWithinBusinessHours($biz, $sellerSetting);
             $delivery = $hold['throttled']
                 ? ['final_action' => 'handoff', 'sent' => false, 'message_id' => null, 'error' => null, 'window_blocked' => false]
@@ -464,6 +467,29 @@ class AiPipelineOrchestrator
             }
         }
 
+        // Optional first-reply AI disclosure line (seller setting, default OFF).
+        if (
+            $draftText !== null
+            && trim($draftText) !== ''
+            && SchemaGuard::hasColumn('seller_settings', 'ai_disclosure_enabled')
+            && (bool) ($sellerSetting->ai_disclosure_enabled ?? false)
+        ) {
+            $hasPriorAiReply = ChatMessage::where('business_id', $biz)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'out')
+                ->where('sender', 'ai')
+                ->whereIn('status', ['sent', 'draft'])
+                ->exists();
+            if (! $hasPriorAiReply) {
+                $disclosure = $customerLang === 'bn'
+                    ? '(শপের অটোমেটেড অ্যাসিস্ট্যান্ট থেকে উত্তর)'
+                    : '(Automated shop assistant)';
+                if (! str_contains($draftText, $disclosure)) {
+                    $draftText = trim($draftText)."\n".$disclosure;
+                }
+            }
+        }
+
         // 9. Delivery (B7): shadow stores draft ONLY; ai_first delivers via OutboundReplySender + WindowGuard.
         $replyMessageId = null;
         $finalAction = 'shadow';
@@ -675,6 +701,31 @@ class AiPipelineOrchestrator
         }
 
         return $burst;
+    }
+
+    /** @param list<int> $burstIds */
+    private function notifyBudgetCapAlert(int $businessId, string $reason): void
+    {
+        try {
+            if (! SchemaGuard::hasTable('app_notifications')) {
+                return;
+            }
+            $recent = \App\Models\AppNotification::where('business_id', $businessId)
+                ->where('kind', 'ai_budget_cap')
+                ->where('created_at', '>=', now()->subHour())
+                ->exists();
+            if ($recent) {
+                return;
+            }
+            \App\Models\AppNotification::create([
+                'business_id' => $businessId,
+                'kind' => 'ai_budget_cap',
+                'title' => 'AI budget cap reached',
+                'body' => "Automated LLM calls paused ({$reason}). Customers receive a polite holding reply until the cap resets or is raised.",
+                'link' => '/settings?group=ai',
+            ]);
+        } catch (\Throwable) {
+        }
     }
 
     /** @param list<int> $burstIds */

@@ -182,6 +182,16 @@ class ContextBuilder
 
         // 8. Current Time, Business Hours & WindowGuard Status (Asia/Dhaka)
         $workingHours = (string) $this->settings->bizGet($biz, "ai.{$biz}.working_hours", 'ai.working_hours', '9 AM - 11 PM');
+        if (is_array($sellerSetting->business_hours_json) && $sellerSetting->business_hours_json !== []) {
+            $dayKey = strtolower($nowDhaka->format('D'));
+            $todayCfg = $sellerSetting->business_hours_json[$dayKey] ?? null;
+            if (is_array($todayCfg)) {
+                $todayStr = ($todayCfg['open'] ?? true)
+                    ? (($todayCfg['start'] ?? '09:00').'-'.($todayCfg['end'] ?? '23:00'))
+                    : 'Closed';
+                $workingHours = "Today ({$dayKey}): {$todayStr} (Asia/Dhaka)";
+            }
+        }
         $windowDecision = $this->windowGuard->check($conversation, false, $nowDhaka);
         $sectionTimeWindow = implode("\n", [
             'Current Time (Asia/Dhaka): '.$nowDhaka->format('Y-m-d H:i l'),

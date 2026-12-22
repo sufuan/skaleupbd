@@ -33,6 +33,10 @@ class SellerSetting extends Model
     protected $casts = [
         'business_id' => 'integer',
         'zernio_connect_enabled' => 'boolean',
+        'shadow_generate_replies' => 'boolean',
+        'ai_disclosure_enabled' => 'boolean',
+        'daily_llm_cap' => 'integer',
+        'channel_modes_json' => 'array',
         'languages_json' => 'array',
         'business_hours_json' => 'array',
         'notify_channels_json' => 'array',

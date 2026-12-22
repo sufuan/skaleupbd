@@ -48,7 +48,7 @@ class PolicyEngine
         }
 
         // 2. Effective seller ai_mode (keeps legacy names: off | draft | auto | full_auto)
-        $aiMode = $this->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'));
+        $aiMode = $this->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'), $conv);
         if ($aiMode === 'off') {
             return ['action' => 'skip', 'reason' => 'ai_mode_off'];
         }
@@ -129,7 +129,7 @@ class PolicyEngine
         string $rawCustomerText = '',
     ): array {
         $biz = (int) $conv->business_id;
-        $aiMode = $this->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'));
+        $aiMode = $this->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'), $conv);
         $withinHours = $this->isWithinBusinessHours($biz, $sellerSetting);
         $outsideAction = (string) ($sellerSetting->outside_hours_action ?: 'draft');
 
@@ -218,9 +218,23 @@ class PolicyEngine
         ]);
     }
 
-    public function effectiveAiMode(int $businessId, SellerSetting $sellerSetting, string $channel = 'facebook'): string
+    public function effectiveAiMode(int $businessId, SellerSetting $sellerSetting, string $channel = 'facebook', ?Conversation $conv = null): string
     {
-        if (! empty($sellerSetting->ai_mode)) {
+        if ($conv !== null && SchemaGuard::hasColumn('conversations', 'ai_mode_override')) {
+            $override = trim((string) ($conv->ai_mode_override ?? ''));
+            if (in_array($override, SellerSetting::AI_MODES, true)) {
+                return $override;
+            }
+        }
+
+        if (SchemaGuard::hasColumn('seller_settings', 'channel_modes_json') && is_array($sellerSetting->channel_modes_json)) {
+            $chMode = trim((string) ($sellerSetting->channel_modes_json[$channel] ?? ''));
+            if (in_array($chMode, SellerSetting::AI_MODES, true)) {
+                return $chMode;
+            }
+        }
+
+        if (! empty($sellerSetting->ai_mode) && in_array((string) $sellerSetting->ai_mode, SellerSetting::AI_MODES, true)) {
             return (string) $sellerSetting->ai_mode;
         }
         $autonomy = (array) $this->settings->bizGet($businessId, "ai.{$businessId}.autonomy", 'ai.autonomy', []);

@@ -70,9 +70,18 @@ class UsageMeterService
             }
         }
 
-        // 2. Per-seller daily cap via usage_meter + ai.{biz}.behavior['daily_llm_cap'].
-        $behavior = (array) $this->settings->bizGet($businessId, "ai.{$businessId}.behavior", 'ai.behavior', []);
-        $dailyCap = (int) ($behavior['daily_llm_cap'] ?? 0);
+        // 2. Per-seller daily cap via seller_settings.daily_llm_cap OR ai.{biz}.behavior['daily_llm_cap'].
+        $dailyCap = 0;
+        if (SchemaGuard::hasTable('seller_settings') && SchemaGuard::hasColumn('seller_settings', 'daily_llm_cap')) {
+            $capFromSeller = \App\Models\SellerSetting::forBusiness($businessId)->value('daily_llm_cap');
+            if ($capFromSeller !== null && (int) $capFromSeller > 0) {
+                $dailyCap = (int) $capFromSeller;
+            }
+        }
+        if ($dailyCap <= 0) {
+            $behavior = (array) $this->settings->bizGet($businessId, "ai.{$businessId}.behavior", 'ai.behavior', []);
+            $dailyCap = (int) ($behavior['daily_llm_cap'] ?? 0);
+        }
         if ($dailyCap > 0 && SchemaGuard::hasTable('usage_meter')) {
             $today = Carbon::now('Asia/Dhaka')->toDateString();
             $todayRuns = (int) (UsageMeter::forBusiness($businessId)

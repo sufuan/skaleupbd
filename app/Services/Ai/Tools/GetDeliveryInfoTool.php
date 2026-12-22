@@ -51,6 +51,30 @@ class GetDeliveryInfoTool implements AiTool
             120
         );
         $negCfg = $this->negotiation->config($businessId);
+        $freeMin = (float) ($negCfg['free_delivery_min'] ?? 0);
+        $policyNote = null;
+
+        // Authoritative structured delivery policy overrides when configured by seller.
+        if (\App\Services\Ai\SchemaGuard::hasTable('policies')) {
+            $deliveryPolicy = \App\Models\Policy::forBusiness($businessId)
+                ->where('type', 'delivery')
+                ->where('is_active', true)
+                ->latest('id')
+                ->first();
+            if ($deliveryPolicy) {
+                $struct = (array) ($deliveryPolicy->structured_json ?? []);
+                if (isset($struct['inside_dhaka']) && is_numeric($struct['inside_dhaka'])) {
+                    $inside = (float) $struct['inside_dhaka'];
+                }
+                if (isset($struct['outside_dhaka']) && is_numeric($struct['outside_dhaka'])) {
+                    $outside = (float) $struct['outside_dhaka'];
+                }
+                if (isset($struct['free_delivery_min']) && is_numeric($struct['free_delivery_min'])) {
+                    $freeMin = (float) $struct['free_delivery_min'];
+                }
+                $policyNote = trim((string) $deliveryPolicy->content) ?: null;
+            }
+        }
 
         $lowerArea = mb_strtolower($area, 'UTF-8');
         $zone = null;
@@ -73,7 +97,8 @@ class GetDeliveryInfoTool implements AiTool
             'business_id' => $businessId,
             'inside_dhaka_charge' => $inside,
             'outside_dhaka_charge' => $outside,
-            'free_delivery_min_order' => (float) ($negCfg['free_delivery_min'] ?? 0),
+            'free_delivery_min_order' => $freeMin,
+            'delivery_policy_note' => $policyNote,
             'requested_area' => $area !== '' ? $area : null,
             'matched_zone' => $zone,
             'applicable_charge' => $applicableCharge,
