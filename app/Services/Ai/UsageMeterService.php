@@ -70,17 +70,20 @@ class UsageMeterService
             }
         }
 
-        // 2. Per-seller daily cap via seller_settings.daily_llm_cap OR ai.{biz}.behavior['daily_llm_cap'].
+        // 2. Per-seller daily cap via seller_settings.daily_llm_cap (authoritative when not null;
+        //    0 means explicitly unlimited and must NOT fall back to stale ai.{biz}.behavior cache!)
+        //    or legacy ai.{biz}.behavior['daily_llm_cap'] when seller_settings.daily_llm_cap is null.
         $dailyCap = 0;
+        $capFromSeller = null;
         if (SchemaGuard::hasTable('seller_settings') && SchemaGuard::hasColumn('seller_settings', 'daily_llm_cap')) {
             $capFromSeller = \App\Models\SellerSetting::forBusiness($businessId)->value('daily_llm_cap');
-            if ($capFromSeller !== null && (int) $capFromSeller > 0) {
-                $dailyCap = (int) $capFromSeller;
+            if ($capFromSeller !== null) {
+                $dailyCap = max(0, (int) $capFromSeller);
             }
         }
-        if ($dailyCap <= 0) {
+        if ($capFromSeller === null) {
             $behavior = (array) $this->settings->bizGet($businessId, "ai.{$businessId}.behavior", 'ai.behavior', []);
-            $dailyCap = (int) ($behavior['daily_llm_cap'] ?? 0);
+            $dailyCap = max(0, (int) ($behavior['daily_llm_cap'] ?? 0));
         }
         if ($dailyCap > 0 && SchemaGuard::hasTable('usage_meter')) {
             $today = Carbon::now('Asia/Dhaka')->toDateString();
@@ -88,7 +91,7 @@ class UsageMeterService
                 ->whereDate('period_date', $today)
                 ->value('ai_runs_count') ?? 0);
             if ($todayRuns >= $dailyCap) {
-                return ['allowed' => false, 'reason' => 'daily_cap_exceeded'];
+                return ['allowed' => false, 'reason' => 'daily_cap_exceeded', 'limit' => $dailyCap, 'used' => $todayRuns];
             }
         }
 

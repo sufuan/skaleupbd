@@ -10,10 +10,10 @@ Prompt saved verbatim at: `docs/prompts/PHASE6_PROMPT.md`
 - [x] Apply owner Bangla label decision: `"Handoffs"` -> `"মানুষের সাহায্য দরকার"` in `lang/bn.json` (keep AI disclosure wording and `"তুমি কি রোবট?"` unchanged)
 
 ## Stage L — Local Build, Verification & Audits (NO server contact)
-- [ ] **A. Phase 5 L7 Root Cause & Fix + Level-4 Reason Codes**
-  - [ ] A1: Reproduce locally with fixture LLM & identify all root causes with file:line
-  - [ ] A2: Fix validator number-format handling (`75`, `৭৫`, `"75 taka"`, `"৭৫ টাকা"`, `"75 BDT"`, `GetShopPolicyTool` numbers), language/policy edge cases, and leaked-cap alert + reason code
-  - [ ] A3: Add machine-readable `fallback_reason` (`budget_cap`, `llm_error`, `validator_fail`, `policy_handoff`, `no_data`, `timeout`, `tool_error`, `outside_hours`) to `ai_runs`, Inbox AI Run Trace, and `ai:shadow-report`
+- [x] **A. Phase 5 L7 Root Cause & Fix + Level-4 Reason Codes**
+  - [x] A1: Reproduce locally with fixture LLM & identify all root causes with file:line
+  - [x] A2: Fix validator number-format handling (`75`, `৭৫`, `"75 taka"`, `"৭৫ টাকা"`, `"75 BDT"`, `GetShopPolicyTool` numbers), language/policy edge cases, and leaked-cap alert + reason code
+  - [x] A3: Add machine-readable `fallback_reason` (`budget_cap`, `llm_error`, `validator_fail`, `policy_handoff`, `no_data`, `timeout`, `tool_error`, `outside_hours`) to `ai_runs`, Inbox AI Run Trace, and `ai:shadow-report`
 - [ ] **C. Eval Suite Expansion to 300+ Cases & `docs/EVAL_REPORT.md`**
   - [ ] Expand `eval/cases/` to 300+ distinct golden cases covering all scripts, styles, attachments, intents, context switches, number-format cases, and injection
   - [ ] Pass `ai:eval --validate` and `ai:eval --stage=full` at all Phase 6 targets

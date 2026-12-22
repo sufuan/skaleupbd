@@ -174,7 +174,7 @@ class AiPipelineOrchestrator
         $budget = $this->usage->checkBudget($biz, $conv->id);
         if (! $budget['allowed']) {
             if (! $isAiFirst) {
-                return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, 'budget_exceeded:'.$budget['reason'], $burstIds, $startedAt, 'skipped');
+                return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, 'budget_exceeded:'.$budget['reason'], $burstIds, $startedAt, 'skipped', 'budget_cap');
             }
 
             // ZERO SILENCE in ai_first mode even when budget is exceeded: Level 4 deterministic holding reply + alert!
@@ -201,6 +201,12 @@ class AiPipelineOrchestrator
                 'draft_text' => $hold['text'] ?: null,
                 'validator_result_json' => [
                     'skip_reason' => 'budget_exceeded:'.$budget['reason'],
+                    'fallback_reason' => 'budget_cap',
+                    'budget_detail' => [
+                        'reason' => $budget['reason'],
+                        'limit' => $budget['limit'] ?? null,
+                        'used' => $budget['used'] ?? null,
+                    ],
                     'burst_message_ids' => $burstIds,
                     'holding_throttled' => $hold['throttled'],
                 ],
@@ -335,6 +341,7 @@ class AiPipelineOrchestrator
         $draftText = null;
         $quickReplies = [];
         $fallbackLevel = 1;
+        $fallbackReason = null;
         $validatorTrace = ['passed' => true, 'violations' => [], 'regenerated' => false];
         $usedNegotiationOffer = null;
         $createdOrderId = null;
@@ -357,6 +364,10 @@ class AiPipelineOrchestrator
             $isHandoffReply = true;
             $fallbackLevel = 4;
             $reasonCode = (string) ($postPolicy['reason'] ?? 'handoff');
+            $rawClassify = $reasonCode === 'llm_failure' && ! empty($uRes['failure_reason'])
+                ? (string) $uRes['failure_reason']
+                : $reasonCode;
+            $fallbackReason = $this->classifyFallbackReason($rawClassify, $toolTraces);
             $existingOpen = $handoffs->findOpen($biz, $conv->id);
             $hold = $fallback->level4Holding($conv, $customerLang, $reasonCode, $existingOpen);
             $draftText = $hold['text'];
@@ -377,6 +388,7 @@ class AiPipelineOrchestrator
         } elseif (! $postPolicy['within_business_hours'] && $postPolicy['outside_hours_action'] === 'holding_reply') {
             $draftText = $fallback->outsideHoursHolding($customerLang);
             $fallbackLevel = 4;
+            $fallbackReason = 'outside_hours';
             $isHandoffReply = true;
         } else {
             // Normal generation -> validation -> regenerate-once -> deterministic fallback ladder!
@@ -416,6 +428,7 @@ class AiPipelineOrchestrator
                 // Zero-points hold ALWAYS gives the customer a polite holding reply (never silent!).
                 $isHandoffReply = true;
                 $fallbackLevel = 4;
+                $fallbackReason = 'policy_handoff';
                 $hold = $fallback->level4Holding($conv, $customerLang, 'zero_points', null);
                 $draftText = $hold['text'];
                 $openHandoffForRun = $handoffs->findOpen($biz, $conv->id);
@@ -439,7 +452,7 @@ class AiPipelineOrchestrator
 
                     $val2 = $gen2['ok']
                         ? $validator->validate($biz, $gen2['text'], (array) $understandingData, $toolTraces, $customerHistory)
-                        : ['passed' => false, 'violations' => ['regeneration_failed'], 'critique' => ''];
+                        : ['passed' => false, 'violations' => ['regeneration_failed:'.($gen2['error'] ?? 'unknown')], 'critique' => ''];
 
                     if ($gen2['ok'] && $val2['passed']) {
                         $draftText = $gen2['text'];
@@ -455,15 +468,30 @@ class AiPipelineOrchestrator
                             'first_violations' => $val1['violations'],
                             'regenerated' => true,
                         ];
+                        $gen2Err = (string) ($gen2['error'] ?? '');
+                        $rawReason = (! $gen2['ok'] && $gen2Err !== '') ? $gen2Err : 'validator_failed_twice';
                         [$draftText, $quickReplies, $fallbackLevel, $isHandoffReply, $holdingThrottled, $openHandoffForRun] =
-                            $this->applyFallbackLadder($biz, $conv, $customerLang, $productResolution, $understandingData, $isAiFirst, 'validator_failed_twice', $fallback, $handoffs);
+                            $this->applyFallbackLadder($biz, $conv, $customerLang, $productResolution, $understandingData, $isAiFirst, $rawReason, $fallback, $handoffs);
+                        if ($fallbackLevel === 4) {
+                            $fallbackReason = $this->classifyFallbackReason($rawReason, $toolTraces);
+                            if ($fallbackReason === 'budget_cap') {
+                                $this->notifyBudgetCapAlert($biz, $gen2Err);
+                            }
+                        }
                     }
                 }
             } else {
                 // LLM generation down/failed -> deterministic fallback ladder (NEVER silent!)
-                $validatorTrace = ['passed' => false, 'violations' => ['generation_error:'.($gen1['error'] ?? 'unknown')], 'regenerated' => false];
+                $genErr = (string) ($gen1['error'] ?? 'unknown');
+                $validatorTrace = ['passed' => false, 'violations' => ['generation_error:'.$genErr], 'regenerated' => false];
                 [$draftText, $quickReplies, $fallbackLevel, $isHandoffReply, $holdingThrottled, $openHandoffForRun] =
-                    $this->applyFallbackLadder($biz, $conv, $customerLang, $productResolution, $understandingData, $isAiFirst, 'llm_failure', $fallback, $handoffs);
+                    $this->applyFallbackLadder($biz, $conv, $customerLang, $productResolution, $understandingData, $isAiFirst, $genErr, $fallback, $handoffs);
+                if ($fallbackLevel === 4) {
+                    $fallbackReason = $this->classifyFallbackReason($genErr, $toolTraces);
+                    if ($fallbackReason === 'budget_cap') {
+                        $this->notifyBudgetCapAlert($biz, $genErr);
+                    }
+                }
             }
         }
 
@@ -565,6 +593,7 @@ class AiPipelineOrchestrator
                 'dropped_entities' => is_array($understandingData) ? ($understandingData['dropped_entities'] ?? []) : [],
                 'policy' => $postPolicy,
                 'validator' => $validatorTrace,
+                'fallback_reason' => $fallbackReason,
                 'quick_replies' => $quickReplies,
                 'delivery_error' => $deliveryError,
                 'window_blocked' => $windowBlocked,
@@ -632,8 +661,19 @@ class AiPipelineOrchestrator
     ): array {
         $channel = (string) ($conv->channel ?: 'facebook');
 
-        // Level 2: Ambiguous products / unmatched image / unmapped post (when LLM did not fail outright)
-        if ($reasonCode !== 'llm_failure' && ! empty($productResolution['needs_clarification'])) {
+        // Level 2: Ambiguous products / unmatched image / unmapped post (when LLM/validator did not fail outright)
+        $rLower = strtolower(trim($reasonCode));
+        $isFatalError = $rLower === 'validator_failed_twice'
+            || str_starts_with($rLower, 'budget_blocked')
+            || str_contains($rLower, 'timeout')
+            || str_contains($rLower, 'timed out')
+            || str_contains($rLower, 'curl error')
+            || str_contains($rLower, 'llm')
+            || $rLower === 'max_tool_calls_exceeded'
+            || $rLower === 'empty_reply_text'
+            || str_starts_with($rLower, 'http_')
+            || $rLower === 'unknown';
+        if (! $isFatalError && ! empty($productResolution['needs_clarification'])) {
             $l2 = $fallback->level2Clarify(
                 $biz,
                 $lang,
@@ -646,7 +686,7 @@ class AiPipelineOrchestrator
         }
 
         // Level 3: Very low confidence & unclear message (non-fatal)
-        if ($reasonCode !== 'llm_failure' && $reasonCode !== 'validator_failed_twice' && is_array($understanding) && (float) ($understanding['confidence'] ?? 1.0) < 0.45) {
+        if (! $isFatalError && $reasonCode !== 'validator_failed_twice' && is_array($understanding) && (float) ($understanding['confidence'] ?? 1.0) < 0.45) {
             $l3 = $fallback->level3NotUnderstood($biz, $lang, $channel);
 
             return [$l3['text'], $l3['quick_replies'], 3, false, false, null];
@@ -660,6 +700,43 @@ class AiPipelineOrchestrator
             : null;
 
         return [$l4['text'], [], 4, true, $l4['throttled'], $handoff];
+    }
+
+    /**
+     * Map any internal failure/degradation string to a standardized machine-readable
+     * Level-4 fallback_reason enum:
+     *   budget_cap | timeout | tool_error | validator_fail | policy_handoff | no_data | llm_error
+     *
+     * @param  list<array<string, mixed>>  $toolTraces
+     */
+    private function classifyFallbackReason(string $rawReason, array $toolTraces = []): string
+    {
+        $r = strtolower(trim($rawReason));
+        if (str_contains($r, 'budget') || str_contains($r, 'daily_cap') || str_contains($r, 'monthly_cost') || str_contains($r, 'monthly_conversation')) {
+            return 'budget_cap';
+        }
+        if (str_contains($r, 'timeout') || str_contains($r, 'timed out') || str_contains($r, 'curl error 28')) {
+            return 'timeout';
+        }
+        if ($r === 'validator_failed_twice' || str_contains($r, 'validator')) {
+            return 'validator_fail';
+        }
+        if ($r === 'max_tool_calls_exceeded' || str_contains($r, 'tool_error') || str_contains($r, 'tool_failed')) {
+            return 'tool_error';
+        }
+        if (in_array($r, ['no_data', 'missing_data', 'not_found'], true)) {
+            return 'no_data';
+        }
+        if (in_array($r, ['angry', 'complaint', 'refund', 'legal_threat', 'payment_proof', 'human_request', 'zero_points', 'voice_transcription_failed'], true)) {
+            return 'policy_handoff';
+        }
+        foreach ($toolTraces as $tr) {
+            if (isset($tr['ok']) && $tr['ok'] === false) {
+                return 'tool_error';
+            }
+        }
+
+        return 'llm_error';
     }
 
     /** @return Collection<int, ChatMessage> */
@@ -738,6 +815,7 @@ class AiPipelineOrchestrator
         array $burstIds,
         float $startedAt,
         string $finalAction = 'skipped',
+        ?string $fallbackReason = null,
     ): AiRun {
         return AiRun::create([
             'business_id' => $biz,
@@ -746,6 +824,7 @@ class AiPipelineOrchestrator
             'pipeline_mode' => $mode,
             'validator_result_json' => [
                 'skip_reason' => $reason,
+                'fallback_reason' => $fallbackReason,
                 'burst_message_ids' => $burstIds,
             ],
             'final_action' => $finalAction,

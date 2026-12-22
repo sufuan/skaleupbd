@@ -51,6 +51,7 @@ class ShadowComparisonReport extends Command
         $validatorFailed = 0;
         $handoffCount = 0;
         $fallbackDist = [0 => 0, 1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0];
+        $fallbackReasons = [];
         $sumUsd = 0.0;
         $sumBdt = 0.0;
         $sumLatency = 0;
@@ -101,6 +102,11 @@ class ShadowComparisonReport extends Command
             $lvl = (int) $run->fallback_level;
             $fallbackDist[$lvl] = ($fallbackDist[$lvl] ?? 0) + 1;
 
+            $fbReason = (string) ($vJson['fallback_reason'] ?? '');
+            if ($lvl === 4 && $fbReason !== '') {
+                $fallbackReasons[$fbReason] = ($fallbackReasons[$fbReason] ?? 0) + 1;
+            }
+
             $isHandoff = $run->final_action === 'handoff'
                 || in_array((string) ($vJson['policy']['action'] ?? ''), ['hard_handoff', 'voice_failed_handoff'], true)
                 || $lvl === 4;
@@ -122,6 +128,7 @@ class ShadowComparisonReport extends Command
                 'new_draft' => $newDraft !== '' ? mb_substr(str_replace(["\r", "\n"], ' ', $newDraft), 0, 140, 'UTF-8') : '[NONE]',
                 'final_action' => (string) $run->final_action,
                 'fallback_level' => $lvl,
+                'fallback_reason' => $fbReason !== '' ? $fbReason : '-',
                 'validator_passed' => isset($vJson['validator']['passed']) ? ($vJson['validator']['passed'] ? 'yes' : 'no') : 'n/a',
                 'latency_ms' => (int) $run->latency_ms,
                 'cost_usd' => number_format((float) $run->cost_usd, 6, '.', ''),
@@ -165,6 +172,9 @@ class ShadowComparisonReport extends Command
                 ['Validator fail rate', $summary['validator_fail_rate_pct'].'%'],
                 ['Handoff rate', $summary['handoff_rate_pct'].'%'],
                 ['Fallback levels (L0/L1/L2/L3/L4/L5)', implode(' / ', $summary['fallback_distribution'])],
+                ['Level-4 reasons', $fallbackReasons !== []
+                    ? implode(', ', array_map(fn ($k, $v) => "{$k}={$v}", array_keys($fallbackReasons), $fallbackReasons))
+                    : 'none'],
                 ['Avg cost per turn', '$'.number_format($summary['avg_cost_usd'], 6).' ('.number_format($summary['avg_cost_bdt'], 4).' BDT)'],
                 ['Avg latency per turn', $summary['avg_latency_ms'].' ms'],
             ]
@@ -172,7 +182,7 @@ class ShadowComparisonReport extends Command
 
         if ($rows !== []) {
             $this->table(
-                ['Run', 'Customer', 'Legacy Reply', 'New Draft', 'Action', 'Lvl', 'Val'],
+                ['Run', 'Customer', 'Legacy Reply', 'New Draft', 'Action', 'Lvl', 'Reason', 'Val'],
                 array_map(fn ($r) => [
                     $r['ai_run_id'],
                     mb_substr($r['customer_message'], 0, 35, 'UTF-8'),
@@ -180,6 +190,7 @@ class ShadowComparisonReport extends Command
                     mb_substr($r['new_draft'], 0, 40, 'UTF-8'),
                     $r['final_action'],
                     $r['fallback_level'],
+                    $r['fallback_reason'],
                     $r['validator_passed'],
                 ], array_slice($rows, 0, 50))
             );
@@ -194,7 +205,7 @@ class ShadowComparisonReport extends Command
         $headers = [
             'ai_run_id', 'business_id', 'conversation_id', 'created_at',
             'customer_message', 'legacy_reply', 'new_draft', 'final_action',
-            'fallback_level', 'validator_passed', 'latency_ms', 'cost_usd', 'cost_bdt',
+            'fallback_level', 'fallback_reason', 'validator_passed', 'latency_ms', 'cost_usd', 'cost_bdt',
         ];
         $fh = fopen('php://temp', 'r+');
         fputcsv($fh, $headers);

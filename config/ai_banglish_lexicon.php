@@ -9,8 +9,8 @@
 return [
     // Distinctively Banglish tokens (never ambiguous with standard English words).
     'words' => [
-        // Price & bargaining (note: "taka" alone is excluded because it is the English name of BDT)
-        'dam', 'daam', 'damta', 'damkoto', 'koto', 'kto', 'kt', 'tk', 'takay',
+        // Price & bargaining (note: "taka" and "tk" alone are excluded because they are standard BDT currency words in English too)
+        'dam', 'daam', 'damta', 'damkoto', 'koto', 'kto', 'kt', 'takay',
         'kom', 'koman', 'komano', 'kombe', 'komay', 'komiye', 'ektu', 'rakhen', 'rakhben',
         'mulyo', 'sesh', 'shesh', 'lastdam',
 

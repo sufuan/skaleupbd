@@ -28,6 +28,8 @@ class AiGuardService
         'ষোলো' => 16, 'সতেরো' => 17, 'আঠারো' => 18, 'উনিশ' => 19, 'বিশ' => 20,
         'ত্রিশ' => 30, 'চল্লিশ' => 40, 'পঞ্চাশ' => 50, 'ষাট' => 60, 'সত্তর' => 70,
         'আশি' => 80, 'নব্বই' => 90,
+        'পঁচিশ' => 25, 'পঁয়ত্রিশ' => 35, 'পঁয়তাল্লিশ' => 45, 'পঞ্চান্ন' => 55,
+        'পঁয়ষট্টি' => 65, 'পঁচাত্তর' => 75, 'পঁচাশি' => 85, 'পঁচানব্বই' => 95,
         'একশো' => 100, 'দুইশো' => 200, 'তিনশো' => 300, 'চারশো' => 400, 'পাঁচশো' => 500,
         'ছয়শো' => 600, 'সাতশো' => 700, 'আটশো' => 800, 'নয়শো' => 900,
         'একশ' => 100, 'দুইশ' => 200, 'তিনশ' => 300, 'চারশ' => 400, 'পাঁচশ' => 500,
@@ -66,20 +68,20 @@ class AiGuardService
                 $out[] = (float) $n;
             }
         }
-        // 550 টাকা / 550 taka / 550 tk / 550/-
-        if (preg_match_all('/(\d+(?:\.\d+)?)\s*(?:টাকা|taka|tk|\/-)/iu', $clean, $m)) {
+        // 550 টাকা / 550 taka / 550 tk / 550 BDT / 550/-
+        if (preg_match_all('/(\d+(?:\.\d+)?)\s*(?:টাকা|বিডিটি|taka|tk|bdt|\/-)(?![\p{L}\p{N}])/iu', $clean, $m)) {
             foreach ($m[1] as $n) {
                 $out[] = (float) $n;
             }
         }
-        // টাকা 550 / Tk 550 / taka: 550
-        if (preg_match_all('/(?:টাকা|taka|tk)\s*:?\s*(\d+(?:\.\d+)?)/iu', $clean, $m)) {
+        // টাকা 550 / Tk 550 / BDT 550 / taka: 550
+        if (preg_match_all('/(?:টাকা|বিডিটি|taka|tk|bdt)\s*:?\s*(\d+(?:\.\d+)?)/iu', $clean, $m)) {
             foreach ($m[1] as $n) {
                 $out[] = (float) $n;
             }
         }
-        // Sign-less price right after a price word: দাম ৫৫০ / মাত্র 550 / price: 550
-        if (preg_match_all('/(?:দাম|মাত্র|price)\s*:?\s*(\d+(?:\.\d+)?)/iu', $clean, $m)) {
+        // Sign-less price/charge right after a price or charge word: দাম ৫৫০ / চার্জ ৭৫ / charge: 75 / price: 550
+        if (preg_match_all('/(?:দাম|মাত্র|চার্জ|price|charge)\s*:?\s*(\d+(?:\.\d+)?)/iu', $clean, $m)) {
             foreach ($m[1] as $n) {
                 $out[] = (float) $n;
             }

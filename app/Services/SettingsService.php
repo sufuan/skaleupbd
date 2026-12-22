@@ -138,6 +138,15 @@ class SettingsService
         );
     }
 
+    public function forget(string $key): void
+    {
+        Setting::where('key', $key)->delete();
+        Cache::forget(self::CACHE_PREFIX.$key);
+        \Illuminate\Support\Facades\DB::afterCommit(
+            fn () => Cache::forget(self::CACHE_PREFIX.$key)
+        );
+    }
+
     /**
      * set() + a Settings Change History row (settings_changes), in the
      * exact shape SettingsController::logChange writes: booleans read

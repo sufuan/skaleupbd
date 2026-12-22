@@ -242,6 +242,29 @@ class ReplyValidator
                         $deliveryCharges[] = (float) $res[$k];
                     }
                 }
+                if (! empty($res['delivery_policy_note']) && is_string($res['delivery_policy_note'])) {
+                    foreach ($this->guard->extractFigures($res['delivery_policy_note']) as $pf) {
+                        $nums[] = (float) $pf;
+                        $deliveryCharges[] = (float) $pf;
+                    }
+                }
+            } elseif ($tool === 'GetShopPolicyTool') {
+                foreach ((array) ($res['policies'] ?? []) as $pol) {
+                    $content = (string) ($pol['content'] ?? '');
+                    if ($content !== '') {
+                        foreach ($this->guard->extractFigures($content) as $pf) {
+                            $nums[] = (float) $pf;
+                        }
+                    }
+                }
+                foreach ((array) ($res['knowledge_entries'] ?? []) as $ke) {
+                    $body = (string) ($ke['body'] ?? '');
+                    if ($body !== '') {
+                        foreach ($this->guard->extractFigures($body) as $kf) {
+                            $nums[] = (float) $kf;
+                        }
+                    }
+                }
             } elseif ($tool === 'QuoteNegotiationTool' && ! empty($res['found'])) {
                 foreach (['effective_price', 'floor_price', 'current_offer'] as $k) {
                     if (isset($res[$k]) && is_numeric($res[$k])) {

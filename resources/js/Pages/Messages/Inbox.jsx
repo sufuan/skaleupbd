@@ -1420,6 +1420,7 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                         <div>
                                                             <span className="text-[var(--mut)]">{t('Pipeline')}: </span>
                                                             <strong>{selected.ai_run_trace.pipeline_mode}</strong> · {t('Fallback L')}{selected.ai_run_trace.fallback_level}
+                                                            {selected.ai_run_trace.fallback_reason ? ` (${selected.ai_run_trace.fallback_reason})` : ''}
                                                         </div>
                                                         <div>
                                                             <span className="text-[var(--mut)]">{t('Cost / Latency')}: </span>

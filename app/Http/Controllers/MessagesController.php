@@ -488,7 +488,8 @@ class MessagesController extends Controller
                 ? $loadedProduct->name
                 : Product::where('business_id', $biz)->whereKey((int) $resolvedProdId)->value('name'))
             : null;
-        $handoffReason = $v['policy']['reason'] ?? ($v['skip_reason'] ?? null);
+        $fallbackReason = $v['fallback_reason'] ?? null;
+        $handoffReason = $v['policy']['reason'] ?? ($v['skip_reason'] ?? $fallbackReason);
 
         $simple = [
             'id' => (int) $run->id,
@@ -498,6 +499,7 @@ class MessagesController extends Controller
             'product_used' => $prodName ?: ($resolvedProdId ? '#'.$resolvedProdId : null),
             'tools_used' => $toolNames,
             'handoff_reason' => $handoffReason,
+            'fallback_reason' => $fallbackReason,
             'final_action' => (string) $run->final_action,
             'created_at' => $run->created_at ? DhakaTime::fmt($run->created_at, 'd M, h:i A') : null,
         ];
