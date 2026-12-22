@@ -157,8 +157,9 @@ class ZernioService
 
             return [false, $error];
         };
-        if ($conv->window_expires_at && now()->gte($conv->window_expires_at)) {
-            return $fail('২৪ ঘণ্টার মেসেজিং উইন্ডো শেষ হয়ে গেছে — কাস্টমার নতুন মেসেজ দিলে আবার উত্তর পাঠানো যাবে।');
+        $windowDecision = app(\App\Services\Zernio\WindowGuard::class)->check($conv, false);
+        if (! $windowDecision->allowed) {
+            return $fail(app(\App\Services\Zernio\WindowGuard::class)->blockMessage($windowDecision));
         }
         $key = $this->apiKey();
         if (! $key) {
@@ -246,6 +247,9 @@ class ZernioService
     {
         $key = $this->apiKey();
         $secret = $this->webhookSecret();
+        $connect = app(\App\Services\Zernio\ZernioConnectService::class);
+        $client = app(\App\Services\Zernio\ZernioClient::class);
+        $enabledByShop = \App\Models\SellerSetting::pluck('zernio_connect_enabled', 'business_id')->all();
 
         return [
             'webhook_url' => url('/api/webhooks/zernio'),
@@ -253,8 +257,16 @@ class ZernioService
             'api_key_last4' => $key ? substr($key, -4) : null,
             'webhook_secret_set' => $secret !== null,
             'webhook_secret_last4' => $secret ? substr($secret, -4) : null,
+            'max_connected_accounts' => $connect->maxConnectedAccounts(),
+            'active_connected_accounts' => $connect->activeConnectedAccountCount(),
+            'billing_blocked' => $client->isBillingBlocked(),
+            'billing_blocked_reason' => $client->billingBlockedReason(),
             'shops' => Business::orderBy('name')->get(['id', 'name'])
-                ->map(fn ($b) => ['id' => $b->id, 'name' => $b->name])->all(),
+                ->map(fn ($b) => [
+                    'id' => $b->id,
+                    'name' => $b->name,
+                    'zernio_connect_enabled' => (bool) ($enabledByShop[$b->id] ?? false),
+                ])->all(),
             'mappings' => ChannelConnection::where('channel', self::CHANNEL)->with('business:id,name')->orderBy('id')->get()
                 ->map(fn ($c) => [
                     'id' => $c->id,
@@ -265,6 +277,7 @@ class ZernioService
                     'page_id' => (string) (($c->meta ?? [])['page_id'] ?? ''),
                     'display_name' => (string) ($c->display_name ?? ''),
                     'status' => $c->status,
+                    'delete_after_at' => $c->zernio_delete_after_at?->toIso8601String(),
                 ])->all(),
         ];
     }

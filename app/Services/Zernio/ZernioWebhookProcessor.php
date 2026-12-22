@@ -1,0 +1,443 @@
+<?php
+
+namespace App\Services\Zernio;
+
+use App\Jobs\ProcessAiReplyJob;
+use App\Jobs\ProcessMediaMessageJob;
+use App\Jobs\ProcessVoiceMessageJob;
+use App\Models\Business;
+use App\Models\ChannelConnection;
+use App\Models\ChatMessage;
+use App\Models\Comment;
+use App\Models\Conversation;
+use App\Models\WebhookEvent;
+use App\Services\MetaGraphService;
+use App\Services\RuleBrainService;
+use App\Services\SettingsService;
+use App\Services\ZernioService;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Processes persisted Zernio webhook events asynchronously (via ProcessZernioWebhookJob).
+ *
+ * Handles:
+ * - message.received / comment.received: preserves existing "One Page, One DM Door"
+ *   dedupe (commit d28927c) and legacy Rule Brain inbound handling verbatim.
+ * - account.connected: marks connected and cancels any pending 7-day deletion.
+ * - account.disconnected / account.error / account.restricted / account.permissions_changed:
+ *   marks disconnected, notifies seller, NEVER schedules deletion.
+ * - message.delivered / message.failed: updates chat_messages.delivery_status and meta
+ *   so delivery status/failures appear in the existing Inbox UI.
+ */
+class ZernioWebhookProcessor
+{
+    public function __construct(
+        private readonly SettingsService $settings,
+        private readonly RuleBrainService $brain,
+        private readonly MetaGraphService $graph,
+        private readonly ZernioService $zernio,
+        private readonly ZernioDisconnectService $disconnects,
+    ) {}
+
+    public function process(WebhookEvent $webhookEvent): void
+    {
+        if (in_array($webhookEvent->status, ['processed', 'ignored'], true)) {
+            return;
+        }
+
+        $webhookEvent->attempts = (int) $webhookEvent->attempts + 1;
+        $payload = (array) ($webhookEvent->payload_enc ?? []);
+        $event = (string) ($webhookEvent->event_type ?: ($payload['event'] ?? ''));
+
+        try {
+            $handled = match ($event) {
+                'message.received' => $this->handleMessage($payload, $webhookEvent),
+                'comment.received' => $this->handleComment($payload, $webhookEvent),
+                'account.connected' => $this->handleAccountConnected($payload, $webhookEvent),
+                'account.disconnected', 'account.error', 'account.restricted', 'account.permissions_changed' => $this->handleAccountProblem($event, $payload, $webhookEvent),
+                'message.delivered' => $this->handleMessageStatus('delivered', $payload, $webhookEvent),
+                'message.failed' => $this->handleMessageStatus('failed', $payload, $webhookEvent),
+                default => 'ignored',
+            };
+
+            $webhookEvent->status = $handled;
+            $webhookEvent->processed_at = now();
+            $webhookEvent->error = null;
+            $webhookEvent->save();
+        } catch (\Throwable $e) {
+            $webhookEvent->status = 'failed';
+            $webhookEvent->error = substr($e->getMessage(), 0, 500);
+            $webhookEvent->save();
+
+            Log::error('Zernio webhook event processing failed', [
+                'webhook_event_id' => $webhookEvent->id,
+                'event' => $event,
+                'error_class' => get_class($e),
+            ]);
+        }
+    }
+
+    /**
+     * Resolve the shop mapping from accountId, profile externalId (= business_id),
+     * or unique pageId / profileId. Unknown account = null (never guess a shop).
+     */
+    private function resolveConnection(array $payload): ?ChannelConnection
+    {
+        $account = (array) ($payload['account'] ?? []);
+        $profiles = (array) ($payload['profiles'] ?? []);
+        $firstProfile = is_array($profiles[0] ?? null) ? $profiles[0] : [];
+
+        $accountId = (string) ($account['accountId'] ?? $account['id'] ?? '');
+        $pageId = (string) ($account['pageId'] ?? '');
+        $profileId = (string) ($account['profileId'] ?? ($firstProfile['id'] ?? ''));
+
+        $conn = $this->zernio->resolveMapping($accountId, $pageId, $profileId);
+        if ($conn) {
+            return $conn;
+        }
+
+        // Also match disconnected rows by exact accountId for account.connected / account.disconnected.
+        if ($accountId !== '') {
+            $anyConn = ChannelConnection::where('channel', ZernioService::CHANNEL)
+                ->where('external_id', $accountId)
+                ->first();
+            if ($anyConn) {
+                return $anyConn;
+            }
+        }
+
+        // Fall back to explicit profile externalId (= our business_id) when present.
+        $extBizId = $this->resolveBusinessIdFromProfiles($profiles);
+        if ($extBizId !== null) {
+            $byBiz = ChannelConnection::where('business_id', $extBizId)
+                ->where('channel', ZernioService::CHANNEL)
+                ->when($profileId !== '', fn ($q) => $q->where('parent_external_id', $profileId))
+                ->latest('id')
+                ->first();
+            if ($byBiz) {
+                return $byBiz;
+            }
+        }
+
+        Log::warning('Zernio webhook for unmapped account', [
+            'account_id' => $accountId,
+            'profile_id' => $profileId,
+            'page_id' => $pageId,
+        ]);
+
+        return null;
+    }
+
+    private function resolveBusinessIdFromProfiles(array $profiles): ?int
+    {
+        foreach ($profiles as $profile) {
+            if (! is_array($profile)) {
+                continue;
+            }
+            $ext = trim((string) ($profile['externalId'] ?? ''));
+            if ($ext !== '' && ctype_digit($ext)) {
+                $id = (int) $ext;
+                if (Business::whereKey($id)->exists()) {
+                    return $id;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function channel(array $payload, string $fallback = 'facebook'): string
+    {
+        $platform = strtolower((string) ($payload['account']['platform']
+            ?? $payload['message']['platform'] ?? $payload['comment']['platform'] ?? $fallback));
+
+        return in_array($platform, ['facebook', 'instagram', 'whatsapp'], true) ? $platform : $fallback;
+    }
+
+    private function handleAccountConnected(array $payload, WebhookEvent $webhookEvent): string
+    {
+        $account = (array) ($payload['account'] ?? []);
+        $profiles = (array) ($payload['profiles'] ?? []);
+        $accountId = trim((string) ($account['accountId'] ?? $account['id'] ?? ''));
+        $profileId = trim((string) ($account['profileId'] ?? (($profiles[0]['id'] ?? '') ?: '')));
+        if ($accountId === '') {
+            return 'ignored';
+        }
+
+        $conn = $this->resolveConnection($payload);
+        $bizId = $conn ? (int) $conn->business_id : $this->resolveBusinessIdFromProfiles($profiles);
+        if ($bizId === null) {
+            return 'ignored';
+        }
+
+        $webhookEvent->business_id = $bizId;
+        $meta = (array) ($conn?->meta ?? []);
+        if (! empty($account['pageId'])) {
+            $meta['page_id'] = (string) $account['pageId'];
+        }
+        if (! empty($account['username'])) {
+            $meta['username'] = (string) $account['username'];
+        }
+        unset($meta['disconnect_reason'], $meta['zernio_deleted_at']);
+
+        ChannelConnection::updateOrCreate(
+            ['channel' => ZernioService::CHANNEL, 'external_id' => $accountId],
+            [
+                'business_id' => $bizId,
+                'parent_external_id' => $profileId !== '' ? $profileId : $conn?->parent_external_id,
+                'display_name' => (string) ($account['displayName'] ?? $account['username'] ?? $conn?->display_name ?? 'Facebook Page'),
+                'status' => 'connected',
+                'last_error' => null,
+                'last_checked_at' => now(),
+                'disconnected_at' => null,
+                'zernio_delete_after_at' => null, // Reconnect cancels any pending deletion.
+                'meta' => $meta,
+            ],
+        );
+
+        return 'processed';
+    }
+
+    private function handleAccountProblem(string $event, array $payload, WebhookEvent $webhookEvent): string
+    {
+        $conn = $this->resolveConnection($payload);
+        if (! $conn) {
+            return 'ignored';
+        }
+
+        $webhookEvent->business_id = (int) $conn->business_id;
+        $account = (array) ($payload['account'] ?? []);
+        $disconnectionType = strtolower((string) ($account['disconnectionType'] ?? 'unintentional'));
+        $reason = (string) ($account['reason'] ?? $payload['error']['message'] ?? $payload['reason'] ?? 'Connection needs reconnect');
+
+        if ($event === 'account.disconnected' && $disconnectionType === 'intentional') {
+            // Intentional removal (e.g. from our scheduled delete command or Zernio dashboard):
+            // mark disconnected without overriding any existing scheduled deletion timestamp.
+            $conn->status = 'disconnected';
+            $conn->disconnected_at = $conn->disconnected_at ?? now();
+            $conn->save();
+
+            return 'processed';
+        }
+
+        // Unintentional disconnect / token expiry / account.error / account.restricted:
+        // NEVER sets zernio_delete_after_at; notifies seller & shows reconnect banner.
+        $this->disconnects->handleEventDrivenDisconnect($conn, $event, $reason);
+
+        return 'processed';
+    }
+
+    private function handleMessageStatus(string $status, array $payload, WebhookEvent $webhookEvent): string
+    {
+        $conn = $this->resolveConnection($payload);
+        if (! $conn) {
+            return 'ignored';
+        }
+        $biz = (int) $conn->business_id;
+        $webhookEvent->business_id = $biz;
+
+        $msgData = (array) ($payload['message'] ?? []);
+        $candidates = array_values(array_filter(array_unique([
+            trim((string) ($msgData['id'] ?? '')),
+            trim((string) ($msgData['platformMessageId'] ?? '')),
+        ])));
+
+        if ($candidates === []) {
+            return 'ignored';
+        }
+
+        $chatMessage = ChatMessage::where('business_id', $biz)
+            ->where('direction', 'out')
+            ->whereIn('external_id', $candidates)
+            ->latest('id')
+            ->first();
+
+        if (! $chatMessage) {
+            return 'ignored';
+        }
+
+        $meta = (array) ($chatMessage->meta ?? []);
+        $chatMessage->delivery_status = $status;
+
+        if ($status === 'delivered') {
+            $meta['send_status'] = 'delivered';
+            $meta['delivered_at'] = (string) ($payload['statusAt'] ?? now()->toIso8601String());
+            unset($meta['send_error']);
+        } else {
+            $err = (array) ($payload['error'] ?? []);
+            $parts = array_filter([
+                isset($err['code']) ? (string) $err['code'] : '',
+                isset($err['title']) ? (string) $err['title'] : '',
+                isset($err['message']) ? (string) $err['message'] : '',
+            ]);
+            $errorText = $parts !== [] ? implode(' — ', $parts) : 'Delivery failed on Messenger';
+            $meta['send_status'] = 'failed';
+            $meta['send_error'] = substr($errorText, 0, 240);
+        }
+
+        $chatMessage->meta = $meta;
+        $chatMessage->save();
+
+        return 'processed';
+    }
+
+    private function handleMessage(array $payload, WebhookEvent $webhookEvent): string
+    {
+        $conn = $this->resolveConnection($payload);
+        if (! $conn || $conn->status === 'disconnected') {
+            return 'ignored';
+        }
+        $biz = (int) $conn->business_id;
+        $webhookEvent->business_id = $biz;
+
+        $message = (array) ($payload['message'] ?? []);
+        if (isset($message['direction']) && $message['direction'] !== 'incoming') {
+            return 'ignored';
+        }
+        $senderId = (string) ($message['sender']['id'] ?? '');
+        $pageId = (string) (($conn->meta ?? [])['page_id'] ?? '');
+        if ($senderId === '' || ($pageId !== '' && $senderId === $pageId)) {
+            return 'ignored';
+        }
+
+        $externalId = (string) ($message['id'] ?? $payload['id'] ?? '');
+        if ($externalId !== '') {
+            $lock = Cache::lock('zernio-msg-'.sha1($externalId), 60);
+            if (! $lock->acquire()) {
+                return 'ignored';
+            }
+            try {
+                $this->handleMessageLocked($payload, $conn, $biz, $message, $senderId, $externalId);
+            } finally {
+                $lock->release();
+            }
+
+            return 'processed';
+        }
+
+        $this->handleMessageLocked($payload, $conn, $biz, $message, $senderId, $externalId);
+
+        return 'processed';
+    }
+
+    private function handleMessageLocked(array $payload, ChannelConnection $conn, int $biz, array $message, string $senderId, string $externalId): void
+    {
+        if ($externalId !== '' && ChatMessage::where('business_id', $biz)->where('external_id', $externalId)->exists()) {
+            return;
+        }
+        $channel = $this->channel($payload);
+        $text = trim((string) ($message['text'] ?? $message['content'] ?? ''));
+        $attachment = null;
+        $first = (array) (((array) ($message['attachments'] ?? []))[0] ?? []);
+        if (! empty($first)) {
+            $attachment = [
+                'type' => (string) ($first['type'] ?? 'file'),
+                'path' => null,
+                'meta' => array_filter([
+                    'url' => (string) ($first['url'] ?? ''),
+                    'mime' => (string) ($first['mimeType'] ?? ''),
+                ], fn ($v) => $v !== ''),
+            ];
+        }
+        if ($text === '' && $attachment === null) {
+            return;
+        }
+        $conv = Conversation::firstOrCreate(
+            ['business_id' => $biz, 'channel' => $channel, 'external_id' => $senderId],
+            ['customer_name' => (string) ($message['sender']['name'] ?? 'Messenger user'), 'channel_connection_id' => $conn->id],
+        );
+
+        $state = (array) ($conv->state_data ?? []);
+        $conversationId = (string) ($message['conversationId'] ?? $payload['conversation']['id'] ?? '');
+        if ($conversationId !== '') {
+            $state['zernio_conversation_id'] = $conversationId;
+        }
+        $state['zernio_last_event_id'] = (string) ($payload['id'] ?? $externalId);
+        $conv->channel_connection_id = $conn->id;
+        $conv->state_data = $state;
+        $conv->save();
+
+        $opts = ['external_id' => $externalId !== '' ? $externalId : null, 'attachment' => $attachment];
+        $debounce = $this->debounceSeconds($biz);
+        if ($debounce > 0 || (string) config('queue.default', 'sync') !== 'sync') {
+            $stored = $this->brain->storeIncoming($conv, $text, $opts);
+            if (($attachment['type'] ?? null) === 'image') {
+                ProcessMediaMessageJob::dispatch($stored->id);
+            }
+            if (in_array($attachment['type'] ?? null, ['audio', 'voice'], true)) {
+                ProcessVoiceMessageJob::dispatch($stored->id);
+            }
+            $job = ProcessAiReplyJob::dispatch($conv->id);
+            if ($debounce > 0) {
+                $job->delay(now()->addSeconds($debounce));
+            }
+
+            return;
+        }
+        $reply = $this->brain->handleIncoming($conv, $text, $opts);
+        if ($reply) {
+            $this->graph->dispatch($reply);
+        }
+    }
+
+    private function handleComment(array $payload, WebhookEvent $webhookEvent): string
+    {
+        $conn = $this->resolveConnection($payload);
+        if (! $conn || $conn->status === 'disconnected') {
+            return 'ignored';
+        }
+        $biz = (int) $conn->business_id;
+        $webhookEvent->business_id = $biz;
+
+        // Preserve commit d28927c "One Page, One DM Door" mirror rule:
+        // direct Meta connection owns free public comment replies.
+        $mappedPage = (string) (($conn->meta ?? [])['page_id'] ?? '');
+        if ($mappedPage !== '' && ChannelConnection::where('business_id', $biz)
+            ->where('channel', 'facebook')->where('external_id', $mappedPage)
+            ->where('status', '!=', 'disconnected')->exists()) {
+            return 'ignored';
+        }
+        $c = (array) ($payload['comment'] ?? []);
+        $pageId = (string) (($conn->meta ?? [])['page_id'] ?? '');
+        if (! empty($c['author']['isOwnAccount'])
+            || ($pageId !== '' && (string) ($c['author']['id'] ?? '') === $pageId)) {
+            return 'ignored';
+        }
+        $commentId = (string) ($c['id'] ?? '');
+        if ($commentId === '' || Comment::where('business_id', $biz)->where('external_id', $commentId)->exists()) {
+            return 'ignored';
+        }
+        $postRef = (string) ($c['platformPostId'] ?? $payload['post']['platformPostId'] ?? $c['postId'] ?? '');
+        $comment = Comment::create([
+            'business_id' => $biz,
+            'channel' => $this->channel($payload),
+            'channel_connection_id' => $conn->id,
+            'post_label' => 'Facebook post '.substr($postRef, -6),
+            'post_ref' => $postRef,
+            'external_id' => $commentId,
+            'author_name' => (string) ($c['author']['name'] ?? $c['author']['username'] ?? 'Facebook user'),
+            'author_ref' => (string) ($c['author']['id'] ?? ''),
+            'body' => (string) ($c['text'] ?? ''),
+            'status' => 'awaiting',
+        ]);
+        $reply = $this->brain->handleComment($comment);
+        if ($reply && $reply->status === 'sent') {
+            [$ok, $error] = $this->zernio->replyToComment($comment, (string) $reply->body, $conn);
+            if (! $ok) {
+                $reply->status = 'draft';
+                $reply->save();
+                Log::warning('Zernio comment reply send failed', ['comment_id' => $comment->id, 'error' => $error]);
+            }
+        }
+
+        return 'processed';
+    }
+
+    private function debounceSeconds(int $biz): int
+    {
+        $behavior = (array) $this->settings->bizGet($biz, "ai.{$biz}.behavior", 'ai.behavior', []);
+
+        return max(0, (int) ($behavior['debounce_seconds'] ?? 0));
+    }
+}

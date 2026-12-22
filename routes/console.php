@@ -32,6 +32,8 @@ Schedule::command('courier:sync-statuses')->everyFifteenMinutes()->withoutOverla
 // whose data is older than 15 minutes syncs in the background, so the
 // Ads pages are already current when opened and nobody presses Sync.
 Schedule::command('ads:sync-meta')->everyFifteenMinutes()->withoutOverlapping();
+Schedule::command('zernio:delete-expired-accounts')->daily()->withoutOverlapping();
+Schedule::command('ai:purge-retention')->daily()->withoutOverlapping();
 
 Artisan::command('growth:rollup', function () {
     $svc = app(\App\Services\InsightService::class);

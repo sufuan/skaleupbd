@@ -416,6 +416,7 @@ class ChannelConnectionService
             $out[$channel] = $conn ? $this->view($conn, $redactLast4) : null;
         }
         $out['webhook'] = $this->webhookFor($businessId);
+        $out['zernio'] = app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($businessId);
 
         return $out;
     }

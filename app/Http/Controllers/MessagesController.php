@@ -200,7 +200,7 @@ class MessagesController extends Controller
                     // The provider's OWN refusal text (Meta or Zernio),
                     // so a failed send says why, not just that it failed.
                     'send_error' => $m->meta['send_error'] ?? null,
-                    'delivery_status' => $m->meta['delivery_status'] ?? null,
+                    'delivery_status' => $m->delivery_status ?? ($m->meta['delivery_status'] ?? null),
                     'reaction' => $m->meta['customer_reaction'] ?? null,
                     'model' => $m->meta['talker_model'] ?? null,
                     'cost_bdt' => $m->meta['cost_bdt'] ?? null,
@@ -325,6 +325,11 @@ class MessagesController extends Controller
 
         $auto = $this->brain->autonomy($biz > 0 ? $biz : null);
         $modeLabel = $auto['panic'] ? 'paused' : ($auto['facebook'] ?? 'draft');
+        $zernioStatus = $biz > 0 ? app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($biz) : null;
+        $zernioReconnect = ($zernioStatus['connection']['needs_reconnect'] ?? false) ? [
+            'page_name' => $zernioStatus['connection']['display_name'] ?? 'Facebook Page',
+            'last_error' => $zernioStatus['connection']['last_error'] ?? null,
+        ] : null;
 
         return Inertia::render('Messages/Inbox', [
             'conversations' => $list,
@@ -335,6 +340,7 @@ class MessagesController extends Controller
             'report' => $report,
             'aiMode' => $modeLabel,
             'aiPanic' => (bool) $auto['panic'],
+            'zernioReconnect' => $zernioReconnect,
         ]);
     }
 
