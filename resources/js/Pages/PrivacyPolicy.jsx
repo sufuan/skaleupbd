@@ -82,7 +82,7 @@ export default function PrivacyPolicy() {
                 <div className="pv-wrap">
                     <h1>Privacy <span>Policy</span></h1>
                     <p>How Scalenow Bd collects, uses, shares, protects and deletes information when sellers run their shops and customers place orders through our platform.</p>
-                    <div className="pv-dates">Effective date: 12 December 2026 &middot; Last updated: 12 December 2026</div>
+                    <div className="pv-dates">Effective date: 12 December 2026 &middot; Last updated: 22 December 2026</div>
                 </div>
             </section>
 
@@ -158,11 +158,13 @@ export default function PrivacyPolicy() {
 
                         <h2>4. Automated and AI-assisted replies</h2>
                         <p>
-                            Sellers may enable automated replies for customer messages. To generate a reply, the relevant
-                            conversation, product information, price and stock may be processed by an AI service provider
-                            under our instructions. Automated replies are generated for that seller&rsquo;s shop only. Sellers
-                            can review conversations, edit reply rules and turn automation off at any time. Customer
-                            messages are not used by us to train public AI models.
+                            Sellers may enable automated replies for customer messages. To generate accurate replies,
+                            recent conversation messages, encrypted conversation summaries, shop policies, live product
+                            prices and stock levels may be processed by an AI service provider under our instructions.
+                            Automated replies are generated strictly for that seller&rsquo;s shop only. Sellers can
+                            review conversations, edit conversation summaries, inspect why the AI replied, and turn
+                            automation off at any time. Customer messages and summaries are never used by us to train
+                            public AI models.
                         </p>
 
                         <h2>5. How information is shared</h2>
@@ -187,11 +189,14 @@ export default function PrivacyPolicy() {
 
                         <h2>7. How long we keep information</h2>
                         <ul>
-                            <li>Seller account, shop, order, message and billing records are kept while the shop account is active, and afterwards only as long as needed for accounting, dispute handling, fraud prevention and legal obligations.</li>
+                            <li>Seller account, shop, order, message and billing records are kept while the shop account is active, and afterwards only as long as needed for accounting, tax, dispute handling, fraud prevention and legal obligations.</li>
+                            <li><b>Raw webhook payloads</b> received from connected messaging channels are automatically purged after <b>30 days</b>.</li>
+                            <li><b>Encrypted AI context snapshots</b> stored for debugging and quality auditing are automatically purged after <b>90 days</b>.</li>
+                            <li>Encrypted conversation summaries are kept only while the conversation is active and are deleted immediately upon a valid contact data deletion request.</li>
                             <li>Call recordings and call logs are kept for the seller&rsquo;s review and dispute handling, then deleted on a rolling basis.</li>
                             <li>Verification codes expire within minutes and are not kept after use.</li>
                             <li>Technical and security logs are kept for a limited period and then deleted or anonymised.</li>
-                            <li>When a seller deletes information inside the dashboard, it is removed from live systems, and remaining copies in backups are overwritten in the normal backup cycle.</li>
+                            <li>When a seller or customer requests deletion, live personal data is deleted or anonymised immediately, and remaining copies in backups are overwritten in the normal backup cycle.</li>
                         </ul>
 
                         <h2>8. Security</h2>
@@ -211,7 +216,7 @@ export default function PrivacyPolicy() {
                             <li>Disconnecting a channel stops new messages and orders from that channel. Information already received stays in the shop records until the seller deletes it or the account is closed.</li>
                         </ul>
                         <div className="pv-note">
-                            <p><b>Deleting your data:</b> a seller can request full deletion of their shop account and associated personal information by contacting us from the account&rsquo;s registered mobile number or email. We verify the request, delete or anonymise the data within 30 days except records we must keep by law, and confirm completion.</p>
+                            <p><b>Deleting your data (including Meta Data Deletion Requests):</b> a customer may request deletion of their messaging data directly through Facebook/Meta settings (processed via our verified Meta Data Deletion callback with a confirmation code and status page) or by contacting the seller. A valid deletion request removes or anonymises conversation messages, encrypted conversation summaries, AI context snapshots, contact-linked knowledge and matching webhook payloads. Historical order and financial invoice records are retained only as required by applicable accounting and tax law in Bangladesh. Sellers can also request full deletion of their shop account from their registered mobile number or email.</p>
                         </div>
 
                         <h2>10. Children</h2>

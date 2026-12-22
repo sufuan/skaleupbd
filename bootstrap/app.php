@@ -16,7 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // calls Auth::logoutOtherDevices) ends every other session on
         // its next request, while the session that changed it stays in.
         $middleware->authenticateSessions();
-        $middleware->validateCsrfTokens(except: ['api/external/*', 'api/webhooks/*', 'api/pbx/*']);
+        $middleware->validateCsrfTokens(except: ['api/external/*', 'api/webhooks/*', 'api/pbx/*', 'api/meta/*']);
         // sf_err carries a plain-language shop error message that the
         // storefront layout reads from document.cookie — it must not
         // be encrypted (it holds no sensitive data).

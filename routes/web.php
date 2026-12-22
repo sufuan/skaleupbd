@@ -485,12 +485,18 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
 
     // M6 Messages
     Route::get('/messages/inbox', [\App\Http\Controllers\MessagesController::class, 'inbox'])->name('messages.inbox');
+    Route::get('/messages/handoffs', [\App\Http\Controllers\MessagesController::class, 'handoffs'])->name('messages.handoffs');
     Route::post('/messages/panic', [\App\Http\Controllers\MessagesController::class, 'panic'])->name('messages.panic');
     Route::post('/messages/conversations/{conversation}/reply', [\App\Http\Controllers\MessagesController::class, 'reply'])->name('messages.reply');
     Route::post('/messages/conversations/{conversation}/toggle-ai', [\App\Http\Controllers\MessagesController::class, 'toggleAi'])->name('messages.toggleAi');
     Route::post('/messages/conversations/{conversation}/note', [\App\Http\Controllers\MessagesController::class, 'saveNote'])->name('messages.conversations.note');
     Route::post('/messages/conversations/{conversation}/assign', [\App\Http\Controllers\MessagesController::class, 'assignStaff'])->name('messages.conversations.assign');
     Route::post('/messages/conversations/{conversation}/block', [\App\Http\Controllers\MessagesController::class, 'toggleBlock'])->name('messages.conversations.block');
+    Route::post('/messages/conversations/{conversation}/summary', [\App\Http\Controllers\MessagesController::class, 'updateSummary'])->name('messages.conversations.summary');
+    Route::post('/messages/conversations/{conversation}/ai-mode', [\App\Http\Controllers\MessagesController::class, 'updateAiMode'])->name('messages.conversations.aiMode');
+    Route::post('/messages/conversations/{conversation}/delete-contact-data', [\App\Http\Controllers\MessagesController::class, 'deleteContactData'])->name('messages.conversations.deleteContact');
+    Route::post('/messages/handoffs/{handoff}/claim', [\App\Http\Controllers\MessagesController::class, 'claimHandoff'])->name('messages.handoffs.claim');
+    Route::post('/messages/handoffs/{handoff}/resolve', [\App\Http\Controllers\MessagesController::class, 'resolveHandoff'])->name('messages.handoffs.resolve');
     Route::post('/messages/drafts/{message}/approve', [\App\Http\Controllers\MessagesController::class, 'approveDraft'])->name('messages.drafts.approve');
     Route::post('/messages/drafts/{message}/reject', [\App\Http\Controllers\MessagesController::class, 'rejectDraft'])->name('messages.drafts.reject');
     Route::get('/messages/activity', [\App\Http\Controllers\MessagesController::class, 'activity'])->name('messages.activity');
@@ -529,6 +535,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/ai-training/suggestions/{index}/reject', [SettingsController::class, 'rejectSuggestion'])->whereNumber('index')->name('settings.aiTraining.suggestions.reject');
     Route::post('/settings/ai-proposals/{proposal}/approve', [SettingsController::class, 'approveProposal'])->name('settings.aiProposals.approve');
     Route::post('/settings/ai-proposals/{proposal}/reject', [SettingsController::class, 'rejectProposal'])->name('settings.aiProposals.reject');
+    Route::post('/settings/ai-proposals/{proposal}/dismiss', [SettingsController::class, 'dismissProposal'])->name('settings.aiProposals.dismiss');
+    Route::post('/settings/ai-policies', [SettingsController::class, 'savePolicy'])->name('settings.aiPolicies.save');
+    Route::post('/settings/ai-post-mappings', [SettingsController::class, 'savePostMapping'])->name('settings.aiPostMappings.save');
 
     // M7 Customers (seller-facing)
     Route::get('/customers', [\App\Http\Controllers\CustomersController::class, 'index'])->name('customers.index');
@@ -617,6 +626,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/ai-integration', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegration'])->name('platform.settings.aiIntegration');
     Route::post('/admin/settings/ai-integration/test', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTest'])->middleware('throttle:ai-interactive')->name('platform.settings.aiIntegration.test');
     Route::post('/admin/settings/ai-integration/seller/{business}', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationSeller'])->name('platform.settings.aiIntegration.seller');
+    Route::post('/admin/settings/ai-integration/seller/{business}/pipeline-mode', [\App\Http\Controllers\PlatformSettingsController::class, 'aiPipelineMode'])->name('platform.settings.aiIntegration.pipelineMode');
+    Route::post('/admin/settings/ai-integration/seller/{business}/controls', [\App\Http\Controllers\PlatformSettingsController::class, 'aiSellerControls'])->name('platform.settings.aiIntegration.sellerControls');
+    Route::post('/admin/settings/ai-integration/force-legacy', [\App\Http\Controllers\PlatformSettingsController::class, 'aiForceLegacy'])->name('platform.settings.aiIntegration.forceLegacy');
     Route::post('/admin/settings/ai-integration/test-message', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTestMessage'])->middleware('throttle:ai-interactive')->name('platform.settings.aiIntegration.testMessage');
     // Zernio transport (platform admin only): encrypted key/secret + account-to-shop mapping.
     Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->name('platform.settings.zernio');
@@ -775,6 +787,10 @@ Route::post('/api/webhooks/woo/{token}/{type}/{event}', [\App\Http\Controllers\I
 Route::post('/api/webhooks/woo-auth', [\App\Http\Controllers\Integrations\WooAuthCallbackController::class, 'receive'])->name('api.webhooks.woo-auth');
 Route::get('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'verify'])->middleware('throttle:webhooks-meta')->name('api.webhooks.meta.verify');
 Route::post('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'receive'])->middleware('throttle:webhooks-meta')->name('api.webhooks.meta');
+// Meta Platform Compliance Callbacks (signed_request HMAC-SHA256 verified fail-closed) + public status page.
+Route::post('/api/meta/data-deletion', [\App\Http\Controllers\MetaComplianceController::class, 'dataDeletion'])->middleware('throttle:webhooks-meta')->name('api.meta.dataDeletion');
+Route::post('/api/meta/deauthorize', [\App\Http\Controllers\MetaComplianceController::class, 'deauthorize'])->middleware('throttle:webhooks-meta')->name('api.meta.deauthorize');
+Route::get('/meta/data-deletion/{code}', [\App\Http\Controllers\MetaComplianceController::class, 'status'])->middleware('throttle:60,1')->name('meta.dataDeletion.status');
 // Zernio v1 webhook (message.received + comment.received): HMAC
 // verified fail-closed inside when a secret is saved; Zernio is only
 // the transport, the Rule Brain writes every reply.
