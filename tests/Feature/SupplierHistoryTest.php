@@ -93,6 +93,9 @@ class SupplierHistoryTest extends TestCase
         $this->assertEqualsCanonicalizing([700.0, 900.0], array_map(fn ($r) => (float) $r['unit_cost'], $rows));
         $other = Supplier::create(['business_id' => $b->id, 'name' => 'Other', 'phone' => '018']);
         $this->assertCount(0, $this->props($u, "/inventory/ledger?supplier={$other->id}")['rows']['data']);
+        // Purchase receipts are stock IN (regression: UI showed Out/-10)
+        foreach ($rows as $row) { $this->assertSame('In', $row['direction']); }
+        $this->assertNotEmpty($this->props($u, '/inventory/ledger?direction=in')['rows']['data']);
 
         // 4. Purchase invoice reconciles
         $first = Purchase::orderBy('id')->first();

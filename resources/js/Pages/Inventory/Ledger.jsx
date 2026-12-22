@@ -180,7 +180,7 @@ export default function Ledger({
                                                     </thead>
                                                     <tbody>
                                                         {list.map((r) => {
-                                                            const isIn = r.direction === 'in';
+                                                            const isIn = r.direction === 'In'; const isOut = r.direction === 'Out';
                                                             return (
                                                                 <tr key={r.id}>
                                                                     <td className="text-xs">{r.created_at}</td>
@@ -191,11 +191,11 @@ export default function Ledger({
                                                                     <td>
                                                                         <span className={`sn-badge ${isIn ? 'ok' : 'bad'}`}>
                                                                             {isIn ? <ArrowUpRight size={11} aria-hidden="true" /> : <ArrowDownRight size={11} aria-hidden="true" />}
-                                                                            {isIn ? t('In') : t('Out')}
+                                                                            {t(r.direction || 'Out')}
                                                                         </span>
                                                                     </td>
                                                                     <td className="sn-num font-extrabold" style={{ color: isIn ? 'var(--ok)' : 'var(--bad)' }}>
-                                                                        {isIn ? '+' : '−'}{toLocaleDigits(r.qty)}
+                                                                        {isIn ? '+' : isOut ? '−' : ''}{toLocaleDigits(r.qty)}
                                                                     </td>
                                                                     <td className="sn-num">{r.prev_stock ?? '—'}</td>
                                                                     <td className="sn-num font-bold">{r.new_stock ?? '—'}</td>
@@ -225,7 +225,7 @@ export default function Ledger({
 
                                         <div className="ord-mobile-list">
                                             {list.map((r) => {
-                                                const isIn = r.direction === 'in';
+                                                const isIn = r.direction === 'In'; const isOut = r.direction === 'Out';
                                                 return (
                                                     <div key={r.id} className={`ord-mcard ${isIn ? 'is-st-delivered' : 'is-st-returned'}`}>
                                                         <div className="ord-mcard-head">
@@ -237,7 +237,7 @@ export default function Ledger({
                                                                 </div>
                                                             </div>
                                                             <span className={`sn-badge ${isIn ? 'ok' : 'bad'}`}>
-                                                                {isIn ? '+' : '−'}{toLocaleDigits(r.qty)}
+                                                                {isIn ? '+' : isOut ? '−' : ''}{toLocaleDigits(r.qty)}
                                                             </span>
                                                         </div>
                                                         <div className="ord-mcard-body">
