@@ -2,9 +2,28 @@
 
 namespace App\Providers;
 
+use App\Models\AiRule;
+use App\Models\Business;
+use App\Models\CallLog;
+use App\Models\KnowledgeEntry;
+use App\Models\Order;
+use App\Models\Policy;
+use App\Models\Product;
+use App\Observers\AiKnowledgeReindexObserver;
+use App\Observers\BusinessObserver;
+use App\Observers\CallLogEvidenceObserver;
+use App\Observers\OrderWebhookObserver;
+use App\Observers\WooOrderObserver;
+use App\Services\Ai\Clients\RoutedLLMClient;
+use App\Services\Ai\Contracts\LLMClient;
+use App\Services\CallCenter\Contracts\TelephonyProvider;
+use App\Services\CallCenter\Telephony\MockTelephonyProvider;
+use App\Services\CallCenter\Telephony\SipBridgeProvider;
+use App\Services\Pbx\PbxSettings;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
 
@@ -16,17 +35,17 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(
-            \App\Services\Ai\Contracts\LLMClient::class,
-            \App\Services\Ai\Clients\RoutedLLMClient::class
+            LLMClient::class,
+            RoutedLLMClient::class
         );
 
-        $this->app->bind(\App\Services\CallCenter\Contracts\TelephonyProvider::class, function ($app) {
-            $pbx = $app->make(\App\Services\Pbx\PbxSettings::class);
+        $this->app->bind(TelephonyProvider::class, function ($app) {
+            $pbx = $app->make(PbxSettings::class);
             if ($app->environment('production') || $pbx->bridgeConfigured()) {
-                return $app->make(\App\Services\CallCenter\Telephony\SipBridgeProvider::class);
+                return $app->make(SipBridgeProvider::class);
             }
 
-            return $app->make(\App\Services\CallCenter\Telephony\MockTelephonyProvider::class);
+            return $app->make(MockTelephonyProvider::class);
         });
     }
 
@@ -40,7 +59,7 @@ class AppServiceProvider extends ServiceProvider
         // Production generates https URLs only (pairs with the
         // ForceHttps middleware redirecting plain-http requests).
         if (app()->environment('production')) {
-            \Illuminate\Support\Facades\URL::forceScheme('https');
+            URL::forceScheme('https');
         }
 
         // External API (api/external/*): 60 requests per minute per API
@@ -84,14 +103,20 @@ class AppServiceProvider extends ServiceProvider
         // write-back). Both observers only queue jobs; they never send
         // inline. Status changes made through OrderService save via
         // Eloquent, so the observers see every transition.
-        \App\Models\Order::observe(\App\Observers\OrderWebhookObserver::class);
-        \App\Models\Order::observe(\App\Observers\WooOrderObserver::class);
+        Order::observe(OrderWebhookObserver::class);
+        Order::observe(WooOrderObserver::class);
 
         // A new shop must never be rule-less: the observer installs the
         // Rule Brain's default intent rules on Business creation, which
         // is the single funnel for registration, admin creation and
         // every other creation path.
-        \App\Models\Business::observe(\App\Observers\BusinessObserver::class);
-        \App\Models\CallLog::observe(\App\Observers\CallLogEvidenceObserver::class);
+        Business::observe(BusinessObserver::class);
+        CallLog::observe(CallLogEvidenceObserver::class);
+
+        // AI-first knowledge reindexing (no-op for legacy shops; safe against un-migrated DB).
+        Product::observe(AiKnowledgeReindexObserver::class);
+        KnowledgeEntry::observe(AiKnowledgeReindexObserver::class);
+        Policy::observe(AiKnowledgeReindexObserver::class);
+        AiRule::observe(AiKnowledgeReindexObserver::class);
     }
 }
