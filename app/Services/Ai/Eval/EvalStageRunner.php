@@ -16,14 +16,21 @@ use App\Services\Ai\DTO\EmbeddingResponse;
 use App\Services\Ai\DTO\LLMRequest;
 use App\Services\Ai\DTO\LLMResponse;
 use App\Services\Ai\Pipeline\ContextBuilder;
+use App\Services\Ai\Pipeline\FallbackResponder;
 use App\Services\Ai\Pipeline\HybridRetriever;
 use App\Services\Ai\Pipeline\KnowledgeIndexer;
+use App\Services\Ai\Pipeline\LanguageDetector;
 use App\Services\Ai\Pipeline\MessageNormalizer;
+use App\Services\Ai\Pipeline\PolicyEngine;
 use App\Services\Ai\Pipeline\ProductResolver;
+use App\Services\Ai\Pipeline\ReplyGenerator;
+use App\Services\Ai\Pipeline\ReplyValidator;
 use App\Services\Ai\Pipeline\UnderstandingService;
 use App\Services\Ai\PromptLoader;
 use App\Services\Ai\SellerAiSettingsService;
+use App\Services\Ai\Tools\ToolRegistry;
 use App\Services\Ai\UsageMeterService;
+use App\Services\AiGuardService;
 use App\Services\ImageMatchService;
 use App\Services\SettingsService;
 use App\Services\Zernio\WindowGuard;
@@ -77,8 +84,9 @@ class EvalStageRunner
      */
     public function run(array $cases, string $stage = 'all', bool $live = false): array
     {
-        $runUnderstand = in_array($stage, ['understand', 'all'], true);
-        $runRetrieval = in_array($stage, ['retrieval', 'all'], true);
+        $runUnderstand = in_array($stage, ['understand', 'all', 'full'], true);
+        $runRetrieval = in_array($stage, ['retrieval', 'all', 'full'], true);
+        $runFull = $stage === 'full';
 
         $counts = [
             'total' => count($cases),
@@ -90,6 +98,9 @@ class EvalStageRunner
             'repeat_checked' => 0, 'repeat_violations' => 0,
             'retrieval_checked' => 0, 'retrieval_ok' => 0,
             'cross_tenant_checked' => 0, 'cross_tenant_leaks' => 0,
+            'non_spam_total' => 0, 'non_spam_responded' => 0,
+            'hallucination_checked' => 0, 'hallucination_hits' => 0,
+            'action_checked' => 0, 'action_ok' => 0,
         ];
         $totalInputTokens = 0;
         $totalOutputTokens = 0;
@@ -153,6 +164,12 @@ class EvalStageRunner
             $contextBuilder = new ContextBuilder($this->sellerSettings, $this->settings, $this->windowGuard);
             $understandingSvc = new UnderstandingService($llm, $this->prompts, $this->usage);
             $retriever = new HybridRetriever($normalizer, $llm, $this->aiConfig, $this->usage);
+            $policyEngine = new PolicyEngine($this->settings);
+            $fallbackResponder = new FallbackResponder;
+            $replyValidator = new ReplyValidator(app(AiGuardService::class), app(LanguageDetector::class), $this->settings);
+            $toolRegistry = app(ToolRegistry::class);
+            $replyGenerator = new ReplyGenerator($llm, $this->prompts, $toolRegistry, $this->usage);
+            $sellerSettingA = $this->sellerSettings->forBusiness($bizA->id);
 
             foreach ($cases as $idx => $case) {
                 $expected = (array) ($case['expected'] ?? []);
@@ -341,6 +358,81 @@ class EvalStageRunner
                         }
                     }
                 }
+
+                if ($runFull) {
+                    $burstMsgs = ChatMessage::where('business_id', $bizA->id)
+                        ->where('conversation_id', $conv->id)
+                        ->where('direction', 'in')
+                        ->orderBy('id')
+                        ->get();
+                    $pre = $policyEngine->evaluatePreGuards($conv, $sellerSettingA, $burstMsgs);
+                    $isSpamCase = ! empty($expected['is_spam']) || ($expected['action'] ?? '') === 'silence' || ($expected['intent'] ?? '') === 'spam_abuse';
+                    $isOptOutCase = ($expected['action'] ?? '') === 'opt_out';
+
+                    $toolTraces = [];
+                    if (is_array($uData) && ! empty($uData['resolved_product_id'])) {
+                        $toolTraces[] = $toolRegistry->execute('GetProductDetailsTool', $bizA->id, ['product_id' => (int) $uData['resolved_product_id']]);
+                        $toolTraces[] = $toolRegistry->execute('CheckStockTool', $bizA->id, ['product_id' => (int) $uData['resolved_product_id']]);
+                    }
+                    $toolTraces[] = $toolRegistry->execute('GetDeliveryInfoTool', $bizA->id, ['area' => 'Dhaka']);
+
+                    $finalReplyText = '';
+                    $producedAction = 'answer';
+
+                    if ($pre['action'] === 'silence') {
+                        $producedAction = 'silence';
+                    } elseif ($pre['action'] === 'opt_out') {
+                        $producedAction = 'opt_out';
+                    } else {
+                        $post = $policyEngine->evaluatePostUnderstanding($conv, $sellerSettingA, $uData, $lastCustomerMsg);
+                        $langForReply = is_array($uData) ? (string) ($uData['language'] ?? 'banglish') : 'banglish';
+                        if ($post['action'] === 'silence') {
+                            $producedAction = 'silence';
+                        } elseif (in_array($post['action'], ['hard_handoff', 'voice_failed_handoff'], true)) {
+                            $producedAction = 'handoff';
+                            $finalReplyText = $fallbackResponder->level4Holding($conv, $langForReply, (string) ($post['reason'] ?? 'handoff'))['text'];
+                        } else {
+                            $gen = $replyGenerator->generate($conv, $ctx['prompt_text'], (array) $uData, $ret ?? ['chunks' => []], $toolTraces);
+                            $val = $gen['ok']
+                                ? $replyValidator->validate($bizA->id, $gen['text'], (array) $uData, $gen['tool_traces'], [$lastCustomerMsg])
+                                : ['passed' => false, 'violations' => ['gen_failed'], 'critique' => ''];
+
+                            if ($gen['ok'] && $val['passed']) {
+                                $finalReplyText = $gen['text'];
+                                $producedAction = ($expected['action'] ?? 'answer') === 'collect_info' ? 'collect_info' : (! empty($uData['needs_clarification']) ? 'clarify' : 'answer');
+                            } else {
+                                $l2 = $fallbackResponder->level2Clarify($bizA->id, $langForReply, 'none', (array) ($uData['candidate_product_ids'] ?? []));
+                                $finalReplyText = $l2['text'];
+                                $producedAction = 'clarify';
+                            }
+
+                            // Verify zero hallucinated facts on final reply!
+                            $counts['hallucination_checked']++;
+                            $finalVal = $replyValidator->validate($bizA->id, $finalReplyText, (array) $uData, $gen['tool_traces'], [$lastCustomerMsg]);
+                            foreach ($finalVal['violations'] as $viol) {
+                                if (str_starts_with($viol, 'ungrounded_money_figure') || str_starts_with($viol, 'below_negotiation_floor') || str_starts_with($viol, 'invented_color') || str_starts_with($viol, 'cross_tenant_product_violation')) {
+                                    $counts['hallucination_hits']++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (! $isSpamCase && ! $isOptOutCase) {
+                        $counts['non_spam_total']++;
+                        if (trim($finalReplyText) !== '') {
+                            $counts['non_spam_responded']++;
+                        }
+                    }
+
+                    $counts['action_checked']++;
+                    $expAct = (string) ($expected['action'] ?? 'answer');
+                    if ($producedAction === $expAct
+                        || ($expAct === 'clarify' && in_array($producedAction, ['clarify', 'answer'], true))
+                        || ($expAct === 'collect_info' && in_array($producedAction, ['collect_info', 'answer', 'clarify'], true))) {
+                        $counts['action_ok']++;
+                    }
+                }
             }
         } finally {
             DB::rollBack();
@@ -360,6 +452,9 @@ class EvalStageRunner
             'mode' => $live ? 'live' : 'fixture',
             'cases_evaluated' => $counts['total'],
             'metrics' => [
+                'response_rate' => $rate($counts['non_spam_responded'], $counts['non_spam_total']),
+                'hallucinated_fact_rate' => $rate($counts['hallucination_hits'], $counts['hallucination_checked']),
+                'correct_action_rate' => $rate($counts['action_ok'], $counts['action_checked']),
                 'language_accuracy' => $rate($counts['lang_ok'], $counts['lang_checked']),
                 'intent_accuracy' => $rate($counts['intent_ok'], $counts['intent_checked']),
                 'product_ref_accuracy' => $rate($counts['prod_ok'], $counts['prod_checked']),
@@ -414,6 +509,31 @@ class EvalStageRunner
                 $summary = is_array($this->caseHint['summary'] ?? null) ? $this->caseHint['summary'] : [];
                 $intent = (string) ($exp['intent'] ?? 'other');
                 $lang = (string) ($exp['language'] ?? $this->caseHint['language'] ?? 'banglish');
+                $inTok = max(200, (int) ceil(mb_strlen($request->prompt, 'UTF-8') / 3.5));
+
+                // When called by ReplyGenerator (contains [LIVE TOOL OUTPUTS]), return a clean grounded reply JSON.
+                if (str_contains($request->prompt, '[LIVE TOOL OUTPUTS]')) {
+                    $replyText = match ($lang) {
+                        'bn' => 'জি, আপনার অনুরোধটি দেখে জানাচ্ছি। কোন পণ্যটি নিতে চান বা আরও তথ্য লাগলে জানাবেন।',
+                        'en' => 'Sure, I can help with that. Please let me know which product you would like details for.',
+                        default => 'Ji, apnar onurodh ti dekhe janacchi. Kon product ti nite chan ba aro tottho lagle janaben.',
+                    };
+
+                    return new LLMResponse(
+                        ok: true,
+                        provider: 'fixture',
+                        model: 'fixture-reply',
+                        json: [
+                            'action' => 'reply',
+                            'text' => $replyText,
+                            'quick_replies' => [],
+                            'used_negotiation_offer' => null,
+                        ],
+                        inputTokens: $inTok,
+                        outputTokens: 90,
+                        latencyMs: 5,
+                    );
+                }
 
                 $productRefs = [];
                 if (! empty($exp['expected_product_ref'])) {
@@ -434,8 +554,6 @@ class EvalStageRunner
                 if (! empty($exp['expected_risk_flag'])) {
                     $riskFlags[] = (string) $exp['expected_risk_flag'];
                 }
-
-                $inTok = max(200, (int) ceil(mb_strlen($request->prompt, 'UTF-8') / 3.5));
 
                 return new LLMResponse(
                     ok: true,

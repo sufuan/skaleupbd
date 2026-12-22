@@ -17,7 +17,7 @@ class RunAiEval extends Command
     protected $signature = 'ai:eval
         {--seed : Sync eval/cases/*.jsonl into the eval_cases database table}
         {--validate : Validate all JSONL case schemas and report coverage}
-        {--stage= : Execute evaluation stage: understand | retrieval | all}
+        {--stage= : Execute evaluation stage: understand | retrieval | all | full}
         {--live : Call the real configured LLM (prints estimated cost & requires confirmation)}
         {--category= : Filter cases by category}
         {--json : Output machine-readable JSON metrics}';
@@ -56,8 +56,8 @@ class RunAiEval extends Command
         $stageResult = null;
 
         if (is_string($stage) && $stage !== '' && $errors === []) {
-            if (! in_array($stage, ['understand', 'retrieval', 'all'], true)) {
-                $this->error("Invalid --stage '{$stage}'. Allowed: understand, retrieval, all.");
+            if (! in_array($stage, ['understand', 'retrieval', 'all', 'full'], true)) {
+                $this->error("Invalid --stage '{$stage}'. Allowed: understand, retrieval, all, full.");
 
                 return self::FAILURE;
             }
@@ -93,7 +93,7 @@ class RunAiEval extends Command
 
         $report = [
             'status' => $errors === [] ? 'ok' : 'failed',
-            'phase' => 'phase-3-pipeline-core',
+            'phase' => 'phase-4-reply-engine',
             'total_cases' => count($cases),
             'golden_cases' => $goldenCount,
             'seeded_to_db' => $seeded,

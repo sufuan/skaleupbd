@@ -19,14 +19,14 @@
 - [x] **PART A GATE**: All 8 regression cases pass, `ai:eval --stage=understand` verified, full PHPUnit suite green (1274/1276 passed, 0 failures)
 
 ## Part B — Phase 4 Reply Engine Build
-- [ ] **B1**: `PolicyEngine` (deterministic hard handoffs, seller `ai_mode`, business hours, `outside_hours_action`, human pause, panic switch, opt-out pause, spam/abuse silence-only)
-- [ ] **B2**: `ReplyGenerator` + `prompts/reply_generator/v2.md` (bounded <=5 tool loop, language mirror, channel quick-reply/carousel caps from Zernio docs, grounded-only facts, bot honesty)
-- [ ] **B3**: `ReplyValidator` (extends `AiGuardService`: numbers match tools, no invented entities/policies/URLs/phones, language match, prompt-leak guard, tenant check, regenerate-once then fallback)
-- [ ] **B4**: `FallbackResponder` (Levels 1–5, ZERO SILENCE, 2h holding-line throttle after immediate first reply, deterministic templates even when LLM/provider down)
-- [ ] **B5**: `HandoffService` + `EscalateToHumanTool` + `php artisan ai:handoff-sla` (SLA alerts & Level 5 closing-window holding message)
-- [ ] **B6**: Order flow (`CreateOrderDraftTool` reusing existing server-side `OrderService`, step-by-step collection, summary confirmation, idempotency key, zero-points hold + holding reply, out-of-stock alternatives, commit negotiation state ONLY after successful send)
-- [ ] **B7**: Sending & pipeline modes (`legacy` unchanged, `shadow` switchable draft generation, `ai_first` cleanly bypasses legacy reply path — zero double replies; WindowGuard, Idempotency-Key, echo-loop & One-Page-One-DM-Door dedupe, `ai_runs` & `usage_meter` updates, async summary trigger)
-- [ ] **B8**: `php artisan ai:shadow-report --business= --days=` (plain text & CSV side-by-side legacy vs new draft, silence count, validator fail rate, fallback distribution, handoff rate, avg cost & latency)
-- [ ] **B9**: `ai:eval --stage=full` (fixture CI + `--live` cost confirmation) & 120+ golden cases covering all Part A + Part B scenarios
-- [ ] **Tests & Verification**: Part B comprehensive tests, full PHPUnit suite, `npm run build`, JS tests, `ai:eval --validate`, `ai:eval --stage=full`
-- [ ] **Release**: Tag `phase-4-reply-engine`, push to `origin ui-redesign`, deliver complete Bangla report
+- [x] **B1**: `PolicyEngine` (deterministic hard handoffs, seller `ai_mode`, business hours, `outside_hours_action`, human pause, panic switch, opt-out pause, spam/abuse silence-only)
+- [x] **B2**: `ReplyGenerator` + `prompts/reply_generator/v2.md` (bounded <=5 tool loop, language mirror, channel quick-reply/carousel caps from Zernio docs, grounded-only facts, bot honesty)
+- [x] **B3**: `ReplyValidator` (extends `AiGuardService`: numbers match tools, no invented entities/policies/URLs/phones, language match, prompt-leak guard, tenant check, regenerate-once then fallback)
+- [x] **B4**: `FallbackResponder` (Levels 1–5, ZERO SILENCE, 2h holding-line throttle after immediate first reply, deterministic templates even when LLM/provider down)
+- [x] **B5**: `HandoffService` + `EscalateToHumanTool` + `php artisan ai:handoff-sla` (SLA alerts & Level 5 closing-window holding message)
+- [x] **B6**: Order flow (`CreateOrderDraftTool` reusing existing server-side `OrderService`, step-by-step collection, summary confirmation, idempotency key, zero-points hold + holding reply, out-of-stock alternatives, commit negotiation state ONLY after successful send)
+- [x] **B7**: Sending & pipeline modes (`legacy` unchanged, `shadow` switchable draft generation, `ai_first` cleanly bypasses legacy reply path — zero double replies; WindowGuard, Idempotency-Key, echo-loop & One-Page-One-DM-Door dedupe, `ai_runs` & `usage_meter` updates, async summary trigger)
+- [x] **B8**: `php artisan ai:shadow-report --business= --days=` (plain text & CSV side-by-side legacy vs new draft, silence count, validator fail rate, fallback distribution, handoff rate, avg cost & latency)
+- [x] **B9**: `ai:eval --stage=full` (fixture CI + `--live` cost confirmation) & 126 golden cases covering all Part A + Part B scenarios
+- [x] **Tests & Verification**: Part B comprehensive tests, full PHPUnit suite (1282/1284 passed, 0 failures), `npm run build`, JS tests (8/8), `ai:eval --validate` (126 golden), `ai:eval --stage=full` (`response_rate=1.0`, `hallucinated_fact_rate=0.0`, `cross_tenant_leakage=0.0`)
+- [x] **Release**: Tag `phase-4-reply-engine`, push to `origin ui-redesign`, deliver complete Bangla report

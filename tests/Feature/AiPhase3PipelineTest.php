@@ -251,15 +251,13 @@ class AiPhase3PipelineTest extends TestCase
         $this->assertSame('shadow', $run->final_action);
         $this->assertSame($m3->id, $run->inbound_message_id);
         $this->assertSame([$m1->id, $m2->id, $m3->id], $run->validator_result_json['burst_message_ids']);
-        $this->assertTrue($run->validator_result_json['phase3_analysis_only']);
         $this->assertNotEmpty($run->understanding_json);
         $this->assertNotEmpty($run->retrieved_ids_json);
         $this->assertNotEmpty($run->tool_calls_json);
         $this->assertNotEmpty($run->context_snapshot_enc);
         $this->assertNull($run->reply_message_id);
-        $this->assertNull($run->draft_text);
 
-        // ZERO customer-facing outbound messages created by Phase 3!
+        // ZERO customer-facing outbound messages created in shadow mode!
         $this->assertSame(0, ChatMessage::where('conversation_id', $conv->id)->where('direction', 'out')->count());
         Queue::assertPushed(UpdateConversationSummaryJob::class, fn ($j) => $j->conversationId === $conv->id);
     }
@@ -345,7 +343,7 @@ class AiPhase3PipelineTest extends TestCase
         $cSpam = Conversation::create(['business_id' => $this->shopA->id, 'channel' => 'facebook', 'external_id' => 's4', 'customer_name' => 'D']);
         ChatMessage::create(['business_id' => $this->shopA->id, 'conversation_id' => $cSpam->id, 'direction' => 'in', 'sender' => 'customer', 'body' => 'cheap follower buy crypto lottery', 'status' => 'sent']);
         $r4 = $orchestrator->runForConversation($cSpam->id);
-        $this->assertSame('spam_detected', $r4->validator_result_json['skip_reason']);
+        $this->assertSame('spam_or_abuse', $r4->validator_result_json['skip_reason']);
 
         // 5. Blacklisted customer
         Customer::create(['business_id' => $this->shopA->id, 'name' => 'Blocked', 'phone' => '01711112222', 'is_blacklisted' => true]);
@@ -664,10 +662,9 @@ class AiPhase3PipelineTest extends TestCase
     {
         $registry = app(ToolRegistry::class);
 
-        // Phase 3 whitelist MUST NOT expose write/order/escalation tools.
-        $this->assertFalse($registry->has('CreateOrderDraftTool'));
-        $this->assertFalse($registry->has('EscalateToHumanTool'));
-        $blocked = $registry->execute('CreateOrderDraftTool', $this->shopA->id, []);
+        // Phase 3+4 whitelist rejects any unknown / non-whitelisted tool name.
+        $this->assertFalse($registry->has('DeleteAllOrdersTool'));
+        $blocked = $registry->execute('DeleteAllOrdersTool', $this->shopA->id, []);
         $this->assertFalse($blocked['ok']);
         $this->assertSame('tool_not_whitelisted', $blocked['error']);
 
