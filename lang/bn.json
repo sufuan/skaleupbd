@@ -4712,7 +4712,7 @@
     "Count synced Meta spend in Finance": "Sync হওয়া Meta খরচ Finance-এ গুনুন",
     "Your choice. On means synced Meta spend lowers Finance profit at your USD rate, never counted twice with hand-recorded Meta spend. Off keeps it on the Ads pages only.": "আপনার ইচ্ছা। চালু করলে sync হওয়া Meta খরচ আপনার USD rate-এ Finance-এর profit থেকে কমবে, হাতে লেখা Meta খরচের সাথে দুবার গোনা হবে না। বন্ধ রাখলে শুধু Ads পেজেই থাকবে।",
     "USD rate is yours to set - the rate you bought your dollars at. It converts a USD-billed Meta account into taka. Turning the account off stops its spend counting here.": "USD rate আপনি নিজে বসাবেন, যে দামে আপনি dollar কিনেছেন। এটা দিয়ে USD Meta অ্যাকাউন্টের খরচ টাকায় হবে। অ্যাকাউন্ট বন্ধ করলে এখানে খরচ গোনা থামবে।",
-    "Handoffs": "হ্যান্ডঅফ কিউ",
+    "Handoffs": "মানুষের সাহায্য দরকার",
     "No open handoffs": "কোনো খোলা হ্যান্ডঅফ নেই",
     "Escalated conversations requiring human help will appear here sorted by priority and SLA.": "মানুষের সাহায্য দরকার এমন কথোপকথন এখানে গুরুত্ব ও SLA অনুযায়ী সাজানো থাকবে।",
     "Claimed": "দায়িত্বে নেওয়া হয়েছে",

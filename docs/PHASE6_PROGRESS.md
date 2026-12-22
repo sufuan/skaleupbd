@@ -1,0 +1,62 @@
+# Scalenow Bd — Phase 6 Progress Checklist
+
+Branch: `ui-redesign` | Base commit: `496b2b5` (tag `phase-5-ui-and-compliance`)
+Prompt saved verbatim at: `docs/prompts/PHASE6_PROMPT.md`
+
+## First Actions & Owner Decisions
+- [x] `git pull origin ui-redesign` & read existing docs
+- [x] Save verbatim prompt to `docs/prompts/PHASE6_PROMPT.md`
+- [x] Create `docs/PHASE6_PROGRESS.md`, `docs/PHASE6_GATE_L.md`, `docs/PHASE6_LIVE_TEST_LOG.md`
+- [x] Apply owner Bangla label decision: `"Handoffs"` -> `"মানুষের সাহায্য দরকার"` in `lang/bn.json` (keep AI disclosure wording and `"তুমি কি রোবট?"` unchanged)
+
+## Stage L — Local Build, Verification & Audits (NO server contact)
+- [ ] **A. Phase 5 L7 Root Cause & Fix + Level-4 Reason Codes**
+  - [ ] A1: Reproduce locally with fixture LLM & identify all root causes with file:line
+  - [ ] A2: Fix validator number-format handling (`75`, `৭৫`, `"75 taka"`, `"৭৫ টাকা"`, `"75 BDT"`, `GetShopPolicyTool` numbers), language/policy edge cases, and leaked-cap alert + reason code
+  - [ ] A3: Add machine-readable `fallback_reason` (`budget_cap`, `llm_error`, `validator_fail`, `policy_handoff`, `no_data`, `timeout`, `tool_error`, `outside_hours`) to `ai_runs`, Inbox AI Run Trace, and `ai:shadow-report`
+- [ ] **C. Eval Suite Expansion to 300+ Cases & `docs/EVAL_REPORT.md`**
+  - [ ] Expand `eval/cases/` to 300+ distinct golden cases covering all scripts, styles, attachments, intents, context switches, number-format cases, and injection
+  - [ ] Pass `ai:eval --validate` and `ai:eval --stage=full` at all Phase 6 targets
+  - [ ] Write `docs/EVAL_REPORT.md`
+- [ ] **E. Observability & Preflight Warning**
+  - [ ] Structured correlation logs (`business_id`, `conversation_id`, `ai_run_id`, zero secrets/bodies)
+  - [ ] Deduplicated admin alerts (`AiAlertService`) for LLM failure rate, 402, 429 bursts, webhook failure rate, queue backlog age, budget cap hits, `account.disconnected`
+  - [ ] `php artisan ai:silence-audit` (scheduled every 5 min)
+  - [ ] `php artisan ai:health` one-screen status command
+  - [ ] `app:preflight` non-blocking WARNING when global `meta.app_secret_enc` is missing + verify clear secret-free 503 body
+- [ ] **D. Load & Concurrency (LOCAL ONLY, fake LLM + latency)**
+  - [ ] 50 & 100 simultaneous conversations, bursts, duplicate webhooks, mixed legacy + `ai_first`
+  - [ ] Measure backlog, p50/p95, worker memory, DB queries/turn (fix N+1), `EXPLAIN` on 10 hottest queries
+  - [ ] Prove 0 lost messages, 0 double replies, 0 double orders
+- [ ] **F. Reliability (Chaos — LOCAL ONLY with fakes)**
+  - [ ] All 11 chaos cases (LLM down, invalid key, timeout, malformed JSON, Zernio 402/429/5xx, DB lock wait, queue pause 5m + resume, cache lock failure, media download failure)
+- [ ] **G. Security & Hygiene Review (G1–G6)**
+  - [ ] G1: Dev backdoor audit & strict fail-closed gating (`local`/`simulation`/`testing` ONLY + 404 under `production` + dev-autofill.js guard)
+  - [ ] G3: Tenant isolation audit, explicit `confirmed` on `deleteContactData`, rate limits on LLM/admin routes
+  - [ ] G4: Prompt injection suite, log scan (0 secrets/bodies), 30/90d retention dry-run & real test, encrypted columns check, `composer audit` & `npm audit` (report only)
+  - [ ] G5: Backup retention proposal + `app:prune-backups --dry-run` command (no deletion without approval)
+  - [ ] G6: `webhooks:check-secrets` logic & production fail-closed prerequisites
+- [ ] **H. Cost Audit** (fixture + live estimate vs `ARCHITECTURE.md`, prompt caching, recommendations)
+- [ ] **I. Retrieval Performance Benchmark** (`HybridRetriever` at 10, 100, 500, 2,000 chunks/seller)
+- [ ] **Gate L Verification (`docs/PHASE6_GATE_L.md`)**
+  - [ ] Full PHPUnit suite green (only pre-existing Windows `WebPushTest` OpenSSL error accepted)
+  - [ ] `npm run build` + `node --test` green
+  - [ ] `ai:eval --validate` + `ai:eval --stage=full` green at targets
+  - [ ] Local checklist L1–L10 complete (including Playwright headless screenshots for touched pages)
+  - [ ] Ask owner remaining Stage S questions in ONE message before opening SSH
+
+## Stage S — Simulation Server Verification (SSH — ONLY after Gate L green + owner answers)
+- [ ] S0: Identity check (hard-refuse production)
+- [ ] S1: Read-only baseline snapshot
+- [ ] S2: `mysqldump` backup outside web root + pre-deploy HEAD
+- [ ] S3: Deploy per `docs/DEPLOY_CHECKLIST.md`
+- [ ] S4: Post-deploy smoke tests
+- [ ] S5.1: Live L7 clean reproduction & exact numbers verification
+- [ ] S5.2: **B. 30-turn live quality sample** (`docs/QUALITY_SAMPLE.md`) within Gemini free tier
+- [ ] S5.3: `ai:silence-audit` & `ai:health` on simulation
+- [ ] S5.4: **J. Worker timing** (10+ samples if cron installed, else theoretical worst case)
+- [ ] S5.5: Read-only G2 server drift & G5 backup directory listing
+- [ ] S5.6: Dev-route check on simulation + production-gate proof
+- [ ] S5.7: Legacy Shop #2 untouched + <=5 simultaneous simulated turns
+- [ ] S6: Export full evidence to `docs/PHASE6_LIVE_TEST_LOG.md`, then cleanup `[AI-TEST]` & restore settings to S1 snapshot + smoke
+- [ ] S7: Final commit, tag `phase-6-quality-gate`, push `ui-redesign` & tag, deliver 20-section Bangla report, STOP
