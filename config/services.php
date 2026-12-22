@@ -43,4 +43,10 @@ return [
         'key' => env('ANTHROPIC_API_KEY'),
     ],
 
+    'zernio' => [
+        // Meta HUMAN_AGENT 7-day tag stays disabled by default until
+        // explicitly verified live against Zernio v2.
+        'human_agent_enabled' => false,
+    ],
+
 ];

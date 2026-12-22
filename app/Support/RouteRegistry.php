@@ -205,6 +205,7 @@ class RouteRegistry
         'platform.settings.aiIntegration.testMessage' => ['platform', 'settings', 'edit'],
         'platform.settings.zernio' => ['platform', 'settings', 'edit'],
         'platform.settings.zernio.mapping' => ['platform', 'settings', 'edit'],
+        'platform.settings.zernio.seller' => ['platform', 'settings', 'edit'],
         // AI behaviour (reply levels, negotiation, behaviour, and the
         // read-only provider check) is each shop's own: shop context,
         // owner-only via the settings key. A platform admin passes the
@@ -263,6 +264,10 @@ class RouteRegistry
         'settings.myChannels.check' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.myChannels.pages' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.myChannels.disconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.zernio.status' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.zernio.connect' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.zernio.callback' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.zernio.disconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.courierMethods' => ['shop', 'settings', 'edit'],
         'settings.couriers.store' => ['shop', 'settings', 'edit'],
         'settings.couriers.update' => ['shop', 'settings', 'edit'],

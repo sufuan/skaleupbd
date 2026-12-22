@@ -1,0 +1,538 @@
+<?php
+
+namespace App\Services\Zernio;
+
+use App\Models\AppNotification;
+use App\Models\Business;
+use App\Models\ChannelConnection;
+use App\Models\SellerSetting;
+use App\Services\SettingsService;
+use App\Services\ZernioService;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+/**
+ * Seller self-connect orchestration for Facebook Page (Messenger) via Zernio.
+ *
+ * Security & billing guarantees:
+ * - Feature switch (seller_settings.zernio_connect_enabled) defaults OFF.
+ * - Global account cap (zernio.max_connected_accounts, default 2) blocks new
+ *   connections when reached and alerts Platform Admin (deduped 1/hour).
+ * - Always requests scopes=messaging ONLY (strictly excludes Ads permissions).
+ * - Uses an HMAC-signed, expiring (20 min), single-use `connect_state` token
+ *   bound to business_id & user_id (rejects tampered, expired, or replayed state).
+ * - Enforces redirect_url host allowlist (zero open redirect).
+ * - On callback, fetches live account metadata from Zernio, checks ownership,
+ *   updates channel_connections (channel='zernio'), and clears any pending
+ *   7-day deletion deadline.
+ */
+class ZernioConnectService
+{
+    public const REQUIRED_SCOPES = 'messaging';
+
+    public const STATE_TTL_MINUTES = 20;
+
+    public const DEFAULT_MAX_ACCOUNTS = 2;
+
+    /** Exact Bangla notice shown to sellers before Facebook OAuth redirect. */
+    public const BANGLA_CONNECT_NOTICE = 'পরবর্তী ধাপে Facebook-এর অনুমতির পর্দায় অ্যাপের নাম হিসেবে "Marketing Connector" দেখাবে — এতে চিন্তার কিছু নেই, এটি আমাদের অনুমোদিত মেসেঞ্জার সংযোগ মাধ্যম। সেখান থেকে আপনার দোকানের Facebook Page নির্বাচন করুন। আমরা কখনোই আপনার বিজ্ঞাপন বা Ads চালানোর কোনো অনুমতি চাই না — শুধু Messenger মেসেজের অনুমতি নেওয়া হয়।';
+
+    public function __construct(
+        private readonly ZernioClient $client,
+        private readonly ZernioProfileService $profiles,
+        private readonly SettingsService $settings,
+    ) {}
+
+    public function isEnabledForBusiness(int $businessId): bool
+    {
+        return (bool) (SellerSetting::forBusiness($businessId)->value('zernio_connect_enabled') ?? false);
+    }
+
+    public function setEnabledForBusiness(int $businessId, bool $enabled): SellerSetting
+    {
+        return SellerSetting::updateOrCreate(
+            ['business_id' => $businessId],
+            ['zernio_connect_enabled' => $enabled],
+        );
+    }
+
+    public function maxConnectedAccounts(): int
+    {
+        return max(0, (int) $this->settings->get('zernio.max_connected_accounts', self::DEFAULT_MAX_ACCOUNTS));
+    }
+
+    public function setMaxConnectedAccounts(int $max, ?int $actorId = null): void
+    {
+        $this->settings->set('zernio.max_connected_accounts', max(0, $max), $actorId);
+    }
+
+    public function activeConnectedAccountCount(): int
+    {
+        return ChannelConnection::where('channel', ZernioService::CHANNEL)
+            ->where('status', '!=', 'disconnected')
+            ->count();
+    }
+
+    /**
+     * Build a seller-safe status payload scoped strictly to $businessId.
+     * Never exposes API keys, tokens, or another shop's data.
+     *
+     * @return array<string, mixed>
+     */
+    public function statusForBusiness(int $businessId): array
+    {
+        $enabled = $this->isEnabledForBusiness($businessId);
+        $conn = ChannelConnection::where('business_id', $businessId)
+            ->where('channel', ZernioService::CHANNEL)
+            ->orderByRaw("CASE WHEN status = 'connected' THEN 0 ELSE 1 END")
+            ->latest('id')
+            ->first();
+
+        $meta = (array) ($conn?->meta ?? []);
+        $isConnected = $conn !== null && $conn->status !== 'disconnected';
+        $needsReconnect = $conn !== null
+            && $conn->status === 'disconnected'
+            && $conn->zernio_delete_after_at === null
+            && empty($meta['zernio_deleted_at']);
+
+        return [
+            'enabled' => $enabled,
+            'billing_blocked' => $this->client->isBillingBlocked(),
+            'cap_reached' => ! $isConnected && $this->activeConnectedAccountCount() >= $this->maxConnectedAccounts(),
+            'notice_bn' => self::BANGLA_CONNECT_NOTICE,
+            'connection' => $conn ? [
+                'id' => $conn->id,
+                'status' => $conn->status,
+                'is_connected' => $isConnected,
+                'needs_reconnect' => $needsReconnect,
+                'display_name' => $conn->display_name,
+                'page_id' => (string) ($meta['page_id'] ?? ''),
+                'picture_url' => (string) ($meta['picture_url'] ?? ''),
+                'username' => (string) ($meta['username'] ?? ''),
+                'last_error' => $conn->last_error,
+                'disconnected_at' => $conn->disconnected_at?->toIso8601String(),
+                'delete_after_at' => $conn->zernio_delete_after_at?->toIso8601String(),
+                'scopes' => array_values((array) ($conn->scopes_json ?? [])),
+            ] : null,
+        ];
+    }
+
+    /**
+     * Start the Facebook Page (Messenger-only) OAuth flow for $businessId.
+     *
+     * @return array{ok: bool, auth_url: ?string, error: ?string, error_code: ?string, status: int}
+     */
+    public function startConnect(int $businessId, int $userId, string $callbackBaseUrl, ?string $reconnectAccountId = null): array
+    {
+        if (! $this->isEnabledForBusiness($businessId)) {
+            return [
+                'ok' => false,
+                'auth_url' => null,
+                'error' => 'Zernio Messenger self-connect is not enabled for this shop yet.',
+                'error_code' => 'feature_disabled',
+                'status' => 403,
+            ];
+        }
+
+        if ($this->client->isBillingBlocked()) {
+            return [
+                'ok' => false,
+                'auth_url' => null,
+                'error' => 'Messenger connection is temporarily paused by platform billing. Please contact support.',
+                'error_code' => 'billing_blocked',
+                'status' => 503,
+            ];
+        }
+
+        if (! $this->isAllowedCallbackUrl($callbackBaseUrl)) {
+            return [
+                'ok' => false,
+                'auth_url' => null,
+                'error' => 'Invalid callback URL.',
+                'error_code' => 'invalid_redirect_url',
+                'status' => 400,
+            ];
+        }
+
+        // Verify ownership if reconnecting an explicit account id.
+        $existingConn = null;
+        if ($reconnectAccountId !== null && trim($reconnectAccountId) !== '') {
+            $existingConn = ChannelConnection::where('channel', ZernioService::CHANNEL)
+                ->where('external_id', trim($reconnectAccountId))
+                ->first();
+            if (! $existingConn || (int) $existingConn->business_id !== $businessId) {
+                return [
+                    'ok' => false,
+                    'auth_url' => null,
+                    'error' => 'Cannot reconnect an account that does not belong to your shop.',
+                    'error_code' => 'forbidden_account',
+                    'status' => 403,
+                ];
+            }
+        } else {
+            // Auto-detect an existing disconnected Zernio connection for this shop so
+            // reconnect preserves accountId and cancels any pending 7-day deletion.
+            $existingConn = ChannelConnection::where('business_id', $businessId)
+                ->where('channel', ZernioService::CHANNEL)
+                ->latest('id')
+                ->first();
+        }
+
+        $alreadyCountedAsActive = $existingConn !== null && $existingConn->status !== 'disconnected';
+        if (! $alreadyCountedAsActive && $this->activeConnectedAccountCount() >= $this->maxConnectedAccounts()) {
+            $this->notifyAdminCapReached($businessId);
+
+            return [
+                'ok' => false,
+                'auth_url' => null,
+                'error' => 'Maximum connected Messenger accounts limit reached. Platform admin has been notified.',
+                'error_code' => 'account_cap_reached',
+                'status' => 429,
+            ];
+        }
+
+        // 1. Ensure 1 seller = 1 Zernio profile (idempotent).
+        $profileRes = $this->profiles->ensureProfileForBusiness($businessId);
+        if (! $profileRes['ok'] || ! $profileRes['profile_id']) {
+            return [
+                'ok' => false,
+                'auth_url' => null,
+                'error' => $profileRes['error'] ?? 'Could not prepare Zernio profile.',
+                'error_code' => $profileRes['error_code'] ?? 'profile_error',
+                'status' => 502,
+            ];
+        }
+
+        $profileId = (string) $profileRes['profile_id'];
+        $this->profiles->assertOwnership($businessId, $profileId);
+
+        // 2. Build signed, expiring, single-use state token bound to this shop & user.
+        $stateToken = $this->issueStateToken($businessId, $userId, $profileId);
+        $sep = str_contains($callbackBaseUrl, '?') ? '&' : '?';
+        $redirectUrl = $callbackBaseUrl.$sep.'connect_state='.urlencode($stateToken);
+
+        // 3. Request Facebook Messenger-only connect URL (STRICTLY NO Ads scopes).
+        $scopes = self::REQUIRED_SCOPES;
+        if (str_contains(strtolower($scopes), 'ads')) {
+            throw new \LogicException('Ads scopes are strictly forbidden in Zernio connect requests.');
+        }
+
+        $query = [
+            'profileId' => $profileId,
+            'redirect_url' => $redirectUrl,
+            'scopes' => $scopes,
+            'welcome' => 'true',
+        ];
+        if ($existingConn && ! empty($existingConn->external_id) && empty(($existingConn->meta ?? [])['zernio_deleted_at'])) {
+            $query['reconnectAccountId'] = (string) $existingConn->external_id;
+        }
+
+        $res = $this->client->get('/connect/facebook', $query);
+        if (! $res['ok']) {
+            return [
+                'ok' => false,
+                'auth_url' => null,
+                'error' => $res['error'] ?? 'Could not get Facebook connect link from Zernio.',
+                'error_code' => $res['error_code'] ?? 'connect_failed',
+                'status' => $res['status'] === 402 ? 503 : 502,
+            ];
+        }
+
+        $authUrl = trim((string) ($res['data']['authUrl'] ?? ''));
+        if ($authUrl === '' || ! str_starts_with($authUrl, 'https://')) {
+            return [
+                'ok' => false,
+                'auth_url' => null,
+                'error' => 'Zernio returned an invalid authorization URL.',
+                'error_code' => 'invalid_auth_url',
+                'status' => 502,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'auth_url' => $authUrl,
+            'error' => null,
+            'error_code' => null,
+            'status' => 200,
+        ];
+    }
+
+    /**
+     * Handle OAuth callback from Zernio: validate signed single-use state,
+     * verify tenant ownership, fetch Page metadata, and save channel_connections.
+     *
+     * @param  array<string, mixed>  $queryParams
+     * @return array{ok: bool, connection: ?ChannelConnection, error: ?string, error_code: ?string, status: int}
+     */
+    public function handleCallback(int $authenticatedBusinessId, int $authenticatedUserId, array $queryParams): array
+    {
+        $stateToken = trim((string) ($queryParams['connect_state'] ?? ''));
+        $state = $this->consumeStateToken($stateToken);
+        if (! $state['ok']) {
+            return [
+                'ok' => false,
+                'connection' => null,
+                'error' => $state['error'],
+                'error_code' => $state['error_code'],
+                'status' => 403,
+            ];
+        }
+
+        // Strict tenant & actor verification on callback.
+        if ((int) $state['business_id'] !== $authenticatedBusinessId) {
+            Log::warning('Zernio OAuth callback cross-tenant state mismatch', [
+                'expected_business_id' => (int) $state['business_id'],
+                'actual_business_id' => $authenticatedBusinessId,
+            ]);
+
+            return [
+                'ok' => false,
+                'connection' => null,
+                'error' => 'Invalid shop state for this connection callback.',
+                'error_code' => 'tenant_mismatch',
+                'status' => 403,
+            ];
+        }
+
+        // Handle upstream OAuth refusal/errors cleanly.
+        $upstreamError = trim((string) ($queryParams['error'] ?? ''));
+        if ($upstreamError !== '') {
+            $detail = trim((string) ($queryParams['error_message'] ?? $queryParams['error_reason'] ?? $upstreamError));
+
+            return [
+                'ok' => false,
+                'connection' => null,
+                'error' => 'Facebook connection was not completed: '.substr($detail, 0, 200),
+                'error_code' => $upstreamError,
+                'status' => 422,
+            ];
+        }
+
+        $accountId = trim((string) ($queryParams['accountId'] ?? ''));
+        $returnedProfileId = trim((string) ($queryParams['profileId'] ?? $state['profile_id']));
+        if ($accountId === '') {
+            return [
+                'ok' => false,
+                'connection' => null,
+                'error' => 'Missing accountId in Zernio callback.',
+                'error_code' => 'missing_account_id',
+                'status' => 422,
+            ];
+        }
+
+        if ($returnedProfileId !== '' && $returnedProfileId !== (string) $state['profile_id']) {
+            return [
+                'ok' => false,
+                'connection' => null,
+                'error' => 'Returned Zernio profile does not match your shop profile.',
+                'error_code' => 'profile_mismatch',
+                'status' => 403,
+            ];
+        }
+
+        // Prevent hijacking an account already linked to another business.
+        $existingOwner = ChannelConnection::where('channel', ZernioService::CHANNEL)
+            ->where('external_id', $accountId)
+            ->first();
+        if ($existingOwner && (int) $existingOwner->business_id !== $authenticatedBusinessId) {
+            return [
+                'ok' => false,
+                'connection' => null,
+                'error' => 'This Facebook Page is already linked to another shop.',
+                'error_code' => 'account_already_linked',
+                'status' => 403,
+            ];
+        }
+
+        // Fetch live account metadata (Page name, photo, Page ID, granted scopeAreas).
+        $acctRes = $this->client->get('/accounts/'.rawurlencode($accountId));
+        if (! $acctRes['ok']) {
+            return [
+                'ok' => false,
+                'connection' => null,
+                'error' => $acctRes['error'] ?? 'Could not fetch connected Facebook Page details from Zernio.',
+                'error_code' => $acctRes['error_code'] ?? 'account_fetch_failed',
+                'status' => 502,
+            ];
+        }
+
+        $account = (array) ($acctRes['data']['account'] ?? $acctRes['data'] ?? []);
+        $acctProfileId = (string) ($account['profileId'] ?? $state['profile_id']);
+        if ($acctProfileId !== (string) $state['profile_id']) {
+            return [
+                'ok' => false,
+                'connection' => null,
+                'error' => 'Connected account profile does not belong to this shop.',
+                'error_code' => 'profile_mismatch',
+                'status' => 403,
+            ];
+        }
+
+        $this->profiles->assertOwnership($authenticatedBusinessId, $acctProfileId);
+
+        $pageId = trim((string) ($account['platformUserId'] ?? $account['metadata']['pageId'] ?? ''));
+        $displayName = trim((string) ($account['displayName'] ?? $account['username'] ?? ($queryParams['username'] ?? 'Facebook Page')));
+        $pictureUrl = trim((string) ($account['profilePicture'] ?? ''));
+        $username = trim((string) ($account['username'] ?? ($queryParams['username'] ?? '')));
+        $profileUrl = trim((string) ($account['profileUrl'] ?? ''));
+        $scopeAreas = array_values(array_filter(array_map('strval', (array) ($account['scopeAreas'] ?? [self::REQUIRED_SCOPES]))));
+
+        $meta = (array) ($existingOwner?->meta ?? []);
+        $meta['page_id'] = $pageId;
+        $meta['picture_url'] = $pictureUrl;
+        $meta['username'] = $username;
+        $meta['profile_url'] = $profileUrl;
+        unset($meta['disconnect_reason'], $meta['zernio_deleted_at']);
+
+        // Upsert & cancel any pending 7-day deletion deadline.
+        $conn = ChannelConnection::updateOrCreate(
+            ['channel' => ZernioService::CHANNEL, 'external_id' => $accountId],
+            [
+                'business_id' => $authenticatedBusinessId,
+                'parent_external_id' => $acctProfileId,
+                'display_name' => $displayName,
+                'connect_method' => 'oauth',
+                'status' => 'connected',
+                'connected_by' => $authenticatedUserId,
+                'last_error' => null,
+                'last_checked_at' => now(),
+                'disconnected_at' => null,
+                'zernio_delete_after_at' => null,
+                'scopes_json' => $scopeAreas,
+                'meta' => $meta,
+            ],
+        );
+
+        return [
+            'ok' => true,
+            'connection' => $conn,
+            'error' => null,
+            'error_code' => null,
+            'status' => 200,
+        ];
+    }
+
+    public function issueStateToken(int $businessId, int $userId, string $profileId, ?int $ttlMinutes = null): string
+    {
+        $ttl = $ttlMinutes ?? self::STATE_TTL_MINUTES;
+        $nonce = Str::random(32);
+        $payload = [
+            'nonce' => $nonce,
+            'business_id' => $businessId,
+            'user_id' => $userId,
+            'profile_id' => $profileId,
+            'exp' => now()->addMinutes($ttl)->timestamp,
+        ];
+
+        Cache::put($this->stateCacheKey($nonce), [
+            'business_id' => $businessId,
+            'user_id' => $userId,
+            'profile_id' => $profileId,
+        ], now()->addMinutes($ttl));
+
+        $encoded = rtrim(strtr(base64_encode((string) json_encode($payload)), '+/', '-_'), '=');
+        $sig = hash_hmac('sha256', $encoded, $this->signingKey());
+
+        return $encoded.'.'.$sig;
+    }
+
+    /** @return array{ok: bool, business_id?: int, user_id?: int, profile_id?: string, error?: string, error_code?: string} */
+    public function consumeStateToken(string $token): array
+    {
+        if ($token === '' || ! str_contains($token, '.')) {
+            return ['ok' => false, 'error' => 'Missing or malformed OAuth state.', 'error_code' => 'invalid_state'];
+        }
+
+        [$encoded, $givenSig] = explode('.', $token, 2);
+        $expectedSig = hash_hmac('sha256', $encoded, $this->signingKey());
+        if (! hash_equals($expectedSig, $givenSig)) {
+            return ['ok' => false, 'error' => 'Tampered OAuth state rejected.', 'error_code' => 'tampered_state'];
+        }
+
+        $raw = base64_decode(strtr($encoded, '-_', '+/'), true);
+        $payload = is_string($raw) ? json_decode($raw, true) : null;
+        if (! is_array($payload) || empty($payload['nonce']) || empty($payload['business_id']) || empty($payload['exp'])) {
+            return ['ok' => false, 'error' => 'Malformed OAuth state payload.', 'error_code' => 'invalid_state'];
+        }
+
+        if (now()->timestamp > (int) $payload['exp']) {
+            Cache::forget($this->stateCacheKey((string) $payload['nonce']));
+
+            return ['ok' => false, 'error' => 'Connection link expired. Please try connecting again.', 'error_code' => 'expired_state'];
+        }
+
+        // Single-use atomic consume: replay returns null and is rejected.
+        $cached = Cache::pull($this->stateCacheKey((string) $payload['nonce']));
+        if (! is_array($cached) || (int) ($cached['business_id'] ?? 0) !== (int) $payload['business_id']) {
+            return ['ok' => false, 'error' => 'Connection state already used or invalid. Please start again.', 'error_code' => 'replayed_state'];
+        }
+
+        return [
+            'ok' => true,
+            'business_id' => (int) $payload['business_id'],
+            'user_id' => (int) ($payload['user_id'] ?? 0),
+            'profile_id' => (string) ($payload['profile_id'] ?? ''),
+        ];
+    }
+
+    public function isAllowedCallbackUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (! is_array($parts)) {
+            return false;
+        }
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $path = (string) ($parts['path'] ?? '');
+        if (! in_array($scheme, ['https', 'http'], true) || $host === '') {
+            return false;
+        }
+        if (app()->environment('production') && $scheme !== 'https') {
+            return false;
+        }
+        if ($path !== '/settings/zernio/callback') {
+            return false;
+        }
+
+        $allowedHosts = array_values(array_unique(array_filter([
+            strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST)),
+            strtolower((string) request()?->getHost()),
+        ])));
+
+        return in_array($host, $allowedHosts, true);
+    }
+
+    private function notifyAdminCapReached(int $businessId): void
+    {
+        $alreadyAlerted = AppNotification::whereNull('business_id')
+            ->where('kind', 'zernio_account_cap_reached')
+            ->where('created_at', '>=', now()->subHour())
+            ->exists();
+
+        if ($alreadyAlerted) {
+            return;
+        }
+
+        $shopName = (string) (Business::whereKey($businessId)->value('name') ?? ('Shop #'.$businessId));
+        $cap = $this->maxConnectedAccounts();
+        AppNotification::create([
+            'business_id' => null,
+            'kind' => 'zernio_account_cap_reached',
+            'title' => 'Zernio Connected Account Cap Reached',
+            'body' => "{$shopName} tried to connect a Facebook Page, but the global cap ({$cap} connected Zernio accounts) has been reached. Raise the cap in Settings -> AI Integration if billing is ready.",
+            'link' => '/settings?group=platform_ai',
+        ]);
+    }
+
+    private function stateCacheKey(string $nonce): string
+    {
+        return 'zernio_oauth_state:'.hash('sha256', $nonce);
+    }
+
+    private function signingKey(): string
+    {
+        return (string) config('app.key', 'scalenow-zernio-state-key');
+    }
+}

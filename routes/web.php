@@ -547,6 +547,11 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/my-channels/pages', [\App\Http\Controllers\ChannelConnectionsController::class, 'pages'])->middleware('throttle:20,1')->name('settings.myChannels.pages');
     Route::post('/settings/my-channels/check', [\App\Http\Controllers\ChannelConnectionsController::class, 'check'])->name('settings.myChannels.check');
     Route::post('/settings/my-channels/disconnect', [\App\Http\Controllers\ChannelConnectionsController::class, 'disconnect'])->name('settings.myChannels.disconnect');
+    // Seller Zernio self-connect (Facebook Page Messenger only, disabled by default per shop).
+    Route::get('/settings/zernio/status', [\App\Http\Controllers\ZernioConnectController::class, 'status'])->middleware('throttle:zernio-connect')->name('settings.zernio.status');
+    Route::post('/settings/zernio/connect', [\App\Http\Controllers\ZernioConnectController::class, 'start'])->middleware('throttle:zernio-connect')->name('settings.zernio.connect');
+    Route::get('/settings/zernio/callback', [\App\Http\Controllers\ZernioConnectController::class, 'callback'])->middleware('throttle:zernio-connect')->name('settings.zernio.callback');
+    Route::post('/settings/zernio/disconnect', [\App\Http\Controllers\ZernioConnectController::class, 'disconnect'])->middleware('throttle:zernio-connect')->name('settings.zernio.disconnect');
     Route::patch('/settings/packages/{package}', [SettingsController::class, 'updatePackage'])->name('settings.packages.update');
     Route::delete('/settings/packages/{package}', [SettingsController::class, 'deletePackage'])->name('settings.packages.destroy');
     Route::post('/settings/pricing', [SettingsController::class, 'updatePricing'])->name('settings.pricing');
@@ -571,6 +576,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     // Zernio transport (platform admin only): encrypted key/secret + account-to-shop mapping.
     Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->name('platform.settings.zernio');
     Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->name('platform.settings.zernio.mapping');
+    Route::post('/admin/settings/zernio/seller/{business}', [\App\Http\Controllers\ZernioSettingsController::class, 'toggleSeller'])->name('platform.settings.zernio.seller');
 
     // M19 Pricing — the seller's points page + self-serve purchase flow
     Route::get('/account/status', [\App\Http\Controllers\AccountStatusController::class, 'index'])->name('account.status');

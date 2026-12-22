@@ -1,0 +1,143 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\ChannelConnection;
+use App\Services\Zernio\ZernioConnectService;
+use App\Services\Zernio\ZernioDisconnectService;
+use App\Support\ShopContext;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+
+/**
+ * Seller self-connect endpoints for Facebook Page (Messenger) via Zernio.
+ *
+ * Tenant safety: every action resolves the shop strictly from ShopContext::id($request)
+ * (authenticated seller's own shop, or platform admin's active view-as shop).
+ * Seller A can NEVER inspect, connect, callback, or disconnect Seller B.
+ */
+class ZernioConnectController extends Controller
+{
+    public function __construct(
+        private readonly ZernioConnectService $connect,
+        private readonly ZernioDisconnectService $disconnect,
+    ) {}
+
+    public function status(Request $request): JsonResponse
+    {
+        $biz = ShopContext::id($request);
+
+        return response()->json([
+            'ok' => true,
+            'zernio' => $this->connect->statusForBusiness($biz),
+        ]);
+    }
+
+    public function start(Request $request): RedirectResponse|JsonResponse
+    {
+        $biz = ShopContext::id($request);
+        $userId = (int) $request->user()->id;
+
+        $data = $request->validate([
+            'reconnect_account_id' => ['sometimes', 'nullable', 'string', 'max:80'],
+        ]);
+
+        // Allowlisted callback URL constructed strictly from our own route.
+        $callbackUrl = route('settings.zernio.callback');
+        $res = $this->connect->startConnect(
+            $biz,
+            $userId,
+            $callbackUrl,
+            isset($data['reconnect_account_id']) ? (string) $data['reconnect_account_id'] : null,
+        );
+
+        if (! $res['ok']) {
+            if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => $res['error'],
+                    'error_code' => $res['error_code'],
+                ], $res['status']);
+            }
+
+            return redirect('/settings?group=api&tab=channels')->with('error', $res['error']);
+        }
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json([
+                'ok' => true,
+                'auth_url' => $res['auth_url'],
+            ]);
+        }
+
+        return redirect()->away((string) $res['auth_url']);
+    }
+
+    public function callback(Request $request): RedirectResponse|JsonResponse
+    {
+        $biz = ShopContext::id($request);
+        $userId = (int) $request->user()->id;
+
+        $res = $this->connect->handleCallback($biz, $userId, $request->query());
+
+        if (! $res['ok']) {
+            if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => $res['error'],
+                    'error_code' => $res['error_code'],
+                ], $res['status']);
+            }
+
+            return redirect('/settings?group=api&tab=channels')->with('error', $res['error']);
+        }
+
+        $pageName = $res['connection']?->display_name ?: 'Facebook Page';
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json([
+                'ok' => true,
+                'page_name' => $pageName,
+                'zernio' => $this->connect->statusForBusiness($biz),
+            ]);
+        }
+
+        return redirect('/settings?group=api&tab=channels')->with(
+            'success',
+            __('Facebook Page connected: :page', ['page' => $pageName])
+        );
+    }
+
+    public function disconnect(Request $request): RedirectResponse|JsonResponse
+    {
+        $biz = ShopContext::id($request);
+        $data = $request->validate([
+            'connection_id' => ['sometimes', 'nullable', 'integer'],
+        ]);
+
+        // Ownership check: if a connection_id is passed, ensure it belongs to this shop.
+        $connId = isset($data['connection_id']) ? (int) $data['connection_id'] : null;
+        if ($connId !== null) {
+            $owner = ChannelConnection::where('id', $connId)->value('business_id');
+            if ($owner !== null && (int) $owner !== $biz) {
+                abort(403, 'You cannot disconnect another shop\'s Facebook Page.');
+            }
+        }
+
+        $res = $this->disconnect->disconnectBySeller($biz, $connId, (int) $request->user()->id);
+        if (! $res['ok']) {
+            if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                return response()->json(['ok' => false, 'error' => 'No connected Facebook Page found.'], 404);
+            }
+
+            return back()->with('error', __('No connected Facebook Page found.'));
+        }
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json($res);
+        }
+
+        return back()->with('success', __('Facebook Page disconnected. You can reconnect within 7 days before the remote account is removed.'));
+    }
+}

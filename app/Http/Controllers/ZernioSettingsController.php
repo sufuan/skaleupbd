@@ -26,6 +26,8 @@ class ZernioSettingsController extends Controller
         $data = $request->validate([
             'api_key' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'webhook_secret' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'max_connected_accounts' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:100000'],
+            'clear_billing_block' => ['sometimes', 'boolean'],
         ]);
         foreach (['api_key' => 'zernio.api_key_enc', 'webhook_secret' => 'zernio.webhook_secret_enc'] as $field => $key) {
             $value = trim((string) ($data[$field] ?? ''));
@@ -33,8 +35,33 @@ class ZernioSettingsController extends Controller
                 $this->settings->set($key, MetaGraphService::encrypt($value), (int) $request->user()->id);
             }
         }
+        if (array_key_exists('max_connected_accounts', $data) && $data['max_connected_accounts'] !== null) {
+            app(\App\Services\Zernio\ZernioConnectService::class)
+                ->setMaxConnectedAccounts((int) $data['max_connected_accounts'], (int) $request->user()->id);
+        }
+        if (! empty($data['clear_billing_block'])) {
+            app(\App\Services\Zernio\ZernioClient::class)->clearBillingBlock((int) $request->user()->id);
+        }
 
         return back()->with('success', __('Zernio settings saved'));
+    }
+
+    /** Platform-admin switch: enable or disable Zernio self-connect for one seller. */
+    public function toggleSeller(Request $request, Business $business): RedirectResponse|\Illuminate\Http\JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'zernio_connect_enabled' => ['required', 'boolean'],
+        ]);
+
+        $setting = app(\App\Services\Zernio\ZernioConnectService::class)
+            ->setEnabledForBusiness($business->id, (bool) $data['zernio_connect_enabled']);
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => true, 'zernio_connect_enabled' => (bool) $setting->zernio_connect_enabled]);
+        }
+
+        return back()->with('success', __('Zernio self-connect updated for :shop', ['shop' => $business->name]));
     }
 
     /** Link one Zernio account to one shop (re-saving the same account updates it). */

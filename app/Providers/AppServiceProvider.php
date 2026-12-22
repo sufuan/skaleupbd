@@ -72,6 +72,13 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(30)->by('ai-interactive:'.$actor);
         });
 
+        // Seller Zernio OAuth connect/callback/disconnect routes.
+        RateLimiter::for('zernio-connect', function (Request $request) {
+            $actor = $request->user()?->id ? 'user:'.$request->user()->id : 'ip:'.$request->ip();
+
+            return Limit::perMinute(20)->by('zernio-connect:'.$actor);
+        });
+
         // Website integration: order status changes fan out to the
         // seller's own website (custom-site webhook + WooCommerce
         // write-back). Both observers only queue jobs; they never send
