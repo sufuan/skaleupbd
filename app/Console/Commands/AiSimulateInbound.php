@@ -149,6 +149,9 @@ class AiSimulateInbound extends Command
             }
         };
         app()->instance(MetaGraphService::class, $stubGraph);
+        // Ensure any synchronous job dispatched inside storeIncoming() also receives the stubbed MetaGraphService!
+        app()->forgetInstance(\App\Services\Ai\Pipeline\OutboundReplySender::class);
+        app()->forgetInstance(AiPipelineOrchestrator::class);
 
         if ($isComment) {
             $comment = Comment::create([
@@ -231,6 +234,13 @@ class AiSimulateInbound extends Command
             app()->forgetInstance(\App\Services\Ai\Pipeline\OutboundReplySender::class);
             app()->forgetInstance(AiPipelineOrchestrator::class);
             $aiRun = app(AiPipelineOrchestrator::class)->runForConversation($conv->id, $incoming->id);
+            if ($aiRun === null && SchemaGuard::hasTable('ai_runs')) {
+                $aiRun = \App\Models\AiRun::forBusiness($bizId)
+                    ->where('conversation_id', $conv->id)
+                    ->where('inbound_message_id', $incoming->id)
+                    ->latest('id')
+                    ->first();
+            }
         }
 
         $this->line(json_encode([
