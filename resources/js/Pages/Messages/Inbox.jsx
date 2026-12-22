@@ -207,7 +207,7 @@ function DraftCard({ draft, isNewest, product }) {
     );
 }
 
-export default function Inbox({ conversations = [], selected, report = {}, aiMode, aiPanic, listTruncated }) {
+export default function Inbox({ conversations = [], selected, report = {}, aiMode, aiPanic, listTruncated, zernioReconnect = null }) {
     const pageProps = usePage().props;
     const isPlatformAdmin = !!pageProps.auth?.user?.is_platform_admin;
     const canCreateOrder = pageProps.auth?.permission_ticks?.orders?.edit !== undefined
@@ -449,6 +449,19 @@ export default function Inbox({ conversations = [], selected, report = {}, aiMod
 
                 {view === 'main' && (
                     <>
+                        {zernioReconnect && (
+                            <div className="msg-window-bar" role="status" style={{ marginBottom: 10 }}>
+                                <AlertTriangle size={15} className="shrink-0" aria-hidden="true" />
+                                <span>
+                                    {t('Facebook Page Messenger connection needs reconnect')}: <strong>{zernioReconnect.page_name}</strong>
+                                    {zernioReconnect.last_error ? ` — ${zernioReconnect.last_error}` : ''}
+                                </span>
+                                <Link href="/settings?group=api&tab=channels" className="ml-auto font-bold underline">
+                                    {t('Reconnect')}
+                                </Link>
+                            </div>
+                        )}
+
                         {/* Always-visible Shop AI Status Bar */}
                         <div className="msg-status-bar">
                             <div className="msg-status-left">

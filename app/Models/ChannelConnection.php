@@ -23,6 +23,11 @@ class ChannelConnection extends Model
     protected $casts = [
         'meta' => 'array',
         'last_checked_at' => 'datetime',
+        'token_expires_at' => 'datetime',
+        'scopes_json' => 'array',
+        'disconnected_at' => 'datetime',
+        'zernio_delete_after_at' => 'datetime',
+        'last_health_check_at' => 'datetime',
     ];
 
     public function business(): BelongsTo

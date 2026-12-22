@@ -1,5 +1,6 @@
 import CourierSettings from './CourierSettings';
 import FacebookChannelCard from './FacebookChannelCard';
+import ZernioMessengerCard from './ZernioMessengerCard';
 import PixelSettings from './PixelSettings';
 import PaymentGatewayForm from './PaymentGatewayForm';
 import StaffRoles from './StaffRoles';
@@ -845,6 +846,7 @@ function SellerChannelCard({ channel, title, intro, conn, fields, readOnly }) {
 function SellerChannelsForm({ data, readOnly = false }) {
     return (
         <>
+            <ZernioMessengerCard zernio={data?.zernio} readOnly={readOnly} />
             <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
             <SellerChannelCard
                 channel="whatsapp"

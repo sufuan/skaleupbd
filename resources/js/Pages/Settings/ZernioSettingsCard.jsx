@@ -1,4 +1,4 @@
-import { useForm } from '@inertiajs/react';
+import { router, useForm } from '@inertiajs/react';
 import { KeyRound } from 'lucide-react';
 import { t } from '@/lib/i18n';
 
@@ -10,13 +10,28 @@ import { t } from '@/lib/i18n';
  * links one Zernio account to one shop.
  */
 export default function ZernioSettingsCard({ zernio = null }) {
-    const keys = useForm({ api_key: '', webhook_secret: '' });
+    const keys = useForm({
+        api_key: '',
+        webhook_secret: '',
+        max_connected_accounts: zernio?.max_connected_accounts ?? 2,
+    });
     const mapping = useForm({ business_id: '', account_id: '', profile_id: '', page_id: '', display_name: '' });
     if (!zernio) return null;
 
     const saveKeys = (e) => {
         e.preventDefault();
-        keys.post('/admin/settings/zernio', { preserveScroll: true, onSuccess: () => keys.reset() });
+        keys.post('/admin/settings/zernio', {
+            preserveScroll: true,
+            onSuccess: () => keys.setData({ ...keys.data, api_key: '', webhook_secret: '' }),
+        });
+    };
+    const clearBillingBlock = () => {
+        router.post('/admin/settings/zernio', { clear_billing_block: true }, { preserveScroll: true });
+    };
+    const toggleSeller = (shop) => {
+        router.post(`/admin/settings/zernio/seller/${shop.id}`, {
+            zernio_connect_enabled: !shop.zernio_connect_enabled,
+        }, { preserveScroll: true });
     };
     const saveMapping = (e) => {
         e.preventDefault();
@@ -28,16 +43,29 @@ export default function ZernioSettingsCard({ zernio = null }) {
 
     return (
         <div className="card setx-card">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                 <KeyRound size={18} style={{ color: 'var(--acc)' }} aria-hidden="true" />
                 <h3 style={{ margin: 0 }}>{t('Zernio Messenger Transport')}</h3>
+                <span className="pill" style={{ marginLeft: 'auto' }}>
+                    {zernio.active_connected_accounts ?? 0} / {zernio.max_connected_accounts ?? 2} {t('connected')}
+                </span>
             </div>
             <p className="sm mut" style={{ marginTop: 0, marginBottom: 12 }}>
-                {t('Webhook URL for the Zernio dashboard (events: message.received, comment.received)')}: <strong>{zernio.webhook_url}</strong>
+                {t('Webhook URL for the Zernio dashboard')}: <strong>{zernio.webhook_url}</strong>
             </p>
 
+            {zernio.billing_blocked && (
+                <div className="sm" style={{ marginBottom: 12, padding: '10px 12px', border: '1px solid var(--bad)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <span style={{ color: 'var(--bad)' }}>
+                        <strong>{t('Zernio billing blocked (HTTP 402)')}</strong>
+                        {zernio.billing_blocked_reason ? ` — ${zernio.billing_blocked_reason}` : ''}
+                    </span>
+                    <button type="button" className="btn" onClick={clearBillingBlock}>{t('Resume Zernio')}</button>
+                </div>
+            )}
+
             <form onSubmit={saveKeys}>
-                <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
+                <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
                     <div className="frow">
                         <label className="fl">{t('Zernio API Key')} {badge(zernio.api_key_set, zernio.api_key_last4)}</label>
                         <input className="inp" type="password" autoComplete="new-password" value={keys.data.api_key}
@@ -50,11 +78,32 @@ export default function ZernioSettingsCard({ zernio = null }) {
                             onChange={(e) => keys.setData('webhook_secret', e.target.value)}
                             placeholder={zernio.webhook_secret_set ? t('Leave blank to keep saved key') : t('Same secret you set in Zernio')} />
                     </div>
+                    <div className="frow">
+                        <label className="fl">{t('Max connected Zernio accounts')}</label>
+                        <input className="inp" type="number" min="0" max="100000" value={keys.data.max_connected_accounts}
+                            onChange={(e) => keys.setData('max_connected_accounts', Number(e.target.value))} />
+                    </div>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
-                    <button type="submit" className="btn pri" disabled={keys.processing}>{t('Save Zernio Keys')}</button>
+                    <button type="submit" className="btn pri" disabled={keys.processing}>{t('Save Zernio Settings')}</button>
                 </div>
             </form>
+
+            {(zernio.shops || []).length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                    <strong style={{ fontSize: 14 }}>{t('Seller Self-Connect Access (off by default)')}</strong>
+                    <div className="sm" style={{ marginTop: 8 }}>
+                        {zernio.shops.map((s) => (
+                            <div key={s.id} style={{ padding: '6px 0', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                <span>{s.name}</span>
+                                <button type="button" className={s.zernio_connect_enabled ? 'btn pri' : 'btn'} onClick={() => toggleSeller(s)}>
+                                    {s.zernio_connect_enabled ? t('Enabled') : t('Disabled')}
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
 
             <form onSubmit={saveMapping} style={{ marginTop: 16 }}>
                 <strong style={{ fontSize: 14 }}>{t('Link a Zernio account to a shop')}</strong>
