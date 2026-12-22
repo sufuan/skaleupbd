@@ -119,7 +119,15 @@ class GeminiClient
 
         $body = (array) $res->json();
         $parts = (array) ($body['candidates'][0]['content']['parts'] ?? []);
-        $text = trim(implode("\n", array_filter(array_map(fn ($p) => is_array($p) ? (string) ($p['text'] ?? '') : '', $parts))));
+        $nonThought = array_values(array_filter(array_map(
+            fn ($p) => (is_array($p) && empty($p['thought'])) ? (string) ($p['text'] ?? '') : '',
+            $parts
+        )));
+        $allText = array_values(array_filter(array_map(
+            fn ($p) => is_array($p) ? (string) ($p['text'] ?? '') : '',
+            $parts
+        )));
+        $text = trim(implode("\n", $nonThought !== [] ? $nonThought : $allText));
         if ($text === '') {
             return LLMResponse::failure('gemini', $model, 'empty_response', $latency, $fallbackUsed);
         }

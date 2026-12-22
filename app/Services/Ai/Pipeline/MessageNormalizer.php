@@ -313,13 +313,18 @@ class MessageNormalizer
                 return null;
             }
             $ct = strtolower((string) $res->header('Content-Type', ''));
+            $urlExt = strtolower(pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION));
             $ext = match (true) {
                 str_contains($ct, 'png') => 'png',
                 str_contains($ct, 'webp') => 'webp',
                 str_contains($ct, 'jpeg'), str_contains($ct, 'jpg') => 'jpg',
                 str_contains($ct, 'mpeg'), str_contains($ct, 'mp3') => 'mp3',
-                str_contains($ct, 'mp4'), str_contains($ct, 'm4a') => 'm4a',
-                str_contains($ct, 'ogg') => 'ogg',
+                str_contains($ct, 'aac') => 'aac',
+                str_contains($ct, 'wav') => 'wav',
+                str_contains($ct, 'webm') => 'webm',
+                str_contains($ct, 'mp4'), str_contains($ct, 'm4a') => 'mp4',
+                str_contains($ct, 'ogg'), str_contains($ct, 'opus') => 'ogg',
+                in_array($urlExt, ['png', 'webp', 'jpg', 'jpeg', 'mp3', 'aac', 'wav', 'webm', 'mp4', 'm4a', 'ogg'], true) => $urlExt === 'jpeg' ? 'jpg' : $urlExt,
                 default => $defaultExt,
             };
             $relPath = "ai-media/{$biz}/msg-{$message->id}-".Str::random(8).".{$ext}";

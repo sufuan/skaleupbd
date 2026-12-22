@@ -156,9 +156,9 @@ class FallbackResponder
         // First holding reply (ALWAYS sent immediately!)
         if ($reasonCode === 'voice_transcription_failed') {
             $text = match ($lang) {
-                'bn' => 'ভয়েস মেসেজ বুঝতে পারিনি, দয়া করে লিখে জানান। আমাদের প্রতিনিধিও এটি দেখে নিচ্ছেন।',
-                'en' => 'I could not understand the voice message clearly, please type your message and our team will assist you.',
-                default => 'Voice message bujhte parini, doya kore likhe janan. Amader protinidhi o eta dekhe nicchen.',
+                'bn' => 'দুঃখিত, ভয়েস মেসেজটি স্পষ্ট শোনা যাচ্ছে না। কষ্ট করে একটু লিখে জানাবেন, আমাদের প্রতিনিধি সাথে সাথেই সাহায্য করছেন।',
+                'en' => 'Sorry, the voice message is not clear enough to hear. Could you please type your message? Our team is right here to help.',
+                default => 'Dukkhito, voice message ti sposhto shona jacche na. Koshto kore ektu likhe janaben, amader protinidhi shathe shathei shahajjo korchen.',
             };
         } elseif ($reasonCode === 'zero_points') {
             $text = match ($lang) {

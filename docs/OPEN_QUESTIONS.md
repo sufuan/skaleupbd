@@ -20,3 +20,6 @@ All Phase 0 questions have been resolved by the owner (Abu Sufian) on 2026-12-22
 7. **Data Retention & 24h Window:**
    - Raw webhook payloads: **30 days**; encrypted AI context snapshots: **90 days**.
    - Enforce strict **24-hour Meta messaging window**.
+
+## Open Owner Research Items (Phase 4 -> Phase 5)
+- **Bot disclosure reply (`"tumi ki robot?"` / `"are you a bot?"`):** Keep current honest reply behavior for now; owner (Abu Sufian) will research the exact desired wording/policy before changing it.
