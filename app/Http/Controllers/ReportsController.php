@@ -86,7 +86,8 @@ class ReportsController extends Controller
             ->whereDate('txn_date', '<=', $to->copy()->setTimezone('Asia/Dhaka')->toDateString())
             ->whereHas('category', fn ($q) => $q->where('name', 'Ad'))->sum('amount'), 2);
         // figures() counts live rows only; mirror its rule via the service totals.
-        $adExpense = min($adExpense, (float) $f['expense']);
+        // Synced Meta spend the seller opted into Finance is Ad cost too.
+        $adExpense = min(round($adExpense + (float) ($f['metaAdSpend'] ?? 0), 2), (float) $f['expense']);
         $otherExpense = round((float) $f['expense'] - $adExpense, 2);
         // Same delivered set figures() priced (COALESCE delivered_at,
         // Dhaka bounds) - recounting on raw updated_at made profit per

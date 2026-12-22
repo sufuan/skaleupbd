@@ -25,6 +25,7 @@ export default function Meta({ ads }) {
     const [usdRate, setUsdRate] = useState(m.usd_rate || 120);
     const [billedTo, setBilledTo] = useState(m.billed_to || '');
     const [active, setActive] = useState(Boolean(m.active));
+    const [financeSync, setFinanceSync] = useState(Boolean(m.finance_sync));
     const [clientErr, setClientErr] = useState('');
     const [connTest, setConnTest] = useState(null);
     const [busyAction, setBusyAction] = useState('');
@@ -52,7 +53,7 @@ export default function Meta({ ads }) {
 
     const handleSaveOptions = () => {
         setBusyAction('save');
-        router.post('/ads/options', { usd_rate: usdRate, billed_to: billedTo, active }, {
+        router.post('/ads/options', { usd_rate: usdRate, billed_to: billedTo, active, finance_sync: financeSync }, {
             preserveScroll: true,
             onSuccess: () => setConnTest({ ok: true, msg: t('Account options saved.') }),
             onFinish: () => setBusyAction(''),
@@ -237,6 +238,18 @@ export default function Meta({ ads }) {
                                 />
                                 <span className="adsx-sub" style={{ margin: 0 }}>
                                     {t("Off stops this account's spend counting on the dashboard.")}
+                                </span>
+                            </div>
+                            <div className="adsx-row">
+                                <span className="adsx-k">{t('Count synced Meta spend in Finance')}</span>
+                                <button
+                                    type="button"
+                                    aria-label={t('Count synced Meta spend in Finance')}
+                                    className={`adsx-toggle ${financeSync ? 'on' : ''}`}
+                                    onClick={() => setFinanceSync((v) => !v)}
+                                />
+                                <span className="adsx-sub" style={{ margin: 0 }}>
+                                    {t('Your choice. On means synced Meta spend lowers Finance profit at your USD rate, never counted twice with hand-recorded Meta spend. Off keeps it on the Ads pages only.')}
                                 </span>
                             </div>
                             <div className="adsx-row">

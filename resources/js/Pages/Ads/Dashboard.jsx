@@ -29,6 +29,7 @@ export default function Dashboard({ ads }) {
     const [showOptions, setShowOptions] = useState(false);
     const [usdRate, setUsdRate] = useState(ads?.meta?.usd_rate || 120);
     const [active, setActive] = useState(Boolean(ads?.meta?.active));
+    const [financeSync, setFinanceSync] = useState(Boolean(ads?.meta?.finance_sync));
     const [syncing, setSyncing] = useState(false);
     const [savingOpts, setSavingOpts] = useState(false);
     const [campStatus, setCampStatus] = useState('all');
@@ -89,7 +90,7 @@ export default function Dashboard({ ads }) {
     const handleSaveOptions = (e) => {
         e.preventDefault();
         setSavingOpts(true);
-        router.post('/ads/options', { usd_rate: usdRate, active }, {
+        router.post('/ads/options', { usd_rate: usdRate, active, finance_sync: financeSync }, {
             preserveScroll: true,
             onSuccess: () => setShowOptions(false),
             onFinish: () => setSavingOpts(false),
@@ -141,7 +142,7 @@ export default function Dashboard({ ads }) {
                     <form className="adsx-card" onSubmit={handleSaveOptions}>
                         <h3>{t('Options')}</h3>
                         <div className="adsx-sub">
-                            {t('USD rate converts a USD-billed Meta account into taka. Turning the account off stops its spend counting here.')}
+                            {t('USD rate is yours to set - the rate you bought your dollars at. It converts a USD-billed Meta account into taka. Turning the account off stops its spend counting here.')}
                         </div>
                         <label className="adsx-fld" style={{ maxWidth: 240 }}>
                             {t('USD rate (৳ per $1)')}
@@ -161,6 +162,18 @@ export default function Dashboard({ ads }) {
                                 className={`adsx-toggle ${active ? 'on' : ''}`}
                                 onClick={() => setActive((v) => !v)}
                             />
+                        </div>
+                        <div className="adsx-row">
+                            <span className="adsx-k">{t('Count synced Meta spend in Finance')}</span>
+                            <button
+                                type="button"
+                                aria-label={t('Count synced Meta spend in Finance')}
+                                className={`adsx-toggle ${financeSync ? 'on' : ''}`}
+                                onClick={() => setFinanceSync((v) => !v)}
+                            />
+                            <span className="adsx-sub" style={{ margin: 0 }}>
+                                {t('Your choice. On means synced Meta spend lowers Finance profit at your USD rate, never counted twice with hand-recorded Meta spend. Off keeps it on the Ads pages only.')}
+                            </span>
                         </div>
                         <div className="adsx-actions">
                             <button type="submit" className="btn pri" disabled={savingOpts}>

@@ -125,7 +125,8 @@ class MetaAdsController extends Controller {
     }
     public function options(Request $r): RedirectResponse {
         $d = $this->valid($r, ['usd_rate' => 'nullable|numeric|min:1|max:1000',
-            'active' => 'nullable|boolean', 'billed_to' => 'nullable|string|max:120'], [
+            'active' => 'nullable|boolean', 'finance_sync' => 'nullable|boolean',
+            'billed_to' => 'nullable|string|max:120'], [
             'usd_rate.min' => 'The USD rate must be at least 1 taka per dollar - nothing was saved.',
             'usd_rate.numeric' => 'The USD rate must be a number - nothing was saved.']);
         if ($d instanceof RedirectResponse) return $d;

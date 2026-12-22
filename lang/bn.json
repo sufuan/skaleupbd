@@ -4708,5 +4708,8 @@
     "Until that approval, do not buy a token from anyone. Run your ads in Ads Manager and record the spend here by hand with Add spend manually, so Ad Profit stays correct.": "ওই approval না আসা পর্যন্ত কারো কাছ থেকে token কিনবেন না। Ads Manager-এ ad চালান আর এখানে Add spend manually দিয়ে খরচ হাতে লিখুন, তাহলে Ad Profit ঠিক থাকবে।",
     "Video tutorial:": "ভিডিও টিউটোরিয়াল:",
     "How To Set Up A TikTok Ads Manager and Business Center (in 2026) - YouTube": "How To Set Up A TikTok Ads Manager and Business Center (in 2026) - YouTube",
-    "TikTok official account setup guide": "TikTok-এর অফিসিয়াল অ্যাকাউন্ট setup guide"
+    "TikTok official account setup guide": "TikTok-এর অফিসিয়াল অ্যাকাউন্ট setup guide",
+    "Count synced Meta spend in Finance": "Sync হওয়া Meta খরচ Finance-এ গুনুন",
+    "Your choice. On means synced Meta spend lowers Finance profit at your USD rate, never counted twice with hand-recorded Meta spend. Off keeps it on the Ads pages only.": "আপনার ইচ্ছা। চালু করলে sync হওয়া Meta খরচ আপনার USD rate-এ Finance-এর profit থেকে কমবে, হাতে লেখা Meta খরচের সাথে দুবার গোনা হবে না। বন্ধ রাখলে শুধু Ads পেজেই থাকবে।",
+    "USD rate is yours to set - the rate you bought your dollars at. It converts a USD-billed Meta account into taka. Turning the account off stops its spend counting here.": "USD rate আপনি নিজে বসাবেন, যে দামে আপনি dollar কিনেছেন। এটা দিয়ে USD Meta অ্যাকাউন্টের খরচ টাকায় হবে। অ্যাকাউন্ট বন্ধ করলে এখানে খরচ গোনা থামবে।"
 }

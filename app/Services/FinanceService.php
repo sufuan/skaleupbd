@@ -232,6 +232,24 @@ class FinanceService
             ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
             ->whereDoesntHave('category', fn ($q) => $q->whereIn('name', ['Courier', 'কুরিয়ার', 'Return ক্ষতি', 'Return Loss']))
             ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
+        // Synced Meta ad spend, only when this seller turned it on in
+        // Ads Options (owner 2026-12-21). Derived, never ledger rows,
+        // so re-sync cannot double-count and off removes it cleanly.
+        // Same guard as Courier above: hand-recorded Meta spend for the
+        // window is already inside $expense, so only the part of the
+        // synced bill above it is added - the same Meta bill is never
+        // counted twice, whichever figure is higher stands.
+        $syncedMeta = (new MetaAdsService(app(SettingsService::class), $this))
+            ->syncedSpendBetween($businessId, $fromDate, $toDate);
+        $metaAdSpend = 0.0;
+        if ($syncedMeta > 0) {
+            $manualMeta = round((float) $this->liveTxns($businessId)->where('type', 'expense')
+                ->where('ref_type', 'ad_spend:meta')
+                ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
+            $metaAdSpend = round(max(0.0, $syncedMeta - $manualMeta), 2);
+            $expense = round($expense + $metaAdSpend, 2);
+        }
+
         $otherIncome = round((float) $this->liveTxns($businessId)->where('type', 'income')
             ->whereDoesntHave('category', fn ($q) => $q->whereIn('name', ['বিক্রি', 'Sales', 'Sale']))
             ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
@@ -248,6 +266,9 @@ class FinanceService
             'returnLoss' => $rtoLoss,
             'deliveredOrders' => $delivered->count(),
             'margin' => $revenue > 0 ? (int) round($profit / $revenue * 100) : 0,
+            // The synced Meta part inside expense, so the P&L Ad cost
+            // line can carry it instead of Other expenses.
+            'metaAdSpend' => $metaAdSpend,
         ];
     }
 

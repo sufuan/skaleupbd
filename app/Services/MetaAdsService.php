@@ -26,6 +26,9 @@ class MetaAdsService {
             'billed_to' => (string) $this->s->get("meta_ads.{$biz}.billed_to", ''),
             'usd_rate' => (float) $this->s->get("meta_ads.{$biz}.usd_rate", 120),
             'active' => (bool) $this->s->get("meta_ads.{$biz}.active", true),
+            // Owner 2026-12-21: synced Meta spend enters Finance only if
+            // THIS seller turns it on. Default off - Ads pages only.
+            'finance_sync' => (bool) $this->s->get("meta_ads.{$biz}.finance_sync", false),
             'last_sync' => $this->s->get("meta_ads.{$biz}.last_sync"),
             'account_extra' => $this->s->get("meta_ads.{$biz}.account_extra"),
             'insights' => $this->s->get("meta_ads.{$biz}.insights"),
@@ -139,10 +142,31 @@ class MetaAdsService {
     public function saveOptions(int $biz, array $d, $actor): void {
         if (($d['usd_rate'] ?? null) !== null) $this->s->setLogged("meta_ads.{$biz}.usd_rate", max(1, (float) $d['usd_rate']), $actor);
         if (($d['active'] ?? null) !== null) $this->s->setLogged("meta_ads.{$biz}.active", (bool) $d['active'], $actor);
+        if (($d['finance_sync'] ?? null) !== null) $this->s->setLogged("meta_ads.{$biz}.finance_sync", (bool) $d['finance_sync'], $actor);
         // billed_to arrives null when the seller clears the field (empty
         // strings become null) - key presence is the signal, or it could
         // never be cleared. The dashboard options form does not send it.
         if (array_key_exists('billed_to', $d)) $this->s->setLogged("meta_ads.{$biz}.billed_to", trim((string) $d['billed_to']), $actor);
+    }
+    /** Synced Meta spend in taka for a Dhaka date window, for Finance
+     *  (owner 2026-12-21, seller's own choice). Derived from the daily
+     *  insights cache every sync overwrites - never ledger rows - so a
+     *  re-sync can never double-count, the seller's own USD rate always
+     *  applies to the same raw dollars, and switching it off removes
+     *  the effect cleanly with nothing to void. Zero unless this shop
+     *  turned it on, is connected and active. Daily rows only: an old
+     *  undated cache cannot be dated honestly, the next sync fills it. */
+    public function syncedSpendBetween(int $biz, string $fromDate, string $toDate): float {
+        $cfg = $this->config($biz);
+        if (!$cfg['finance_sync'] || !$cfg['connected'] || !$cfg['active']) return 0.0;
+        $daily = $this->s->get("meta_ads.{$biz}.insights_daily");
+        if (!is_array($daily)) return 0.0;
+        $rate = strtoupper((string) $cfg['currency']) === 'USD' ? (float) $cfg['usd_rate'] : 1.0;
+        $raw = 0.0;
+        foreach ($daily as $date => $amount) {
+            if ((string) $date >= $fromDate && (string) $date <= $toDate) $raw += (float) $amount;
+        }
+        return round($raw * $rate, 2);
     }
     public function testConnection(int $biz): array {
         $cfg = $this->config($biz);
