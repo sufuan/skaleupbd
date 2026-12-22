@@ -45,7 +45,17 @@ export default function ZernioSettingsCard({ zernio = null, highlighted = false 
         <div
             id="admin-zernio-transport-card"
             className="card setx-card"
-            style={highlighted ? { outline: '2px solid var(--acc)', outlineOffset: 2 } : undefined}
+            style={{
+                scrollMarginTop: 88,
+                transition: 'box-shadow 0.25s ease, outline-color 0.25s ease',
+                ...(highlighted
+                    ? {
+                        outline: '2px solid var(--acc)',
+                        outlineOffset: 2,
+                        boxShadow: '0 0 0 5px color-mix(in srgb, var(--acc) 28%, transparent)',
+                    }
+                    : {}),
+            }}
         >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
                 <KeyRound size={18} style={{ color: 'var(--acc)' }} aria-hidden="true" />

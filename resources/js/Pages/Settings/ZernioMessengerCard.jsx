@@ -93,7 +93,17 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false, h
         <div
             id="seller-zernio-messenger-card"
             className="card setx-card"
-            style={highlighted ? { outline: '2px solid var(--acc)', outlineOffset: 2 } : undefined}
+            style={{
+                scrollMarginTop: 88,
+                transition: 'box-shadow 0.25s ease, outline-color 0.25s ease',
+                ...(highlighted
+                    ? {
+                        outline: '2px solid var(--acc)',
+                        outlineOffset: 2,
+                        boxShadow: '0 0 0 5px color-mix(in srgb, var(--acc) 28%, transparent)',
+                    }
+                    : {}),
+            }}
         >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <h3 style={{ margin: 0 }}>{t('Facebook Page (Messenger)')}</h3>

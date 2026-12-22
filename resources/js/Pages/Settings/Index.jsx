@@ -727,12 +727,31 @@ function ChannelsForm({ channels }) {
     return (
         <form onSubmit={save}>
             <div className="card setx-card" style={{ marginBottom: 12 }}>
-                <h3>{t('Meta App')}</h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+                    <h3 style={{ margin: 0 }}>{t('Meta App')}</h3>
+                    {c.app_secret_set
+                        ? <span className="pill green" style={{ marginLeft: 'auto' }}>{t('App Secret')}: ....{c.app_secret_last4}</span>
+                        : <span className="pill amber" style={{ marginLeft: 'auto' }}>{t('App Secret: Not set')}</span>}
+                </div>
                 <div className="card-sub">{t('Messages from Facebook, WhatsApp and Instagram arrive at this webhook address. Put the same address and verify token in the Meta app.')}</div>
+                {!c.app_secret_set && (
+                    <div className="sm" role="alert" style={{ marginBottom: 12, padding: '10px 12px', border: '1px solid var(--bad)', borderRadius: 8, color: 'var(--bad)' }}>
+                        <strong>{t('Warning: Meta App Secret is not set.')}</strong>{' '}
+                        {t('Webhook signature verification is missing (webhooks:check-secrets reports MISSING). Paste your Meta App Secret below and click Save Changes.')}
+                    </div>
+                )}
                 <div className="frow"><label className="fl">{t('Webhook URL')}</label><input className="inp" readOnly value={c.webhook_url || ''} onFocus={(e) => e.target.select()} /></div>
                 <div className="frow"><label className="fl">{t('Verify Token')}</label><input className="inp" readOnly value={c.verify_token || ''} onFocus={(e) => e.target.select()} /></div>
                 <div className="frow"><label className="fl">{t('App ID')}</label><input className="inp" value={form.data.app_id} onChange={(e) => form.setData('app_id', e.target.value)} /></div>
-                <div className="frow"><label className="fl">{t('App Secret')}</label><input className="inp" type="password" autoComplete="new-password" value={form.data.app_secret} onChange={(e) => form.setData('app_secret', e.target.value)} placeholder={savedNote(c.app_secret_set)} /></div>
+                <div className="frow">
+                    <label className="fl">
+                        {t('App Secret')}
+                        {c.app_secret_set
+                            ? <span className="pill green" style={{ marginLeft: 6 }}>....{c.app_secret_last4}</span>
+                            : <span className="pill amber" style={{ marginLeft: 6 }}>{t('Not set')}</span>}
+                    </label>
+                    <input className="inp" type="password" autoComplete="new-password" value={form.data.app_secret} onChange={(e) => form.setData('app_secret', e.target.value)} placeholder={savedNote(c.app_secret_set)} />
+                </div>
             </div>
 
             {block('Facebook Page (Messenger)', 'facebook', (
@@ -2316,12 +2335,14 @@ export default function SettingsIndex({
         if (targetId) {
             setHighlightTarget(targetId);
             setTimeout(() => {
-                const el = document.getElementById(targetId);
-                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }, 80);
+                requestAnimationFrame(() => {
+                    const el = document.getElementById(targetId);
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                });
+            }, 120);
             setTimeout(() => {
                 setHighlightTarget((cur) => (cur === targetId ? null : cur));
-            }, 2600);
+            }, 3500);
         } else {
             setHighlightTarget(null);
             window.scrollTo(0, 0);

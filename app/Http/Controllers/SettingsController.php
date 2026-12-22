@@ -226,15 +226,22 @@ class SettingsController extends Controller
             // In view-as-seller the channels block takes the empty
             // (seller) shape: the Meta connection is the PLATFORM's
             // own surface and must not render inside a viewed shop.
-            'channels' => [
-                'webhook_url' => url('/api/webhooks/meta'),
-                'verify_token' => $isPlatform && ! $viewing ? (string) $this->settings->get('meta.verify_token', '') : '',
-                'app_id' => $isPlatform && ! $viewing ? (string) $this->settings->get('meta.app_id', '') : '',
-                'app_secret_set' => $isPlatform && ! $viewing && ! empty($this->settings->get('meta.app_secret_enc')),
-                'facebook' => $isPlatform && ! $viewing ? $this->channelView('facebook', ['page_name']) : $this->emptyChannelView(['page_name']),
-                'whatsapp' => $isPlatform && ! $viewing ? $this->channelView('whatsapp', ['waba_id', 'phone_number']) : $this->emptyChannelView(['waba_id', 'phone_number']),
-                'instagram' => $isPlatform && ! $viewing ? $this->channelView('instagram', ['username']) : $this->emptyChannelView(['username']),
-            ],
+            'channels' => (function () use ($isPlatform, $viewing) {
+                $rawMetaSecret = ($isPlatform && ! $viewing)
+                    ? (string) (\App\Services\MetaGraphService::decrypt($this->settings->get('meta.app_secret_enc')) ?? '')
+                    : '';
+
+                return [
+                    'webhook_url' => url('/api/webhooks/meta'),
+                    'verify_token' => $isPlatform && ! $viewing ? (string) $this->settings->get('meta.verify_token', '') : '',
+                    'app_id' => $isPlatform && ! $viewing ? (string) $this->settings->get('meta.app_id', '') : '',
+                    'app_secret_set' => $rawMetaSecret !== '',
+                    'app_secret_last4' => $rawMetaSecret !== '' ? substr($rawMetaSecret, -4) : null,
+                    'facebook' => $isPlatform && ! $viewing ? $this->channelView('facebook', ['page_name']) : $this->emptyChannelView(['page_name']),
+                    'whatsapp' => $isPlatform && ! $viewing ? $this->channelView('whatsapp', ['waba_id', 'phone_number']) : $this->emptyChannelView(['waba_id', 'phone_number']),
+                    'instagram' => $isPlatform && ! $viewing ? $this->channelView('instagram', ['username']) : $this->emptyChannelView(['username']),
+                ];
+            })(),
             // ধাপ ৫: the shop's OWN channel connections (token-free
             // view: set-flag + last4 only; in view-as the last4 is
             // redacted too). Null when there is no shop in scope (a
@@ -1723,8 +1730,9 @@ class SettingsController extends Controller
         // them like every other settings save (secret values are
         // masked at display time by maskHistoryValue).
         $this->setLogged($request, 'meta.app_id', trim((string) ($data['app_id'] ?? '')));
-        if (! empty($data['app_secret'])) {
-            $this->setLogged($request, 'meta.app_secret_enc', \App\Services\MetaGraphService::encrypt($data['app_secret']));
+        $trimmedAppSecret = trim((string) ($data['app_secret'] ?? ''));
+        if ($trimmedAppSecret !== '') {
+            $this->setLogged($request, 'meta.app_secret_enc', \App\Services\MetaGraphService::encrypt($trimmedAppSecret));
         }
         if ((string) $this->settings->get('meta.verify_token', '') === '') {
             $this->setLogged($request, 'meta.verify_token', 'skaleup_' . \Illuminate\Support\Str::random(24));

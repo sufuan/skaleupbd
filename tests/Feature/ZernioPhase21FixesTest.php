@@ -313,4 +313,63 @@ class ZernioPhase21FixesTest extends TestCase
             $failReport['pending_migrations']
         );
     }
+
+    public function test_admin_can_save_meta_app_secret_from_messaging_channels_and_only_last4_is_shown_to_admin(): void
+    {
+        $admin = $this->makeAdmin();
+        [$biz, $seller] = $this->makeSeller('Secret Isolation Shop', true);
+
+        // Before saving: admin sees app_secret_set = false, last4 = null.
+        $this->actingAs($admin)
+            ->get('/settings?group=api&tab=channels')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('channels.app_secret_set', false)
+                ->where('channels.app_secret_last4', null)
+            );
+
+        // Admin saves Meta App Secret from Messaging Channels page.
+        $rawSecret = 'meta-super-secret-value-9876';
+        $this->actingAs($admin)
+            ->post('/settings/channels', [
+                'app_id' => '1868393160858315',
+                'app_secret' => $rawSecret,
+            ])
+            ->assertRedirect();
+
+        // Admin sees app_secret_set = true and last4 = '9876' — NEVER the raw secret value.
+        $adminResp = $this->actingAs($admin)
+            ->get('/settings?group=api&tab=channels')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('channels.app_secret_set', true)
+                ->where('channels.app_secret_last4', '9876')
+            );
+        $this->assertStringNotContainsString($rawSecret, $adminResp->getContent());
+
+        // webhooks:check-secrets now reports global_meta_secret = SET.
+        Artisan::call('webhooks:check-secrets', ['--json' => true]);
+        $check = json_decode(Artisan::output(), true);
+        $this->assertSame('SET', $check['global_meta_secret']);
+
+        // Admin in view-as-seller mode does NOT see platform Meta App Secret.
+        $this->actingAs($admin)->post("/admin/sellers/{$biz->id}/view")->assertRedirect();
+        $this->actingAs($admin)
+            ->get('/settings?group=api&tab=channels')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('channels.app_secret_set', false)
+                ->where('channels.app_secret_last4', null)
+            );
+
+        // Normal seller NEVER sees platform Meta App Secret.
+        $this->flushSession();
+        $this->actingAs($seller)
+            ->get('/settings?group=api&tab=channels')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('channels.app_secret_set', false)
+                ->where('channels.app_secret_last4', null)
+            );
+    }
 }
