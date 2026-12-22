@@ -10,6 +10,14 @@ class SettingsService
 {
     private const CACHE_PREFIX = 'settings.';
 
+    /** @var array<string, array{found: bool, value: mixed}> */
+    private array $memo = [];
+
+    public function flushMemo(): void
+    {
+        $this->memo = [];
+    }
+
     /**
      * Money keys that must never be served from cache (money audit 3):
      * a call balance written inside a transaction was forgotten from
@@ -31,11 +39,17 @@ class SettingsService
             return $setting ? $setting->decodedValue() : $default;
         }
 
+        if (isset($this->memo[$key])) {
+            return $this->memo[$key]['found'] ? $this->memo[$key]['value'] : $default;
+        }
+
         $cached = Cache::rememberForever(self::CACHE_PREFIX.$key, function () use ($key) {
             $setting = Setting::where('key', $key)->first();
 
             return $setting ? ['found' => true, 'value' => $setting->decodedValue()] : ['found' => false, 'value' => null];
         });
+
+        $this->memo[$key] = $cached;
 
         return $cached['found'] ? $cached['value'] : $default;
     }
@@ -128,22 +142,30 @@ class SettingsService
             ['value' => Setting::encodeValue($value, $type), 'type' => $type, 'group' => $setting?->group ?? strstr($key, '.', true) ?: 'general', 'updated_by' => $userId]
         );
 
+        unset($this->memo[$key]);
         Cache::forget(self::CACHE_PREFIX.$key);
         // If this write is inside a transaction, a concurrent reader
         // can re-cache the pre-commit value after the forget above;
         // forget again once the write is actually committed (money
         // audit 3). afterCommit runs immediately outside a transaction.
         \Illuminate\Support\Facades\DB::afterCommit(
-            fn () => Cache::forget(self::CACHE_PREFIX.$key)
+            function () use ($key) {
+                unset($this->memo[$key]);
+                Cache::forget(self::CACHE_PREFIX.$key);
+            }
         );
     }
 
     public function forget(string $key): void
     {
         Setting::where('key', $key)->delete();
+        unset($this->memo[$key]);
         Cache::forget(self::CACHE_PREFIX.$key);
         \Illuminate\Support\Facades\DB::afterCommit(
-            fn () => Cache::forget(self::CACHE_PREFIX.$key)
+            function () use ($key) {
+                unset($this->memo[$key]);
+                Cache::forget(self::CACHE_PREFIX.$key);
+            }
         );
     }
 

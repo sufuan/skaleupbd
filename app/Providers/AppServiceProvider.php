@@ -34,6 +34,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(\App\Services\SettingsService::class);
+
         $this->app->bind(
             LLMClient::class,
             RoutedLLMClient::class
@@ -55,6 +57,12 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Vite::prefetch(concurrency: 3);
+
+        // Flush per-request SettingsService memo before every queued job so
+        // long-running queue workers never serve stale settings across jobs.
+        \Illuminate\Support\Facades\Queue::before(function () {
+            $this->app->make(\App\Services\SettingsService::class)->flushMemo();
+        });
 
         // Production generates https URLs only (pairs with the
         // ForceHttps middleware redirecting plain-http requests).
