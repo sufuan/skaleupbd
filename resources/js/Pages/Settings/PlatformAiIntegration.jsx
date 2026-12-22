@@ -11,11 +11,13 @@ import { toLocaleDigits } from '@/lib/money';
  */
 export default function PlatformAiIntegration({ platformDynamic = null, aiAnalytics = null }) {
     const ai = platformDynamic?.ai_integration || {};
-    const analytics = aiAnalytics || { summary: {}, by_model: [], sellers: [], broken_tokens: [] };
+    const analytics = aiAnalytics || { summary: {}, by_model: [], sellers: [], broken_tokens: [], force_legacy_all: false, audit_logs: [] };
     const summary = analytics.summary || {};
     const byModel = Array.isArray(analytics.by_model) ? analytics.by_model : [];
     const sellers = Array.isArray(analytics.sellers) ? analytics.sellers : [];
     const brokenTokens = Array.isArray(analytics.broken_tokens) ? analytics.broken_tokens : [];
+    const forceLegacyAll = Boolean(analytics.force_legacy_all);
+    const auditLogs = Array.isArray(analytics.audit_logs) ? analytics.audit_logs : [];
 
     const form = useForm({
         enabled: ai.enabled !== false,
@@ -58,6 +60,70 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
         monthly_cost_limit_bdt: 0,
         over_limit_action: 'template',
     });
+
+    // Per-seller pipeline mode & budget cap modal (with explicit confirmation)
+    const [pipelineSeller, setPipelineSeller] = useState(null);
+    const [pipelineModeDraft, setPipelineModeDraft] = useState('legacy');
+    const [pipelineConfirmed, setPipelineConfirmed] = useState(false);
+    const [dailyCapDraft, setDailyCapDraft] = useState(0);
+    const [shadowGenDraft, setShadowGenDraft] = useState(true);
+    const [controlBusy, setControlBusy] = useState(false);
+
+    // Global emergency switch confirmation
+    const [forceLegacyConfirm, setForceLegacyConfirm] = useState(false);
+    const [forceLegacyBusy, setForceLegacyBusy] = useState(false);
+
+    const openPipelineModal = (s) => {
+        setPipelineSeller(s);
+        setPipelineModeDraft(s.pipeline_mode || 'legacy');
+        setPipelineConfirmed(false);
+        setDailyCapDraft(Number(s.daily_llm_cap || 0));
+        setShadowGenDraft(s.shadow_generate_replies !== false);
+    };
+
+    const submitPipelineMode = (e) => {
+        e.preventDefault();
+        if (!pipelineSeller || !pipelineConfirmed) return;
+        setControlBusy(true);
+        router.post(
+            `/admin/settings/ai-integration/seller/${pipelineSeller.business_id}/pipeline-mode`,
+            { mode: pipelineModeDraft, confirmed: true },
+            {
+                preserveScroll: true,
+                onSuccess: () => setPipelineConfirmed(false),
+                onFinish: () => setControlBusy(false),
+            },
+        );
+    };
+
+    const submitSellerControls = (e) => {
+        e.preventDefault();
+        if (!pipelineSeller) return;
+        setControlBusy(true);
+        router.post(
+            `/admin/settings/ai-integration/seller/${pipelineSeller.business_id}/controls`,
+            { daily_llm_cap: Number(dailyCapDraft) || 0, shadow_generate_replies: Boolean(shadowGenDraft) },
+            {
+                preserveScroll: true,
+                onSuccess: () => setPipelineSeller(null),
+                onFinish: () => setControlBusy(false),
+            },
+        );
+    };
+
+    const toggleForceLegacy = () => {
+        if (!forceLegacyConfirm) return;
+        setForceLegacyBusy(true);
+        router.post(
+            '/admin/settings/ai-integration/force-legacy',
+            { enabled: !forceLegacyAll, confirmed: true },
+            {
+                preserveScroll: true,
+                onSuccess: () => setForceLegacyConfirm(false),
+                onFinish: () => setForceLegacyBusy(false),
+            },
+        );
+    };
 
     const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
 
@@ -151,6 +217,42 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {/* Global Emergency Switch: Force Legacy For All Shops */}
+            <div className="card setx-card" style={{ borderColor: forceLegacyAll ? 'var(--bad)' : undefined }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                    <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <AlertTriangle size={18} style={{ color: forceLegacyAll ? 'var(--bad)' : 'var(--warn)' }} aria-hidden="true" />
+                            <h3 style={{ margin: 0 }}>{t('Emergency Switch: Force legacy for all shops')}</h3>
+                        </div>
+                        <div className="sm mut" style={{ marginTop: 4 }}>
+                            {t('Takes effect immediately on the very next request. Forces every shop back to legacy RuleBrainService without changing individual shop settings.')}
+                        </div>
+                    </div>
+                    <span className={`pill ${forceLegacyAll ? 'red' : 'green'}`}>
+                        {forceLegacyAll ? t('ACTIVE — All Shops Forced Legacy') : t('Normal — Per-Shop Pipeline Modes Active')}
+                    </span>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 12 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                        <input
+                            type="checkbox"
+                            checked={forceLegacyConfirm}
+                            onChange={(e) => setForceLegacyConfirm(e.target.checked)}
+                        />
+                        <span>{t('Confirm toggling global emergency legacy override (audit-logged)')}</span>
+                    </label>
+                    <button
+                        type="button"
+                        className={`btn ${forceLegacyAll ? 'pri' : ''}`}
+                        disabled={!forceLegacyConfirm || forceLegacyBusy}
+                        onClick={toggleForceLegacy}
+                    >
+                        {forceLegacyAll ? t('Disable Force Legacy Override') : t('Force legacy for all shops')}
+                    </button>
+                </div>
+            </div>
+
             {/* Live Cost & Speed Telemetry Summary */}
             <div className="card setx-card">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
@@ -395,10 +497,12 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                             <tr>
                                 <th>{t('Shop')}</th>
                                 <th>{t('AI')}</th>
+                                <th>{t('Pipeline Mode')}</th>
+                                <th>{t('Today Runs / Daily Cap')}</th>
+                                <th>{t('AI Runs / Meter Cost')}</th>
                                 <th>{t('Meta Page')}</th>
                                 <th>{t('Month Convs / Limit')}</th>
                                 <th>{t('Month Cost / Cap')}</th>
-                                <th>{t('On Limit')}</th>
                                 <th></th>
                             </tr>
                         </thead>
@@ -408,14 +512,24 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                                     <td><strong>{s.name}</strong></td>
                                     <td><span className={`pill ${s.ai_enabled ? 'green' : 'red'}`}>{s.ai_enabled ? t('On') : t('Off')}</span></td>
                                     <td>
+                                        <span className={`pill ${s.effective_pipeline_mode === 'ai_first' ? 'green' : s.effective_pipeline_mode === 'shadow' ? 'blue' : 'amber'}`}>
+                                            {s.effective_pipeline_mode}
+                                        </span>
+                                        {forceLegacyAll && s.pipeline_mode !== 'legacy' && (
+                                            <div className="sm mut">({t('saved')}: {s.pipeline_mode})</div>
+                                        )}
+                                    </td>
+                                    <td>{toLocaleDigits(s.meter_today_runs || 0)} / {s.daily_llm_cap > 0 ? toLocaleDigits(s.daily_llm_cap) : '∞'}</td>
+                                    <td>{toLocaleDigits(s.ai_runs_count || 0)} · {fmtBdt(s.meter_month_cost_bdt)}</td>
+                                    <td>
                                         {s.meta_status === 'connected' && <span className="pill green">{s.meta_page_name || t('Connected')}</span>}
                                         {s.meta_status === 'error' && <span className="pill red" title={s.meta_error}>{t('Token Broken')}</span>}
                                         {s.meta_status !== 'connected' && s.meta_status !== 'error' && <span className="sm mut">{t('Not connected')}</span>}
                                     </td>
                                     <td>{toLocaleDigits(s.conversations)} / {s.monthly_conversation_limit > 0 ? toLocaleDigits(s.monthly_conversation_limit) : '∞'}</td>
                                     <td>{fmtBdt(s.cost_bdt)} / {s.monthly_cost_limit_bdt > 0 ? fmtBdt(s.monthly_cost_limit_bdt) : '∞'}</td>
-                                    <td>{s.over_limit_action === 'off' ? t('Stop AI') : t('Template')}</td>
-                                    <td>
+                                    <td style={{ display: 'flex', gap: 6 }}>
+                                        <button type="button" className="btn" onClick={() => openPipelineModal(s)}>{t('Pipeline & Cap')}</button>
                                         <button type="button" className="btn" onClick={() => openSellerEdit(s)}>{t('Limit')}</button>
                                     </td>
                                 </tr>
@@ -468,6 +582,80 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                     </div>
                 )}
             </form>
+
+            {/* Recent AI Pipeline & Governance Audit Log */}
+            <div className="card setx-card">
+                <h3 style={{ marginBottom: 10 }}>{t('AI Governance Audit Log')}</h3>
+                {auditLogs.length > 0 ? (
+                    <div style={{ overflowX: 'auto' }}>
+                        <table className="tbl">
+                            <thead>
+                                <tr>
+                                    <th>{t('When')}</th>
+                                    <th>{t('Who')}</th>
+                                    <th>{t('Action')}</th>
+                                    <th>{t('From')}</th>
+                                    <th>{t('To')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {auditLogs.map((l) => (
+                                    <tr key={l.id}>
+                                        <td className="sm mut">{l.created_at}</td>
+                                        <td><strong>{l.actor_name}</strong></td>
+                                        <td><code>{l.action}</code></td>
+                                        <td className="sm">{l.from_value || '—'}</td>
+                                        <td className="sm">{l.to_value || '—'}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                ) : (
+                    <div className="sm mut">{t('No AI governance changes logged yet.')}</div>
+                )}
+            </div>
+
+            {/* Per-Seller Pipeline Mode, Shadow Gen & Daily Cap Modal */}
+            {pipelineSeller && (
+                <div className="modal-overlay" onClick={() => setPipelineSeller(null)}>
+                    <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+                        <h3 style={{ marginBottom: 12 }}>{t('Pipeline & Budget Controls')} — {pipelineSeller.name}</h3>
+                        <form onSubmit={submitPipelineMode} style={{ paddingBottom: 14, marginBottom: 14, borderBottom: '1px solid var(--line)' }}>
+                            <div className="frow">
+                                <label className="fl">{t('AI Pipeline Mode')}</label>
+                                <select className="inp" value={pipelineModeDraft} onChange={(e) => setPipelineModeDraft(e.target.value)}>
+                                    <option value="legacy">legacy — {t('Existing RuleBrainService only')}</option>
+                                    <option value="shadow">shadow — {t('Legacy answers; new pipeline logs shadow runs')}</option>
+                                    <option value="ai_first">ai_first — {t('New AI-first pipeline handles replies')}</option>
+                                </select>
+                            </div>
+                            <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, fontSize: 13, cursor: 'pointer' }}>
+                                <input type="checkbox" checked={pipelineConfirmed} onChange={(e) => setPipelineConfirmed(e.target.checked)} />
+                                <span>{t('I confirm switching this shop\'s AI pipeline mode (audit-logged)')}</span>
+                            </label>
+                            <button type="submit" className="btn pri" disabled={!pipelineConfirmed || controlBusy}>
+                                {t('Apply Pipeline Mode')}
+                            </button>
+                        </form>
+
+                        <form onSubmit={submitSellerControls}>
+                            <div className="frow">
+                                <label className="fl">{t('Daily LLM Run Cap (0 = unlimited)')}</label>
+                                <input className="inp" type="number" min="0" value={dailyCapDraft} onChange={(e) => setDailyCapDraft(e.target.value)} />
+                            </div>
+                            <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12, fontSize: 13.5, fontWeight: 600, cursor: 'pointer' }}>
+                                <input type="checkbox" checked={Boolean(shadowGenDraft)} onChange={(e) => setShadowGenDraft(e.target.checked)} />
+                                <span>{t('Generate candidate replies in Shadow mode')}</span>
+                            </label>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                                <button type="button" className="btn" onClick={() => setPipelineSeller(null)}>{t('Close')}</button>
+                                <button type="submit" className="btn pri" disabled={controlBusy}>{t('Save Controls')}</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
 
             {/* Per-Seller Limit Edit Modal */}
             {editingSeller && (

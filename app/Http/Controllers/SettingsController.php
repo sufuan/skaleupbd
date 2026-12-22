@@ -172,7 +172,18 @@ class SettingsController extends Controller
                 'negotiation' => app(\App\Services\NegotiationService::class)->config($biz > 0 ? $biz : null),
                 'knowledge' => \App\Models\KnowledgeEntry::where('business_id', $biz)->orderBy('id')->get(['id', 'title', 'body'])->all(),
                 'training' => $biz > 0 ? $this->trainingData($biz) : null,
-                'proposals' => \App\Models\AiRuleProposal::where('business_id', $biz)->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")->orderByDesc('id')->get()
+                'seller_settings' => $biz > 0 ? $this->sellerAiSettingsPayload($biz) : null,
+                'policies' => $biz > 0 ? $this->policiesPayload($biz) : [],
+                'post_mappings' => $biz > 0 ? $this->postMappingsPayload($biz) : [],
+                'products' => $biz > 0
+                    ? \App\Models\Product::where('business_id', $biz)->orderBy('name')->limit(200)->get(['id', 'name', 'sku'])->map(fn ($p) => ['id' => (int) $p->id, 'name' => (string) $p->name, 'sku' => (string) ($p->sku ?? '')])->all()
+                    : [],
+                'proposals' => \App\Models\AiRuleProposal::where('business_id', $biz)
+                    ->when(
+                        \App\Services\Ai\SchemaGuard::hasColumn('ai_rule_proposals', 'dismissed_at'),
+                        fn ($q) => $q->whereNull('dismissed_at')
+                    )
+                    ->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")->orderByDesc('id')->get()
                     ->map(fn ($p) => ['id' => $p->id, 'title' => $p->title, 'detail' => $p->detail, 'status' => $p->status,
                         // A proposal is actionable only when approving
                         // it applies a real rule change; staff-edit
@@ -1183,6 +1194,13 @@ class SettingsController extends Controller
             'instagram' => ['required', 'string', 'in:off,draft,auto,full_auto'],
             'comment' => ['required', 'string', 'in:off,draft,auto,full_auto'],
             'working_hours' => ['nullable', 'string', 'max:200'],
+            'business_hours' => ['sometimes', 'nullable', 'array'],
+            'tone' => ['sometimes', 'nullable', 'string', 'in:friendly,professional,short'],
+            'languages' => ['sometimes', 'nullable', 'array'],
+            'languages.*' => ['string', 'in:bn,banglish,en'],
+            'outside_hours_action' => ['sometimes', 'nullable', 'string', 'in:draft,holding_reply'],
+            'handoff_sla_minutes' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:1440'],
+            'ai_disclosure_enabled' => ['sometimes', 'boolean'],
         ]);
         $levels = [
             'facebook' => $data['facebook'], 'whatsapp' => $data['whatsapp'],
@@ -1200,6 +1218,45 @@ class SettingsController extends Controller
             unset($merged['panic']); // panic never lives in a shop row - global only
             $this->setLoggedBiz($request, $biz, "ai.{$biz}.autonomy", 'ai.autonomy', $merged);
             $this->setLoggedBiz($request, $biz, "ai.{$biz}.working_hours", 'ai.working_hours', (string) ($data['working_hours'] ?? ''));
+
+            if (\App\Services\Ai\SchemaGuard::hasTable('seller_settings')) {
+                $attrs = [
+                    'ai_mode' => $data['facebook'],
+                ];
+                if (\App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'channel_modes_json')) {
+                    $attrs['channel_modes_json'] = $levels;
+                }
+                if (array_key_exists('tone', $data) && $data['tone']) {
+                    $attrs['tone'] = $data['tone'];
+                }
+                if (array_key_exists('languages', $data) && is_array($data['languages']) && $data['languages'] !== []) {
+                    $attrs['languages_json'] = array_values(array_unique($data['languages']));
+                }
+                if (array_key_exists('outside_hours_action', $data) && $data['outside_hours_action']) {
+                    $attrs['outside_hours_action'] = $data['outside_hours_action'];
+                }
+                if (array_key_exists('handoff_sla_minutes', $data) && $data['handoff_sla_minutes'] !== null) {
+                    $attrs['handoff_sla_minutes'] = (int) $data['handoff_sla_minutes'];
+                }
+                if (array_key_exists('ai_disclosure_enabled', $data) && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'ai_disclosure_enabled')) {
+                    $attrs['ai_disclosure_enabled'] = (bool) $data['ai_disclosure_enabled'];
+                }
+                if (array_key_exists('business_hours', $data) && is_array($data['business_hours'])) {
+                    $cleanHours = ['timezone' => 'Asia/Dhaka'];
+                    foreach (['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as $day) {
+                        if (isset($data['business_hours'][$day]) && is_array($data['business_hours'][$day])) {
+                            $d = $data['business_hours'][$day];
+                            $cleanHours[$day] = [
+                                'open' => (bool) ($d['open'] ?? true),
+                                'start' => preg_match('/^\d{1,2}:\d{2}$/', (string) ($d['start'] ?? '')) ? (string) $d['start'] : '09:00',
+                                'end' => preg_match('/^\d{1,2}:\d{2}$/', (string) ($d['end'] ?? '')) ? (string) $d['end'] : '23:00',
+                            ];
+                        }
+                    }
+                    $attrs['business_hours_json'] = $cleanHours;
+                }
+                \App\Models\SellerSetting::updateOrCreate(['business_id' => $biz], $attrs);
+            }
         }
 
         return back()->with('success', __('AI Reply settings saved'));
@@ -1306,26 +1363,294 @@ class SettingsController extends Controller
     {
         $biz = $this->shopBiz($request);
         $data = $request->validate(['title' => ['required', 'string', 'max:160'], 'body' => ['required', 'string', 'max:4000']]);
-        \App\Models\KnowledgeEntry::create($data + ['business_id' => $biz]);
+        $entry = \App\Models\KnowledgeEntry::create($data + ['business_id' => $biz]);
+        $this->reindexKnowledgeSource($biz, 'knowledge_entry', (int) $entry->id, $entry);
 
         return back()->with('success', __('Knowledge added'));
     }
 
     public function updateKnowledge(Request $request, \App\Models\KnowledgeEntry $entry): RedirectResponse
     {
-        abort_unless((int) $entry->business_id === \App\Support\ShopContext::id($request), 403);
+        $biz = \App\Support\ShopContext::id($request);
+        abort_unless((int) $entry->business_id === $biz, 403);
         $data = $request->validate(['title' => ['required', 'string', 'max:160'], 'body' => ['required', 'string', 'max:4000']]);
         $entry->update($data);
+        $this->reindexKnowledgeSource($biz, 'knowledge_entry', (int) $entry->id, $entry->fresh());
 
         return back()->with('success', __('Knowledge saved'));
     }
 
     public function deleteKnowledge(Request $request, \App\Models\KnowledgeEntry $entry): RedirectResponse
     {
-        abort_unless((int) $entry->business_id === \App\Support\ShopContext::id($request), 403);
+        $biz = \App\Support\ShopContext::id($request);
+        abort_unless((int) $entry->business_id === $biz, 403);
+        $entryId = (int) $entry->id;
         $entry->delete();
+        $this->reindexKnowledgeSource($biz, 'knowledge_entry', $entryId, null);
 
         return back()->with('success', __('Knowledge deleted'));
+    }
+
+    /** Save structured policy (delivery, payment, return, exchange, warranty, sizing, cod) & re-index. */
+    public function savePolicy(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $data = $request->validate([
+            'type' => ['required', 'string', 'in:delivery,payment,return,exchange,warranty,sizing,cod'],
+            'title' => ['required', 'string', 'max:160'],
+            'content' => ['required', 'string', 'max:4000'],
+            'is_active' => ['sometimes', 'boolean'],
+            'inside_dhaka' => ['nullable', 'numeric', 'min:0', 'max:100000'],
+            'outside_dhaka' => ['nullable', 'numeric', 'min:0', 'max:100000'],
+            'free_delivery_min' => ['nullable', 'numeric', 'min:0', 'max:10000000'],
+        ]);
+
+        if (! \App\Services\Ai\SchemaGuard::hasTable('policies')) {
+            return back()->with('error', __('Policies table is not migrated yet.'));
+        }
+
+        $structured = null;
+        if ($data['type'] === 'delivery') {
+            $structured = array_filter([
+                'inside_dhaka' => isset($data['inside_dhaka']) && $data['inside_dhaka'] !== '' ? (float) $data['inside_dhaka'] : null,
+                'outside_dhaka' => isset($data['outside_dhaka']) && $data['outside_dhaka'] !== '' ? (float) $data['outside_dhaka'] : null,
+                'free_delivery_min' => isset($data['free_delivery_min']) && $data['free_delivery_min'] !== '' ? (float) $data['free_delivery_min'] : null,
+            ], fn ($v) => $v !== null);
+
+            if (isset($structured['inside_dhaka'])) {
+                $this->setLoggedBiz($request, $biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', $structured['inside_dhaka']);
+            }
+            if (isset($structured['outside_dhaka'])) {
+                $this->setLoggedBiz($request, $biz, "business.{$biz}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', $structured['outside_dhaka']);
+            }
+        }
+
+        $policy = \App\Models\Policy::updateOrCreate(
+            ['business_id' => $biz, 'type' => $data['type']],
+            [
+                'title' => trim($data['title']),
+                'content' => trim($data['content']),
+                'structured_json' => $structured,
+                'is_active' => array_key_exists('is_active', $data) ? (bool) $data['is_active'] : true,
+                'updated_by' => $request->user()?->id,
+            ],
+        );
+
+        $this->reindexKnowledgeSource($biz, 'policy', (int) $policy->id, $policy);
+        app(\App\Services\Ai\AiAuditService::class)->record(
+            action: 'policy_saved',
+            actor: $request->user(),
+            businessId: $biz,
+            targetType: 'policy',
+            targetId: (int) $policy->id,
+            to: $data['type'].': '.mb_substr(trim($data['content']), 0, 200, 'UTF-8'),
+        );
+
+        return back()->with('success', __('Policy saved'));
+    }
+
+    /** Map a Facebook/Instagram post or ad ID to a product in this shop. */
+    public function savePostMapping(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $data = $request->validate([
+            'post_id' => ['required', 'string', 'max:120'],
+            'product_id' => ['nullable', 'integer'],
+        ]);
+
+        $postId = trim($data['post_id']);
+        $productId = ! empty($data['product_id']) ? (int) $data['product_id'] : null;
+
+        if ($productId !== null) {
+            $product = \App\Models\Product::where('business_id', $biz)->find($productId);
+            abort_unless($product !== null, 403);
+        }
+
+        if (\App\Services\Ai\SchemaGuard::hasColumn('products', 'post_ids')) {
+            $allProducts = \App\Models\Product::where('business_id', $biz)->whereNotNull('post_ids')->get();
+            foreach ($allProducts as $p) {
+                $ids = array_values(array_filter(array_map('strval', (array) ($p->post_ids ?? [])), fn ($x) => $x !== $postId));
+                if (count($ids) !== count((array) ($p->post_ids ?? []))) {
+                    $p->post_ids = $ids;
+                    $p->save();
+                }
+            }
+            if ($productId !== null) {
+                $target = \App\Models\Product::where('business_id', $biz)->find($productId);
+                if ($target) {
+                    $ids = array_values(array_unique(array_merge(array_map('strval', (array) ($target->post_ids ?? [])), [$postId])));
+                    $target->post_ids = $ids;
+                    $target->save();
+                }
+            }
+        }
+
+        if (\App\Services\Ai\SchemaGuard::hasTable('context_sources')) {
+            $updated = \App\Models\ContextSource::forBusiness($biz)
+                ->where('external_ref', $postId)
+                ->update(['product_id' => $productId]);
+
+            if ($updated === 0 && $productId !== null) {
+                \App\Models\ContextSource::create([
+                    'business_id' => $biz,
+                    'conversation_id' => null,
+                    'source_type' => 'post',
+                    'external_ref' => $postId,
+                    'product_id' => $productId,
+                    'meta_json' => ['mapped_via' => 'settings_ui'],
+                    'captured_at' => now(),
+                ]);
+            }
+        }
+
+        return back()->with('success', $productId ? __('Post mapped to product') : __('Post mapping cleared'));
+    }
+
+    /** Persist server-side Dismiss on an AI rule proposal so it stays hidden after reload. */
+    public function dismissProposal(Request $request, \App\Models\AiRuleProposal $proposal): RedirectResponse
+    {
+        abort_unless((int) $proposal->business_id === \App\Support\ShopContext::id($request), 403);
+        if (\App\Services\Ai\SchemaGuard::hasColumn('ai_rule_proposals', 'dismissed_at')) {
+            $proposal->dismissed_at = now();
+        } else {
+            $proposal->status = 'dismissed';
+        }
+        $proposal->save();
+
+        return back()->with('success', __('Suggestion dismissed'));
+    }
+
+    private function reindexKnowledgeSource(int $biz, string $sourceType, int $sourceId, mixed $model): void
+    {
+        try {
+            if (! \App\Services\Ai\SchemaGuard::hasTable('knowledge_chunks')) {
+                return;
+            }
+            $indexer = app(\App\Services\Ai\Pipeline\KnowledgeIndexer::class);
+            if ($model === null) {
+                $indexer->deleteSourceChunks($biz, $sourceType, $sourceId);
+            } elseif ($sourceType === 'knowledge_entry' && $model instanceof \App\Models\KnowledgeEntry) {
+                $indexer->indexKnowledgeEntry($model, false);
+            } elseif ($sourceType === 'policy' && $model instanceof \App\Models\Policy) {
+                $indexer->indexPolicy($model, false);
+            }
+            \App\Jobs\Ai\ReindexSellerKnowledgeJob::dispatch($biz, $sourceType, $sourceId, true);
+        } catch (\Throwable) {
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private function sellerAiSettingsPayload(int $biz): array
+    {
+        $svc = app(\App\Services\Ai\SellerAiSettingsService::class);
+        $s = $svc->forBusiness($biz);
+        $defaultHours = [];
+        foreach (['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as $day) {
+            $defaultHours[$day] = ['open' => true, 'start' => '09:00', 'end' => '23:00'];
+        }
+        $storedHours = is_array($s->business_hours_json) ? $s->business_hours_json : [];
+        foreach (['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as $day) {
+            if (isset($storedHours[$day]) && is_array($storedHours[$day])) {
+                $defaultHours[$day] = [
+                    'open' => (bool) ($storedHours[$day]['open'] ?? true),
+                    'start' => (string) ($storedHours[$day]['start'] ?? '09:00'),
+                    'end' => (string) ($storedHours[$day]['end'] ?? '23:00'),
+                ];
+            }
+        }
+
+        return [
+            'ai_pipeline_mode' => $svc->rawPipelineMode($biz),
+            'effective_pipeline_mode' => $svc->pipelineMode($biz),
+            'force_legacy_all' => $svc->isForceLegacyAll(),
+            'tone' => (string) ($s->tone ?: 'friendly'),
+            'languages' => is_array($s->languages_json) && $s->languages_json !== [] ? array_values($s->languages_json) : ['bn', 'banglish', 'en'],
+            'business_hours' => $defaultHours,
+            'timezone' => 'Asia/Dhaka',
+            'outside_hours_action' => (string) ($s->outside_hours_action ?: 'draft'),
+            'handoff_sla_minutes' => (int) ($s->handoff_sla_minutes ?: 15),
+            'ai_disclosure_enabled' => \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'ai_disclosure_enabled')
+                ? (bool) ($s->ai_disclosure_enabled ?? false)
+                : false,
+            'daily_llm_cap' => \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'daily_llm_cap')
+                ? (int) ($s->daily_llm_cap ?? 0)
+                : 0,
+            'channel_modes' => \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'channel_modes_json')
+                ? (array) ($s->channel_modes_json ?? [])
+                : [],
+        ];
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function policiesPayload(int $biz): array
+    {
+        if (! \App\Services\Ai\SchemaGuard::hasTable('policies')) {
+            return [];
+        }
+
+        return \App\Models\Policy::forBusiness($biz)
+            ->orderBy('type')
+            ->get()
+            ->map(fn (\App\Models\Policy $p) => [
+                'id' => (int) $p->id,
+                'type' => (string) $p->type,
+                'title' => (string) $p->title,
+                'content' => (string) $p->content,
+                'structured_json' => (array) ($p->structured_json ?? []),
+                'is_active' => (bool) $p->is_active,
+            ])->all();
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function postMappingsPayload(int $biz): array
+    {
+        $rows = [];
+        $products = \App\Models\Product::where('business_id', $biz)->get(['id', 'name', 'sku'])->keyBy('id');
+
+        if (\App\Services\Ai\SchemaGuard::hasColumn('products', 'post_ids')) {
+            $mappedProds = \App\Models\Product::where('business_id', $biz)->whereNotNull('post_ids')->get(['id', 'name', 'post_ids']);
+            foreach ($mappedProds as $p) {
+                foreach ((array) ($p->post_ids ?? []) as $pid) {
+                    $pidStr = trim((string) $pid);
+                    if ($pidStr !== '') {
+                        $rows[$pidStr] = [
+                            'post_id' => $pidStr,
+                            'source_type' => 'post',
+                            'product_id' => (int) $p->id,
+                            'product_name' => (string) $p->name,
+                            'unmapped' => false,
+                            'last_seen' => null,
+                        ];
+                    }
+                }
+            }
+        }
+
+        if (\App\Services\Ai\SchemaGuard::hasTable('context_sources')) {
+            $sources = \App\Models\ContextSource::forBusiness($biz)
+                ->whereNotNull('external_ref')
+                ->whereIn('source_type', ['post', 'ad', 'comment', 'post_unmapped'])
+                ->latest('id')
+                ->limit(50)
+                ->get();
+            foreach ($sources as $s) {
+                $ref = trim((string) $s->external_ref);
+                if ($ref === '') {
+                    continue;
+                }
+                $prodId = $s->product_id ? (int) $s->product_id : ($rows[$ref]['product_id'] ?? null);
+                $rows[$ref] = [
+                    'post_id' => $ref,
+                    'source_type' => (string) $s->source_type,
+                    'product_id' => $prodId,
+                    'product_name' => $prodId ? ($products->get($prodId)?->name ?? '#'.$prodId) : null,
+                    'unmapped' => $prodId === null,
+                    'last_seen' => $s->captured_at ? \App\Support\DhakaTime::fmt($s->captured_at, 'd M, h:i A') : null,
+                ];
+            }
+        }
+
+        return array_values($rows);
     }
 
     /**

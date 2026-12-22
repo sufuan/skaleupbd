@@ -55,3 +55,13 @@ test('seller and view-as-seller search finds Facebook Page (Messenger) / Marketi
         }
     }
 });
+
+test('Phase 5: seller searches Policies & Post Mapping; admin-only Force Legacy stays hidden from sellers', () => {
+    const sellerIndex = buildSettingsSearchIndex({ mode: 'seller' });
+    const adminIndex = buildSettingsSearchIndex({ mode: 'platform_admin' });
+
+    assert.ok(searchSettingsIndex(sellerIndex, 'policies').some((h) => h.targetId === 'seller-ai-policies-card'));
+    assert.ok(searchSettingsIndex(sellerIndex, 'পোস্ট ম্যাপিং').some((h) => h.targetId === 'seller-ai-post-mapping-card'));
+    assert.equal(searchSettingsIndex(sellerIndex, 'force legacy').length, 0);
+    assert.ok(searchSettingsIndex(adminIndex, 'force legacy').some((h) => h.gid === 'platform_ai'));
+});

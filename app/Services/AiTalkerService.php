@@ -1082,17 +1082,63 @@ class AiTalkerService
         $channelsByBiz = Schema::hasTable('channel_connections')
             ? ChannelConnection::where('channel', 'facebook')->get()->keyBy('business_id')
             : collect();
+        $sellerSettingsByBiz = \App\Services\Ai\SchemaGuard::hasTable('seller_settings')
+            ? \App\Models\SellerSetting::all()->keyBy('business_id')
+            : collect();
+        $meterMonthByBiz = [];
+        $meterTodayByBiz = [];
+        if (\App\Services\Ai\SchemaGuard::hasTable('usage_meter')) {
+            $todayDhaka = now('Asia/Dhaka')->toDateString();
+            $monthStartDhaka = now('Asia/Dhaka')->startOfMonth()->toDateString();
+            foreach (\App\Models\UsageMeter::where('period_date', '>=', $monthStartDhaka)->get() as $um) {
+                $bid = (int) $um->business_id;
+                $meterMonthByBiz[$bid]['runs'] = ($meterMonthByBiz[$bid]['runs'] ?? 0) + (int) $um->ai_runs_count;
+                $meterMonthByBiz[$bid]['cost_bdt'] = ($meterMonthByBiz[$bid]['cost_bdt'] ?? 0.0) + (float) $um->cost_bdt;
+                $meterMonthByBiz[$bid]['cost_usd'] = ($meterMonthByBiz[$bid]['cost_usd'] ?? 0.0) + (float) $um->cost_usd;
+                if ($um->period_date && $um->period_date->toDateString() === $todayDhaka) {
+                    $meterTodayByBiz[$bid] = ($meterTodayByBiz[$bid] ?? 0) + (int) $um->ai_runs_count;
+                }
+            }
+        }
+        $aiRunsByBiz = \App\Services\Ai\SchemaGuard::hasTable('ai_runs')
+            ? \App\Models\AiRun::where('created_at', '>=', $monthStart)
+                ->selectRaw('business_id, COUNT(*) as cnt, SUM(cost_bdt) as cost_bdt')
+                ->groupBy('business_id')
+                ->get()
+                ->keyBy('business_id')
+            : collect();
 
-        $sellers = Business::orderBy('name')->get(['id', 'name', 'public_id', 'status'])->map(function (Business $b) use ($bySellerMap, $limitsByBiz, $channelsByBiz) {
+        $sellerSvc = app(\App\Services\Ai\SellerAiSettingsService::class);
+        $forceLegacyAll = $sellerSvc->isForceLegacyAll();
+        $hasShadowGenCol = \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'shadow_generate_replies');
+        $hasDailyCapCol = \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'daily_llm_cap');
+
+        $sellers = Business::orderBy('name')->get(['id', 'name', 'public_id', 'status'])->map(function (Business $b) use (
+            $bySellerMap, $limitsByBiz, $channelsByBiz, $sellerSettingsByBiz, $meterMonthByBiz, $meterTodayByBiz, $aiRunsByBiz, $forceLegacyAll, $hasShadowGenCol, $hasDailyCapCol
+        ) {
             $u = $bySellerMap[$b->id] ?? ['calls' => 0, 'conversations' => 0, 'tokens' => 0, 'cost_bdt' => 0.0, 'failures' => 0];
             $lim = $limitsByBiz->get($b->id);
             $ch = $channelsByBiz->get($b->id);
+            $ss = $sellerSettingsByBiz->get($b->id);
+            $rawMode = $ss && $ss->ai_pipeline_mode ? (string) $ss->ai_pipeline_mode : 'legacy';
+            $mRow = $meterMonthByBiz[$b->id] ?? ['runs' => 0, 'cost_bdt' => 0.0, 'cost_usd' => 0.0];
+            $runRow = $aiRunsByBiz->get($b->id);
 
             return [
                 'business_id' => (int) $b->id,
                 'name' => (string) $b->name,
                 'status' => (string) $b->status,
                 'ai_enabled' => $lim ? (bool) $lim->ai_enabled : true,
+                'pipeline_mode' => $rawMode,
+                'effective_pipeline_mode' => $forceLegacyAll ? 'legacy' : $rawMode,
+                'shadow_generate_replies' => $ss && $hasShadowGenCol ? (bool) ($ss->shadow_generate_replies ?? true) : true,
+                'daily_llm_cap' => $ss && $hasDailyCapCol ? (int) ($ss->daily_llm_cap ?? 0) : 0,
+                'meter_today_runs' => (int) ($meterTodayByBiz[$b->id] ?? 0),
+                'meter_month_runs' => (int) $mRow['runs'],
+                'meter_month_cost_bdt' => round((float) $mRow['cost_bdt'], 4),
+                'meter_month_cost_usd' => round((float) $mRow['cost_usd'], 6),
+                'ai_runs_count' => (int) ($runRow?->cnt ?? 0),
+                'ai_runs_cost_bdt' => round((float) ($runRow?->cost_bdt ?? 0), 4),
                 'monthly_conversation_limit' => $lim ? (int) $lim->monthly_conversation_limit : 0,
                 'monthly_cost_limit_bdt' => $lim ? (float) $lim->monthly_cost_limit_bdt : 0.0,
                 'over_limit_action' => $lim ? (string) $lim->over_limit_action : 'template',
@@ -1109,11 +1155,25 @@ class AiTalkerService
 
         $brokenTokens = array_values(array_filter($sellers, fn ($s) => $s['meta_status'] === 'error'));
 
+        $auditLogs = \App\Services\Ai\SchemaGuard::hasTable('ai_audit_logs')
+            ? \App\Models\AiAuditLog::latest('id')->limit(30)->get()->map(fn ($l) => [
+                'id' => (int) $l->id,
+                'business_id' => $l->business_id ? (int) $l->business_id : null,
+                'actor_name' => (string) ($l->actor_name ?: 'system'),
+                'action' => (string) $l->action,
+                'from_value' => $l->from_value,
+                'to_value' => $l->to_value,
+                'created_at' => $l->created_at ? \App\Support\DhakaTime::fmt($l->created_at, 'd M, h:i A') : null,
+            ])->all()
+            : [];
+
         return [
             'summary' => $summary,
             'by_model' => $byModel,
             'sellers' => $sellers,
             'broken_tokens' => $brokenTokens,
+            'force_legacy_all' => $forceLegacyAll,
+            'audit_logs' => $auditLogs,
         ];
     }
 

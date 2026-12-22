@@ -1424,9 +1424,53 @@ function RuleAddForm() {
 
 function AiReplyForm({ ai }) {
     const a = ai?.autonomy || {};
-    const form = useForm({ facebook: a.facebook || 'draft', whatsapp: a.whatsapp || 'draft', instagram: a.instagram || 'draft', comment: a.comment || 'draft', working_hours: ai?.working_hours || '' });
+    const ss = ai?.seller_settings || {};
+    const defaultDay = { open: true, start: '09:00', end: '23:00' };
+    const DAY_KEYS = [
+        ['sun', 'Sunday'],
+        ['mon', 'Monday'],
+        ['tue', 'Tuesday'],
+        ['wed', 'Wednesday'],
+        ['thu', 'Thursday'],
+        ['fri', 'Friday'],
+        ['sat', 'Saturday'],
+    ];
+    const initHours = {};
+    DAY_KEYS.forEach(([k]) => {
+        initHours[k] = ss.business_hours?.[k] ? { ...defaultDay, ...ss.business_hours[k] } : { ...defaultDay };
+    });
+
+    const form = useForm({
+        facebook: a.facebook || 'draft',
+        whatsapp: a.whatsapp || 'draft',
+        instagram: a.instagram || 'draft',
+        comment: a.comment || 'draft',
+        working_hours: ai?.working_hours || '',
+        business_hours: initHours,
+        tone: ss.tone || 'friendly',
+        languages: Array.isArray(ss.languages) && ss.languages.length ? ss.languages : ['bn', 'banglish', 'en'],
+        outside_hours_action: ss.outside_hours_action || 'draft',
+        handoff_sla_minutes: ss.handoff_sla_minutes ?? 15,
+        ai_disclosure_enabled: Boolean(ss.ai_disclosure_enabled),
+    });
+
     const MODES = [['off', 'Off'], ['draft', 'Draft only - AI writes, a human sends'], ['auto', 'Auto - simple answers sent by itself'], ['full_auto', 'Full auto - everything including bargaining']];
     const rows = [['facebook', 'Messenger'], ['whatsapp', 'WhatsApp'], ['instagram', 'Instagram'], ['comment', 'Comments']];
+    const LANGS = [['bn', 'Bangla (বাংলা)'], ['banglish', 'Banglish'], ['en', 'English']];
+
+    const toggleLang = (code) => {
+        const cur = form.data.languages || [];
+        const next = cur.includes(code) ? cur.filter((x) => x !== code) : [...cur, code];
+        if (next.length > 0) form.setData('languages', next);
+    };
+
+    const setDayField = (day, field, value) => {
+        form.setData('business_hours', {
+            ...form.data.business_hours,
+            [day]: { ...form.data.business_hours[day], [field]: value },
+        });
+    };
+
     return (
         <form onSubmit={(e) => { e.preventDefault(); form.post('/settings/ai-reply', { preserveScroll: true }); }}>
             <div className="card setx-card">
@@ -1440,8 +1484,83 @@ function AiReplyForm({ ai }) {
                         </select>
                     </div>
                 ))}
-                <div className="frow"><label className="fl">{t('Working Hours')}</label><input className="inp" value={form.data.working_hours} onChange={(e) => form.setData('working_hours', e.target.value)} /></div>
-                <div className="sm mut">{t('Outside working hours the AI only drafts. The first 7 days in Draft only is a recommendation, not a lock.')}</div>
+
+                <div className="setx-form2" style={{ marginTop: 12 }}>
+                    <div className="frow">
+                        <label className="fl">{t('Reply Tone')}</label>
+                        <select className="inp" value={form.data.tone} onChange={(e) => form.setData('tone', e.target.value)}>
+                            <option value="friendly">{t('Friendly')}</option>
+                            <option value="professional">{t('Professional')}</option>
+                            <option value="short">{t('Short & direct')}</option>
+                        </select>
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('Outside Business Hours Action')}</label>
+                        <select className="inp" value={form.data.outside_hours_action} onChange={(e) => form.setData('outside_hours_action', e.target.value)}>
+                            <option value="draft">{t('Save as draft for review')}</option>
+                            <option value="holding_reply">{t('Send polite outside-hours holding reply')}</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div className="setx-form2">
+                    <div className="frow">
+                        <label className="fl">{t('Handoff SLA (minutes)')}</label>
+                        <input className="inp" type="number" min="1" max="1440" value={form.data.handoff_sla_minutes} onChange={(e) => form.setData('handoff_sla_minutes', Number(e.target.value) || 15)} />
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('Allowed Languages')}</label>
+                        <div className="flex" style={{ gap: 12, flexWrap: 'wrap', paddingTop: 6 }}>
+                            {LANGS.map(([code, lbl]) => (
+                                <label key={code} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                                    <input type="checkbox" checked={(form.data.languages || []).includes(code)} onChange={() => toggleLang(code)} />
+                                    <span>{t(lbl)}</span>
+                                </label>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="conn-row" style={{ marginTop: 8 }}>
+                    <div style={{ flex: 1 }}>
+                        <div className="b">{t('Show AI disclosure on first reply')}</div>
+                        <div className="sm mut">{t('Optional short note on the first automated reply letting customers know an assistant is replying (off by default).')}</div>
+                    </div>
+                    <button
+                        type="button"
+                        className={`switch ${form.data.ai_disclosure_enabled ? 'on' : ''}`}
+                        aria-label={t('Show AI disclosure on first reply')}
+                        onClick={() => form.setData('ai_disclosure_enabled', !form.data.ai_disclosure_enabled)}
+                    />
+                </div>
+
+                <div className="rule-card" style={{ marginTop: 12 }}>
+                    <div className="b">{t('Business Hours (Timezone: Asia/Dhaka)')}</div>
+                    <div className="sm mut" style={{ marginBottom: 8 }}>{t('Set open days and hours for automated replies.')}</div>
+                    <div style={{ display: 'grid', gap: 6 }}>
+                        {DAY_KEYS.map(([dayKey, dayLabel]) => {
+                            const cfg = form.data.business_hours[dayKey] || defaultDay;
+                            return (
+                                <div key={dayKey} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                    <label style={{ width: 110, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+                                        <input type="checkbox" checked={Boolean(cfg.open)} onChange={(e) => setDayField(dayKey, 'open', e.target.checked)} />
+                                        <span>{t(dayLabel)}</span>
+                                    </label>
+                                    <input className="inp" type="time" style={{ maxWidth: 130 }} value={cfg.start} disabled={!cfg.open} onChange={(e) => setDayField(dayKey, 'start', e.target.value)} />
+                                    <span className="sm mut">–</span>
+                                    <input className="inp" type="time" style={{ maxWidth: 130 }} value={cfg.end} disabled={!cfg.open} onChange={(e) => setDayField(dayKey, 'end', e.target.value)} />
+                                    {!cfg.open && <span className="sm mut">{t('Closed')}</span>}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+
+                <div className="frow" style={{ marginTop: 10 }}>
+                    <label className="fl">{t('Legacy Working Hours (fallback text)')}</label>
+                    <input className="inp" value={form.data.working_hours} onChange={(e) => form.setData('working_hours', e.target.value)} />
+                </div>
+                <div className="sm mut">{t('Outside working hours the AI follows your selected outside-hours action. The first 7 days in Draft only is a recommendation, not a lock.')}</div>
                 <SaveBar />
             </div>
         </form>
@@ -1624,20 +1743,198 @@ function NegotiationForm({ ai }) {
     );
 }
 
+const POLICY_TYPES = [
+    ['delivery', 'Delivery Policy'],
+    ['payment', 'Payment Policy'],
+    ['return', 'Return Policy'],
+    ['exchange', 'Exchange Policy'],
+    ['warranty', 'Warranty Policy'],
+    ['sizing', 'Sizing Guide'],
+    ['cod', 'Cash on Delivery (COD)'],
+];
+
+function PolicyEditorCard({ ai }) {
+    const policies = ai?.policies || [];
+    const byType = {};
+    policies.forEach((p) => { byType[p.type] = p; });
+
+    const [activeType, setActiveType] = useState('delivery');
+    const current = byType[activeType] || null;
+
+    const form = useForm({
+        type: 'delivery',
+        title: current?.title || t('Delivery Policy'),
+        content: current?.content || '',
+        is_active: current ? Boolean(current.is_active) : true,
+        inside_dhaka: current?.structured_json?.inside_dhaka ?? '',
+        outside_dhaka: current?.structured_json?.outside_dhaka ?? '',
+        free_delivery_min: current?.structured_json?.free_delivery_min ?? '',
+    });
+
+    const selectType = (typeKey, defaultTitle) => {
+        setActiveType(typeKey);
+        const found = byType[typeKey] || null;
+        form.setData({
+            type: typeKey,
+            title: found?.title || t(defaultTitle),
+            content: found?.content || '',
+            is_active: found ? Boolean(found.is_active) : true,
+            inside_dhaka: found?.structured_json?.inside_dhaka ?? '',
+            outside_dhaka: found?.structured_json?.outside_dhaka ?? '',
+            free_delivery_min: found?.structured_json?.free_delivery_min ?? '',
+        });
+    };
+
+    return (
+        <div id="seller-ai-policies-card" className="card setx-card" style={{ marginBottom: 16 }}>
+            <h3>{t('Shop Policies')}</h3>
+            <div className="card-sub">{t('Structured shop policies the AI cites via live tools. Saving updates delivery tools and re-indexes knowledge automatically.')}</div>
+            <div className="setx-tabs" style={{ marginBottom: 12 }}>
+                {POLICY_TYPES.map(([key, lbl]) => (
+                    <button
+                        type="button"
+                        key={key}
+                        className={`setx-tab ${activeType === key ? 'act' : ''}`}
+                        onClick={() => selectType(key, lbl)}
+                    >
+                        {t(lbl)}{byType[key] ? ' ✓' : ''}
+                    </button>
+                ))}
+            </div>
+            <form onSubmit={(e) => { e.preventDefault(); form.post('/settings/ai-policies', { preserveScroll: true }); }} className="rule-card">
+                <div className="frow">
+                    <label className="fl">{t('Policy title')}</label>
+                    <input className="inp" value={form.data.title} onChange={(e) => form.setData('title', e.target.value)} required />
+                </div>
+                {activeType === 'delivery' && (
+                    <div className="setx-form2">
+                        <div className="frow">
+                            <label className="fl">{t('Inside Dhaka charge (৳)')}</label>
+                            <input className="inp" type="number" min="0" value={form.data.inside_dhaka} onChange={(e) => form.setData('inside_dhaka', e.target.value)} placeholder="60" />
+                        </div>
+                        <div className="frow">
+                            <label className="fl">{t('Outside Dhaka charge (৳)')}</label>
+                            <input className="inp" type="number" min="0" value={form.data.outside_dhaka} onChange={(e) => form.setData('outside_dhaka', e.target.value)} placeholder="120" />
+                        </div>
+                    </div>
+                )}
+                <div className="frow">
+                    <label className="fl">{t('Policy details')}</label>
+                    <textarea className="inp" rows="3" value={form.data.content} onChange={(e) => form.setData('content', e.target.value)} required placeholder={t('Write clear policy terms the AI should quote to customers...')} />
+                </div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={Boolean(form.data.is_active)} onChange={(e) => form.setData('is_active', e.target.checked)} />
+                    <span>{t('Active policy')}</span>
+                </label>
+                <SaveBar />
+            </form>
+        </div>
+    );
+}
+
+function PostMappingCard({ ai }) {
+    const mappings = ai?.post_mappings || [];
+    const products = ai?.products || [];
+    const addForm = useForm({ post_id: '', product_id: '' });
+
+    const saveMapping = (postId, productId) => {
+        router.post('/settings/ai-post-mappings', {
+            post_id: postId,
+            product_id: productId ? Number(productId) : null,
+        }, { preserveScroll: true });
+    };
+
+    return (
+        <div id="seller-ai-post-mapping-card" className="card setx-card" style={{ marginTop: 16 }}>
+            <h3>{t('Post-to-Product Mapping')}</h3>
+            <div className="card-sub">{t('Map Facebook/Instagram posts or ads to a product so DMs like "eta ache?" automatically know the exact product.')}</div>
+
+            {mappings.length > 0 ? (
+                <div style={{ overflowX: 'auto', marginBottom: 12 }}>
+                    <table className="tbl">
+                        <thead>
+                            <tr>
+                                <th>{t('Post / Ad ID')}</th>
+                                <th>{t('Status')}</th>
+                                <th>{t('Mapped Product')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {mappings.map((m) => (
+                                <tr key={m.post_id}>
+                                    <td><code className="sm">{m.post_id}</code>{m.last_seen && <div className="sm mut">{m.last_seen}</div>}</td>
+                                    <td>
+                                        <span className={`pill ${m.unmapped ? 'amber' : 'green'}`}>
+                                            {m.unmapped ? t('Unmapped') : t('Mapped')}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <select
+                                            className="inp"
+                                            value={m.product_id || ''}
+                                            onChange={(e) => saveMapping(m.post_id, e.target.value)}
+                                        >
+                                            <option value="">{t('Select product...')}</option>
+                                            {products.map((p) => (
+                                                <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>
+                                            ))}
+                                        </select>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            ) : (
+                <div className="sm mut" style={{ marginBottom: 12 }}>{t('No posts or ads detected yet. Add a post ID below or wait for a post DM.')}</div>
+            )}
+
+            <form
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    addForm.post('/settings/ai-post-mappings', { preserveScroll: true, onSuccess: () => addForm.reset() });
+                }}
+                className="rule-card"
+            >
+                <div className="setx-form2">
+                    <div className="frow">
+                        <label className="fl">{t('Post / Ad ID')}</label>
+                        <input className="inp" value={addForm.data.post_id} onChange={(e) => addForm.setData('post_id', e.target.value)} placeholder="e.g. post_123456" required />
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('Product')}</label>
+                        <select className="inp" value={addForm.data.product_id} onChange={(e) => addForm.setData('product_id', e.target.value)} required>
+                            <option value="">{t('Select product...')}</option>
+                            {products.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>
+                            ))}
+                        </select>
+                    </div>
+                </div>
+                <SaveBar />
+            </form>
+        </div>
+    );
+}
+
 function KnowledgeForm({ ai }) {
     const entries = ai?.knowledge || [];
     const add = useForm({ title: '', body: '' });
     return (
-        <div className="card setx-card">
-            <h3>{t('Knowledge')}</h3>
-            <div className="card-sub">{t('The AI reads these notes to build answers - if it is not here, the AI will not make it up')}</div>
-            {entries.map((e) => <KnowledgeRow key={e.id} entry={e} />)}
-            <form onSubmit={(ev) => { ev.preventDefault(); add.post('/settings/ai-knowledge', { preserveScroll: true, onSuccess: () => add.reset() }); }} className="rule-card">
-                <div className="frow"><label className="fl">{t('New note title')}</label><input className="inp" value={add.data.title} onChange={(e) => add.setData('title', e.target.value)} required /></div>
-                <div className="frow"><label className="fl">{t('Note')}</label><textarea className="inp" rows="3" value={add.data.body} onChange={(e) => add.setData('body', e.target.value)} required /></div>
-                <SaveBar />
-            </form>
-        </div>
+        <>
+            <PolicyEditorCard ai={ai} />
+            <div className="card setx-card">
+                <h3>{t('Knowledge')}</h3>
+                <div className="card-sub">{t('The AI reads these notes to build answers - indexed by full body on save.')}</div>
+                {entries.map((e) => <KnowledgeRow key={e.id} entry={e} />)}
+                <form onSubmit={(ev) => { ev.preventDefault(); add.post('/settings/ai-knowledge', { preserveScroll: true, onSuccess: () => add.reset() }); }} className="rule-card">
+                    <div className="frow"><label className="fl">{t('New note title')}</label><input className="inp" value={add.data.title} onChange={(e) => add.setData('title', e.target.value)} required /></div>
+                    <div className="frow"><label className="fl">{t('Note')}</label><textarea className="inp" rows="3" value={add.data.body} onChange={(e) => add.setData('body', e.target.value)} required /></div>
+                    <SaveBar />
+                </form>
+            </div>
+            <PostMappingCard ai={ai} />
+        </>
     );
 }
 

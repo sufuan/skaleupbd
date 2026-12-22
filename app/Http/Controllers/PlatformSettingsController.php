@@ -278,6 +278,106 @@ class PlatformSettingsController extends Controller
         return back()->with('success', __('Seller AI limit updated for :shop', ['shop' => $business->name]));
     }
 
+    /** Per-seller AI pipeline mode switch (legacy|shadow|ai_first) with mandatory confirmation & audit log. */
+    public function aiPipelineMode(Request $request, \App\Models\Business $business): RedirectResponse|JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'mode' => ['required', 'string', 'in:legacy,shadow,ai_first'],
+            'confirmed' => ['required', 'accepted'],
+        ]);
+
+        $svc = app(\App\Services\Ai\SellerAiSettingsService::class);
+        $row = $svc->setPipelineMode((int) $business->id, (string) $data['mode'], $request->user());
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => true, 'business_id' => $business->id, 'pipeline_mode' => $row->ai_pipeline_mode]);
+        }
+
+        return back()->with('success', __('Pipeline mode updated to :mode for :shop', ['mode' => $data['mode'], 'shop' => $business->name]));
+    }
+
+    /** Per-seller daily LLM budget cap & shadow-generation toggle (Platform Admin only). */
+    public function aiSellerControls(Request $request, \App\Models\Business $business): RedirectResponse|JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'daily_llm_cap' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:100000'],
+            'shadow_generate_replies' => ['sometimes', 'boolean'],
+        ]);
+
+        if (\App\Services\Ai\SchemaGuard::hasTable('seller_settings')) {
+            $existing = \App\Models\SellerSetting::forBusiness((int) $business->id)->first();
+            $attrs = [];
+            if (array_key_exists('daily_llm_cap', $data) && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'daily_llm_cap')) {
+                $oldCap = (int) ($existing?->daily_llm_cap ?? 0);
+                $newCap = max(0, (int) ($data['daily_llm_cap'] ?? 0));
+                $attrs['daily_llm_cap'] = $newCap;
+                $settingsSvc = app(\App\Services\SettingsService::class);
+                $beh = (array) $settingsSvc->bizGet((int) $business->id, "ai.{$business->id}.behavior", 'ai.behavior', []);
+                $beh['daily_llm_cap'] = $newCap;
+                $settingsSvc->set("ai.{$business->id}.behavior", $beh, $request->user()?->id);
+                if ($oldCap !== $newCap) {
+                    app(\App\Services\Ai\AiAuditService::class)->record(
+                        action: 'daily_cap_changed',
+                        actor: $request->user(),
+                        businessId: (int) $business->id,
+                        targetType: 'business',
+                        targetId: (int) $business->id,
+                        from: $oldCap,
+                        to: $newCap,
+                    );
+                }
+            }
+            if (array_key_exists('shadow_generate_replies', $data) && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'shadow_generate_replies')) {
+                $oldSh = (bool) ($existing?->shadow_generate_replies ?? true);
+                $newSh = (bool) $data['shadow_generate_replies'];
+                $attrs['shadow_generate_replies'] = $newSh;
+                if ($oldSh !== $newSh) {
+                    app(\App\Services\Ai\AiAuditService::class)->record(
+                        action: 'shadow_gen_toggled',
+                        actor: $request->user(),
+                        businessId: (int) $business->id,
+                        targetType: 'business',
+                        targetId: (int) $business->id,
+                        from: $oldSh ? 'on' : 'off',
+                        to: $newSh ? 'on' : 'off',
+                    );
+                }
+            }
+            if ($attrs !== []) {
+                \App\Models\SellerSetting::updateOrCreate(['business_id' => $business->id], $attrs);
+            }
+        }
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => true]);
+        }
+
+        return back()->with('success', __('Seller AI controls updated for :shop', ['shop' => $business->name]));
+    }
+
+    /** Global emergency switch: "Force legacy for all shops" — takes effect within ONE request + audit log. */
+    public function aiForceLegacy(Request $request): RedirectResponse|JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'enabled' => ['required', 'boolean'],
+            'confirmed' => ['required', 'accepted'],
+        ]);
+
+        $svc = app(\App\Services\Ai\SellerAiSettingsService::class);
+        $enabled = $svc->setForceLegacyAll((bool) $data['enabled'], $request->user());
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => true, 'force_legacy_all' => $enabled]);
+        }
+
+        return back()->with('success', $enabled
+            ? __('Emergency override ON: all shops forced to legacy pipeline immediately.')
+            : __('Emergency override OFF: shops resumed their configured pipeline mode.'));
+    }
+
     /** Admin dry-run test message against any seller's live shop rules & AI engine (never dispatches to Meta). */
     public function aiIntegrationTestMessage(Request $request): JsonResponse|RedirectResponse
     {
