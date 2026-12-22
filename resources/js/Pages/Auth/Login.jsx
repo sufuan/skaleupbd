@@ -37,6 +37,9 @@ export default function Login({
         errors,
     });
 
+    const isDevHost = ['localhost', '127.0.0.1', 'simulation.scalenowbd.com'].includes(window.location.hostname);
+    const fillDevLogin = (email) => setData((d) => ({ ...d, email, password: 'password' }));
+
     const submit = (e) => {
         e.preventDefault();
         post(route('login'), { onFinish: () => reset('password') });
@@ -141,6 +144,13 @@ export default function Login({
                     <span>{t('Log in')}</span>
                 </button>
             </form>
+
+            {isDevHost && (
+                <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
+                    <button type="button" className="sn-auth-submit" style={{ flex: 1 }} onClick={() => fillDevLogin('platform@skaleup.test')}>Login as Admin</button>
+                    <button type="button" className="sn-auth-submit" style={{ flex: 1 }} onClick={() => fillDevLogin('admin@skaleup.test')}>Login as Seller</button>
+                </div>
+            )}
 
             <p className="sn-auth-foot">
                 {t('New to Scalenow Bd?')}{' '}
