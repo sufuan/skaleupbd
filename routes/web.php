@@ -449,10 +449,10 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/messages/drafts/{message}/approve', [\App\Http\Controllers\MessagesController::class, 'approveDraft'])->name('messages.drafts.approve');
     Route::post('/messages/drafts/{message}/reject', [\App\Http\Controllers\MessagesController::class, 'rejectDraft'])->name('messages.drafts.reject');
     Route::get('/messages/activity', [\App\Http\Controllers\MessagesController::class, 'activity'])->name('messages.activity');
-    Route::post('/messages/activity/{activity}/correct', [\App\Http\Controllers\MessagesController::class, 'correctActivity'])->name('messages.activity.correct');
+    Route::post('/messages/activity/{activity}/correct', [\App\Http\Controllers\MessagesController::class, 'correctActivity'])->middleware('throttle:ai-interactive')->name('messages.activity.correct');
     Route::get('/messages/comments', [\App\Http\Controllers\CommentsController::class, 'index'])->name('messages.comments');
     Route::post('/messages/comments/{comment}/reply', [\App\Http\Controllers\CommentsController::class, 'reply'])->name('messages.comments.reply');
-    Route::post('/messages/comments/{comment}/ai-draft', [\App\Http\Controllers\CommentsController::class, 'aiDraft'])->name('messages.comments.aiDraft');
+    Route::post('/messages/comments/{comment}/ai-draft', [\App\Http\Controllers\CommentsController::class, 'aiDraft'])->middleware('throttle:ai-interactive')->name('messages.comments.aiDraft');
     Route::post('/messages/comments/{comment}/private-reply', [\App\Http\Controllers\CommentsController::class, 'privateReply'])->name('messages.comments.private');
     Route::post('/messages/comments/{comment}/like', [\App\Http\Controllers\CommentsController::class, 'like'])->name('messages.comments.like');
     Route::post('/messages/comments/{comment}/hide', [\App\Http\Controllers\CommentsController::class, 'hide'])->name('messages.comments.hide');
@@ -469,7 +469,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/ai-reply', [SettingsController::class, 'updateAiReply'])->name('settings.aiReply');
     Route::post('/settings/ai-negotiation', [SettingsController::class, 'updateAiNegotiation'])->name('settings.aiNegotiation');
     Route::post('/settings/ai-talker', [SettingsController::class, 'updateAiTalker'])->name('settings.aiTalker');
-    Route::post('/settings/ai-talker/test', [SettingsController::class, 'testAiTalker'])->name('settings.aiTalker.test');
+    Route::post('/settings/ai-talker/test', [SettingsController::class, 'testAiTalker'])->middleware('throttle:ai-interactive')->name('settings.aiTalker.test');
     Route::post('/settings/ai-behavior', [SettingsController::class, 'updateAiBehavior'])->name('settings.aiBehavior');
     Route::post('/settings/ai-knowledge', [SettingsController::class, 'storeKnowledge'])->name('settings.aiKnowledge.store');
     Route::patch('/settings/ai-knowledge/{entry}', [SettingsController::class, 'updateKnowledge'])->name('settings.aiKnowledge.update');
@@ -477,9 +477,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/ai-training/rules', [SettingsController::class, 'storeShopRule'])->name('settings.aiTraining.rules.store');
     Route::delete('/settings/ai-training/rules/{index}', [SettingsController::class, 'deleteShopRule'])->whereNumber('index')->name('settings.aiTraining.rules.destroy');
     Route::post('/settings/ai-training/profile', [SettingsController::class, 'updateTrainingProfile'])->name('settings.aiTraining.profile');
-    Route::post('/settings/ai-training/test', [SettingsController::class, 'testTraining'])->name('settings.aiTraining.test');
+    Route::post('/settings/ai-training/test', [SettingsController::class, 'testTraining'])->middleware('throttle:ai-interactive')->name('settings.aiTraining.test');
     Route::post('/settings/ai-training/teach', [SettingsController::class, 'teachTraining'])->name('settings.aiTraining.teach');
-    Route::post('/settings/ai-training/learn', [SettingsController::class, 'learnFromChats'])->name('settings.aiTraining.learn');
+    Route::post('/settings/ai-training/learn', [SettingsController::class, 'learnFromChats'])->middleware('throttle:ai-interactive')->name('settings.aiTraining.learn');
     Route::post('/settings/ai-training/suggestions/{index}/approve', [SettingsController::class, 'approveSuggestion'])->whereNumber('index')->name('settings.aiTraining.suggestions.approve');
     Route::post('/settings/ai-training/suggestions/{index}/reject', [SettingsController::class, 'rejectSuggestion'])->whereNumber('index')->name('settings.aiTraining.suggestions.reject');
     Route::post('/settings/ai-proposals/{proposal}/approve', [SettingsController::class, 'approveProposal'])->name('settings.aiProposals.approve');
@@ -565,9 +565,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/ai-limits', [\App\Http\Controllers\PlatformSettingsController::class, 'aiLimits'])->name('platform.settings.aiLimits');
     Route::get('/admin/ai-integration', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationPage'])->name('platform.aiIntegration');
     Route::post('/admin/settings/ai-integration', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegration'])->name('platform.settings.aiIntegration');
-    Route::post('/admin/settings/ai-integration/test', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTest'])->name('platform.settings.aiIntegration.test');
+    Route::post('/admin/settings/ai-integration/test', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTest'])->middleware('throttle:ai-interactive')->name('platform.settings.aiIntegration.test');
     Route::post('/admin/settings/ai-integration/seller/{business}', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationSeller'])->name('platform.settings.aiIntegration.seller');
-    Route::post('/admin/settings/ai-integration/test-message', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTestMessage'])->name('platform.settings.aiIntegration.testMessage');
+    Route::post('/admin/settings/ai-integration/test-message', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTestMessage'])->middleware('throttle:ai-interactive')->name('platform.settings.aiIntegration.testMessage');
     // Zernio transport (platform admin only): encrypted key/secret + account-to-shop mapping.
     Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->name('platform.settings.zernio');
     Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->name('platform.settings.zernio.mapping');
@@ -722,12 +722,12 @@ Route::post('/api/external/v1/stock/check', [\App\Http\Controllers\Integrations\
 // the one WooCommerceConnectService registers on the seller's site.
 Route::post('/api/webhooks/woo/{token}/{type}/{event}', [\App\Http\Controllers\Integrations\WooWebhookController::class, 'receive'])->name('api.webhooks.woocommerce');
 Route::post('/api/webhooks/woo-auth', [\App\Http\Controllers\Integrations\WooAuthCallbackController::class, 'receive'])->name('api.webhooks.woo-auth');
-Route::get('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'verify'])->name('api.webhooks.meta.verify');
-Route::post('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'receive'])->name('api.webhooks.meta');
+Route::get('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'verify'])->middleware('throttle:webhooks-meta')->name('api.webhooks.meta.verify');
+Route::post('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'receive'])->middleware('throttle:webhooks-meta')->name('api.webhooks.meta');
 // Zernio v1 webhook (message.received + comment.received): HMAC
 // verified fail-closed inside when a secret is saved; Zernio is only
 // the transport, the Rule Brain writes every reply.
-Route::post('/api/webhooks/zernio', [\App\Http\Controllers\ZernioWebhookController::class, 'receive'])->name('api.webhooks.zernio');
+Route::post('/api/webhooks/zernio', [\App\Http\Controllers\ZernioWebhookController::class, 'receive'])->middleware('throttle:webhooks-zernio')->name('api.webhooks.zernio');
 Route::post('/api/webhooks/steadfast/dm/{method}', [WebhookController::class, 'steadfast'])->name('api.webhooks.steadfast');
 Route::post('/api/webhooks/pathao/dm/{method}', [WebhookController::class, 'pathao'])->name('api.webhooks.pathao');
 Route::post('/api/webhooks/carrybee/dm/{method}', [WebhookController::class, 'carrybee'])->name('api.webhooks.carrybee');

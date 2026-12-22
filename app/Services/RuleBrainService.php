@@ -4744,7 +4744,7 @@ class RuleBrainService
         // call end to end, and processPendingLocked additionally CLAIMS
         // the burst before doing the slow work, so even a lock that
         // expires mid-flight cannot produce a second reply.
-        $lock = Cache::store('file')->lock('ai-pending-' . $conversation->id, 120);
+        $lock = Cache::lock('ai-pending-' . $conversation->id, 120);
         if (! $lock->acquire()) {
             return null;
         }

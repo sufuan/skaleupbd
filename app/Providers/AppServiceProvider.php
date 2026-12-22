@@ -49,6 +49,24 @@ class AppServiceProvider extends ServiceProvider
                 : Limit::perMinute(60)->by('ip:'.$request->ip());
         });
 
+        // Inbound messaging webhooks (Meta & Zernio): generous ceiling
+        // for legitimate traffic bursts while blocking flood attacks.
+        RateLimiter::for('webhooks-meta', function (Request $request) {
+            return Limit::perMinute(300)->by('webhooks-meta:'.$request->ip());
+        });
+
+        RateLimiter::for('webhooks-zernio', function (Request $request) {
+            return Limit::perMinute(300)->by('webhooks-zernio:'.$request->ip());
+        });
+
+        // Interactive AI endpoints (test/learn/draft/correct): prevents
+        // runaway loops or abuse of paid LLM API calls per signed-in actor.
+        RateLimiter::for('ai-interactive', function (Request $request) {
+            $actor = $request->user()?->id ? 'user:'.$request->user()->id : 'ip:'.$request->ip();
+
+            return Limit::perMinute(30)->by('ai-interactive:'.$actor);
+        });
+
         // Website integration: order status changes fan out to the
         // seller's own website (custom-site webhook + WooCommerce
         // write-back). Both observers only queue jobs; they never send

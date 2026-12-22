@@ -49,6 +49,10 @@ class ZernioWebhookController extends Controller
             if (! hash_equals(hash_hmac('sha256', $request->getContent(), $secret), $given)) {
                 return response()->json(['ok' => false, 'error' => 'Bad signature'], 403);
             }
+        } elseif (app()->environment('production')) {
+            Log::error('Zernio webhook rejected in production: no webhook secret configured');
+
+            return response()->json(['ok' => false, 'error' => 'Webhook secret not configured'], 403);
         } else {
             Log::warning('Zernio webhook received with no webhook secret saved - signature not verified');
         }
@@ -120,7 +124,7 @@ class ZernioWebhookController extends Controller
         // like the Meta mid lock.
         $externalId = (string) ($message['id'] ?? $payload['id'] ?? '');
         if ($externalId !== '') {
-            $lock = \Illuminate\Support\Facades\Cache::store('file')->lock('zernio-msg-' . sha1($externalId), 60);
+            $lock = \Illuminate\Support\Facades\Cache::lock('zernio-msg-' . sha1($externalId), 60);
             if (! $lock->acquire()) {
                 return;
             }
