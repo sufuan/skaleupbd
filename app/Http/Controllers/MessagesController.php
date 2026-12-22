@@ -221,6 +221,7 @@ class MessagesController extends Controller
             $selected = [
                 'id' => $sel->id,
                 'customer_name' => $sel->customer_name,
+                'customer_avatar' => $this->conversationAvatar($sel),
                 'channel' => $sel->channel,
                 'customer_phone' => $sel->customer_phone,
                 'customer_address' => $sel->customer_address,
@@ -362,7 +363,7 @@ class MessagesController extends Controller
             $hoff = $activeHandoffsByConv->get($c->id);
 
             return [
-                'id' => $c->id, 'customer_name' => $c->customer_name, 'channel' => $c->channel,
+                'id' => $c->id, 'customer_name' => $c->customer_name, 'customer_avatar' => $this->conversationAvatar($c), 'channel' => $c->channel,
                 'phone' => $c->customer_phone, 'customer_phone' => $c->customer_phone,
                 'product_name' => $lp?->name, 'product_sku' => $lp?->sku,
                 'order_taken' => ! empty(($c->state_data ?? [])['last_order_id']) || ($phone !== '' && isset($chatPhones[$phone])),
@@ -1211,5 +1212,20 @@ class MessagesController extends Controller
                     })->all();
             })(),
         ]);
+    }
+
+    private function conversationAvatar(Conversation $c): ?string
+    {
+        $state = is_array($c->state_data) ? $c->state_data : [];
+        $local = trim((string) ($state['customer_avatar_local'] ?? ''));
+        if ($local !== '' && str_starts_with($local, '/storage/')) {
+            $rel = substr($local, strlen('/storage/'));
+            if (\Illuminate\Support\Facades\Storage::disk('public')->exists($rel)) {
+                return $local;
+            }
+        }
+        $remote = trim((string) ($state['customer_avatar'] ?? ''));
+
+        return $remote !== '' ? $remote : null;
     }
 }

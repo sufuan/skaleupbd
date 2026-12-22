@@ -6,8 +6,8 @@
  */
 return [
     'debounce' => [
-        'default_seconds' => 6,
-        'min_seconds' => 5,
+        'default_seconds' => 3,
+        'min_seconds' => 2,
         'max_seconds' => 10,
         'recent_human_reply_minutes' => 10,
     ],

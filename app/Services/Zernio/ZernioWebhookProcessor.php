@@ -389,12 +389,26 @@ class ZernioWebhookProcessor
         if ($text === '' && $attachment === null) {
             return;
         }
+        $profile = $this->extractCustomerProfile($payload, $message);
         $conv = Conversation::firstOrCreate(
             ['business_id' => $biz, 'channel' => $channel, 'external_id' => $senderId],
-            ['customer_name' => (string) ($message['sender']['name'] ?? 'Messenger user'), 'channel_connection_id' => $conn->id],
+            ['customer_name' => $profile['name'] ?? 'Messenger user', 'channel_connection_id' => $conn->id],
         );
 
         $state = (array) ($conv->state_data ?? []);
+        if ($profile['name'] !== null && ($conv->customer_name === '' || strcasecmp((string) $conv->customer_name, 'Messenger user') === 0 || $conv->customer_name !== $profile['name'])) {
+            $conv->customer_name = $profile['name'];
+        }
+        if ($profile['avatar'] !== null) {
+            $prevUrl = (string) ($state['customer_avatar'] ?? '');
+            $state['customer_avatar'] = $profile['avatar'];
+            if ($prevUrl !== $profile['avatar'] || empty($state['customer_avatar_local'])) {
+                $localPath = $this->cacheAvatarLocally($biz, (int) $conv->id, $profile['avatar']);
+                if ($localPath !== null) {
+                    $state['customer_avatar_local'] = $localPath;
+                }
+            }
+        }
         $conversationId = (string) ($message['conversationId'] ?? $payload['conversation']['id'] ?? '');
         if ($conversationId !== '') {
             $state['zernio_conversation_id'] = $conversationId;
@@ -469,10 +483,15 @@ class ZernioWebhookProcessor
             return 'ignored';
         }
 
+        $profile = $this->extractCustomerProfile($payload, []);
         $conv = Conversation::firstOrCreate(
             ['business_id' => $biz, 'channel' => $this->channel($payload), 'external_id' => $senderId],
-            ['customer_name' => (string) ($payload['sender']['name'] ?? 'Messenger user'), 'channel_connection_id' => $conn->id],
+            ['customer_name' => $profile['name'] ?? 'Messenger user', 'channel_connection_id' => $conn->id],
         );
+        if ($profile['name'] !== null && (strcasecmp((string) $conv->customer_name, 'Messenger user') === 0 || $conv->customer_name === '')) {
+            $conv->customer_name = $profile['name'];
+            $conv->save();
+        }
 
         $adId = trim((string) ($referral['ad_id'] ?? ''));
         $postId = trim((string) ($referral['ads_context_data']['post_id'] ?? ''));
@@ -556,5 +575,70 @@ class ZernioWebhookProcessor
         $behavior = (array) $this->settings->bizGet($biz, "ai.{$biz}.behavior", 'ai.behavior', []);
 
         return max(0, (int) ($behavior['debounce_seconds'] ?? 0));
+    }
+
+    /**
+     * Extract customer real Facebook name and profile picture from Zernio webhook payloads.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $message
+     * @return array{name: ?string, avatar: ?string}
+     */
+    private function extractCustomerProfile(array $payload, array $message): array
+    {
+        $nameCandidates = [
+            $message['sender']['name'] ?? null,
+            $payload['conversation']['participantName'] ?? null,
+            $payload['sender']['name'] ?? null,
+            $payload['contact']['name'] ?? null,
+        ];
+        $name = null;
+        foreach ($nameCandidates as $cand) {
+            $s = trim((string) $cand);
+            if ($s !== '' && strcasecmp($s, 'Messenger user') !== 0 && strcasecmp($s, 'Facebook user') !== 0) {
+                $name = $s;
+                break;
+            }
+        }
+
+        $avatarCandidates = [
+            $message['sender']['picture'] ?? null,
+            $payload['conversation']['participantPicture'] ?? null,
+            $message['sender']['avatar'] ?? null,
+            $payload['sender']['picture'] ?? null,
+            $payload['contact']['picture'] ?? null,
+        ];
+        $avatar = null;
+        foreach ($avatarCandidates as $cand) {
+            $u = trim((string) $cand);
+            if ($u !== '' && (str_starts_with($u, 'https://') || str_starts_with($u, 'http://'))) {
+                $avatar = $u;
+                break;
+            }
+        }
+
+        return ['name' => $name, 'avatar' => $avatar];
+    }
+
+    private function cacheAvatarLocally(int $biz, int $conversationId, string $url): ?string
+    {
+        try {
+            $resp = \Illuminate\Support\Facades\Http::timeout(4)->get($url);
+            if (! $resp->successful()) {
+                return null;
+            }
+            $bytes = $resp->body();
+            if ($bytes === '' || strlen($bytes) > 512 * 1024) {
+                return null;
+            }
+            $ct = strtolower((string) $resp->header('Content-Type', ''));
+            $ext = str_contains($ct, 'png') ? 'png' : (str_contains($ct, 'webp') ? 'webp' : 'jpg');
+            $rel = "chat-avatars/{$biz}/conv-{$conversationId}.{$ext}";
+            \Illuminate\Support\Facades\Storage::disk('public')->put($rel, $bytes);
+
+            return '/storage/'.$rel;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }

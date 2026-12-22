@@ -113,4 +113,145 @@ class AiBudgetAndHumanToneTest extends TestCase
         $this->assertNotEmpty($pv->sha256);
         $this->assertStringContainsString('Human Bangladeshi Chat Style', $pv->body);
     }
+
+    public function test_admin_and_seller_ai_reply_auto_mode_persists_across_reload(): void
+    {
+        $biz = Business::create(['name' => 'Demo Shop', 'public_id' => 'demo-auto-'.uniqid()]);
+        \App\Models\Storefront::create([
+            'business_id' => $biz->id,
+            'subdomain' => 'demo-auto-'.uniqid(),
+            'status' => 'published',
+            'published_at' => now(),
+        ]);
+        $admin = \App\Models\User::factory()->create([
+            'business_id' => null,
+            'is_platform_admin' => true,
+        ]);
+        $seller = \App\Models\User::factory()->create([
+            'business_id' => $biz->id,
+            'is_owner' => true,
+            'is_platform_admin' => false,
+            'role' => 'admin',
+            'email_verified_at' => now(),
+        ]);
+
+        // Seed stale outside_hours_action = 'auto' to ensure save does not silently fail validation
+        \App\Models\SellerSetting::create([
+            'business_id' => $biz->id,
+            'ai_pipeline_mode' => 'ai_first',
+            'ai_mode' => 'draft',
+            'channel_modes_json' => ['facebook' => 'draft', 'whatsapp' => 'draft', 'instagram' => 'draft', 'comment' => 'draft'],
+            'outside_hours_action' => 'auto',
+        ]);
+
+        // 1. Seller saves Messenger = auto
+        $res = $this->actingAs($seller)->post('/settings/ai-reply', [
+            'facebook' => 'auto',
+            'whatsapp' => 'draft',
+            'instagram' => 'draft',
+            'comment' => 'auto',
+            'outside_hours_action' => 'draft',
+            'tone' => 'friendly',
+            'languages' => ['bn', 'banglish', 'en'],
+            'handoff_sla_minutes' => 15,
+            'ai_disclosure_enabled' => false,
+        ]);
+
+        $res->assertRedirect();
+        $res->assertSessionHas('success');
+        $res->assertSessionHasNoErrors();
+
+        $ss = \App\Models\SellerSetting::where('business_id', $biz->id)->first();
+        $this->assertSame('auto', $ss->ai_mode);
+        $this->assertSame('auto', $ss->channel_modes_json['facebook']);
+
+        $page = $this->actingAs($seller)->get('/settings?tab=ai');
+        $page->assertOk();
+        $page->assertInertia(fn ($p) => $p
+            ->where('ai.autonomy.facebook', 'auto')
+            ->where('ai.seller_settings.channel_modes.facebook', 'auto')
+        );
+
+        // 2. Platform admin (outside view-as) saves Messenger = auto -> persists across reload
+        $resAdmin = $this->actingAs($admin)->post('/settings/ai-reply', [
+            'facebook' => 'auto',
+            'whatsapp' => 'draft',
+            'instagram' => 'draft',
+            'comment' => 'auto',
+            'outside_hours_action' => 'draft',
+            'tone' => 'friendly',
+            'languages' => ['bn', 'banglish', 'en'],
+            'handoff_sla_minutes' => 15,
+            'ai_disclosure_enabled' => false,
+        ]);
+        $resAdmin->assertRedirect();
+        $resAdmin->assertSessionHas('success');
+        $resAdmin->assertSessionHasNoErrors();
+
+        $pageAdmin = $this->actingAs($admin)->get('/settings?tab=ai');
+        $pageAdmin->assertOk();
+        $pageAdmin->assertInertia(fn ($p) => $p
+            ->where('ai.autonomy.facebook', 'auto')
+            ->where('ai.seller_settings.channel_modes.facebook', 'auto')
+        );
+    }
+
+    public function test_zernio_webhook_updates_existing_messenger_user_name_and_avatar(): void
+    {
+        $biz = Business::create(['name' => 'Avatar Shop', 'public_id' => 'avatar-'.uniqid()]);
+        $conn = \App\Models\ChannelConnection::create([
+            'business_id' => $biz->id,
+            'channel' => 'zernio',
+            'external_id' => 'acc_123',
+            'display_name' => 'Test Page',
+            'status' => 'connected',
+            'meta' => ['page_id' => 'page_123'],
+        ]);
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid_999',
+            'customer_name' => 'Messenger user',
+            'channel_connection_id' => $conn->id,
+        ]);
+
+        \Illuminate\Support\Facades\Http::fake([
+            'https://example.com/*' => \Illuminate\Support\Facades\Http::response('', 404),
+        ]);
+
+        $ev = \App\Models\WebhookEvent::create([
+            'provider' => 'zernio',
+            'event_id' => 'ev_name_1',
+            'event_type' => 'message.received',
+            'status' => 'pending',
+            'payload_enc' => [
+                'id' => 'ev_name_1',
+                'event' => 'message.received',
+                'account' => ['id' => 'acc_123', 'platform' => 'facebook'],
+                'conversation' => [
+                    'id' => 'zconv_1',
+                    'participantId' => 'psid_999',
+                    'participantName' => 'K M Abu Sufian',
+                    'participantPicture' => 'https://example.com/pic.jpg',
+                ],
+                'message' => [
+                    'id' => 'm_name_1',
+                    'direction' => 'incoming',
+                    'text' => 'Hi',
+                    'sender' => [
+                        'id' => 'psid_999',
+                        'name' => 'K M Abu Sufian',
+                        'picture' => 'https://example.com/pic.jpg',
+                    ],
+                ],
+            ],
+            'received_at' => now(),
+        ]);
+
+        app(\App\Services\Zernio\ZernioWebhookProcessor::class)->process($ev);
+
+        $conv->refresh();
+        $this->assertSame('K M Abu Sufian', $conv->customer_name);
+        $this->assertSame('https://example.com/pic.jpg', $conv->state_data['customer_avatar'] ?? null);
+    }
 }

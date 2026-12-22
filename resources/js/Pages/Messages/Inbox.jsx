@@ -49,6 +49,43 @@ import {
 } from './messagesHelpers';
 import { confirmDialog } from '@/lib/confirm';
 
+function CustomerAvatar({ name, src, size = 28 }) {
+    const [broken, setBroken] = useState(false);
+    useEffect(() => { setBroken(false); }, [src]);
+    const initials = String(name || '?').trim().slice(0, 1).toUpperCase() || '?';
+    if (src && !broken) {
+        return (
+            <img
+                src={src}
+                alt={name || 'Customer'}
+                referrerPolicy="no-referrer"
+                onError={() => setBroken(true)}
+                style={{ width: size, height: size, borderRadius: '9999px', objectFit: 'cover', flexShrink: 0 }}
+            />
+        );
+    }
+    return (
+        <span
+            aria-hidden="true"
+            style={{
+                width: size,
+                height: size,
+                borderRadius: '9999px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: Math.max(11, Math.round(size * 0.42)),
+                fontWeight: 700,
+                background: 'var(--acc-bg, rgba(99,102,241,0.12))',
+                color: 'var(--acc-ink, var(--ink))',
+                flexShrink: 0,
+            }}
+        >
+            {initials}
+        </span>
+    );
+}
+
 const CH = {
     facebook: { label: 'Messenger', tone: 'info', avatar: '#411550' },
     whatsapp: { label: 'WhatsApp', tone: 'ok', avatar: '#065f46' },
@@ -743,7 +780,10 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                         className={`msg-conv-row ${isSel ? 'is-sel' : ''} ${c.unread > 0 ? 'is-unread' : ''}`.trim()}
                                                     >
                                                         <div className="msg-conv-top">
-                                                            <span className="msg-conv-name">{c.customer_name}</span>
+                                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                                                                <CustomerAvatar name={c.customer_name} src={c.customer_avatar} size={28} />
+                                                                <span className="msg-conv-name">{c.customer_name}</span>
+                                                            </span>
                                                             <span className="msg-conv-time">{c.time}</span>
                                                         </div>
                                                         <div className="msg-conv-snip">{c.snippet}</div>
@@ -822,6 +862,7 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                 <ArrowLeft size={14} aria-hidden="true" />
                                                 <span>{t('Chats')}</span>
                                             </Button>
+                                            <CustomerAvatar name={selected.customer_name} src={selected.customer_avatar} size={32} />
                                             <strong className="text-[15.5px] text-[var(--ink)]">{selected.customer_name}</strong>
                                             <StatusBadge label={ch.label} tone={ch.tone} dot={false} />
                                             <StatusBadge

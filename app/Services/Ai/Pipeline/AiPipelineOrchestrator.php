@@ -342,7 +342,7 @@ class AiPipelineOrchestrator
 
         // 7. Hybrid retrieval + initial read-only live tool execution.
         $retrieval = $this->retriever->retrieve($biz, $mergedTurnText, $conv, $understandingData);
-        $toolTraces = $this->executeReadOnlyTools($biz, $conv, $understandingData, $retrieval, $productResolution);
+        $toolTraces = $this->executeReadOnlyTools($biz, $conv, $understandingData, $retrieval, $productResolution, $mergedTurnText);
 
         // 8. Post-understanding PolicyEngine routing (hard handoffs, spam/abuse, voice failure, business hours, ai_mode).
         $postPolicy = $policy->evaluatePostUnderstanding($conv, $sellerSetting, $understandingData, $effectiveRaw);
@@ -862,6 +862,7 @@ class AiPipelineOrchestrator
         ?array $understanding,
         array $retrieval,
         array $productResolution,
+        string $turnText = '',
     ): array {
         $traces = [];
         $intents = is_array($understanding) ? (array) ($understanding['intents'] ?? []) : [];
@@ -890,14 +891,16 @@ class AiPipelineOrchestrator
 
         $budgetNum = is_numeric($entities['budget'] ?? null) && (float) $entities['budget'] > 0
             ? (float) $entities['budget']
-            : null;
+            : $this->extractDeterministicBudget($turnText);
+        $isGiftOrBrowse = $turnText !== '' && (bool) preg_match('/\b(gift|budget|suggest|recommend|ki\s+ache|ki\s+ase|dekhan)\b|গিফট|উপহার|বাজেট|কী\s*আছে|কি\s*আছে|দেখান/iu', $turnText);
+
         if ($primaryProductId === null && $budgetNum !== null) {
             $traces[] = $this->tools->execute('SearchProductsTool', $biz, [
                 'query' => '',
                 'max_price' => $budgetNum,
                 'limit' => 5,
             ]);
-        } elseif ($primaryProductId === null && $candidateIds === [] && array_intersect($intents, ['browse', 'gift', 'product_recommendation', 'general_question']) !== []) {
+        } elseif ($primaryProductId === null && $candidateIds === [] && ($isGiftOrBrowse || array_intersect($intents, ['browse', 'gift', 'product_recommendation', 'general_question']) !== [])) {
             $traces[] = $this->tools->execute('SearchProductsTool', $biz, [
                 'query' => '',
                 'limit' => 5,
@@ -937,5 +940,21 @@ class AiPipelineOrchestrator
         }
 
         return $traces;
+    }
+
+    private function extractDeterministicBudget(string $text): ?float
+    {
+        if (trim($text) === '') {
+            return null;
+        }
+        $norm = strtr($text, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+        if (preg_match('/(\d{2,6})\s*(?:takar|taka|tk|bdt|টাকার|টাকা|৳)?\s*(?:er|r|এর)?\s*(?:moddhe|modhe|vitore|vitor|niche|মধ্যে|ভিতরে|নিচে)/iu', $norm, $m)) {
+            return (float) $m[1];
+        }
+        if (preg_match('/(?:under|below|within|max)\s*(?:tk|taka|bdt|৳)?\s*(\d{2,6})/iu', $norm, $m)) {
+            return (float) $m[1];
+        }
+
+        return null;
     }
 }

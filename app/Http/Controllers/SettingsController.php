@@ -155,7 +155,25 @@ class SettingsController extends Controller
             'ai' => [
                 'rules' => \App\Models\AiRule::where('business_id', $biz)->orderBy('id')->get()
                     ->map(fn ($r) => ['id' => $r->id, 'name' => $r->name, 'trigger_type' => $r->trigger_type, 'match_text' => $r->match_text, 'action' => $r->action, 'reply_template' => $r->reply_template, 'channel' => $r->channel, 'active' => (bool) $r->active])->all(),
-                'autonomy' => app(\App\Services\RuleBrainService::class)->autonomy($biz > 0 ? $biz : null),
+                'autonomy' => (function () use ($biz) {
+                    $base = app(\App\Services\RuleBrainService::class)->autonomy($biz > 0 ? $biz : null);
+                    if ($biz > 0 && \App\Services\Ai\SchemaGuard::hasTable('seller_settings') && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'channel_modes_json')) {
+                        $ssRow = \App\Models\SellerSetting::where('business_id', $biz)->first(['ai_mode', 'channel_modes_json']);
+                        if ($ssRow) {
+                            $cm = is_array($ssRow->channel_modes_json) ? $ssRow->channel_modes_json : [];
+                            foreach (['facebook', 'whatsapp', 'instagram', 'comment'] as $chKey) {
+                                if (isset($cm[$chKey]) && in_array($cm[$chKey], ['off', 'draft', 'auto', 'full_auto'], true)) {
+                                    $base[$chKey] = $cm[$chKey];
+                                }
+                            }
+                            if (empty($cm['facebook']) && in_array((string) $ssRow->ai_mode, ['off', 'draft', 'auto', 'full_auto'], true)) {
+                                $base['facebook'] = (string) $ssRow->ai_mode;
+                            }
+                        }
+                    }
+
+                    return $base;
+                })(),
                 'talker' => app(\App\Services\AiTalkerService::class)->config(),
                 // The provider form (model + API keys) is the platform's:
                 // only a platform admin outside view-as may edit it. A
@@ -1198,7 +1216,7 @@ class SettingsController extends Controller
             'tone' => ['sometimes', 'nullable', 'string', 'in:friendly,professional,short'],
             'languages' => ['sometimes', 'nullable', 'array'],
             'languages.*' => ['string', 'in:bn,banglish,en'],
-            'outside_hours_action' => ['sometimes', 'nullable', 'string', 'in:draft,holding_reply'],
+            'outside_hours_action' => ['sometimes', 'nullable', 'string', 'in:draft,holding_reply,auto'],
             'handoff_sla_minutes' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:1440'],
             'ai_disclosure_enabled' => ['sometimes', 'boolean'],
         ]);
@@ -1206,13 +1224,18 @@ class SettingsController extends Controller
             'facebook' => $data['facebook'], 'whatsapp' => $data['whatsapp'],
             'instagram' => $data['instagram'], 'comment' => $data['comment'],
         ];
-        if ((bool) ($request->user()?->is_platform_admin) && ! \App\Support\ShopContext::isViewMode($request)) {
+        $isPlatformGlobal = (bool) ($request->user()?->is_platform_admin) && ! \App\Support\ShopContext::isViewMode($request);
+        if ($isPlatformGlobal) {
             $auto = $this->settings->get('ai.autonomy', []);
             $auto = array_merge(is_array($auto) ? $auto : [], $levels);
             $this->setLogged($request, 'ai.autonomy', $auto);
             $this->setLogged($request, 'ai.working_hours', (string) ($data['working_hours'] ?? ''));
-        } else {
-            $biz = $this->shopBiz($request);
+        }
+
+        // Always persist for the active shop (including admin's own shop when not in view-as)
+        // so Settings > AI & Auto Reply reload reflects the saved channel modes & seller_settings.
+        $biz = $this->shopBiz($request);
+        if ($biz > 0) {
             $current = (array) $this->settings->bizGet($biz, "ai.{$biz}.autonomy", 'ai.autonomy', []);
             $merged = array_merge($current, $levels);
             unset($merged['panic']); // panic never lives in a shop row - global only
@@ -1567,7 +1590,9 @@ class SettingsController extends Controller
             'languages' => is_array($s->languages_json) && $s->languages_json !== [] ? array_values($s->languages_json) : ['bn', 'banglish', 'en'],
             'business_hours' => $defaultHours,
             'timezone' => 'Asia/Dhaka',
-            'outside_hours_action' => (string) ($s->outside_hours_action ?: 'draft'),
+            'outside_hours_action' => in_array((string) $s->outside_hours_action, ['draft', 'holding_reply'], true)
+                ? (string) $s->outside_hours_action
+                : 'draft',
             'handoff_sla_minutes' => (int) ($s->handoff_sla_minutes ?: 15),
             'ai_disclosure_enabled' => \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'ai_disclosure_enabled')
                 ? (bool) ($s->ai_disclosure_enabled ?? false)

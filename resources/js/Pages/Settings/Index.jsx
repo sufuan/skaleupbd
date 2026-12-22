@@ -1561,7 +1561,20 @@ function AiReplyForm({ ai }) {
                     <input className="inp" value={form.data.working_hours} onChange={(e) => form.setData('working_hours', e.target.value)} />
                 </div>
                 <div className="sm mut">{t('Outside working hours the AI follows your selected outside-hours action. The first 7 days in Draft only is a recommendation, not a lock.')}</div>
-                <SaveBar />
+                {Object.keys(form.errors).length > 0 && (
+                    <div className="sm" style={{ color: 'var(--bad)', marginTop: 8 }}>
+                        {Object.values(form.errors)[0]}
+                    </div>
+                )}
+                <div className="flex mt16" style={{ alignItems: 'center', gap: 10 }}>
+                    {form.recentlySuccessful && (
+                        <span className="sm" style={{ color: 'var(--ok)', fontWeight: 600 }}>{t('AI Reply settings saved')}</span>
+                    )}
+                    <span className="spacer" />
+                    <button type="submit" className="btn pri" disabled={form.processing}>
+                        {form.processing ? t('Saving...') : t('Save Changes')}
+                    </button>
+                </div>
             </div>
         </form>
     );
