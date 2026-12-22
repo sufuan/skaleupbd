@@ -949,10 +949,13 @@ class Phase5UiControlsComplianceTest extends TestCase
             }
         });
         SchemaGuard::reset();
-
-        $this->actingAs($this->demoSeller)->get('/settings?group=ai')->assertStatus(200);
-        $this->actingAs($this->demoSeller)->get('/messages/inbox')->assertStatus(200);
-        $this->actingAs($this->demoSeller)->get('/messages/activity')->assertStatus(200);
-        $this->actingAs($this->platformAdmin)->get('/settings?group=platform_ai')->assertStatus(200);
+        try {
+            $this->actingAs($this->demoSeller)->get('/settings?group=ai')->assertStatus(200);
+            $this->actingAs($this->demoSeller)->get('/messages/inbox')->assertStatus(200);
+            $this->actingAs($this->demoSeller)->get('/messages/activity')->assertStatus(200);
+            $this->actingAs($this->platformAdmin)->get('/settings?group=platform_ai')->assertStatus(200);
+        } finally {
+            SchemaGuard::reset();
+        }
     }
 }
