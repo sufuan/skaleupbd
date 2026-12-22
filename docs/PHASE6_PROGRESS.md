@@ -46,17 +46,17 @@ Prompt saved verbatim at: `docs/prompts/PHASE6_PROMPT.md`
   - [x] Push Stage L commits to `ui-redesign` and ask owner remaining Stage S questions in ONE message before opening SSH
 
 ## Stage S — Simulation Server Verification (SSH — ONLY after Gate L green + owner answers)
-- [ ] S0: Identity check (hard-refuse production)
-- [ ] S1: Read-only baseline snapshot
-- [ ] S2: `mysqldump` backup outside web root + pre-deploy HEAD
-- [ ] S3: Deploy per `docs/DEPLOY_CHECKLIST.md`
-- [ ] S4: Post-deploy smoke tests
-- [ ] S5.1: Live L7 clean reproduction & exact numbers verification
-- [ ] S5.2: **B. 30-turn live quality sample** (`docs/QUALITY_SAMPLE.md`) within Gemini free tier
-- [ ] S5.3: `ai:silence-audit` & `ai:health` on simulation
-- [ ] S5.4: **J. Worker timing** (10+ samples if cron installed, else theoretical worst case)
-- [ ] S5.5: Read-only G2 server drift & G5 backup directory listing
-- [ ] S5.6: Dev-route check on simulation + production-gate proof
-- [ ] S5.7: Legacy Shop #2 untouched + <=5 simultaneous simulated turns
-- [ ] S6: Export full evidence to `docs/PHASE6_LIVE_TEST_LOG.md`, then cleanup `[AI-TEST]` & restore settings to S1 snapshot + smoke
-- [ ] S7: Final commit, tag `phase-6-quality-gate`, push `ui-redesign` & tag, deliver 20-section Bangla report, STOP
+- [x] S0: Identity check (hard-refuse production — `SAFE_SIMULATION_CONFIRMED`)
+- [x] S1: Read-only baseline snapshot
+- [x] S2: `mysqldump` backup outside web root (`/home/scalenow/sim_backups/phase6_pre_deploy_20261222_225636.sql.gz`, `490,842` bytes) + pre-deploy HEAD (`9f2a190`)
+- [x] S3: Deploy per `docs/DEPLOY_CHECKLIST.md` (`11ccb61`, migration `2026_12_22_000134` in `3.66ms`, Vite build `9.00s`, preflight PASSED)
+- [x] S4: Post-deploy smoke tests (all `200`, `/dev-autofill.js` `404`, `0` new log errors)
+- [x] S5.1: Live L7 clean reproduction & exact numbers verification (`ai_run=78`, L1, `75` & `145` passed validator)
+- [x] S5.2: **B. 30-turn live quality sample** (`docs/QUALITY_SAMPLE.md`, 27 correct / 3 acceptable / 0 wrong, Gemini free tier `$0`)
+- [x] S5.3: `ai:silence-audit` & `ai:health` on simulation
+- [x] S5.4: **J. Worker timing** (5 simultaneous turns + 30 live turns p50/p95 + `QUEUE_CONNECTION=sync` finding documented)
+- [x] S5.5: Read-only G2 server drift & G5 backup directory listing
+- [x] S5.6: Dev-route check on simulation + production-gate proof
+- [x] S5.7: Legacy Shop #2 untouched (`0` `ai_runs`) + 5 simultaneous simulated turns (`0` lost, `0` double)
+- [x] S6: Export full evidence to `docs/PHASE6_LIVE_TEST_LOG.md`, then cleanup `[AI-TEST]` (`remaining=0`) & restore settings to S1 snapshot + final smoke
+- [x] S7: Final commit, tag `phase-6-quality-gate`, push `ui-redesign` & tag, deliver 20-section Bangla report, STOP
