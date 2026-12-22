@@ -42,8 +42,11 @@ Route::redirect('/messages', '/messages/inbox')->name('messages.redirect');
 // test account exactly as the seeders do, so a drifted password can
 // never break the login buttons again.
 Route::get('/dev-login/{role}', function (\Illuminate\Http\Request $request, string $role) {
+    // Strict fail-closed gate (Phase 6 G1): BOTH allowed non-production APP_ENV
+    // AND allowed dev/simulation host must match. Production ALWAYS returns 404.
     abort_unless(
-        in_array($request->getHost(), ['localhost', '127.0.0.1', 'simulation.scalenowbd.com'], true),
+        app()->environment(['local', 'simulation', 'testing'])
+        && in_array($request->getHost(), ['localhost', '127.0.0.1', 'simulation.scalenowbd.com'], true),
         404
     );
 
@@ -494,7 +497,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/messages/conversations/{conversation}/block', [\App\Http\Controllers\MessagesController::class, 'toggleBlock'])->name('messages.conversations.block');
     Route::post('/messages/conversations/{conversation}/summary', [\App\Http\Controllers\MessagesController::class, 'updateSummary'])->name('messages.conversations.summary');
     Route::post('/messages/conversations/{conversation}/ai-mode', [\App\Http\Controllers\MessagesController::class, 'updateAiMode'])->name('messages.conversations.aiMode');
-    Route::post('/messages/conversations/{conversation}/delete-contact-data', [\App\Http\Controllers\MessagesController::class, 'deleteContactData'])->name('messages.conversations.deleteContact');
+    Route::post('/messages/conversations/{conversation}/delete-contact-data', [\App\Http\Controllers\MessagesController::class, 'deleteContactData'])->middleware('throttle:10,1')->name('messages.conversations.deleteContact');
     Route::post('/messages/handoffs/{handoff}/claim', [\App\Http\Controllers\MessagesController::class, 'claimHandoff'])->name('messages.handoffs.claim');
     Route::post('/messages/handoffs/{handoff}/resolve', [\App\Http\Controllers\MessagesController::class, 'resolveHandoff'])->name('messages.handoffs.resolve');
     Route::post('/messages/drafts/{message}/approve', [\App\Http\Controllers\MessagesController::class, 'approveDraft'])->name('messages.drafts.approve');
@@ -623,17 +626,17 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/call-center-pricing', [\App\Http\Controllers\PlatformSettingsController::class, 'callCenterPricing'])->name('platform.settings.callCenterPricing');
     Route::post('/admin/settings/ai-limits', [\App\Http\Controllers\PlatformSettingsController::class, 'aiLimits'])->name('platform.settings.aiLimits');
     Route::get('/admin/ai-integration', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationPage'])->name('platform.aiIntegration');
-    Route::post('/admin/settings/ai-integration', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegration'])->name('platform.settings.aiIntegration');
+    Route::post('/admin/settings/ai-integration', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegration'])->middleware('throttle:30,1')->name('platform.settings.aiIntegration');
     Route::post('/admin/settings/ai-integration/test', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTest'])->middleware('throttle:ai-interactive')->name('platform.settings.aiIntegration.test');
-    Route::post('/admin/settings/ai-integration/seller/{business}', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationSeller'])->name('platform.settings.aiIntegration.seller');
-    Route::post('/admin/settings/ai-integration/seller/{business}/pipeline-mode', [\App\Http\Controllers\PlatformSettingsController::class, 'aiPipelineMode'])->name('platform.settings.aiIntegration.pipelineMode');
-    Route::post('/admin/settings/ai-integration/seller/{business}/controls', [\App\Http\Controllers\PlatformSettingsController::class, 'aiSellerControls'])->name('platform.settings.aiIntegration.sellerControls');
-    Route::post('/admin/settings/ai-integration/force-legacy', [\App\Http\Controllers\PlatformSettingsController::class, 'aiForceLegacy'])->name('platform.settings.aiIntegration.forceLegacy');
+    Route::post('/admin/settings/ai-integration/seller/{business}', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationSeller'])->middleware('throttle:30,1')->name('platform.settings.aiIntegration.seller');
+    Route::post('/admin/settings/ai-integration/seller/{business}/pipeline-mode', [\App\Http\Controllers\PlatformSettingsController::class, 'aiPipelineMode'])->middleware('throttle:30,1')->name('platform.settings.aiIntegration.pipelineMode');
+    Route::post('/admin/settings/ai-integration/seller/{business}/controls', [\App\Http\Controllers\PlatformSettingsController::class, 'aiSellerControls'])->middleware('throttle:30,1')->name('platform.settings.aiIntegration.sellerControls');
+    Route::post('/admin/settings/ai-integration/force-legacy', [\App\Http\Controllers\PlatformSettingsController::class, 'aiForceLegacy'])->middleware('throttle:30,1')->name('platform.settings.aiIntegration.forceLegacy');
     Route::post('/admin/settings/ai-integration/test-message', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTestMessage'])->middleware('throttle:ai-interactive')->name('platform.settings.aiIntegration.testMessage');
     // Zernio transport (platform admin only): encrypted key/secret + account-to-shop mapping.
-    Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->name('platform.settings.zernio');
-    Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->name('platform.settings.zernio.mapping');
-    Route::post('/admin/settings/zernio/seller/{business}', [\App\Http\Controllers\ZernioSettingsController::class, 'toggleSeller'])->name('platform.settings.zernio.seller');
+    Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->middleware('throttle:30,1')->name('platform.settings.zernio');
+    Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->middleware('throttle:30,1')->name('platform.settings.zernio.mapping');
+    Route::post('/admin/settings/zernio/seller/{business}', [\App\Http\Controllers\ZernioSettingsController::class, 'toggleSeller'])->middleware('throttle:30,1')->name('platform.settings.zernio.seller');
 
     // M19 Pricing — the seller's points page + self-serve purchase flow
     Route::get('/account/status', [\App\Http\Controllers\AccountStatusController::class, 'index'])->name('account.status');
@@ -813,9 +816,9 @@ Route::post('/api/pbx/incoming', [\App\Http\Controllers\PbxApiController::class,
 require __DIR__.'/auth.php';
 
 // Simulation toolbar account switcher — registered ONLY when
-// SIMULATION_MODE=true (simulation.scalenowbd.com). In production
-// this route does not exist at all. See docs/simulation-deployment.md.
-if (config('simulation.enabled')) {
+// SIMULATION_MODE=true AND APP_ENV is strictly local/simulation/testing.
+// In production this route does not exist at all. See docs/simulation-deployment.md.
+if (config('simulation.enabled') && app()->environment(['local', 'simulation', 'testing'])) {
     // The switch must work FROM a locked/zero-points test shop too,
     // so the seller gates are lifted for this one sim-only route
     // (the controller still only accepts whitelisted test accounts).

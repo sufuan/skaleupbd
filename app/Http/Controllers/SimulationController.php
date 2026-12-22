@@ -18,6 +18,7 @@ class SimulationController extends Controller
 {
     public function switch(Request $request): RedirectResponse
     {
+        abort_unless(app()->environment(['local', 'simulation', 'testing']), 404);
         abort_unless((bool) config('simulation.enabled'), 404);
         abort_unless($request->user() !== null, 401, 'Sign in first.');
 

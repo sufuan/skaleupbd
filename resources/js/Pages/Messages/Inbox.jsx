@@ -1493,7 +1493,7 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                     setInspectorBusy(true);
                                                     router.post(
                                                         `/messages/conversations/${selected.id}/delete-contact-data`,
-                                                        {},
+                                                        { confirmed: true },
                                                         { preserveScroll: true, onFinish: () => setInspectorBusy(false) },
                                                     );
                                                 }

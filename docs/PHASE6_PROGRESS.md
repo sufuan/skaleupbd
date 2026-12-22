@@ -24,20 +24,20 @@ Prompt saved verbatim at: `docs/prompts/PHASE6_PROMPT.md`
   - [x] `php artisan ai:silence-audit` (scheduled every 5 min)
   - [x] `php artisan ai:health` one-screen status command
   - [x] `app:preflight` non-blocking WARNING when global `meta.app_secret_enc` is missing + verify clear secret-free 503 body
-- [ ] **D. Load & Concurrency (LOCAL ONLY, fake LLM + latency)**
-  - [ ] 50 & 100 simultaneous conversations, bursts, duplicate webhooks, mixed legacy + `ai_first`
-  - [ ] Measure backlog, p50/p95, worker memory, DB queries/turn (fix N+1), `EXPLAIN` on 10 hottest queries
-  - [ ] Prove 0 lost messages, 0 double replies, 0 double orders
-- [ ] **F. Reliability (Chaos — LOCAL ONLY with fakes)**
-  - [ ] All 11 chaos cases (LLM down, invalid key, timeout, malformed JSON, Zernio 402/429/5xx, DB lock wait, queue pause 5m + resume, cache lock failure, media download failure)
-- [ ] **G. Security & Hygiene Review (G1–G6)**
-  - [ ] G1: Dev backdoor audit & strict fail-closed gating (`local`/`simulation`/`testing` ONLY + 404 under `production` + dev-autofill.js guard)
-  - [ ] G3: Tenant isolation audit, explicit `confirmed` on `deleteContactData`, rate limits on LLM/admin routes
-  - [ ] G4: Prompt injection suite, log scan (0 secrets/bodies), 30/90d retention dry-run & real test, encrypted columns check, `composer audit` & `npm audit` (report only)
-  - [ ] G5: Backup retention proposal + `app:prune-backups --dry-run` command (no deletion without approval)
-  - [ ] G6: `webhooks:check-secrets` logic & production fail-closed prerequisites
-- [ ] **H. Cost Audit** (fixture + live estimate vs `ARCHITECTURE.md`, prompt caching, recommendations)
-- [ ] **I. Retrieval Performance Benchmark** (`HybridRetriever` at 10, 100, 500, 2,000 chunks/seller)
+- [x] **D. Load & Concurrency (LOCAL ONLY, fake LLM + latency)**
+  - [x] 50 & 100 simultaneous conversations, bursts, duplicate webhooks, mixed legacy + `ai_first`
+  - [x] Measure backlog, p50/p95, worker memory, DB queries/turn (fix N+1), `EXPLAIN` on 10 hottest queries
+  - [x] Prove 0 lost messages, 0 double replies, 0 double orders
+- [x] **F. Reliability (Chaos — LOCAL ONLY with fakes)**
+  - [x] All 11 chaos cases (LLM down, invalid key, timeout, malformed JSON, Zernio 402/429/5xx, DB lock wait, queue pause 5m + resume, cache lock failure, media download failure)
+- [x] **G. Security & Hygiene Review (G1–G6)**
+  - [x] G1: Dev backdoor audit & strict fail-closed gating (`local`/`simulation`/`testing` ONLY + 404 under `production` + `public/dev-autofill.js` removed)
+  - [x] G3: Tenant isolation audit, explicit `confirmed` on `deleteContactData`, rate limits on LLM/admin routes
+  - [x] G4: Prompt injection suite, log scan (0 secrets/bodies), 30/90d retention dry-run & real test, encrypted columns check, `composer audit` & `npm audit` (report only)
+  - [x] G5: Backup retention proposal + `app:prune-backups --dry-run` command (no deletion without approval)
+  - [x] G6: `webhooks:check-secrets` logic & production fail-closed prerequisites
+- [x] **H. Cost Audit** (fixture + live estimate vs `ARCHITECTURE.md`, prompt caching, recommendations)
+- [x] **I. Retrieval Performance Benchmark** (`HybridRetriever` at 10, 100, 500, 2,000 chunks/seller)
 - [ ] **Gate L Verification (`docs/PHASE6_GATE_L.md`)**
   - [ ] Full PHPUnit suite green (only pre-existing Windows `WebPushTest` OpenSSL error accepted)
   - [ ] `npm run build` + `node --test` green

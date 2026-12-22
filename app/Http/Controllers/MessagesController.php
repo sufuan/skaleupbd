@@ -793,6 +793,9 @@ class MessagesController extends Controller
     {
         $biz = $this->biz($request);
         abort_unless((int) $conversation->business_id === $biz, 403);
+        $request->validate([
+            'confirmed' => ['required', 'accepted'],
+        ]);
         $res = app(\App\Services\Ai\ContactDataDeletionService::class)->deleteForContact(
             externalUserId: $conversation->external_id,
             businessId: $biz,
