@@ -1,0 +1,515 @@
+<?php
+
+namespace App\Services\Ai\Pipeline;
+
+use App\Models\ContextSource;
+use App\Models\Conversation;
+use App\Models\Product;
+use App\Services\Ai\SchemaGuard;
+use Illuminate\Support\Collection;
+
+/**
+ * Phase 4 Part A2 — Deterministic ProductResolver.
+ *
+ * Never relies on LLM confidence for product identity. Enforces strict
+ * precedence rules:
+ *   1. Explicit product mention in the CURRENT message ALWAYS overrides
+ *      conversation focus (name, aliases, SKU, barcode, Bangla & Banglish
+ *      spellings with Levenshtein + bigram/trigram typo tolerance).
+ *   2. Current-turn post/ad context_source (with mapped product_id) overrides
+ *      older conversation focus. If a post is unmapped, DO NOT fall back to
+ *      stale focus — require clarification.
+ *   3. Current-turn image match overrides older focus. If an image had no
+ *      confident match, DO NOT fall back to stale focus — require clarification.
+ *   4. Recent conversation focus (product_id + recent focus_at) is used ONLY
+ *      when the current message names NO product and has no post/image conflict
+ *      (e.g., lone "dam?", "ache?", "XL hobe?").
+ *   5. Ambiguity: if 2+ products match closely (e.g. Cotton Panjabi ids 1 & 2)
+ *      or nothing matches, set resolved_product_id = null, needs_clarification = true,
+ *      and emit candidate_product_ids so ReplyGenerator asks "which one?".
+ */
+class ProductResolver
+{
+    private const RECENT_FOCUS_MINUTES = 60;
+
+    private const AMBIGUITY_MARGIN = 0.12;
+
+    private const MIN_MATCH_SCORE = 0.52;
+
+    /** @var list<string> */
+    private const PRODUCT_DEPENDENT_INTENTS = [
+        'price', 'stock', 'size_color', 'place_order', 'bargain', 'authenticity',
+    ];
+
+    /** @var list<string> */
+    private const GENERIC_STOP_WORDS = [
+        'price', 'dam', 'daam', 'koto', 'kto', 'taka', 'tk', 'ache', 'ase', 'available',
+        'stock', 'size', 'color', 'colour', 'rong', 'delivery', 'charge', 'dhaka',
+        'vai', 'vaiya', 'bhai', 'apu', 'what', 'is', 'the', 'of', 'for', 'in', 'this',
+        'that', 'eta', 'oita', 'ta', 'ti', 'ki', 'nibo', 'den', 'din', 'lagbe', 'hobe',
+        'please', 'pls', 'plz', 'how', 'much', 'want', 'order', 'confirm', 'are', 'you',
+        'do', 'have', 'any', 'কত', 'দাম', 'আছে', 'কি', 'কী', 'এটা', 'ওইটা', 'ভাই', 'আপু',
+        'নিব', 'চাই', 'অর্ডার', 'ডেলিভারি', 'স্টক', 'সাইজ', 'রং', 'কালার',
+    ];
+
+    public function __construct(private readonly MessageNormalizer $normalizer) {}
+
+    /**
+     * Resolve product deterministically for one turn.
+     *
+     * @param  array<string, mixed>  $turnSignals
+     *                                             Keys: matched_product_id (?int), image_unmatched (bool),
+     *                                             context_source_id (?int), post_unmapped (?array),
+     *                                             intents (list<string>)
+     * @return array{
+     *     resolved_product_id: ?int,
+     *     candidate_product_ids: list<int>,
+     *     source: string,
+     *     needs_clarification: bool,
+     *     explicit_match_found: bool,
+     *     scores: array<int, float>
+     * }
+     */
+    public function resolve(
+        int $businessId,
+        string $currentTurnText,
+        Conversation $conversation,
+        array $turnSignals = [],
+    ): array {
+        $products = Product::where('business_id', $businessId)
+            ->get(['id', 'business_id', 'name', 'sku', 'barcode', 'aliases', 'price', 'stock_qty', 'reserved_qty']);
+
+        if ($products->isEmpty()) {
+            return $this->emptyResult('catalog_empty', true);
+        }
+
+        // 1. Score explicit mentions in the CURRENT message against the shop's catalog.
+        $scored = $this->scoreCatalog($currentTurnText, $products);
+
+        if ($scored !== []) {
+            $topScore = $scored[0]['score'];
+            $topId = $scored[0]['id'];
+            $closeCandidates = [];
+            foreach ($scored as $row) {
+                if (($topScore - $row['score']) <= self::AMBIGUITY_MARGIN) {
+                    $closeCandidates[] = $row['id'];
+                }
+            }
+            $scoreMap = [];
+            foreach (array_slice($scored, 0, 5) as $r) {
+                $scoreMap[$r['id']] = round($r['score'], 4);
+            }
+
+            if (count($closeCandidates) === 1) {
+                return [
+                    'resolved_product_id' => $topId,
+                    'candidate_product_ids' => [$topId],
+                    'source' => 'explicit_text',
+                    'needs_clarification' => false,
+                    'explicit_match_found' => true,
+                    'scores' => $scoreMap,
+                ];
+            }
+
+            // 2+ closely matching products (e.g. Cotton Panjabi ids 1 & 2) -> ask "which one?"
+            return [
+                'resolved_product_id' => null,
+                'candidate_product_ids' => array_slice($closeCandidates, 0, 4),
+                'source' => 'explicit_ambiguous',
+                'needs_clarification' => true,
+                'explicit_match_found' => true,
+                'scores' => $scoreMap,
+            ];
+        }
+
+        // 2. Current-turn post/ad context_source overrides older focus.
+        if (! empty($turnSignals['post_unmapped'])) {
+            return $this->emptyResult('post_unmapped', true);
+        }
+
+        $contextProductId = $this->resolveCurrentTurnContextProduct($businessId, $conversation, $turnSignals['context_source_id'] ?? null);
+        if ($contextProductId !== null) {
+            return [
+                'resolved_product_id' => $contextProductId,
+                'candidate_product_ids' => [$contextProductId],
+                'source' => 'context_source',
+                'needs_clarification' => false,
+                'explicit_match_found' => false,
+                'scores' => [$contextProductId => 1.0],
+            ];
+        }
+
+        // 3. Current-turn image match / unmatched product photo.
+        if (! empty($turnSignals['matched_product_id'])) {
+            $pid = (int) $turnSignals['matched_product_id'];
+            if ($products->contains('id', $pid)) {
+                return [
+                    'resolved_product_id' => $pid,
+                    'candidate_product_ids' => [$pid],
+                    'source' => 'image_match',
+                    'needs_clarification' => false,
+                    'explicit_match_found' => false,
+                    'scores' => [$pid => 0.95],
+                ];
+            }
+        }
+        if (! empty($turnSignals['image_unmatched'])) {
+            return $this->emptyResult('image_unmatched', true);
+        }
+
+        // 4. Recent conversation focus (used ONLY when message names no product and focus is recent).
+        if ($conversation->product_id && $products->contains('id', (int) $conversation->product_id)) {
+            $focusTime = $conversation->focus_at ?? $conversation->last_message_at;
+            $isRecent = $focusTime !== null && $focusTime->gte(now()->subMinutes(self::RECENT_FOCUS_MINUTES));
+            if ($isRecent) {
+                $pid = (int) $conversation->product_id;
+
+                return [
+                    'resolved_product_id' => $pid,
+                    'candidate_product_ids' => [$pid],
+                    'source' => 'recent_focus',
+                    'needs_clarification' => false,
+                    'explicit_match_found' => false,
+                    'scores' => [$pid => 0.80],
+                ];
+            }
+        }
+
+        // 5. Nothing matched: require clarification if intent is product-dependent.
+        $intents = (array) ($turnSignals['intents'] ?? []);
+        $needsClarification = $intents === [] || array_intersect($intents, self::PRODUCT_DEPENDENT_INTENTS) !== [];
+
+        return $this->emptyResult('none', $needsClarification);
+    }
+
+    /**
+     * Enforce A2 rule: drop any LLM `product_refs` ID that is NOT in the
+     * resolver's verified candidate list (a wrong product's ID/price can NEVER pass).
+     *
+     * @param  array<string, mixed>  $understanding
+     * @param  array<string, mixed>  $resolution
+     * @return array<string, mixed>
+     */
+    public function applyToUnderstanding(array $understanding, array $resolution, int $businessId): array
+    {
+        $allowedIds = array_map('intval', (array) ($resolution['candidate_product_ids'] ?? []));
+        $resolvedId = $resolution['resolved_product_id'] !== null ? (int) $resolution['resolved_product_id'] : null;
+
+        // Sanitize LLM product_refs: drop any product_id outside the resolver's candidate list!
+        $sanitizedRefs = [];
+        foreach ((array) ($understanding['product_refs'] ?? []) as $ref) {
+            if (! is_array($ref)) {
+                continue;
+            }
+            $pid = isset($ref['product_id']) && is_numeric($ref['product_id']) ? (int) $ref['product_id'] : null;
+            if ($pid !== null && ! in_array($pid, $allowedIds, true)) {
+                $pid = null;
+            }
+            $sanitizedRefs[] = [
+                'text' => (string) ($ref['text'] ?? ''),
+                'product_id' => $pid,
+                'confidence' => (float) ($ref['confidence'] ?? 0.5),
+            ];
+        }
+
+        if ($resolvedId !== null) {
+            $prodName = (string) (Product::where('business_id', $businessId)->whereKey($resolvedId)->value('name') ?? '');
+            $hasId = false;
+            foreach ($sanitizedRefs as &$r) {
+                if ($r['product_id'] === $resolvedId) {
+                    $hasId = true;
+                    break;
+                }
+            }
+            unset($r);
+            if (! $hasId) {
+                array_unshift($sanitizedRefs, [
+                    'text' => $prodName !== '' ? $prodName : "product#{$resolvedId}",
+                    'product_id' => $resolvedId,
+                    'confidence' => 1.0,
+                ]);
+            }
+        }
+
+        $understanding['product_refs'] = $sanitizedRefs;
+        $understanding['resolved_product_id'] = $resolvedId;
+        $understanding['candidate_product_ids'] = $allowedIds;
+        $understanding['product_resolution_source'] = (string) ($resolution['source'] ?? 'none');
+
+        if (! empty($resolution['needs_clarification'])) {
+            $intents = (array) ($understanding['intents'] ?? []);
+            $needsProd = $intents === [] || array_intersect($intents, self::PRODUCT_DEPENDENT_INTENTS) !== []
+                || in_array((string) ($resolution['source'] ?? ''), ['explicit_ambiguous', 'image_unmatched', 'post_unmapped'], true);
+            if ($needsProd) {
+                $understanding['needs_clarification'] = true;
+            }
+        } elseif ($resolvedId !== null && in_array((string) ($resolution['source'] ?? ''), ['explicit_text', 'context_source', 'recent_focus', 'image_match'], true)) {
+            // Deterministic single product resolved cleanly -> clear false-positive clarification if intent is clear.
+            $understanding['needs_clarification'] = false;
+        }
+
+        return $understanding;
+    }
+
+    /**
+     * Score all products in the shop against the current message text.
+     *
+     * @param  Collection<int, Product>  $products
+     * @return list<array{id: int, score: float}>
+     */
+    private function scoreCatalog(string $currentTurnText, $products): array
+    {
+        $cleanRaw = trim((string) preg_replace('/\[[^\]]+\]/u', ' ', $currentTurnText));
+        if ($cleanRaw === '') {
+            return [];
+        }
+
+        $normalized = $this->normalizer->normalizeText($cleanRaw);
+        $rawLower = mb_strtolower($cleanRaw, 'UTF-8');
+        $normLower = mb_strtolower($normalized, 'UTF-8');
+        $queryTokens = $this->extractMeaningfulTokens($cleanRaw.' '.$normalized);
+
+        if ($queryTokens === []) {
+            return [];
+        }
+
+        $results = [];
+        foreach ($products as $p) {
+            $score = 0.0;
+
+            // 1. Exact SKU or barcode match
+            foreach ([$p->sku, $p->barcode] as $code) {
+                $c = mb_strtolower(trim((string) $code), 'UTF-8');
+                if ($c !== '' && mb_strlen($c, 'UTF-8') >= 3 && (str_contains($rawLower, $c) || str_contains($normLower, $c))) {
+                    $score = max($score, 1.0);
+                }
+            }
+
+            // 2. Normalized product name & aliases
+            $nameNorm = mb_strtolower($this->normalizer->normalizeText((string) $p->name), 'UTF-8');
+            $nameRaw = mb_strtolower(trim((string) $p->name), 'UTF-8');
+            if ($nameRaw !== '' && (str_contains($rawLower, $nameRaw) || str_contains($normLower, $nameNorm))) {
+                $score = max($score, 0.96);
+            }
+
+            $aliases = preg_split('/[,;\n]+/u', (string) $p->aliases, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            foreach ($aliases as $alias) {
+                $aRaw = mb_strtolower(trim($alias), 'UTF-8');
+                $aNorm = mb_strtolower($this->normalizer->normalizeText($alias), 'UTF-8');
+                if ($aRaw !== '' && mb_strlen($aRaw, 'UTF-8') >= 3 && (str_contains($rawLower, $aRaw) || ($aNorm !== '' && str_contains($normLower, $aNorm)))) {
+                    $score = max($score, 0.90);
+                }
+            }
+
+            // 3. Token & typo-tolerant matching (Levenshtein + bigram/trigram Dice) across name + aliases
+            $prodText = trim((string) $p->name.' '.(string) $p->aliases.' '.$this->normalizer->normalizeText((string) $p->name.' '.(string) $p->aliases));
+            $prodTokens = $this->extractMeaningfulTokens($prodText);
+
+            if ($prodTokens !== []) {
+                $tokenScoreSum = 0.0;
+                $matchedQueryTokens = 0;
+
+                foreach ($queryTokens as $qt) {
+                    $bestTokSim = 0.0;
+                    foreach ($prodTokens as $pt) {
+                        $sim = $this->tokenSimilarity($qt, $pt);
+                        if ($sim > $bestTokSim) {
+                            $bestTokSim = $sim;
+                        }
+                    }
+                    if ($bestTokSim >= 0.72) {
+                        $matchedQueryTokens++;
+                        $tokenScoreSum += $bestTokSim;
+                    }
+                }
+
+                if ($matchedQueryTokens > 0) {
+                    // Blend query coverage & product-name specificity so "cotton panjabi white"
+                    // scores higher for Classic White than Premium Navy, while "cotton panjabi"
+                    // scores identically for both and triggers ambiguity clarification!
+                    $queryCoverage = $tokenScoreSum / count($queryTokens);
+                    $nameTokens = $this->extractMeaningfulTokens((string) $p->name.' '.$this->normalizer->normalizeText((string) $p->name));
+                    $nameHits = 0.0;
+                    foreach ($nameTokens as $nt) {
+                        $bestN = 0.0;
+                        foreach ($queryTokens as $qt) {
+                            $s = $this->tokenSimilarity($qt, $nt);
+                            if ($s > $bestN) {
+                                $bestN = $s;
+                            }
+                        }
+                        if ($bestN >= 0.72) {
+                            $nameHits += $bestN;
+                        }
+                    }
+                    $nameCoverage = $nameTokens !== [] ? ($nameHits / count($nameTokens)) : 0.0;
+                    $fuzzyScore = (0.70 * $queryCoverage) + (0.30 * $nameCoverage);
+                    $score = max($score, $fuzzyScore);
+                }
+            }
+
+            if ($score >= self::MIN_MATCH_SCORE) {
+                $results[] = ['id' => (int) $p->id, 'score' => $score];
+            }
+        }
+
+        usort($results, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+        return $results;
+    }
+
+    /** @return list<string> */
+    private function extractMeaningfulTokens(string $text): array
+    {
+        $lower = mb_strtolower($text, 'UTF-8');
+        $raw = preg_split('/[^\p{L}\p{N}]+/u', $lower, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $suffixes = (array) config('ai_banglish.bangla_suffixes', []);
+        $aliases = (array) config('ai_banglish.token_aliases', []);
+        $stopMap = array_flip(self::GENERIC_STOP_WORDS);
+
+        // Additional Bangla-to-English product roots for cross-script deterministic matching.
+        $scriptMap = [
+            'কটন' => 'cotton',
+            'সুতি' => 'cotton',
+            'সিল্ক' => 'silk',
+            'জামদানি' => 'jamdani',
+            'পাঞ্জাবি' => 'panjabi',
+            'পাঞ্জাবী' => 'panjabi',
+            'পাঞ্জাবির' => 'panjabi',
+            'শাড়ি' => 'saree',
+            'শাড়ি' => 'saree',
+            'শাড়ির' => 'saree',
+            'থ্রিপিস' => 'threepiece',
+            'কুর্তি' => 'kurti',
+            'মানিব্যাগ' => 'wallet',
+            'ওয়ালেট' => 'wallet',
+            'ঘড়ি' => 'watch',
+            'জ্যাকেট' => 'jacket',
+            'জুতা' => 'shoe',
+            'ব্যাগ' => 'bag',
+        ];
+
+        $out = [];
+        foreach ($raw as $tok) {
+            if (mb_strlen($tok, 'UTF-8') < 2 || isset($stopMap[$tok])) {
+                continue;
+            }
+            $mapped = $scriptMap[$tok] ?? ($aliases[$tok] ?? $tok);
+            if (! isset($stopMap[$mapped])) {
+                $out[] = $mapped;
+            }
+
+            // Strip common Bangla suffixes (e.g., পাঞ্জাবির -> পাঞ্জাবি -> panjabi, পাঞ্জাবিটা -> পাঞ্জাবি)
+            $allSuffixes = array_merge($suffixes, ['ের', 'র', 'টা', 'টি']);
+            foreach ($allSuffixes as $suf) {
+                if (str_ends_with($tok, $suf) && mb_strlen($tok, 'UTF-8') > mb_strlen($suf, 'UTF-8') + 1) {
+                    $stem = mb_substr($tok, 0, mb_strlen($tok, 'UTF-8') - mb_strlen($suf, 'UTF-8'), 'UTF-8');
+                    $stemMapped = $scriptMap[$stem] ?? ($aliases[$stem] ?? $stem);
+                    if (! isset($stopMap[$stemMapped])) {
+                        $out[] = $stemMapped;
+                    }
+                    break;
+                }
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    private function tokenSimilarity(string $a, string $b): float
+    {
+        if ($a === $b) {
+            return 1.0;
+        }
+        $lenA = mb_strlen($a, 'UTF-8');
+        $lenB = mb_strlen($b, 'UTF-8');
+        if ($lenA < 3 || $lenB < 3) {
+            return 0.0;
+        }
+
+        // Prefix match for longer words (e.g., "panjab" -> "panjabi")
+        if (str_starts_with($b, $a) || str_starts_with($a, $b)) {
+            return min($lenA, $lenB) / max($lenA, $lenB);
+        }
+
+        // ASCII Levenshtein + trigram/bigram Dice for typo tolerance ("panjbi" <-> "panjabi")
+        if (preg_match('/^[a-z0-9]+$/', $a) && preg_match('/^[a-z0-9]+$/', $b)) {
+            $dist = levenshtein($a, $b);
+            $maxLen = max($lenA, $lenB);
+            $maxAllowed = $maxLen >= 7 ? 2 : 1;
+            if ($dist <= $maxAllowed) {
+                return 1.0 - ($dist / $maxLen);
+            }
+        }
+
+        // Character bigram Dice similarity (works for both Bangla & Latin typos)
+        return $this->ngramDice($a, $b, 2);
+    }
+
+    private function ngramDice(string $a, string $b, int $n): float
+    {
+        $gramsA = $this->ngrams($a, $n);
+        $gramsB = $this->ngrams($b, $n);
+        if ($gramsA === [] || $gramsB === []) {
+            return 0.0;
+        }
+        $inter = count(array_intersect($gramsA, $gramsB));
+
+        return (2.0 * $inter) / (count($gramsA) + count($gramsB));
+    }
+
+    /** @return list<string> */
+    private function ngrams(string $s, int $n): array
+    {
+        $chars = preg_split('//u', $s, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $count = count($chars);
+        if ($count < $n) {
+            return [$s];
+        }
+        $grams = [];
+        for ($i = 0; $i <= $count - $n; $i++) {
+            $grams[] = implode('', array_slice($chars, $i, $n));
+        }
+
+        return array_values(array_unique($grams));
+    }
+
+    private function resolveCurrentTurnContextProduct(int $businessId, Conversation $conversation, ?int $contextSourceId): ?int
+    {
+        if (! SchemaGuard::hasTable('context_sources')) {
+            return null;
+        }
+        if ($contextSourceId !== null) {
+            $pid = ContextSource::forBusiness($businessId)
+                ->where('conversation_id', $conversation->id)
+                ->whereKey($contextSourceId)
+                ->value('product_id');
+            if ($pid) {
+                return (int) $pid;
+            }
+        }
+
+        // Also check very recent context_source captured within the last 10 minutes (e.g. standalone referral.received right before "eta ache?").
+        $recentPid = ContextSource::forBusiness($businessId)
+            ->where('conversation_id', $conversation->id)
+            ->whereNotNull('product_id')
+            ->where('captured_at', '>=', now()->subMinutes(10))
+            ->latest('id')
+            ->value('product_id');
+
+        return $recentPid ? (int) $recentPid : null;
+    }
+
+    /** @return array{resolved_product_id: null, candidate_product_ids: list<int>, source: string, needs_clarification: bool, explicit_match_found: bool, scores: array<int, float>} */
+    private function emptyResult(string $source, bool $needsClarification): array
+    {
+        return [
+            'resolved_product_id' => null,
+            'candidate_product_ids' => [],
+            'source' => $source,
+            'needs_clarification' => $needsClarification,
+            'explicit_match_found' => false,
+            'scores' => [],
+        ];
+    }
+}

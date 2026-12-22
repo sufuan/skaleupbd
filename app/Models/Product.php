@@ -2,13 +2,16 @@
 
 namespace App\Models;
 
+use App\Support\DhakaTime;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Product extends Model
 {
     protected $guarded = [];
 
-    protected $casts = ['offer_starts_at' => 'date', 'offer_ends_at' => 'date', 'gallery' => 'array'];
+    protected $casts = ['offer_starts_at' => 'date', 'offer_ends_at' => 'date', 'gallery' => 'array', 'post_ids' => 'array'];
 
     /** True while a campaign price exists and its window is open today. */
     public function offerActive(): bool
@@ -16,7 +19,7 @@ class Product extends Model
         if ($this->offer_price === null) {
             return false;
         }
-        $today = \App\Support\DhakaTime::today();
+        $today = DhakaTime::today();
         $started = $this->offer_starts_at === null || $this->offer_starts_at->toDateString() <= $today;
         $notEnded = $this->offer_ends_at === null || $this->offer_ends_at->toDateString() >= $today;
 
@@ -45,11 +48,11 @@ class Product extends Model
 
         return str_starts_with($this->image, 'http') || str_starts_with($this->image, '/')
             ? $this->image
-            : '/storage/' . $this->image;
+            : '/storage/'.$this->image;
     }
 
     /** The recipe rows of a combo product (empty for other types). */
-    public function components(): \Illuminate\Database\Eloquent\Relations\HasMany
+    public function components(): HasMany
     {
         return $this->hasMany(ComboComponent::class, 'combo_product_id');
     }
@@ -117,12 +120,12 @@ class Product extends Model
         return ['score' => $score, 'missing' => $missing];
     }
 
-    public function variants(): \Illuminate\Database\Eloquent\Relations\HasMany
+    public function variants(): HasMany
     {
         return $this->hasMany(ProductVariant::class);
     }
 
-    public function activeVariants(): \Illuminate\Database\Eloquent\Collection
+    public function activeVariants(): Collection
     {
         return $this->variants()->orderBy('id')->get();
     }
