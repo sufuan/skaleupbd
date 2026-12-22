@@ -5,6 +5,7 @@ namespace App\Services\Zernio;
 use App\Models\Business;
 use App\Models\ChannelConnection;
 use App\Models\SellerSetting;
+use App\Services\Ai\SchemaGuard;
 use App\Services\ZernioService;
 use RuntimeException;
 
@@ -33,9 +34,11 @@ class ZernioProfileService
         }
 
         // 1. Reuse locally recorded profile id (seller_settings or existing zernio connection).
-        $setting = SellerSetting::forBusiness($businessId)->first();
-        if ($setting && ! empty($setting->zernio_profile_id)) {
-            return ['ok' => true, 'profile_id' => (string) $setting->zernio_profile_id, 'error' => null, 'error_code' => null];
+        if (SchemaGuard::hasTable('seller_settings') && SchemaGuard::hasColumn('seller_settings', 'zernio_profile_id')) {
+            $setting = SellerSetting::forBusiness($businessId)->first();
+            if ($setting && ! empty($setting->zernio_profile_id)) {
+                return ['ok' => true, 'profile_id' => (string) $setting->zernio_profile_id, 'error' => null, 'error_code' => null];
+            }
         }
 
         $existingConnProfile = ChannelConnection::where('business_id', $businessId)
@@ -108,9 +111,11 @@ class ZernioProfileService
             throw new RuntimeException('Missing Zernio profile id');
         }
 
-        $ownerBySetting = SellerSetting::where('zernio_profile_id', $profileId)->value('business_id');
-        if ($ownerBySetting !== null && (int) $ownerBySetting !== $businessId) {
-            throw new RuntimeException('Zernio profile belongs to another shop');
+        if (SchemaGuard::hasTable('seller_settings') && SchemaGuard::hasColumn('seller_settings', 'zernio_profile_id')) {
+            $ownerBySetting = SellerSetting::where('zernio_profile_id', $profileId)->value('business_id');
+            if ($ownerBySetting !== null && (int) $ownerBySetting !== $businessId) {
+                throw new RuntimeException('Zernio profile belongs to another shop');
+            }
         }
 
         $ownerByConn = ChannelConnection::where('channel', ZernioService::CHANNEL)
@@ -124,9 +129,11 @@ class ZernioProfileService
 
     public function profileIdForBusiness(int $businessId): ?string
     {
-        $fromSetting = SellerSetting::forBusiness($businessId)->value('zernio_profile_id');
-        if (is_string($fromSetting) && $fromSetting !== '') {
-            return $fromSetting;
+        if (SchemaGuard::hasTable('seller_settings') && SchemaGuard::hasColumn('seller_settings', 'zernio_profile_id')) {
+            $fromSetting = SellerSetting::forBusiness($businessId)->value('zernio_profile_id');
+            if (is_string($fromSetting) && $fromSetting !== '') {
+                return $fromSetting;
+            }
         }
 
         $fromConn = ChannelConnection::where('business_id', $businessId)
@@ -168,6 +175,10 @@ class ZernioProfileService
 
     private function storeProfileId(int $businessId, string $profileId): void
     {
+        if (! SchemaGuard::hasTable('seller_settings') || ! SchemaGuard::hasColumn('seller_settings', 'zernio_profile_id')) {
+            return;
+        }
+
         SellerSetting::updateOrCreate(
             ['business_id' => $businessId],
             ['zernio_profile_id' => $profileId],

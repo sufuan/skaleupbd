@@ -6,6 +6,7 @@ use App\Models\AppNotification;
 use App\Models\Business;
 use App\Models\ChannelConnection;
 use App\Models\SellerSetting;
+use App\Services\Ai\SchemaGuard;
 use App\Services\SettingsService;
 use App\Services\ZernioService;
 use Illuminate\Support\Facades\Cache;
@@ -54,11 +55,19 @@ class ZernioConnectService
 
     public function isEnabledForBusiness(int $businessId): bool
     {
+        if (! SchemaGuard::hasTable('seller_settings') || ! SchemaGuard::hasColumn('seller_settings', 'zernio_connect_enabled')) {
+            return false;
+        }
+
         return (bool) (SellerSetting::forBusiness($businessId)->value('zernio_connect_enabled') ?? false);
     }
 
     public function setEnabledForBusiness(int $businessId, bool $enabled): SellerSetting
     {
+        if (! SchemaGuard::hasTable('seller_settings') || ! SchemaGuard::hasColumn('seller_settings', 'zernio_connect_enabled')) {
+            throw new \RuntimeException('Pending migrations required before enabling Zernio self-connect. Run php artisan migrate.');
+        }
+
         return SellerSetting::updateOrCreate(
             ['business_id' => $businessId],
             ['zernio_connect_enabled' => $enabled],
@@ -98,10 +107,18 @@ class ZernioConnectService
             ->first();
 
         $meta = (array) ($conn?->meta ?? []);
+        $hasDeleteAfter = SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at');
+        $hasDisconnectedAt = SchemaGuard::hasColumn('channel_connections', 'disconnected_at');
+        $hasScopes = SchemaGuard::hasColumn('channel_connections', 'scopes_json');
+
+        $deleteAfter = ($conn && $hasDeleteAfter) ? $conn->zernio_delete_after_at : null;
+        $disconnectedAt = ($conn && $hasDisconnectedAt) ? $conn->disconnected_at : null;
+        $scopes = ($conn && $hasScopes) ? array_values((array) ($conn->scopes_json ?? [])) : [];
+
         $isConnected = $conn !== null && $conn->status !== 'disconnected';
         $needsReconnect = $conn !== null
             && $conn->status === 'disconnected'
-            && $conn->zernio_delete_after_at === null
+            && $deleteAfter === null
             && empty($meta['zernio_deleted_at']);
 
         return [
@@ -122,9 +139,9 @@ class ZernioConnectService
                 'picture_url' => (string) ($meta['picture_url'] ?? ''),
                 'username' => (string) ($meta['username'] ?? ''),
                 'last_error' => $conn->last_error,
-                'disconnected_at' => $conn->disconnected_at?->toIso8601String(),
-                'delete_after_at' => $conn->zernio_delete_after_at?->toIso8601String(),
-                'scopes' => array_values((array) ($conn->scopes_json ?? [])),
+                'disconnected_at' => $disconnectedAt instanceof \Carbon\CarbonInterface ? $disconnectedAt->toIso8601String() : ($disconnectedAt ? (string) $disconnectedAt : null),
+                'delete_after_at' => $deleteAfter instanceof \Carbon\CarbonInterface ? $deleteAfter->toIso8601String() : ($deleteAfter ? (string) $deleteAfter : null),
+                'scopes' => $scopes,
             ] : null,
         ];
     }
@@ -398,22 +415,30 @@ class ZernioConnectService
         unset($meta['disconnect_reason'], $meta['zernio_deleted_at']);
 
         // Upsert & cancel any pending 7-day deletion deadline.
+        $attrs = [
+            'business_id' => $authenticatedBusinessId,
+            'parent_external_id' => $acctProfileId,
+            'display_name' => $displayName,
+            'connect_method' => 'oauth',
+            'status' => 'connected',
+            'connected_by' => $authenticatedUserId,
+            'last_error' => null,
+            'last_checked_at' => now(),
+            'meta' => $meta,
+        ];
+        if (SchemaGuard::hasColumn('channel_connections', 'disconnected_at')) {
+            $attrs['disconnected_at'] = null;
+        }
+        if (SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at')) {
+            $attrs['zernio_delete_after_at'] = null;
+        }
+        if (SchemaGuard::hasColumn('channel_connections', 'scopes_json')) {
+            $attrs['scopes_json'] = $scopeAreas;
+        }
+
         $conn = ChannelConnection::updateOrCreate(
             ['channel' => ZernioService::CHANNEL, 'external_id' => $accountId],
-            [
-                'business_id' => $authenticatedBusinessId,
-                'parent_external_id' => $acctProfileId,
-                'display_name' => $displayName,
-                'connect_method' => 'oauth',
-                'status' => 'connected',
-                'connected_by' => $authenticatedUserId,
-                'last_error' => null,
-                'last_checked_at' => now(),
-                'disconnected_at' => null,
-                'zernio_delete_after_at' => null,
-                'scopes_json' => $scopeAreas,
-                'meta' => $meta,
-            ],
+            $attrs,
         );
 
         return [

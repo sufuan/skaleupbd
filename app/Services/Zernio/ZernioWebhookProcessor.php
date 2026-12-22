@@ -11,6 +11,7 @@ use App\Models\ChatMessage;
 use App\Models\Comment;
 use App\Models\Conversation;
 use App\Models\WebhookEvent;
+use App\Services\Ai\SchemaGuard;
 use App\Services\MetaGraphService;
 use App\Services\RuleBrainService;
 use App\Services\SettingsService;
@@ -76,6 +77,28 @@ class ZernioWebhookProcessor
                 'error_class' => get_class($e),
             ]);
         }
+    }
+
+    /**
+     * Un-migrated database fallback when webhook_events table does not exist yet:
+     * processes the already-verified payload without persisting a WebhookEvent row.
+     */
+    public function processRawPayload(array $payload, string $event): string
+    {
+        $ephemeral = new WebhookEvent([
+            'provider' => 'zernio',
+            'event_type' => $event,
+        ]);
+
+        return match ($event) {
+            'message.received' => $this->handleMessage($payload, $ephemeral),
+            'comment.received' => $this->handleComment($payload, $ephemeral),
+            'account.connected' => $this->handleAccountConnected($payload, $ephemeral),
+            'account.disconnected', 'account.error', 'account.restricted', 'account.permissions_changed' => $this->handleAccountProblem($event, $payload, $ephemeral),
+            'message.delivered' => $this->handleMessageStatus('delivered', $payload, $ephemeral),
+            'message.failed' => $this->handleMessageStatus('failed', $payload, $ephemeral),
+            default => 'ignored',
+        };
     }
 
     /**
@@ -181,19 +204,25 @@ class ZernioWebhookProcessor
         }
         unset($meta['disconnect_reason'], $meta['zernio_deleted_at']);
 
+        $attrs = [
+            'business_id' => $bizId,
+            'parent_external_id' => $profileId !== '' ? $profileId : $conn?->parent_external_id,
+            'display_name' => (string) ($account['displayName'] ?? $account['username'] ?? $conn?->display_name ?? 'Facebook Page'),
+            'status' => 'connected',
+            'last_error' => null,
+            'last_checked_at' => now(),
+            'meta' => $meta,
+        ];
+        if (SchemaGuard::hasColumn('channel_connections', 'disconnected_at')) {
+            $attrs['disconnected_at'] = null;
+        }
+        if (SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at')) {
+            $attrs['zernio_delete_after_at'] = null; // Reconnect cancels any pending deletion.
+        }
+
         ChannelConnection::updateOrCreate(
             ['channel' => ZernioService::CHANNEL, 'external_id' => $accountId],
-            [
-                'business_id' => $bizId,
-                'parent_external_id' => $profileId !== '' ? $profileId : $conn?->parent_external_id,
-                'display_name' => (string) ($account['displayName'] ?? $account['username'] ?? $conn?->display_name ?? 'Facebook Page'),
-                'status' => 'connected',
-                'last_error' => null,
-                'last_checked_at' => now(),
-                'disconnected_at' => null,
-                'zernio_delete_after_at' => null, // Reconnect cancels any pending deletion.
-                'meta' => $meta,
-            ],
+            $attrs,
         );
 
         return 'processed';
@@ -215,7 +244,9 @@ class ZernioWebhookProcessor
             // Intentional removal (e.g. from our scheduled delete command or Zernio dashboard):
             // mark disconnected without overriding any existing scheduled deletion timestamp.
             $conn->status = 'disconnected';
-            $conn->disconnected_at = $conn->disconnected_at ?? now();
+            if (SchemaGuard::hasColumn('channel_connections', 'disconnected_at')) {
+                $conn->disconnected_at = $conn->disconnected_at ?? now();
+            }
             $conn->save();
 
             return 'processed';
@@ -258,7 +289,10 @@ class ZernioWebhookProcessor
         }
 
         $meta = (array) ($chatMessage->meta ?? []);
-        $chatMessage->delivery_status = $status;
+        if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+            $chatMessage->delivery_status = $status;
+        }
+        $meta['delivery_status'] = $status;
 
         if ($status === 'delivered') {
             $meta['send_status'] = 'delivered';

@@ -54,8 +54,16 @@ class ZernioSettingsController extends Controller
             'zernio_connect_enabled' => ['required', 'boolean'],
         ]);
 
-        $setting = app(\App\Services\Zernio\ZernioConnectService::class)
-            ->setEnabledForBusiness($business->id, (bool) $data['zernio_connect_enabled']);
+        try {
+            $setting = app(\App\Services\Zernio\ZernioConnectService::class)
+                ->setEnabledForBusiness($business->id, (bool) $data['zernio_connect_enabled']);
+        } catch (\RuntimeException $e) {
+            if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                return response()->json(['ok' => false, 'error' => $e->getMessage()], 503);
+            }
+
+            return back()->with('error', $e->getMessage());
+        }
 
         if ($request->expectsJson() && ! $request->header('X-Inertia')) {
             return response()->json(['ok' => true, 'zernio_connect_enabled' => (bool) $setting->zernio_connect_enabled]);

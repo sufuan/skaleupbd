@@ -200,7 +200,8 @@ class MessagesController extends Controller
                     // The provider's OWN refusal text (Meta or Zernio),
                     // so a failed send says why, not just that it failed.
                     'send_error' => $m->meta['send_error'] ?? null,
-                    'delivery_status' => $m->delivery_status ?? ($m->meta['delivery_status'] ?? null),
+                    'delivery_status' => (\App\Services\Ai\SchemaGuard::hasColumn('chat_messages', 'delivery_status') ? $m->delivery_status : null)
+                        ?? ($m->meta['delivery_status'] ?? null),
                     'reaction' => $m->meta['customer_reaction'] ?? null,
                     'model' => $m->meta['talker_model'] ?? null,
                     'cost_bdt' => $m->meta['cost_bdt'] ?? null,

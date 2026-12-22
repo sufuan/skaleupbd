@@ -4,6 +4,7 @@ namespace App\Services\Zernio;
 
 use App\Models\AppNotification;
 use App\Models\ChannelConnection;
+use App\Services\Ai\SchemaGuard;
 use App\Services\ZernioService;
 use Illuminate\Support\Facades\Log;
 
@@ -46,12 +47,19 @@ class ZernioDisconnectService
         }
 
         $deleteAfter = now()->addDays(self::DELETE_GRACE_DAYS);
+        $hasDisconnectedAt = SchemaGuard::hasColumn('channel_connections', 'disconnected_at');
+        $hasDeleteAfter = SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at');
+
         foreach ($connections as $conn) {
             $meta = (array) ($conn->meta ?? []);
             $meta['disconnect_reason'] = 'seller_requested';
             $conn->status = 'disconnected';
-            $conn->disconnected_at = now();
-            $conn->zernio_delete_after_at = $deleteAfter;
+            if ($hasDisconnectedAt) {
+                $conn->disconnected_at = now();
+            }
+            if ($hasDeleteAfter) {
+                $conn->zernio_delete_after_at = $deleteAfter;
+            }
             $conn->last_error = null;
             $conn->meta = $meta;
             $conn->save();
@@ -83,12 +91,19 @@ class ZernioDisconnectService
             ->get();
 
         $deleteAfter = now()->addDays(self::DELETE_GRACE_DAYS);
+        $hasDisconnectedAt = SchemaGuard::hasColumn('channel_connections', 'disconnected_at');
+        $hasDeleteAfter = SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at');
+
         foreach ($connections as $conn) {
             $meta = (array) ($conn->meta ?? []);
             $meta['disconnect_reason'] = $reason;
             $conn->status = 'disconnected';
-            $conn->disconnected_at = now();
-            $conn->zernio_delete_after_at = $deleteAfter;
+            if ($hasDisconnectedAt) {
+                $conn->disconnected_at = now();
+            }
+            if ($hasDeleteAfter) {
+                $conn->zernio_delete_after_at = $deleteAfter;
+            }
             $conn->meta = $meta;
             $conn->save();
 
@@ -112,7 +127,9 @@ class ZernioDisconnectService
         $meta = (array) ($conn->meta ?? []);
         $meta['disconnect_reason'] = $eventType;
         $conn->status = 'disconnected';
-        $conn->disconnected_at = $conn->disconnected_at ?? now();
+        if (SchemaGuard::hasColumn('channel_connections', 'disconnected_at')) {
+            $conn->disconnected_at = $conn->disconnected_at ?? now();
+        }
         $conn->last_error = substr(trim($reason) !== '' ? trim($reason) : 'Facebook Messenger token expired or disconnected. Please reconnect.', 0, 240);
         // Critical rule: event-driven disconnect NEVER schedules deletion.
         // Do not set zernio_delete_after_at here.

@@ -14,9 +14,11 @@ class SellerAiSettingsService
 {
     public function forBusiness(int $businessId): SellerSetting
     {
-        $existing = SellerSetting::forBusiness($businessId)->first();
-        if ($existing) {
-            return $existing;
+        if (SchemaGuard::hasTable('seller_settings')) {
+            $existing = SellerSetting::forBusiness($businessId)->first();
+            if ($existing) {
+                return $existing;
+            }
         }
 
         return new SellerSetting([

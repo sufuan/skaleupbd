@@ -249,7 +249,12 @@ class ZernioService
         $secret = $this->webhookSecret();
         $connect = app(\App\Services\Zernio\ZernioConnectService::class);
         $client = app(\App\Services\Zernio\ZernioClient::class);
-        $enabledByShop = \App\Models\SellerSetting::pluck('zernio_connect_enabled', 'business_id')->all();
+        $hasSellerToggle = \App\Services\Ai\SchemaGuard::hasTable('seller_settings')
+            && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'zernio_connect_enabled');
+        $hasDeleteAfter = \App\Services\Ai\SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at');
+        $enabledByShop = $hasSellerToggle
+            ? \App\Models\SellerSetting::pluck('zernio_connect_enabled', 'business_id')->all()
+            : [];
 
         return [
             'webhook_url' => url('/api/webhooks/zernio'),
@@ -268,17 +273,21 @@ class ZernioService
                     'zernio_connect_enabled' => (bool) ($enabledByShop[$b->id] ?? false),
                 ])->all(),
             'mappings' => ChannelConnection::where('channel', self::CHANNEL)->with('business:id,name')->orderBy('id')->get()
-                ->map(fn ($c) => [
-                    'id' => $c->id,
-                    'business_id' => $c->business_id,
-                    'shop' => $c->business?->name,
-                    'account_id' => (string) $c->external_id,
-                    'profile_id' => (string) ($c->parent_external_id ?? ''),
-                    'page_id' => (string) (($c->meta ?? [])['page_id'] ?? ''),
-                    'display_name' => (string) ($c->display_name ?? ''),
-                    'status' => $c->status,
-                    'delete_after_at' => $c->zernio_delete_after_at?->toIso8601String(),
-                ])->all(),
+                ->map(function ($c) use ($hasDeleteAfter) {
+                    $del = $hasDeleteAfter ? $c->zernio_delete_after_at : null;
+
+                    return [
+                        'id' => $c->id,
+                        'business_id' => $c->business_id,
+                        'shop' => $c->business?->name,
+                        'account_id' => (string) $c->external_id,
+                        'profile_id' => (string) ($c->parent_external_id ?? ''),
+                        'page_id' => (string) (($c->meta ?? [])['page_id'] ?? ''),
+                        'display_name' => (string) ($c->display_name ?? ''),
+                        'status' => $c->status,
+                        'delete_after_at' => $del instanceof \Carbon\CarbonInterface ? $del->toIso8601String() : ($del ? (string) $del : null),
+                    ];
+                })->all(),
         ];
     }
 }
