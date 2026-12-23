@@ -1453,6 +1453,7 @@ function AiReplyForm({ ai }) {
         facebook: a.facebook || 'draft',
         whatsapp: a.whatsapp || 'draft',
         instagram: a.instagram || 'draft',
+        tiktok: a.tiktok || 'draft',
         comment: a.comment || 'draft',
         working_hours: ai?.working_hours || '',
         business_hours: initHours,
@@ -1464,7 +1465,7 @@ function AiReplyForm({ ai }) {
     });
 
     const MODES = [['off', 'Off'], ['draft', 'Draft only - AI writes, a human sends'], ['auto', 'Auto - simple answers sent by itself'], ['full_auto', 'Full auto - everything including bargaining']];
-    const rows = [['facebook', 'Messenger'], ['whatsapp', 'WhatsApp'], ['instagram', 'Instagram'], ['comment', 'Comments']];
+    const rows = [['facebook', 'Messenger'], ['whatsapp', 'WhatsApp'], ['instagram', 'Instagram'], ['tiktok', 'TikTok'], ['comment', 'Comments']];
     const LANGS = [['bn', 'Bangla (বাংলা)'], ['banglish', 'Banglish'], ['en', 'English']];
 
     const toggleLang = (code) => {

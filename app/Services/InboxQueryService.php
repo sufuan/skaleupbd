@@ -56,27 +56,65 @@ class InboxQueryService
         };
     }
 
-    /** One shared definition across Sidebar and Inbox Unread tab: distinct unread conversations. */
-    public function unreadConversationCount(int $biz): int
+    /** UTF-8 safe snippet that never splits a Bengali combining vowel sign / hasanta mid-cluster. */
+    public static function safeSnippet(?string $text, int $maxChars = 56): string
     {
-        if ($biz <= 0 || ! SchemaGuard::hasTable('conversations')) {
+        $clean = (string) ($text ?? '');
+        if ($clean === '') {
+            return '';
+        }
+        if (function_exists('mb_scrub')) {
+            $clean = mb_scrub($clean, 'UTF-8');
+        }
+        $clean = preg_replace('/\s+/u', ' ', trim(str_replace("\xEF\xBF\xBD", '', $clean))) ?? trim($clean);
+        if ($clean === '') {
+            return '';
+        }
+        if (mb_strlen($clean, 'UTF-8') <= $maxChars) {
+            return $clean;
+        }
+        $cut = mb_substr($clean, 0, $maxChars, 'UTF-8');
+        // Strip trailing Bengali combining marks / hasanta / nukta so no broken glyph renders
+        $cut = preg_replace('/[\x{0981}-\x{0983}\x{09BC}\x{09BE}-\x{09CD}\x{09D7}\x{09E2}\x{09E3}]+$/u', '', $cut) ?? $cut;
+
+        return rtrim($cut).'…';
+    }
+
+    /** Clean UTF-8 string helper (removes stray invalid UTF-8 replacement characters). */
+    public static function cleanUtf8(?string $text): string
+    {
+        $s = (string) ($text ?? '');
+        if ($s === '') {
+            return '';
+        }
+        if (function_exists('mb_scrub')) {
+            $s = mb_scrub($s, 'UTF-8');
+        }
+
+        return str_replace("\xEF\xBF\xBD", '', $s);
+    }
+
+    /** One shared definition across Sidebar and Inbox Unread tab: distinct unread conversations. Pass null $biz for platform admin all-shops view. */
+    public function unreadConversationCount(?int $biz): int
+    {
+        if (($biz !== null && $biz <= 0) || ! SchemaGuard::hasTable('conversations')) {
             return 0;
         }
 
-        return Conversation::where('business_id', $biz)
+        return Conversation::when($biz !== null, fn (Builder $q) => $q->where('business_id', $biz))
             ->where('unread_count', '>', 0)
             ->count();
     }
 
-    /** Real DB conversation counts per channel across the entire shop. */
-    public function channelCounts(int $biz): array
+    /** Real DB conversation counts per channel across the shop (or all shops when $biz === null). */
+    public function channelCounts(?int $biz): array
     {
         $counts = ['all' => 0, 'facebook' => 0, 'whatsapp' => 0, 'instagram' => 0, 'tiktok' => 0];
-        if ($biz <= 0 || ! SchemaGuard::hasTable('conversations')) {
+        if (($biz !== null && $biz <= 0) || ! SchemaGuard::hasTable('conversations')) {
             return $counts;
         }
 
-        $rows = Conversation::where('business_id', $biz)
+        $rows = Conversation::when($biz !== null, fn (Builder $q) => $q->where('business_id', $biz))
             ->selectRaw('channel, COUNT(*) as cnt')
             ->groupBy('channel')
             ->get();
@@ -93,18 +131,18 @@ class InboxQueryService
         return $counts;
     }
 
-    /** Real DB status filter counts scoped to the selected channel (`all` or canonical channel). */
+    /** Real DB status filter counts scoped to the selected channel (`all` or canonical channel). Pass null $biz for platform admin all-shops view. */
     public function filterCounts(
-        int $biz,
+        ?int $biz,
         string $channel = 'all',
         ?array $preloadedOpenHandoffConvIds = null,
         ?array $preloadedChatPhones = null,
     ): array {
-        if ($biz <= 0 || ! SchemaGuard::hasTable('conversations')) {
+        if (($biz !== null && $biz <= 0) || ! SchemaGuard::hasTable('conversations')) {
             return ['all' => 0, 'unread' => 0, 'ai_handled' => 0, 'needs_human' => 0, 'order_taken' => 0];
         }
 
-        $rows = Conversation::where('business_id', $biz)
+        $rows = Conversation::when($biz !== null, fn (Builder $q) => $q->where('business_id', $biz))
             ->when($channel !== 'all', fn (Builder $q) => $q->whereIn('channel', self::rawChannelVariants($channel)))
             ->get(['id', 'unread_count', 'needs_human', 'customer_phone', 'state_data']);
 
@@ -115,10 +153,11 @@ class InboxQueryService
         $openHandoffSet = array_flip($preloadedOpenHandoffConvIds !== null
             ? $preloadedOpenHandoffConvIds
             : (SchemaGuard::hasTable('handoffs')
-                ? Handoff::forBusiness($biz)->whereIn('status', ['open', 'claimed'])->pluck('conversation_id')->unique()->all()
+                ? Handoff::when($biz !== null, fn (Builder $q) => $q->where('business_id', $biz))
+                    ->whereIn('status', ['open', 'claimed'])->pluck('conversation_id')->unique()->all()
                 : []));
 
-        $msgFlags = ChatMessage::where('business_id', $biz)
+        $msgFlags = ChatMessage::when($biz !== null, fn (Builder $q) => $q->where('business_id', $biz))
             ->selectRaw("conversation_id, MAX(CASE WHEN status IN ('draft','flagged') THEN 1 ELSE 0 END) as has_draft, MAX(CASE WHEN sender = 'ai' AND status = 'sent' THEN 1 ELSE 0 END) as has_ai")
             ->groupBy('conversation_id')
             ->get()
@@ -126,7 +165,7 @@ class InboxQueryService
 
         $chatPhoneSet = array_flip($preloadedChatPhones !== null
             ? $preloadedChatPhones
-            : Order::where('business_id', $biz)
+            : Order::when($biz !== null, fn (Builder $q) => $q->where('business_id', $biz))
                 ->whereIn('source', self::CHAT_ORDER_SOURCES)
                 ->whereNotNull('customer_phone')
                 ->distinct()
@@ -270,9 +309,31 @@ class InboxQueryService
         return implode("\n", $parts);
     }
 
+    /** Human-friendly label for a handoff reason_code — never expose raw snake_case internal codes to sellers. */
+    public static function humanHandoffReason(?string $code, string $locale = 'en'): string
+    {
+        $c = strtolower(trim((string) ($code ?? '')));
+        $bn = $locale === 'bn';
+
+        return match ($c) {
+            'voice_transcription_failed' => $bn ? 'ভয়েস বার্তা শোনা যায়নি' : 'Voice message needs review',
+            'validator_failed_twice', 'llm_failure', 'ai_fallback', 'two_clarifications_no_progress' => $bn ? 'মানুষের উত্তর প্রয়োজন' : 'Needs human reply',
+            'provider_send_failed' => $bn ? 'বার্তা পাঠানো যায়নি' : 'Delivery issue',
+            'window_closed_24h' => $bn ? '২৪ ঘণ্টার সময় শেষ' : '24h window closed',
+            'zero_points' => $bn ? 'পয়েন্ট ব্যালেন্স শেষ' : 'Points balance low',
+            'refund', 'return' => $bn ? 'রিফান্ড / রিটার্ন অনুরোধ' : 'Refund / return request',
+            'complaint', 'angry_customer' => $bn ? 'গ্রাহকের অভিযোগ' : 'Customer complaint',
+            'human_requested', 'customer_requested_human' => $bn ? 'গ্রাহক মানুষের সাথে কথা বলতে চান' : 'Customer asked for human',
+            'wholesale', 'bulk_order' => $bn ? 'পাইকারি অর্ডার' : 'Bulk order inquiry',
+            default => $bn ? 'মানুষের সাহায্য প্রয়োজন' : 'Needs human attention',
+        };
+    }
+
     /**
      * Context-aware dynamic saved replies built strictly from live product,
      * shop Business Profile delivery charges, and real shop policy/templates.
+     * Any template with unresolved `{...}` placeholders is excluded so customers
+     * never receive raw `{advance}` or `{order}` tokens.
      *
      * @return list<array{id: string, label: string, body: string, relevant: bool, configured: bool, category: string}>
      */
@@ -283,6 +344,7 @@ class InboxQueryService
         array $delivery,
         ?string $latestCustomerMessage,
         string $locale = 'en',
+        ?string $customerName = null,
     ): array {
         $bn = $locale === 'bn';
         $inside = (int) round((float) $delivery['inside']);
@@ -364,16 +426,33 @@ class InboxQueryService
             ],
         ];
 
-        // Append seller's custom saved MessageTemplates if present
+        // Append seller's custom saved MessageTemplates ONLY if clean after live placeholder substitution
+        // (skip order/SMS automation templates with unresolved {advance}, {order}, {invoice}, {coupon}, etc.)
         if (SchemaGuard::hasTable('message_templates')) {
+            $replacements = [
+                '{name}' => trim((string) ($customerName ?? '')) ?: '',
+                '{customer}' => trim((string) ($customerName ?? '')) ?: '',
+                '{product}' => $product ? (string) $product->name : '',
+                '{price}' => $product ? ('৳'.$priceFmt) : '',
+                '{delivery}' => '৳'.$inside,
+            ];
             $customs = MessageTemplate::where('business_id', $biz)
                 ->whereNotNull('body')
                 ->where('body', '!=', '')
                 ->limit(12)
                 ->get(['id', 'key', 'body']);
             foreach ($customs as $tpl) {
-                $body = trim((string) $tpl->body);
+                $body = self::cleanUtf8(trim((string) $tpl->body));
                 if ($body === '') {
+                    continue;
+                }
+                foreach ($replacements as $token => $val) {
+                    if ($val !== '' && str_contains($body, $token)) {
+                        $body = str_replace($token, $val, $body);
+                    }
+                }
+                // Never include a template that still contains raw {placeholder} tokens!
+                if (preg_match('/\{[a-zA-Z0-9_]+\}/', $body)) {
                     continue;
                 }
                 $items[] = [

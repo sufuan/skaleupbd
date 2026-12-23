@@ -102,8 +102,17 @@ class SidebarCountsService
             // conversations that have unread customer messages (unread_count > 0).
             // Matches the Inbox "Unread" filter 1:1; 1 customer sending 10
             // messages still counts as 1 unread conversation.
-            'messages_inbox' => $biz && Schema::hasTable('conversations')
-                ? Conversation::where('business_id', $biz)->where('unread_count', '>', 0)->count()
+            // Platform admin outside view-as-seller sees unread across ALL shops.
+            'messages_inbox' => Schema::hasTable('conversations')
+                ? (function () use ($biz, $user) {
+                    $adminAll = $user?->is_platform_admin
+                        && (! $biz || \App\Support\ShopContext::isAdminShop((int) $biz));
+                    if ($adminAll) {
+                        return Conversation::where('unread_count', '>', 0)->count();
+                    }
+
+                    return $biz ? Conversation::where('business_id', $biz)->where('unread_count', '>', 0)->count() : 0;
+                })()
                 : 0,
             'purchases_toreceive' => $biz && Schema::hasTable('purchases')
                 ? $this->afterWatermark(

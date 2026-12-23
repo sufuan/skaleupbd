@@ -184,7 +184,7 @@ class SettingsController extends Controller
                         $ssRow = \App\Models\SellerSetting::where('business_id', $biz)->first(['ai_mode', 'channel_modes_json']);
                         if ($ssRow) {
                             $cm = is_array($ssRow->channel_modes_json) ? $ssRow->channel_modes_json : [];
-                            foreach (['facebook', 'whatsapp', 'instagram', 'comment'] as $chKey) {
+                            foreach (['facebook', 'whatsapp', 'instagram', 'tiktok', 'comment'] as $chKey) {
                                 if (isset($cm[$chKey]) && in_array($cm[$chKey], ['off', 'draft', 'auto', 'full_auto'], true)) {
                                     $base[$chKey] = $cm[$chKey];
                                 }
@@ -1234,6 +1234,7 @@ class SettingsController extends Controller
             'facebook' => ['required', 'string', 'in:off,draft,auto,full_auto'],
             'whatsapp' => ['required', 'string', 'in:off,draft,auto,full_auto'],
             'instagram' => ['required', 'string', 'in:off,draft,auto,full_auto'],
+            'tiktok' => ['sometimes', 'nullable', 'string', 'in:off,draft,auto,full_auto'],
             'comment' => ['required', 'string', 'in:off,draft,auto,full_auto'],
             'working_hours' => ['nullable', 'string', 'max:200'],
             'business_hours' => ['sometimes', 'nullable', 'array'],
@@ -1245,8 +1246,11 @@ class SettingsController extends Controller
             'ai_disclosure_enabled' => ['sometimes', 'boolean'],
         ]);
         $levels = [
-            'facebook' => $data['facebook'], 'whatsapp' => $data['whatsapp'],
-            'instagram' => $data['instagram'], 'comment' => $data['comment'],
+            'facebook' => $data['facebook'],
+            'whatsapp' => $data['whatsapp'],
+            'instagram' => $data['instagram'],
+            'tiktok' => ! empty($data['tiktok']) ? $data['tiktok'] : 'draft',
+            'comment' => $data['comment'],
         ];
         $isPlatformGlobal = (bool) ($request->user()?->is_platform_admin) && ! \App\Support\ShopContext::isViewMode($request);
         if ($isPlatformGlobal) {

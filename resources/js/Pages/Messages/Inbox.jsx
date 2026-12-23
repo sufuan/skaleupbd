@@ -47,6 +47,8 @@ import {
     filterConversations,
     formatHandoffSla,
     formatSuccessVerdict,
+    friendlyDeliveryError,
+    friendlyHandoffReason,
     getSavedReplies,
     isProductOutOfStock,
     sortHandoffsQueue,
@@ -356,7 +358,7 @@ function HandoffQueuePanel({ handoffs = [], locale = 'en' }) {
                                 <strong className="text-[14px] text-[var(--ink)]">{h.customer_name}</strong>
                                 <StatusBadge label={ch.label} tone={ch.tone} dot={false} />
                                 <StatusBadge label={h.priority} tone={priorityTone(h.priority)} dot={false} />
-                                <StatusBadge label={h.reason_code} tone="plum" dot={false} />
+                                <StatusBadge label={friendlyHandoffReason(h, locale)} tone="plum" dot={false} />
                                 <StatusBadge label={sla.label} tone={sla.tone} dot={false} />
                                 {h.status === 'claimed' && (
                                     <StatusBadge label={`${t('Claimed')}${h.claimed_by_name ? `: ${h.claimed_by_name}` : ''}`} tone="ok" dot={false} />
@@ -480,6 +482,7 @@ export default function Inbox({
     const [search, setSearch] = useState(activeSearch || '');
     const [liveChannelCounts, setLiveChannelCounts] = useState(initialChannelCounts);
     const [liveFilterCounts, setLiveFilterCounts] = useState(initialFilterCounts);
+    const [listLoading, setListLoading] = useState(false);
     const [detailOpen, setDetailOpen] = useState(false);
     const [savedOpen, setSavedOpen] = useState(false);
     const [savedQuery, setSavedQuery] = useState('');
@@ -529,36 +532,44 @@ export default function Inbox({
         return [...filtered].sort((a, b) => (Number(b.last_message_ts || 0) - Number(a.last_message_ts || 0)) || (Number(b.id) - Number(a.id)));
     }, [conversations, statusFilter, channel, search]);
 
-    const ch = selected ? (CH[selected.channel] || CH.facebook) : null;
-    const productOut = selected?.product ? isProductOutOfStock(selected.product) : false;
-    const orderGate = canCreateOrderFromChat(selected?.product, canCreateOrder);
-    const deliveryCharge = Number(selected?.delivery_charge ?? 60);
-    const deliveryInside = Number(selected?.delivery_inside ?? deliveryCharge);
-    const deliveryOutside = Number(selected?.delivery_outside ?? 120);
+    // Never keep a stale Messenger chat open in the center pane when switching to an empty channel like TikTok
+    const activeSelected = useMemo(() => {
+        if (!selected) return null;
+        if (channel !== 'all' && selected.channel && selected.channel !== channel) return null;
+        if (!listLoading && conversations.length === 0) return null;
+        return selected;
+    }, [selected, channel, listLoading, conversations.length]);
+
+    const ch = activeSelected ? (CH[activeSelected.channel] || CH.facebook) : null;
+    const productOut = activeSelected?.product ? isProductOutOfStock(activeSelected.product) : false;
+    const orderGate = canCreateOrderFromChat(activeSelected?.product, canCreateOrder);
+    const deliveryCharge = Number(activeSelected?.delivery_charge ?? 60);
+    const deliveryInside = Number(activeSelected?.delivery_inside ?? deliveryCharge);
+    const deliveryOutside = Number(activeSelected?.delivery_outside ?? 120);
     const rawSavedReplies = useMemo(
-        () => (selected?.saved_replies?.length ? selected.saved_replies : getSavedReplies(selected?.product, deliveryInside, locale)),
-        [selected?.saved_replies, selected?.product, deliveryInside, locale],
+        () => (activeSelected?.saved_replies?.length ? activeSelected.saved_replies : getSavedReplies(activeSelected?.product, deliveryInside, locale)),
+        [activeSelected?.saved_replies, activeSelected?.product, deliveryInside, locale],
     );
     const savedReplies = useMemo(() => {
         const q = savedQuery.trim().toLowerCase();
         if (!q) return rawSavedReplies;
         return rawSavedReplies.filter((r) => `${r.label || ''} ${r.body || ''}`.toLowerCase().includes(q));
     }, [rawSavedReplies, savedQuery]);
-    const successVerdict = formatSuccessVerdict(selected?.stats?.success);
+    const successVerdict = formatSuccessVerdict(activeSelected?.stats?.success);
 
-    const effectiveMode = selected?.effective_ai_mode || (selected?.ai_paused ? 'off' : aiMode) || 'draft';
-    const topBannerMode = selected?.shop_channel_ai_mode || aiModes?.[channel] || aiMode || 'draft';
+    const effectiveMode = activeSelected?.effective_ai_mode || (activeSelected?.ai_paused ? 'off' : aiMode) || 'draft';
+    const topBannerMode = activeSelected?.shop_channel_ai_mode || aiModes?.[channel] || aiMode || 'draft';
     const topBannerMeta = AI_MODE_META[topBannerMode] || AI_MODE_META.draft;
     const effectiveModeMeta = AI_MODE_META[effectiveMode] || AI_MODE_META.draft;
 
-    const createOrderHref = selected
+    const createOrderHref = activeSelected
         ? '/orders/create?' + new URLSearchParams({
-            customer_name: selected.customer_name || '',
-            customer_phone: selected.customer_phone || '',
-            customer_address: selected.customer_address || '',
+            customer_name: activeSelected.customer_name || '',
+            customer_phone: activeSelected.customer_phone || '',
+            customer_address: activeSelected.customer_address || '',
             delivery_charge: String(deliveryCharge),
-            ...(selected.product ? { product_id: String(selected.product.id) } : {}),
-            ...(selected.neg_offer !== null && selected.neg_offer !== undefined ? { agreed_price: String(selected.neg_offer) } : {}),
+            ...(activeSelected.product ? { product_id: String(activeSelected.product.id) } : {}),
+            ...(activeSelected.neg_offer !== null && activeSelected.neg_offer !== undefined ? { agreed_price: String(activeSelected.neg_offer) } : {}),
         }).toString()
         : '/orders/create';
 
@@ -579,27 +590,35 @@ export default function Inbox({
         } catch {}
     };
 
-    // Debounced server-side search & channel switching (preserves open chat)
+    // Immediate server sync on channel change or search clear; debounced (220ms) while typing search
     const searchMountedRef = useRef(false);
+    const prevChannelRef = useRef(channel);
     useEffect(() => {
         if (!searchMountedRef.current) {
             searchMountedRef.current = true;
             return undefined;
         }
+        const channelChanged = prevChannelRef.current !== channel;
+        prevChannelRef.current = channel;
+        const delay = channelChanged || search.trim() === '' ? 0 : 220;
         const timer = setTimeout(() => {
+            setListLoading(true);
             router.get('/messages/inbox', {
-                ...(selected?.id ? { c: selected.id } : {}),
+                ...(!channelChanged && activeSelected?.id ? { c: activeSelected.id } : {}),
                 channel,
                 filter: statusFilter,
                 ...(search.trim() ? { q: search.trim() } : {}),
                 limit: activeLimit,
             }, {
-                only: ['conversations', 'channelCounts', 'filterCounts', 'hasMoreConversations', 'totalFiltered', 'activeChannel', 'activeSearch', 'activeLimit', 'sidebarUnreadCount'],
+                only: channelChanged
+                    ? ['conversations', 'selected', 'channelCounts', 'filterCounts', 'hasMoreConversations', 'totalFiltered', 'activeChannel', 'activeSearch', 'activeLimit', 'sidebarUnreadCount']
+                    : ['conversations', 'channelCounts', 'filterCounts', 'hasMoreConversations', 'totalFiltered', 'activeChannel', 'activeSearch', 'activeLimit', 'sidebarUnreadCount'],
                 preserveState: true,
                 preserveScroll: true,
                 replace: true,
+                onFinish: () => setListLoading(false),
             });
-        }, 300);
+        }, delay);
         return () => clearTimeout(timer);
     }, [search, channel]);
 
@@ -610,7 +629,11 @@ export default function Inbox({
         const timer = setTimeout(async () => {
             setProductBusy(true);
             try {
-                const res = await fetch(`/messages/products/search?q=${encodeURIComponent(productSearch.trim())}`, {
+                const qs = new URLSearchParams({
+                    q: productSearch.trim(),
+                    ...(activeSelected?.id ? { conversation_id: String(activeSelected.id) } : {}),
+                });
+                const res = await fetch(`/messages/products/search?${qs.toString()}`, {
                     headers: { Accept: 'application/json' },
                     credentials: 'same-origin',
                 });
@@ -621,7 +644,7 @@ export default function Inbox({
             }
         }, 180);
         return () => { stop = true; clearTimeout(timer); };
-    }, [productPickerOpen, productSearch]);
+    }, [productPickerOpen, productSearch, activeSelected?.id]);
 
     const sendReply = (e) => {
         e.preventDefault();
@@ -829,7 +852,7 @@ export default function Inbox({
             <div className="msg-pg">
                 <PageHeader
                     title={t('Inbox')}
-                    subtitle={t('Facebook Page inbox with live inventory, AI replies, and seller takeover')}
+                    subtitle={t('Unified messaging inbox (Messenger, WhatsApp, Instagram & TikTok) with live inventory, AI replies, and seller takeover')}
                     action={
                         <>
                             <div className="inline-flex rounded-[10px] border border-[var(--line)] bg-[var(--track-bg)] p-1">
@@ -1096,15 +1119,17 @@ export default function Inbox({
                                 </div>
 
                                 <div className="msg-list-scroll">
-                                    {list.length > 0 ? (
-                                        <div className="msg-conv-list">
+                                    {listLoading && list.length === 0 ? (
+                                        <div className="py-8 text-center text-[12.5px] text-[var(--mut)]">{t('Loading conversations...')}</div>
+                                    ) : list.length > 0 ? (
+                                        <div className="msg-conv-list" style={listLoading ? { opacity: 0.6 } : undefined}>
                                             {list.map((c) => {
                                                 const cc = CH[c.channel] || CH.facebook;
-                                                const isSel = selected && Number(selected.id) === Number(c.id);
+                                                const isSel = activeSelected && Number(activeSelected.id) === Number(c.id);
                                                 return (
                                                     <Link
                                                         key={c.id}
-                                                        href={`/messages/inbox?c=${c.id}`}
+                                                        href={`/messages/inbox?c=${c.id}${channel !== 'all' ? `&channel=${channel}` : ''}`}
                                                         onClick={() => setMobilePane('thread')}
                                                         className={`msg-conv-row ${isSel ? 'is-sel' : ''} ${c.unread > 0 ? 'is-unread' : ''}`.trim()}
                                                     >
@@ -1123,9 +1148,10 @@ export default function Inbox({
                                                         )}
                                                         <div className="msg-conv-meta">
                                                             <StatusBadge label={cc.label} tone={cc.tone} dot={false} />
+                                                            {c.shop_name && <StatusBadge label={c.shop_name} tone="neutral" dot={false} />}
                                                             {c.handoff ? (
                                                                 <StatusBadge
-                                                                    label={`${c.handoff.reason_code} · ${formatHandoffSla(c.handoff, locale).label}`}
+                                                                    label={`${friendlyHandoffReason(c.handoff, locale)} · ${formatHandoffSla(c.handoff, locale).label}`}
                                                                     tone={formatHandoffSla(c.handoff, locale).overdue ? 'bad' : 'warn'}
                                                                     dot={false}
                                                                 />
@@ -1148,16 +1174,17 @@ export default function Inbox({
                                             <EmptyState
                                                 icon={MessageSquare}
                                                 title={t('No conversations')}
-                                                description={search || statusFilter !== 'all'
-                                                    ? t('No chats match your current search or filter.')
-                                                    : t('Incoming Facebook Page messages will appear here.')}
+                                                description={search || statusFilter !== 'all' || channel !== 'all'
+                                                    ? t('No chats match your current channel, search, or filter.')
+                                                    : t('Incoming customer messages across your connected channels will appear here.')}
                                                 action={
-                                                    (search || statusFilter !== 'all') && (
+                                                    (search || statusFilter !== 'all' || channel !== 'all') && (
                                                         <Button
                                                             size="sm"
                                                             onClick={() => {
                                                                 setSearch('');
                                                                 setStatusFilter('all');
+                                                                setChannel('all');
                                                             }}
                                                         >
                                                             {t('Show all chats')}
@@ -1180,7 +1207,7 @@ export default function Inbox({
                             </div>
 
                             {/* CENTER PANE — Active Thread */}
-                            {selected && conversations.length > 0 ? (
+                            {activeSelected ? (
                                 <div className="sn-card msg-thread flex-1 min-w-0 !p-4">
                                     <div className="msg-thread-head">
                                         <div className="msg-thread-title">
@@ -1439,11 +1466,18 @@ export default function Inbox({
                                                         {m.body ? <div>{m.body}</div> : null}
                                                     </div>
 
-                                                    {m.direction === 'out' && m.send_status === 'failed' && (
-                                                        <div className="text-[11.5px] font-semibold text-[var(--bad)]">
-                                                            {t('Failed to send - Meta did not accept it')}{m.send_error ? ` — ${m.send_error}` : ''}
-                                                        </div>
-                                                    )}
+                                                    {m.direction === 'out' && m.send_status === 'failed' && (() => {
+                                                        const msgs = selected.messages || [];
+                                                        const hasNewerSent = msgs.some((o) => o.direction === 'out' && o.send_status !== 'failed' && Number(o.id) > Number(m.id));
+                                                        return (
+                                                            <div
+                                                                className={hasNewerSent ? 'text-[11px] text-[var(--mut)]' : 'text-[11.5px] font-medium text-[var(--warn)]'}
+                                                                title={isPlatformAdmin && m.send_error ? m.send_error : undefined}
+                                                            >
+                                                                {friendlyDeliveryError(m.send_error, locale)}
+                                                            </div>
+                                                        );
+                                                    })()}
 
                                                     {role === 'ai' && m.rule && (
                                                         <div className="msg-ai-rule-note">
@@ -1582,12 +1616,12 @@ export default function Inbox({
                                 </div>
                             )}
 
-                            {selected && conversations.length > 0 && detailOpen && (
+                            {activeSelected && detailOpen && (
                                 <div className="msg-detail-backdrop" onClick={() => setDetailOpen(false)} />
                             )}
 
                             {/* RIGHT PANE — Customer Intelligence, Courier Success Rate, Delivery & Orders */}
-                            {selected && conversations.length > 0 && (
+                            {activeSelected && (
                                 <div className={`sn-card msg-detail !p-4 ${detailOpen ? 'open' : ''}`.trim()}>
                                     <div className="flex justify-end">
                                         <button
@@ -1649,11 +1683,16 @@ export default function Inbox({
                                         </div>
                                     </div>
 
-                                    <div className="flex items-center justify-between rounded-lg border border-[var(--line)] bg-[var(--track-bg)] px-2.5 py-2 text-[12px]">
-                                        <span className="text-[var(--mut)]">
-                                            {t('Delivery charge')} ({selected.delivery_area === 'outside' ? t('Outside Dhaka') : t('Inside Dhaka')})
-                                        </span>
-                                        <strong className="text-[var(--ink)]"><Money value={deliveryCharge} /></strong>
+                                    <div className="rounded-lg border border-[var(--line)] bg-[var(--track-bg)] px-2.5 py-2 text-[12px]">
+                                        <div className="flex items-center justify-between">
+                                            <span className="text-[var(--mut)]">
+                                                {t('Delivery charge')} ({selected.delivery_area === 'outside' ? t('Outside Dhaka') : t('Inside Dhaka')})
+                                            </span>
+                                            <strong className="text-[var(--ink)]"><Money value={deliveryCharge} /></strong>
+                                        </div>
+                                        <div className="mt-0.5 text-[11px] text-[var(--mut)] sn-num">
+                                            {t('Inside Dhaka')}: ৳{deliveryInside} · {t('Outside Dhaka')}: ৳{deliveryOutside}
+                                        </div>
                                     </div>
 
                                     {selected.product && selected.ladder && selected.ladder.length > 1 && (

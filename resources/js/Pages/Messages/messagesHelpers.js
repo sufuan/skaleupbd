@@ -223,6 +223,22 @@ export function canApproveAiActivityDraft(draft) {
     return { allowed: true, reason: null };
 }
 
+function formatDurationCompact(totalMins, locale = 'en') {
+    const mins = Math.max(1, Math.round(Math.abs(Number(totalMins) || 0)));
+    const bn = locale === 'bn';
+    if (mins < 60) return bn ? `${mins} মি.` : `${mins}m`;
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hours < 24) {
+        if (remMins === 0) return bn ? `${hours} ঘ.` : `${hours}h`;
+        return bn ? `${hours} ঘ. ${remMins} মি.` : `${hours}h ${remMins}m`;
+    }
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    if (remHours === 0) return bn ? `${days} দিন` : `${days}d`;
+    return bn ? `${days} দিন ${remHours} ঘ.` : `${days}d ${remHours}h`;
+}
+
 export function formatHandoffSla(handoff, locale = 'en') {
     if (!handoff) return { label: '', tone: 'neutral', overdue: false };
     const mins = handoff.sla_minutes_left;
@@ -231,25 +247,72 @@ export function formatHandoffSla(handoff, locale = 'en') {
     }
     const n = Number(mins);
     if (n < 0) {
-        const over = Math.abs(n);
+        const dur = formatDurationCompact(n, locale);
         return {
-            label: locale === 'bn' ? `SLA শেষ (${over} মি.)` : `SLA overdue (${over}m)`,
+            label: locale === 'bn' ? `SLA শেষ (${dur})` : `Overdue (${dur})`,
             tone: 'bad',
             overdue: true,
         };
     }
+    const dur = formatDurationCompact(n, locale);
     if (n <= 10) {
         return {
-            label: locale === 'bn' ? `${n} মি. বাকি` : `${n}m left`,
+            label: locale === 'bn' ? `${dur} বাকি` : `${dur} left`,
             tone: 'warn',
             overdue: false,
         };
     }
     return {
-        label: locale === 'bn' ? `${n} মি. বাকি` : `${n}m left`,
+        label: locale === 'bn' ? `${dur} বাকি` : `${dur} left`,
         tone: 'info',
         overdue: false,
     };
+}
+
+export function friendlyHandoffReason(handoff, locale = 'en') {
+    if (!handoff) return '';
+    if (handoff.reason_label) return handoff.reason_label;
+    const c = String(handoff.reason_code || '').trim().toLowerCase();
+    const bn = locale === 'bn';
+    const map = {
+        voice_transcription_failed: bn ? 'ভয়েস বার্তা শোনা যায়নি' : 'Voice message needs review',
+        validator_failed_twice: bn ? 'মানুষের উত্তর প্রয়োজন' : 'Needs human reply',
+        llm_failure: bn ? 'মানুষের উত্তর প্রয়োজন' : 'Needs human reply',
+        ai_fallback: bn ? 'মানুষের উত্তর প্রয়োজন' : 'Needs human reply',
+        two_clarifications_no_progress: bn ? 'মানুষের উত্তর প্রয়োজন' : 'Needs human reply',
+        provider_send_failed: bn ? 'বার্তা পাঠানো যায়নি' : 'Delivery issue',
+        window_closed_24h: bn ? '২৪ ঘণ্টার সময় শেষ' : '24h window closed',
+        zero_points: bn ? 'পয়েন্ট ব্যালেন্স শেষ' : 'Points balance low',
+        refund: bn ? 'রিফান্ড অনুরোধ' : 'Refund request',
+        return: bn ? 'রিটার্ন অনুরোধ' : 'Return request',
+        complaint: bn ? 'গ্রাহকের অভিযোগ' : 'Customer complaint',
+        angry_customer: bn ? 'গ্রাহকের অভিযোগ' : 'Customer complaint',
+        human_requested: bn ? 'মানুষের সাহায্য চান' : 'Asked for human',
+        wholesale: bn ? 'পাইকারি অর্ডার' : 'Bulk order inquiry',
+    };
+    return map[c] || (bn ? 'মানুষের সাহায্য প্রয়োজন' : 'Needs human attention');
+}
+
+export function friendlyDeliveryError(rawError, locale = 'en') {
+    const raw = String(rawError || '').trim();
+    const low = raw.toLowerCase();
+    const bn = locale === 'bn';
+    if (low.includes('pages_messaging') || low.includes('admins, developers or testers')) {
+        return bn
+            ? 'ডেলিভারি হয়নি — Meta অ্যাপ রিভিউ সম্পন্ন হওয়ার আগে শুধু টেস্ট ইউজারের কাছে বার্তা যাবে।'
+            : 'Not delivered — recipient is outside the Meta app tester list while app review is pending.';
+    }
+    if (low.includes('outside') && (low.includes('window') || low.includes('24'))) {
+        return bn
+            ? 'ডেলিভারি হয়নি — গ্রাহকের শেষ বার্তার ২৪ ঘণ্টা পেরিয়ে গেছে।'
+            : 'Not delivered — 24-hour customer messaging window has expired.';
+    }
+    if (low.includes('token') || low.includes('expired') || low.includes('oauth') || low.includes('190')) {
+        return bn
+            ? 'ডেলিভারি হয়নি — চ্যানেল সংযোগ পুনরায় যাচাই প্রয়োজন।'
+            : 'Not delivered — channel connection needs reconnect in Settings.';
+    }
+    return bn ? 'বার্তাটি চ্যানেলে পৌঁছায়নি।' : 'Message could not be delivered by the channel.';
 }
 
 export function sortHandoffsQueue(handoffs = []) {

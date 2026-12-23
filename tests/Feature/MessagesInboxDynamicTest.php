@@ -327,4 +327,100 @@ class MessagesInboxDynamicTest extends TestCase
             ->post("/messages/conversations/{$conv->id}/delete-contact-data")
             ->assertForbidden();
     }
+
+    public function test_qa_fixes_tiktok_ai_mode_admin_all_shops_placeholders_and_empty_channel(): void
+    {
+        [$bizA, $sellerA] = $this->seedShop('Alpha Shop');
+        [$bizB, $sellerB] = $this->seedShop('Beta Shop');
+
+        $admin = User::factory()->create([
+            'business_id' => null,
+            'name' => 'Platform Admin',
+            'is_platform_admin' => true,
+            'is_owner' => true,
+            'role' => 'admin',
+            'email_verified_at' => now(),
+        ]);
+
+        // 1. Settings > AI Reply saves & reloads TikTok AI mode cleanly
+        $this->actingAs($sellerA)
+            ->post('/settings/ai-reply', [
+                'facebook' => 'full_auto',
+                'whatsapp' => 'auto',
+                'instagram' => 'draft',
+                'tiktok' => 'full_auto',
+                'comment' => 'auto',
+            ])
+            ->assertRedirect();
+
+        $settingsRes = $this->actingAs($sellerA)->get('/settings?group=ai')->assertOk();
+        $autonomy = $settingsRes->viewData('page')['props']['ai']['autonomy'] ?? [];
+        $this->assertSame('full_auto', $autonomy['tiktok'] ?? null);
+
+        // 2. Conversations in two different shops + placeholder MessageTemplate
+        $convA = Conversation::create([
+            'business_id' => $bizA->id,
+            'channel' => 'facebook',
+            'external_id' => 'ext-a-1',
+            'customer_name' => 'Alice',
+            'unread_count' => 2,
+            'last_message_at' => now(),
+        ]);
+        $convB = Conversation::create([
+            'business_id' => $bizB->id,
+            'channel' => 'whatsapp',
+            'external_id' => 'ext-b-1',
+            'customer_name' => 'Bob',
+            'unread_count' => 1,
+            'last_message_at' => now()->subMinute(),
+        ]);
+
+        // Template with unresolved {advance} and {order} MUST be excluded from Saved Replies!
+        \App\Models\MessageTemplate::create([
+            'business_id' => $bizA->id,
+            'key' => 'advance',
+            'name' => 'Advance Request',
+            'body' => 'তোমার order {order}-এর জন্য ৳{advance} advance পাঠাও।',
+        ]);
+        \App\Models\MessageTemplate::create([
+            'business_id' => $bizA->id,
+            'key' => 'greeting_clean',
+            'name' => 'Greeting Clean',
+            'body' => 'ধন্যবাদ {name}! আমরা সবসময় পাশে আছি।',
+        ]);
+
+        // Seller A sees ONLY Alpha Shop (1 conv), clean saved replies (no {advance}/{order})
+        $sellerRes = $this->actingAs($sellerA)->get('/messages/inbox?c='.$convA->id)->assertOk();
+        $sellerProps = $sellerRes->viewData('page')['props'];
+        $this->assertSame(1, $sellerProps['channelCounts']['all']);
+        $savedBodies = implode("\n", array_column($sellerProps['selected']['saved_replies'] ?? [], 'body'));
+        $this->assertStringNotContainsString('{advance}', $savedBodies);
+        $this->assertStringNotContainsString('{order}', $savedBodies);
+        $this->assertStringContainsString('ধন্যবাদ Alice!', $savedBodies);
+
+        // Switching to empty TikTok channel clears selected (never shows stale Messenger chat)
+        $ttRes = $this->actingAs($sellerA)->get('/messages/inbox?channel=tiktok&c='.$convA->id)->assertOk();
+        $this->assertNull($ttRes->viewData('page')['props']['selected']);
+
+        // 3. Platform Admin (outside view-as-seller) sees BOTH shops (2 convs, 2 unread after restoring convA unread)
+        $convA->refresh()->update(['unread_count' => 2]);
+        $adminRes = $this->actingAs($admin)->get('/messages/inbox')->assertOk();
+        $adminProps = $adminRes->viewData('page')['props'];
+        $this->assertSame(2, $adminProps['channelCounts']['all']);
+        $this->assertSame(1, $adminProps['channelCounts']['facebook']);
+        $this->assertSame(1, $adminProps['channelCounts']['whatsapp']);
+        $this->assertSame(2, $adminProps['sidebarUnreadCount']);
+        $this->assertSame(2, app(SidebarCountsService::class)->countsFor($admin)['messages_inbox']);
+
+        // Admin poll also reflects all shops
+        $this->actingAs($admin)
+            ->getJson('/messages/inbox/poll?since_msg_id=0')
+            ->assertOk()
+            ->assertJsonPath('channel_counts.all', 2)
+            ->assertJsonPath('sidebar_unread_count', 2);
+
+        // 4. Handoff reason_label maps internal snake_case codes to human-friendly text
+        $this->assertSame('Needs human reply', InboxQueryService::humanHandoffReason('validator_failed_twice', 'en'));
+        $this->assertSame('মানুষের উত্তর প্রয়োজন', InboxQueryService::humanHandoffReason('llm_failure', 'bn'));
+    }
 }

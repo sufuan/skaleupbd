@@ -12,6 +12,8 @@ import {
     filterComments,
     canApproveAiActivityDraft,
     formatHandoffSla,
+    friendlyDeliveryError,
+    friendlyHandoffReason,
     sortHandoffsQueue,
 } from './messagesHelpers.js';
 
@@ -120,6 +122,13 @@ test('Phase 5: Handoff SLA formatter and queue priority/SLA sorting', () => {
     assert.equal(overdue.overdue, true);
     assert.equal(overdue.tone, 'bad');
     assert.match(overdue.label, /overdue/i);
+
+    const longOverdue = formatHandoffSla({ sla_minutes_left: -1629 }, 'en');
+    assert.match(longOverdue.label, /1d 3h/i);
+    assert.doesNotMatch(longOverdue.label, /1629m/);
+
+    assert.equal(friendlyHandoffReason({ reason_code: 'validator_failed_twice' }, 'en'), 'Needs human reply');
+    assert.match(friendlyDeliveryError('Cannot message users until pages_messaging permission is approved', 'en'), /Meta app tester/i);
 
     const bnLeft = formatHandoffSla({ sla_minutes_left: 8 }, 'bn');
     assert.equal(bnLeft.tone, 'warn');
