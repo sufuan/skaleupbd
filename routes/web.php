@@ -658,6 +658,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/ai-integration/force-legacy', [\App\Http\Controllers\PlatformSettingsController::class, 'aiForceLegacy'])->middleware('throttle:30,1')->name('platform.settings.aiIntegration.forceLegacy');
     Route::post('/admin/settings/ai-integration/test-message', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTestMessage'])->middleware('throttle:ai-interactive')->name('platform.settings.aiIntegration.testMessage');
     // Zernio transport (platform admin only): encrypted key/secret + account-to-shop mapping.
+    Route::get('/admin/settings/zernio/status', [\App\Http\Controllers\ZernioSettingsController::class, 'status'])->middleware('throttle:30,1')->name('platform.settings.zernio.status');
     Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->middleware('throttle:30,1')->name('platform.settings.zernio');
     Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->middleware('throttle:30,1')->name('platform.settings.zernio.mapping');
     Route::post('/admin/settings/zernio/seller/{business}', [\App\Http\Controllers\ZernioSettingsController::class, 'toggleSeller'])->middleware('throttle:30,1')->name('platform.settings.zernio.seller');

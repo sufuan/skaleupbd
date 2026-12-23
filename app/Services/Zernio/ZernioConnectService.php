@@ -157,7 +157,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => 'Zernio Messenger self-connect is not enabled for this shop yet.',
+                'error' => 'Facebook Page Messenger self-connect is not enabled for this shop yet.',
                 'error_code' => 'feature_disabled',
                 'status' => 403,
             ];
@@ -226,7 +226,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => $profileRes['error'] ?? 'Could not prepare Zernio profile.',
+                'error' => $profileRes['error'] ?? 'Could not prepare Messenger connection profile.',
                 'error_code' => $profileRes['error_code'] ?? 'profile_error',
                 'status' => 502,
             ];
@@ -261,7 +261,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => $res['error'] ?? 'Could not get Facebook connect link from Zernio.',
+                'error' => $res['error'] ?? 'Could not get Facebook connect link.',
                 'error_code' => $res['error_code'] ?? 'connect_failed',
                 'status' => $res['status'] === 402 ? 503 : 502,
             ];
@@ -272,7 +272,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => 'Zernio returned an invalid authorization URL.',
+                'error' => 'Invalid Facebook authorization URL returned.',
                 'error_code' => 'invalid_auth_url',
                 'status' => 502,
             ];
@@ -344,7 +344,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'connection' => null,
-                'error' => 'Missing accountId in Zernio callback.',
+                'error' => 'Missing account information in Facebook callback.',
                 'error_code' => 'missing_account_id',
                 'status' => 422,
             ];
@@ -354,7 +354,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'connection' => null,
-                'error' => 'Returned Zernio profile does not match your shop profile.',
+                'error' => 'Returned connection profile does not match your shop.',
                 'error_code' => 'profile_mismatch',
                 'status' => 403,
             ];
@@ -380,7 +380,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'connection' => null,
-                'error' => $acctRes['error'] ?? 'Could not fetch connected Facebook Page details from Zernio.',
+                'error' => $acctRes['error'] ?? 'Could not fetch connected Facebook Page details.',
                 'error_code' => $acctRes['error_code'] ?? 'account_fetch_failed',
                 'status' => 502,
             ];

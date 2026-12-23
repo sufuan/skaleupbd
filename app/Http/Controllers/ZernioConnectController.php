@@ -26,6 +26,7 @@ class ZernioConnectController extends Controller
 
     public function status(Request $request): JsonResponse
     {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
         $biz = ShopContext::id($request);
 
         return response()->json([

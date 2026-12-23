@@ -52,8 +52,16 @@ class SettingsController extends Controller
             ->where('channel', $ch)->where('status', '!=', 'disconnected')->whereNotNull('token_enc')->exists();
         $legacyOn = fn (string $ch) => ! empty(((array) $this->settings->get("channels.{$ch}", []))['token_enc'])
             && ($biz <= 0 || $biz === $legacyBiz);
-        $fbOn = $ownRow('facebook') || $legacyOn('facebook');
-        $waOn = $ownRow('whatsapp') || $legacyOn('whatsapp');
+        $waDirectOn = $biz > 0
+            && \App\Services\Ai\SchemaGuard::hasTable('whatsapp_accounts')
+            && \App\Models\WhatsAppAccount::where('business_id', $biz)->where('status', 'connected')->exists();
+        $fbZernioOn = $biz > 0
+            && \App\Models\ChannelConnection::where('business_id', $biz)
+                ->where('channel', \App\Services\ZernioService::CHANNEL)
+                ->where('status', '!=', 'disconnected')
+                ->exists();
+        $fbOn = $ownRow('facebook') || $legacyOn('facebook') || $fbZernioOn;
+        $waOn = $ownRow('whatsapp') || $legacyOn('whatsapp') || $waDirectOn;
         $igOn = ! empty(((array) $this->settings->get('channels.instagram', []))['token_enc']);
         $apiKey = \App\Models\ApiKey::where('business_id', $biz)->latest('id')->first();
         // The shop's WooCommerce CONNECTION (Round 2 follow-up 23b):

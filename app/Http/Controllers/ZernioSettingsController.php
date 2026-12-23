@@ -7,6 +7,8 @@ use App\Models\ChannelConnection;
 use App\Services\MetaGraphService;
 use App\Services\SettingsService;
 use App\Services\ZernioService;
+use App\Support\ShopContext;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
@@ -19,6 +21,21 @@ use Illuminate\Http\Request;
 class ZernioSettingsController extends Controller
 {
     public function __construct(private readonly SettingsService $settings) {}
+
+    public function status(Request $request): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+
+        $biz = ShopContext::id($request);
+
+        return response()->json([
+            'ok' => true,
+            'zernio' => app(ZernioService::class)->adminView(),
+            'shop_status' => $biz > 0
+                ? app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($biz)
+                : null,
+        ]);
+    }
 
     public function save(Request $request): RedirectResponse
     {

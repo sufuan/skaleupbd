@@ -302,4 +302,83 @@ class WhatsAppStep6TemplateTest extends TestCase
             ->assertOk()
             ->assertJsonPath('template.purpose', 'order_update');
     }
+
+    public function test_zernio_status_is_internal_admin_only_and_never_404_for_admin(): void
+    {
+        [$biz, $seller] = $this->seedShop('Seller Hide Zernio');
+        $admin = User::factory()->create([
+            'business_id' => null,
+            'name' => 'Platform Admin',
+            'is_platform_admin' => true,
+            'is_owner' => false,
+            'role' => 'admin',
+            'email_verified_at' => now(),
+        ]);
+
+        \App\Models\ChannelConnection::create([
+            'business_id' => $biz->id,
+            'channel' => \App\Services\ZernioService::CHANNEL,
+            'external_id' => 'z-acct-secret-999',
+            'parent_external_id' => 'z-prof-secret-888',
+            'display_name' => 'Scalenow Test Page',
+            'status' => 'connected',
+            'meta' => ['page_id' => '100012345'],
+        ]);
+
+        // Seller is blocked from both /settings/zernio/status and /admin/settings/zernio/status.
+        $this->actingAs($seller)
+            ->getJson('/settings/zernio/status')
+            ->assertStatus(403);
+        $this->actingAs($seller)
+            ->getJson('/admin/settings/zernio/status')
+            ->assertStatus(403);
+
+        // Seller settings payload never exposes Zernio account_id / profile_id or "Zernio" text.
+        $sellerPage = $this->actingAs($seller)
+            ->get('/settings?group=api&tab=channels')
+            ->assertOk();
+        $inertia = $sellerPage->viewData('page')['props'] ?? [];
+        $this->assertNull($inertia['zernio'] ?? null);
+        $connPayload = $inertia['myChannels']['zernio']['connection'] ?? [];
+        $this->assertSame('Scalenow Test Page', $connPayload['display_name'] ?? null);
+        $this->assertArrayNotHasKey('account_id', $connPayload);
+        $this->assertArrayNotHasKey('profile_id', $connPayload);
+        $this->assertStringNotContainsString('z-acct-secret-999', json_encode($connPayload));
+        $this->assertStringNotContainsString('z-prof-secret-888', json_encode($connPayload));
+
+        // Platform Admin opens /admin/settings/zernio/status -> 200 (never 404/403) with full internal status.
+        $this->actingAs($admin)
+            ->getJson('/admin/settings/zernio/status')
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('zernio.active_connected_accounts', 1)
+            ->assertJsonPath('zernio.mappings.0.account_id', 'z-acct-secret-999')
+            ->assertJsonPath('zernio.mappings.0.profile_id', 'z-prof-secret-888');
+    }
+
+    public function test_connected_status_reflects_whatsapp_direct_and_zernio_messenger_truthfully(): void
+    {
+        [$biz, $seller] = $this->seedShop('Truthful Status Shop');
+        \App\Models\ChannelConnection::create([
+            'business_id' => $biz->id,
+            'channel' => \App\Services\ZernioService::CHANNEL,
+            'external_id' => 'z-acct-truth-1',
+            'display_name' => 'Truthful Page',
+            'status' => 'connected',
+            'meta' => ['page_id' => '99887766'],
+        ]);
+
+        $res = $this->actingAs($seller)
+            ->get('/settings?group=api&tab=channels')
+            ->assertOk();
+
+        $props = $res->viewData('page')['props'] ?? [];
+        $this->assertTrue((bool) ($props['m2']['integrations']['whatsapp'] ?? false));
+        $this->assertTrue((bool) ($props['m2']['integrations']['facebook'] ?? false));
+        $this->assertTrue((bool) ($props['whatsappDirect']['enabled'] ?? false));
+
+        $checks = collect($props['home']['checks'] ?? [])->keyBy('label');
+        $this->assertTrue((bool) ($checks->get('WhatsApp connected')['done'] ?? false));
+        $this->assertTrue((bool) ($checks->get('Facebook Page connected')['done'] ?? false));
+    }
 }

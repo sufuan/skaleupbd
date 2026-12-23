@@ -241,12 +241,12 @@ class ZernioPhase2MultiTenantTest extends TestCase
             ->assertStatus(403)
             ->assertJsonPath('error_code', 'replayed_state');
 
-        // Seller B cannot see Seller A's connection in status, reconnect Seller A's account, or disconnect Seller A.
+        // Seller B cannot access internal Zernio status endpoint (admin-only), cannot see Seller A's connection, reconnect Seller A's account, or disconnect Seller A.
         $this->flushSession();
         $this->actingAs($sellerB)
             ->getJson('/settings/zernio/status')
-            ->assertOk()
-            ->assertJsonPath('zernio.connection', null);
+            ->assertStatus(403);
+        $this->assertNull(app(ZernioConnectService::class)->statusForBusiness($bizB->id)['connection']);
 
         $this->actingAs($sellerB)
             ->postJson('/settings/zernio/connect', ['reconnect_account_id' => 'acct-A'])

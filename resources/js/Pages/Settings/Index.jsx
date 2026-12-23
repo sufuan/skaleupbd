@@ -880,19 +880,21 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
             <WhatsAppConnectCard whatsappDirect={whatsappDirect} />
             <WhatsAppTemplatesPanel whatsappDirect={whatsappDirect} />
             <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
-            <SellerChannelCard
-                channel="whatsapp"
-                title="WhatsApp - your shop"
-                intro="Customers who message your WhatsApp number appear in your Inbox, and replies go out from here."
-                conn={data?.whatsapp}
-                readOnly={readOnly}
-                fields={[
-                    { key: 'external_id', label: 'Phone Number ID' },
-                    { key: 'parent_external_id', label: 'WhatsApp Business Account ID' },
-                    { key: 'phone_number', label: 'Phone number' },
-                    { key: 'token', label: 'Permanent Access Token', password: true },
-                ]}
-            />
+            {!whatsappDirect?.enabled && (
+                <SellerChannelCard
+                    channel="whatsapp"
+                    title="WhatsApp - your shop"
+                    intro="Customers who message your WhatsApp number appear in your Inbox, and replies go out from here."
+                    conn={data?.whatsapp}
+                    readOnly={readOnly}
+                    fields={[
+                        { key: 'external_id', label: 'Phone Number ID' },
+                        { key: 'parent_external_id', label: 'WhatsApp Business Account ID' },
+                        { key: 'phone_number', label: 'Phone number' },
+                        { key: 'token', label: 'Permanent Access Token', password: true },
+                    ]}
+                />
+            )}
             <div className="card setx-card">
                 <h3>{t('Instagram')}</h3>
                 <div className="card-sub">{t('Instagram connection is not available yet.')}</div>
