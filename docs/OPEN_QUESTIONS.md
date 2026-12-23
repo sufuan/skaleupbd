@@ -23,3 +23,8 @@ All Phase 0 questions have been resolved by the owner (Abu Sufian) on 2026-12-22
 
 ## Open Owner Research Items (Phase 4 -> Phase 5)
 - **Bot disclosure reply (`"tumi ki robot?"` / `"are you a bot?"`):** Keep current honest reply behavior for now; owner (Abu Sufian) will research the exact desired wording/policy before changing it.
+
+## TikTok (via Zernio) Step 0 Unconfirmed Items (2026-12-23)
+1. **Advanced Access check via read-only API:** Zernio's public docs do not guarantee a read-only `tiktokAccessLevel` field on `GET /api/v1/accounts/{accountId}`. Will be verified empirically in Step 2 via the live probe on `@scalenowbd5`.
+2. **Async `message.failed` webhook for TikTok:** Zernio documents `message.received`, `message.sent`, `message.delivered`, `message.read`, `message.edited`, `message.deleted`; whether `message.failed` is emitted asynchronously for TikTok is unconfirmed (we handle synchronous HTTP failures cleanly either way).
+3. **Exact per-minute TikTok rate limit on Zernio:** Public docs confirm `429` with `Retry-After` but do not publish a fixed per-minute integer; our client honors `Retry-After` with the same `Idempotency-Key`.

@@ -3,10 +3,10 @@
 - [x] Pre-Step: Pull `ui-redesign`, save `docs/prompts/TIKTOK_PROMPT.md`, read `docs/prompts/COMMON_RULES.md`, create `docs/TIKTOK_PROGRESS.md`
 
 ## Step 0: Audit, Verification and Plan (read-only; NO code, NO migrations)
-- [ ] 0.1 Codebase audit -> `docs/TIKTOK_AUDIT.md` (CURRENT STATE table + items a–h)
-- [ ] 0.2 Verify Zernio OpenAPI/docs & TikTok official docs -> `docs/TIKTOK_META_NOTES.md` (+ update `docs/OPEN_QUESTIONS.md`)
-- [ ] 0.3 Adapt target architecture & data model -> `docs/TIKTOK_ARCHITECTURE.md`
-- [ ] 0.4 Tag `tiktok-step-0`, push, report in Bangla, ask owner for Step 0 confirmations
+- [x] 0.1 Codebase audit -> `docs/TIKTOK_AUDIT.md` (CURRENT STATE table + items a–h)
+- [x] 0.2 Verify Zernio OpenAPI/docs & TikTok official docs -> `docs/TIKTOK_META_NOTES.md` (+ update `docs/OPEN_QUESTIONS.md`)
+- [x] 0.3 Adapt target architecture & data model -> `docs/TIKTOK_ARCHITECTURE.md`
+- [x] 0.4 Tag `tiktok-step-0`, push, report in Bangla, ask owner for Step 0 confirmations
 
 ## Step 1: Fix the Four Open Bugs First
 - [ ] 1.1 Deterministic order breakdown (OB325) + validator + challenge re-read across Messenger & WhatsApp
