@@ -111,8 +111,17 @@ class ReplyValidator
 
         // 4. Monetary figure grounding (via AiGuardService::extractFigures)
         $replyFigures = $this->guard->extractFigures($trimmed);
+
+        // When QuoteNegotiationTool ran and the reply quotes the approved offer (>= floor)
+        // while politely declining the customer's exact low offer (e.g., "Na vaiya, 850 takay hobe na, 1188 taka rakhte parbo"),
+        // treat the echoed customer offer as a declined figure rather than an offered price.
+        $declinedCustomerOffer = $this->detectDeclinedCustomerOffer($trimmed, $replyFigures, $toolTraces, $understanding);
+
         if ($replyFigures !== []) {
             foreach ($replyFigures as $fig) {
+                if ($declinedCustomerOffer !== null && abs($fig - $declinedCustomerOffer) < 0.011) {
+                    continue;
+                }
                 $matched = false;
                 foreach ($allowedNumbers as $okNum) {
                     if (abs($fig - $okNum) < 0.011) {
@@ -132,6 +141,9 @@ class ReplyValidator
                 $floor = (float) ($t['result']['floor_price'] ?? 0);
                 if ($floor > 0) {
                     foreach ($replyFigures as $fig) {
+                        if ($declinedCustomerOffer !== null && abs($fig - $declinedCustomerOffer) < 0.011) {
+                            continue;
+                        }
                         // Ignore delivery charges (<= 250) if they are in allowed delivery numbers
                         if ($fig < $floor && $fig > 250) {
                             $violations[] = 'below_negotiation_floor:'.$fig.'<'.$floor;
@@ -359,5 +371,58 @@ class ReplyValidator
             'mixed' => in_array($actual, ['bn', 'banglish', 'mixed'], true),
             default => true,
         };
+    }
+
+    /**
+     * When QuoteNegotiationTool ran and the reply quotes an approved offer (>= floor_price)
+     * alongside a clear polite refusal of the customer's exact low offer (e.g., "850 takay hobe na, 1188 taka rakhte parbo"),
+     * return that declined customer offer figure so it is not misclassified as an offered below-floor price.
+     *
+     * @param  list<float>  $replyFigures
+     * @param  list<array<string, mixed>>  $toolTraces
+     * @param  array<string, mixed>  $understanding
+     */
+    private function detectDeclinedCustomerOffer(string $replyText, array $replyFigures, array $toolTraces, array $understanding): ?float
+    {
+        $custOffer = $understanding['entities']['budget'] ?? null;
+        if (! is_numeric($custOffer) || (float) $custOffer <= 0) {
+            return null;
+        }
+        $custOfferNum = (float) $custOffer;
+
+        $approvedOffer = null;
+        $floorPrice = null;
+        foreach ($toolTraces as $t) {
+            if (($t['tool'] ?? '') === 'QuoteNegotiationTool' && ! empty($t['result']['found'])) {
+                $floorPrice = (float) ($t['result']['floor_price'] ?? 0);
+                $approvedOffer = isset($t['result']['decision']['offer']) && is_numeric($t['result']['decision']['offer'])
+                    ? (float) $t['result']['decision']['offer']
+                    : (isset($t['result']['effective_price']) ? (float) $t['result']['effective_price'] : null);
+                break;
+            }
+        }
+        if ($approvedOffer === null || $floorPrice === null || $custOfferNum >= $floorPrice) {
+            return null;
+        }
+
+        // Reply MUST quote the approved offer (or floor/effective price >= floor)
+        $hasApprovedInReply = false;
+        foreach ($replyFigures as $fig) {
+            if ($fig >= $floorPrice && (abs($fig - $approvedOffer) < 0.011 || abs($fig - $floorPrice) < 0.011)) {
+                $hasApprovedInReply = true;
+                break;
+            }
+        }
+        if (! $hasApprovedInReply) {
+            return null;
+        }
+
+        // Reply MUST contain an explicit refusal/decline cue
+        $hasRefusalCue = (bool) preg_match(
+            '/\b(na|shombhob\s*na|sombhob\s*na|hobe\s*na|parbo\s*na|parbona|kome|kom\s*e|fixed|sorry|cannot|can\'t|not\s+possible|unable)\b|সম্ভব\s*না|হবে\s*না|পারব\s*না|পারবো\s*না|দুঃখিত|না\s*ভাই/iu',
+            $replyText
+        );
+
+        return $hasRefusalCue ? $custOfferNum : null;
     }
 }

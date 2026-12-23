@@ -290,4 +290,72 @@ class AiBudgetAndHumanToneTest extends TestCase
         $secondHash = \App\Models\User::where('email', 'admin@skaleup.test')->value('password');
         $this->assertSame($firstHash, $secondHash);
     }
+
+    public function test_negotiation_refusal_echoing_low_offer_with_approved_counter_passes_validator(): void
+    {
+        $biz = Business::create(['name' => 'Neg Shop', 'public_id' => 'neg-'.uniqid()]);
+        $prod = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi - Blue', 'sku' => 'CPB-1', 'price' => 1250, 'stock_qty' => 10]);
+
+        $toolTraces = [[
+            'tool' => 'QuoteNegotiationTool',
+            'result' => [
+                'found' => true,
+                'product_id' => $prod->id,
+                'effective_price' => 1250.0,
+                'floor_price' => 1063.0,
+                'decision' => ['offer' => 1188.0],
+            ],
+        ]];
+        $understanding = [
+            'language' => 'banglish',
+            'intents' => ['bargain'],
+            'entities' => ['budget' => '850'],
+        ];
+
+        // Polite decline echoing 850 + quoting approved 1188 -> PASSES!
+        $ok = app(ReplyValidator::class)->validate(
+            $biz->id,
+            'Na vaiya, 850 takay to shombhob na — apnar jonno 1188 taka rakhte parbo. Niben ki?',
+            $understanding,
+            $toolTraces,
+            ['850 tk rakha jabe?'],
+        );
+        $this->assertTrue($ok['passed'], 'Decline+counter should pass: '.implode(', ', $ok['violations']));
+
+        // Actually offering 850 (below floor, no approved counter) -> STILL BLOCKED!
+        $bad = app(ReplyValidator::class)->validate(
+            $biz->id,
+            'Ji vaiya, 850 takay diye dibo.',
+            $understanding,
+            $toolTraces,
+            ['850 tk rakha jabe?'],
+        );
+        $this->assertFalse($bad['passed']);
+        $this->assertContains('below_negotiation_floor:850<1063', $bad['violations']);
+    }
+
+    public function test_check_stock_tool_matches_42_with_L_variant(): void
+    {
+        $biz = Business::create(['name' => 'Size Shop', 'public_id' => 'sz-'.uniqid()]);
+        $prod = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi', 'sku' => 'CP-SZ', 'price' => 1250, 'stock_qty' => 10]);
+        \App\Models\ProductVariant::create([
+            'business_id' => $biz->id,
+            'product_id' => $prod->id,
+            'name' => 'L',
+            'sku' => 'CP-SZ-L',
+            'stock_qty' => 7,
+            'reserved_qty' => 0,
+        ]);
+
+        $res = app(\App\Services\Ai\Tools\CheckStockTool::class)->execute($biz->id, [
+            'product_id' => $prod->id,
+            'variant' => '42',
+            'quantity' => 1,
+        ]);
+
+        $this->assertTrue($res['found']);
+        $this->assertNotNull($res['matched_variant']);
+        $this->assertSame('L', $res['matched_variant']['name']);
+        $this->assertSame(7, $res['matched_variant']['available']);
+    }
 }

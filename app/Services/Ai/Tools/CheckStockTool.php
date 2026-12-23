@@ -62,7 +62,7 @@ class CheckStockTool implements AiTool
             ];
             $variants[] = $row;
 
-            if ($variantHint !== '' && str_contains(mb_strtolower((string) $v->name, 'UTF-8'), $variantHint)) {
+            if ($variantHint !== '' && $this->variantMatchesHint((string) $v->name, $variantHint)) {
                 $matchedVariant = $row;
             }
         }
@@ -82,5 +82,40 @@ class CheckStockTool implements AiTool
             'matched_variant' => $matchedVariant,
             'variants' => $variants,
         ];
+    }
+
+    /**
+     * Match variant names with standard Bangladesh garment chest-size equivalences
+     * (S=38, M=40, L=42, XL=44, XXL=46, 3XL=48) so "42" matches variant "L" and vice versa.
+     */
+    private function variantMatchesHint(string $variantName, string $hint): bool
+    {
+        $vLower = mb_strtolower(trim($variantName), 'UTF-8');
+        if (str_contains($vLower, $hint)) {
+            return true;
+        }
+
+        $sizeMap = [
+            '38' => 's', 's' => '38',
+            '40' => 'm', 'm' => '40',
+            '42' => 'l', 'l' => '42',
+            '44' => 'xl', 'xl' => '44',
+            '46' => 'xxl', 'xxl' => '46',
+            '48' => '3xl', '3xl' => '48',
+        ];
+
+        $hintTokens = preg_split('/[\s\/,\-()]+/u', $hint, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $vTokens = preg_split('/[\s\/,\-()]+/u', $vLower, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        foreach ($hintTokens as $ht) {
+            if (in_array($ht, $vTokens, true)) {
+                return true;
+            }
+            if (isset($sizeMap[$ht]) && in_array($sizeMap[$ht], $vTokens, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
