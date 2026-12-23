@@ -85,18 +85,24 @@ class TikTokVerifyConnectionCommand extends Command
         }
 
         $accountId = (string) ($remote['_id'] ?? $remote['id'] ?? $remote['accountId'] ?? '');
-        $profileId = (string) ($remote['profileId'] ?? '');
+        $rawProfile = $remote['profileId'] ?? '';
+        $profileId = is_array($rawProfile)
+            ? (string) ($rawProfile['_id'] ?? $rawProfile['id'] ?? '')
+            : (string) $rawProfile;
         $username = (string) ($remote['username'] ?? $remote['displayName'] ?? '');
         $displayName = (string) ($remote['displayName'] ?? $username ?: 'TikTok Account');
-        $scopes = array_values(array_filter(array_map('strval', (array) ($remote['scopeAreas'] ?? $remote['scopes'] ?? []))));
-        $rawType = strtolower((string) ($remote['connectionType'] ?? $remote['appType'] ?? $remote['authType'] ?? $remote['metadata']['connectionType'] ?? ''));
+        $scopes = array_values(array_filter(array_map('strval', (array) ($remote['permissions'] ?? $remote['scopeAreas'] ?? $remote['scopes'] ?? []))));
+        $rawType = strtolower((string) ($remote['metadata']['apiFlavor'] ?? $remote['connectionType'] ?? $remote['appType'] ?? $remote['authType'] ?? $remote['metadata']['connectionType'] ?? ''));
 
         $connType = str_contains($rawType, 'developer')
             ? 'developer_app'
             : (str_contains($rawType, 'business') ? 'business_app' : 'unknown');
 
+        $tiktokAcctType = strtolower((string) ($remote['tiktokAccountType'] ?? ''));
+        $isBizFlag = $remote['metadata']['profileData']['extraData']['isBusinessAccount'] ?? null;
         $rawAccess = strtolower((string) ($remote['accessLevel'] ?? $remote['messagingAccess'] ?? $remote['metadata']['accessLevel'] ?? ''));
         $accessLevel = match (true) {
+            $tiktokAcctType === 'personal' || $isBizFlag === false => 'personal_account',
             str_contains($rawAccess, 'verified') => 'verified',
             str_contains($rawAccess, 'advanced') => 'advanced',
             str_contains($rawAccess, 'standard') => 'standard',
@@ -104,7 +110,7 @@ class TikTokVerifyConnectionCommand extends Command
         };
 
         $maskedAccountId = strlen($accountId) > 6 ? substr($accountId, 0, 3).'***'.substr($accountId, -3) : '***';
-        $this->line("TikTok Account: {$displayName} (@{$username}) | accountId={$maskedAccountId} | type={$connType} | access={$accessLevel}");
+        $this->line("TikTok Account: {$displayName} (@{$username}) | accountId={$maskedAccountId} | type={$connType} | tiktokAccountType=".($tiktokAcctType ?: 'unknown')." | access={$accessLevel}");
         $this->line('Scopes: '.($scopes !== [] ? implode(', ', $scopes) : '(none returned)'));
 
         // Upsert or update connection metadata cleanly (never connects a new Zernio account)
