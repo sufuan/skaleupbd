@@ -152,6 +152,16 @@ class SettingsController extends Controller
             'orderArchive' => $biz > 0
                 ? app(\App\Services\OrderArchiveService::class)->config($biz)
                 : ['enabled' => true, 'days' => 30],
+            'whatsappDirect' => $biz > 0 ? (function () use ($biz) {
+                $enabled = app(\App\Services\Ai\SellerAiSettingsService::class)->whatsappDirectEnabled($biz);
+                $connSvc = app(\App\Services\WhatsApp\WhatsAppConnectionService::class);
+                $acc = $enabled ? $connSvc->forBusiness($biz) : null;
+
+                return [
+                    'enabled' => $enabled,
+                    'account' => $connSvc->safeSummary($acc),
+                ];
+            })() : ['enabled' => false, 'account' => null],
             'ai' => [
                 'rules' => \App\Models\AiRule::where('business_id', $biz)->orderBy('id')->get()
                     ->map(fn ($r) => ['id' => $r->id, 'name' => $r->name, 'trigger_type' => $r->trigger_type, 'match_text' => $r->match_text, 'action' => $r->action, 'reply_template' => $r->reply_template, 'channel' => $r->channel, 'active' => (bool) $r->active])->all(),

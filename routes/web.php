@@ -624,6 +624,12 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/zernio/connect', [\App\Http\Controllers\ZernioConnectController::class, 'start'])->middleware('throttle:zernio-connect')->name('settings.zernio.connect');
     Route::get('/settings/zernio/callback', [\App\Http\Controllers\ZernioConnectController::class, 'callback'])->middleware('throttle:zernio-connect')->name('settings.zernio.callback');
     Route::post('/settings/zernio/disconnect', [\App\Http\Controllers\ZernioConnectController::class, 'disconnect'])->middleware('throttle:zernio-connect')->name('settings.zernio.disconnect');
+    // Direct WhatsApp Cloud API (seller-own-token, gated by seller_settings.whatsapp_direct_enabled).
+    Route::post('/settings/whatsapp/connect', [\App\Http\Controllers\WhatsAppSettingsController::class, 'connect'])->middleware('throttle:30,1')->name('settings.whatsapp.connect');
+    Route::post('/settings/whatsapp/reconnect', [\App\Http\Controllers\WhatsAppSettingsController::class, 'reconnect'])->middleware('throttle:30,1')->name('settings.whatsapp.reconnect');
+    Route::post('/settings/whatsapp/test', [\App\Http\Controllers\WhatsAppSettingsController::class, 'test'])->middleware('throttle:20,1')->name('settings.whatsapp.test');
+    Route::post('/settings/whatsapp/subscribe', [\App\Http\Controllers\WhatsAppSettingsController::class, 'subscribe'])->middleware('throttle:20,1')->name('settings.whatsapp.subscribe');
+    Route::delete('/settings/whatsapp', [\App\Http\Controllers\WhatsAppSettingsController::class, 'disconnect'])->middleware('throttle:20,1')->name('settings.whatsapp.disconnect');
     Route::patch('/settings/packages/{package}', [SettingsController::class, 'updatePackage'])->name('settings.packages.update');
     Route::delete('/settings/packages/{package}', [SettingsController::class, 'deletePackage'])->name('settings.packages.destroy');
     Route::post('/settings/pricing', [SettingsController::class, 'updatePricing'])->name('settings.pricing');
@@ -652,6 +658,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->middleware('throttle:30,1')->name('platform.settings.zernio');
     Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->middleware('throttle:30,1')->name('platform.settings.zernio.mapping');
     Route::post('/admin/settings/zernio/seller/{business}', [\App\Http\Controllers\ZernioSettingsController::class, 'toggleSeller'])->middleware('throttle:30,1')->name('platform.settings.zernio.seller');
+    Route::post('/admin/sellers/{business}/whatsapp-direct', [\App\Http\Controllers\WhatsAppSettingsController::class, 'adminToggleDirect'])->middleware('throttle:30,1')->name('platform.settings.whatsapp.seller');
 
     // M19 Pricing — the seller's points page + self-serve purchase flow
     Route::get('/account/status', [\App\Http\Controllers\AccountStatusController::class, 'index'])->name('account.status');

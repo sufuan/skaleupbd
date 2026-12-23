@@ -214,6 +214,7 @@ class RouteRegistry
         'platform.settings.zernio' => ['platform', 'settings', 'edit'],
         'platform.settings.zernio.mapping' => ['platform', 'settings', 'edit'],
         'platform.settings.zernio.seller' => ['platform', 'settings', 'edit'],
+        'platform.settings.whatsapp.seller' => ['platform', 'settings', 'edit'],
         // AI behaviour (reply levels, negotiation, behaviour, and the
         // read-only provider check) is each shop's own: shop context,
         // owner-only via the settings key. A platform admin passes the
@@ -276,6 +277,11 @@ class RouteRegistry
         'settings.zernio.connect' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.zernio.callback' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.zernio.disconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.whatsapp.connect' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.whatsapp.reconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.whatsapp.test' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.whatsapp.subscribe' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.whatsapp.disconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.courierMethods' => ['shop', 'settings', 'edit'],
         'settings.couriers.store' => ['shop', 'settings', 'edit'],
         'settings.couriers.update' => ['shop', 'settings', 'edit'],

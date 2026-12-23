@@ -36,6 +36,7 @@ Schedule::command('zernio:delete-expired-accounts')->daily()->withoutOverlapping
 Schedule::command('ai:purge-retention')->daily()->withoutOverlapping();
 Schedule::command('ai:handoff-sla')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('ai:silence-audit')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('whatsapp:health')->dailyAt('06:00')->withoutOverlapping();
 Schedule::call(function () {
     \Illuminate\Support\Facades\Cache::put('ai:heartbeat:scheduler', now()->toDateTimeString(), now()->addHours(24));
 })->everyMinute()->name('ai-scheduler-heartbeat');

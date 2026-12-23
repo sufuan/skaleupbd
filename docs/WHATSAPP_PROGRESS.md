@@ -19,9 +19,9 @@
 - [x] 2.3 Security & webhook tests + Gate L (+ Stage S deploy if commanded)
 
 ## Step 3: Connection, Credentials, Test, Token Health
-- [ ] 3.1 `WhatsAppCloudClient` + `WhatsAppConnectionService` (save, 5-check test, reconnect, disconnect)
-- [ ] 3.2 `whatsapp:health` daily command, status banner, daily alert
-- [ ] 3.3 `WhatsAppConnectCard.jsx` in Settings > Channels + admin switch + 3-context tests + Gate L
+- [x] 3.1 `WhatsAppCloudClient` + `WhatsAppConnectionService` (save, 5-check test, reconnect, disconnect)
+- [x] 3.2 `whatsapp:health` daily command, status banner, daily alert
+- [x] 3.3 `WhatsAppConnectCard.jsx` in Settings > Channels + admin switch + 3-context tests + Gate L
 
 ## Step 4: Inbound (All Message Types) and Inbox
 - [ ] 4.1 `WhatsAppWebhookProcessor` + `WhatsAppMessageNormalizer` + `WhatsAppMediaService` (all types, statuses, templates, quality, opt-out)

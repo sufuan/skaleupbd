@@ -1,6 +1,7 @@
 import CourierSettings from './CourierSettings';
 import FacebookChannelCard from './FacebookChannelCard';
 import ZernioMessengerCard from './ZernioMessengerCard';
+import WhatsAppConnectCard from '../../Components/WhatsAppConnectCard';
 import ZernioSettingsCard from './ZernioSettingsCard';
 import { buildSettingsSearchIndex, searchSettingsIndex } from './settingsSearch';
 import PixelSettings from './PixelSettings';
@@ -867,6 +868,7 @@ function SellerChannelCard({ channel, title, intro, conn, fields, readOnly }) {
 }
 
 function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) {
+    const { whatsappDirect } = usePage().props;
     return (
         <>
             <ZernioMessengerCard
@@ -874,6 +876,7 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
                 readOnly={readOnly}
                 highlighted={highlightTarget === 'seller-zernio-messenger-card'}
             />
+            <WhatsAppConnectCard whatsappDirect={whatsappDirect} />
             <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
             <SellerChannelCard
                 channel="whatsapp"
