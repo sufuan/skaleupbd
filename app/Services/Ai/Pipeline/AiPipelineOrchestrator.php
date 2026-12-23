@@ -994,7 +994,10 @@ class AiPipelineOrchestrator
             : null;
         $candidateIds = array_map('intval', (array) ($productResolution['candidate_product_ids'] ?? []));
 
-        $needsProduct = array_intersect($intents, ['price', 'stock', 'size_color', 'place_order', 'bargain', 'authenticity', 'collect_info']) !== [];
+        $isPureOrderLookup = in_array('order_status', $intents, true)
+            && array_intersect($intents, ['price', 'stock', 'size_color', 'place_order', 'bargain']) === [];
+        $needsProduct = ! $isPureOrderLookup
+            && array_intersect($intents, ['price', 'stock', 'size_color', 'place_order', 'bargain', 'authenticity', 'collect_info']) !== [];
         $fetchedProductIds = [];
         if ($primaryProductId === null && $candidateIds !== [] && $needsProduct) {
             foreach (array_slice($candidateIds, 0, 5) as $cid) {
@@ -1068,7 +1071,9 @@ class AiPipelineOrchestrator
 
         if (array_intersect($intents, ['order_status', 'modify_order', 'cancel_order']) !== []) {
             $orderArgs = ['conversation_id' => $conv->id];
-            if (! empty($entities['order_id'])) {
+            if ($turnText !== '' && preg_match_all('/\b[A-Z]{1,4}\d{2,8}\b/i', $turnText, $invMatches) && count($invMatches[0]) >= 2) {
+                $orderArgs['invoice_nos'] = array_values(array_unique(array_map('strtoupper', $invMatches[0])));
+            } elseif (! empty($entities['order_id'])) {
                 $orderArgs['invoice_no'] = (string) $entities['order_id'];
             }
             $traces[] = $this->tools->execute('LookupOrderStatusTool', $biz, $orderArgs);

@@ -102,7 +102,7 @@ class ReplyGenerator
                 businessId: $biz,
                 conversationId: $conversation->id,
                 temperature: 0.3,
-                maxOutputTokens: 450,
+                maxOutputTokens: 650,
                 expectJson: true,
             ));
 

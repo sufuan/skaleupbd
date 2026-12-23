@@ -192,9 +192,10 @@ class PolicyEngine
         $isCartOrNewOrderTurn = in_array('place_order', $intents, true)
             || in_array('price', $intents, true)
             || in_array('delivery', $intents, true)
+            || in_array('order_status', $intents, true)
             || ! empty(($conv->state_data ?? [])['ai_order_draft'])
             || ! empty($understanding['customer_changed_mind'])
-            || (bool) preg_match('/\b(notun\s+order|alada\s+order|new\s+order|separate\s+order|final\s+list|sob\s+miliye|dam\s+koto|total\s+koto|add\s+koren|bad\s+den|ta\s+bad|item\s+onujayi|thikana\s+change|address\s+change|phone\s+change|phone\s+o\s+change|delivery\s+time|update\s+kore)\b|নতুন\s*অর্ডার|আলাদা\s*অর্ডার|সব\s*মিলিয়ে|দাম\s*কত|টোটাল|ঠিকানা\s*পরিবর্তন|ঠিকানা\s*চেঞ্জ/iu', $rawCustomerText);
+            || (bool) preg_match('/\b(notun\s+order|alada\s+order|new\s+order|separate\s+order|final\s+list|sob\s+miliye|dam\s+koto|total\s+koto|add\s+koren|bad\s+den|ta\s+bad|item\s+onujayi|thikana\s+change|address\s+change|phone\s+change|phone\s+o\s+change|delivery\s+time|update\s+kore|check\s+koren)\b|নতুন\s*অর্ডার|আলাদা\s*অর্ডার|সব\s*মিলিয়ে|দাম\s*কত|টোটাল|ঠিকানা\s*পরিবর্তন|ঠিকানা\s*চেঞ্জ/iu', $rawCustomerText);
 
         if (in_array('modify_order', $intents, true) && ! $isCartOrNewOrderTurn) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'modify_order', 'priority' => 'high']);

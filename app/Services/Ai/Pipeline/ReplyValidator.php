@@ -23,7 +23,7 @@ use App\Services\SettingsService;
  */
 class ReplyValidator
 {
-    private const MAX_REPLY_CHARS = 650;
+    private const MAX_REPLY_CHARS = 950;
 
     /** @var list<string> */
     private const PROMPT_LEAK_MARKERS = [
@@ -331,13 +331,13 @@ class ReplyValidator
                 }
             } elseif ($tool === 'LookupOrderStatusTool') {
                 foreach ((array) ($res['orders'] ?? []) as $o) {
-                    foreach (['subtotal', 'discount', 'delivery_charge', 'grand_total', 'due_amount'] as $k) {
+                    foreach (['subtotal', 'discount', 'net_items_total', 'delivery_charge', 'grand_total', 'due_amount'] as $k) {
                         if (isset($o[$k]) && is_numeric($o[$k])) {
                             $nums[] = (float) $o[$k];
                         }
                     }
                     foreach ((array) ($o['items'] ?? []) as $it) {
-                        foreach (['unit_price', 'line_subtotal'] as $ik) {
+                        foreach (['unit_price', 'effective_unit_price', 'line_subtotal', 'line_net'] as $ik) {
                             if (isset($it[$ik]) && is_numeric($it[$ik])) {
                                 $nums[] = (float) $it[$ik];
                             }
@@ -359,7 +359,7 @@ class ReplyValidator
                 }
             } elseif ($tool === 'CreateOrderDraftTool') {
                 foreach ([
-                    'subtotal', 'discount', 'delivery_charge', 'additional_delivery_charge',
+                    'subtotal', 'discount', 'net_items_total', 'delivery_charge', 'additional_delivery_charge',
                     'existing_order_subtotal', 'existing_order_delivery_charge',
                     'grand_total', 'unit_price',
                 ] as $k) {

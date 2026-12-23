@@ -122,6 +122,34 @@ class CreateOrderDraftTool implements AiTool
             ];
         }
 
+        // Step 0.5: Duplicate-confirmation guard BEFORE stock check!
+        // If this conversation ALREADY created an order within the last 120 seconds for the
+        // exact same product(s) & quantities (e.g. customer sent "final: confirm koren" right as
+        // the previous burst already created OB327 and reserved the last units), NEVER fail with
+        // `out_of_stock` and NEVER create a duplicate — return the already-created order cleanly!
+        $recentSameOrder = $this->findRecentDuplicateConfirmedOrder($businessId, $state, $cartItems);
+        if ($recentSameOrder !== null) {
+            $recentItems = $recentSameOrder->items->map(fn ($it) => [
+                'product_id' => $it->product_id ? (int) $it->product_id : null,
+                'product_name' => (string) $it->name,
+                'variant' => $it->variant_name,
+                'quantity' => (int) $it->qty,
+                'unit_price' => (float) $it->price,
+                'line_subtotal' => round((float) $it->price * (int) $it->qty, 2),
+            ])->values()->all();
+
+            return array_merge(
+                $this->buildOrderResponse(
+                    order: $recentSameOrder,
+                    idempotentReplay: true,
+                    merged: false,
+                    addedItems: $recentItems,
+                    previousShippedInvoice: null,
+                ),
+                ['already_confirmed_recently' => true]
+            );
+        }
+
         // Step 1 & 2 & 3: Verify EVERY item's tenant ownership, variant, and live stock availability.
         $resolvedLines = [];
         $missingVariantFor = null;
@@ -669,6 +697,48 @@ class CreateOrderDraftTool implements AiTool
     }
 
     /**
+     * Detect when the conversation just created an order within the last 120 seconds
+     * for the exact same product(s) and quantities (overlapping burst / confirmation
+     * sent right after auto-confirm) so we never trigger a false `out_of_stock` or
+     * duplicate order on the units that order itself just reserved.
+     *
+     * @param  array<string, mixed>  $state
+     * @param  list<array{product_id: int, variant: string, quantity: int}>  $cartItems
+     */
+    private function findRecentDuplicateConfirmedOrder(int $businessId, array $state, array $cartItems): ?Order
+    {
+        $lastOrderId = (int) ($state['ai_last_order']['order_id'] ?? 0);
+        if ($lastOrderId <= 0 || $cartItems === []) {
+            return null;
+        }
+
+        $order = Order::where('business_id', $businessId)
+            ->whereKey($lastOrderId)
+            ->where('created_at', '>=', now()->subSeconds(120))
+            ->whereNotIn('status', ['Cancelled', 'Returned'])
+            ->with('items')
+            ->first();
+
+        if (! $order || $order->items->count() !== count($cartItems)) {
+            return null;
+        }
+
+        $normCart = [];
+        foreach ($cartItems as $ci) {
+            $normCart[] = ((int) $ci['product_id']).':'.max(1, (int) $ci['quantity']);
+        }
+        sort($normCart);
+
+        $normOrder = [];
+        foreach ($order->items as $oi) {
+            $normOrder[] = ((int) $oi->product_id).':'.max(1, (int) $oi->qty);
+        }
+        sort($normOrder);
+
+        return $normCart === $normOrder ? $order : null;
+    }
+
+    /**
      * Look up recent orders for this customer in this business (last 72h):
      *   - returns [$openUnshippedOrder, $lastShippedOrder]
      *   - $openUnshippedOrder is ONLY set when status is Pending/Processing AND NOT booked/sent to courier!
@@ -745,6 +815,10 @@ class CreateOrderDraftTool implements AiTool
 
         $first = $addedItems[0] ?? ($allItems[0] ?? null);
 
+        $subtotal = (float) $order->subtotal;
+        $discount = (float) $order->discount;
+        $netItemsTotal = max(0.0, round($subtotal - $discount, 2));
+
         return [
             'status' => 'order_created',
             'idempotent_replay' => $idempotentReplay,
@@ -753,6 +827,7 @@ class CreateOrderDraftTool implements AiTool
             'previous_invoice_no' => $previousShippedInvoice,
             'order_id' => (int) $order->id,
             'invoice_no' => (string) $order->invoice_no,
+            'order_status' => (string) $order->status,
             'product_id' => $first['product_id'] ?? null,
             'product_name' => $first['product_name'] ?? null,
             'variant' => $first['variant'] ?? null,
@@ -763,8 +838,9 @@ class CreateOrderDraftTool implements AiTool
             'customer_name' => (string) $order->customer_name,
             'customer_phone' => (string) $order->customer_phone,
             'customer_address' => (string) $order->customer_address,
-            'subtotal' => (float) $order->subtotal,
-            'discount' => (float) $order->discount,
+            'subtotal' => $subtotal,
+            'discount' => $discount,
+            'net_items_total' => $netItemsTotal,
             'delivery_charge' => (float) $order->delivery_charge,
             'additional_delivery_charge' => $merged ? 0.0 : (float) $order->delivery_charge,
             'grand_total' => (float) $order->grand_total,

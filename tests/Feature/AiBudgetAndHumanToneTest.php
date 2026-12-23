@@ -1113,4 +1113,75 @@ class AiBudgetAndHumanToneTest extends TestCase
         );
         $this->assertTrue($real['passed'], 'Real order_updated should pass: '.implode(', ', $real['violations']));
     }
+
+    public function test_overlapping_confirmation_after_last_stock_reserved_returns_already_confirmed_not_out_of_stock_and_lookup_returns_full_readback(): void
+    {
+        $biz = Business::create(['name' => 'LastStock Shop', 'public_id' => 'lst-'.uniqid()]);
+        app(\App\Services\TokenService::class)->manualCredit($biz->id, 10, 'Last stock test', null);
+        // Exactly 2 Leather Wallets in stock!
+        $wallet = Product::create(['business_id' => $biz->id, 'name' => 'Leather Wallet', 'sku' => 'LW-LAST', 'price' => 650, 'stock_qty' => 2, 'reserved_qty' => 0, 'manage_stock' => true]);
+
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id, 'channel' => 'facebook', 'external_id' => 'psid_last_1',
+            'customer_name' => 'Test Customer', 'customer_phone' => '01712345678',
+            'customer_address' => 'House 1, Road 1, Dhanmondi, Dhaka',
+            'product_id' => $wallet->id, 'neg_offer' => 618, 'neg_step' => 1,
+        ]);
+
+        $tool = app(\App\Services\Ai\Tools\CreateOrderDraftTool::class);
+
+        // 1. Order 2x Leather Wallet -> consumes ALL 2 units in stock (available is now 0!), total = 618*2 + 60 = 1296
+        $ord = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $wallet->id,
+            'quantity' => 2,
+            'customer_name' => 'Test Customer',
+            'phone' => '01712345678',
+            'address' => 'House 1, Road 1, Dhanmondi, Dhaka',
+            'confirmed' => true,
+        ]);
+        $this->assertSame('order_created', $ord['status']);
+        $this->assertSame(1296.0, (float) $ord['grand_total']);
+        $this->assertSame(0, $wallet->fresh()->available());
+
+        // 2. Seconds later, overlapping message "final: Leather Wallet 2 ta, order confirm koren" arrives!
+        //    MUST NOT say `out_of_stock`! Must return the already-confirmed order (`already_confirmed_recently: true`)!
+        $overlap = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $wallet->id,
+            'quantity' => 2,
+            'confirmed' => true,
+        ]);
+        $this->assertSame('order_created', $overlap['status']);
+        $this->assertTrue((bool) ($overlap['idempotent_replay'] ?? false));
+        $this->assertTrue((bool) ($overlap['already_confirmed_recently'] ?? false));
+        $this->assertSame($ord['invoice_no'], $overlap['invoice_no']);
+        $this->assertSame(1, \App\Models\Order::where('business_id', $biz->id)->count());
+
+        // 3. LookupOrderStatusTool returns ALL readback fields (including effective_unit_price 618, net_items_total 1236, phone, address, status)
+        $lookup = app(\App\Services\Ai\Tools\LookupOrderStatusTool::class)->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'invoice_nos' => [$ord['invoice_no']],
+        ]);
+        $this->assertTrue($lookup['allowed']);
+        $this->assertSame(1, $lookup['count']);
+        $o = $lookup['orders'][0];
+        $this->assertSame('01712345678', $o['customer_phone']);
+        $this->assertSame('House 1, Road 1, Dhanmondi, Dhaka', $o['customer_address']);
+        $this->assertSame('Processing', $o['status']);
+        $this->assertSame(1236.0, (float) $o['net_items_total']);
+        $this->assertSame(618.0, (float) $o['items'][0]['effective_unit_price']);
+        $this->assertSame(60.0, (float) $o['delivery_charge']);
+        $this->assertSame(1296.0, (float) $o['grand_total']);
+
+        // 4. Validator passes full readback quoting 618, 1236, 60, 1296, address, phone, status!
+        $val = app(ReplyValidator::class)->validate(
+            $biz->id,
+            "Ji vaiya, apnar {$ord['invoice_no']} order e 2 ta Leather Wallet (618 taka kore, 1236 taka) + delivery 60 taka = mot 1296 taka. Thikana: House 1, Road 1, Dhanmondi, Dhaka, phone: 01712345678, status: Processing.",
+            ['language' => 'banglish', 'intents' => ['order_status'], 'entities' => []],
+            [['tool' => 'LookupOrderStatusTool', 'result' => $lookup]],
+            ['item, quantity, unit price, delivery charge, total, thikana, phone, status sob miliye bolen'],
+        );
+        $this->assertTrue($val['passed'], 'Full order readback should pass validator: '.implode(', ', $val['violations']));
+    }
 }
