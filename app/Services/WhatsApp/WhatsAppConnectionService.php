@@ -129,14 +129,29 @@ class WhatsAppConnectionService
             ];
         }
 
-        // Check 3: WABA subscribed to app
+        // Check 3: WABA subscribed to app.
+        // Primary: GET /{waba_id}/subscribed_apps (needs the System User to hold the WABA asset).
+        // Fallback (token-verified directly): the phone number's own webhook_configuration.application
+        // pointing at THIS account's callback URL proves Meta delivers to us even when the token cannot read the WABA node.
         $c3 = $this->client->getSubscribedApps($account);
+        $phoneHookUrl = $c2['ok'] ? trim((string) ($c2['data']['webhook_configuration']['application'] ?? '')) : '';
+        $phoneHookMatches = $phoneHookUrl !== '' && $phoneHookUrl === $this->callbackUrl($account);
+        $outboundReady = false;
         if ($c3['ok'] && $c3['subscribed']) {
             $account->app_subscribed_at = $account->app_subscribed_at ?? now();
+            $outboundReady = true;
             $checks['subscribed'] = [
                 'status' => 'pass',
                 'label' => 'WABA subscribed to app',
                 'detail' => 'WABA is subscribed to your Meta app.',
+            ];
+        } elseif (! $c3['ok'] && $phoneHookMatches) {
+            $account->app_subscribed_at = $account->app_subscribed_at ?? now();
+            $checks['subscribed'] = [
+                'status' => 'warn',
+                'label' => 'WABA subscribed to app',
+                'detail' => 'Inbound webhook is verified at phone-number level (Meta delivers to your Callback URL). '
+                    .'But this System User token cannot read the WABA itself, so SENDING replies and template sync will fail with Meta error #10 until the System User is assigned WABA '.$account->waba_id.' (Full control) in the SAME business portfolio that owns the WABA, and a new token is generated.',
             ];
         } else {
             $checks['subscribed'] = [
@@ -188,7 +203,7 @@ class WhatsAppConnectionService
 
         $coreOk = $checks['token']['status'] === 'pass'
             && $checks['phone']['status'] === 'pass'
-            && $checks['subscribed']['status'] === 'pass';
+            && in_array($checks['subscribed']['status'], ['pass', 'warn'], true);
 
         $account->token_last_checked_at = now();
         $account->token_status = $c1['ok'] ? 'valid' : ($c1['reason'] ?: 'invalid');
@@ -201,6 +216,7 @@ class WhatsAppConnectionService
 
         return [
             'overall_ok' => $coreOk,
+            'outbound_ready' => $coreOk && $outboundReady,
             'account_status' => $account->status,
             'checks' => $checks,
         ];

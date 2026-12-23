@@ -145,7 +145,7 @@ class WhatsAppCloudClient
         $url = $this->graphBaseUrl().'/'.rawurlencode((string) $account->phone_number_id);
 
         return $this->getWithRetry($url, [
-            'fields' => 'display_phone_number,verified_name,quality_rating,messaging_limit_tier,status',
+            'fields' => 'display_phone_number,verified_name,quality_rating,messaging_limit_tier,status,webhook_configuration',
         ], (string) $account->access_token_enc);
     }
 

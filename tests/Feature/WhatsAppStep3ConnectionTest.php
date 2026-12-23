@@ -117,6 +117,39 @@ class WhatsAppStep3ConnectionTest extends TestCase
             ->assertJsonPath('report.account_status', 'needs_attention');
     }
 
+    public function test_waba_unreadable_but_phone_webhook_matches_gives_warn_not_fail_and_outbound_not_ready(): void
+    {
+        [$biz, $seller] = $this->makeShopAndSeller('WA Warn Shop');
+        app(SellerAiSettingsService::class)->setWhatsappDirectEnabled($biz->id, true);
+        $acc = WhatsAppAccount::factory()->create([
+            'business_id' => $biz->id,
+            'waba_id' => '2724898441313799',
+            'phone_number_id' => '1588133927707190',
+            'app_id' => '1465826095531705',
+            'webhook_key' => 'whk_'.str_repeat('w', 44),
+        ]);
+        $callback = rtrim((string) config('app.url'), '/').'/api/webhooks/whatsapp/'.$acc->webhook_key;
+
+        Http::fake([
+            'https://graph.facebook.com/v27.0/debug_token*' => Http::response(['data' => ['is_valid' => true, 'scopes' => ['whatsapp_business_messaging', 'whatsapp_business_management']]], 200),
+            'https://graph.facebook.com/v27.0/1588133927707190*' => Http::response([
+                'display_phone_number' => '+880 1581-523795',
+                'verified_name' => 'Scalenow Bd',
+                'webhook_configuration' => ['application' => $callback],
+            ], 200),
+            'https://graph.facebook.com/v27.0/2724898441313799/subscribed_apps*' => Http::response([
+                'error' => ['code' => 100, 'message' => "Unsupported get request. Object with ID '2724898441313799' does not exist"],
+            ], 400),
+        ]);
+
+        $res = $this->actingAs($seller)->postJson('/settings/whatsapp/test', []);
+        $res->assertOk()
+            ->assertJsonPath('report.checks.subscribed.status', 'warn')
+            ->assertJsonPath('report.outbound_ready', false)
+            ->assertJsonPath('report.account_status', 'connected');
+        $this->assertStringContainsString('#10', (string) $res->json('report.checks.subscribed.detail'));
+    }
+
     public function test_tenant_isolation_and_admin_view_as_and_disconnect_preserves_account(): void
     {
         [$bizA, $sellerA] = $this->makeShopAndSeller('Shop A');
