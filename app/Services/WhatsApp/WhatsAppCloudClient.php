@@ -209,6 +209,119 @@ class WhatsAppCloudClient
     }
 
     /**
+     * Send interactive reply buttons (strictly max 3 buttons, max 20-char unique titles).
+     * Automatically falls back to plain text if buttons are empty or invalid.
+     *
+     * @param  list<array{title: string, payload?: string, id?: string}>  $buttons
+     * @return array{ok: bool, wamid: ?string, body: array<string, mixed>, error: ?array<string, mixed>}
+     */
+    public function sendInteractiveButtons(WhatsAppAccount $account, string $toE164, string $bodyText, array $buttons): array
+    {
+        $maxBtns = (int) config('whatsapp.limits.reply_buttons_max', 3);
+        $maxTitle = (int) config('whatsapp.limits.reply_button_title_max', 20);
+
+        $cleanButtons = [];
+        $seenTitles = [];
+        foreach ($buttons as $idx => $b) {
+            $title = trim((string) ($b['title'] ?? ''));
+            if ($title === '') {
+                continue;
+            }
+            $title = mb_substr($title, 0, $maxTitle, 'UTF-8');
+            $lower = mb_strtolower($title, 'UTF-8');
+            if (isset($seenTitles[$lower])) {
+                continue;
+            }
+            $seenTitles[$lower] = true;
+            $id = trim((string) ($b['id'] ?? $b['payload'] ?? ('btn_'.($idx + 1))));
+            $cleanButtons[] = [
+                'type' => 'reply',
+                'reply' => [
+                    'id' => substr($id, 0, 256),
+                    'title' => $title,
+                ],
+            ];
+            if (count($cleanButtons) >= $maxBtns) {
+                break;
+            }
+        }
+
+        if ($cleanButtons === [] || mb_strlen($bodyText, 'UTF-8') > 1024) {
+            return $this->sendTextMessage($account, $toE164, $bodyText);
+        }
+
+        $url = $this->graphBaseUrl().'/'.rawurlencode((string) $account->phone_number_id).'/messages';
+        $payload = [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => preg_replace('/\D+/', '', $toE164),
+            'type' => 'interactive',
+            'interactive' => [
+                'type' => 'button',
+                'body' => ['text' => mb_substr($bodyText, 0, 1024, 'UTF-8')],
+                'action' => ['buttons' => $cleanButtons],
+            ],
+        ];
+
+        $res = $this->postOnce($url, $payload, (string) $account->access_token_enc);
+        $wamid = $res['ok'] ? (string) ($res['body']['messages'][0]['id'] ?? '') : '';
+
+        return [
+            'ok' => $res['ok'] && $wamid !== '',
+            'wamid' => $wamid !== '' ? $wamid : null,
+            'body' => $res['body'],
+            'error' => $res['error'],
+        ];
+    }
+
+    /**
+     * Send an approved WhatsApp message template (NEVER blind-retried).
+     *
+     * @param  list<string>  $bodyParams
+     * @return array{ok: bool, wamid: ?string, body: array<string, mixed>, error: ?array<string, mixed>}
+     */
+    public function sendTemplateMessage(
+        WhatsAppAccount $account,
+        string $toE164,
+        string $templateName,
+        string $language,
+        array $bodyParams = [],
+    ): array {
+        $url = $this->graphBaseUrl().'/'.rawurlencode((string) $account->phone_number_id).'/messages';
+        $template = [
+            'name' => $templateName,
+            'language' => ['code' => $language],
+        ];
+        if ($bodyParams !== []) {
+            $template['components'] = [[
+                'type' => 'body',
+                'parameters' => array_map(
+                    fn ($val) => ['type' => 'text', 'text' => (string) $val],
+                    array_values($bodyParams)
+                ),
+            ]];
+        }
+
+        $payload = [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => preg_replace('/\D+/', '', $toE164),
+            'type' => 'template',
+            'template' => $template,
+        ];
+
+        $res = $this->postOnce($url, $payload, (string) $account->access_token_enc);
+        $wamid = $res['ok'] ? (string) ($res['body']['messages'][0]['id'] ?? '') : '';
+
+        return [
+            'ok' => $res['ok'] && $wamid !== '',
+            'wamid' => $wamid !== '' ? $wamid : null,
+            'body' => $res['body'],
+            'error' => $res['error'],
+        ];
+    }
+
+    /**
      * Idempotent GET with exponential backoff on 429 and 5xx only.
      *
      * @param  array<string, mixed>  $query

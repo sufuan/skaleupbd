@@ -115,7 +115,9 @@ class OutboundReplySender
             ];
         }
 
-        // 4. Live send (`auto` or `full_auto`) through existing MetaGraphService -> ZernioService dispatcher.
+        // 4. Live send (`auto` or `full_auto`).
+        // Route direct WhatsApp Cloud API conversations through WhatsAppSender;
+        // Messenger & Instagram continue through MetaGraphService / ZernioService untouched.
         $msg = $this->persistMessage($biz, $conversation, $trimmed, 'sent', array_merge($meta, [
             'ai_pipeline' => 'ai_first',
             'fallback_level' => $fallbackLevel,
@@ -123,7 +125,11 @@ class OutboundReplySender
         ]));
 
         try {
-            if ($quickReplies !== [] && method_exists($this->graph, 'dispatchQuickReplies')) {
+            $waSender = app(\App\Services\WhatsApp\WhatsAppSender::class);
+            if ((string) $conversation->channel === 'whatsapp' && $waSender->hasActiveAccount($biz)) {
+                $dedupeKey = ! empty($meta['dedupe_key']) ? (string) $meta['dedupe_key'] : ('ai-msg-'.$msg->id);
+                [$ok, $error] = $waSender->sendForConversation($conversation, $msg, $quickReplies, $dedupeKey);
+            } elseif ($quickReplies !== [] && method_exists($this->graph, 'dispatchQuickReplies')) {
                 [$ok, $error] = $this->graph->dispatchQuickReplies($msg, $quickReplies);
             } else {
                 [$ok, $error] = $this->graph->dispatch($msg);

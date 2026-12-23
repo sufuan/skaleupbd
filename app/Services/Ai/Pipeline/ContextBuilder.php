@@ -204,7 +204,7 @@ class ContextBuilder
         $sectionChannel = match ($channel) {
             'facebook' => 'Channel: facebook (Messenger). Plain mobile text (no markdown); quick replies up to 13; strict 24h window.',
             'instagram' => 'Channel: instagram. Plain text; strict 24h window; human escalation required.',
-            'whatsapp' => 'Channel: whatsapp. Plain text; strict 24h window; template required outside 24h.',
+            'whatsapp' => 'Channel: whatsapp. Plain mobile text (no markdown, max 1 emoji); interactive reply buttons max 3 (max 20 chars each); strict 24h window (approved utility template only outside 24h).',
             default => "Channel: {$channel}. Plain mobile text.",
         };
 

@@ -29,8 +29,8 @@
 - [x] 4.3 Full inbound & 3-context tests + Gate L
 
 ## Step 5: Outbound, Window Rules and AI Replies
-- [ ] 5.1 `WhatsAppSender` + `WindowGuard` integration + AI pipeline transport + allowlist + dedupe/lock
-- [ ] 5.2 Outbound, 24h window, error 190, rate limit, no-double-reply tests + Gate L (+ Stage S deploy if commanded)
+- [x] 5.1 `WhatsAppSender` + `WindowGuard` integration + AI pipeline transport + allowlist + dedupe/lock
+- [x] 5.2 Outbound, 24h window, error 190, rate limit, no-double-reply tests + Gate L (+ Stage S deploy if commanded)
 
 ## Step 6: Template Management
 - [ ] 6.1 `WhatsAppTemplateService` (sync, webhook status updates, purpose & param mapping, marketing block)

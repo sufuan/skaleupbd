@@ -1,0 +1,239 @@
+<?php
+
+namespace App\Services\WhatsApp;
+
+use App\Models\AppNotification;
+use App\Models\ChatMessage;
+use App\Models\Conversation;
+use App\Models\WhatsAppAccount;
+use App\Services\Ai\AiLog;
+use App\Services\Ai\SchemaGuard;
+use App\Services\Ai\SellerAiSettingsService;
+use App\Services\Zernio\WindowGuard;
+use Illuminate\Support\Facades\Cache;
+
+/**
+ * Step 5 — Unified outbound sender for direct Meta WhatsApp Cloud API.
+ *
+ * Used by BOTH the AI pipeline (OutboundReplySender) and order notifications (Step 7).
+ * Enforces:
+ *   - Kill switches (whatsapp_direct_enabled, account not disconnected)
+ *   - Strict simulation allowlist (only owner test numbers on simulation; local never calls Meta)
+ *   - WindowGuard strict 24h rule for free-form / interactive replies
+ *   - Per-conversation send lock + local dedupe key (never double-sends)
+ *   - Records returned wamid on chat_messages.external_id + delivery_status = 'sent'
+ *   - Error 190 -> marks account needs_attention + seller alert; rate limit -> alert without blind retry
+ */
+class WhatsAppSender
+{
+    public function __construct(
+        private readonly WhatsAppCloudClient $client,
+        private readonly WindowGuard $windowGuard,
+        private readonly SellerAiSettingsService $sellerSettings,
+    ) {}
+
+    public function hasActiveAccount(int $businessId): bool
+    {
+        if ($businessId <= 0 || ! SchemaGuard::hasTable('whatsapp_accounts')) {
+            return false;
+        }
+        if (! $this->sellerSettings->whatsappDirectEnabled($businessId)) {
+            return false;
+        }
+
+        return WhatsAppAccount::forBusiness($businessId)->active()->exists();
+    }
+
+    /**
+     * Send an outbound ChatMessage for a direct WhatsApp conversation (inside 24h window).
+     *
+     * @param  list<array{title: string, payload?: string}>  $quickReplies
+     * @return array{0: bool, 1: ?string}  [ok, error]
+     */
+    public function sendForConversation(
+        Conversation $conversation,
+        ChatMessage $message,
+        array $quickReplies = [],
+        ?string $dedupeKey = null,
+    ): array {
+        $biz = (int) $conversation->business_id;
+        if (! $this->sellerSettings->whatsappDirectEnabled($biz)) {
+            return [false, 'whatsapp_direct_disabled'];
+        }
+
+        $account = WhatsAppAccount::forBusiness($biz)->active()->latest('id')->first();
+        if (! $account) {
+            return [false, 'whatsapp_account_not_connected'];
+        }
+
+        $toDigits = preg_replace('/\D+/', '', (string) ($conversation->external_id ?: $conversation->customer_phone ?: '')) ?? '';
+        if ($toDigits === '') {
+            return [false, 'missing_recipient_phone'];
+        }
+
+        if (! $this->isRecipientAllowed($toDigits, $biz)) {
+            return [false, 'blocked_by_simulation_allowlist'];
+        }
+
+        // Strict 24h window enforcement
+        $window = $this->windowGuard->check($conversation, false);
+        if (! $window->allowed) {
+            return [false, 'window_closed_24h'];
+        }
+
+        $key = $dedupeKey ?: ('msg:'.$message->id);
+        $dedupeCacheKey = "wa:sent:dedupe:{$biz}:".sha1($key);
+
+        $lock = Cache::lock("wa:send:conv:{$conversation->id}", 30);
+        if (! $lock->get()) {
+            return [false, 'send_lock_busy'];
+        }
+
+        try {
+            if (Cache::has($dedupeCacheKey)) {
+                return [true, null];
+            }
+
+            $cleanText = $this->sanitizeWhatsAppText((string) $message->body);
+            $res = $quickReplies !== []
+                ? $this->client->sendInteractiveButtons($account, $toDigits, $cleanText, $quickReplies)
+                : $this->client->sendTextMessage($account, $toDigits, $cleanText);
+
+            if (! $res['ok']) {
+                $err = (array) ($res['error'] ?? []);
+                $reason = (string) ($err['reason'] ?? 'send_failed');
+                $this->handleSendFailure($account, $reason, (string) ($err['message'] ?? $reason));
+
+                return [false, $reason.':'.($err['message'] ?? '')];
+            }
+
+            Cache::put($dedupeCacheKey, (string) $res['wamid'], now()->addHours(24));
+
+            $message->external_id = $res['wamid'];
+            if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+                $message->delivery_status = 'sent';
+            }
+            $message->save();
+
+            return [true, null];
+        } finally {
+            optional($lock)->release();
+        }
+    }
+
+    /**
+     * Send an approved utility template message (used outside 24h window or for order updates).
+     *
+     * @param  list<string>  $bodyParams
+     * @return array{ok: bool, wamid: ?string, reason: ?string, message: ?string}
+     */
+    public function sendTemplate(
+        WhatsAppAccount $account,
+        string $toPhone,
+        string $templateName,
+        string $language,
+        array $bodyParams = [],
+        ?string $dedupeKey = null,
+    ): array {
+        $biz = (int) $account->business_id;
+        if (! $this->sellerSettings->whatsappDirectEnabled($biz) || $account->status === WhatsAppAccount::STATUS_DISCONNECTED) {
+            return ['ok' => false, 'wamid' => null, 'reason' => 'whatsapp_direct_disabled', 'message' => 'WhatsApp Direct is disabled or disconnected.'];
+        }
+
+        $toDigits = preg_replace('/\D+/', '', $toPhone) ?? '';
+        if (strlen($toDigits) === 11 && str_starts_with($toDigits, '01')) {
+            $toDigits = '88'.$toDigits;
+        }
+        if ($toDigits === '') {
+            return ['ok' => false, 'wamid' => null, 'reason' => 'missing_recipient_phone', 'message' => 'Missing phone number.'];
+        }
+
+        if (! $this->isRecipientAllowed($toDigits, $biz)) {
+            return ['ok' => false, 'wamid' => null, 'reason' => 'blocked_by_simulation_allowlist', 'message' => 'Recipient blocked by simulation allowlist.'];
+        }
+
+        $dedupeCacheKey = $dedupeKey ? ("wa:tpl:dedupe:{$biz}:".sha1($dedupeKey)) : null;
+        if ($dedupeCacheKey && Cache::has($dedupeCacheKey)) {
+            return ['ok' => true, 'wamid' => (string) Cache::get($dedupeCacheKey), 'reason' => 'duplicate_skipped', 'message' => null];
+        }
+
+        $res = $this->client->sendTemplateMessage($account, $toDigits, $templateName, $language, $bodyParams);
+        if (! $res['ok']) {
+            $err = (array) ($res['error'] ?? []);
+            $reason = (string) ($err['reason'] ?? 'send_failed');
+            $this->handleSendFailure($account, $reason, (string) ($err['message'] ?? $reason));
+
+            return ['ok' => false, 'wamid' => null, 'reason' => $reason, 'message' => (string) ($err['message'] ?? $reason)];
+        }
+
+        if ($dedupeCacheKey) {
+            Cache::put($dedupeCacheKey, (string) $res['wamid'], now()->addDays(7));
+        }
+
+        return ['ok' => true, 'wamid' => $res['wamid'], 'reason' => null, 'message' => null];
+    }
+
+    public function isRecipientAllowed(string $digits, int $businessId): bool
+    {
+        if (app()->environment('local')) {
+            AiLog::warning('whatsapp_send_blocked_local', ['business_id' => $businessId, 'tail' => substr($digits, -4)]);
+
+            return false;
+        }
+
+        if (app()->environment('simulation')) {
+            $allow = array_map(fn ($n) => preg_replace('/\D+/', '', (string) $n), (array) config('whatsapp.simulation_allowlist', []));
+            if (! in_array($digits, $allow, true)) {
+                AiLog::warning('whatsapp_send_blocked_simulation_allowlist', ['business_id' => $businessId, 'tail' => substr($digits, -4)]);
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function sanitizeWhatsAppText(string $text): string
+    {
+        // Strip markdown bold/headers cleanly
+        $clean = str_replace('**', '', trim($text));
+        $clean = (string) preg_replace('/^#{1,3}\s+/m', '', $clean);
+
+        return mb_substr($clean, 0, (int) config('whatsapp.limits.text_max_chars', 4096), 'UTF-8');
+    }
+
+    private function handleSendFailure(WhatsAppAccount $account, string $reason, string $detail): void
+    {
+        AiLog::warning('whatsapp_send_failed', [
+            'business_id' => $account->business_id,
+            'account_id' => $account->id,
+            'reason' => $reason,
+        ]);
+
+        if ($reason === 'token_invalid') {
+            $account->status = WhatsAppAccount::STATUS_NEEDS_ATTENTION;
+            $account->token_status = 'token_invalid';
+            $account->save();
+            $this->alertSellerOnce($account, 'whatsapp_token_invalid', 'WhatsApp token invalid', 'WhatsApp reply failed because your System User token is invalid or expired. Reconnect in Settings > Messaging Channels.');
+        } elseif (in_array($reason, ['rate_limit', 'pair_rate_limit', 'payment_or_eligibility_problem', 'account_restricted'], true)) {
+            $this->alertSellerOnce($account, "whatsapp_{$reason}", 'WhatsApp delivery issue', "WhatsApp message could not be sent ({$reason}): ".mb_substr($detail, 0, 160));
+        }
+    }
+
+    private function alertSellerOnce(WhatsAppAccount $account, string $kind, string $title, string $body): void
+    {
+        $cacheKey = "wa:alert:{$account->id}:{$kind}:".now()->format('Y-m-d');
+        if (! Cache::add($cacheKey, 1, now()->addHours(24))) {
+            return;
+        }
+        if (SchemaGuard::hasTable('app_notifications')) {
+            AppNotification::create([
+                'business_id' => $account->business_id,
+                'kind' => $kind,
+                'title' => $title,
+                'body' => $body,
+                'link' => '/settings?group=api&section=channels',
+            ]);
+        }
+    }
+}

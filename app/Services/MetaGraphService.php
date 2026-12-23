@@ -217,6 +217,12 @@ class MetaGraphService
         // pages_messaging is reviewed); every other thread is the
         // Meta path below, untouched. This one choke point covers
         // the webhook, the queued AI job, staff replies and drafts.
+        // Direct Meta WhatsApp Cloud API (seller-own-token) conversations route through WhatsAppSender.
+        $waSender = app(\App\Services\WhatsApp\WhatsAppSender::class);
+        if ((string) $conv->channel === 'whatsapp' && $waSender->hasActiveAccount((int) $conv->business_id)) {
+            return $waSender->sendForConversation($conv, $msg);
+        }
+
         $zernio = app(ZernioService::class);
         if ($zConn = $zernio->connectionForConversation($conv)) {
             return $zernio->dispatch($msg, $zConn);
