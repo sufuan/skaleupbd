@@ -1006,14 +1006,39 @@ class AiPipelineOrchestrator
             }
         }
 
+        // Check if this conversation ALREADY created an order within the last 120 seconds for $primaryProductId
+        // (e.g. overlapping "final: confirm koren" arriving seconds after OB327 reserved the last 2 units!).
+        // If so, pre-fetch that confirmed order via LookupOrderStatusTool instead of showing a misleading
+        // `CheckStockTool: in_stock=false` that causes the AI to contradict its own confirmation!
+        $recentConfirmedInvoice = null;
+        $lastOrderMeta = is_array(($conv->state_data ?? [])['ai_last_order'] ?? null) ? ($conv->state_data ?? [])['ai_last_order'] : null;
+        if ($primaryProductId !== null && ! empty($lastOrderMeta['order_id'])) {
+            $recentOrd = \App\Models\Order::where('business_id', $biz)
+                ->whereKey((int) $lastOrderMeta['order_id'])
+                ->where('created_at', '>=', now()->subSeconds(120))
+                ->whereNotIn('status', ['Cancelled', 'Returned'])
+                ->with('items')
+                ->first();
+            if ($recentOrd && $recentOrd->items->contains(fn ($it) => (int) $it->product_id === $primaryProductId)) {
+                $recentConfirmedInvoice = (string) $recentOrd->invoice_no;
+            }
+        }
+
         if ($primaryProductId !== null && $needsProduct) {
             $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $primaryProductId]);
             $fetchedProductIds[] = $primaryProductId;
-            $traces[] = $this->tools->execute('CheckStockTool', $biz, [
-                'product_id' => $primaryProductId,
-                'variant' => trim(implode(' ', array_filter([$entities['size'] ?? null, $entities['color'] ?? null]))),
-                'quantity' => is_numeric($entities['quantity'] ?? null) ? max(1, (int) $entities['quantity']) : 1,
-            ]);
+            if ($recentConfirmedInvoice !== null) {
+                $traces[] = $this->tools->execute('LookupOrderStatusTool', $biz, [
+                    'conversation_id' => $conv->id,
+                    'invoice_no' => $recentConfirmedInvoice,
+                ]);
+            } else {
+                $traces[] = $this->tools->execute('CheckStockTool', $biz, [
+                    'product_id' => $primaryProductId,
+                    'variant' => trim(implode(' ', array_filter([$entities['size'] ?? null, $entities['color'] ?? null]))),
+                    'quantity' => is_numeric($entities['quantity'] ?? null) ? max(1, (int) $entities['quantity']) : 1,
+                ]);
+            }
         }
 
         // Also pre-fetch live details for EVERY item in an active multi-item ai_order_draft so follow-up
@@ -1069,10 +1094,13 @@ class AiPipelineOrchestrator
             ]);
         }
 
-        if (array_intersect($intents, ['order_status', 'modify_order', 'cancel_order']) !== []) {
+        $hasExplicitInvoices = $turnText !== '' && preg_match_all('/\b[A-Z]{1,4}\d{2,8}\b/i', $turnText, $invMatches) > 0;
+        if ($hasExplicitInvoices || array_intersect($intents, ['order_status', 'modify_order', 'cancel_order']) !== []) {
             $orderArgs = ['conversation_id' => $conv->id];
-            if ($turnText !== '' && preg_match_all('/\b[A-Z]{1,4}\d{2,8}\b/i', $turnText, $invMatches) && count($invMatches[0]) >= 2) {
+            if ($hasExplicitInvoices && count($invMatches[0]) >= 2) {
                 $orderArgs['invoice_nos'] = array_values(array_unique(array_map('strtoupper', $invMatches[0])));
+            } elseif ($hasExplicitInvoices && count($invMatches[0]) === 1) {
+                $orderArgs['invoice_no'] = strtoupper($invMatches[0][0]);
             } elseif (! empty($entities['order_id'])) {
                 $orderArgs['invoice_no'] = (string) $entities['order_id'];
             }
