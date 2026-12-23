@@ -813,6 +813,9 @@ Route::get('/meta/data-deletion/{code}', [\App\Http\Controllers\MetaComplianceCo
 // verified fail-closed inside when a secret is saved; Zernio is only
 // the transport, the Rule Brain writes every reply.
 Route::post('/api/webhooks/zernio', [\App\Http\Controllers\ZernioWebhookController::class, 'receive'])->middleware('throttle:webhooks-zernio')->name('api.webhooks.zernio');
+// Direct WhatsApp Cloud API per-seller webhooks (CSRF-excluded via api/webhooks/*, signed with per-account app secret).
+Route::get('/api/webhooks/whatsapp/{webhookKey}', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify'])->middleware('throttle:600,1')->name('api.webhooks.whatsapp.verify');
+Route::post('/api/webhooks/whatsapp/{webhookKey}', [\App\Http\Controllers\WhatsAppWebhookController::class, 'receive'])->middleware('throttle:600,1')->name('api.webhooks.whatsapp');
 Route::post('/api/webhooks/steadfast/dm/{method}', [WebhookController::class, 'steadfast'])->name('api.webhooks.steadfast');
 Route::post('/api/webhooks/pathao/dm/{method}', [WebhookController::class, 'pathao'])->name('api.webhooks.pathao');
 Route::post('/api/webhooks/carrybee/dm/{method}', [WebhookController::class, 'carrybee'])->name('api.webhooks.carrybee');

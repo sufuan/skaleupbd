@@ -14,9 +14,9 @@
 - [x] 1.3 Tests (encryption, constraints, missing-column resilience, scratch DB up/down) + Gate L
 
 ## Step 2: Webhook Endpoint
-- [ ] 2.1 `WhatsAppWebhookController` GET/POST, per-account signature verification, `webhook_key` lookup, `waba_id`/`phone_number_id` cross-check, `WebhookEventStore`
-- [ ] 2.2 Rate limits, CSRF exclusion, `whatsapp:simulate-webhook` command, queued processor stub
-- [ ] 2.3 Security & webhook tests + Gate L (+ Stage S deploy if commanded)
+- [x] 2.1 `WhatsAppWebhookController` GET/POST, per-account signature verification, `webhook_key` lookup, `waba_id`/`phone_number_id` cross-check, `WebhookEventStore`
+- [x] 2.2 Rate limits, CSRF exclusion, `whatsapp:simulate-webhook` command, queued processor stub
+- [x] 2.3 Security & webhook tests + Gate L (+ Stage S deploy if commanded)
 
 ## Step 3: Connection, Credentials, Test, Token Health
 - [ ] 3.1 `WhatsAppCloudClient` + `WhatsAppConnectionService` (save, 5-check test, reconnect, disconnect)
