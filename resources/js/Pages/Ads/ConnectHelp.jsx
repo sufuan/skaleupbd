@@ -139,30 +139,31 @@ export function TikTokAdsHelp({ defaultOpen = false }) {
         <Help title={t('How to set up TikTok Ads and get your Advertiser ID')} defaultOpen={defaultOpen}>
             <ol>
                 <li>
-                    <Ext href="https://ads.tiktok.com/business/en/how-it-works">{t('TikTok Ads Manager')}</Ext>{' '}
+                    <Ext href="https://ads.tiktok.com/">{t('TikTok Ads Manager')}</Ext>{' '}
                     {t('Sign up with your email or phone number and a password, then enter the verification code TikTok sends you. If you already have an account, log in.')}
                 </li>
                 <li>{t('Create the advertiser account: country Bangladesh, your industry, legal business name, time zone Asia/Dhaka, phone number and currency. Click Register. Time zone, country, business name and currency cannot be changed later.')}</li>
                 <li>{t('Add your billing address and tax information if TikTok asks, then choose a payment method supported in Bangladesh.')}</li>
                 <li>{t('TikTok reviews the account by itself. Check the status in Account Settings. Ads run only after the account is approved.')}</li>
                 <li>
-                    <Ext href="https://ads.tiktok.com/resources/help/article/create-tiktok-business-center">{t('TikTok Business Center')}</Ext>{' '}
+                    <Ext href="https://business.tiktok.com/">{t('TikTok Business Center')}</Ext>{' '}
                     {t('Log in with the same account, choose I am an advertiser, fill in your company details and confirm. Then Accounts, Advertiser accounts: add the advertiser account you just made, or create a new one there.')}
                 </li>
-                <li>{t('Copy your Advertiser ID: in Ads Manager it is the long number under your account name at the top, and in Business Center it is beside your account in Accounts, Advertiser accounts. Paste that number in the Advertiser ID box above.')}</li>
+                <li>{t('Copy your Advertiser ID: open Ads Manager, select your ad account, and copy the long number after aadvid= in the browser address bar. In Business Center it is also beside your account in Accounts, Advertiser accounts. Paste that number in the Advertiser ID box above.')}</li>
                 <li>{t('For website sales tracking, in Ads Manager open Tools, Events, click Connect data source, choose Web and create your pixel. Copy the Pixel ID and put it in Settings, Website Integration on this site.')}</li>
                 <li>
                     {t('Access token: there is no token button inside Ads Manager. A TikTok Marketing API token comes only from an approved developer app. Scalenow Bd will give you its authorization link after TikTok approves our app: open the link, check the permissions, click Confirm, click Send Code, enter the code sent to your ad account email and click Confirm.')}{' '}
                     <Ext href="https://business-api.tiktok.com/portal/docs/marketing-api-authorization/v1.3">{t('TikTok Marketing API authorization')}</Ext>
                 </li>
+                <li>{t('Getting a token is a technical step, not a copy-paste button: it needs an approved TikTok developer app with its App ID and Secret, a redirect URL, and a server request that exchanges the one-hour auth_code for the token. You cannot get it by clicking around Ads Manager, and Scalenow Bd support will help you with this step.')}</li>
                 <li>{t('Until that approval, do not buy a token from anyone. Run your ads in Ads Manager and record the spend here by hand with Add spend manually, so Ad Profit stays correct.')}</li>
                 <li>
-                    {t('Video tutorial:')}{' '}
+                    {t('Video tutorial (third-party, account setup only, not the access token):')}{' '}
                     <Ext href="https://www.youtube.com/watch?v=pR34FCQmFkU">{t('How To Set Up A TikTok Ads Manager and Business Center (in 2026) - YouTube')}</Ext>
                 </li>
             </ol>
             <p className="adsx-help-guides">
-                <Ext href="https://business-api.tiktok.com/portal/docs/marketing-api-get-started/v1.3">{t('TikTok official account setup guide')}</Ext>
+                <Ext href="https://business-api.tiktok.com/portal/docs/marketing-api-get-started/v1.3">{t('TikTok Marketing API developer get-started guide (official)')}</Ext>
             </p>
         </Help>
     );

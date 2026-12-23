@@ -4400,5 +4400,9 @@
     "Last unit cost": "Last unit cost",
     "Lowest": "Lowest",
     "Highest": "Highest",
-    "Weighted Avg Cost": "Weighted Avg Cost"
+    "Weighted Avg Cost": "Weighted Avg Cost",
+    "Copy your Advertiser ID: open Ads Manager, select your ad account, and copy the long number after aadvid= in the browser address bar. In Business Center it is also beside your account in Accounts, Advertiser accounts. Paste that number in the Advertiser ID box above.": "Copy your Advertiser ID: open Ads Manager, select your ad account, and copy the long number after aadvid= in the browser address bar. In Business Center it is also beside your account in Accounts, Advertiser accounts. Paste that number in the Advertiser ID box above.",
+    "Video tutorial (third-party, account setup only, not the access token):": "Video tutorial (third-party, account setup only, not the access token):",
+    "TikTok Marketing API developer get-started guide (official)": "TikTok Marketing API developer get-started guide (official)",
+    "Getting a token is a technical step, not a copy-paste button: it needs an approved TikTok developer app with its App ID and Secret, a redirect URL, and a server request that exchanges the one-hour auth_code for the token. You cannot get it by clicking around Ads Manager, and Scalenow Bd support will help you with this step.": "Getting a token is a technical step, not a copy-paste button: it needs an approved TikTok developer app with its App ID and Secret, a redirect URL, and a server request that exchanges the one-hour auth_code for the token. You cannot get it by clicking around Ads Manager, and Scalenow Bd support will help you with this step."
 }

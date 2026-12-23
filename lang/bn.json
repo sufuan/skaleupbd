@@ -4809,5 +4809,9 @@
     "Last unit cost": "শেষ কেনার দাম",
     "Lowest": "সবচেয়ে কম",
     "Highest": "সবচেয়ে বেশি",
-    "Weighted Avg Cost": "গড় কেনার দাম"
+    "Weighted Avg Cost": "গড় কেনার দাম",
+    "Copy your Advertiser ID: open Ads Manager, select your ad account, and copy the long number after aadvid= in the browser address bar. In Business Center it is also beside your account in Accounts, Advertiser accounts. Paste that number in the Advertiser ID box above.": "Advertiser ID copy করুন: Ads Manager খুলে আপনার ad account select করুন, browser-এর address bar-এ aadvid= এর পরের লম্বা নম্বরটা copy করুন। Business Center-এ Accounts, Advertiser accounts-এও আপনার অ্যাকাউন্টের পাশে এটা থাকে। ওই নম্বরটা উপরের Advertiser ID ঘরে বসান।",
+    "Video tutorial (third-party, account setup only, not the access token):": "ভিডিও টিউটোরিয়াল (third-party, শুধু অ্যাকাউন্ট setup, access token নিয়ে না):",
+    "TikTok Marketing API developer get-started guide (official)": "TikTok Marketing API developer get-started guide (official)",
+    "Getting a token is a technical step, not a copy-paste button: it needs an approved TikTok developer app with its App ID and Secret, a redirect URL, and a server request that exchanges the one-hour auth_code for the token. You cannot get it by clicking around Ads Manager, and Scalenow Bd support will help you with this step.": "Token পাওয়া একটা technical কাজ, copy-paste button না: approved TikTok developer app, তার App ID আর Secret, redirect URL, আর server থেকে request পাঠিয়ে এক ঘণ্টার auth_code exchange করে token আনতে হয়। Ads Manager-এ click করে এটা পাবেন না, এই ধাপে Scalenow Bd support আপনাকে সাহায্য করবে।"
 }
