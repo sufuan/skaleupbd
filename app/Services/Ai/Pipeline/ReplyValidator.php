@@ -384,11 +384,14 @@ class ReplyValidator
      */
     private function detectDeclinedCustomerOffer(string $replyText, array $replyFigures, array $toolTraces, array $understanding): ?float
     {
-        $custOffer = $understanding['entities']['budget'] ?? null;
-        if (! is_numeric($custOffer) || (float) $custOffer <= 0) {
+        $custOfferRaw = $understanding['entities']['budget'] ?? null;
+        $custOfferNorm = is_string($custOfferRaw)
+            ? strtr($custOfferRaw, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9'])
+            : (string) $custOfferRaw;
+        $custOfferNum = preg_match('/(\d+(?:\.\d+)?)/', $custOfferNorm, $cm) ? (float) $cm[1] : 0.0;
+        if ($custOfferNum <= 0) {
             return null;
         }
-        $custOfferNum = (float) $custOffer;
 
         $approvedOffer = null;
         $floorPrice = null;

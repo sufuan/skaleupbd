@@ -396,16 +396,21 @@ class PolicyEngine
         }
         $recent = AiRun::forBusiness($businessId)
             ->where('conversation_id', $conversationId)
-            ->whereIn('final_action', ['sent', 'draft', 'fallback', 'shadow'])
+            ->whereIn('final_action', ['sent', 'draft', 'fallback', 'shadow', 'handoff'])
+            ->where('created_at', '>=', now()->subMinutes(15))
             ->orderByDesc('id')
             ->limit(2)
-            ->get(['fallback_level', 'understanding_json']);
+            ->get(['final_action', 'fallback_level', 'understanding_json']);
 
         if ($recent->count() < 2) {
             return false;
         }
 
         foreach ($recent as $r) {
+            // Once a handoff already fired, do not lock the conversation in a permanent handoff loop.
+            if ((string) $r->final_action === 'handoff') {
+                return false;
+            }
             $wasClarify = in_array((int) $r->fallback_level, [2, 3], true)
                 || ! empty(($r->understanding_json ?? [])['needs_clarification']);
             if (! $wasClarify) {

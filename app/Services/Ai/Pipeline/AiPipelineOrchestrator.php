@@ -910,9 +910,8 @@ class AiPipelineOrchestrator
         }
 
         $isBargain = in_array('bargain', $intents, true);
-        $budgetNum = is_numeric($entities['budget'] ?? null) && (float) $entities['budget'] > 0
-            ? (float) $entities['budget']
-            : $this->extractDeterministicBudget($turnText);
+        $parsedEntityBudget = $this->parseNumericAmount($entities['budget'] ?? null);
+        $budgetNum = $parsedEntityBudget ?? $this->extractDeterministicBudget($turnText);
         $isGiftOrBrowse = $turnText !== '' && (bool) preg_match('/\b(gift|budget|suggest|recommend|ki\s+ache|ki\s+ase|dekhan)\b|গিফট|উপহার|বাজেট|কী\s*আছে|কি\s*আছে|দেখান/iu', $turnText);
 
         if (! $isBargain && $primaryProductId === null && $budgetNum !== null) {
@@ -947,7 +946,7 @@ class AiPipelineOrchestrator
             $traces[] = $this->tools->execute('QuoteNegotiationTool', $biz, [
                 'product_id' => $bargainProductId,
                 'conversation_id' => $conv->id,
-                'customer_offer' => is_numeric($entities['budget'] ?? null) ? (float) $entities['budget'] : null,
+                'customer_offer' => $parsedEntityBudget ?? $budgetNum,
             ]);
         }
 
@@ -970,6 +969,22 @@ class AiPipelineOrchestrator
         }
 
         return $traces;
+    }
+
+    private function parseNumericAmount(mixed $raw): ?float
+    {
+        if (is_numeric($raw) && (float) $raw > 0) {
+            return (float) $raw;
+        }
+        if (! is_string($raw) || trim($raw) === '') {
+            return null;
+        }
+        $norm = strtr($raw, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+        if (preg_match('/(\d+(?:\.\d+)?)/', $norm, $m) && (float) $m[1] > 0) {
+            return (float) $m[1];
+        }
+
+        return null;
     }
 
     private function extractDeterministicBudget(string $text): ?float
