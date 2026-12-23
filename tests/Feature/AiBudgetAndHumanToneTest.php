@@ -254,4 +254,40 @@ class AiBudgetAndHumanToneTest extends TestCase
         $this->assertSame('K M Abu Sufian', $conv->customer_name);
         $this->assertSame('https://example.com/pic.jpg', $conv->state_data['customer_avatar'] ?? null);
     }
+
+    public function test_short_product_name_inherits_banglish_conversation_language(): void
+    {
+        $detector = app(\App\Services\Ai\Pipeline\LanguageDetector::class);
+        $lang = $detector->resolveWithHistory('T shirt', 'en', ['T shirt', 'Apni ki ki product bikri koren?']);
+        $this->assertSame('banglish', $lang);
+
+        // Pure English sentence stays 'en'
+        $this->assertSame('en', $detector->resolveWithHistory('What is the price of T shirt?', 'en', ['Apni ki ki product bikri koren?']));
+
+        // Validator accepts natural Banglish reply when customer just typed "T shirt"
+        $biz = Business::create(['name' => 'Lang Shop', 'public_id' => 'lang-'.uniqid()]);
+        $val = app(ReplyValidator::class)->validate(
+            $biz->id,
+            'Ji vaiya, T-Shirt Pack (3 pcs) er dam 899 taka, stock e ache. Kon size lagbe?',
+            ['language' => 'en', 'intents' => ['price', 'stock'], 'entities' => []],
+            [[
+                'tool' => 'GetProductDetailsTool',
+                'result' => ['found' => true, 'id' => 1, 'name' => 'T-Shirt Pack (3 pcs)', 'effective_price' => 899.0],
+            ]],
+            ['T shirt', 'Apni ki ki product bikri koren?'],
+        );
+        // Note: product #1 doesn't exist in this empty DB, only assert no language_mismatch violation
+        $this->assertNotContains('language_mismatch:expected_en_got_banglish', $val['violations']);
+    }
+
+    public function test_dev_login_does_not_rehash_password_and_invalidate_other_sessions(): void
+    {
+        $this->get('http://localhost/dev-login/seller')->assertRedirect();
+        $firstHash = \App\Models\User::where('email', 'admin@skaleup.test')->value('password');
+        $this->assertNotEmpty($firstHash);
+
+        $this->get('http://localhost/dev-login/seller')->assertRedirect();
+        $secondHash = \App\Models\User::where('email', 'admin@skaleup.test')->value('password');
+        $this->assertSame($firstHash, $secondHash);
+    }
 }

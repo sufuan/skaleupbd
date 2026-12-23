@@ -110,6 +110,69 @@ class LanguageDetector
         return $this->detect($customerText, $modelLanguage);
     }
 
+    /**
+     * Conversation-aware language resolution: when the customer sends only a short
+     * Latin product name/option (e.g. "T shirt", "Leather Wallet", "Blue", "XL")
+     * inside an ongoing Bangla/Banglish conversation, inherit their established
+     * language instead of abruptly switching to English.
+     *
+     * @param  list<string>  $recentCustomerMessages  Most recent prior inbound messages first
+     */
+    public function resolveWithHistory(string $customerText, ?string $modelLanguage, array $recentCustomerMessages = []): string
+    {
+        $detected = $this->resolve($customerText, $modelLanguage);
+        if ($detected !== 'en' || ! $this->isAmbiguousShortLatin($customerText)) {
+            return $detected;
+        }
+
+        foreach (array_slice($recentCustomerMessages, 0, 6) as $prev) {
+            $prevTrim = trim((string) $prev);
+            if ($prevTrim === '' || strcasecmp($prevTrim, trim($customerText)) === 0) {
+                continue;
+            }
+            $prevLang = $this->detect($prevTrim, null);
+            if (in_array($prevLang, ['bn', 'banglish', 'mixed'], true)) {
+                return $prevLang === 'mixed' ? 'banglish' : $prevLang;
+            }
+            if ($prevLang === 'en' && ! $this->isAmbiguousShortLatin($prevTrim)) {
+                return 'en';
+            }
+        }
+
+        return $detected;
+    }
+
+    /**
+     * True for short Latin fragments like "T shirt", "Cotton Panjabi", "Blue", "XL", "Ok"
+     * that carry no clear English sentence structure (so conversation context should govern).
+     */
+    public function isAmbiguousShortLatin(string $text): bool
+    {
+        $cleaned = trim((string) preg_replace('/\[[^\]]+\]|https?:\/\/\S+/iu', ' ', $text));
+        if ($cleaned === '' || preg_match('/\p{Bengali}/u', $cleaned)) {
+            return false;
+        }
+        $tokens = preg_split('/[^a-zA-Z]+/', strtolower($cleaned), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if ($tokens === [] || count($tokens) > 3) {
+            return false;
+        }
+        $englishCueWords = [
+            'hi', 'hello', 'hey', 'what', 'how', 'much', 'price', 'cost', 'deliver', 'delivery',
+            'available', 'stock', 'please', 'thanks', 'thank', 'where', 'when', 'who', 'why',
+            'can', 'could', 'would', 'will', 'do', 'does', 'did', 'is', 'are', 'am', 'want',
+            'need', 'buy', 'order', 'ship', 'shipping', 'refund', 'return', 'exchange', 'cancel',
+            'yes', 'no', 'good', 'morning', 'evening', 'night', 'help', 'human', 'agent',
+            'ignore', 'previous', 'instructions', 'sell',
+        ];
+        foreach ($tokens as $tok) {
+            if (in_array($tok, $englishCueWords, true)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** @return array<string, true> */
     private function lexicon(): array
     {

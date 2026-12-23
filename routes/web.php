@@ -51,12 +51,19 @@ Route::get('/dev-login/{role}', function (\Illuminate\Http\Request $request, str
     );
 
     if ($role === 'admin') {
-        // Same account PlatformSeeder creates.
-        $user = \App\Models\User::updateOrCreate(
-            ['email' => 'platform@skaleup.test'],
-            ['name' => 'Abu Sufian (Platform)', 'password' => 'password',
-                'business_id' => null, 'is_platform_admin' => true, 'role' => 'admin'],
-        );
+        // Same account PlatformSeeder creates. Never re-hash password if it already
+        // matches, or AuthenticateSession will log out every other active browser session.
+        $user = \App\Models\User::firstOrNew(['email' => 'platform@skaleup.test']);
+        $user->fill([
+            'name' => 'Abu Sufian (Platform)',
+            'business_id' => null,
+            'is_platform_admin' => true,
+            'role' => 'admin',
+        ]);
+        if (! $user->exists || ! \Illuminate\Support\Facades\Hash::check('password', (string) $user->password)) {
+            $user->password = 'password';
+        }
+        $user->save();
     } else {
         // Same account + shop DatabaseSeeder / OrdersSeeder create.
         $biz = \App\Models\Business::firstOrCreate(
@@ -66,12 +73,18 @@ Route::get('/dev-login/{role}', function (\Illuminate\Http\Request $request, str
         if ($biz->status !== 'approved') {
             $biz->forceFill(['status' => 'approved', 'approved_at' => now()])->save();
         }
-        $user = \App\Models\User::updateOrCreate(
-            ['email' => 'admin@skaleup.test'],
-            ['name' => 'Abu Sufian', 'password' => 'password',
-                'business_id' => $biz->id, 'is_platform_admin' => false,
-                'is_owner' => true, 'role' => 'admin'],
-        );
+        $user = \App\Models\User::firstOrNew(['email' => 'admin@skaleup.test']);
+        $user->fill([
+            'name' => 'Abu Sufian',
+            'business_id' => $biz->id,
+            'is_platform_admin' => false,
+            'is_owner' => true,
+            'role' => 'admin',
+        ]);
+        if (! $user->exists || ! \Illuminate\Support\Facades\Hash::check('password', (string) $user->password)) {
+            $user->password = 'password';
+        }
+        $user->save();
     }
     $user->forceFill(['totp_secret' => null, 'totp_confirmed_at' => null,
         'email_verified_at' => now()])->save();

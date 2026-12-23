@@ -182,7 +182,12 @@ class ReplyValidator
         // 8. Language match check against customer's detected language
         $targetLang = strtolower((string) ($understanding['language'] ?? 'banglish'));
         $replyLang = $this->languageDetector->detect($trimmed, $targetLang);
-        if (! $this->languagesCompatible($targetLang, $replyLang)) {
+        $latestCustMsg = trim((string) ($customerMessages[0] ?? ''));
+        $allowShortLatinBanglish = $targetLang === 'en'
+            && in_array($replyLang, ['banglish', 'mixed'], true)
+            && $latestCustMsg !== ''
+            && $this->languageDetector->isAmbiguousShortLatin($latestCustMsg);
+        if (! $allowShortLatinBanglish && ! $this->languagesCompatible($targetLang, $replyLang)) {
             $violations[] = "language_mismatch:expected_{$targetLang}_got_{$replyLang}";
         }
 

@@ -171,10 +171,20 @@ class UnderstandingService
             if ($validated['valid']) {
                 $data = $validated['data'];
 
-                // Phase 4 A3: Deterministic language override (never trust model on bn / banglish / en).
+                // Phase 4 A3: Deterministic language override (never trust model on bn / banglish / en),
+                // preserving conversation language on short Latin product-name replies like "T shirt".
                 $rawForLang = trim((string) ($turnMeta['raw_customer_text'] ?? $currentTurnText));
+                $recentBodies = ChatMessage::where('business_id', $biz)
+                    ->where('conversation_id', $conversation->id)
+                    ->where('direction', 'in')
+                    ->orderByDesc('id')
+                    ->limit(8)
+                    ->pluck('body')
+                    ->filter(fn ($b) => is_string($b) && trim($b) !== '')
+                    ->values()
+                    ->all();
                 $detector = $this->languageDetector ?? app(LanguageDetector::class);
-                $data['language'] = $detector->resolve($rawForLang, (string) $data['language']);
+                $data['language'] = $detector->resolveWithHistory($rawForLang, (string) $data['language'], $recentBodies);
 
                 // Phase 4 A4: Drop any extracted entity lacking verbatim customer evidence.
                 $customerHistory = (array) ($turnMeta['customer_messages'] ?? []);
