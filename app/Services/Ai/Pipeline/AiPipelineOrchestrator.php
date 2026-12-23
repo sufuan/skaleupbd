@@ -576,6 +576,49 @@ class AiPipelineOrchestrator
         }
 
         // 9. Delivery (B7): shadow stores draft ONLY; ai_first delivers via OutboundReplySender + WindowGuard.
+        // Pre-send stale-run guard: if newer inbound customer messages arrived WHILE generating/validating
+        // this reply (and no order was created yet), abort sending the outdated reply and re-run with all messages!
+        if ($isAiFirst && $createdOrderId === null && $postPolicy['action'] !== 'silence') {
+            $preSendNewerId = (int) (ChatMessage::where('business_id', $biz)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'in')
+                ->where('sender', 'customer')
+                ->max('id') ?? 0);
+
+            if ($preSendNewerId > (int) $latestMsg->id) {
+                $staleRun = AiRun::create([
+                    'business_id' => $biz,
+                    'conversation_id' => $conv->id,
+                    'inbound_message_id' => $latestMsg->id,
+                    'pipeline_mode' => $mode,
+                    'prompt_version_id' => $uRes['prompt_version_id'],
+                    'model_understanding' => $uRes['model'] ?: null,
+                    'model_generation' => $genModel,
+                    'understanding_json' => $understandingData,
+                    'retrieved_ids_json' => $retrieval['retrieved_ids'],
+                    'tool_calls_json' => $toolTraces,
+                    'context_snapshot_enc' => $context['snapshot'],
+                    'draft_text' => $draftText,
+                    'validator_result_json' => [
+                        'stale_reason' => 'newer_inbound_arrived_before_send',
+                        'newer_inbound_message_id' => $preSendNewerId,
+                        'burst_message_ids' => $burstIds,
+                    ],
+                    'final_action' => 'stale',
+                    'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+                    'input_tokens' => $totalIn,
+                    'output_tokens' => $totalOut,
+                    'cost_usd' => round($totalUsd, 6),
+                    'cost_bdt' => round($totalBdt, 4),
+                ]);
+
+                RunAiPipelineJob::dispatch($conv->id, $preSendNewerId)
+                    ->delay(now()->addSeconds(2));
+
+                return $staleRun;
+            }
+        }
+
         $replyMessageId = null;
         $finalAction = 'shadow';
         $deliveryError = null;
@@ -817,12 +860,23 @@ class AiPipelineOrchestrator
             ->whereIn('final_action', ['shadow', 'sent', 'draft', 'handoff', 'fallback', 'skipped', 'ignored'])
             ->max('inbound_message_id') ?? 0);
 
-        $lastOutId = (int) (ChatMessage::where('business_id', $biz)
-            ->where('conversation_id', $conv->id)
-            ->where('direction', 'out')
-            ->max('id') ?? 0);
-
-        $afterId = max($lastProcessedId, $lastOutId);
+        if ($lastProcessedId > 0) {
+            // Only human/seller outbound replies advance the cursor beyond $lastProcessedId.
+            // AI outbound replies (inserted after inbound messages that arrived mid-generation)
+            // MUST NEVER mask unprocessed customer messages!
+            $lastHumanOutId = (int) (ChatMessage::where('business_id', $biz)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'out')
+                ->where('sender', '!=', 'ai')
+                ->max('id') ?? 0);
+            $afterId = max($lastProcessedId, $lastHumanOutId);
+        } else {
+            $lastOutId = (int) (ChatMessage::where('business_id', $biz)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'out')
+                ->max('id') ?? 0);
+            $afterId = $lastOutId;
+        }
 
         $burst = ChatMessage::where('business_id', $biz)
             ->where('conversation_id', $conv->id)

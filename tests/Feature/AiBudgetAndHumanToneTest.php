@@ -813,4 +813,74 @@ class AiBudgetAndHumanToneTest extends TestCase
         $this->assertSame('image_unmatched', $resUnknown['source']);
         $this->assertTrue($resUnknown['needs_clarification']);
     }
+
+    public function test_ai_outbound_reply_never_swallows_inbound_messages_that_arrived_mid_generation(): void
+    {
+        $biz = Business::create(['name' => 'Burst Shop', 'public_id' => 'brst-'.uniqid()]);
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid_burst_1',
+            'customer_name' => 'Test Customer',
+        ]);
+
+        // 1. First inbound message processed by Run #1
+        $in1 = \App\Models\ChatMessage::create([
+            'business_id' => $biz->id, 'conversation_id' => $conv->id,
+            'direction' => 'in', 'sender' => 'customer', 'body' => 'size L, 1 ta', 'status' => 'sent',
+        ]);
+        // 2. Newer inbound messages arrive WHILE Run #1 is still generating its reply
+        $in2 = \App\Models\ChatMessage::create([
+            'business_id' => $biz->id, 'conversation_id' => $conv->id,
+            'direction' => 'in', 'sender' => 'customer', 'body' => 'thikana: House 1, Dhaka', 'status' => 'sent',
+        ]);
+        $in3 = \App\Models\ChatMessage::create([
+            'business_id' => $biz->id, 'conversation_id' => $conv->id,
+            'direction' => 'in', 'sender' => 'customer', 'body' => 'delivery charge koto?', 'status' => 'sent',
+        ]);
+        // 3. Run #1 finishes and inserts an AI outbound message with ID > $in3->id!
+        $aiOut = \App\Models\ChatMessage::create([
+            'business_id' => $biz->id, 'conversation_id' => $conv->id,
+            'direction' => 'out', 'sender' => 'ai', 'body' => 'phone ar address din', 'status' => 'sent',
+        ]);
+        \App\Models\AiRun::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'inbound_message_id' => $in1->id,
+            'reply_message_id' => $aiOut->id,
+            'pipeline_mode' => 'ai_first',
+            'final_action' => 'sent',
+        ]);
+
+        // collectUnprocessedBurst MUST still return [$in2, $in3] instead of dropping them!
+        $orch = app(\App\Services\Ai\Pipeline\AiPipelineOrchestrator::class);
+        $ref = new \ReflectionMethod($orch, 'collectUnprocessedBurst');
+        $ref->setAccessible(true);
+        $burst = $ref->invoke($orch, $conv, $in3->id);
+
+        $this->assertSame([$in2->id, $in3->id], $burst->pluck('id')->all());
+    }
+
+    public function test_create_order_draft_tool_flags_invalid_bd_phone_prefix_explicitly(): void
+    {
+        $biz = Business::create(['name' => 'Phone Shop', 'public_id' => 'phn-'.uniqid()]);
+        $panjabi = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi', 'sku' => 'CP-PH', 'price' => 1250, 'stock_qty' => 10]);
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id, 'channel' => 'facebook', 'external_id' => 'psid_phn_1', 'customer_name' => 'Test',
+        ]);
+
+        $res = app(\App\Services\Ai\Tools\CreateOrderDraftTool::class)->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $panjabi->id,
+            'customer_name' => 'Test Customer',
+            'phone' => '01000000000', // Invalid BD prefix (valid: 013-019)
+            'address' => 'House 1, Road 1, Dhaka',
+            'confirmed' => false,
+        ]);
+
+        $this->assertSame('collect_more', $res['status']);
+        $this->assertSame(['phone'], $res['missing_fields']);
+        $this->assertSame('01000000000', $res['invalid_phone_provided']);
+        $this->assertNotEmpty($res['phone_error']);
+    }
 }

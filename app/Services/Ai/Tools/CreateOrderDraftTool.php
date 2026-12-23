@@ -97,7 +97,11 @@ class CreateOrderDraftTool implements AiTool
         }
         $rawPhone = trim((string) ($args['customer_phone'] ?? $args['phone'] ?? $args['mobile'] ?? $draft['customer_phone'] ?? $conv->customer_phone ?? ''));
         $phone = PhoneNormalizer::normalize($rawPhone);
+        $invalidPhoneProvided = null;
         if (! preg_match('/^01[3-9]\d{8}$/', $phone)) {
+            if ($rawPhone !== '') {
+                $invalidPhoneProvided = $rawPhone;
+            }
             $phone = '';
         }
         $address = trim((string) ($args['customer_address'] ?? $args['address'] ?? $args['delivery_address'] ?? $draft['customer_address'] ?? $conv->customer_address ?? ''));
@@ -285,6 +289,10 @@ class CreateOrderDraftTool implements AiTool
                 'status' => 'collect_more',
                 'missing_fields' => $missing,
                 'next_field' => $missing[0],
+                'invalid_phone_provided' => $invalidPhoneProvided,
+                'phone_error' => $invalidPhoneProvided !== null
+                    ? 'The provided phone number is not a valid 11-digit Bangladesh mobile number (must start with 013-019). Politely ask the customer for a valid 11-digit BD mobile number.'
+                    : null,
                 'collected' => [
                     'product_id' => $primary['product_id'],
                     'product_name' => $primary['product_name'],
