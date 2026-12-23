@@ -147,4 +147,46 @@ class SellerAiSettingsService
 
         return $row;
     }
+
+    public function whatsappDirectEnabled(int $businessId): bool
+    {
+        if (! SchemaGuard::hasTable('seller_settings') || ! SchemaGuard::hasColumn('seller_settings', 'whatsapp_direct_enabled')) {
+            return false;
+        }
+
+        return (bool) ($this->forBusiness($businessId)->whatsapp_direct_enabled ?? false);
+    }
+
+    public function whatsappOrderUpdatesEnabled(int $businessId): bool
+    {
+        if (! SchemaGuard::hasTable('seller_settings') || ! SchemaGuard::hasColumn('seller_settings', 'whatsapp_order_updates_enabled')) {
+            return false;
+        }
+
+        return (bool) ($this->forBusiness($businessId)->whatsapp_order_updates_enabled ?? false);
+    }
+
+    public function setWhatsappDirectEnabled(int $businessId, bool $enabled, ?User $actor = null): SellerSetting
+    {
+        $from = $this->whatsappDirectEnabled($businessId);
+
+        $row = SellerSetting::updateOrCreate(
+            ['business_id' => $businessId],
+            ['whatsapp_direct_enabled' => $enabled],
+        );
+
+        if ($actor !== null || $from !== $enabled) {
+            ($this->audit ?? app(AiAuditService::class))->record(
+                action: 'whatsapp_direct_enabled_changed',
+                actor: $actor,
+                businessId: $businessId,
+                targetType: 'business',
+                targetId: $businessId,
+                from: $from ? 'enabled' : 'disabled',
+                to: $enabled ? 'enabled' : 'disabled',
+            );
+        }
+
+        return $row;
+    }
 }

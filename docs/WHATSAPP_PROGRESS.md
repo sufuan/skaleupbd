@@ -9,9 +9,9 @@
 - [x] 0.4 Tag `whatsapp-step-0`, push, report in Bangla, ask owner for missing Step 0 answers
 
 ## Step 1: Schema, Models, Flags
-- [ ] 1.1 Additive guarded migrations (`whatsapp_accounts`, `whatsapp_templates`, `whatsapp_notification_log`, additive columns)
-- [ ] 1.2 Models with encrypted casts & hidden attributes, factories, `SchemaGuard` entries, admin audit hook
-- [ ] 1.3 Tests (encryption, constraints, missing-column resilience, scratch DB up/down) + Gate L
+- [x] 1.1 Additive guarded migrations (`whatsapp_accounts`, `whatsapp_templates`, `whatsapp_notification_log`, additive columns)
+- [x] 1.2 Models with encrypted casts & hidden attributes, factories, `SchemaGuard` entries, admin audit hook
+- [x] 1.3 Tests (encryption, constraints, missing-column resilience, scratch DB up/down) + Gate L
 
 ## Step 2: Webhook Endpoint
 - [ ] 2.1 `WhatsAppWebhookController` GET/POST, per-account signature verification, `webhook_key` lookup, `waba_id`/`phone_number_id` cross-check, `WebhookEventStore`

@@ -33,6 +33,8 @@ class SellerSetting extends Model
     protected $casts = [
         'business_id' => 'integer',
         'zernio_connect_enabled' => 'boolean',
+        'whatsapp_direct_enabled' => 'boolean',
+        'whatsapp_order_updates_enabled' => 'boolean',
         'shadow_generate_replies' => 'boolean',
         'ai_disclosure_enabled' => 'boolean',
         'daily_llm_cap' => 'integer',

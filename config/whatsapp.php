@@ -1,0 +1,35 @@
+<?php
+
+/**
+ * WhatsApp Direct (Seller-Own-Token) Cloud API configuration.
+ *
+ * Single source of truth for Graph API version, simulation send allowlist,
+ * and default utility template mapping (owner-confirmed 2026-12-23).
+ */
+return [
+    'graph_base_url' => 'https://graph.facebook.com',
+    'graph_version' => env('WHATSAPP_GRAPH_VERSION', 'v27.0'),
+
+    // Simulation environment may ONLY send real WhatsApp messages to these E.164 numbers.
+    // Local environment NEVER sends to Meta regardless of allowlist.
+    'simulation_allowlist' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) env('WHATSAPP_SIMULATION_ALLOWLIST', '8801315775550'))
+    ))),
+
+    'default_order_update_template' => [
+        'name' => 'order_update',
+        'language' => 'bn',
+        'params' => ['customer_name', 'order_number', 'order_status'],
+    ],
+
+    'limits' => [
+        'text_max_chars' => 4096,
+        'reply_buttons_max' => 3,
+        'reply_button_title_max' => 20,
+        'list_sections_max' => 10,
+        'list_rows_max' => 10,
+        'list_row_title_max' => 24,
+        'list_row_desc_max' => 72,
+    ],
+];
