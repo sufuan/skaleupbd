@@ -499,4 +499,55 @@ class MessagesInboxDynamicTest extends TestCase
             ->assertOk();
         $this->assertSame('Facebook', $fbRes->viewData('page')['props']['prefill']['source']);
     }
+
+    public function test_problem_3_customer_success_rate_and_exact_db_ltv_at_crore_scale(): void
+    {
+        [$biz, $seller] = $this->seedShop('Exact Stats Shop');
+        $conv = Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid-stats-1',
+            'customer_name' => 'Big Buyer',
+            'customer_phone' => '01712345678',
+            'last_message_at' => now(),
+        ]);
+
+        // 6 Delivered (including crore-scale exact values), 1 Returned, 4 Processing, 1 Pending -> 6/(6+1) = 86%
+        $statuses = [
+            ['Delivered', 10000000.50],
+            ['Delivered', 2500000.25],
+            ['Delivered', 1200.00],
+            ['Delivered', 1500.00],
+            ['Delivered', 2000.00],
+            ['Delivered', 2307.00],
+            ['Returned', 950.00],
+            ['Processing', 3500.00],
+            ['Processing', 4500.00],
+            ['Processing', 2500.00],
+            ['Processing', 1500.00],
+            ['Pending', 2769.00],
+        ];
+        foreach ($statuses as $i => [$st, $total]) {
+            Order::create([
+                'business_id' => $biz->id,
+                'invoice_no' => 'EX'.($i + 1),
+                'customer_name' => 'Big Buyer',
+                'customer_phone' => '01712345678',
+                'status' => $st,
+                'grand_total' => $total,
+            ]);
+        }
+
+        $res = $this->actingAs($seller)->get('/messages/inbox?c='.$conv->id)->assertOk();
+        $sel = $res->viewData('page')['props']['selected'];
+        $stats = $sel['stats'];
+
+        $this->assertSame(12, $stats['orders']);
+        $this->assertSame(6, $stats['delivered']);
+        $this->assertSame(1, $stats['returned']);
+        $this->assertSame(7, $stats['completed']);
+        $this->assertSame(86, $stats['success']);
+        $this->assertSame(12507007.75, (float) $stats['ltv']);
+        $this->assertCount(5, $sel['orders'], 'Previous orders panel shows latest 5');
+    }
 }

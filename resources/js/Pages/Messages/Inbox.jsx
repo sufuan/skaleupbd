@@ -1675,7 +1675,11 @@ export default function Inbox({
                                             <strong className="block text-[15px] text-[var(--ink)] sn-num">{selected.stats?.orders ?? 0}</strong>
                                             <span className="text-[11px] text-[var(--mut)]">{t('Orders')}</span>
                                         </div>
-                                        <div>
+                                        <div
+                                            title={selected.stats?.completed > 0
+                                                ? `${selected.stats.delivered}/${selected.stats.completed} (${t('Delivered')} ÷ (${t('Delivered')} + ${t('Returned')}))`
+                                                : undefined}
+                                        >
                                             <strong
                                                 className={`block text-[15px] sn-num ${
                                                     successVerdict.tone === 'ok'
@@ -1691,13 +1695,16 @@ export default function Inbox({
                                                     ? `${selected.stats.success}%`
                                                     : t('New')}
                                             </strong>
-                                            <span className="text-[11px] text-[var(--mut)]">{t('Success rate')}</span>
+                                            <span className="text-[11px] text-[var(--mut)]">
+                                                {t('Success rate')}
+                                                {selected.stats?.completed > 0 ? ` (${selected.stats.delivered}/${selected.stats.completed})` : ''}
+                                            </span>
                                         </div>
                                         <div>
                                             <strong className="block text-[15px] text-[var(--ink)]">
                                                 <Money value={selected.stats?.ltv ?? 0} />
                                             </strong>
-                                            <span className="text-[11px] text-[var(--mut)]">{t('Lifetime value')}</span>
+                                            <span className="text-[11px] text-[var(--mut)]">{t('Lifetime value (delivered)')}</span>
                                         </div>
                                     </div>
 
@@ -1738,7 +1745,7 @@ export default function Inbox({
                                     )}
 
                                     <div className="mt-3.5">
-                                        <div className="text-[12.5px] font-bold text-[var(--ink)]">{t('Previous orders')}</div>
+                                        <div className="text-[12.5px] font-bold text-[var(--ink)]">{t('Previous orders (latest 5)')}</div>
                                         {selected.orders && selected.orders.length > 0 ? (
                                             <div className="mt-1.5 space-y-1.5">
                                                 {selected.orders.map((o) => (

@@ -246,7 +246,7 @@ class MessagesController extends Controller
             $product = $sel->product_id ? Product::where('business_id', $selBiz)->find($sel->product_id) : null;
 
             $orders = collect();
-            $stats = ['orders' => 0, 'success' => null, 'ltv' => 0];
+            $stats = ['orders' => 0, 'delivered' => 0, 'returned' => 0, 'completed' => 0, 'success' => null, 'ltv' => 0.0];
             $fraud = null;
             $isBlocked = false;
             if ($sel->customer_phone) {
@@ -255,15 +255,25 @@ class MessagesController extends Controller
                 // arrive raw ("+880 1712-345678" on WhatsApp), so match
                 // on the normalised form or those customers look new.
                 $phone = PhoneNormalizer::normalize($sel->customer_phone);
-                $all = Order::where('business_id', $selBiz)->where('customer_phone', $phone)
-                    ->latest('id')->get(['id', 'invoice_no', 'status', 'grand_total']);
-                $orders = $all->take(5);
-                $stats['orders'] = $all->count();
-                // Lifetime value matches the Customers page definition
-                // (Customer::lifetimeValue): delivered orders only.
-                $stats['ltv'] = (float) $all->where('status', 'Delivered')->sum('grand_total');
-                $done = $all->whereIn('status', ['Delivered', 'Returned'])->count();
-                $stats['success'] = $done > 0 ? (int) round($all->where('status', 'Delivered')->count() / $done * 100) : null;
+                $orders = Order::where('business_id', $selBiz)->where('customer_phone', $phone)
+                    ->latest('id')->limit(5)->get(['id', 'invoice_no', 'status', 'grand_total']);
+                // Exact DB-side aggregation (never frontend math; stays exact at crore-taka scale).
+                // Customer success rate matches SuccessRateService: Delivered / (Delivered + Returned).
+                $agg = Order::where('business_id', $selBiz)->where('customer_phone', $phone)
+                    ->selectRaw("COUNT(*) as total_orders, SUM(CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END) as delivered_cnt, SUM(CASE WHEN status = 'Returned' THEN 1 ELSE 0 END) as returned_cnt, COALESCE(SUM(CASE WHEN status = 'Delivered' THEN grand_total ELSE 0 END), 0) as delivered_ltv")
+                    ->first();
+                $totalOrders = (int) ($agg?->total_orders ?? 0);
+                $deliveredCnt = (int) ($agg?->delivered_cnt ?? 0);
+                $returnedCnt = (int) ($agg?->returned_cnt ?? 0);
+                $completedCnt = $deliveredCnt + $returnedCnt;
+                $stats = [
+                    'orders' => $totalOrders,
+                    'delivered' => $deliveredCnt,
+                    'returned' => $returnedCnt,
+                    'completed' => $completedCnt,
+                    'success' => $completedCnt > 0 ? (int) round($deliveredCnt / $completedCnt * 100) : null,
+                    'ltv' => round((float) ($agg?->delivered_ltv ?? 0), 2),
+                ];
                 $isBlocked = (bool) \App\Models\Customer::where('business_id', $selBiz)->where('phone', $phone)->value('is_blacklisted');
                 if ($phone !== '') {
                     try {
