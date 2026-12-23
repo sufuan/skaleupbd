@@ -189,7 +189,14 @@ class PolicyEngine
         if (in_array('refund', $riskFlags, true) || (in_array('return_refund', $intents, true) && ! $this->isInformationalReturnPolicyQuestion($rawCustomerText))) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'refund', 'priority' => 'high']);
         }
-        if (in_array('modify_order', $intents, true)) {
+        $isCartOrNewOrderTurn = in_array('place_order', $intents, true)
+            || in_array('price', $intents, true)
+            || in_array('delivery', $intents, true)
+            || ! empty(($conv->state_data ?? [])['ai_order_draft'])
+            || ! empty($understanding['customer_changed_mind'])
+            || (bool) preg_match('/\b(notun\s+order|alada\s+order|new\s+order|separate\s+order|final\s+list|sob\s+miliye|dam\s+koto|total\s+koto|add\s+koren|bad\s+den|ta\s+bad|item\s+onujayi)\b|নতুন\s*অর্ডার|আলাদা\s*অর্ডার|সব\s*মিলিয়ে|দাম\s*কত|টোটাল/iu', $rawCustomerText);
+
+        if (in_array('modify_order', $intents, true) && ! $isCartOrNewOrderTurn) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'modify_order', 'priority' => 'high']);
         }
         if (in_array('cancel_order', $intents, true) && empty($understanding['customer_changed_mind'])) {

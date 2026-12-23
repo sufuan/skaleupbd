@@ -175,6 +175,14 @@ class ReplyGenerator
                             $args['customer_address'] = $entAddr;
                         }
                     }
+                    // Respect explicit "notun order / ager ta na / separate order / do not add to OB..." intent deterministically
+                    $normU = mb_strtolower((string) ($understanding['normalized_text'] ?? ''), 'UTF-8');
+                    if (
+                        ! isset($args['separate_new_order'])
+                        && preg_match('/\b(notun\s+order|alada\s+order|new\s+order|separate\s+order|ager\s*ta\s*na|sathe\s+add\s+na|add\s+na|not\s+(?:the\s+)?(?:previous|old|earlier)|don\'?t\s+add|do\s+not\s+add)\b|নতুন\s*অর্ডার|আলাদা\s*অর্ডার|আগের\s*(?:টার|অর্ডারের)\s*সাথে\s*না/iu', $normU)
+                    ) {
+                        $args['separate_new_order'] = true;
+                    }
                 }
                 $trace = $this->tools->execute($toolName, $biz, $args);
                 $toolTraces[] = $trace;

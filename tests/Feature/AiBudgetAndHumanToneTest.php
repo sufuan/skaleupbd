@@ -923,4 +923,101 @@ class AiBudgetAndHumanToneTest extends TestCase
         // Old 10-min bad phone MUST be excluded; both fresh messages included together!
         $this->assertSame([$fresh1->id, $fresh2->id], $burst->pluck('id')->all());
     }
+
+    public function test_separate_new_order_never_merges_into_open_order_and_policy_does_not_handoff_cart_edits(): void
+    {
+        $biz = Business::create(['name' => 'Sep Shop', 'public_id' => 'sep-'.uniqid()]);
+        app(\App\Services\TokenService::class)->manualCredit($biz->id, 10, 'Sep test', null);
+
+        $panjabiWhite = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi - White', 'sku' => 'CP-W1', 'price' => 1250, 'stock_qty' => 20, 'manage_stock' => true]);
+        $panjabiBlue = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi - Blue', 'sku' => 'CP-B1', 'price' => 1250, 'stock_qty' => 20, 'manage_stock' => true]);
+        $saree = Product::create(['business_id' => $biz->id, 'name' => 'Silk Saree - Red', 'sku' => 'SS-R1', 'price' => 3400, 'stock_qty' => 5, 'manage_stock' => true]);
+        $tshirt = Product::create(['business_id' => $biz->id, 'name' => 'T-Shirt Pack (3 pcs)', 'sku' => 'TS-P1', 'price' => 899, 'stock_qty' => 20, 'manage_stock' => true]);
+        $wallet = Product::create(['business_id' => $biz->id, 'name' => 'Leather Wallet', 'sku' => 'LW-S1', 'price' => 650, 'stock_qty' => 5, 'manage_stock' => true]);
+
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id, 'channel' => 'facebook', 'external_id' => 'psid_sep_1',
+            'customer_name' => 'Test Customer', 'customer_phone' => '01712345678',
+            'customer_address' => 'House 1, Road 1, Dhanmondi, Dhaka',
+        ]);
+        $setting = \App\Models\SellerSetting::create([
+            'business_id' => $biz->id, 'ai_pipeline_mode' => 'ai_first', 'ai_mode' => 'full_auto',
+        ]);
+
+        // 1. Existing open Processing order (OB-like, 1x Blue Panjabi = 1250 + 60 = 1310)
+        $tool = app(\App\Services\Ai\Tools\CreateOrderDraftTool::class);
+        $firstOrder = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $panjabiBlue->id,
+            'quantity' => 1,
+            'customer_name' => 'Test Customer',
+            'phone' => '01712345678',
+            'address' => 'House 1, Road 1, Dhanmondi, Dhaka',
+            'confirmed' => true,
+        ]);
+        $this->assertSame('order_created', $firstOrder['status']);
+        $this->assertSame(1310.0, (float) $firstOrder['grand_total']);
+
+        // 2. PolicyEngine MUST NOT handoff when customer edits multi-item cart / asks "notun order, ager ta na / sob miliye dam koto?"
+        $policy = app(\App\Services\Ai\Pipeline\PolicyEngine::class);
+        $cartEval = $policy->evaluatePostUnderstanding($conv, $setting, [
+            'intents' => ['modify_order', 'place_order', 'price'],
+            'risk_flags' => [],
+            'sentiment' => 'calm',
+            'entities' => [],
+        ], 'notun order, ager ta na. wallet ta bad. sob miliye dam koto?');
+        $this->assertSame('generate', $cartEval['action']);
+
+        // Pure past-order modification (no cart/new order) MUST still handoff
+        $pastEditEval = $policy->evaluatePostUnderstanding($conv, $setting, [
+            'intents' => ['modify_order'],
+            'risk_flags' => [],
+            'sentiment' => 'calm',
+            'entities' => [],
+        ], 'Please change delivery address on my old order OB324');
+        $this->assertSame('hard_handoff', $pastEditEval['action']);
+        $this->assertSame('modify_order', $pastEditEval['reason']);
+
+        // 3. Multi-item separate_new_order preview & confirm (Saree 3400 + T-Shirt 899 + White Panjabi M 1250 = 5549 + 60 Dhaka = 5609)
+        //    First include wallet then remove wallet, adjust T-Shirt 2->1 -> exact 3 items!
+        $preview = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'separate_new_order' => true,
+            'items' => [
+                ['product_id' => $saree->id, 'quantity' => 1],
+                ['product_id' => $tshirt->id, 'quantity' => 1],
+                ['product_id' => $panjabiWhite->id, 'variant' => 'M', 'quantity' => 1],
+            ],
+            'confirmed' => false,
+        ]);
+        $this->assertSame('awaiting_confirmation', $preview['status']);
+        $this->assertFalse($preview['will_merge_into_open_order']);
+        $this->assertTrue($preview['separate_new_order']);
+        $this->assertSame(3, $preview['item_count']);
+        $this->assertSame(5549.0, (float) $preview['subtotal']);
+        $this->assertSame(60.0, (float) $preview['delivery_charge']);
+        $this->assertSame(5609.0, (float) $preview['grand_total']);
+
+        // Confirm separate_new_order (flag persisted in draft!) -> BRAND NEW order, first order untouched!
+        $secondOrder = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'confirmed' => true,
+        ]);
+        $this->assertSame('order_created', $secondOrder['status']);
+        $this->assertFalse($secondOrder['merged_into_existing_order']);
+        $this->assertNotSame($firstOrder['order_id'], $secondOrder['order_id']);
+        $this->assertSame(5549.0, (float) $secondOrder['subtotal']);
+        $this->assertSame(60.0, (float) $secondOrder['delivery_charge']);
+        $this->assertSame(5609.0, (float) $secondOrder['grand_total']);
+        $this->assertSame(2, \App\Models\Order::where('business_id', $biz->id)->count());
+
+        // First order still has ONLY 1 item (1310.00), completely untouched!
+        $firstReload = \App\Models\Order::with('items')->find($firstOrder['order_id']);
+        $this->assertCount(1, $firstReload->items);
+        $this->assertSame(1310.0, (float) $firstReload->grand_total);
+        // Second order has 3 items with size M preserved on White Panjabi!
+        $secondReload = \App\Models\Order::with('items')->find($secondOrder['order_id']);
+        $this->assertCount(3, $secondReload->items);
+        $this->assertSame('M', $secondReload->items->firstWhere('product_id', $panjabiWhite->id)->variant_name);
+    }
 }

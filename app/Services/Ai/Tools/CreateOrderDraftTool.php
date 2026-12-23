@@ -107,6 +107,12 @@ class CreateOrderDraftTool implements AiTool
         $address = trim((string) ($args['customer_address'] ?? $args['address'] ?? $args['delivery_address'] ?? $draft['customer_address'] ?? $conv->customer_address ?? ''));
         $paymentMethod = strtoupper(trim((string) ($args['payment_method'] ?? $draft['payment_method'] ?? 'COD')));
         $confirmed = (bool) ($args['confirmed'] ?? $args['confirm'] ?? false);
+        $separateNewOrder = array_key_exists('separate_new_order', $args)
+            || array_key_exists('new_order', $args)
+            || array_key_exists('force_new_order', $args)
+            || array_key_exists('separate_order', $args)
+            ? (bool) ($args['separate_new_order'] ?? $args['new_order'] ?? $args['force_new_order'] ?? $args['separate_order'] ?? false)
+            : (bool) ($draft['separate_new_order'] ?? false);
 
         if ($cartItems === []) {
             return [
@@ -193,7 +199,7 @@ class CreateOrderDraftTool implements AiTool
                 'product_id' => (int) $product->id,
                 'product_name' => (string) $product->name,
                 'variant_id' => $matchedVariant?->id,
-                'variant_name' => $matchedVariant?->name,
+                'variant_name' => $matchedVariant?->name ?? ($variantName !== '' ? $variantName : null),
                 'sku' => $matchedVariant?->sku ?: $product->sku,
                 'quantity' => $qty,
                 'unit_price' => $regularUnit,
@@ -211,7 +217,7 @@ class CreateOrderDraftTool implements AiTool
         ], $resolvedLines);
 
         if ($missingVariantProduct !== null) {
-            $this->saveDraft($conv, $state, $draft, $normalizedCart, $name, $phone, $address, $paymentMethod);
+            $this->saveDraft($conv, $state, $draft, $normalizedCart, $name, $phone, $address, $paymentMethod, $separateNewOrder);
 
             return [
                 'status' => 'collect_more',
@@ -227,8 +233,11 @@ class CreateOrderDraftTool implements AiTool
             ];
         }
 
-        // Check if this customer already has a recent unshipped order (Pending/Processing, not yet sent to courier)
-        [$openUnshippedOrder, $lastShippedOrder] = $this->findRecentCustomerOrders($businessId, $conv, $state, $phone);
+        // Check if this customer already has a recent unshipped order (Pending/Processing, not yet sent to courier),
+        // UNLESS the customer explicitly requested a separate/new order ("notun order, ager ta na").
+        [$openUnshippedOrder, $lastShippedOrder] = $separateNewOrder
+            ? [null, null]
+            : $this->findRecentCustomerOrders($businessId, $conv, $state, $phone);
 
         // If merging into an existing unshipped order and name/phone/address are already on that order, inherit them automatically!
         if ($openUnshippedOrder) {
@@ -255,7 +264,7 @@ class CreateOrderDraftTool implements AiTool
             $missing[] = 'address';
         }
 
-        $draftSaved = $this->saveDraft($conv, $state, $draft, $normalizedCart, $name, $phone, $address, $paymentMethod);
+        $draftSaved = $this->saveDraft($conv, $state, $draft, $normalizedCart, $name, $phone, $address, $paymentMethod, $separateNewOrder);
 
         // Server-side authoritative totals across ALL items (delivery charge counted ONCE!)
         $subtotal = round(array_sum(array_column($resolvedLines, 'line_subtotal')), 2);
@@ -311,6 +320,7 @@ class CreateOrderDraftTool implements AiTool
                 'discount' => $discount,
                 'delivery_charge' => $singleDelivery,
                 'additional_delivery_charge' => $additionalDelivery,
+                'separate_new_order' => $separateNewOrder,
                 'will_merge_into_open_order' => $openUnshippedOrder !== null,
                 'merge_into_invoice_no' => $openUnshippedOrder?->invoice_no,
                 'previous_order_already_shipped' => $openUnshippedOrder === null && $lastShippedOrder !== null,
@@ -341,6 +351,7 @@ class CreateOrderDraftTool implements AiTool
                 'discount' => $discount,
                 'delivery_charge' => $singleDelivery,
                 'additional_delivery_charge' => $additionalDelivery,
+                'separate_new_order' => $separateNewOrder,
                 'will_merge_into_open_order' => $openUnshippedOrder !== null,
                 'merge_into_order_id' => $openUnshippedOrder?->id,
                 'merge_into_invoice_no' => $openUnshippedOrder?->invoice_no,
@@ -775,6 +786,7 @@ class CreateOrderDraftTool implements AiTool
         string $phone,
         string $address,
         string $paymentMethod,
+        bool $separateNewOrder = false,
     ): array {
         $version = (int) ($existingDraft['version'] ?? $state['ai_order_next_version'] ?? 1);
         $first = $cartItems[0] ?? ['product_id' => 0, 'variant' => '', 'quantity' => 1];
@@ -784,6 +796,7 @@ class CreateOrderDraftTool implements AiTool
             'variant' => (string) $first['variant'],
             'quantity' => (int) $first['quantity'],
             'items' => $cartItems,
+            'separate_new_order' => $separateNewOrder,
             'customer_name' => $name,
             'customer_phone' => $phone,
             'customer_address' => $address,
