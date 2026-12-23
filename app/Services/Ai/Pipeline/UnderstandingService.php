@@ -345,6 +345,23 @@ class UnderstandingService
             $riskFlags[] = 'voice_transcription_failed';
         }
 
+        // Guard against false-positive `bot_question` tagging on normal messages (e.g. "ager bug gula fix hoise kina verify korbo"):
+        // ONLY keep `bot_question` when the customer's actual message explicitly asks whether the responder is a bot/AI/robot/human!
+        $rawTextForBot = trim((string) ($turnMeta['raw_customer_text'] ?? ''));
+        if ($rawTextForBot !== '' && (in_array('bot_question', $intents, true) || in_array('bot_question', $riskFlags, true))) {
+            $isExplicitBotQuery = (bool) preg_match(
+                '/(?:are\s+you\s+(?:a\s+)?(?:bot|ai|robot|human|real\s+person)|is\s+this\s+(?:a\s+)?(?:bot|ai|robot)|tumi\s+ki\s+(?:bot|ai|robot|manush)|apni\s+ki\s+(?:bot|ai|robot|manush)|eta\s+ki\s+(?:bot|ai|robot|auto)|robot\s+naki|bot\s+naki|ai\s+naki|তুমি\s*কি\s*(?:বট|রোবট|এআই|মানুষ)|আপনি\s*কি\s*(?:বট|রোবট|এআই|মানুষ)|এটা\s*কি\s*(?:বট|রোবট|এআই))/iu',
+                $rawTextForBot
+            );
+            if (! $isExplicitBotQuery) {
+                $intents = array_values(array_filter($intents, fn ($i) => $i !== 'bot_question'));
+                if ($intents === []) {
+                    $intents = ['other'];
+                }
+                $riskFlags = array_values(array_filter($riskFlags, fn ($f) => $f !== 'bot_question'));
+            }
+        }
+
         $refersTo = isset($raw['refers_to_message_id']) && is_numeric($raw['refers_to_message_id'])
             ? (int) $raw['refers_to_message_id']
             : null;

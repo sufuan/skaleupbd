@@ -291,8 +291,30 @@ class ReplyGenerator
         $targetLang = (string) ($understanding['language'] ?? 'banglish');
         $botNote = in_array('bot_question', (array) ($understanding['intents'] ?? []), true)
             || in_array('bot_question', (array) ($understanding['risk_flags'] ?? []), true)
-            ? "\n[BOT TRANSPARENCY REQUIRED] Customer asked if you are a bot/AI. Answer honestly that you are the shop's automated assistant and offer to connect a human representative."
+            ? "\n[BOT TRANSPARENCY REQUIRED] Customer explicitly asked if you are a bot/AI. Answer honestly that you are the shop's automated assistant and offer to connect a human representative."
             : '';
+
+        // Detect when LookupOrderStatusTool returned order(s) with items and customer wants itemized breakdown / table
+        $hasOrderLookupWithItems = false;
+        foreach ($toolTraces as $tr) {
+            if (($tr['tool'] ?? '') === 'LookupOrderStatusTool' && ! empty($tr['result']['orders'])) {
+                foreach ((array) $tr['result']['orders'] as $ordRow) {
+                    if (! empty($ordRow['items'])) {
+                        $hasOrderLookupWithItems = true;
+                        break 2;
+                    }
+                }
+            }
+        }
+        $normU = mb_strtolower((string) ($understanding['normalized_text'] ?? ''), 'UTF-8');
+        $wantsItemBreakdown = $hasOrderLookupWithItems && (bool) preg_match(
+            '/\b(item|items|breakdown|table|alada|onujayi|prottek|sob\s+order|all\s+order|unit\s+price|quantity|details|list)\b|আইটেম|আলাদা|তালিকা|বিস্তারিত/iu',
+            $normU
+        );
+
+        $lengthInstruction = $wantsItemBreakdown
+            ? "Target language: {$targetLang}. Channel: {$conversation->channel}. DETAILED ITEMIZED BREAKDOWN REQUIRED: Use clean plain lines (one line per item or per invoice, NO markdown bold/headers). For EVERY requested invoice in LookupOrderStatusTool, you MUST include each item's exact name, qty, unit price (and discounted effective_unit_price if discounted), delivery charge, grand total, and status. NEVER drop or summarize away item names! NEVER mention being an automated assistant or offer a human representative."
+            : "Target language: {$targetLang}. Channel: {$conversation->channel}. Keep reply to 1-3 short plain sentences, at most 1 question, no markdown, at most 1 emoji. Answer directly without mentioning automated assistant or offering a human representative.";
 
         $critiqueBlock = $critique !== null && trim($critique) !== ''
             ? "\n\n[VALIDATOR CRITIQUE — FIX EVERY ISSUE BELOW]\n{$critique}"
@@ -306,7 +328,7 @@ class ReplyGenerator
             ."\n\n[WHITELISTED TOOLS AVAILABLE]\n"
             .implode(', ', $this->tools->whitelistedNames())
             ."\n\n[OUTPUT REQUIREMENT]\n"
-            ."Target language: {$targetLang}. Channel: {$conversation->channel}. Keep reply to 1-3 short plain sentences, at most 1 question, no markdown, at most 1 emoji."
+            .$lengthInstruction
             .$botNote
             .$critiqueBlock;
     }

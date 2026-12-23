@@ -200,11 +200,23 @@ class ReplyValidator
         if ($this->claimsOrderUpdated($trimmed) && ! $this->hasRealOrderUpdatedTrace($toolTraces)) {
             $violations[] = 'fake_order_update';
         }
+        //    c) NEVER volunteer "automated assistant / human representative" when customer did NOT ask if you are a bot!
+        $isExplicitBotTurn = in_array('bot_question', (array) ($understanding['intents'] ?? []), true)
+            || in_array('bot_question', (array) ($understanding['risk_flags'] ?? []), true)
+            || ! empty($understanding['wants_human']);
+        if (! $isExplicitBotTurn && preg_match('/\b(automated\s+assistant|human\s+representative\s+er\s+sathe\s+kotha\s+bolte\s+chan|speak\s+(?:with|to)\s+a\s+human)\b/iu', $trimmed)) {
+            $violations[] = 'unprompted_bot_or_human_offer';
+        }
+        //    d) When customer explicitly asked for itemized order breakdown and LookupOrderStatusTool returned items,
+        //       ensure the reply ACTUALLY includes item names (not just invoice totals)!
+        $latestCustMsg = trim((string) ($customerMessages[0] ?? ''));
+        if ($this->isMissingRequestedOrderItems($trimmed, $latestCustMsg, $toolTraces)) {
+            $violations[] = 'missing_order_item_breakdown';
+        }
 
         // 9. Language match check against customer's detected language
         $targetLang = strtolower((string) ($understanding['language'] ?? 'banglish'));
         $replyLang = $this->languageDetector->detect($trimmed, $targetLang);
-        $latestCustMsg = trim((string) ($customerMessages[0] ?? ''));
         $allowShortLatinBanglish = $targetLang === 'en'
             && in_array($replyLang, ['banglish', 'mixed'], true)
             && $latestCustMsg !== ''
@@ -220,6 +232,12 @@ class ReplyValidator
         }
         if (in_array('fake_order_update', $violations, true)) {
             $extraCritique .= ' CRITICAL: You claimed an order address/phone/delivery was updated, but UpdateOrderDetailsTool has NOT returned status="order_updated". Call UpdateOrderDetailsTool with invoice_no and the new customer_address / customer_phone / delivery_note FIRST before saying it is updated!';
+        }
+        if (in_array('unprompted_bot_or_human_offer', $violations, true)) {
+            $extraCritique .= ' CRITICAL: Do NOT say you are an automated assistant and do NOT ask if the customer wants a human representative. Answer their question directly and helpfully.';
+        }
+        if (in_array('missing_order_item_breakdown', $violations, true)) {
+            $extraCritique .= ' CRITICAL: The customer asked for an itemized breakdown! List EVERY invoice\'s actual item name(s), quantity, unit price, delivery charge, grand total, and status from LookupOrderStatusTool — do NOT omit item names!';
         }
         $critique = $violations !== []
             ? 'Fix these validation failures strictly: '.implode(', ', $violations).'. Use ONLY exact numbers from [LIVE TOOL OUTPUTS], match target language ('.$targetLang.'), include no unverified colors/URLs/phones.'.$extraCritique
@@ -514,6 +532,76 @@ class ReplyValidator
             ) {
                 return true;
             }
+        }
+
+        return false;
+    }
+
+    /**
+     * When the customer explicitly asks for an itemized breakdown / order table with items
+     * and LookupOrderStatusTool returned orders with items[], check that item names actually appear.
+     *
+     * @param  list<array<string, mixed>>  $toolTraces
+     */
+    private function isMissingRequestedOrderItems(string $replyText, string $latestCustMsg, array $toolTraces): bool
+    {
+        if ($latestCustMsg === '' || ! preg_match('/\b(item\s+onujayi|alada\s+alada|table\s+akare|invoice\s*,\s*item|item\s*,\s*total|item\s+breakdown|itemized)\b|আইটেম\s*অনুযায়ী|আলাদা\s*আলাদা/iu', $latestCustMsg)) {
+            return false;
+        }
+
+        $orders = [];
+        foreach ($toolTraces as $t) {
+            if (($t['tool'] ?? '') === 'LookupOrderStatusTool' && ! empty($t['result']['orders'])) {
+                foreach ((array) $t['result']['orders'] as $ord) {
+                    if (! empty($ord['items']) && is_array($ord['items'])) {
+                        $orders[] = $ord;
+                    }
+                }
+            }
+        }
+        if ($orders === []) {
+            return false;
+        }
+
+        $replyLower = mb_strtolower($replyText, 'UTF-8');
+        // Check that at least one meaningful word from the returned order items appears in the reply
+        $foundAnyItemName = false;
+        $uniqueProductKeywords = [];
+        foreach ($orders as $ord) {
+            foreach ((array) $ord['items'] as $it) {
+                $name = mb_strtolower(trim((string) ($it['name'] ?? '')), 'UTF-8');
+                if ($name === '') {
+                    continue;
+                }
+                // Extract first meaningful product keyword (e.g. "panjabi", "saree", "t-shirt", "wallet", "earbuds")
+                $words = preg_split('/[\s\-\(\)]+/u', $name, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+                foreach ($words as $w) {
+                    if (mb_strlen($w, 'UTF-8') >= 4 && ! in_array($w, ['cotton', 'silk', 'leather', 'pack', 'white', 'blue', 'black', 'wireless'], true)) {
+                        $uniqueProductKeywords[$w] = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if ($uniqueProductKeywords === []) {
+            return false;
+        }
+
+        $matchedKeywords = 0;
+        foreach (array_keys($uniqueProductKeywords) as $kw) {
+            if (str_contains($replyLower, $kw)) {
+                $matchedKeywords++;
+                $foundAnyItemName = true;
+            }
+        }
+
+        // If 0 item keywords appeared, OR if a single order with multiple distinct items was requested and <2 appeared, fail!
+        if (! $foundAnyItemName) {
+            return true;
+        }
+        if (count($uniqueProductKeywords) >= 2 && $matchedKeywords < 2) {
+            return true;
         }
 
         return false;

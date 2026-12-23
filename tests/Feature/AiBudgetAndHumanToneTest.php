@@ -1184,4 +1184,82 @@ class AiBudgetAndHumanToneTest extends TestCase
         );
         $this->assertTrue($val['passed'], 'Full order readback should pass validator: '.implode(', ', $val['violations']));
     }
+
+    public function test_validator_blocks_missing_item_breakdown_and_unprompted_bot_offer_and_understanding_strips_false_bot_question(): void
+    {
+        $biz = Business::create(['name' => 'Brk Shop', 'public_id' => 'brk-'.uniqid()]);
+        $validator = app(ReplyValidator::class);
+
+        // 1. UnderstandingService MUST strip false-positive bot_question when customer did NOT ask "are you a bot?"
+        $uSvc = app(\App\Services\Ai\Pipeline\UnderstandingService::class);
+        $norm = $uSvc->validateAndNormalize([
+            'language' => 'banglish',
+            'normalized_text' => 'Verify if previous bugs are fixed',
+            'intents' => ['bot_question', 'other'],
+            'product_refs' => [],
+            'entities' => [],
+            'sentiment' => 'calm',
+            'is_follow_up_to_previous' => false,
+            'needs_clarification' => false,
+            'wants_human' => false,
+            'risk_flags' => ['bot_question'],
+            'confidence' => 0.9,
+        ], ['raw_customer_text' => 'ager bug gula fix hoise kina verify korbo']);
+        $this->assertTrue($norm['valid']);
+        $this->assertNotContains('bot_question', $norm['data']['intents']);
+        $this->assertNotContains('bot_question', $norm['data']['risk_flags']);
+
+        // 2. Validator MUST block unprompted "automated assistant / human representative" on normal turns
+        $unprompted = $validator->validate(
+            $biz->id,
+            'Ji vaiya, ami ei shop er automated assistant. Apni ki kono human representative er sathe kotha bolte chan?',
+            ['language' => 'banglish', 'intents' => ['other'], 'risk_flags' => [], 'wants_human' => false, 'entities' => []],
+            [],
+            ['ager bug gula fix hoise kina verify korbo'],
+        );
+        $this->assertFalse($unprompted['passed']);
+        $this->assertContains('unprompted_bot_or_human_offer', $unprompted['violations']);
+
+        // 3. Validator MUST block missing item breakdown when customer asked "OB325 item onujayi dam alada alada bolen"
+        $lookupTrace = [[
+            'tool' => 'LookupOrderStatusTool',
+            'result' => [
+                'allowed' => true,
+                'count' => 1,
+                'orders' => [[
+                    'invoice_no' => 'OB325',
+                    'status' => 'Processing',
+                    'subtotal' => 5900.0,
+                    'discount' => 0.0,
+                    'net_items_total' => 5900.0,
+                    'delivery_charge' => 60.0,
+                    'grand_total' => 5960.0,
+                    'items' => [
+                        ['name' => 'Cotton Panjabi - Blue', 'qty' => 1, 'unit_price' => 1250.0, 'effective_unit_price' => 1250.0, 'line_subtotal' => 1250.0],
+                        ['name' => 'Silk Saree - Red', 'qty' => 1, 'unit_price' => 3400.0, 'effective_unit_price' => 3400.0, 'line_subtotal' => 3400.0],
+                        ['name' => 'Cotton Panjabi - White', 'variant' => 'M', 'qty' => 1, 'unit_price' => 1250.0, 'effective_unit_price' => 1250.0, 'line_subtotal' => 1250.0],
+                    ],
+                ]],
+            ],
+        ]];
+
+        $badSummary = $validator->validate(
+            $biz->id,
+            'Ji vaiya, OB325 er grand total 5960 taka, processing status e ache.',
+            ['language' => 'banglish', 'intents' => ['order_status'], 'entities' => []],
+            $lookupTrace,
+            ['OB325 item onujayi dam alada alada bolen'],
+        );
+        $this->assertFalse($badSummary['passed']);
+        $this->assertContains('missing_order_item_breakdown', $badSummary['violations']);
+
+        $goodBreakdown = $validator->validate(
+            $biz->id,
+            'OB325: Cotton Panjabi - Blue 1 ta 1250 taka, Silk Saree - Red 1 ta 3400 taka, Cotton Panjabi - White (M) 1 ta 1250 taka, delivery 60 taka, mot 5960 taka (Processing).',
+            ['language' => 'banglish', 'intents' => ['order_status'], 'entities' => []],
+            $lookupTrace,
+            ['OB325 item onujayi dam alada alada bolen'],
+        );
+        $this->assertTrue($goodBreakdown['passed'], 'Itemized breakdown should pass: '.implode(', ', $goodBreakdown['violations']));
+    }
 }
