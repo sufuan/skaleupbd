@@ -15,10 +15,10 @@
 - [x] 1.4 Verify WhatsApp Message Templates panel on local & simulation (3 contexts, APPROVED mapping, MARKETING block)
 
 ## Step 2: Verify TikTok Connection Facts with Real Probe (deploy required)
-- [ ] 2.1 `php artisan tiktok:verify-connection {business}` + live probe on `@scalenowbd5` -> `docs/TIKTOK_PROBE_RESULT.md`
+- [x] 2.1 `php artisan tiktok:verify-connection {business}` + live probe on `@scalenowbd5` -> `docs/TIKTOK_PROBE_RESULT.md`
 
 ## Step 3: Schema and Inbound (DM and Comments)
-- [ ] 3.1 Additive guarded migrations, models, `SchemaGuard`, Zernio webhook TikTok DM & comments ingest, `ai:simulate-inbound --platform=tiktok`, Inbox TikTok badge & filter
+- [x] 3.1 Additive guarded migrations, models, `SchemaGuard`, Zernio webhook TikTok DM & comments ingest, `ai:simulate-inbound --platform=tiktok`, Inbox TikTok badge & filter
 
 ## Step 4: Outbound, TikTok Window Rules and AI Replies
 - [ ] 4.1 `TikTokSendLedger` / `WindowGuard` (48h + 10-msg cap, 8 AI + 2 human reserve), Zernio TikTok sender adapter with Idempotency-Key & 429 retry, error mapping, AI rules, kill switches, tests

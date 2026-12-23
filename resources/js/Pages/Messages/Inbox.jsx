@@ -90,6 +90,7 @@ const CH = {
     facebook: { label: 'Messenger', tone: 'info', avatar: '#411550' },
     whatsapp: { label: 'WhatsApp', tone: 'ok', avatar: '#065f46' },
     instagram: { label: 'Instagram', tone: 'plum', avatar: '#be185d' },
+    tiktok: { label: 'TikTok', tone: 'ink', avatar: '#111827' },
 };
 
 const refreshCounts = () => window.dispatchEvent(new Event('skaleup:counts-refresh'));

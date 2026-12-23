@@ -58,9 +58,13 @@ class ZernioWebhookProcessor
                 'message.received' => $this->handleMessage($payload, $webhookEvent),
                 'referral.received' => $this->handleReferral($payload, $webhookEvent),
                 'comment.received' => $this->handleComment($payload, $webhookEvent),
+                'comment.updated' => $this->handleCommentUpdated($payload, $webhookEvent),
+                'comment.deleted' => $this->handleCommentDeleted($payload, $webhookEvent),
                 'account.connected' => $this->handleAccountConnected($payload, $webhookEvent),
                 'account.disconnected', 'account.error', 'account.restricted', 'account.permissions_changed' => $this->handleAccountProblem($event, $payload, $webhookEvent),
+                'message.sent' => $this->handleMessageStatus('sent', $payload, $webhookEvent),
                 'message.delivered' => $this->handleMessageStatus('delivered', $payload, $webhookEvent),
+                'message.read' => $this->handleMessageStatus('read', $payload, $webhookEvent),
                 'message.failed' => $this->handleMessageStatus('failed', $payload, $webhookEvent),
                 default => 'ignored',
             };
@@ -97,9 +101,13 @@ class ZernioWebhookProcessor
             'message.received' => $this->handleMessage($payload, $ephemeral),
             'referral.received' => $this->handleReferral($payload, $ephemeral),
             'comment.received' => $this->handleComment($payload, $ephemeral),
+            'comment.updated' => $this->handleCommentUpdated($payload, $ephemeral),
+            'comment.deleted' => $this->handleCommentDeleted($payload, $ephemeral),
             'account.connected' => $this->handleAccountConnected($payload, $ephemeral),
             'account.disconnected', 'account.error', 'account.restricted', 'account.permissions_changed' => $this->handleAccountProblem($event, $payload, $ephemeral),
+            'message.sent' => $this->handleMessageStatus('sent', $payload, $ephemeral),
             'message.delivered' => $this->handleMessageStatus('delivered', $payload, $ephemeral),
+            'message.read' => $this->handleMessageStatus('read', $payload, $ephemeral),
             'message.failed' => $this->handleMessageStatus('failed', $payload, $ephemeral),
             default => 'ignored',
         };
@@ -179,7 +187,7 @@ class ZernioWebhookProcessor
         $platform = strtolower((string) ($payload['account']['platform']
             ?? $payload['message']['platform'] ?? $payload['comment']['platform'] ?? $fallback));
 
-        return in_array($platform, ['facebook', 'instagram', 'whatsapp'], true) ? $platform : $fallback;
+        return in_array($platform, ['facebook', 'instagram', 'whatsapp', 'tiktok'], true) ? $platform : $fallback;
     }
 
     private function handleAccountConnected(array $payload, WebhookEvent $webhookEvent): string
@@ -390,13 +398,20 @@ class ZernioWebhookProcessor
             return;
         }
         $profile = $this->extractCustomerProfile($payload, $message);
+        $defaultName = $channel === 'tiktok' ? 'TikTok user' : 'Messenger user';
         $conv = Conversation::firstOrCreate(
             ['business_id' => $biz, 'channel' => $channel, 'external_id' => $senderId],
-            ['customer_name' => $profile['name'] ?? 'Messenger user', 'channel_connection_id' => $conn->id],
+            ['customer_name' => $profile['name'] ?? $defaultName, 'channel_connection_id' => $conn->id],
         );
 
         $state = (array) ($conv->state_data ?? []);
-        if ($profile['name'] !== null && ($conv->customer_name === '' || strcasecmp((string) $conv->customer_name, 'Messenger user') === 0 || $conv->customer_name !== $profile['name'])) {
+        if ($channel === 'tiktok') {
+            $ttUsername = trim((string) ($message['sender']['username'] ?? $payload['sender']['username'] ?? ''));
+            if ($ttUsername !== '') {
+                $state['tiktok_username'] = ltrim($ttUsername, '@');
+            }
+        }
+        if ($profile['name'] !== null && ($conv->customer_name === '' || strcasecmp((string) $conv->customer_name, 'Messenger user') === 0 || strcasecmp((string) $conv->customer_name, 'TikTok user') === 0 || $conv->customer_name !== $profile['name'])) {
             $conv->customer_name = $profile['name'];
         }
         if ($profile['avatar'] !== null) {
@@ -544,19 +559,33 @@ class ZernioWebhookProcessor
         if ($commentId === '' || Comment::where('business_id', $biz)->where('external_id', $commentId)->exists()) {
             return 'ignored';
         }
+        $channel = $this->channel($payload);
         $postRef = (string) ($c['platformPostId'] ?? $payload['post']['platformPostId'] ?? $c['postId'] ?? '');
+        $platformPrefix = $channel === 'tiktok' ? 'TikTok post ' : 'Facebook post ';
+        $defaultAuthor = $channel === 'tiktok' ? 'TikTok user' : 'Facebook user';
         $comment = Comment::create([
             'business_id' => $biz,
-            'channel' => $this->channel($payload),
+            'channel' => $channel,
             'channel_connection_id' => $conn->id,
-            'post_label' => 'Facebook post '.substr($postRef, -6),
+            'post_label' => $platformPrefix.substr($postRef, -6),
             'post_ref' => $postRef,
             'external_id' => $commentId,
-            'author_name' => (string) ($c['author']['name'] ?? $c['author']['username'] ?? 'Facebook user'),
+            'author_name' => (string) ($c['author']['name'] ?? $c['author']['username'] ?? $defaultAuthor),
             'author_ref' => (string) ($c['author']['id'] ?? ''),
             'body' => (string) ($c['text'] ?? ''),
             'status' => 'awaiting',
         ]);
+
+        // TikTok comment auto-reply is strictly OFF by default (seller_settings.tiktok_comment_auto_reply).
+        if ($channel === 'tiktok') {
+            $allowTikTokAuto = SchemaGuard::hasTable('seller_settings')
+                && SchemaGuard::hasColumn('seller_settings', 'tiktok_comment_auto_reply')
+                && (bool) \App\Models\SellerSetting::where('business_id', $biz)->value('tiktok_comment_auto_reply');
+            if (! $allowTikTokAuto) {
+                return 'processed';
+            }
+        }
+
         $reply = $this->brain->handleComment($comment);
         if ($reply && $reply->status === 'sent') {
             [$ok, $error] = $this->zernio->replyToComment($comment, (string) $reply->body, $conn);
@@ -566,6 +595,69 @@ class ZernioWebhookProcessor
                 Log::warning('Zernio comment reply send failed', ['comment_id' => $comment->id, 'error' => $error]);
             }
         }
+
+        return 'processed';
+    }
+
+    private function handleCommentUpdated(array $payload, WebhookEvent $webhookEvent): string
+    {
+        $conn = $this->resolveConnection($payload);
+        if (! $conn) {
+            return 'ignored';
+        }
+        $biz = (int) $conn->business_id;
+        $webhookEvent->business_id = $biz;
+
+        $c = (array) ($payload['comment'] ?? []);
+        $commentId = (string) ($c['id'] ?? '');
+        if ($commentId === '') {
+            return 'ignored';
+        }
+
+        $comment = Comment::where('business_id', $biz)->where('external_id', $commentId)->first();
+        if (! $comment) {
+            return 'ignored';
+        }
+
+        if (isset($c['text']) && is_string($c['text'])) {
+            $comment->body = $c['text'];
+        }
+        if (array_key_exists('hidden', $c) || array_key_exists('isHidden', $c)) {
+            $comment->hidden_by_ai = (bool) ($c['hidden'] ?? $c['isHidden']);
+        }
+        if (array_key_exists('pinned', $c) && SchemaGuard::hasColumn('comments', 'pinned')) {
+            $comment->pinned = (bool) $c['pinned'];
+        }
+        $comment->save();
+
+        return 'processed';
+    }
+
+    private function handleCommentDeleted(array $payload, WebhookEvent $webhookEvent): string
+    {
+        $conn = $this->resolveConnection($payload);
+        if (! $conn) {
+            return 'ignored';
+        }
+        $biz = (int) $conn->business_id;
+        $webhookEvent->business_id = $biz;
+
+        $c = (array) ($payload['comment'] ?? []);
+        $commentId = (string) ($c['id'] ?? $payload['commentId'] ?? '');
+        if ($commentId === '') {
+            return 'ignored';
+        }
+
+        $comment = Comment::where('business_id', $biz)->where('external_id', $commentId)->first();
+        if (! $comment) {
+            return 'ignored';
+        }
+
+        $comment->status = 'deleted';
+        if (SchemaGuard::hasColumn('comments', 'deleted_externally_at')) {
+            $comment->deleted_externally_at = now();
+        }
+        $comment->save();
 
         return 'processed';
     }

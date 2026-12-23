@@ -31,7 +31,8 @@ class AiSimulateInbound extends Command
         {--business= : Target business ID (MUST be Demo Shop or [AI-TEST] shop)}
         {--contact= : Contact external ID / name (will be prefixed with [AI-TEST] if needed)}
         {--text= : Inbound message text}
-        {--channel=facebook : Channel (facebook|instagram|whatsapp)}
+        {--channel=facebook : Channel (facebook|instagram|whatsapp|tiktok)}
+        {--platform= : Alias for --channel (facebook|instagram|whatsapp|tiktok)}
         {--voice= : Simulate a voice attachment placeholder/path}
         {--image= : Simulate an image attachment placeholder/path}
         {--post-id= : Attach a post/ad referral post_id}
@@ -77,8 +78,8 @@ class AiSimulateInbound extends Command
             return self::FAILURE;
         }
 
-        $channel = strtolower(trim((string) ($this->option('channel') ?: 'facebook')));
-        if (! in_array($channel, ['facebook', 'instagram', 'whatsapp'], true)) {
+        $channel = strtolower(trim((string) ($this->option('platform') ?: $this->option('channel') ?: 'facebook')));
+        if (! in_array($channel, ['facebook', 'instagram', 'whatsapp', 'tiktok'], true)) {
             $channel = 'facebook';
         }
 
