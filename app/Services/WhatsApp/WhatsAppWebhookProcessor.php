@@ -358,30 +358,10 @@ class WhatsAppWebhookProcessor
         if (! $account || ! SchemaGuard::hasTable('whatsapp_templates')) {
             return;
         }
-        $name = trim((string) ($value['message_template_name'] ?? ''));
-        $lang = trim((string) ($value['message_template_language'] ?? ''));
-        if ($name === '' || $lang === '') {
+        if (! $account) {
             return;
         }
-
-        $attrs = [
-            'business_id' => $biz,
-            'last_synced_at' => now(),
-        ];
-        if (! empty($value['event'])) {
-            $attrs['status'] = strtoupper((string) $value['event']);
-        }
-        if (! empty($value['reason'])) {
-            $attrs['rejected_reason'] = (string) $value['reason'];
-        }
-        if (! empty($value['new_quality_score'])) {
-            $attrs['quality_score'] = strtoupper((string) $value['new_quality_score']);
-        }
-
-        WhatsAppTemplate::updateOrCreate(
-            ['whatsapp_account_id' => $account->id, 'name' => $name, 'language' => $lang],
-            $attrs
-        );
+        app(WhatsAppTemplateService::class)->handleStatusWebhook($biz, $account, $value);
     }
 
     /** @param array<string, mixed> $value */

@@ -179,6 +179,47 @@ class WhatsAppCloudClient
     }
 
     /**
+     * Fetch message templates belonging to the seller's WABA (paginated, max 5 pages).
+     *
+     * @return array{ok: bool, templates: list<array<string, mixed>>, error: ?array<string, mixed>}
+     */
+    public function fetchMessageTemplates(WhatsAppAccount $account, int $limit = 100): array
+    {
+        $url = $this->graphBaseUrl().'/'.rawurlencode((string) $account->waba_id).'/message_templates';
+        $query = [
+            'fields' => 'id,name,language,category,status,components,rejected_reason,quality_score',
+            'limit' => max(1, min(100, $limit)),
+        ];
+
+        $all = [];
+        $pages = 0;
+        $nextUrl = $url;
+        $nextQuery = $query;
+
+        while ($nextUrl !== '' && $pages < 5) {
+            $pages++;
+            $res = $this->getWithRetry($nextUrl, $nextQuery, (string) $account->access_token_enc);
+            if (! $res['ok']) {
+                return ['ok' => false, 'templates' => $all, 'error' => $res['error']];
+            }
+            foreach ((array) ($res['body']['data'] ?? []) as $row) {
+                if (is_array($row)) {
+                    $all[] = $row;
+                }
+            }
+            $next = trim((string) ($res['body']['paging']['next'] ?? ''));
+            if ($next !== '' && str_starts_with($next, 'https://graph.facebook.com/')) {
+                $nextUrl = $next;
+                $nextQuery = [];
+            } else {
+                break;
+            }
+        }
+
+        return ['ok' => true, 'templates' => $all, 'error' => null];
+    }
+
+    /**
      * Send a plain text WhatsApp message (NEVER blind-retried).
      *
      * @return array{ok: bool, wamid: ?string, body: array<string, mixed>, error: ?array<string, mixed>}

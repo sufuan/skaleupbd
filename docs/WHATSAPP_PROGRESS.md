@@ -33,8 +33,8 @@
 - [x] 5.2 Outbound, 24h window, error 190, rate limit, no-double-reply tests + Gate L (+ Stage S deploy if commanded)
 
 ## Step 6: Template Management
-- [ ] 6.1 `WhatsAppTemplateService` (sync, webhook status updates, purpose & param mapping, marketing block)
-- [ ] 6.2 `WhatsAppTemplatesPanel.jsx` + 3-context tests + Gate L
+- [x] 6.1 `WhatsAppTemplateService` (sync, webhook status updates, purpose & param mapping, marketing block)
+- [x] 6.2 `WhatsAppTemplatesPanel.jsx` + 3-context tests + Gate L
 
 ## Step 7: Order Update Notifications
 - [ ] 7.1 `WhatsAppOrderNotifier` listener on existing order status change + idempotent `whatsapp_notification_log` + opt-in capture

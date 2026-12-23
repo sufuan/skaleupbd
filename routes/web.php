@@ -629,6 +629,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/whatsapp/reconnect', [\App\Http\Controllers\WhatsAppSettingsController::class, 'reconnect'])->middleware('throttle:30,1')->name('settings.whatsapp.reconnect');
     Route::post('/settings/whatsapp/test', [\App\Http\Controllers\WhatsAppSettingsController::class, 'test'])->middleware('throttle:20,1')->name('settings.whatsapp.test');
     Route::post('/settings/whatsapp/subscribe', [\App\Http\Controllers\WhatsAppSettingsController::class, 'subscribe'])->middleware('throttle:20,1')->name('settings.whatsapp.subscribe');
+    Route::get('/settings/whatsapp/templates', [\App\Http\Controllers\WhatsAppSettingsController::class, 'templates'])->middleware('throttle:60,1')->name('settings.whatsapp.templates');
+    Route::post('/settings/whatsapp/templates/sync', [\App\Http\Controllers\WhatsAppSettingsController::class, 'syncTemplates'])->middleware('throttle:20,1')->name('settings.whatsapp.templates.sync');
+    Route::post('/settings/whatsapp/templates/{template}/purpose', [\App\Http\Controllers\WhatsAppSettingsController::class, 'mapTemplatePurpose'])->middleware('throttle:30,1')->name('settings.whatsapp.templates.purpose');
     Route::delete('/settings/whatsapp', [\App\Http\Controllers\WhatsAppSettingsController::class, 'disconnect'])->middleware('throttle:20,1')->name('settings.whatsapp.disconnect');
     Route::patch('/settings/packages/{package}', [SettingsController::class, 'updatePackage'])->name('settings.packages.update');
     Route::delete('/settings/packages/{package}', [SettingsController::class, 'deletePackage'])->name('settings.packages.destroy');

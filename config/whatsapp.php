@@ -23,6 +23,10 @@ return [
         'params' => ['customer_name', 'order_number', 'order_status'],
     ],
 
+    'meta_urls' => [
+        'whatsapp_manager_templates' => 'https://business.facebook.com/latest/whatsapp_manager/message_templates',
+    ],
+
     'limits' => [
         'text_max_chars' => 4096,
         'reply_buttons_max' => 3,

@@ -155,13 +155,18 @@ class SettingsController extends Controller
             'whatsappDirect' => $biz > 0 ? (function () use ($biz) {
                 $enabled = app(\App\Services\Ai\SellerAiSettingsService::class)->whatsappDirectEnabled($biz);
                 $connSvc = app(\App\Services\WhatsApp\WhatsAppConnectionService::class);
+                $tplSvc = app(\App\Services\WhatsApp\WhatsAppTemplateService::class);
                 $acc = $enabled ? $connSvc->forBusiness($biz) : null;
 
                 return [
                     'enabled' => $enabled,
                     'account' => $connSvc->safeSummary($acc),
+                    'templates' => $enabled ? $tplSvc->listForBusiness($biz, $acc) : [],
+                    'purposes' => \App\Services\WhatsApp\WhatsAppTemplateService::PURPOSES,
+                    'param_sources' => \App\Services\WhatsApp\WhatsAppTemplateService::PARAM_SOURCES,
+                    'meta_templates_url' => (string) config('whatsapp.meta_urls.whatsapp_manager_templates', ''),
                 ];
-            })() : ['enabled' => false, 'account' => null],
+            })() : ['enabled' => false, 'account' => null, 'templates' => []],
             'ai' => [
                 'rules' => \App\Models\AiRule::where('business_id', $biz)->orderBy('id')->get()
                     ->map(fn ($r) => ['id' => $r->id, 'name' => $r->name, 'trigger_type' => $r->trigger_type, 'match_text' => $r->match_text, 'action' => $r->action, 'reply_template' => $r->reply_template, 'channel' => $r->channel, 'active' => (bool) $r->active])->all(),

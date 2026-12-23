@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Business;
 use App\Services\Ai\SellerAiSettingsService;
 use App\Services\WhatsApp\WhatsAppConnectionService;
+use App\Services\WhatsApp\WhatsAppTemplateService;
 use App\Support\ShopContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -12,12 +13,13 @@ use Illuminate\Http\Request;
 
 /**
  * Seller & Admin endpoints for direct WhatsApp Cloud API credentials, 5-check test,
- * WABA subscription, reconnect, disconnect, and admin per-seller enable switch.
+ * WABA subscription, template sync & purpose mapping, reconnect, disconnect, and admin toggle.
  */
 class WhatsAppSettingsController extends Controller
 {
     public function __construct(
         private readonly WhatsAppConnectionService $connections,
+        private readonly WhatsAppTemplateService $templates,
         private readonly SellerAiSettingsService $sellerSettings,
     ) {}
 
@@ -97,6 +99,67 @@ class WhatsAppSettingsController extends Controller
         }
 
         return back()->with('success', __('WhatsApp disconnected. All conversation history is preserved.'));
+    }
+
+    /** Step 6: List synced templates for this shop (tenant-scoped). */
+    public function templates(Request $request): JsonResponse
+    {
+        $biz = $this->resolveBusinessId($request);
+        $this->ensureEnabled($biz);
+        $account = $this->connections->forBusiness($biz);
+
+        return response()->json([
+            'ok' => true,
+            'templates' => $this->templates->listForBusiness($biz, $account),
+            'purposes' => WhatsAppTemplateService::PURPOSES,
+            'param_sources' => WhatsAppTemplateService::PARAM_SOURCES,
+            'meta_templates_url' => (string) config('whatsapp.meta_urls.whatsapp_manager_templates', ''),
+        ]);
+    }
+
+    /** Step 6: Sync message templates from the seller's WABA via Graph API. */
+    public function syncTemplates(Request $request): JsonResponse
+    {
+        $biz = $this->resolveBusinessId($request);
+        $this->ensureEnabled($biz);
+
+        $account = $this->connections->forBusiness($biz);
+        if (! $account) {
+            return response()->json(['ok' => false, 'message' => 'Save your WhatsApp credentials first.'], 422);
+        }
+
+        $res = $this->templates->syncForAccount($account, $request->user());
+
+        return response()->json($res, $res['ok'] ? 200 : 422);
+    }
+
+    /** Step 6: Map/unmap a template to an order/utility purpose + ordered parameter list. */
+    public function mapTemplatePurpose(Request $request, int $template): JsonResponse
+    {
+        $biz = $this->resolveBusinessId($request);
+        $this->ensureEnabled($biz);
+
+        $data = $request->validate([
+            'purpose' => ['nullable', 'string', 'max:64'],
+            'param_map' => ['nullable', 'array', 'max:10'],
+            'param_map.*' => ['string', 'max:64'],
+        ]);
+
+        $updated = $this->templates->mapPurpose(
+            businessId: $biz,
+            templateId: $template,
+            purpose: $data['purpose'] ?? null,
+            paramMap: array_values((array) ($data['param_map'] ?? [])),
+            actor: $request->user(),
+        );
+
+        $account = $this->connections->forBusiness($biz);
+
+        return response()->json([
+            'ok' => true,
+            'template' => $this->templates->toArray($updated),
+            'templates' => $this->templates->listForBusiness($biz, $account),
+        ]);
     }
 
     /** Platform Admin switch: enable/disable direct WhatsApp for a seller (with audit log). */
