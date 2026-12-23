@@ -379,6 +379,10 @@ class ChannelConnectionService
      */
     public function view(ChannelConnection $conn, bool $redactLast4 = false): array
     {
+        $exp = $conn->effectiveTokenExpiresAt();
+        $isExpired = $conn->isTokenExpired();
+        $isExpiringSoon = $conn->isTokenExpiringSoon(7);
+
         return [
             'id' => (int) $conn->id,
             'channel' => (string) $conn->channel,
@@ -389,7 +393,11 @@ class ChannelConnectionService
             'phone_number' => (string) (($conn->meta['display_phone_number'] ?? null) ?? ''),
             'token_set' => ! empty($conn->token_enc),
             'token_last4' => $redactLast4 ? null : $conn->tokenLast4(),
-            'status' => (string) $conn->status,
+            'status' => $isExpired ? 'expired' : (string) $conn->status,
+            'is_expired' => $isExpired,
+            'is_expiring_soon' => $isExpiringSoon,
+            'token_expires_at' => $exp?->toIso8601String(),
+            'token_expires_at_label' => $exp ? DhakaTime::fmt($exp, 'd/m/Y') : null,
             'last_error' => (string) ($conn->last_error ?? ''),
             'last_checked_at' => DhakaTime::fmt($conn->last_checked_at, 'd M Y, h:i A'),
             'connect_method' => (string) $conn->connect_method,
@@ -430,14 +438,24 @@ class ChannelConnectionService
             ->get()
             ->first(fn (ChannelConnection $c) => strtolower((string) (($c->meta ?? [])['platform'] ?? '')) === 'tiktok');
 
+        $ttExp = $ttConn?->effectiveTokenExpiresAt();
+        $ttExpired = $ttConn !== null && $ttConn->isTokenExpired();
+        $ttExpiringSoon = $ttConn !== null && $ttConn->isTokenExpiringSoon(7);
+        $ttConnected = $ttConn !== null && $ttConn->status !== 'disconnected' && ! $ttExpired;
+
         $out['tiktok'] = [
             'enabled' => $ttEnabled,
             'comment_auto_reply' => $ttAutoCmt,
             'connection' => $ttConn ? [
-                'is_connected' => $ttConn->status !== 'disconnected',
-                'status' => $ttConn->status,
+                'is_connected' => $ttConnected,
+                'is_expired' => $ttExpired,
+                'is_expiring_soon' => $ttExpiringSoon,
+                'needs_reconnect' => $ttExpired || $ttConn->status === 'disconnected',
+                'status' => $ttExpired ? 'expired' : $ttConn->status,
                 'display_name' => (string) ($ttConn->display_name ?? ''),
                 'username' => (string) (($ttConn->meta ?? [])['username'] ?? ''),
+                'token_expires_at' => $ttExp?->toIso8601String(),
+                'token_expires_at_label' => $ttExp ? DhakaTime::fmt($ttExp, 'd/m/Y') : null,
             ] : null,
         ];
 

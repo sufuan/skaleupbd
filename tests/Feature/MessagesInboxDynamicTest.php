@@ -550,4 +550,63 @@ class MessagesInboxDynamicTest extends TestCase
         $this->assertSame(12507007.75, (float) $stats['ltv']);
         $this->assertCount(5, $sel['orders'], 'Previous orders panel shows latest 5');
     }
+
+    public function test_problem_4_expired_and_expiring_soon_channel_tokens_never_show_connected(): void
+    {
+        [$biz, $seller] = $this->seedShop('Expiry Test Shop');
+        SellerSetting::where('business_id', $biz->id)->update(['tiktok_enabled' => true]);
+
+        // 1. Expired TikTok connection -> MUST report is_connected=false, is_expired=true, status='expired'
+        $ttConn = ChannelConnection::create([
+            'business_id' => $biz->id,
+            'channel' => ZernioService::CHANNEL,
+            'external_id' => 'tt-exp-1',
+            'display_name' => 'Scalenowbd',
+            'status' => 'connected',
+            'token_expires_at' => now()->subDay(),
+            'meta' => ['platform' => 'tiktok', 'username' => 'scalenowbd5'],
+        ]);
+
+        // 2. Expiring-soon Messenger OAuth connection (3 days left) -> is_connected=true, is_expiring_soon=true
+        $fbZernio = ChannelConnection::create([
+            'business_id' => $biz->id,
+            'channel' => ZernioService::CHANNEL,
+            'external_id' => 'fb-soon-1',
+            'display_name' => 'Scalenow Bd Test',
+            'status' => 'connected',
+            'token_expires_at' => now()->addDays(3),
+            'meta' => ['platform' => 'facebook', 'page_id' => '1456854980854682'],
+        ]);
+
+        // 3. Expired Direct Facebook Page Token -> status='expired', is_expired=true
+        $fbDirect = ChannelConnection::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => '1456854980854682',
+            'display_name' => 'Direct Page',
+            'status' => 'connected',
+            'token_expires_at' => now()->subHours(2),
+        ]);
+
+        $view = app(\App\Services\ChannelConnectionService::class)->viewFor($biz->id);
+
+        $this->assertFalse($view['tiktok']['connection']['is_connected']);
+        $this->assertTrue($view['tiktok']['connection']['is_expired']);
+        $this->assertSame('expired', $view['tiktok']['connection']['status']);
+        $this->assertTrue($view['tiktok']['connection']['needs_reconnect']);
+
+        $this->assertTrue($view['messenger_oauth']['connection']['is_connected']);
+        $this->assertFalse($view['messenger_oauth']['connection']['is_expired']);
+        $this->assertTrue($view['messenger_oauth']['connection']['is_expiring_soon']);
+
+        $this->assertTrue($view['facebook']['is_expired']);
+        $this->assertSame('expired', $view['facebook']['status']);
+
+        // Flip TikTok expiry to +30 days -> becomes connected again!
+        $ttConn->update(['token_expires_at' => now()->addDays(30)]);
+        $view2 = app(\App\Services\ChannelConnectionService::class)->viewFor($biz->id);
+        $this->assertTrue($view2['tiktok']['connection']['is_connected']);
+        $this->assertFalse($view2['tiktok']['connection']['is_expired']);
+        $this->assertFalse($view2['tiktok']['connection']['is_expiring_soon']);
+    }
 }

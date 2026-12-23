@@ -100,11 +100,13 @@ class ZernioConnectService
     public function statusForBusiness(int $businessId): array
     {
         $enabled = $this->isEnabledForBusiness($businessId);
+        // Pick Facebook/Messenger Zernio row (exclude TikTok Zernio rows)
         $conn = ChannelConnection::where('business_id', $businessId)
             ->where('channel', ZernioService::CHANNEL)
             ->orderByRaw("CASE WHEN status = 'connected' THEN 0 ELSE 1 END")
             ->latest('id')
-            ->first();
+            ->get()
+            ->first(fn (ChannelConnection $c) => strtolower((string) (($c->meta ?? [])['platform'] ?? '')) !== 'tiktok');
 
         $meta = (array) ($conn?->meta ?? []);
         $hasDeleteAfter = SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at');
@@ -115,11 +117,15 @@ class ZernioConnectService
         $disconnectedAt = ($conn && $hasDisconnectedAt) ? $conn->disconnected_at : null;
         $scopes = ($conn && $hasScopes) ? array_values((array) ($conn->scopes_json ?? [])) : [];
 
-        $isConnected = $conn !== null && $conn->status !== 'disconnected';
-        $needsReconnect = $conn !== null
-            && $conn->status === 'disconnected'
-            && $deleteAfter === null
-            && empty($meta['zernio_deleted_at']);
+        $exp = $conn?->effectiveTokenExpiresAt();
+        $isExpired = $conn !== null && $conn->isTokenExpired();
+        $isExpiringSoon = $conn !== null && $conn->isTokenExpiringSoon(7);
+        $isConnected = $conn !== null && $conn->status !== 'disconnected' && ! $isExpired;
+        $needsReconnect = $isExpired
+            || ($conn !== null
+                && $conn->status === 'disconnected'
+                && $deleteAfter === null
+                && empty($meta['zernio_deleted_at']));
 
         return [
             'enabled' => $enabled,
@@ -131,9 +137,13 @@ class ZernioConnectService
             'reconnect_notice_en' => self::ENGLISH_RECONNECT_NOTICE,
             'connection' => $conn ? [
                 'id' => $conn->id,
-                'status' => $conn->status,
+                'status' => $isExpired ? 'expired' : $conn->status,
                 'is_connected' => $isConnected,
+                'is_expired' => $isExpired,
+                'is_expiring_soon' => $isExpiringSoon,
                 'needs_reconnect' => $needsReconnect,
+                'token_expires_at' => $exp?->toIso8601String(),
+                'token_expires_at_label' => $exp ? \App\Support\DhakaTime::fmt($exp, 'd/m/Y') : null,
                 'display_name' => $conn->display_name,
                 'page_id' => (string) ($meta['page_id'] ?? ''),
                 'picture_url' => (string) ($meta['picture_url'] ?? ''),

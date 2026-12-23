@@ -16,7 +16,9 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
     }
 
     const conn = tiktok.connection;
-    const isConnected = Boolean(conn?.is_connected);
+    const isExpired = Boolean(conn?.is_expired);
+    const isExpiringSoon = Boolean(conn?.is_expiring_soon);
+    const isConnected = Boolean(conn?.is_connected) && !isExpired;
 
     const toggleAutoReply = () => {
         if (busy || readOnly) return;
@@ -49,20 +51,35 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
                 <h3 style={{ margin: 0 }}>{t('TikTok (DM & Comments)')}</h3>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <Link href="/help/tiktok-setup" className="btn">{t('Setup Guide')}</Link>
-                    {isConnected ? (
-                        <span className="pill green">{t('Connected')}</span>
+                    {isExpired ? (
+                        <span className="pill red">{t('Expired — reconnect needed')}</span>
+                    ) : isConnected ? (
+                        <>
+                            <span className="pill green">{t('Connected')}</span>
+                            {isExpiringSoon && <span className="pill amber">{t('Expires soon')}</span>}
+                        </>
                     ) : (
                         <span className="pill">{t('Not connected')}</span>
                     )}
                 </div>
             </div>
 
+            {isExpired && (
+                <div className="sm" role="alert" style={{ color: 'var(--bad)', marginTop: 10 }}>
+                    {t('Your TikTok connection token has expired. Please reconnect your TikTok account to resume replies.')}
+                    {conn?.token_expires_at_label ? ` (${t('Token expired')}: ${conn.token_expires_at_label})` : ''}
+                </div>
+            )}
+
             {conn && (
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
                     <span className="conn-ic"><b>{(conn.display_name || 'T')[0]}</b></span>
                     <div style={{ minWidth: 0 }}>
                         <div className="b">{conn.display_name || t('TikTok Account')}</div>
-                        {conn.username ? <div className="sm mut">@{conn.username}</div> : null}
+                        <div className="sm mut">
+                            {conn.username ? `@${conn.username}` : ''}
+                            {conn.token_expires_at_label ? `${conn.username ? ' · ' : ''}${t('Token expires')}: ${conn.token_expires_at_label}` : ''}
+                        </div>
                     </div>
                 </div>
             )}
@@ -78,6 +95,11 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
                     <span>{t('Auto-reply to TikTok comments')}</span>
                 </label>
                 <span className="spacer" />
+                {isExpired && !readOnly && (
+                    <Link href="/help/tiktok-setup" className="btn pri">
+                        {t('Reconnect')}
+                    </Link>
+                )}
                 {isConnected && !readOnly && (
                     <button type="button" className="btn" disabled={busy} onClick={disconnect}>
                         {t('Disconnect')}

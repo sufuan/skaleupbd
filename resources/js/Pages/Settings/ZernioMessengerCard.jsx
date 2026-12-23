@@ -28,8 +28,10 @@ export default function ZernioMessengerCard({ messengerOauth = null, zernio = nu
     }
 
     const conn = channelData.connection;
-    const isConnected = !!conn?.is_connected;
-    const needsReconnect = !!conn?.needs_reconnect;
+    const isExpired = !!conn?.is_expired;
+    const isExpiringSoon = !!conn?.is_expiring_soon;
+    const isConnected = !!conn?.is_connected && !isExpired;
+    const needsReconnect = !!conn?.needs_reconnect || isExpired;
     const blocked = !!channelData.billing_blocked || (!!channelData.cap_reached && !isConnected);
 
     const noticeBn = channelData.notice_bn || FALLBACK_NOTICE_BN;
@@ -110,8 +112,13 @@ export default function ZernioMessengerCard({ messengerOauth = null, zernio = nu
                 <h3 style={{ margin: 0 }}>{t('Facebook Page (Messenger)')}</h3>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <Link href="/help/facebook-setup" className="btn">{t('Setup Guide')}</Link>
-                    {isConnected ? (
-                        <span className="pill green">{t('Connected')}</span>
+                    {isExpired ? (
+                        <span className="pill red">{t('Expired — reconnect needed')}</span>
+                    ) : isConnected ? (
+                        <>
+                            <span className="pill green">{t('Connected')}</span>
+                            {isExpiringSoon && <span className="pill amber">{t('Expires soon')}</span>}
+                        </>
                     ) : needsReconnect ? (
                         <span className="pill amber">{t('Reconnect required')}</span>
                     ) : conn ? (
@@ -149,6 +156,7 @@ export default function ZernioMessengerCard({ messengerOauth = null, zernio = nu
                         <div className="b">{conn.display_name || t('Facebook Page')}</div>
                         <div className="sm mut">
                             {conn.page_id ? `${t('Page ID')}: ${conn.page_id}` : ''}
+                            {conn.token_expires_at_label ? `${conn.page_id ? ' · ' : ''}${t('Token expires')}: ${conn.token_expires_at_label}` : ''}
                             {conn.delete_after_at ? ` · ${t('Scheduled removal after 7-day grace window')}` : ''}
                         </div>
                     </div>

@@ -49,10 +49,44 @@ class ChannelConnection extends Model
         return $token ? substr($token, -4) : null;
     }
 
-    /** A disconnected row keeps its ids for reconnect prefill but must never route or send. */
+    /** Resolve token expiry timestamp from column or meta fallback. */
+    public function effectiveTokenExpiresAt(): ?\Carbon\CarbonInterface
+    {
+        if ($this->token_expires_at instanceof \Carbon\CarbonInterface) {
+            return $this->token_expires_at;
+        }
+        $metaExp = ($this->meta ?? [])['token_expires_at'] ?? (($this->meta ?? [])['expires_at'] ?? null);
+        if (is_string($metaExp) && trim($metaExp) !== '') {
+            try {
+                return \Carbon\Carbon::parse($metaExp);
+            } catch (\Throwable) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /** True when the stored token expiry timestamp has already passed. */
+    public function isTokenExpired(): bool
+    {
+        $exp = $this->effectiveTokenExpiresAt();
+
+        return $exp !== null && $exp->isPast();
+    }
+
+    /** True when the token is still valid but expires within $days days. */
+    public function isTokenExpiringSoon(int $days = 7): bool
+    {
+        $exp = $this->effectiveTokenExpiresAt();
+
+        return $exp !== null && ! $exp->isPast() && $exp->lte(now()->addDays($days));
+    }
+
+    /** A disconnected or expired row keeps its ids for reconnect prefill but must never route or send. */
     public function isLive(): bool
     {
-        return $this->status !== 'disconnected';
+        return $this->status !== 'disconnected' && ! $this->isTokenExpired();
     }
 
     /**

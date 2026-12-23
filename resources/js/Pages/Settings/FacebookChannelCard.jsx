@@ -102,7 +102,9 @@ export default function FacebookChannelCard({ conn, webhook, readOnly = false })
     const [appId, setAppId] = useState(conn?.app_id || '');
     const [appSecret, setAppSecret] = useState('');
     const [checkMsg, setCheckMsg] = useState('');
-    const broken = conn?.status === 'error';
+    const isExpired = Boolean(conn?.is_expired || conn?.status === 'expired');
+    const isExpiringSoon = Boolean(conn?.is_expiring_soon);
+    const broken = conn?.status === 'error' || isExpired;
 
     const find = async () => {
         setErr(''); setFound(null); setPicked(null);
@@ -246,7 +248,12 @@ export default function FacebookChannelCard({ conn, webhook, readOnly = false })
                     {checkMsg ? <span style={{ fontSize: 12.5 }}>{checkMsg}</span> : null}
                     <Link href="/help/facebook-setup" className="btn">{t('Setup Guide')}</Link>
                     {conn && !readOnly ? <button type="button" className="btn" onClick={check}>{t('Test connection')}</button> : null}
-                    {conn ? (broken ? <span className="pill red">{t('Not working')}</span> : <span className="pill green">{t('Connected')}</span>) : <span className="pill amber">{t('Not connected')}</span>}
+                    {conn ? (isExpired ? <span className="pill red">{t('Expired — reconnect needed')}</span> : broken ? <span className="pill red">{t('Not working')}</span> : (
+                        <>
+                            <span className="pill green">{t('Connected')}</span>
+                            {isExpiringSoon && <span className="pill amber">{t('Expires soon')}</span>}
+                        </>
+                    )) : <span className="pill amber">{t('Not connected')}</span>}
                 </span>
             </div>
             <div className="card-sub">{t('Paste only your Page token - we will show your Page from Meta and you confirm it. Messages and comments will come to your Inbox, and AI replies will go out from here.')}</div>
@@ -259,6 +266,7 @@ export default function FacebookChannelCard({ conn, webhook, readOnly = false })
                     {broken && conn.last_error ? <div className="sm" style={{ color: 'var(--bad)', marginBottom: 8 }}>{t('Not working')} - {t('Meta said:')} {conn.last_error}</div> : null}
                     <div className="sm mut" style={{ marginBottom: 8 }}>
                         {conn.token_set ? `${t('Token saved')}${conn.token_last4 ? ` (••••${conn.token_last4})` : ''}` : t('Not saved yet')}
+                        {conn.token_expires_at_label ? ` · ${t('Token expires')}: ${conn.token_expires_at_label}` : ''}
                         {conn.last_checked_at ? ` · ${t('Last checked')} ${conn.last_checked_at}` : ''}
                     </div>
                 </>
