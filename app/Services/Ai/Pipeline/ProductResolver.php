@@ -221,18 +221,12 @@ class ProductResolver
         }
 
         // 4a. Recent conversation messages scan (last 6 messages within 60 min, newest first).
-        //     Ensures a newly discussed product (e.g. "wallet er dam koto?") ALWAYS takes
-        //     precedence over stale conversation_summaries even if focus wasn't stamped yet.
-        $recentMsgPid = $this->resolveFromRecentMessages($businessId, $conversation, $products);
-        if ($recentMsgPid !== null) {
-            return [
-                'resolved_product_id' => $recentMsgPid,
-                'candidate_product_ids' => [$recentMsgPid],
-                'source' => 'recent_message_focus',
-                'needs_clarification' => false,
-                'explicit_match_found' => false,
-                'scores' => [$recentMsgPid => 0.78],
-            ];
+        //     Ensures newly discussed product(s) ALWAYS take precedence over stale conversation_summaries.
+        //     If a recent message discusses 2+ products (multi-item order), return all of them as candidates
+        //     instead of collapsing focus onto a single item!
+        $recentMsgRes = $this->resolveFromRecentMessages($businessId, $conversation, $products);
+        if ($recentMsgRes !== null) {
+            return $recentMsgRes;
         }
 
         // 4b. Summary / open-order fallback when customer uses anaphora or order/variant follow-up
@@ -602,14 +596,17 @@ class ProductResolver
     }
 
     /**
-     * Scan the most recent messages (within RECENT_FOCUS_MINUTES, newest first) for an
-     * unambiguous product mention so stale conversation summaries can never hijack a newer product.
-     * If a newer message mentions an ambiguous set of products (e.g. two Cotton Panjabi items),
-     * stop immediately instead of jumping backwards to an older product.
+     * Scan the most recent messages (within RECENT_FOCUS_MINUTES, newest first) for
+     * product mentions so stale conversation summaries can never hijack a newer product.
+     * - If a recent message matches 1 clear product -> return `recent_message_focus`.
+     * - If a recent message matches 2+ distinct products (e.g. a multi-product cart summary) ->
+     *   return ALL of them as `candidate_product_ids` (`recent_multi_product`) so live prices
+     *   for every item in the cart are pre-fetched instead of collapsing onto one product!
      *
      * @param  Collection<int, Product>  $products
+     * @return ?array{resolved_product_id: ?int, candidate_product_ids: list<int>, source: string, needs_clarification: bool, explicit_match_found: bool, scores: array<int, float>}
      */
-    private function resolveFromRecentMessages(int $businessId, Conversation $conversation, Collection $products): ?int
+    private function resolveFromRecentMessages(int $businessId, Conversation $conversation, Collection $products): ?array
     {
         if (! SchemaGuard::hasTable('chat_messages')) {
             return null;
@@ -631,15 +628,43 @@ class ProductResolver
             if ($scored === []) {
                 continue;
             }
+            // If 2+ distinct products scored strongly (>= 0.65) in this message, preserve ALL of them
+            // (e.g. "Silk Saree 3400, T-Shirt Pack 899, Cotton Panjabi - White 1250")!
+            $strongIds = [];
+            $scoreMap = [];
+            foreach (array_slice($scored, 0, 5) as $row) {
+                if ($row['score'] >= 0.65) {
+                    $strongIds[] = (int) $row['id'];
+                    $scoreMap[(int) $row['id']] = round($row['score'], 4);
+                }
+            }
+            if (count($strongIds) >= 2) {
+                return [
+                    'resolved_product_id' => null,
+                    'candidate_product_ids' => $strongIds,
+                    'source' => 'recent_multi_product',
+                    'needs_clarification' => false,
+                    'explicit_match_found' => false,
+                    'scores' => $scoreMap,
+                ];
+            }
+
             $topScore = $scored[0]['score'];
             $close = [];
             foreach ($scored as $row) {
                 if (($topScore - $row['score']) <= self::AMBIGUITY_MARGIN) {
-                    $close[] = $row['id'];
+                    $close[] = (int) $row['id'];
                 }
             }
             if (count($close) === 1) {
-                return (int) $close[0];
+                return [
+                    'resolved_product_id' => $close[0],
+                    'candidate_product_ids' => [$close[0]],
+                    'source' => 'recent_message_focus',
+                    'needs_clarification' => false,
+                    'explicit_match_found' => false,
+                    'scores' => [$close[0] => 0.78],
+                ];
             }
 
             // Newer message had an ambiguous product mention -> stop scanning older messages.

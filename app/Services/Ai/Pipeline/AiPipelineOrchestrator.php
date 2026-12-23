@@ -995,19 +995,34 @@ class AiPipelineOrchestrator
         $candidateIds = array_map('intval', (array) ($productResolution['candidate_product_ids'] ?? []));
 
         $needsProduct = array_intersect($intents, ['price', 'stock', 'size_color', 'place_order', 'bargain', 'authenticity', 'collect_info']) !== [];
+        $fetchedProductIds = [];
         if ($primaryProductId === null && $candidateIds !== [] && $needsProduct) {
             foreach (array_slice($candidateIds, 0, 5) as $cid) {
                 $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $cid]);
+                $fetchedProductIds[] = $cid;
             }
         }
 
         if ($primaryProductId !== null && $needsProduct) {
             $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $primaryProductId]);
+            $fetchedProductIds[] = $primaryProductId;
             $traces[] = $this->tools->execute('CheckStockTool', $biz, [
                 'product_id' => $primaryProductId,
                 'variant' => trim(implode(' ', array_filter([$entities['size'] ?? null, $entities['color'] ?? null]))),
                 'quantity' => is_numeric($entities['quantity'] ?? null) ? max(1, (int) $entities['quantity']) : 1,
             ]);
+        }
+
+        // Also pre-fetch live details for EVERY item in an active multi-item ai_order_draft so follow-up
+        // turns ("sob miliye dam koto?", "confirm koren") ALWAYS have every cart item's price grounded!
+        $openDraft = is_array(($conv->state_data ?? [])['ai_order_draft'] ?? null) ? ($conv->state_data ?? [])['ai_order_draft'] : null;
+        $draftItems = is_array($openDraft['items'] ?? null) ? $openDraft['items'] : [];
+        foreach (array_slice($draftItems, 0, 6) as $di) {
+            $dpid = (int) ($di['product_id'] ?? 0);
+            if ($dpid > 0 && ! in_array($dpid, $fetchedProductIds, true)) {
+                $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $dpid]);
+                $fetchedProductIds[] = $dpid;
+            }
         }
 
         $isBargain = in_array('bargain', $intents, true);
@@ -1028,9 +1043,9 @@ class AiPipelineOrchestrator
             ]);
         }
 
-        if (array_intersect($intents, ['delivery', 'place_order', 'payment']) !== []) {
+        if ($openDraft !== null || array_intersect($intents, ['delivery', 'place_order', 'payment']) !== []) {
             $traces[] = $this->tools->execute('GetDeliveryInfoTool', $biz, [
-                'area' => (string) ($entities['area'] ?? $entities['address'] ?? ''),
+                'area' => (string) ($entities['area'] ?? $entities['address'] ?? $openDraft['customer_address'] ?? $conv->customer_address ?? ''),
             ]);
         }
 

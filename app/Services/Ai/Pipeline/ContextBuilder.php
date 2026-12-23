@@ -169,6 +169,7 @@ class ContextBuilder
         $state = (array) ($conversation->state_data ?? []);
         $draftState = array_filter([
             'active_product_id' => $conversation->product_id ? (int) $conversation->product_id : null,
+            'ai_order_draft' => $state['ai_order_draft'] ?? null,
             'collect' => $state['collect'] ?? null,
             'pending_summary' => $state['pending_summary'] ?? null,
             'negotiation' => $conversation->neg_offer !== null ? [

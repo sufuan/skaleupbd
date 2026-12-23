@@ -163,7 +163,8 @@ class ReplyGenerator
                 // Auto-fill CreateOrderDraftTool fields from verified understanding entities when LLM omits them
                 if ($toolName === 'CreateOrderDraftTool') {
                     $entities = is_array($understanding['entities'] ?? null) ? $understanding['entities'] : [];
-                    if (empty($args['items']) && empty($args['add_items']) && empty($args['product_id']) && ! empty($understanding['resolved_product_id'])) {
+                    $hasSavedDraftCart = ! empty(($conversation->state_data ?? [])['ai_order_draft']['items']);
+                    if (empty($args['items']) && empty($args['add_items']) && empty($args['product_id']) && ! $hasSavedDraftCart && ! empty($understanding['resolved_product_id'])) {
                         $args['product_id'] = (int) $understanding['resolved_product_id'];
                     }
                     if (empty($args['customer_phone']) && empty($args['phone']) && empty($args['mobile']) && ! empty($entities['phone'])) {
