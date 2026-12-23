@@ -841,6 +841,7 @@ class MessagesController extends Controller
         }
         $q = trim((string) $request->query('q', ''));
         $rows = Product::when(! $adminAll || $biz > 0, fn ($query) => $query->where('business_id', $biz))
+            ->when(\App\Services\Ai\SchemaGuard::hasColumn('products', 'is_active'), fn ($query) => $query->where('is_active', true))
             ->when($q !== '', function ($query) use ($q) {
                 $like = '%'.$q.'%';
                 $query->where(function ($sub) use ($like) {
