@@ -63,46 +63,107 @@ class SendZernioMessageJob implements ShouldQueue
             : null;
 
         if (! $conn) {
-            $this->markFailed($msg, 'No active Zernio connection for this conversation');
+            $this->markFailed($msg, 'No active channel connection for this conversation');
 
             return;
         }
 
+        $isTikTok = strtolower((string) $conv->channel) === 'tiktok';
+
+        // Step 4: TikTok kill switches (force_legacy_all, ai_panic, per-seller tiktok_enabled)
+        if ($isTikTok && ! $this->isHumanReply) {
+            $sellerAi = app(\App\Services\Ai\SellerAiSettingsService::class);
+            if ($sellerAi->isForceLegacyAll()) {
+                $this->markFailed($msg, 'blocked_by_force_legacy_all', $conv, true);
+
+                return;
+            }
+            $globalAuto = (array) app(\App\Services\SettingsService::class)->get('ai.autonomy', []);
+            if (! empty($globalAuto['panic'])) {
+                $this->markFailed($msg, 'blocked_by_ai_panic', $conv, true);
+
+                return;
+            }
+            if (\App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'tiktok_enabled')) {
+                $ttOn = (bool) \App\Models\SellerSetting::where('business_id', (int) $conv->business_id)->value('tiktok_enabled');
+                if (! $ttOn) {
+                    $this->markFailed($msg, 'tiktok_disabled', $conv, true);
+
+                    return;
+                }
+            }
+        }
+
+        // Simulation allowlist guard for real TikTok sends (never sends to non-allowlisted users on simulation)
+        if ($isTikTok && app()->environment('simulation')) {
+            $allowlist = (array) config('tiktok.simulation_allowlist', []);
+            $cands = array_filter([
+                strtolower(ltrim((string) $conv->external_id, '@')),
+                strtolower(ltrim((string) $conv->customer_name, '@')),
+                strtolower(ltrim((string) (($conv->state_data ?? [])['tiktok_username'] ?? ''), '@')),
+            ]);
+            $allowed = false;
+            foreach ($cands as $cand) {
+                if ($cand !== '' && in_array($cand, $allowlist, true)) {
+                    $allowed = true;
+                    break;
+                }
+            }
+            if (! $allowed) {
+                $this->markFailed($msg, 'blocked_by_simulation_allowlist', $conv, true);
+
+                return;
+            }
+        }
+
         $decision = $windowGuard->check($conv, $this->isHumanReply);
         if (! $decision->allowed) {
-            $this->markFailed($msg, $windowGuard->blockMessage($decision));
+            $errText = $windowGuard->blockMessage($decision);
+            $this->markFailed($msg, $errText, $conv, $isTikTok, $decision->reason);
 
             return;
         }
 
         $state = (array) ($conv->state_data ?? []);
         $zernioConvId = (string) ($state['zernio_conversation_id'] ?? '');
-        $body = [
-            'accountId' => (string) $conn->external_id,
-            'message' => (string) $msg->body,
-        ];
-        if ($zernioConvId !== '') {
-            $body['conversationId'] = $zernioConvId;
-        } elseif ((string) $conv->external_id !== '') {
-            $body['platformConversationId'] = (string) $conv->external_id;
-        } else {
-            $this->markFailed($msg, 'No Zernio conversation id on this thread yet');
-
-            return;
-        }
-
-        if ($decision->messageTag !== null) {
-            $body['messageTag'] = $decision->messageTag;
-        }
-
         $eventId = (string) ($state['zernio_last_event_id'] ?? '');
         $idempotencyKey = ($eventId !== '' ? substr($eventId, 0, 180) : 'scalenow-ai').'-'.$msg->id;
 
-        $res = $client->sendMessage($body, $idempotencyKey);
+        if ($isTikTok) {
+            if ($zernioConvId === '') {
+                $this->markFailed($msg, 'No conversation id on this TikTok thread yet', $conv, true, 'missing_conversation_id');
+
+                return;
+            }
+            $metaIn = (array) ($msg->meta ?? []);
+            $imgUrl = ! empty($metaIn['tiktok_image_url']) ? (string) $metaIn['tiktok_image_url'] : null;
+            $textBody = $imgUrl !== null ? null : (string) $msg->body;
+            $res = $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, $textBody, $imgUrl, $idempotencyKey);
+        } else {
+            $body = [
+                'accountId' => (string) $conn->external_id,
+                'message' => (string) $msg->body,
+            ];
+            if ($zernioConvId !== '') {
+                $body['conversationId'] = $zernioConvId;
+            } elseif ((string) $conv->external_id !== '') {
+                $body['platformConversationId'] = (string) $conv->external_id;
+            } else {
+                $this->markFailed($msg, 'No conversation id on this thread yet');
+
+                return;
+            }
+
+            if ($decision->messageTag !== null) {
+                $body['messageTag'] = $decision->messageTag;
+            }
+
+            $res = $client->sendMessage($body, $idempotencyKey);
+        }
+
         if ($res['ok']) {
             $meta = (array) ($msg->meta ?? []);
-            $meta['send_status'] = 'delivered_to_zernio';
-            $meta['transport'] = 'zernio';
+            $meta['send_status'] = 'sent';
             unset($meta['send_error']);
             $msg->meta = $meta;
             $msg->delivery_status = 'sent';
@@ -112,12 +173,35 @@ class SendZernioMessageJob implements ShouldQueue
             }
             $msg->save();
 
+            if ($isTikTok && \App\Services\Ai\SchemaGuard::hasTable('tiktok_send_log')) {
+                \App\Models\TikTokSendLog::create([
+                    'business_id' => (int) $conv->business_id,
+                    'conversation_id' => (int) $conv->id,
+                    'chat_message_id' => (int) $msg->id,
+                    'direction' => 'out',
+                    'sent_at' => now(),
+                    'anchor_inbound_at' => $conv->last_inbound_at,
+                    'source' => $this->isHumanReply ? 'human' : 'ai',
+                    'zernio_message_id' => $sentId !== '' ? $sentId : null,
+                    'outcome' => 'sent',
+                ]);
+            }
+
             return;
         }
 
         // Terminal failure (e.g. 402 billing_blocked or 4xx): record cleanly and do not retry.
         if (! $res['retryable']) {
-            $this->markFailed($msg, (string) ($res['error'] ?? 'Zernio send rejected'));
+            if ($isTikTok) {
+                $mapped = \App\Services\Zernio\TikTokErrorMapper::map(
+                    (string) ($res['error_code'] ?? ''),
+                    (int) ($res['status'] ?? 0),
+                    (string) ($res['error'] ?? '')
+                );
+                $this->markFailed($msg, $mapped['seller_message_bn'], $conv, true, $mapped['reason_code']);
+            } else {
+                $this->markFailed($msg, (string) ($res['error'] ?? 'Message send rejected'));
+            }
 
             return;
         }
@@ -130,22 +214,55 @@ class SendZernioMessageJob implements ShouldQueue
             return;
         }
 
-        $this->markFailed($msg, (string) ($res['error'] ?? 'Zernio send failed after retries'));
+        $this->markFailed($msg, (string) ($res['error'] ?? 'Message send failed after retries'), $conv, $isTikTok, (string) ($res['error_code'] ?? 'retries_exhausted'));
     }
 
-    private function markFailed(ChatMessage $msg, string $error): void
-    {
+    private function markFailed(
+        ChatMessage $msg,
+        string $error,
+        ?Conversation $conv = null,
+        bool $createTikTokHandoff = false,
+        ?string $reasonCode = null,
+    ): void {
+        $cleanErr = trim((string) preg_replace('/zernio/i', 'Channel', $error));
         $meta = (array) ($msg->meta ?? []);
         $meta['send_status'] = 'failed';
-        $meta['send_error'] = substr($error, 0, 240);
-        $meta['transport'] = 'zernio';
+        $meta['send_error'] = substr($cleanErr, 0, 240);
+        if ($reasonCode !== null) {
+            $meta['reason_code'] = $reasonCode;
+        }
         $msg->meta = $meta;
         $msg->delivery_status = 'failed';
         $msg->save();
 
+        if ($createTikTokHandoff && $conv !== null) {
+            if (\App\Services\Ai\SchemaGuard::hasTable('tiktok_send_log')) {
+                \App\Models\TikTokSendLog::create([
+                    'business_id' => (int) $conv->business_id,
+                    'conversation_id' => (int) $conv->id,
+                    'chat_message_id' => (int) $msg->id,
+                    'direction' => 'out',
+                    'sent_at' => now(),
+                    'anchor_inbound_at' => $conv->last_inbound_at,
+                    'source' => $this->isHumanReply ? 'human' : 'ai',
+                    'outcome' => 'blocked',
+                    'error_code' => $reasonCode ?? 'send_failed',
+                ]);
+            }
+            if (\App\Services\Ai\SchemaGuard::hasTable('handoffs')) {
+                app(\App\Services\Ai\Pipeline\HandoffService::class)->openOrTouch(
+                    $conv,
+                    $reasonCode ?? 'tiktok_send_blocked',
+                    'normal',
+                    null,
+                );
+            }
+        }
+
         Log::warning('SendZernioMessageJob failed', [
             'message_id' => $msg->id,
             'business_id' => $msg->business_id,
+            'reason_code' => $reasonCode,
         ]);
     }
 }

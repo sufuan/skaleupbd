@@ -21,6 +21,10 @@ class WindowGuard
     {
         $clock = $now ?? now();
 
+        if (strtolower((string) $conversation->channel) === 'tiktok') {
+            return $this->checkTikTok($conversation, $isHumanReply, $clock);
+        }
+
         $expiresAt = $this->resolveWindowExpiry($conversation);
 
         // Legacy compatibility: if a thread has neither last_inbound_at nor
@@ -67,6 +71,93 @@ class WindowGuard
 
     public function blockMessage(WindowDecision $decision): string
     {
+        if (in_array($decision->reason, [
+            'no_customer_message',
+            'window_expired',
+            'send_cap_reached',
+            'no_advanced_access',
+            'wrong_connection_type',
+            'billing_blocked',
+            'allowance_exceeded',
+        ], true)) {
+            return TikTokErrorMapper::map($decision->reason)['seller_message_bn'];
+        }
+
         return self::CLOSED_WINDOW_MESSAGE_BN;
+    }
+
+    /**
+     * Step 4: TikTok Business Messaging backend guard.
+     * Enforces: billing_blocked, connection type, access level, customer-first,
+     * 48-hour window, and 10-message cap (8 AI + 2 human reserve) silently in backend.
+     */
+    private function checkTikTok(Conversation $conversation, bool $isHumanReply, Carbon $clock): WindowDecision
+    {
+        if (app(ZernioClient::class)->isBillingBlocked()) {
+            return WindowDecision::block('billing_blocked');
+        }
+
+        if ($conversation->channel_connection_id) {
+            $conn = \App\Models\ChannelConnection::find($conversation->channel_connection_id);
+            if ($conn) {
+                $connType = strtolower((string) ($conn->tiktok_connection_type ?? ''));
+                if ($connType === 'developer_app') {
+                    return WindowDecision::block('wrong_connection_type');
+                }
+                $access = strtolower((string) ($conn->tiktok_access_level ?? ''));
+                if (in_array($access, ['standard', 'personal_account'], true)) {
+                    return WindowDecision::block('no_advanced_access');
+                }
+            }
+        }
+
+        // Customer-first check: resolve latest inbound anchor timestamp
+        $anchor = $conversation->last_inbound_at
+            ? Carbon::parse($conversation->last_inbound_at)
+            : null;
+        if ($anchor === null) {
+            $lastIn = \App\Models\ChatMessage::where('conversation_id', $conversation->id)
+                ->where('direction', 'in')
+                ->latest('created_at')
+                ->value('created_at');
+            $anchor = $lastIn ? Carbon::parse($lastIn) : null;
+        }
+        if ($anchor === null) {
+            return WindowDecision::block('no_customer_message');
+        }
+
+        $windowHours = max(1, (int) config('tiktok.window_hours', 48));
+        $expiresAt = $anchor->copy()->addHours($windowHours);
+        if ($clock->gte($expiresAt)) {
+            return WindowDecision::block('window_expired', $expiresAt);
+        }
+
+        // Outbound cap since latest inbound anchor: 8 for AI (reserves 2 for humans), 10 total.
+        $maxCap = $isHumanReply
+            ? max(1, (int) config('tiktok.max_outbound_per_window', 10))
+            : max(1, (int) config('tiktok.ai_max_outbound_per_window', 8));
+
+        $sentCount = 0;
+        if (\App\Services\Ai\SchemaGuard::hasTable('tiktok_send_log')) {
+            $sentCount = \App\Models\TikTokSendLog::where('conversation_id', $conversation->id)
+                ->where('direction', 'out')
+                ->whereIn('outcome', ['sent', 'delivered', 'read'])
+                ->where('sent_at', '>=', $anchor)
+                ->count();
+        }
+        // Also take max with chat_messages count in case a send occurred without send_log row
+        $msgCount = \App\Models\ChatMessage::where('conversation_id', $conversation->id)
+            ->where('direction', 'out')
+            ->where('status', 'sent')
+            ->whereIn('delivery_status', ['sent', 'delivered', 'read'])
+            ->where('created_at', '>=', $anchor)
+            ->count();
+        $sentCount = max($sentCount, $msgCount);
+
+        if ($sentCount >= $maxCap) {
+            return WindowDecision::block('send_cap_reached', $expiresAt);
+        }
+
+        return WindowDecision::allow('within_tiktok_48h_window', null, $expiresAt);
     }
 }

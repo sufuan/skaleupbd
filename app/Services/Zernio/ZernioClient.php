@@ -93,13 +93,68 @@ class ZernioClient
     }
 
     /**
-     * Convenience wrapper for v2 DM send used by SendZernioMessageJob.
+     * Convenience wrapper for v2 DM send used by SendZernioMessageJob (Messenger).
      *
      * @return array{ok: bool, status: int, data: array<string, mixed>, error: ?string, error_code: ?string, retryable: bool}
      */
     public function sendMessage(array $body, string $idempotencyKey): array
     {
         return $this->post('/messages', $body, $idempotencyKey, true);
+    }
+
+    /**
+     * Step 4: TikTok DM reply adapter via Zernio v1 Inbox API.
+     * Enforces TikTok's strict rule: text-only OR single image, NEVER both.
+     *
+     * @return array{ok: bool, status: int, data: array<string, mixed>, error: ?string, error_code: ?string, retryable: bool}
+     */
+    public function sendTikTokMessage(
+        string $conversationId,
+        string $accountId,
+        ?string $text,
+        ?string $imageUrl,
+        string $idempotencyKey,
+    ): array {
+        $cleanText = trim((string) ($text ?? ''));
+        $cleanImg = trim((string) ($imageUrl ?? ''));
+
+        if ($cleanText !== '' && $cleanImg !== '') {
+            return [
+                'ok' => false,
+                'status' => 400,
+                'data' => [],
+                'error' => 'TikTok messages must be either text-only or a single image, never both.',
+                'error_code' => 'text_and_image_forbidden',
+                'retryable' => false,
+            ];
+        }
+
+        if ($cleanText === '' && $cleanImg === '') {
+            return [
+                'ok' => false,
+                'status' => 422,
+                'data' => [],
+                'error' => 'Empty TikTok message payload.',
+                'error_code' => 'empty_payload',
+                'retryable' => false,
+            ];
+        }
+
+        $body = ['accountId' => $accountId];
+        if ($cleanImg !== '') {
+            $body['attachmentUrl'] = $cleanImg;
+            $body['attachmentType'] = 'image';
+        } else {
+            $maxChars = max(100, (int) config('tiktok.max_text_chars', 6000));
+            $body['message'] = mb_substr($cleanText, 0, $maxChars, 'UTF-8');
+        }
+
+        return $this->post(
+            '/inbox/conversations/'.rawurlencode($conversationId).'/messages',
+            $body,
+            $idempotencyKey,
+            false
+        );
     }
 
     /**

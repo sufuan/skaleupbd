@@ -148,6 +148,12 @@ class OutboundReplySender
             if ((string) $conversation->channel === 'whatsapp' && $waSender->hasActiveAccount($biz)) {
                 $dedupeKey = ! empty($meta['dedupe_key']) ? (string) $meta['dedupe_key'] : ('ai-msg-'.$msg->id);
                 [$ok, $error] = $waSender->sendForConversation($conversation, $msg, $quickReplies, $dedupeKey);
+            } elseif ((string) $conversation->channel === 'tiktok') {
+                (new \App\Jobs\Ai\SendZernioMessageJob((int) $msg->id, false))
+                    ->handle(app(\App\Services\Zernio\ZernioClient::class), app(\App\Services\Zernio\WindowGuard::class));
+                $msg->refresh();
+                $ok = $msg->delivery_status === 'sent';
+                $error = $ok ? null : (string) (($msg->meta ?? [])['send_error'] ?? 'tiktok_send_failed');
             } elseif ($quickReplies !== [] && method_exists($this->graph, 'dispatchQuickReplies')) {
                 [$ok, $error] = $this->graph->dispatchQuickReplies($msg, $quickReplies);
             } else {

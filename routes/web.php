@@ -639,6 +639,10 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     // Step 8: Seller setup guides for WhatsApp Cloud API (Direct) and Facebook Page (Messenger).
     Route::get('/help/whatsapp-setup', [\App\Http\Controllers\ChannelSetupGuideController::class, 'whatsapp'])->name('help.whatsapp.setup');
     Route::get('/help/facebook-setup', [\App\Http\Controllers\ChannelSetupGuideController::class, 'facebook'])->name('help.facebook.setup');
+    Route::get('/help/tiktok-setup', [\App\Http\Controllers\ChannelSetupGuideController::class, 'tiktok'])->name('help.tiktok.setup');
+    Route::post('/settings/channels/tiktok/preferences', [\App\Http\Controllers\TikTokChannelController::class, 'updatePreferences'])->middleware('throttle:30,1')->name('settings.channels.tiktok.preferences');
+    Route::post('/settings/channels/tiktok/disconnect', [\App\Http\Controllers\TikTokChannelController::class, 'disconnect'])->middleware('throttle:20,1')->name('settings.channels.tiktok.disconnect');
+    Route::post('/comments/{comment}/tiktok-moderate', [\App\Http\Controllers\TikTokChannelController::class, 'moderateComment'])->middleware('throttle:30,1')->name('comments.tiktok.moderate');
     Route::patch('/settings/packages/{package}', [SettingsController::class, 'updatePackage'])->name('settings.packages.update');
     Route::delete('/settings/packages/{package}', [SettingsController::class, 'deletePackage'])->name('settings.packages.destroy');
     Route::post('/settings/pricing', [SettingsController::class, 'updatePricing'])->name('settings.pricing');
@@ -670,6 +674,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/zernio/seller/{business}', [\App\Http\Controllers\ZernioSettingsController::class, 'toggleSeller'])->middleware('throttle:30,1')->name('platform.settings.zernio.seller');
     Route::post('/admin/sellers/{business}/whatsapp-direct', [\App\Http\Controllers\WhatsAppSettingsController::class, 'adminToggleDirect'])->middleware('throttle:30,1')->name('platform.settings.whatsapp.seller');
     Route::get('/admin/settings/whatsapp/usage', [\App\Http\Controllers\WhatsAppSettingsController::class, 'adminUsage'])->middleware('throttle:30,1')->name('platform.settings.whatsapp.usage');
+    Route::post('/admin/sellers/{business}/tiktok', [\App\Http\Controllers\TikTokChannelController::class, 'adminToggle'])->middleware('throttle:30,1')->name('platform.settings.tiktok.seller');
 
     // M19 Pricing — the seller's points page + self-serve purchase flow
     Route::get('/account/status', [\App\Http\Controllers\AccountStatusController::class, 'index'])->name('account.status');

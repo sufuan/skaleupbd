@@ -418,6 +418,29 @@ class ChannelConnectionService
         $out['webhook'] = $this->webhookFor($businessId);
         $out['messenger_oauth'] = app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($businessId);
 
+        // Step 5: seller-safe TikTok status (zero account_id, zero profile_id, zero internal transport name)
+        $ttEnabled = \App\Services\Ai\SchemaGuard::hasTable('seller_settings')
+            && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'tiktok_enabled')
+            && (bool) \App\Models\SellerSetting::where('business_id', $businessId)->value('tiktok_enabled');
+        $ttAutoCmt = \App\Services\Ai\SchemaGuard::hasTable('seller_settings')
+            && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'tiktok_comment_auto_reply')
+            && (bool) \App\Models\SellerSetting::where('business_id', $businessId)->value('tiktok_comment_auto_reply');
+        $ttConn = ChannelConnection::where('business_id', $businessId)
+            ->where('channel', \App\Services\ZernioService::CHANNEL)
+            ->get()
+            ->first(fn (ChannelConnection $c) => strtolower((string) (($c->meta ?? [])['platform'] ?? '')) === 'tiktok');
+
+        $out['tiktok'] = [
+            'enabled' => $ttEnabled,
+            'comment_auto_reply' => $ttAutoCmt,
+            'connection' => $ttConn ? [
+                'is_connected' => $ttConn->status !== 'disconnected',
+                'status' => $ttConn->status,
+                'display_name' => (string) ($ttConn->display_name ?? ''),
+                'username' => (string) (($ttConn->meta ?? [])['username'] ?? ''),
+            ] : null,
+        ];
+
         return $out;
     }
 }

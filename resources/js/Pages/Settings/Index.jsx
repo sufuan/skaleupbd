@@ -3,6 +3,7 @@ import FacebookChannelCard from './FacebookChannelCard';
 import ZernioMessengerCard from './ZernioMessengerCard';
 import WhatsAppConnectCard from '../../Components/WhatsAppConnectCard';
 import WhatsAppTemplatesPanel from '../../Components/WhatsAppTemplatesPanel';
+import TikTokChannelCard from '../../Components/TikTokChannelCard';
 import ZernioSettingsCard from './ZernioSettingsCard';
 import { buildSettingsSearchIndex, searchSettingsIndex } from './settingsSearch';
 import PixelSettings from './PixelSettings';
@@ -879,6 +880,7 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
             />
             <WhatsAppConnectCard whatsappDirect={whatsappDirect} />
             <WhatsAppTemplatesPanel whatsappDirect={whatsappDirect} />
+            <TikTokChannelCard tiktok={data?.tiktok} readOnly={readOnly} />
             <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
             {!whatsappDirect?.enabled && (
                 <SellerChannelCard

@@ -40,4 +40,13 @@ class ChannelSetupGuideController extends Controller
             'channelsUrl' => '/settings?group=api&tab=channels',
         ]);
     }
+
+    public function tiktok(Request $request): Response
+    {
+        return Inertia::render('Help/TikTokSetup', [
+            'officialUrls' => (array) config('tiktok.official_urls', []),
+            'hasShop' => ShopContext::id($request) > 0,
+            'channelsUrl' => '/settings?group=api&tab=channels',
+        ]);
+    }
 }

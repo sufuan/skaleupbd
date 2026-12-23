@@ -235,6 +235,17 @@ class ContactDataDeletionService
             }
         }
 
+        // 5c. Anonymize matching comments by this author (TikTok/Facebook comment authors, orders stay untouched)
+        if ($extTargets !== [] && SchemaGuard::hasTable('comments')) {
+            $cmtQ = \App\Models\Comment::query()
+                ->when($bizIds !== [], fn ($q) => $q->whereIn('business_id', $bizIds))
+                ->whereIn('author_ref', $extTargets);
+            $summary['comments_anonymized'] = $dryRun ? $cmtQ->count() : $cmtQ->update([
+                'author_name' => 'Deleted User',
+                'body' => '[deleted]',
+            ]);
+        }
+
         // 6. Anonymize conversations & chat messages (keeping conversation rows intact for referential integrity)
         if ($convIds !== []) {
             $msgQ = ChatMessage::whereIn('conversation_id', $convIds);

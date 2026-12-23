@@ -21,13 +21,13 @@
 - [x] 3.1 Additive guarded migrations, models, `SchemaGuard`, Zernio webhook TikTok DM & comments ingest, `ai:simulate-inbound --platform=tiktok`, Inbox TikTok badge & filter
 
 ## Step 4: Outbound, TikTok Window Rules and AI Replies
-- [ ] 4.1 `TikTokSendLedger` / `WindowGuard` (48h + 10-msg cap, 8 AI + 2 human reserve), Zernio TikTok sender adapter with Idempotency-Key & 429 retry, error mapping, AI rules, kill switches, tests
+- [x] 4.1 `TikTokSendLedger` / `WindowGuard` (48h + 10-msg cap, 8 AI + 2 human reserve), Zernio TikTok sender adapter with Idempotency-Key & 429 retry, error mapping, AI rules, kill switches, tests
 
 ## Step 5: Seller Connect, Instruction Page, Admin Controls
-- [ ] 5.1 Seller TikTok connect card (zero Zernio text), `/help/tiktok-setup`, `tiktok:check-links`, admin per-seller switch & cost estimate, tests
+- [x] 5.1 Seller TikTok connect card (zero Zernio text), `/help/tiktok-setup`, `tiktok:check-links`, admin per-seller switch & cost estimate, tests
 
 ## Step 6: Comments and Moderation
-- [ ] 6.1 Comments page TikTok support, optional AI public reply (default off, no price), seller-only hide/unhide/delete/pin/like actions, context_sources, privacy deletion, tests
+- [x] 6.1 Comments page TikTok support, optional AI public reply (default off, no price), seller-only hide/unhide/delete/pin/like actions, context_sources, privacy deletion, tests
 
 ## Step 7: Evaluation and Quality Sample
 - [ ] 7.1 60+ TikTok eval cases + fixture eval + live 20-turn quality sample -> `docs/QUALITY_SAMPLE_TIKTOK.md`
