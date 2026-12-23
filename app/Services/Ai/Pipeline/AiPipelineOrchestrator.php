@@ -235,6 +235,7 @@ class AiPipelineOrchestrator
         $normStatuses = [];
         $isPaymentProof = false;
         $imageUnmatched = false;
+        $imageDescription = '';
         $voiceFailed = false;
         $matchedProductId = null;
         $contextSourceId = null;
@@ -253,6 +254,9 @@ class AiPipelineOrchestrator
             }
             if (! empty($norm['image_unmatched'])) {
                 $imageUnmatched = true;
+            }
+            if (! empty($norm['image_description'])) {
+                $imageDescription = trim($imageDescription.' '.(string) $norm['image_description']);
             }
             if (! empty($norm['voice_failed'])) {
                 $voiceFailed = true;
@@ -287,6 +291,7 @@ class AiPipelineOrchestrator
         $productResolution = $resolver->resolve($biz, $effectiveRaw, $conv, [
             'matched_product_id' => $matchedProductId,
             'image_unmatched' => $imageUnmatched,
+            'image_description' => $imageDescription,
             'context_source_id' => $contextSourceId,
             'post_unmapped' => $postUnmapped,
             'intents' => is_array($uRes['understanding']) ? (array) ($uRes['understanding']['intents'] ?? []) : [],

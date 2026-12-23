@@ -79,11 +79,20 @@ class ImageMatchService
     public function hashOf(string $relativePath): ?string
     {
         $norm = self::normalizeStoragePath($relativePath);
-        if ($norm === null || ! Storage::disk('public')->exists($norm)) {
+        if ($norm === null) {
             return null;
         }
+        if (class_exists(\finfo::class)) {
+            if (! Storage::disk('public')->exists($norm)) {
+                return null;
+            }
 
-        return $this->dHash(Storage::disk('public')->path($norm));
+            return $this->dHash(Storage::disk('public')->path($norm));
+        }
+
+        $abs = storage_path('app/public/'.ltrim($norm, '/'));
+
+        return is_file($abs) ? $this->dHash($abs) : null;
     }
 
     /** Remember this photo as a reference for the product (gallery, confirmed customer photo, post). */

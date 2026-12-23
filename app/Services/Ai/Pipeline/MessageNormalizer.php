@@ -76,6 +76,7 @@ class MessageNormalizer
         $matchedProductId = null;
         $isPaymentProof = false;
         $imageUnmatched = false;
+        $imageDescription = '';
         $voiceFailed = false;
         $voiceError = null;
         $addressCandidate = null;
@@ -157,6 +158,7 @@ class MessageNormalizer
                         $imgResult = $this->analyzeImage($biz, $conversation->id, $cachedPath, $original);
                         $matchedProductId = $imgResult['matched_product_id'];
                         $isPaymentProof = $imgResult['is_payment_proof'];
+                        $imageDescription = (string) ($imgResult['vision_text'] ?? $imgResult['description'] ?? '');
                         if ($matchedProductId === null && ! $isPaymentProof) {
                             $imageUnmatched = true;
                         }
@@ -219,6 +221,7 @@ class MessageNormalizer
             'cached_media_path' => $cachedPath,
             'matched_product_id' => $matchedProductId,
             'image_unmatched' => $imageUnmatched,
+            'image_description' => $imageDescription,
             'is_payment_proof' => $isPaymentProof,
             'voice_failed' => $voiceFailed,
             'voice_error' => $voiceError,
@@ -328,7 +331,9 @@ class MessageNormalizer
                 default => $defaultExt,
             };
             $relPath = "ai-media/{$biz}/msg-{$message->id}-".Str::random(8).".{$ext}";
-            Storage::disk('public')->put($relPath, $bytes);
+            if (! $this->writePublicMedia($relPath, $bytes)) {
+                return null;
+            }
 
             return $relPath;
         } catch (\Throwable) {
@@ -343,15 +348,15 @@ class MessageNormalizer
         if (! $budget['allowed']) {
             return ['transcript' => null, 'error' => 'budget_blocked:'.$budget['reason']];
         }
-        if (! Storage::disk('public')->exists($relPath)) {
+        $file = $this->readPublicMedia($relPath);
+        if (! $file['exists']) {
             return ['transcript' => null, 'error' => 'audio_file_missing'];
         }
-        $abs = Storage::disk('public')->path($relPath);
-        $bytes = is_file($abs) ? (string) file_get_contents($abs) : '';
+        $bytes = $file['bytes'];
         if ($bytes === '') {
             return ['transcript' => null, 'error' => 'audio_file_empty'];
         }
-        $detected = is_file($abs) ? (string) (mime_content_type($abs) ?: '') : '';
+        $detected = $this->detectFileMime($file['abs']);
         $mime = $this->normalizeAudioMime($hintMime, $detected, $relPath);
         $res = $this->llm->transcribeAudio(
             new LLMRequest(
@@ -413,12 +418,13 @@ class MessageNormalizer
         };
     }
 
-    /** @return array{matched_product_id: ?int, description: string, is_payment_proof: bool} */
+    /** @return array{matched_product_id: ?int, description: string, vision_text: string, is_payment_proof: bool} */
     private function analyzeImage(int $biz, int $conversationId, string $relPath, string $caption): array
     {
         $matchedProductId = null;
         $isPaymentProof = false;
         $description = '';
+        $visionText = '';
 
         // 1. Existing zero-cost pHash matcher first.
         try {
@@ -435,15 +441,15 @@ class MessageNormalizer
 
         // 2. Vision description (if budget allows) for product traits & bKash/Nagad payment proof detection.
         $budget = $this->usage->checkBudget($biz, $conversationId);
-        if ($budget['allowed'] && Storage::disk('public')->exists($relPath)) {
-            $abs = Storage::disk('public')->path($relPath);
-            $bytes = is_file($abs) ? (string) file_get_contents($abs) : '';
+        $file = $this->readPublicMedia($relPath);
+        if ($budget['allowed'] && $file['exists']) {
+            $bytes = $file['bytes'];
             if ($bytes !== '') {
-                $mime = mime_content_type($abs) ?: 'image/jpeg';
+                $mime = $this->detectFileMime($file['abs']) ?: $this->imageMimeFromPath($relPath);
                 $res = $this->llm->describeImage(
                     new LLMRequest(
                         taskType: 'vision',
-                        prompt: 'Briefly describe what is in this customer image in 1 sentence (product type/color/style, or state PAYMENT_PROOF if it is a bKash/Nagad/Rocket/bank transfer receipt screenshot).',
+                        prompt: 'Identify the product in this customer image in 2-6 plain English keywords ONLY (color + material + item, e.g. "White Cotton Panjabi", "Red Silk Saree", "Brown Leather Wallet", "Black Wireless Earbuds", "Cotton T-Shirt"). Do not write filler phrases like "This image shows". If it is a bKash/Nagad/Rocket/bank transfer payment receipt screenshot, reply ONLY "PAYMENT_PROOF".',
                         businessId: $biz,
                         conversationId: $conversationId,
                         temperature: 0.1,
@@ -481,8 +487,79 @@ class MessageNormalizer
         return [
             'matched_product_id' => $matchedProductId,
             'description' => $description,
+            'vision_text' => $visionText,
             'is_payment_proof' => $isPaymentProof,
         ];
+    }
+
+    /**
+     * Write cached media to public storage without failing when PHP CLI lacks the fileinfo (`finfo`) extension.
+     */
+    private function writePublicMedia(string $relPath, string $bytes): bool
+    {
+        if (class_exists(\finfo::class)) {
+            try {
+                return (bool) Storage::disk('public')->put($relPath, $bytes);
+            } catch (\Throwable) {
+            }
+        }
+
+        $abs = storage_path('app/public/'.ltrim($relPath, '/'));
+        $dir = dirname($abs);
+        if (! is_dir($dir) && ! @mkdir($dir, 0755, true) && ! is_dir($dir)) {
+            return false;
+        }
+
+        return @file_put_contents($abs, $bytes) !== false;
+    }
+
+    /**
+     * Read cached media from public storage safely even when PHP CLI lacks the fileinfo (`finfo`) extension.
+     *
+     * @return array{exists: bool, abs: string, bytes: string}
+     */
+    private function readPublicMedia(string $relPath): array
+    {
+        if (class_exists(\finfo::class)) {
+            try {
+                if (Storage::disk('public')->exists($relPath)) {
+                    $abs = Storage::disk('public')->path($relPath);
+                    $bytes = is_file($abs) ? (string) file_get_contents($abs) : (string) Storage::disk('public')->get($relPath);
+
+                    return ['exists' => true, 'abs' => $abs, 'bytes' => $bytes];
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        $abs = storage_path('app/public/'.ltrim($relPath, '/'));
+        if (is_file($abs)) {
+            return ['exists' => true, 'abs' => $abs, 'bytes' => (string) file_get_contents($abs)];
+        }
+
+        return ['exists' => false, 'abs' => $abs, 'bytes' => ''];
+    }
+
+    private function detectFileMime(string $absPath): string
+    {
+        if ($absPath !== '' && is_file($absPath) && function_exists('mime_content_type') && class_exists(\finfo::class)) {
+            $m = @mime_content_type($absPath);
+            if (is_string($m) && $m !== '') {
+                return $m;
+            }
+        }
+
+        return '';
+    }
+
+    private function imageMimeFromPath(string $relPath): string
+    {
+        return match (strtolower(pathinfo($relPath, PATHINFO_EXTENSION))) {
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+            'gif' => 'image/gif',
+            default => 'image/jpeg',
+        };
     }
 
     private function looksLikePaymentProofText(string $text): bool

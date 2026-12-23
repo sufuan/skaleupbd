@@ -56,7 +56,18 @@ class WhatsAppMediaService
 
             $ext = $this->extensionFromMime($mime);
             $rel = "whatsapp-media/{$account->business_id}/".now()->format('Y-m')."/{$cleanId}.{$ext}";
-            Storage::disk('public')->put($rel, $bytes);
+            if (class_exists(\finfo::class)) {
+                Storage::disk('public')->put($rel, $bytes);
+            } else {
+                $abs = storage_path('app/public/'.ltrim($rel, '/'));
+                $dir = dirname($abs);
+                if (! is_dir($dir)) {
+                    @mkdir($dir, 0755, true);
+                }
+                if (@file_put_contents($abs, $bytes) === false) {
+                    return ['ok' => false, 'path' => null, 'mime' => $mime, 'error' => 'local_write_failed'];
+                }
+            }
 
             return ['ok' => true, 'path' => $rel, 'mime' => $mime, 'error' => null];
         } catch (\Throwable $e) {

@@ -147,7 +147,7 @@ class ProductResolver
             ];
         }
 
-        // 3. Current-turn image match / unmatched product photo.
+        // 3. Current-turn image match (pHash first, then Gemini Vision catalog matching, else unmatched).
         if (! empty($turnSignals['matched_product_id'])) {
             $pid = (int) $turnSignals['matched_product_id'];
             if ($products->contains('id', $pid)) {
@@ -158,6 +158,43 @@ class ProductResolver
                     'needs_clarification' => false,
                     'explicit_match_found' => false,
                     'scores' => [$pid => 0.95],
+                ];
+            }
+        }
+        $visionDesc = trim((string) ($turnSignals['image_description'] ?? ''));
+        if ($visionDesc !== '') {
+            $visionScored = $this->scoreCatalog($visionDesc, $products);
+            if ($visionScored !== []) {
+                $topScore = $visionScored[0]['score'];
+                $topId = $visionScored[0]['id'];
+                $close = [];
+                foreach ($visionScored as $row) {
+                    if (($topScore - $row['score']) <= self::AMBIGUITY_MARGIN) {
+                        $close[] = $row['id'];
+                    }
+                }
+                $scoreMap = [];
+                foreach (array_slice($visionScored, 0, 5) as $r) {
+                    $scoreMap[$r['id']] = round($r['score'], 4);
+                }
+                if (count($close) === 1) {
+                    return [
+                        'resolved_product_id' => $topId,
+                        'candidate_product_ids' => [$topId],
+                        'source' => 'vision_image_match',
+                        'needs_clarification' => false,
+                        'explicit_match_found' => true,
+                        'scores' => $scoreMap,
+                    ];
+                }
+
+                return [
+                    'resolved_product_id' => null,
+                    'candidate_product_ids' => array_slice($close, 0, 4),
+                    'source' => 'vision_image_ambiguous',
+                    'needs_clarification' => true,
+                    'explicit_match_found' => true,
+                    'scores' => $scoreMap,
                 ];
             }
         }
@@ -280,7 +317,7 @@ class ProductResolver
             if ($needsProd) {
                 $understanding['needs_clarification'] = true;
             }
-        } elseif ($resolvedId !== null && in_array((string) ($resolution['source'] ?? ''), ['explicit_text', 'context_source', 'recent_focus', 'recent_message_focus', 'summary_focus', 'image_match'], true)) {
+        } elseif ($resolvedId !== null && in_array((string) ($resolution['source'] ?? ''), ['explicit_text', 'context_source', 'recent_focus', 'recent_message_focus', 'summary_focus', 'image_match', 'vision_image_match'], true)) {
             // Deterministic single product resolved cleanly -> clear product-ambiguity clarification,
             // EXCEPT when the turn still needs order/customer details (place_order, collect_info, order_status).
             $intents = (array) ($understanding['intents'] ?? []);
@@ -400,6 +437,13 @@ class ProductResolver
                     }
                     $nameCoverage = $nameTokens !== [] ? ($nameHits / count($nameTokens)) : 0.0;
                     $fuzzyScore = (0.70 * $queryCoverage) + (0.30 * $nameCoverage);
+                    // When ALL meaningful tokens of the product name appear (e.g. "white cotton panjabi" inside
+                    // a longer sentence or Vision description), don't let surrounding filler words dilute the score.
+                    if ($nameTokens !== [] && $nameCoverage >= 0.90) {
+                        $fuzzyScore = max($fuzzyScore, 0.85 * $nameCoverage);
+                    } elseif ($matchedQueryTokens >= 2 && $nameCoverage >= 0.65) {
+                        $fuzzyScore = max($fuzzyScore, 0.68 * $nameCoverage);
+                    }
                     $score = max($score, $fuzzyScore);
                 }
             }

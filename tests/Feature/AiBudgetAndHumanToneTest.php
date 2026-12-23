@@ -756,4 +756,61 @@ class AiBudgetAndHumanToneTest extends TestCase
         $this->assertSame(2, \App\Models\Order::where('business_id', $biz->id)->count());
         $this->assertSame(8, app(\App\Services\TokenService::class)->balance($biz->id)); // 2nd order -> 8 points!
     }
+
+    public function test_product_resolver_matches_customer_photo_via_vision_description_and_handles_ambiguous_or_unknown_images(): void
+    {
+        $biz = Business::create(['name' => 'Vision Shop', 'public_id' => 'vis-'.uniqid()]);
+        $whitePanjabi = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi - White', 'sku' => 'CP-W', 'price' => 1250, 'stock_qty' => 10]);
+        $bluePanjabi = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi - Blue', 'sku' => 'CP-B', 'price' => 1250, 'stock_qty' => 10]);
+        $wallet = Product::create(['business_id' => $biz->id, 'name' => 'Leather Wallet', 'sku' => 'LW-V', 'price' => 650, 'stock_qty' => 5]);
+
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid_vis_1',
+            'customer_name' => 'Test Buyer',
+        ]);
+
+        $resolver = app(\App\Services\Ai\Pipeline\ProductResolver::class);
+
+        // 1. Customer sends photo of a White Cotton Panjabi + types "price"
+        $resWhite = $resolver->resolve($biz->id, 'price', $conv, [
+            'image_unmatched' => true,
+            'image_description' => 'This image shows a traditional white cotton panjabi on a hanger.',
+            'intents' => ['price'],
+        ]);
+        $this->assertSame($whitePanjabi->id, $resWhite['resolved_product_id']);
+        $this->assertSame('vision_image_match', $resWhite['source']);
+        $this->assertFalse($resWhite['needs_clarification']);
+
+        // 2. Customer sends photo of a Cotton Panjabi (no color match) + types "eta ache?" -> ambiguous candidates [white, blue]
+        $resAmb = $resolver->resolve($biz->id, 'eta ache?', $conv, [
+            'image_unmatched' => true,
+            'image_description' => 'Cotton Panjabi',
+            'intents' => ['stock'],
+        ]);
+        $this->assertNull($resAmb['resolved_product_id']);
+        $this->assertSame('vision_image_ambiguous', $resAmb['source']);
+        $this->assertTrue($resAmb['needs_clarification']);
+        $this->assertEqualsCanonicalizing([$whitePanjabi->id, $bluePanjabi->id], $resAmb['candidate_product_ids']);
+
+        // 3. Customer sends photo of a brown leather wallet with NO caption
+        $resWallet = $resolver->resolve($biz->id, '', $conv, [
+            'image_unmatched' => true,
+            'image_description' => 'Brown Leather Wallet',
+            'intents' => ['price'],
+        ]);
+        $this->assertSame($wallet->id, $resWallet['resolved_product_id']);
+        $this->assertSame('vision_image_match', $resWallet['source']);
+
+        // 4. Customer sends photo of an unrelated item (not in catalog) -> stays image_unmatched
+        $resUnknown = $resolver->resolve($biz->id, 'price', $conv, [
+            'image_unmatched' => true,
+            'image_description' => 'Red sports bicycle',
+            'intents' => ['price'],
+        ]);
+        $this->assertNull($resUnknown['resolved_product_id']);
+        $this->assertSame('image_unmatched', $resUnknown['source']);
+        $this->assertTrue($resUnknown['needs_clarification']);
+    }
 }
