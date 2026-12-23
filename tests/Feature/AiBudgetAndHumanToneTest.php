@@ -1262,4 +1262,35 @@ class AiBudgetAndHumanToneTest extends TestCase
         );
         $this->assertTrue($goodBreakdown['passed'], 'Itemized breakdown should pass: '.implode(', ', $goodBreakdown['violations']));
     }
+
+    public function test_policy_does_not_handoff_factual_order_discrepancy_question_but_still_hands_off_real_defect_complaint(): void
+    {
+        $biz = Business::create(['name' => 'Verify Shop', 'public_id' => 'vfy-'.uniqid()]);
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id, 'channel' => 'facebook', 'external_id' => 'psid_vfy_1', 'customer_name' => 'Test',
+        ]);
+        $setting = \App\Models\SellerSetting::create([
+            'business_id' => $biz->id, 'ai_pipeline_mode' => 'ai_first', 'ai_mode' => 'full_auto',
+        ]);
+        $policy = app(\App\Services\Ai\Pipeline\PolicyEngine::class);
+
+        // 1. Customer calmly/confusedly questions DB items on OB325 -> MUST generate direct DB answer, NOT handoff!
+        $verifyRes = $policy->evaluatePostUnderstanding($conv, $setting, [
+            'intents' => ['order_status', 'modify_order', 'complaint'],
+            'risk_flags' => ['complaint'],
+            'sentiment' => 'confused',
+            'entities' => ['order_id' => 'OB325'],
+        ], 'kintu OB325 e Cotton Panjabi - Blue chilo na, T-Shirt Pack (3 pcs) chilo. Database e ki Blue save hoyeche naki T-Shirt Pack?');
+        $this->assertSame('generate', $verifyRes['action']);
+
+        // 2. Real product defect/anger complaint -> STILL hands off!
+        $realComplaint = $policy->evaluatePostUnderstanding($conv, $setting, [
+            'intents' => ['complaint'],
+            'risk_flags' => ['complaint'],
+            'sentiment' => 'angry',
+            'entities' => [],
+        ], 'product ta chera chilo, baje product pathiyechen!');
+        $this->assertSame('hard_handoff', $realComplaint['action']);
+        $this->assertSame('complaint', $realComplaint['reason']);
+    }
 }

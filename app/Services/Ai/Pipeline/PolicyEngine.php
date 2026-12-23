@@ -203,7 +203,16 @@ class PolicyEngine
         if (in_array('cancel_order', $intents, true) && empty($understanding['customer_changed_mind'])) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'cancel_order', 'priority' => 'high']);
         }
-        if (in_array('complaint', $riskFlags, true) || in_array('complaint', $intents, true)) {
+        $hasDefectOrScamCue = (bool) preg_match(
+            '/\b(broken|damaged|torn|defective|fake|scam|fraud|cheat|worst|horrible|useless|missing\s+parcel|wrong\s+parcel\s+received)\b|ছেঁড়া|ভাঙা|নষ্ট|প্রতারণা|জাল|বাজে\s*পণ্য|খারাপ\s*পণ্য|ভুল\s*পণ্য\s*পাঠিয়েছেন/iu',
+            $rawCustomerText
+        );
+        $isOrderVerificationQuery = (in_array('order_status', $intents, true) || (bool) preg_match('/\b[A-Z]{1,4}\d{2,8}\b/i', $rawCustomerText))
+            && $sentiment !== 'angry'
+            && ! $hasDefectOrScamCue
+            && (bool) preg_match('/\b(database|save\s+hoyeche|chilo\s+na|check|verify|item|breakdown|hisab|mile\s+kina|invoice|ob\d+)\b|ডাটাবেস|সেভ\s*হয়েছে|ছিল\s*না|যাচাই/iu', $rawCustomerText);
+
+        if ((in_array('complaint', $riskFlags, true) || in_array('complaint', $intents, true)) && ! $isOrderVerificationQuery) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'complaint', 'priority' => 'high']);
         }
         if ($sentiment === 'angry') {

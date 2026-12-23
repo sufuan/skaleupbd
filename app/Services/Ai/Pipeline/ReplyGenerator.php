@@ -179,6 +179,16 @@ class ReplyGenerator
                     if (empty($args['items']) && empty($args['add_items']) && empty($args['product_id']) && ! $hasSavedDraftCart && ! empty($understanding['resolved_product_id'])) {
                         $args['product_id'] = (int) $understanding['resolved_product_id'];
                     }
+                    // Safety guard: NEVER allow bare `confirmed: true` to silently create an order from guessed
+                    // older products when NO open order draft exists AND the current turn did not explicitly
+                    // mention any product (prevents wrong-item orders like OB325 with Blue Panjabi instead of T-Shirt).
+                    $hasCurrentTurnProductMatch = ! empty($understanding['resolved_product_id'])
+                        || ! empty($understanding['candidate_product_ids']);
+                    $wantsConfirm = (bool) ($args['confirmed'] ?? $args['confirm'] ?? false);
+                    if ($wantsConfirm && ! $hasSavedDraftCart && ! $hasCurrentTurnProductMatch) {
+                        $args['confirmed'] = false;
+                        unset($args['confirm']);
+                    }
                     if (empty($args['customer_phone']) && empty($args['phone']) && empty($args['mobile']) && ! empty($entities['phone'])) {
                         $args['customer_phone'] = (string) $entities['phone'];
                     }
