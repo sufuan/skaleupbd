@@ -24,9 +24,9 @@
 - [x] 3.3 `WhatsAppConnectCard.jsx` in Settings > Channels + admin switch + 3-context tests + Gate L
 
 ## Step 4: Inbound (All Message Types) and Inbox
-- [ ] 4.1 `WhatsAppWebhookProcessor` + `WhatsAppMessageNormalizer` + `WhatsAppMediaService` (all types, statuses, templates, quality, opt-out)
-- [ ] 4.2 Inbox WhatsApp badge & filter + `ai:simulate-inbound --platform=whatsapp`
-- [ ] 4.3 Full inbound & 3-context tests + Gate L
+- [x] 4.1 `WhatsAppWebhookProcessor` + `WhatsAppMessageNormalizer` + `WhatsAppMediaService` (all types, statuses, templates, quality, opt-out)
+- [x] 4.2 Inbox WhatsApp badge & filter + `ai:simulate-inbound --channel=whatsapp`
+- [x] 4.3 Full inbound & 3-context tests + Gate L
 
 ## Step 5: Outbound, Window Rules and AI Replies
 - [ ] 5.1 `WhatsAppSender` + `WindowGuard` integration + AI pipeline transport + allowlist + dedupe/lock

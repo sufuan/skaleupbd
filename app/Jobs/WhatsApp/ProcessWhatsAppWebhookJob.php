@@ -4,6 +4,7 @@ namespace App\Jobs\WhatsApp;
 
 use App\Models\WebhookEvent;
 use App\Services\Ai\AiLog;
+use App\Services\WhatsApp\WhatsAppWebhookProcessor;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -11,8 +12,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Step 2 queued processor stub for direct WhatsApp Cloud API webhooks.
- * Full inbound message normalization & media caching are added in Step 4.
+ * Queued processor for direct WhatsApp Cloud API webhooks.
  */
 class ProcessWhatsAppWebhookJob implements ShouldQueue
 {
@@ -25,7 +25,7 @@ class ProcessWhatsAppWebhookJob implements ShouldQueue
 
     public function __construct(public readonly int $webhookEventId) {}
 
-    public function handle(): void
+    public function handle(WhatsAppWebhookProcessor $processor): void
     {
         $event = WebhookEvent::find($this->webhookEventId);
         if (! $event || $event->status === 'processed') {
@@ -33,6 +33,7 @@ class ProcessWhatsAppWebhookJob implements ShouldQueue
         }
 
         try {
+            $processor->process($event);
             $event->attempts = (int) $event->attempts + 1;
             $event->status = 'processed';
             $event->processed_at = now();
