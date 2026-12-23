@@ -184,8 +184,18 @@ class ZernioWebhookProcessor
 
     private function channel(array $payload, string $fallback = 'facebook'): string
     {
-        $platform = strtolower((string) ($payload['account']['platform']
-            ?? $payload['message']['platform'] ?? $payload['comment']['platform'] ?? $fallback));
+        $platform = strtolower(trim((string) ($payload['account']['platform']
+            ?? $payload['message']['platform'] ?? $payload['comment']['platform'] ?? $fallback)));
+
+        if (in_array($platform, ['messenger', 'fb'], true)) {
+            $platform = 'facebook';
+        } elseif ($platform === 'wa') {
+            $platform = 'whatsapp';
+        } elseif ($platform === 'ig') {
+            $platform = 'instagram';
+        } elseif ($platform === 'tt') {
+            $platform = 'tiktok';
+        }
 
         return in_array($platform, ['facebook', 'instagram', 'whatsapp', 'tiktok'], true) ? $platform : $fallback;
     }

@@ -128,6 +128,20 @@ class SummaryUpdater
 
         $clean = $this->sanitizeSummary($res->json);
 
+        // Preserve any staff manual edit so auto-updates NEVER silently overwrite a human summary.
+        if (! $forceRebuild && $existing && is_array($existing->summary_json_enc)) {
+            $prevEnc = $existing->summary_json_enc;
+            if (! empty($prevEnc['manual_summary'])) {
+                $clean['manual_summary'] = (string) $prevEnc['manual_summary'];
+                if (! empty($prevEnc['manual_edited_at'])) {
+                    $clean['manual_edited_at'] = (string) $prevEnc['manual_edited_at'];
+                }
+                if (! empty($prevEnc['manual_edited_by'])) {
+                    $clean['manual_edited_by'] = $prevEnc['manual_edited_by'];
+                }
+            }
+        }
+
         $saved = ConversationSummary::updateOrCreate(
             ['conversation_id' => $conversation->id],
             [

@@ -8029,8 +8029,9 @@ tr.inv-row-low td:first-child {
 .msg-pg {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
+  position: relative;
 }
 
 .msg-status-bar {
@@ -8135,6 +8136,8 @@ tr.inv-row-low td:first-child {
   cursor: pointer;
   text-align: left;
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   transition: background 0.14s ease, border-color 0.14s ease;
 }
 
@@ -8143,14 +8146,21 @@ tr.inv-row-low td:first-child {
   border-color: var(--line);
 }
 
+.msg-conv-row.is-unread {
+  background: color-mix(in srgb, var(--sn-acc-soft) 55%, transparent);
+  border-left-color: var(--sn-acc);
+}
+
 .msg-conv-row.is-sel {
   background: var(--sn-acc-soft);
   border-color: color-mix(in srgb, var(--sn-acc) 28%, var(--line));
   border-left-color: var(--sn-acc);
 }
 
-.msg-conv-row.is-unread .msg-conv-name {
-  font-weight: 800;
+.msg-conv-row.is-unread .msg-conv-name,
+.msg-conv-row.is-unread .msg-conv-snip {
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .msg-conv-top {
@@ -8190,6 +8200,15 @@ tr.inv-row-low td:first-child {
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.msg-conv-meta > * {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .msg-unread-dot {

@@ -443,6 +443,17 @@ export default function AppLayout({ children }) {
     const unread = counts.notifications_unread;
 
     useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onInboxUnread = (e) => {
+            const next = Number(e?.detail?.count);
+            if (!Number.isFinite(next)) return;
+            setLiveCounts((prev) => ({ ...(prev || {}), messages_inbox: Math.max(0, next) }));
+        };
+        window.addEventListener('scalenow:inbox-unread', onInboxUnread);
+        return () => window.removeEventListener('scalenow:inbox-unread', onInboxUnread);
+    }, []);
+
+    useEffect(() => {
         if (typeof document !== 'undefined') {
             document.documentElement.dataset.theme = theme;
         }

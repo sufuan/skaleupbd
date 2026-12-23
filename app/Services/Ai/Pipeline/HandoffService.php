@@ -99,6 +99,45 @@ class HandoffService
         }
     }
 
+    /**
+     * Inbox Phase 1 (3.5): Auto-resolve stale `voice_transcription_failed` handoffs
+     * once a subsequent transcription or AI/staff reply succeeds on this conversation.
+     */
+    public function autoResolveStaleVoiceHandoffs(Conversation $conversation, string $note = 'Auto-resolved after successful reply'): int
+    {
+        if (! SchemaGuard::hasTable('handoffs')) {
+            return 0;
+        }
+
+        $biz = (int) $conversation->business_id;
+        $updated = Handoff::forBusiness($biz)
+            ->where('conversation_id', $conversation->id)
+            ->whereIn('status', ['open', 'claimed'])
+            ->where('reason_code', 'voice_transcription_failed')
+            ->update([
+                'status' => 'resolved',
+                'resolved_at' => now(),
+                'resolution_note' => $note,
+                'updated_at' => now(),
+            ]);
+
+        if ($updated > 0) {
+            $stillOpen = Handoff::forBusiness($biz)
+                ->where('conversation_id', $conversation->id)
+                ->whereIn('status', ['open', 'claimed'])
+                ->exists();
+            if (! $stillOpen && $conversation->needs_human) {
+                $conversation->needs_human = false;
+                if (SchemaGuard::hasColumn('conversations', 'handoff_reason') && $conversation->handoff_reason === 'voice_transcription_failed') {
+                    $conversation->handoff_reason = null;
+                }
+                $conversation->save();
+            }
+        }
+
+        return $updated;
+    }
+
     public function notifyOverdue(Handoff $handoff, Conversation $conversation): void
     {
         try {

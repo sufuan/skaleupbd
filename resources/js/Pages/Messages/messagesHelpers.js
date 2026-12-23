@@ -129,7 +129,7 @@ export function formatSuccessVerdict(successRate) {
     return { tone: 'bad', key: 'High return risk' };
 }
 
-export function buildProductReplyText(product, deliveryCharge = 60, locale = 'en') {
+export function buildProductReplyText(product, deliveryCharge = 60, locale = 'en', deliveryOutside = 120) {
     if (!product) return '';
     const price = Number(product.price || 0);
     const stock = Number(product.available ?? product.stock ?? 0);
@@ -138,12 +138,12 @@ export function buildProductReplyText(product, deliveryCharge = 60, locale = 'en
         if (out) {
             return `${product.name} (${product.sku ? product.sku + ' · ' : ''}৳${price.toLocaleString('en-IN')}) — বর্তমানে স্টক শেষ। রিস্টক হলে জানিয়ে দেওয়া হবে।`;
         }
-        return `${product.name}${product.sku ? ' (' + product.sku + ')' : ''}\nদাম: ৳${price.toLocaleString('en-IN')} | স্টক: ${stock}টি আছে\nডেলিভারি চার্জ: ঢাকার ভিতরে ৳${deliveryCharge}, বাইরে ৳120\nঅর্ডার করতে আপনার নাম, ফোন নম্বর ও ঠিকানা দিন।`;
+        return `${product.name}${product.sku ? ' (' + product.sku + ')' : ''}\nদাম: ৳${price.toLocaleString('en-IN')} | স্টক: ${stock}টি আছে\nডেলিভারি চার্জ: ঢাকার ভিতরে ৳${deliveryCharge}, বাইরে ৳${deliveryOutside}\nঅর্ডার করতে আপনার নাম, ফোন নম্বর ও ঠিকানা দিন।`;
     }
     if (out) {
         return `${product.name} (${product.sku ? product.sku + ' · ' : ''}৳${price.toLocaleString('en-IN')}) is currently Out of Stock. We will notify you as soon as it restocks.`;
     }
-    return `${product.name}${product.sku ? ' (' + product.sku + ')' : ''}\nPrice: ৳${price.toLocaleString('en-IN')} | Stock: ${stock} available\nDelivery: Inside Dhaka ৳${deliveryCharge}, Outside Dhaka ৳120\nReply with your name, mobile number, and full address to confirm.`;
+    return `${product.name}${product.sku ? ' (' + product.sku + ')' : ''}\nPrice: ৳${price.toLocaleString('en-IN')} | Stock: ${stock} available\nDelivery: Inside Dhaka ৳${deliveryCharge}, Outside Dhaka ৳${deliveryOutside}\nReply with your name, mobile number, and full address to confirm.`;
 }
 
 export function getSavedReplies(product = null, deliveryCharge = 60, locale = 'en') {

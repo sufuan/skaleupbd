@@ -503,6 +503,12 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
 
     // M6 Messages
     Route::get('/messages/inbox', [\App\Http\Controllers\MessagesController::class, 'inbox'])->name('messages.inbox');
+    Route::get('/messages/inbox/poll', [\App\Http\Controllers\MessagesController::class, 'poll'])->middleware('throttle:120,1')->name('messages.inbox.poll');
+    Route::get('/messages/products/search', [\App\Http\Controllers\MessagesController::class, 'searchProducts'])->middleware('throttle:60,1')->name('messages.products.search');
+    Route::post('/messages/conversations/{conversation}/read', [\App\Http\Controllers\MessagesController::class, 'markRead'])->name('messages.conversations.read');
+    Route::post('/messages/conversations/{conversation}/product', [\App\Http\Controllers\MessagesController::class, 'setProduct'])->name('messages.conversations.product');
+    Route::post('/messages/conversations/{conversation}/send-product', [\App\Http\Controllers\MessagesController::class, 'sendProduct'])->middleware('throttle:30,1')->name('messages.conversations.sendProduct');
+    Route::post('/messages/conversations/{conversation}/summary/regenerate', [\App\Http\Controllers\MessagesController::class, 'regenerateSummary'])->middleware('throttle:15,1')->name('messages.conversations.summaryRegenerate');
     Route::get('/messages/handoffs', [\App\Http\Controllers\MessagesController::class, 'handoffs'])->name('messages.handoffs');
     Route::post('/messages/panic', [\App\Http\Controllers\MessagesController::class, 'panic'])->name('messages.panic');
     Route::post('/messages/conversations/{conversation}/reply', [\App\Http\Controllers\MessagesController::class, 'reply'])->name('messages.reply');

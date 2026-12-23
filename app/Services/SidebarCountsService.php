@@ -98,15 +98,12 @@ class SidebarCountsService
             'notifications_unread' => $user && Schema::hasTable('app_notifications') && Schema::hasColumn('app_notifications', 'business_id')
                 ? AppNotification::visibleTo($user)->whereNull('read_at')->count()
                 : 0,
-            // ONE meaning (Round 2 finding 3): the badge counts the
-            // AI drafts waiting for the seller's approval — the same
-            // figure the Inbox page calls "Drafts waiting". It used to
-            // also add unread customer messages, so the number moved
-            // for two different reasons and meant neither. Unread
-            // customer messages still show per conversation in the
-            // inbox list itself.
-            'messages_inbox' => $biz && Schema::hasTable('chat_messages')
-                ? ChatMessage::where('business_id', $biz)->whereIn('status', ['draft', 'flagged'])->count()
+            // ONE shared definition (Inbox Phase 1): count of distinct
+            // conversations that have unread customer messages (unread_count > 0).
+            // Matches the Inbox "Unread" filter 1:1; 1 customer sending 10
+            // messages still counts as 1 unread conversation.
+            'messages_inbox' => $biz && Schema::hasTable('conversations')
+                ? Conversation::where('business_id', $biz)->where('unread_count', '>', 0)->count()
                 : 0,
             'purchases_toreceive' => $biz && Schema::hasTable('purchases')
                 ? $this->afterWatermark(

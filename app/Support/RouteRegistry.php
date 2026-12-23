@@ -621,6 +621,12 @@ class RouteRegistry
 
         // ------------------------------------------------ shop: messages + comments
         'messages.inbox' => ['shop', 'messages', 'view'],
+        'messages.inbox.poll' => ['shop', 'messages', 'view'],
+        'messages.products.search' => ['shop', 'messages', 'view'],
+        'messages.conversations.read' => ['shop', 'messages', 'view'],
+        'messages.conversations.product' => ['shop', 'messages', 'edit'],
+        'messages.conversations.sendProduct' => ['shop', 'messages', 'edit'],
+        'messages.conversations.summaryRegenerate' => ['shop', 'messages', 'edit'],
         'messages.handoffs' => ['shop', 'messages', 'view'],
         'messages.reply' => ['shop', 'messages', 'edit'],
         'messages.toggleAi' => ['shop', 'messages', 'edit'],

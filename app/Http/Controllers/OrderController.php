@@ -635,6 +635,8 @@ class OrderController extends Controller
             'customer_phone' => mb_substr(trim((string) $request->query('customer_phone', '')), 0, 25),
             'customer_address' => mb_substr(trim((string) $request->query('customer_address', '')), 0, 500),
             'product_id' => $prefillProductId,
+            'delivery_charge' => is_numeric($request->query('delivery_charge')) ? max(0, (float) $request->query('delivery_charge')) : null,
+            'agreed_price' => is_numeric($request->query('agreed_price')) ? max(0, (float) $request->query('agreed_price')) : null,
         ];
 
         return Inertia::render('Orders/Create', [

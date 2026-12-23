@@ -5,12 +5,14 @@ import {
     ArrowLeft,
     Ban,
     BarChart3,
+    Bell,
     Bot,
     CheckCircle2,
     Clock,
     Inbox as InboxIcon,
     MessageSquare,
     Package,
+    RefreshCw,
     Search,
     Send,
     Settings,
@@ -20,6 +22,8 @@ import {
     Sparkles,
     User,
     UserCheck,
+    Volume2,
+    VolumeX,
     X,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
@@ -92,6 +96,37 @@ const CH = {
     instagram: { label: 'Instagram', tone: 'plum', avatar: '#be185d' },
     tiktok: { label: 'TikTok', tone: 'ink', avatar: '#111827' },
 };
+
+const ALL_CHANNEL_TABS = ['all', 'facebook', 'whatsapp', 'instagram', 'tiktok'];
+
+const AI_MODE_META = {
+    full_auto: { label: 'Full auto', tone: 'ok', banner: 'AI is on · Full auto - AI handles replies & bargaining' },
+    auto: { label: 'Auto (safe replies)', tone: 'ok', banner: 'AI is on · Auto (safe replies) - safe replies go automatically' },
+    draft: { label: 'Draft only', tone: 'warn', banner: 'AI is on · Draft only - AI writes, you send' },
+    off: { label: 'Off', tone: 'neutral', banner: 'AI is off for this channel' },
+};
+
+function playInboxChime() {
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.19);
+        setTimeout(() => { try { ctx.close(); } catch {} }, 250);
+    } catch {
+        // Browser autoplay policy may block until user interaction
+    }
+}
 
 const refreshCounts = () => window.dispatchEvent(new Event('skaleup:counts-refresh'));
 
@@ -410,9 +445,30 @@ function HandoffQueuePanel({ handoffs = [], locale = 'en' }) {
     );
 }
 
-export default function Inbox({ conversations = [], selected, handoffs = [], initialView = 'main', initialFilter = 'all', report = {}, aiMode, aiPanic, listTruncated, messengerReconnect = null }) {
+export default function Inbox({
+    conversations = [],
+    selected,
+    handoffs = [],
+    initialView = 'main',
+    initialFilter = 'all',
+    report = {},
+    aiMode,
+    aiModes = {},
+    aiPanic,
+    listTruncated,
+    hasMoreConversations = false,
+    totalFiltered = 0,
+    channelCounts: initialChannelCounts = null,
+    filterCounts: initialFilterCounts = null,
+    activeChannel = 'all',
+    activeSearch = '',
+    activeLimit = 50,
+    sidebarUnreadCount = null,
+    messengerReconnect = null,
+}) {
     const pageProps = usePage().props;
     const isPlatformAdmin = !!pageProps.auth?.user?.is_platform_admin;
+    const canDeleteContact = !!(pageProps.auth?.user?.is_owner || isPlatformAdmin || pageProps.auth?.user?.role === 'admin');
     const canCreateOrder = pageProps.auth?.permission_ticks?.orders?.edit !== undefined
         ? !!pageProps.auth.permission_ticks.orders.edit
         : true;
@@ -420,14 +476,27 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
 
     const [view, setView] = useState(initialView || 'main');
     const [statusFilter, setStatusFilter] = useState(initialFilter || 'all');
-    const [channel, setChannel] = useState('all');
-    const [search, setSearch] = useState('');
+    const [channel, setChannel] = useState(activeChannel || 'all');
+    const [search, setSearch] = useState(activeSearch || '');
+    const [liveChannelCounts, setLiveChannelCounts] = useState(initialChannelCounts);
+    const [liveFilterCounts, setLiveFilterCounts] = useState(initialFilterCounts);
     const [detailOpen, setDetailOpen] = useState(false);
     const [savedOpen, setSavedOpen] = useState(false);
+    const [savedQuery, setSavedQuery] = useState('');
+    const [productPickerOpen, setProductPickerOpen] = useState(false);
+    const [productSearch, setProductSearch] = useState('');
+    const [productResults, setProductResults] = useState([]);
+    const [productBusy, setProductBusy] = useState(false);
+    const [sendProductBusy, setSendProductBusy] = useState(false);
     const [staffNote, setStaffNote] = useState(selected?.staff_note || '');
     const [summaryEditing, setSummaryEditing] = useState(false);
     const [summaryDraft, setSummaryDraft] = useState(selected?.summary?.text || '');
     const [inspectorBusy, setInspectorBusy] = useState(false);
+    const [soundEnabled, setSoundEnabled] = useState(() => {
+        try { return localStorage.getItem('scalenow_inbox_sound') !== '0'; } catch { return true; }
+    });
+    const [notifPerm, setNotifPerm] = useState(() => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'));
+    const [liveToast, setLiveToast] = useState(null);
     const [mobilePane, setMobilePane] = useState(() => {
         if (typeof window === 'undefined') return 'list';
         const srcUrl = window.__PREVIEW_URL__ || window.location.search || '';
@@ -437,39 +506,122 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
     const composerRef = useRef(null);
     const reply = useForm({ body: '' });
 
-    const channelsPresent = useMemo(
-        () => [...new Set((conversations || []).map((c) => c.channel).filter(Boolean))],
-        [conversations],
-    );
+    useEffect(() => { setLiveChannelCounts(initialChannelCounts); }, [initialChannelCounts]);
+    useEffect(() => { setLiveFilterCounts(initialFilterCounts); }, [initialFilterCounts]);
+    useEffect(() => {
+        if (sidebarUnreadCount !== null && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('scalenow:inbox-unread', { detail: { count: sidebarUnreadCount } }));
+        }
+    }, [sidebarUnreadCount]);
 
-    const filterCounts = useMemo(
-        () => countConversationTabs(conversations, channel),
-        [conversations, channel],
-    );
+    const channelCounts = liveChannelCounts || {
+        all: conversations.length,
+        facebook: conversations.filter((c) => c.channel === 'facebook').length,
+        whatsapp: conversations.filter((c) => c.channel === 'whatsapp').length,
+        instagram: conversations.filter((c) => c.channel === 'instagram').length,
+        tiktok: conversations.filter((c) => c.channel === 'tiktok').length,
+    };
 
-    const list = useMemo(
-        () => filterConversations(conversations, { filterKey: statusFilter, channel, search }),
-        [conversations, statusFilter, channel, search],
-    );
+    const filterCounts = liveFilterCounts || countConversationTabs(conversations, channel);
+
+    const list = useMemo(() => {
+        const filtered = filterConversations(conversations, { filterKey: statusFilter, channel, search });
+        return [...filtered].sort((a, b) => (Number(b.last_message_ts || 0) - Number(a.last_message_ts || 0)) || (Number(b.id) - Number(a.id)));
+    }, [conversations, statusFilter, channel, search]);
 
     const ch = selected ? (CH[selected.channel] || CH.facebook) : null;
     const productOut = selected?.product ? isProductOutOfStock(selected.product) : false;
     const orderGate = canCreateOrderFromChat(selected?.product, canCreateOrder);
     const deliveryCharge = Number(selected?.delivery_charge ?? 60);
-    const savedReplies = useMemo(
-        () => getSavedReplies(selected?.product, deliveryCharge, locale),
-        [selected?.product, deliveryCharge, locale],
+    const deliveryInside = Number(selected?.delivery_inside ?? deliveryCharge);
+    const deliveryOutside = Number(selected?.delivery_outside ?? 120);
+    const rawSavedReplies = useMemo(
+        () => (selected?.saved_replies?.length ? selected.saved_replies : getSavedReplies(selected?.product, deliveryInside, locale)),
+        [selected?.saved_replies, selected?.product, deliveryInside, locale],
     );
+    const savedReplies = useMemo(() => {
+        const q = savedQuery.trim().toLowerCase();
+        if (!q) return rawSavedReplies;
+        return rawSavedReplies.filter((r) => `${r.label || ''} ${r.body || ''}`.toLowerCase().includes(q));
+    }, [rawSavedReplies, savedQuery]);
     const successVerdict = formatSuccessVerdict(selected?.stats?.success);
+
+    const effectiveMode = selected?.effective_ai_mode || (selected?.ai_paused ? 'off' : aiMode) || 'draft';
+    const topBannerMode = selected?.shop_channel_ai_mode || aiModes?.[channel] || aiMode || 'draft';
+    const topBannerMeta = AI_MODE_META[topBannerMode] || AI_MODE_META.draft;
+    const effectiveModeMeta = AI_MODE_META[effectiveMode] || AI_MODE_META.draft;
 
     const createOrderHref = selected
         ? '/orders/create?' + new URLSearchParams({
             customer_name: selected.customer_name || '',
             customer_phone: selected.customer_phone || '',
             customer_address: selected.customer_address || '',
+            delivery_charge: String(deliveryCharge),
             ...(selected.product ? { product_id: String(selected.product.id) } : {}),
+            ...(selected.neg_offer !== null && selected.neg_offer !== undefined ? { agreed_price: String(selected.neg_offer) } : {}),
         }).toString()
         : '/orders/create';
+
+    const toggleSound = () => {
+        setSoundEnabled((prev) => {
+            const next = !prev;
+            try { localStorage.setItem('scalenow_inbox_sound', next ? '1' : '0'); } catch {}
+            if (next) playInboxChime();
+            return next;
+        });
+    };
+
+    const requestBrowserNotif = async () => {
+        if (typeof Notification === 'undefined') return;
+        try {
+            const p = await Notification.requestPermission();
+            setNotifPerm(p);
+        } catch {}
+    };
+
+    // Debounced server-side search & channel switching (preserves open chat)
+    const searchMountedRef = useRef(false);
+    useEffect(() => {
+        if (!searchMountedRef.current) {
+            searchMountedRef.current = true;
+            return undefined;
+        }
+        const timer = setTimeout(() => {
+            router.get('/messages/inbox', {
+                ...(selected?.id ? { c: selected.id } : {}),
+                channel,
+                filter: statusFilter,
+                ...(search.trim() ? { q: search.trim() } : {}),
+                limit: activeLimit,
+            }, {
+                only: ['conversations', 'channelCounts', 'filterCounts', 'hasMoreConversations', 'totalFiltered', 'activeChannel', 'activeSearch', 'activeLimit', 'sidebarUnreadCount'],
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
+            });
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [search, channel]);
+
+    // Product picker live search
+    useEffect(() => {
+        if (!productPickerOpen) return undefined;
+        let stop = false;
+        const timer = setTimeout(async () => {
+            setProductBusy(true);
+            try {
+                const res = await fetch(`/messages/products/search?q=${encodeURIComponent(productSearch.trim())}`, {
+                    headers: { Accept: 'application/json' },
+                    credentials: 'same-origin',
+                });
+                const json = await res.json();
+                if (!stop && json?.ok) setProductResults(json.products || []);
+            } catch {} finally {
+                if (!stop) setProductBusy(false);
+            }
+        }, 180);
+        return () => { stop = true; clearTimeout(timer); };
+    }, [productPickerOpen, productSearch]);
 
     const sendReply = (e) => {
         e.preventDefault();
@@ -487,23 +639,156 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
         setTimeout(() => composerRef.current?.focus(), 20);
     };
 
+    const sendProductNow = () => {
+        if (!selected?.product || sendProductBusy) return;
+        setSendProductBusy(true);
+        router.post(`/messages/conversations/${selected.id}/send-product`, { product_id: selected.product.id }, {
+            preserveScroll: true,
+            onFinish: () => setSendProductBusy(false),
+        });
+    };
+
+    const selectProduct = (productId) => {
+        if (!selected) return;
+        setProductPickerOpen(false);
+        router.post(`/messages/conversations/${selected.id}/product`, { product_id: productId }, { preserveScroll: true });
+    };
+
+    const loadMoreConversations = () => {
+        const nextLimit = Math.min(500, Number(activeLimit || 50) + 50);
+        router.get('/messages/inbox', {
+            ...(selected?.id ? { c: selected.id } : {}),
+            channel,
+            filter: statusFilter,
+            ...(search.trim() ? { q: search.trim() } : {}),
+            limit: nextLimit,
+        }, {
+            only: ['conversations', 'hasMoreConversations', 'totalFiltered', 'activeLimit'],
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+        });
+    };
+
+    // Phase 2: Fast 3-second lightweight JSON delta polling + sound/toast/browser notification
+    // with multi-tab deduplication and reconnect catch-up (never switches open chat).
     const sendingRef = useRef(false);
     sendingRef.current = reply.processing;
     const pollingRef = useRef(false);
+    const lastInboundIdRef = useRef(0);
+    const lastSelectedMsgIdRef = useRef(
+        selected?.messages?.length ? Math.max(...selected.messages.map((m) => Number(m.id || 0))) : 0
+    );
+    const soundRef = useRef(soundEnabled);
+    soundRef.current = soundEnabled;
+    const channelRef = useRef(channel);
+    channelRef.current = channel;
+    const selectedIdRef = useRef(selected?.id || 0);
+    selectedIdRef.current = selected?.id || 0;
+
     useEffect(() => {
-        const id = setInterval(() => {
+        const maxSel = selected?.messages?.length ? Math.max(...selected.messages.map((m) => Number(m.id || 0))) : 0;
+        lastSelectedMsgIdRef.current = maxSel;
+    }, [selected?.id, selected?.messages?.length]);
+
+    useEffect(() => {
+        let bc = null;
+        try { bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('scalenow-inbox-notify') : null; } catch {}
+
+        const shouldPlaySound = (msgId) => {
+            try {
+                const key = `scalenow_inbox_played_${msgId}`;
+                if (localStorage.getItem(key)) return false;
+                localStorage.setItem(key, String(Date.now()));
+                if (bc) bc.postMessage({ played: msgId });
+                return true;
+            } catch {
+                return true;
+            }
+        };
+
+        const runPoll = async () => {
             if (pollingRef.current || sendingRef.current) return;
             pollingRef.current = true;
-            router.reload({
-                only: ['conversations', 'selected', 'handoffs', 'report'],
-                preserveState: true,
-                preserveScroll: true,
-                onFinish: () => {
-                    pollingRef.current = false;
-                },
-            });
-        }, 8000);
-        return () => clearInterval(id);
+            try {
+                const params = new URLSearchParams({
+                    channel: channelRef.current || 'all',
+                    c: String(selectedIdRef.current || 0),
+                    since_msg_id: String(lastInboundIdRef.current || 0),
+                });
+                const res = await fetch(`/messages/inbox/poll?${params.toString()}`, {
+                    headers: { Accept: 'application/json' },
+                    credentials: 'same-origin',
+                });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (!data?.ok) return;
+
+                if (data.channel_counts) setLiveChannelCounts(data.channel_counts);
+                if (data.filter_counts) setLiveFilterCounts(data.filter_counts);
+                if (typeof data.sidebar_unread_count === 'number') {
+                    window.dispatchEvent(new CustomEvent('scalenow:inbox-unread', { detail: { count: data.sidebar_unread_count } }));
+                }
+
+                const prevIn = lastInboundIdRef.current;
+                const nextIn = Number(data.latest_inbound_id || 0);
+                if (prevIn === 0) {
+                    lastInboundIdRef.current = nextIn;
+                } else if (nextIn > prevIn) {
+                    lastInboundIdRef.current = nextIn;
+                    const freshItems = Array.isArray(data.new_inbound) ? data.new_inbound : [];
+                    if (freshItems.length > 0) {
+                        const newest = freshItems[freshItems.length - 1];
+                        if (soundRef.current && shouldPlaySound(newest.id)) {
+                            playInboxChime();
+                        }
+                        setLiveToast(newest);
+                        setTimeout(() => setLiveToast((cur) => (cur?.id === newest.id ? null : cur)), 5500);
+                        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+                            try {
+                                new Notification(`${newest.customer_name} (${CH[newest.channel]?.label || newest.channel})`, {
+                                    body: newest.body || t('New message'),
+                                });
+                            } catch {}
+                        }
+                    }
+                    router.reload({
+                        only: ['conversations', 'selected', 'handoffs', 'report', 'channelCounts', 'filterCounts', 'sidebarUnreadCount'],
+                        preserveState: true,
+                        preserveScroll: true,
+                    });
+                    return;
+                }
+
+                // Also refresh open thread if a new AI/staff reply landed on it
+                const selLatest = Number(data.selected_latest_msg_id || 0);
+                if (selectedIdRef.current > 0 && selLatest > lastSelectedMsgIdRef.current) {
+                    lastSelectedMsgIdRef.current = selLatest;
+                    router.reload({
+                        only: ['conversations', 'selected', 'handoffs', 'channelCounts', 'filterCounts', 'sidebarUnreadCount'],
+                        preserveState: true,
+                        preserveScroll: true,
+                    });
+                }
+            } catch {
+                // Ignore transient network drops; reconnect handler catches up
+            } finally {
+                pollingRef.current = false;
+            }
+        };
+
+        runPoll();
+        const id = setInterval(runPoll, 3500);
+        const onWake = () => { if (!document.hidden) runPoll(); };
+        window.addEventListener('online', runPoll);
+        document.addEventListener('visibilitychange', onWake);
+
+        return () => {
+            clearInterval(id);
+            window.removeEventListener('online', runPoll);
+            document.removeEventListener('visibilitychange', onWake);
+            if (bc) try { bc.close(); } catch {}
+        };
     }, []);
 
     const prevSelRef = useRef(selected?.id ?? null);
@@ -687,21 +972,60 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                             </div>
                         )}
 
+                        {liveToast && (
+                            <div
+                                role="status"
+                                className="flex items-center justify-between gap-3 rounded-xl border border-[var(--sn-acc)] bg-[var(--card)] px-3.5 py-2 text-[12.5px] shadow-sm"
+                                style={{ marginBottom: 8 }}
+                            >
+                                <div className="min-w-0 truncate">
+                                    <strong>{liveToast.customer_name}</strong>{' '}
+                                    <span className="text-[var(--mut)]">({CH[liveToast.channel]?.label || liveToast.channel}):</span>{' '}
+                                    <span>{liveToast.body}</span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                    <Link
+                                        href={`/messages/inbox?c=${liveToast.conversation_id}`}
+                                        className="text-[12px] font-bold text-[var(--acc-ink)] hover:underline"
+                                        onClick={() => setLiveToast(null)}
+                                    >
+                                        {t('Open')}
+                                    </Link>
+                                    <button type="button" className="icon-btn !h-6 !w-6" onClick={() => setLiveToast(null)} aria-label={t('Close')}>
+                                        <X size={12} />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
                         {/* Always-visible Shop AI Status Bar */}
                         <div className="msg-status-bar">
                             <div className="msg-status-left">
                                 {aiPanic ? (
                                     <StatusBadge label={t('AI is paused - Pause all AI is on')} tone="bad" />
-                                ) : aiMode === 'auto' || aiMode === 'full_auto' ? (
-                                    <StatusBadge label={t('AI is on · Auto - safe replies go by themselves')} tone="ok" />
                                 ) : (
-                                    <StatusBadge label={t('AI is on · Draft only - AI writes, you send')} tone="warn" />
+                                    <StatusBadge label={t(topBannerMeta.banner)} tone={topBannerMeta.tone} />
                                 )}
                                 <span className="text-[12px] text-[var(--mut)]">
                                     {t('Prices & stock always come live from inventory. Nothing enters the Rule Brain without your approval.')}
                                 </span>
                             </div>
                             <div className="msg-status-right">
+                                <button
+                                    type="button"
+                                    className="sn-btn sn-btn-sm"
+                                    onClick={toggleSound}
+                                    title={soundEnabled ? t('Mute notification sound') : t('Unmute notification sound')}
+                                >
+                                    {soundEnabled ? <Volume2 size={13} aria-hidden="true" /> : <VolumeX size={13} aria-hidden="true" />}
+                                    <span>{soundEnabled ? t('Sound on') : t('Sound off')}</span>
+                                </button>
+                                {notifPerm === 'default' && (
+                                    <button type="button" className="sn-btn sn-btn-sm" onClick={requestBrowserNotif}>
+                                        <Bell size={13} aria-hidden="true" />
+                                        <span>{t('Enable notifications')}</span>
+                                    </button>
+                                )}
                                 <Link href="/settings?group=ai" className="text-[12px] font-bold text-[var(--acc-ink)] hover:underline">
                                     {t('Configure AI in Settings')}
                                 </Link>
@@ -748,24 +1072,28 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                     ))}
                                 </div>
 
-                                {channelsPresent.length > 1 && (
-                                    <div className="mb-2 flex flex-wrap gap-1.5">
-                                        {['all', ...channelsPresent].map((cKey) => (
+                                <div className="mb-2 flex flex-wrap gap-1.5" role="tablist" aria-label={t('Filter by channel')}>
+                                    {ALL_CHANNEL_TABS.map((cKey) => {
+                                        const cCount = Number(channelCounts?.[cKey] ?? 0);
+                                        return (
                                             <button
                                                 key={cKey}
                                                 type="button"
+                                                role="tab"
+                                                aria-selected={channel === cKey}
                                                 onClick={() => setChannel(cKey)}
-                                                className={`rounded-md px-2 py-0.5 text-[11px] font-bold border transition ${
+                                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold border transition ${
                                                     channel === cKey
                                                         ? 'border-[var(--sn-acc)] bg-[var(--sn-acc-soft)] text-[var(--acc-ink)]'
-                                                        : 'border-[var(--line)] bg-transparent text-[var(--mut)]'
+                                                        : 'border-[var(--line)] bg-transparent text-[var(--mut)] hover:text-[var(--ink)]'
                                                 }`}
                                             >
-                                                {cKey === 'all' ? t('All channels') : (CH[cKey]?.label || cKey)}
+                                                <span>{cKey === 'all' ? t('All channels') : (CH[cKey]?.label || cKey)}</span>
+                                                <span className="sn-num opacity-80">{cCount}</span>
                                             </button>
-                                        ))}
-                                    </div>
-                                )}
+                                        );
+                                    })}
+                                </div>
 
                                 <div className="msg-list-scroll">
                                     {list.length > 0 ? (
@@ -841,9 +1169,12 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                     )}
                                 </div>
 
-                                {listTruncated && conversations.length > 0 && (
-                                    <div className="mt-2 border-t border-[var(--line)] pt-2 text-[11.5px] text-[var(--mut)]">
-                                        {t('Showing the latest 100 conversations')}
+                                {hasMoreConversations && conversations.length > 0 && (
+                                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-[11.5px] text-[var(--mut)]">
+                                        <span>{conversations.length} / {totalFiltered || conversations.length}</span>
+                                        <button type="button" className="sn-btn sn-btn-sm" onClick={loadMoreConversations}>
+                                            {t('Load more')}
+                                        </button>
                                     </div>
                                 )}
                             </div>
@@ -869,14 +1200,16 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                             <StatusBadge
                                                 label={selected.window_open
                                                     ? (selected.window_hours_left
-                                                        ? `${t('24h window: Open')} (${selected.window_hours_left}h)`
-                                                        : t('24h window: Open'))
-                                                    : t('24h window: Closed')}
+                                                        ? `${selected.window_hours || 24}h ${t('window: Open')} (${selected.window_hours_left}h)`
+                                                        : `${selected.window_hours || 24}h ${t('window: Open')}`)
+                                                    : `${selected.window_hours || 24}h ${t('window: Closed')}`}
                                                 tone={selected.window_open ? 'ok' : 'bad'}
                                             />
                                             <StatusBadge
-                                                label={selected.ai_paused ? t('AI: Off for this chat') : t('AI: On for this chat')}
-                                                tone={selected.ai_paused ? 'warn' : 'plum'}
+                                                label={selected.ai_paused
+                                                    ? `${t('AI')}: ${t('Off')} (${t('Staff takeover')})`
+                                                    : `${t('AI')}: ${t(effectiveModeMeta.label)}`}
+                                                tone={selected.ai_paused ? 'warn' : effectiveModeMeta.tone}
                                             />
                                         </div>
 
@@ -884,9 +1217,16 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                             <Button
                                                 variant="secondary"
                                                 size="sm"
-                                                onClick={() => router.post(`/messages/conversations/${selected.id}/toggle-ai`, {}, { preserveScroll: true })}
+                                                disabled={inspectorBusy}
+                                                onClick={() => {
+                                                    setInspectorBusy(true);
+                                                    router.post(`/messages/conversations/${selected.id}/toggle-ai`, {}, {
+                                                        preserveScroll: true,
+                                                        onFinish: () => setInspectorBusy(false),
+                                                    });
+                                                }}
                                             >
-                                                {selected.ai_paused ? t('Give back to AI') : t('Take over chat')}
+                                                {selected.ai_paused ? t('Return to AI') : t('Take over chat')}
                                             </Button>
                                             <Button
                                                 variant="secondary"
@@ -916,58 +1256,128 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                         </div>
                                     </div>
 
-                                    {/* Live Inventory Product Card inside Chat */}
-                                    {selected.product && (
-                                        <div className={`msg-prod-bar ${productOut ? 'is-out' : ''}`.trim()}>
-                                            <div className="msg-prod-info">
-                                                <ProductThumb
-                                                    src={selected.product.image}
-                                                    alt={selected.product.name}
-                                                    size={40}
-                                                    statusTone={productOut ? 'bad' : Number(selected.product.available ?? selected.product.stock) <= 5 ? 'warn' : null}
-                                                />
-                                                <div className="min-w-0">
-                                                    <div className="flex flex-wrap items-center gap-1.5">
-                                                        <strong className="truncate text-[13px] text-[var(--ink)]">{selected.product.name}</strong>
-                                                        {selected.product.sku && (
-                                                            <span className="sn-mono text-[11px] text-[var(--mut)]">{selected.product.sku}</span>
-                                                        )}
-                                                    </div>
-                                                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px]">
-                                                        <span className="font-bold text-[var(--ink)]">
-                                                            {t('Live price')}: <Money value={selected.product.price} />
-                                                        </span>
-                                                        <span
-                                                            className={`font-bold sn-num ${
-                                                                productOut
-                                                                    ? 'text-[var(--bad)]'
-                                                                    : Number(selected.product.available ?? selected.product.stock) <= 5
-                                                                        ? 'text-[var(--warn)]'
-                                                                        : 'text-[var(--ok)]'
-                                                            }`}
-                                                        >
-                                                            {productOut
-                                                                ? t('Stock: 0 (Order blocked)')
-                                                                : `${t('Live stock')}: ${selected.product.available ?? selected.product.stock}`}
-                                                        </span>
-                                                        <span className="text-[var(--mut)]">
-                                                            · {t('Delivery')}: <Money value={deliveryCharge} />
-                                                        </span>
+                                    {/* Live Inventory Product Card & Manual Product Picker */}
+                                    <div className={`msg-prod-bar ${productOut ? 'is-out' : ''}`.trim()} style={{ position: 'relative' }}>
+                                        {selected.product ? (
+                                            <>
+                                                <div className="msg-prod-info">
+                                                    <ProductThumb
+                                                        src={selected.product.image}
+                                                        alt={selected.product.name}
+                                                        size={40}
+                                                        statusTone={productOut ? 'bad' : Number(selected.product.available ?? selected.product.stock) <= 5 ? 'warn' : null}
+                                                    />
+                                                    <div className="min-w-0">
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <strong className="truncate text-[13px] text-[var(--ink)]">{selected.product.name}</strong>
+                                                            {selected.product.sku && (
+                                                                <span className="sn-mono text-[11px] text-[var(--mut)]">{selected.product.sku}</span>
+                                                            )}
+                                                        </div>
+                                                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px]">
+                                                            <span className="font-bold text-[var(--ink)]">
+                                                                {t('Live price')}: <Money value={selected.product.price} />
+                                                            </span>
+                                                            <span
+                                                                className={`font-bold sn-num ${
+                                                                    productOut
+                                                                        ? 'text-[var(--bad)]'
+                                                                        : Number(selected.product.available ?? selected.product.stock) <= 5
+                                                                            ? 'text-[var(--warn)]'
+                                                                            : 'text-[var(--ok)]'
+                                                                }`}
+                                                            >
+                                                                {productOut
+                                                                    ? t('Stock: 0 (Order blocked)')
+                                                                    : `${t('Live stock')}: ${selected.product.available ?? selected.product.stock}`}
+                                                            </span>
+                                                            <span className="text-[var(--mut)]">
+                                                                · {t('Delivery')}: <Money value={deliveryCharge} />
+                                                            </span>
+                                                        </div>
                                                     </div>
                                                 </div>
-                                            </div>
-                                            <div className="msg-prod-actions">
+                                                <div className="msg-prod-actions flex items-center gap-1.5">
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        onClick={() => setProductPickerOpen((o) => !o)}
+                                                    >
+                                                        {t('Change')}
+                                                    </Button>
+                                                    <Button
+                                                        variant="secondary"
+                                                        size="sm"
+                                                        disabled={sendProductBusy}
+                                                        loading={sendProductBusy}
+                                                        onClick={sendProductNow}
+                                                    >
+                                                        <Package size={13} aria-hidden="true" />
+                                                        <span>{t('Send Product')}</span>
+                                                    </Button>
+                                                </div>
+                                            </>
+                                        ) : (
+                                            <div className="flex w-full items-center justify-between gap-2">
+                                                <span className="text-[12px] text-[var(--mut)]">
+                                                    {t('No product detected yet for this conversation.')}
+                                                </span>
                                                 <Button
                                                     variant="secondary"
                                                     size="sm"
-                                                    onClick={() => insertText(buildProductReplyText(selected.product, deliveryCharge, locale))}
+                                                    onClick={() => setProductPickerOpen((o) => !o)}
                                                 >
                                                     <Package size={13} aria-hidden="true" />
-                                                    <span>{t('Send Product')}</span>
+                                                    <span>{t('Select product')}</span>
                                                 </Button>
                                             </div>
-                                        </div>
-                                    )}
+                                        )}
+
+                                        {productPickerOpen && (
+                                            <div
+                                                role="dialog"
+                                                aria-label={t('Select product')}
+                                                className="absolute left-0 right-0 top-full z-30 mt-1 rounded-xl border border-[var(--line)] bg-[var(--card)] p-2.5 shadow-lg"
+                                            >
+                                                <div className="mb-2 flex items-center gap-2">
+                                                    <input
+                                                        type="search"
+                                                        className="sn-input !min-h-[34px] flex-1 !text-[12px]"
+                                                        placeholder={t('Search product by name or SKU...')}
+                                                        value={productSearch}
+                                                        onChange={(e) => setProductSearch(e.target.value)}
+                                                        autoFocus
+                                                    />
+                                                    <button type="button" className="icon-btn !h-7 !w-7" onClick={() => setProductPickerOpen(false)} aria-label={t('Close')}>
+                                                        <X size={13} />
+                                                    </button>
+                                                </div>
+                                                <div className="max-h-52 space-y-1 overflow-y-auto">
+                                                    {productBusy ? (
+                                                        <div className="py-3 text-center text-[12px] text-[var(--mut)]">{t('Searching...')}</div>
+                                                    ) : productResults.length === 0 ? (
+                                                        <div className="py-3 text-center text-[12px] text-[var(--mut)]">{t('No products found')}</div>
+                                                    ) : (
+                                                        productResults.map((p) => (
+                                                            <button
+                                                                key={p.id}
+                                                                type="button"
+                                                                onClick={() => selectProduct(p.id)}
+                                                                className="flex w-full items-center justify-between gap-2 rounded-lg border border-transparent px-2 py-1.5 text-left text-[12px] hover:border-[var(--line)] hover:bg-[var(--track-bg)]"
+                                                            >
+                                                                <span className="min-w-0 truncate font-semibold text-[var(--ink)]">
+                                                                    {p.name} {p.sku ? <span className="sn-mono text-[11px] text-[var(--mut)]">({p.sku})</span> : null}
+                                                                </span>
+                                                                <span className="shrink-0 sn-num font-bold text-[var(--ink)]">
+                                                                    ৳{Number(p.price).toLocaleString('en-IN')} · {t('Stock')}: {p.available}
+                                                                </span>
+                                                            </button>
+                                                        ))
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
 
                                     {!selected.window_open && (
                                         <div className="msg-window-bar" role="status">
@@ -1072,7 +1482,7 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                     <div className="msg-composer-wrap">
                                         {savedOpen && (
                                             <div className="msg-popover" role="dialog" aria-label={t('Saved replies')}>
-                                                <div className="mb-1.5 flex items-center justify-between px-1">
+                                                <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
                                                     <span className="text-[12px] font-bold text-[var(--ink)]">{t('Saved replies (one-tap insert)')}</span>
                                                     <button
                                                         type="button"
@@ -1083,17 +1493,33 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                         <X size={13} />
                                                     </button>
                                                 </div>
-                                                {savedReplies.map((sr) => (
-                                                    <button
-                                                        key={sr.id}
-                                                        type="button"
-                                                        className="msg-reply-opt"
-                                                        onClick={() => insertText(sr.body)}
-                                                    >
-                                                        <div className="text-[12.5px] font-bold text-[var(--acc-ink)]">{sr.label}</div>
-                                                        <div className="text-[12px] text-[var(--mut)] line-clamp-2">{sr.body}</div>
-                                                    </button>
-                                                ))}
+                                                <div className="mb-1.5 px-1">
+                                                    <input
+                                                        type="search"
+                                                        className="sn-input !min-h-[30px] !text-[12px]"
+                                                        placeholder={t('Search saved replies...')}
+                                                        value={savedQuery}
+                                                        onChange={(e) => setSavedQuery(e.target.value)}
+                                                    />
+                                                </div>
+                                                {savedReplies.length === 0 ? (
+                                                    <div className="px-2 py-2 text-[12px] text-[var(--mut)]">{t('No saved replies match your search.')}</div>
+                                                ) : (
+                                                    savedReplies.map((sr) => (
+                                                        <button
+                                                            key={sr.id}
+                                                            type="button"
+                                                            className="msg-reply-opt"
+                                                            onClick={() => insertText(sr.body)}
+                                                        >
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="text-[12.5px] font-bold text-[var(--acc-ink)]">{sr.label}</span>
+                                                                {sr.relevant && <span className="rounded bg-[var(--sn-acc-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--acc-ink)]">{t('Suggested')}</span>}
+                                                            </div>
+                                                            <div className="text-[12px] text-[var(--mut)] line-clamp-2">{sr.body}</div>
+                                                        </button>
+                                                    ))
+                                                )}
                                             </div>
                                         )}
 
@@ -1110,7 +1536,7 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                 <Button
                                                     variant="secondary"
                                                     size="sm"
-                                                    onClick={() => insertText(buildProductReplyText(selected.product, deliveryCharge, locale))}
+                                                    onClick={() => insertText(buildProductReplyText(selected.product, deliveryInside, locale, deliveryOutside))}
                                                 >
                                                     <Package size={13} aria-hidden="true" />
                                                     <span>{t('Insert product info')}</span>
@@ -1224,7 +1650,9 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                     </div>
 
                                     <div className="flex items-center justify-between rounded-lg border border-[var(--line)] bg-[var(--track-bg)] px-2.5 py-2 text-[12px]">
-                                        <span className="text-[var(--mut)]">{t('Delivery charge')}</span>
+                                        <span className="text-[var(--mut)]">
+                                            {t('Delivery charge')} ({selected.delivery_area === 'outside' ? t('Outside Dhaka') : t('Inside Dhaka')})
+                                        </span>
                                         <strong className="text-[var(--ink)]"><Money value={deliveryCharge} /></strong>
                                     </div>
 
@@ -1257,11 +1685,15 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                         {selected.orders && selected.orders.length > 0 ? (
                                             <div className="mt-1.5 space-y-1.5">
                                                 {selected.orders.map((o) => (
-                                                    <div key={o.invoice} className="flex items-center justify-between rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[12px]">
-                                                        <span className="sn-mono font-bold text-[var(--ink)]">{o.invoice}</span>
+                                                    <Link
+                                                        key={o.invoice}
+                                                        href={o.id ? `/orders/${o.id}` : `/orders?q=${encodeURIComponent(o.invoice)}`}
+                                                        className="flex items-center justify-between rounded-lg border border-[var(--line)] px-2.5 py-1.5 text-[12px] hover:border-[var(--sn-acc)]"
+                                                    >
+                                                        <span className="sn-mono font-bold text-[var(--acc-ink)] underline">{o.invoice}</span>
                                                         <StatusBadge label={t(o.status)} tone={o.status === 'Delivered' ? 'ok' : o.status === 'Returned' || o.status === 'Cancelled' ? 'bad' : 'info'} dot={false} />
                                                         <Money value={o.total} className="font-bold text-[var(--ink)]" />
-                                                    </div>
+                                                    </Link>
                                                 ))}
                                             </div>
                                         ) : (
@@ -1313,10 +1745,10 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                 }}
                                             >
                                                 <option value="">{t('Shop default')}</option>
-                                                <option value="off">{t('Off')}</option>
-                                                <option value="draft">{t('Draft only')}</option>
-                                                <option value="auto">{t('Auto')}</option>
                                                 <option value="full_auto">{t('Full auto')}</option>
+                                                <option value="auto">{t('Auto (safe replies)')}</option>
+                                                <option value="draft">{t('Draft only')}</option>
+                                                <option value="off">{t('Off')}</option>
                                             </select>
                                         </div>
 
@@ -1349,7 +1781,11 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                     variant={selected.is_blocked ? 'secondary' : 'danger'}
                                                     size="sm"
                                                     disabled={inspectorBusy}
-                                                    onClick={() => {
+                                                    onClick={async () => {
+                                                        if (!selected.is_blocked) {
+                                                            const ok = await confirmDialog(t('Block this customer? Blocked customers will receive no AI replies and cannot place chat orders.'));
+                                                            if (!ok) return;
+                                                        }
                                                         setInspectorBusy(true);
                                                         router.post(
                                                             `/messages/conversations/${selected.id}/block`,
@@ -1412,11 +1848,32 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                         {selected.summary?.text || t('No conversation summary yet.')}
                                                     </div>
                                                     {selected.summary?.updated_at && (
-                                                        <div className="text-[11px] text-[var(--mut)]">{selected.summary.updated_at}</div>
+                                                        <div className="text-[11px] text-[var(--mut)]">
+                                                            {selected.summary.updated_at}
+                                                            {selected.summary.is_manual ? ` · ${t('Edited manually')}` : ''}
+                                                        </div>
                                                     )}
-                                                    <Button type="button" variant="secondary" size="sm" onClick={() => setSummaryEditing(true)}>
-                                                        {t('Edit summary')}
-                                                    </Button>
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        <Button type="button" variant="secondary" size="sm" onClick={() => setSummaryEditing(true)}>
+                                                            {t('Edit summary')}
+                                                        </Button>
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            disabled={inspectorBusy}
+                                                            onClick={() => {
+                                                                setInspectorBusy(true);
+                                                                router.post(`/messages/conversations/${selected.id}/summary/regenerate`, {}, {
+                                                                    preserveScroll: true,
+                                                                    onFinish: () => setInspectorBusy(false),
+                                                                });
+                                                            }}
+                                                        >
+                                                            <RefreshCw size={12} aria-hidden="true" />
+                                                            <span>{t('Regenerate')}</span>
+                                                        </Button>
+                                                    </div>
                                                 </>
                                             )}
                                         </div>
@@ -1433,6 +1890,18 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                                     <span className="text-[var(--mut)]">{t('Action')}: </span>
                                                     <strong>{selected.ai_run_trace.final_action}</strong>
                                                 </div>
+                                                {selected.ai_run_trace.mode && (
+                                                    <div>
+                                                        <span className="text-[var(--mut)]">{t('Mode')}: </span>
+                                                        <strong>{selected.ai_run_trace.mode}</strong>
+                                                    </div>
+                                                )}
+                                                {selected.ai_run_trace.rule_used && (
+                                                    <div>
+                                                        <span className="text-[var(--mut)]">{t('Rule used')}: </span>
+                                                        <strong>{selected.ai_run_trace.rule_used}</strong>
+                                                    </div>
+                                                )}
                                                 {selected.ai_run_trace.intents?.length > 0 && (
                                                     <div>
                                                         <span className="text-[var(--mut)]">{t('Intent')}: </span>
@@ -1525,24 +1994,26 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
                                             )
                                         )}
 
-                                        <Button
-                                            variant="ghost"
-                                            size="sm"
-                                            className="w-full"
-                                            disabled={inspectorBusy}
-                                            onClick={async () => {
-                                                if (await confirmDialog(t('Delete this contact\'s messages, summaries, and AI context snapshots? Past orders are retained as required by law.'))) {
-                                                    setInspectorBusy(true);
-                                                    router.post(
-                                                        `/messages/conversations/${selected.id}/delete-contact-data`,
-                                                        { confirmed: true },
-                                                        { preserveScroll: true, onFinish: () => setInspectorBusy(false) },
-                                                    );
-                                                }
-                                            }}
-                                        >
-                                            {t('Delete contact data')}
-                                        </Button>
+                                        {canDeleteContact && (
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                className="w-full"
+                                                disabled={inspectorBusy}
+                                                onClick={async () => {
+                                                    if (await confirmDialog(t('Delete this contact\'s messages, summaries, and AI context snapshots? Past orders are retained as required by law.'))) {
+                                                        setInspectorBusy(true);
+                                                        router.post(
+                                                            `/messages/conversations/${selected.id}/delete-contact-data`,
+                                                            { confirmed: true },
+                                                            { preserveScroll: true, onFinish: () => setInspectorBusy(false) },
+                                                        );
+                                                    }
+                                                }}
+                                            >
+                                                {t('Delete contact data')}
+                                            </Button>
+                                        )}
                                     </div>
                                 </div>
                             )}

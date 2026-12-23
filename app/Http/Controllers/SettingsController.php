@@ -255,10 +255,11 @@ class SettingsController extends Controller
             'aiAnalytics' => $isPlatform
                 ? app(\App\Services\AiTalkerService::class)->analytics() : null,
             // Zernio transport card (API Connection -> Messaging Channels):
-            // platform admins only (outside view-as-seller); set-flags/last-4
-            // and mappings, never a secret.
-            'zernio' => ($isPlatform && ! $viewing)
-                ? app(\App\Services\ZernioService::class)->adminView() : null,
+            // platform admins only (outside view-as-seller); omitted completely
+            // from seller Inertia props so zero "zernio" key ever reaches sellers.
+            ...($isPlatform && ! $viewing
+                ? ['zernio' => app(\App\Services\ZernioService::class)->adminView()]
+                : []),
             // Payment Gateway: seller scope for the shop in scope;
             // platform scope only for platform admins. Same form, both.
             // No view-as redaction (owner rule 2026-12-10): the form

@@ -255,7 +255,7 @@ class Round2UiUxFixTest extends TestCase
 
     // ------------------------------------------------------------- (3)
 
-    public function test_inbox_badge_counts_pending_drafts_only(): void
+    public function test_inbox_badge_counts_distinct_unread_conversations(): void
     {
         [$biz, $owner] = $this->shopWithPoints();
         $conv = Conversation::create([
@@ -263,18 +263,23 @@ class Round2UiUxFixTest extends TestCase
             'customer_name' => 'Badge Customer', 'unread_count' => 5,
         ]);
         $counts = app(SidebarCountsService::class)->countsFor($owner);
-        $this->assertSame(0, $counts['messages_inbox'], 'unread customer messages alone do not move the badge');
+        $this->assertSame(1, $counts['messages_inbox'], 'one customer with 5 unread messages counts as 1 unread conversation');
 
+        $conv2 = Conversation::create([
+            'business_id' => $biz->id, 'channel' => 'whatsapp', 'status' => 'open',
+            'customer_name' => 'Second Customer', 'unread_count' => 2,
+        ]);
         ChatMessage::create([
             'business_id' => $biz->id, 'conversation_id' => $conv->id, 'direction' => 'out',
             'sender' => 'ai', 'body' => 'A draft', 'status' => 'draft',
         ]);
-        ChatMessage::create([
-            'business_id' => $biz->id, 'conversation_id' => $conv->id, 'direction' => 'out',
-            'sender' => 'ai', 'body' => 'A flagged draft', 'status' => 'flagged',
-        ]);
         $counts = app(SidebarCountsService::class)->countsFor($owner);
-        $this->assertSame(2, $counts['messages_inbox'], 'the badge is exactly the drafts waiting');
+        $this->assertSame(2, $counts['messages_inbox'], 'two distinct unread conversations = badge 2 regardless of drafts');
+
+        $conv->update(['unread_count' => 0]);
+        $conv2->update(['unread_count' => 0]);
+        $counts = app(SidebarCountsService::class)->countsFor($owner);
+        $this->assertSame(0, $counts['messages_inbox'], 'marking both conversations read clears the badge to 0');
     }
 
     // ------------------------------------------------------------ (19)

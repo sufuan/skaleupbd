@@ -122,6 +122,7 @@ class RuleBrainService
             'facebook' => $a['facebook'] ?? 'draft',
             'whatsapp' => $a['whatsapp'] ?? 'draft',
             'instagram' => $a['instagram'] ?? 'draft',
+            'tiktok' => $a['tiktok'] ?? 'draft',
             'comment' => $a['comment'] ?? 'draft',
             'panic' => (bool) ($global['panic'] ?? false),
         ];

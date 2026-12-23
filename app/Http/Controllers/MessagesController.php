@@ -56,29 +56,88 @@ class MessagesController extends Controller
         return (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', 60);
     }
 
+    private function inboxQuery(): \App\Services\InboxQueryService
+    {
+        return app(\App\Services\InboxQueryService::class);
+    }
+
+    /** Unified outbound dispatch helper for manual staff replies & Send Product across all 4 channels. */
+    private function dispatchOutboundMessage(Conversation $conversation, ChatMessage $msg, bool $isHuman = true): array
+    {
+        $biz = (int) $conversation->business_id;
+        $ch = \App\Services\InboxQueryService::normalizeChannel($conversation->channel);
+
+        $waSender = app(\App\Services\WhatsApp\WhatsAppSender::class);
+        if ($ch === 'whatsapp' && $waSender->hasActiveAccount($biz)) {
+            return $waSender->sendForConversation($conversation, $msg, [], 'staff-msg-'.$msg->id);
+        }
+
+        if ($ch === 'tiktok') {
+            (new \App\Jobs\Ai\SendZernioMessageJob((int) $msg->id, $isHuman))
+                ->handle(app(\App\Services\Zernio\ZernioClient::class), app(\App\Services\Zernio\WindowGuard::class));
+            $msg->refresh();
+            $ok = $msg->delivery_status === 'sent';
+
+            return [$ok, $ok ? null : (string) (($msg->meta ?? [])['send_error'] ?? 'TikTok send failed')];
+        }
+
+        return app(\App\Services\MetaGraphService::class)->dispatch($msg);
+    }
+
     public function inbox(Request $request, string $initialView = 'main'): Response
     {
         $biz = $this->biz($request);
         $isPlatformAdmin = (bool) ($request->user()?->is_platform_admin);
-        // The list is capped at the 100 most recent conversations: a shop's
-        // full history made every inbox open ship (and probe) every
-        // conversation it ever had. Report counts below stay global.
-        $conversations = Conversation::where('business_id', $biz)
-            ->orderByDesc('last_message_at')->orderByDesc('id')->limit(100)->get();
+        $iq = $this->inboxQuery();
 
-        // One thread, one list entry (Round 2 finding 6): the same
-        // channel thread can exist as two conversation rows (an older
-        // row and a re-created one sharing the channel's external id),
-        // which showed the customer twice in the list under two names.
-        // The list is freshest-first, so the first row per
-        // channel+external_id wins and later duplicates are dropped
-        // from the LIST only — no rows are merged or deleted.
+        $activeChannel = strtolower(trim((string) $request->query('channel', 'all')));
+        if ($activeChannel !== 'all') {
+            $activeChannel = \App\Services\InboxQueryService::normalizeChannel($activeChannel);
+            if (! in_array($activeChannel, \App\Services\InboxQueryService::CHANNELS, true)) {
+                $activeChannel = 'all';
+            }
+        }
+        $activeSearch = trim((string) $request->query('q', ''));
+        $activeLimit = max(20, min(500, (int) $request->query('limit', 50)));
+
+        $channelCounts = $iq->channelCounts($biz);
+
+        $convQuery = Conversation::where('business_id', $biz)
+            ->when($activeChannel !== 'all', fn ($q) => $q->whereIn('channel', \App\Services\InboxQueryService::rawChannelVariants($activeChannel)));
+
+        if ($activeSearch !== '') {
+            $like = '%'.$activeSearch.'%';
+            $matchedProdIds = Product::where('business_id', $biz)
+                ->where(function ($pq) use ($like) {
+                    $pq->where('name', 'like', $like)->orWhere('sku', 'like', $like);
+                })
+                ->pluck('id')
+                ->all();
+            $convQuery->where(function ($sq) use ($like, $matchedProdIds) {
+                $sq->where('customer_name', 'like', $like)
+                    ->orWhere('customer_phone', 'like', $like)
+                    ->orWhere('external_id', 'like', $like);
+                if ($matchedProdIds !== []) {
+                    $sq->orWhereIn('product_id', $matchedProdIds);
+                }
+            });
+            $totalMatching = (clone $convQuery)->count();
+        } else {
+            $totalMatching = (int) ($channelCounts[$activeChannel] ?? $channelCounts['all'] ?? 0);
+        }
+
+        $conversations = $convQuery
+            ->orderByDesc('last_message_at')->orderByDesc('id')->limit($activeLimit)->get();
+        $hasMoreConversations = $totalMatching > $conversations->count();
+
+        // One thread, one list entry (Round 2 finding 6): normalize channel key so
+        // 'messenger' and 'facebook' never appear as two rows or two tabs.
         $seenThreads = [];
         $conversations = $conversations->filter(function ($c) use (&$seenThreads) {
             if (empty($c->external_id)) {
                 return true;
             }
-            $key = $c->channel . '|' . $c->external_id;
+            $key = \App\Services\InboxQueryService::normalizeChannel($c->channel) . '|' . $c->external_id;
             if (isset($seenThreads[$key])) {
                 return false;
             }
@@ -140,24 +199,22 @@ class MessagesController extends Controller
             ? ($conversations->firstWhere('id', $selId) ?? Conversation::where('business_id', $biz)->find($selId))
             : null;
         $sel ??= $conversations->first();
+        $resolvedModes = $iq->resolveAiModes($biz, $sel);
         if ($sel) {
-            if ((int) $sel->unread_count > 0) {
+            // Only mark read when staff explicitly opened this conversation (?c=<id>);
+            // visiting bare /messages/inbox must NOT silently zero out an unread conversation!
+            if ($selId > 0 && (int) $sel->unread_count > 0) {
                 $sel->unread_count = 0;
                 $sel->save();
             }
-            // Latest 300 messages of the thread, oldest first — a
-            // long-lived thread no longer ships its whole history per open.
+            // Latest 300 messages of the thread, oldest first.
             $msgs = ChatMessage::where('conversation_id', $sel->id)->orderByDesc('id')->limit(300)->get()->sortBy('id')->values();
-            // Meta's 24h reply window, computed from the customer's last
-            // inbound message (StageService keeps window_expires_at =
-            // last inbound + 24h; fall back to deriving it when the
-            // stored expiry is missing) - the header pill must never
-            // claim Open for a window that has closed (Hunt V4).
-            $expiresAt = $sel->window_expires_at;
-            if (! $expiresAt) {
-                $lastInAt = $sel->last_inbound_at ?? $msgs->where('direction', 'in')->last()?->created_at;
-                $expiresAt = $lastInAt?->copy()->addHours(24);
-            }
+            $selChannel = \App\Services\InboxQueryService::normalizeChannel($sel->channel);
+            $windowHours = $selChannel === 'tiktok' ? (int) config('tiktok.window_hours', 48) : 24;
+            $lastInAt = $sel->last_inbound_at ?? $msgs->where('direction', 'in')->last()?->created_at;
+            $expiresAt = $selChannel === 'tiktok'
+                ? $lastInAt?->copy()->addHours($windowHours)
+                : ($sel->window_expires_at ?? $lastInAt?->copy()->addHours(24));
             $windowOpen = $expiresAt !== null && now()->lt($expiresAt);
             $sent = $msgs->whereIn('status', ['sent']);
             $drafts = $msgs->whereIn('status', ['draft', 'flagged']);
@@ -173,9 +230,9 @@ class MessagesController extends Controller
                 // arrive raw ("+880 1712-345678" on WhatsApp), so match
                 // on the normalised form or those customers look new.
                 $phone = PhoneNormalizer::normalize($sel->customer_phone);
-                $orders = Order::where('business_id', $biz)->where('customer_phone', $phone)
-                    ->latest('id')->limit(5)->get(['id', 'invoice_no', 'status', 'grand_total']);
-                $all = Order::where('business_id', $biz)->where('customer_phone', $phone)->get();
+                $all = Order::where('business_id', $biz)->where('customer_phone', $phone)
+                    ->latest('id')->get(['id', 'invoice_no', 'status', 'grand_total']);
+                $orders = $all->take(5);
                 $stats['orders'] = $all->count();
                 // Lifetime value matches the Customers page definition
                 // (Customer::lifetimeValue): delivered orders only.
@@ -204,10 +261,12 @@ class MessagesController extends Controller
                     ->first();
                 if ($sumRow) {
                     $sumData = (array) ($sumRow->summary_json_enc ?? []);
+                    $readableText = \App\Services\InboxQueryService::formatReadableSummary($sumData);
                     $summaryPayload = [
                         'id' => (int) $sumRow->id,
                         'version' => (int) $sumRow->version,
-                        'text' => (string) ($sumData['manual_summary'] ?? $sumData['summary'] ?? $sumData['notes'] ?? ''),
+                        'text' => $readableText,
+                        'is_manual' => ! empty($sumData['manual_summary']),
                         'data' => $sumData,
                         'updated_at' => $sumRow->updated_at ? DhakaTime::fmt($sumRow->updated_at, 'd M, h:i A') : null,
                     ];
@@ -217,16 +276,30 @@ class MessagesController extends Controller
 
             $aiRunTrace = $this->buildAiRunTrace($biz, $sel, $isPlatformAdmin, $product);
             $selAttrs = $sel->getAttributes();
+            $deliveryInfo = $iq->deliveryCharges($biz, $sel->customer_address);
+            $aiModeInfo = $resolvedModes;
+            $liveStock = $product ? $this->liveAvailable($product) : 0;
+            $latestCustMsg = $msgs->where('direction', 'in')->last()?->body;
+            $savedReplies = $iq->dynamicSavedReplies(
+                $biz,
+                $product,
+                $liveStock,
+                $deliveryInfo,
+                $latestCustMsg,
+                app()->getLocale() === 'bn' ? 'bn' : 'en'
+            );
 
             $selected = [
                 'id' => $sel->id,
                 'customer_name' => $sel->customer_name,
                 'customer_avatar' => $this->conversationAvatar($sel),
-                'channel' => $sel->channel,
+                'channel' => $selChannel,
                 'customer_phone' => $sel->customer_phone,
                 'customer_address' => $sel->customer_address,
                 'ai_paused' => (bool) $sel->ai_paused,
                 'ai_mode_override' => ! empty($selAttrs['ai_mode_override']) ? (string) $selAttrs['ai_mode_override'] : null,
+                'effective_ai_mode' => $aiModeInfo['effective_mode'],
+                'shop_channel_ai_mode' => $aiModeInfo['shop_channel_mode'],
                 'needs_human' => (bool) $sel->needs_human || $activeHandoff !== null,
                 'handoff' => $activeHandoff,
                 'summary' => $summaryPayload,
@@ -237,30 +310,29 @@ class MessagesController extends Controller
                 'fraud' => $fraud,
                 'staff_options' => $staffOptions,
                 'window_open' => $windowOpen,
+                'window_hours' => $windowHours,
                 'window_hours_left' => $windowOpen ? max(1, (int) ceil(now()->diffInMinutes($expiresAt) / 60)) : null,
-                // The pane, the saved replies and the product insert all
-                // quote this figure: it is the shop's own Business
-                // Profile charge, not the screen's 60 fallback.
-                'delivery_charge' => $this->insideDelivery($biz),
-                // The 300-message cap must be visible, not silent
-                // (Hunt Y2-13): the thread shows a note when older
-                // messages exist beyond the ones shipped.
-                'thread_truncated' => ChatMessage::where('conversation_id', $sel->id)->count() > $msgs->count(),
-                // Everything the live-inventory card reads. Without
-                // available/stock the design could never see stock 0
-                // (the order button stayed live on a sold-out product)
-                // and the live-stock line was blank; price is the
-                // price a customer pays today, offer included.
+                'delivery_charge' => $deliveryInfo['effective'],
+                'delivery_inside' => $deliveryInfo['inside'],
+                'delivery_outside' => $deliveryInfo['outside'],
+                'delivery_area' => $deliveryInfo['area'],
+                'saved_replies' => $savedReplies,
+                'thread_truncated' => $msgs->count() >= 300 && ChatMessage::where('conversation_id', $sel->id)->count() > $msgs->count(),
                 'product' => $product ? [
                     'id' => $product->id, 'name' => $product->name, 'sku' => $product->sku,
                     'image' => $product->imageUrl(), 'price' => $product->effectivePrice(),
-                    'available' => $this->liveAvailable($product), 'stock' => $this->liveAvailable($product),
+                    'available' => $liveStock, 'stock' => $liveStock,
                 ] : null,
                 'ladder' => $product ? $this->negotiation->ladder($product) : [],
                 'neg_offer' => $sel->neg_offer !== null ? (float) $sel->neg_offer : null,
                 'floor' => $product ? $this->negotiation->floor($product) : null,
                 'stats' => $stats,
-                'orders' => $orders->map(fn ($o) => ['invoice' => $o->invoice_no, 'status' => $o->status, 'total' => (float) $o->grand_total])->all(),
+                'orders' => $orders->map(fn ($o) => [
+                    'id' => (int) $o->id,
+                    'invoice' => $o->invoice_no,
+                    'status' => $o->status,
+                    'total' => (float) $o->grand_total,
+                ])->all(),
                 'messages' => $sent->map(fn ($m) => [
                     'id' => $m->id, 'direction' => $m->direction, 'sender' => $m->sender, 'body' => $m->body,
                     'attachment_type' => $m->attachment_type,
@@ -281,14 +353,16 @@ class MessagesController extends Controller
                     'rule' => $m->ai_rule_id ? ($ruleNameMap[$m->ai_rule_id] ?? null) : null,
                     'time' => DhakaTime::fmt($m->created_at, 'h:i A'),
                 ])->values()->all(),
-                'drafts' => $drafts->map(function ($m) use ($sel, $product, $biz, $ruleNameMap) {
+                'drafts' => $drafts->map(function ($m) use ($sel, $product, $biz, $ruleNameMap, $deliveryInfo) {
                     $meta = (array) ($m->meta ?? []);
                     $isSummary = ($meta['kind'] ?? null) === 'order_summary';
-                    $summaryProduct = $isSummary && ! empty($meta['product_id'])
-                        ? Product::where('business_id', $biz)->find((int) $meta['product_id']) : $product;
+                    $summaryPid = ! empty($meta['product_id']) ? (int) $meta['product_id'] : 0;
+                    $summaryProduct = ($isSummary && $summaryPid > 0)
+                        ? ($product && (int) $product->id === $summaryPid ? $product : Product::where('business_id', $biz)->find($summaryPid))
+                        : $product;
                     $qty = max(1, (int) ($meta['qty'] ?? 1));
                     $unit = isset($meta['unit_price']) ? (float) $meta['unit_price'] : null;
-                    $delivery = isset($meta['delivery']) ? (float) $meta['delivery'] : $this->insideDelivery($biz);
+                    $delivery = isset($meta['delivery']) ? (float) $meta['delivery'] : (float) $deliveryInfo['inside'];
 
                     return [
                         'id' => $m->id, 'body' => $m->body, 'status' => $m->status,
@@ -337,10 +411,21 @@ class MessagesController extends Controller
             $q->selectRaw('MAX(id)')->from('chat_messages')
                 ->whereIn('conversation_id', $listIds)->where('status', 'sent')->groupBy('conversation_id');
         })->get()->keyBy('conversation_id');
-        $draftConvs = $listIds === [] ? [] : ChatMessage::whereIn('conversation_id', $listIds)
-            ->whereIn('status', ['draft', 'flagged'])->distinct()->pluck('conversation_id')->flip()->all();
-        $aiConvs = $listIds === [] ? [] : ChatMessage::whereIn('conversation_id', $listIds)
-            ->where('sender', 'ai')->where('status', 'sent')->distinct()->pluck('conversation_id')->flip()->all();
+        $listFlags = $listIds === [] ? collect() : ChatMessage::whereIn('conversation_id', $listIds)
+            ->selectRaw("conversation_id, MAX(CASE WHEN status IN ('draft','flagged') THEN 1 ELSE 0 END) as has_draft, MAX(CASE WHEN sender = 'ai' AND status = 'sent' THEN 1 ELSE 0 END) as has_ai")
+            ->groupBy('conversation_id')
+            ->get()
+            ->keyBy('conversation_id');
+        $draftConvs = [];
+        $aiConvs = [];
+        foreach ($listFlags as $cid => $lf) {
+            if ((int) $lf->has_draft === 1) {
+                $draftConvs[(int) $cid] = true;
+            }
+            if ((int) $lf->has_ai === 1) {
+                $aiConvs[(int) $cid] = true;
+            }
+        }
 
         // The list row names its product and the search reads name +
         // SKU; the Order Taken tab reads order_taken. None of the
@@ -348,10 +433,11 @@ class MessagesController extends Controller
         // and that whole tab were dead. An order counts as taken in
         // this chat when the chat itself placed it (last_order_id) or
         // the customer's phone holds a chat-source order.
-        $listProducts = Product::where('business_id', $biz)
-            ->whereIn('id', $conversations->pluck('product_id')->filter()->unique()->all() ?: [0])
-            ->get(['id', 'name', 'sku'])->keyBy('id');
-        $chatPhones = Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])
+        $listProductIds = $conversations->pluck('product_id')->filter()->unique()->all();
+        $listProducts = $listProductIds === []
+            ? collect()
+            : Product::where('business_id', $biz)->whereIn('id', $listProductIds)->get(['id', 'name', 'sku'])->keyBy('id');
+        $chatPhones = Order::where('business_id', $biz)->whereIn('source', \App\Services\InboxQueryService::CHAT_ORDER_SOURCES)
             ->whereNotNull('customer_phone')->distinct()->pluck('customer_phone')->flip()->all();
 
         $list = $conversations->map(function ($c) use ($lastByConv, $draftConvs, $aiConvs, $listProducts, $chatPhones, $activeHandoffsByConv) {
@@ -363,12 +449,17 @@ class MessagesController extends Controller
             $hoff = $activeHandoffsByConv->get($c->id);
 
             return [
-                'id' => $c->id, 'customer_name' => $c->customer_name, 'customer_avatar' => $this->conversationAvatar($c), 'channel' => $c->channel,
+                'id' => $c->id,
+                'customer_name' => $c->customer_name,
+                'customer_avatar' => $this->conversationAvatar($c),
+                'channel' => \App\Services\InboxQueryService::normalizeChannel($c->channel),
                 'phone' => $c->customer_phone, 'customer_phone' => $c->customer_phone,
                 'product_name' => $lp?->name, 'product_sku' => $lp?->sku,
                 'order_taken' => ! empty(($c->state_data ?? [])['last_order_id']) || ($phone !== '' && isset($chatPhones[$phone])),
                 'snippet' => $last ? mb_strimwidth($last->body, 0, 60, '…') : '',
                 'time' => $c->last_message_at?->diffForHumans(null, true) ?? '',
+                'last_message_ts' => $c->last_message_at?->timestamp ?? 0,
+                'last_message_id' => $last ? (int) $last->id : 0,
                 'unread' => (int) $c->unread_count, 'has_draft' => $hasDraft, 'ai_replied' => $aiReplied && !$hasDraft,
                 'needs_human' => (bool) $c->needs_human || $hoff !== null,
                 'handoff' => $hoff,
@@ -382,15 +473,61 @@ class MessagesController extends Controller
             ->get()
             ->keyBy('ai_rule_id');
 
+        if ($activeSearch === '' && ! $hasMoreConversations) {
+            $fUnread = 0;
+            $fNeedsHuman = 0;
+            $fAiHandled = 0;
+            $fOrderTaken = 0;
+            foreach ($list as $item) {
+                if ((int) ($item['unread'] ?? 0) > 0) {
+                    $fUnread++;
+                }
+                $isNh = ! empty($item['needs_human']) || ! empty($item['has_draft']);
+                if ($isNh) {
+                    $fNeedsHuman++;
+                } elseif (! empty($item['ai_replied'])) {
+                    $fAiHandled++;
+                }
+                if (! empty($item['order_taken'])) {
+                    $fOrderTaken++;
+                }
+            }
+            $filterCounts = [
+                'all' => count($list),
+                'unread' => $fUnread,
+                'ai_handled' => $fAiHandled,
+                'needs_human' => $fNeedsHuman,
+                'order_taken' => $fOrderTaken,
+            ];
+        } else {
+            $filterCounts = $iq->filterCounts(
+                $biz,
+                $activeChannel,
+                $activeHandoffsByConv->keys()->map(fn ($id) => (int) $id)->all(),
+                array_map('strval', array_keys($chatPhones))
+            );
+        }
+        $sidebarUnreadCount = $activeChannel === 'all'
+            ? (int) $filterCounts['unread']
+            : $iq->unreadConversationCount($biz);
+
+        $msgReportAgg = ChatMessage::where('business_id', $biz)
+            ->selectRaw("SUM(CASE WHEN sender = 'ai' AND status = 'sent' THEN 1 ELSE 0 END) as ai_replies, SUM(CASE WHEN status IN ('draft','flagged') THEN 1 ELSE 0 END) as drafts_waiting")
+            ->first();
+        $orderReportAgg = Order::where('business_id', $biz)
+            ->whereIn('source', ['FB', 'WA', 'IG'])
+            ->selectRaw("COUNT(*) as orders_cnt, SUM(CASE WHEN status = 'Delivered' THEN grand_total ELSE 0 END) as delivered_rev")
+            ->first();
+
         $report = [
-            'conversations' => Conversation::where('business_id', $biz)->count(),
-            'ai_replies' => ChatMessage::where('business_id', $biz)->where('sender', 'ai')->where('status', 'sent')->count(),
+            'conversations' => (int) $channelCounts['all'],
+            'ai_replies' => (int) ($msgReportAgg?->ai_replies ?? 0),
             'ai_approved' => AiActivity::where('business_id', $biz)->whereIn('action', ['draft_created', 'edited_sent'])->count(),
-            'drafts_waiting' => ChatMessage::where('business_id', $biz)->whereIn('status', ['draft', 'flagged'])->count(),
-            'orders_from_chat' => Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])->count(),
+            'drafts_waiting' => (int) ($msgReportAgg?->drafts_waiting ?? 0),
+            'orders_from_chat' => (int) ($orderReportAgg?->orders_cnt ?? 0),
             // Revenue is Delivered-only, the same definition as the
             // customer pane's LTV above and every other revenue surface.
-            'orders_revenue' => (float) Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])->where('status', 'Delivered')->sum('grand_total'),
+            'orders_revenue' => (float) ($orderReportAgg?->delivered_rev ?? 0),
             'rule_stats' => $allRules->map(function ($r) use ($ruleAgg) {
                 $row = $ruleAgg->get($r->id);
                 $last = $row && $row->last_at ? \Carbon\Carbon::parse($row->last_at)->diffForHumans(null, true) : __('Never');
@@ -399,19 +536,33 @@ class MessagesController extends Controller
             })->all(),
         ];
 
-        $auto = $this->brain->autonomy($biz > 0 ? $biz : null);
-        $modeLabel = $auto['panic'] ? 'paused' : ($auto['facebook'] ?? 'draft');
-        $messengerStatus = $biz > 0 ? app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($biz) : null;
-        $messengerReconnect = ($messengerStatus['connection']['needs_reconnect'] ?? false) ? [
-            'page_name' => $messengerStatus['connection']['display_name'] ?? 'Facebook Page',
-            'last_error' => $messengerStatus['connection']['last_error'] ?? null,
-        ] : null;
+        $modeLabel = $resolvedModes['panic'] ? 'paused' : $resolvedModes['shop_channel_mode'];
+        $messengerReconnect = null;
+        if ($biz > 0 && \App\Services\Ai\SchemaGuard::hasTable('channel_connections')) {
+            $zConn = \App\Models\ChannelConnection::where('business_id', $biz)
+                ->where('channel', \App\Services\ZernioService::CHANNEL)
+                ->orderByRaw("CASE WHEN status = 'connected' THEN 0 ELSE 1 END")
+                ->latest('id')
+                ->first(['status', 'display_name', 'last_error', 'meta']);
+            if ($zConn && $zConn->status === 'disconnected' && ! empty(($zConn->meta ?? [])['disconnected_by_provider'])) {
+                $messengerReconnect = [
+                    'page_name' => $zConn->display_name ?: 'Facebook Page',
+                    'last_error' => $zConn->last_error ?: null,
+                ];
+            }
+        }
 
         return Inertia::render('Messages/Inbox', [
             'conversations' => $list,
-            // The 100-conversation cap is visible too (Hunt Y2-13):
-            // the report count is global, the list is not.
-            'listTruncated' => $report['conversations'] > count($list),
+            'listTruncated' => $hasMoreConversations,
+            'hasMoreConversations' => $hasMoreConversations,
+            'totalFiltered' => $totalMatching,
+            'channelCounts' => $channelCounts,
+            'filterCounts' => $filterCounts,
+            'activeChannel' => $activeChannel,
+            'activeSearch' => $activeSearch,
+            'activeLimit' => $activeLimit,
+            'sidebarUnreadCount' => $sidebarUnreadCount,
             'selected' => $selected,
             'handoffs' => $handoffQueue,
             'initialView' => in_array($request->query('view', $initialView), ['main', 'report', 'handoffs'], true)
@@ -420,7 +571,8 @@ class MessagesController extends Controller
             'initialFilter' => (string) $request->query('filter', 'all'),
             'report' => $report,
             'aiMode' => $modeLabel,
-            'aiPanic' => (bool) $auto['panic'],
+            'aiModes' => $resolvedModes['channel_modes'],
+            'aiPanic' => (bool) $resolvedModes['panic'],
             'messengerReconnect' => $messengerReconnect,
         ]);
     }
@@ -492,9 +644,21 @@ class MessagesController extends Controller
         $fallbackReason = $v['fallback_reason'] ?? null;
         $handoffReason = $v['policy']['reason'] ?? ($v['skip_reason'] ?? $fallbackReason);
 
+        $lastAiRuleId = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $sel->id)
+            ->whereNotNull('ai_rule_id')
+            ->latest('id')
+            ->value('ai_rule_id');
+        $ruleUsed = $lastAiRuleId
+            ? \App\Models\AiRule::where('business_id', $biz)->whereKey($lastAiRuleId)->value('name')
+            : null;
+        $runMode = (string) ($v['policy']['ai_mode'] ?? $run->pipeline_mode ?? '');
+
         $simple = [
             'id' => (int) $run->id,
             'is_full' => $fullAccess,
+            'mode' => $runMode,
+            'rule_used' => $ruleUsed ? (string) $ruleUsed : null,
             'intents' => array_values((array) ($u['intents'] ?? [])),
             'language' => (string) ($u['language'] ?? ''),
             'product_used' => $prodName ?: ($resolvedProdId ? '#'.$resolvedProdId : null),
@@ -543,17 +707,200 @@ class MessagesController extends Controller
             'direction' => 'out', 'sender' => 'staff', 'body' => $data['body'], 'status' => 'sent',
             'user_id' => $request->user()?->id,
         ]);
-        [$sentOk, $sendErr] = app(\App\Services\MetaGraphService::class)->dispatch($msg);
+        [$sentOk, $sendErr] = $this->dispatchOutboundMessage($conversation, $msg, true);
         $conversation->last_message_at = now();
         $conversation->last_outbound_at = now();
-        // A reply Meta refused reached nobody: the chat stays on the
-        // needs-a-human list instead of silently dropping off it.
+        $conversation->unread_count = 0;
         if ($sentOk) {
             $conversation->needs_human = false;
+            app(\App\Services\Ai\Pipeline\HandoffService::class)
+                ->autoResolveStaleVoiceHandoffs($conversation, 'Auto-resolved: staff replied');
         }
         $conversation->save();
 
-        return $sentOk ? back()->with('success', __('Message sent')) : back()->with('error', __('Saved, but Meta did not accept it: :error', ['error' => $sendErr]));
+        return $sentOk ? back()->with('success', __('Message sent')) : back()->with('error', __('Saved, but channel did not accept it: :error', ['error' => $sendErr]));
+    }
+
+    /** Phase 2: Lightweight JSON delta poll for realtime messages, unread badges, counts & sound notifications. */
+    public function poll(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $biz = $this->biz($request);
+        $iq = $this->inboxQuery();
+        $activeChannel = strtolower(trim((string) $request->query('channel', 'all')));
+        if ($activeChannel !== 'all') {
+            $activeChannel = \App\Services\InboxQueryService::normalizeChannel($activeChannel);
+        }
+        $sinceMsgId = max(0, (int) $request->query('since_msg_id', 0));
+        $selectedId = max(0, (int) $request->query('c', 0));
+
+        // Detect newly arrived customer messages for live notification sound & toast
+        $latestInboundId = (int) (ChatMessage::where('business_id', $biz)
+            ->where('direction', 'in')
+            ->max('id') ?? 0);
+
+        $newInbound = [];
+        if ($sinceMsgId > 0 && $latestInboundId > $sinceMsgId) {
+            $rows = ChatMessage::where('business_id', $biz)
+                ->where('direction', 'in')
+                ->where('id', '>', $sinceMsgId)
+                ->with('conversation:id,customer_name,channel')
+                ->orderBy('id')
+                ->limit(10)
+                ->get(['id', 'conversation_id', 'body', 'created_at']);
+            $newInbound = $rows->map(fn ($m) => [
+                'id' => (int) $m->id,
+                'conversation_id' => (int) $m->conversation_id,
+                'customer_name' => (string) ($m->conversation?->customer_name ?? 'Customer'),
+                'channel' => \App\Services\InboxQueryService::normalizeChannel($m->conversation?->channel),
+                'body' => mb_strimwidth((string) $m->body, 0, 90, '…'),
+            ])->values()->all();
+        }
+
+        // Latest message id on the currently selected conversation so the client knows when to refresh messages
+        $selectedLatestMsgId = $selectedId > 0
+            ? (int) (ChatMessage::where('business_id', $biz)->where('conversation_id', $selectedId)->max('id') ?? 0)
+            : 0;
+
+        return response()->json([
+            'ok' => true,
+            'latest_inbound_id' => $latestInboundId,
+            'selected_latest_msg_id' => $selectedLatestMsgId,
+            'new_inbound' => $newInbound,
+            'sidebar_unread_count' => $iq->unreadConversationCount($biz),
+            'channel_counts' => $iq->channelCounts($biz),
+            'filter_counts' => $iq->filterCounts($biz, $activeChannel),
+        ]);
+    }
+
+    /** Phase 1: Explicitly mark a conversation read and return fresh unread badge count. */
+    public function markRead(Request $request, Conversation $conversation): \Illuminate\Http\JsonResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $conversation->business_id === $biz, 403);
+        if ((int) $conversation->unread_count > 0) {
+            $conversation->unread_count = 0;
+            $conversation->save();
+        }
+
+        return response()->json([
+            'ok' => true,
+            'sidebar_unread_count' => $this->inboxQuery()->unreadConversationCount($biz),
+        ]);
+    }
+
+    /** Phase 4: Fast tenant-scoped product search for the inbox "Select product" picker. */
+    public function searchProducts(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $biz = $this->biz($request);
+        $q = trim((string) $request->query('q', ''));
+        $rows = Product::where('business_id', $biz)
+            ->when($q !== '', function ($query) use ($q) {
+                $like = '%'.$q.'%';
+                $query->where(function ($sub) use ($like) {
+                    $sub->where('name', 'like', $like)->orWhere('sku', 'like', $like);
+                });
+            })
+            ->orderByDesc('id')
+            ->limit(15)
+            ->get()
+            ->map(fn (Product $p) => [
+                'id' => (int) $p->id,
+                'name' => (string) $p->name,
+                'sku' => (string) ($p->sku ?? ''),
+                'image' => $p->imageUrl(),
+                'price' => (float) $p->effectivePrice(),
+                'available' => $this->liveAvailable($p),
+            ])
+            ->values()
+            ->all();
+
+        return response()->json(['ok' => true, 'products' => $rows]);
+    }
+
+    /** Phase 4: Staff manually selects or changes the conversation's focused product. */
+    public function setProduct(Request $request, Conversation $conversation): RedirectResponse|\Illuminate\Http\JsonResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $conversation->business_id === $biz, 403);
+        $data = $request->validate(['product_id' => ['nullable', 'integer']]);
+        $pid = ! empty($data['product_id']) ? (int) $data['product_id'] : null;
+        if ($pid !== null) {
+            $exists = Product::where('business_id', $biz)->whereKey($pid)->exists();
+            abort_unless($exists, 404);
+        }
+        $conversation->product_id = $pid;
+        $conversation->save();
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => true, 'product_id' => $pid]);
+        }
+
+        return back()->with('success', $pid ? __('Product linked to conversation') : __('Product unlinked'));
+    }
+
+    /** Phase 4: Actually send the detected/selected product info (and image where supported) through the active channel. */
+    public function sendProduct(Request $request, Conversation $conversation): RedirectResponse|\Illuminate\Http\JsonResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $conversation->business_id === $biz, 403);
+        $data = $request->validate(['product_id' => ['nullable', 'integer']]);
+        $pid = ! empty($data['product_id']) ? (int) $data['product_id'] : (int) ($conversation->product_id ?? 0);
+        $product = $pid > 0 ? Product::where('business_id', $biz)->find($pid) : null;
+        if (! $product) {
+            return back()->with('error', __('Select a product first before sending.'));
+        }
+
+        $liveStock = $this->liveAvailable($product);
+        $delivery = $this->inboxQuery()->deliveryCharges($biz, $conversation->customer_address);
+        $priceFmt = number_format((float) $product->effectivePrice(), 0, '.', ',');
+        $bn = app()->getLocale() === 'bn';
+        $body = $bn
+            ? "{$product->name}".($product->sku ? " ({$product->sku})" : '')."\nদাম: ৳{$priceFmt} | ".($liveStock > 0 ? "স্টক: {$liveStock}টি আছে" : 'স্টক শেষ')."\nডেলিভারি: ঢাকার ভেতরে ৳".(int) $delivery['inside'].', বাইরে ৳'.(int) $delivery['outside']
+            : "{$product->name}".($product->sku ? " ({$product->sku})" : '')."\nPrice: ৳{$priceFmt} | ".($liveStock > 0 ? "In stock ({$liveStock})" : 'Out of stock')."\nDelivery: Inside Dhaka ৳".(int) $delivery['inside'].', Outside Dhaka ৳'.(int) $delivery['outside'];
+
+        $imgUrl = $product->imageUrl();
+        $msg = ChatMessage::create([
+            'business_id' => $biz,
+            'conversation_id' => $conversation->id,
+            'direction' => 'out',
+            'sender' => 'staff',
+            'body' => $body,
+            'status' => 'sent',
+            'user_id' => $request->user()?->id,
+            'meta' => array_filter([
+                'kind' => 'product_card',
+                'product_id' => $product->id,
+                'product_image_url' => $imgUrl,
+            ]),
+        ]);
+
+        [$sentOk, $sendErr] = $this->dispatchOutboundMessage($conversation, $msg, true);
+        $conversation->last_message_at = now();
+        $conversation->last_outbound_at = now();
+        $conversation->unread_count = 0;
+        $conversation->save();
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => $sentOk, 'error' => $sendErr, 'message_id' => $msg->id], $sentOk ? 200 : 422);
+        }
+
+        return $sentOk
+            ? back()->with('success', __('Product sent to customer'))
+            : back()->with('error', __('Product saved, but channel did not accept it: :error', ['error' => $sendErr]));
+    }
+
+    /** Phase 5: Queue AI summary regeneration (explicitly requested by staff). */
+    public function regenerateSummary(Request $request, Conversation $conversation): RedirectResponse|\Illuminate\Http\JsonResponse
+    {
+        $biz = $this->biz($request);
+        abort_unless((int) $conversation->business_id === $biz, 403);
+        \App\Jobs\Ai\UpdateConversationSummaryJob::dispatch($conversation->id, true);
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => true, 'queued' => true]);
+        }
+
+        return back()->with('success', __('Conversation summary regeneration queued'));
     }
 
     /** The conversation's customer is on the shop's blocklist (Customers page flag). */
@@ -706,12 +1053,15 @@ class MessagesController extends Controller
     {
         abort_unless((int) $conversation->business_id === $this->biz($request), 403);
         $conversation->ai_paused = ! $conversation->ai_paused;
-        if (! $conversation->ai_paused && \App\Services\Ai\SchemaGuard::hasColumn('conversations', 'ai_opted_out_at')) {
+        if ($conversation->ai_paused) {
+            // Phase 4 (3.7): Take over chat stops AI AND assigns to current staff member
+            $conversation->assigned_to = $request->user()?->id;
+        } elseif (\App\Services\Ai\SchemaGuard::hasColumn('conversations', 'ai_opted_out_at')) {
             $conversation->ai_opted_out_at = null;
         }
         $conversation->save();
 
-        return back()->with('success', $conversation->ai_paused ? __('AI paused for this chat') : __('AI resumed for this chat'));
+        return back()->with('success', $conversation->ai_paused ? __('AI paused and chat assigned to you') : __('Chat returned to AI'));
     }
 
     /** Seller or admin edits conversation summary -> increments version and writes audit log. */
@@ -789,11 +1139,13 @@ class MessagesController extends Controller
         return back()->with('success', __('Conversation AI mode updated'));
     }
 
-    /** Seller-initiated contact data deletion (retains orders per law/accounting). */
+    /** Seller-initiated contact data deletion (permitted roles only; retains orders per law/accounting). */
     public function deleteContactData(Request $request, Conversation $conversation): RedirectResponse
     {
         $biz = $this->biz($request);
+        $user = $request->user();
         abort_unless((int) $conversation->business_id === $biz, 403);
+        abort_unless((bool) ($user?->is_owner || $user?->is_platform_admin || $user?->role === 'admin'), 403);
         $request->validate([
             'confirmed' => ['required', 'accepted'],
         ]);

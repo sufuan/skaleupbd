@@ -63,6 +63,69 @@ class OutboundReplySender
             ];
         }
 
+        // 0. Fresh DB guard right before send/draft (protects against queued jobs
+        // running after staff clicked "Take over chat", blocked the customer, or
+        // switched AI mode to Off / Draft).
+        $freshConv = Conversation::find($conversation->id);
+        if ($freshConv) {
+            if ($freshConv->ai_paused) {
+                return [
+                    'final_action' => 'ignored',
+                    'sent' => false,
+                    'message_id' => null,
+                    'error' => 'ai_paused_by_staff',
+                    'window_blocked' => false,
+                ];
+            }
+            if (! empty($freshConv->customer_phone)) {
+                $normPhone = \App\Services\PhoneNormalizer::normalize((string) $freshConv->customer_phone);
+                if ($normPhone !== '' && \App\Models\Customer::where('business_id', $biz)->where('phone', $normPhone)->where('is_blacklisted', true)->exists()) {
+                    return [
+                        'final_action' => 'ignored',
+                        'sent' => false,
+                        'message_id' => null,
+                        'error' => 'customer_blocked',
+                        'window_blocked' => false,
+                    ];
+                }
+            }
+            if (SchemaGuard::hasColumn('conversations', 'ai_mode_override') && ! empty($freshConv->ai_mode_override)) {
+                $aiMode = (string) $freshConv->ai_mode_override;
+            }
+        }
+
+        // Strict `off` mode: AI does nothing (no send, no draft).
+        if ($aiMode === 'off') {
+            return [
+                'final_action' => 'ignored',
+                'sent' => false,
+                'message_id' => null,
+                'error' => 'ai_mode_off',
+                'window_blocked' => false,
+            ];
+        }
+
+        // Strict `auto` (safe replies only) vs `full_auto` (includes price bargaining):
+        // Under `auto`, bargaining replies are drafted for human review rather than auto-sent.
+        $isBargaining = ! empty($meta['used_negotiation_offer']) || ! empty($meta['has_bargain_intent']);
+        if ($aiMode === 'auto' && $isBargaining && ! $isHandoffReply) {
+            $draftMsg = $this->persistMessage($biz, $conversation, $trimmed, 'draft', array_merge($meta, [
+                'ai_mode' => 'auto',
+                'draft_reason' => 'bargain_requires_human_in_auto_mode',
+                'fallback_level' => $fallbackLevel,
+                'quick_replies' => $quickReplies !== [] ? $quickReplies : null,
+            ]));
+            $this->handoffs->openOrTouch($conversation, 'bargain_review', 'normal', null, 'Auto (safe replies) mode routed price bargaining to human.');
+
+            return [
+                'final_action' => 'draft',
+                'sent' => false,
+                'message_id' => $draftMsg->id,
+                'error' => null,
+                'window_blocked' => false,
+            ];
+        }
+
         // 1. Strict 24-hour Meta messaging window check (HUMAN_AGENT stays disabled).
         $window = $this->windowGuard->check($conversation, false);
         if (! $window->allowed) {
@@ -196,6 +259,11 @@ class OutboundReplySender
 
         $conversation->last_message_at = now();
         $conversation->save();
+
+        // Phase 1 (3.5): once a real AI reply succeeds, clear any stale voice_transcription_failed handoff.
+        if (! $isHandoffReply && $fallbackLevel < 4) {
+            $this->handoffs->autoResolveStaleVoiceHandoffs($conversation, 'Auto-resolved: subsequent AI reply succeeded');
+        }
 
         $finalAction = $isHandoffReply
             ? 'handoff'

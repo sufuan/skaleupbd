@@ -1,0 +1,330 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\Ai\UpdateConversationSummaryJob;
+use App\Models\Business;
+use App\Models\ChannelConnection;
+use App\Models\ChatMessage;
+use App\Models\Conversation;
+use App\Models\ConversationSummary;
+use App\Models\Customer;
+use App\Models\Handoff;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\SellerSetting;
+use App\Models\Storefront;
+use App\Models\User;
+use App\Services\Ai\Pipeline\HandoffService;
+use App\Services\Ai\Pipeline\OutboundReplySender;
+use App\Services\InboxQueryService;
+use App\Services\SettingsService;
+use App\Services\SidebarCountsService;
+use App\Services\ZernioService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Tests\TestCase;
+
+/**
+ * Full verification of Messages Inbox (/messages/inbox) Phases 1–6:
+ *  - 3.1 Single shared unread conversation count (Sidebar == Inbox Unread tab; 1 customer x 10 msgs = 1)
+ *  - 3.2 & 3.3 Real DB channelCounts & filterCounts, 'messenger' normalized to 'facebook', 5 tabs, search & pagination
+ *  - 3.5 Stale voice_transcription_failed handoff auto-resolved after successful reply
+ *  - 3.6 All 4 AI modes (off, draft, auto, full_auto) across Messenger, WhatsApp, Instagram, TikTok + staff takeover block
+ *  - 3.7, 3.8, 3.9 Take over assigns staff, product search/select/send, context-aware dynamic saved replies
+ *  - 3.10 Structured v4 ConversationSummary renders readable text, area delivery charge, order links, role-gated delete
+ *  - 3.11 Realtime JSON delta poll endpoint (/messages/inbox/poll)
+ */
+class MessagesInboxDynamicTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function seedShop(string $name): array
+    {
+        $biz = Business::create(['name' => $name, 'public_id' => 'inb-'.uniqid()]);
+        Storefront::create([
+            'business_id' => $biz->id,
+            'subdomain' => 'inb-'.uniqid(),
+            'status' => 'published',
+            'published_at' => now(),
+        ]);
+        $seller = User::factory()->create([
+            'business_id' => $biz->id,
+            'name' => "{$name} Owner",
+            'is_owner' => true,
+            'role' => 'admin',
+            'is_platform_admin' => false,
+            'email_verified_at' => now(),
+        ]);
+        SellerSetting::create([
+            'business_id' => $biz->id,
+            'ai_pipeline_mode' => 'ai_first',
+            'ai_mode' => 'auto',
+            'tiktok_enabled' => true,
+        ]);
+
+        return [$biz, $seller];
+    }
+
+    public function test_3_1_and_3_3_unified_unread_conversation_count_and_channel_normalization(): void
+    {
+        [$biz, $seller] = $this->seedShop('Unread & Channels Shop');
+
+        // Customer 1 sent 10 messages on legacy channel='messenger' -> counts as 1 unread conversation, normalized to 'facebook'
+        $c1 = Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'messenger',
+            'external_id' => 'psid-1',
+            'customer_name' => 'Rahim',
+            'unread_count' => 10,
+            'last_message_at' => now()->subMinutes(2),
+        ]);
+        // Customer 2 sent 1 message on 'whatsapp' -> total unread conversations = 2
+        $c2 = Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'whatsapp',
+            'external_id' => '8801711111111',
+            'customer_name' => 'Karim',
+            'unread_count' => 1,
+            'last_message_at' => now()->subMinute(),
+        ]);
+        // Customer 3 on 'tiktok' (read)
+        Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'tiktok',
+            'external_id' => 'tt-user-3',
+            'customer_name' => 'Michael',
+            'unread_count' => 0,
+            'last_message_at' => now()->subMinutes(5),
+        ]);
+
+        // Sidebar count == 2 (distinct unread conversations, NOT 11 messages and NOT drafts!)
+        $sidebar = app(SidebarCountsService::class)->countsFor($seller, $biz->id);
+        $this->assertSame(2, $sidebar['messages_inbox']);
+
+        // Bare /messages/inbox does NOT silently wipe unread_count!
+        $res = $this->actingAs($seller)->get('/messages/inbox')->assertOk();
+        $props = $res->viewData('page')['props'] ?? [];
+        $this->assertSame(2, $props['filterCounts']['unread']);
+        $this->assertSame(2, $props['sidebarUnreadCount']);
+        // 'messenger' normalized into 'facebook'
+        $this->assertSame(1, $props['channelCounts']['facebook']);
+        $this->assertSame(1, $props['channelCounts']['whatsapp']);
+        $this->assertSame(1, $props['channelCounts']['tiktok']);
+        $this->assertSame(0, $props['channelCounts']['instagram']);
+        $this->assertSame(3, $props['channelCounts']['all']);
+        $channelsInList = collect($props['conversations'])->pluck('channel')->all();
+        $this->assertNotContains('messenger', $channelsInList);
+        $this->assertContains('facebook', $channelsInList);
+
+        // Explicitly opening c1 (?c=c1->id) marks c1 read -> both Sidebar & Inbox Unread become 1!
+        $res2 = $this->actingAs($seller)->get('/messages/inbox?c='.$c1->id)->assertOk();
+        $props2 = $res2->viewData('page')['props'] ?? [];
+        $this->assertSame(0, (int) $c1->fresh()->unread_count);
+        $this->assertSame(1, $props2['filterCounts']['unread']);
+        $this->assertSame(1, app(SidebarCountsService::class)->countsFor($seller, $biz->id)['messages_inbox']);
+
+        // Mark c2 read via AJAX endpoint -> unread becomes 0
+        $this->actingAs($seller)
+            ->postJson("/messages/conversations/{$c2->id}/read")
+            ->assertOk()
+            ->assertJsonPath('sidebar_unread_count', 0);
+    }
+
+    public function test_3_5_stale_voice_transcription_failed_handoff_auto_resolves_after_reply(): void
+    {
+        [$biz, $seller] = $this->seedShop('Voice Handoff Shop');
+        Http::fake(['*' => Http::response(['message_id' => 'ok-1'], 200)]);
+
+        $conv = Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid-voice-1',
+            'customer_name' => 'Voice Buyer',
+            'needs_human' => true,
+            'last_inbound_at' => now(),
+            'last_message_at' => now(),
+        ]);
+
+        $handoff = Handoff::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'reason_code' => 'voice_transcription_failed',
+            'priority' => 'high',
+            'status' => 'open',
+            'sla_due_at' => now()->subMinutes(44),
+        ]);
+
+        // Auto-resolve service clears stale voice handoff and needs_human flag
+        $resolved = app(HandoffService::class)->autoResolveStaleVoiceHandoffs($conv, 'Auto-resolved after reply');
+        $this->assertSame(1, $resolved);
+        $this->assertSame('resolved', $handoff->fresh()->status);
+        $this->assertFalse((bool) $conv->fresh()->needs_human);
+    }
+
+    public function test_3_6_all_four_ai_modes_enforced_in_backend_including_takeover_and_block(): void
+    {
+        [$biz, $seller] = $this->seedShop('AI Modes Shop');
+        Http::fake(['*' => Http::response(['messageId' => 'sent-ok'], 200)]);
+
+        $sender = app(OutboundReplySender::class);
+
+        foreach (['facebook', 'whatsapp', 'instagram', 'tiktok'] as $ch) {
+            $conv = Conversation::create([
+                'business_id' => $biz->id,
+                'channel' => $ch,
+                'external_id' => 'ext-'.$ch.'-1',
+                'customer_name' => 'Buyer '.$ch,
+                'last_inbound_at' => now()->subMinutes(2),
+                'last_message_at' => now()->subMinutes(2),
+            ]);
+
+            // Mode 1: OFF -> AI does nothing (no send, no draft)
+            $resOff = $sender->deliver($conv, 'Hello from AI', 'off', true, 'draft');
+            $this->assertSame('ignored', $resOff['final_action']);
+            $this->assertFalse($resOff['sent']);
+            $this->assertNull($resOff['message_id']);
+
+            // Mode 2: DRAFT -> AI saves draft, never sends
+            $resDraft = $sender->deliver($conv, 'Draft reply text', 'draft', true, 'draft');
+            $this->assertSame('draft', $resDraft['final_action']);
+            $this->assertFalse($resDraft['sent']);
+            $this->assertNotNull($resDraft['message_id']);
+
+            // Mode 3: AUTO (safe replies) -> bargaining is routed to draft + handoff, never auto-sent!
+            $resAutoBargain = $sender->deliver($conv, 'Apnar jonno 1150 taka rakhte parbo', 'auto', true, 'draft', false, 1, [], [
+                'has_bargain_intent' => true,
+            ]);
+            $this->assertSame('draft', $resAutoBargain['final_action']);
+            $this->assertFalse($resAutoBargain['sent']);
+
+            // Take over chat -> sets ai_paused=true & assigns staff -> queued deliver() MUST NOT send even in full_auto!
+            $this->actingAs($seller)->post("/messages/conversations/{$conv->id}/toggle-ai")->assertRedirect();
+            $conv->refresh();
+            $this->assertTrue((bool) $conv->ai_paused);
+            $this->assertSame($seller->id, (int) $conv->assigned_to);
+
+            $resAfterTakeover = $sender->deliver($conv, 'Should be blocked', 'full_auto', true, 'draft');
+            $this->assertSame('ignored', $resAfterTakeover['final_action']);
+            $this->assertSame('ai_paused_by_staff', $resAfterTakeover['error']);
+        }
+    }
+
+    public function test_3_8_to_3_11_product_picker_saved_replies_summary_v4_delivery_and_poll(): void
+    {
+        Queue::fake();
+        [$biz, $seller] = $this->seedShop('Full Dynamic Shop');
+
+        $settings = app(SettingsService::class);
+        $settings->set("business.{$biz->id}.default_delivery_cost", 70);
+        $settings->set("business.{$biz->id}.default_delivery_cost_outside", 150);
+
+        $prod = Product::create([
+            'business_id' => $biz->id,
+            'name' => 'Cotton Panjabi - Blue',
+            'sku' => 'CP-BLUE-1',
+            'price' => 1250,
+            'stock_qty' => 8,
+            'is_active' => true,
+        ]);
+
+        $conv = Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid-dyn-1',
+            'customer_name' => 'Sufian Test',
+            'customer_phone' => '01712345678',
+            'customer_address' => 'Agrabad, Chattogram',
+            'unread_count' => 1,
+            'last_inbound_at' => now()->subMinutes(3),
+            'last_message_at' => now()->subMinutes(3),
+        ]);
+
+        $prevMsg = ChatMessage::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'in',
+            'sender' => 'customer',
+            'status' => 'sent',
+            'body' => 'Hello',
+        ]);
+
+        $inMsg = ChatMessage::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'in',
+            'sender' => 'customer',
+            'status' => 'sent',
+            'body' => 'Delivery charge koto lagbe Chattogram e?',
+        ]);
+
+        // Structured v4 ConversationSummary WITHOUT 'summary' key -> MUST still render readable text!
+        ConversationSummary::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'version' => 4,
+            'turn_count' => 6,
+            'summary_json_enc' => [
+                'facts_may_be_stale' => true,
+                'last_topic' => 'Asked delivery charge to Chattogram',
+                'products_discussed' => ['Cotton Panjabi - Blue'],
+                'customer_preferences' => ['size' => 'L', 'color' => 'Blue', 'budget' => null],
+            ],
+        ]);
+
+        // 1. Product search & manual product link
+        $this->actingAs($seller)
+            ->getJson('/messages/products/search?q=Panjabi')
+            ->assertOk()
+            ->assertJsonPath('products.0.sku', 'CP-BLUE-1');
+
+        $this->actingAs($seller)
+            ->postJson("/messages/conversations/{$conv->id}/product", ['product_id' => $prod->id])
+            ->assertOk();
+        $this->assertSame($prod->id, (int) $conv->fresh()->product_id);
+
+        // 2. Open conversation -> verify area delivery (150 outside Dhaka), readable v4 summary, context-ranked saved replies!
+        $res = $this->actingAs($seller)->get('/messages/inbox?c='.$conv->id)->assertOk();
+        $sel = $res->viewData('page')['props']['selected'] ?? [];
+        $this->assertSame(150.0, (float) $sel['delivery_charge']);
+        $this->assertSame('outside', $sel['delivery_area']);
+        $this->assertStringContainsString('Cotton Panjabi - Blue', (string) ($sel['summary']['text'] ?? ''));
+        $this->assertStringContainsString('Chattogram', (string) ($sel['summary']['text'] ?? ''));
+        // Delivery saved reply should be ranked FIRST (relevant=true) and contain live 70 & 150!
+        $this->assertSame('delivery', $sel['saved_replies'][0]['id'] ?? null);
+        $this->assertTrue((bool) ($sel['saved_replies'][0]['relevant'] ?? false));
+        $this->assertStringContainsString('150', (string) ($sel['saved_replies'][0]['body'] ?? ''));
+
+        // 3. Summary regenerate queues UpdateConversationSummaryJob(forceRebuild=true)
+        $this->actingAs($seller)
+            ->postJson("/messages/conversations/{$conv->id}/summary/regenerate")
+            ->assertOk()
+            ->assertJsonPath('queued', true);
+        Queue::assertPushed(UpdateConversationSummaryJob::class);
+
+        // 4. Realtime poll endpoint detects new inbound message cleanly
+        $poll = $this->actingAs($seller)
+            ->getJson('/messages/inbox/poll?since_msg_id='.$prevMsg->id.'&c='.$conv->id)
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('latest_inbound_id', $inMsg->id);
+        $this->assertCount(1, $poll->json('new_inbound'));
+        $this->assertSame('Sufian Test', $poll->json('new_inbound.0.customer_name'));
+
+        // 5. Send Product creates an outbound message with real product info & marks read
+        $this->actingAs($seller)
+            ->post("/messages/conversations/{$conv->id}/send-product", ['product_id' => $prod->id])
+            ->assertRedirect();
+        $outMsg = ChatMessage::where('conversation_id', $conv->id)->where('direction', 'out')->latest('id')->first();
+        $this->assertNotNull($outMsg);
+        $this->assertStringContainsString('Cotton Panjabi - Blue', (string) $outMsg->body);
+        $this->assertSame(0, (int) $conv->fresh()->unread_count);
+
+        // 6. Delete Contact Data is restricted to owner/admin (staff gets 403)
+        $staff = User::factory()->create(['business_id' => $biz->id, 'role' => 'staff']);
+        $this->actingAs($staff)
+            ->post("/messages/conversations/{$conv->id}/delete-contact-data")
+            ->assertForbidden();
+    }
+}

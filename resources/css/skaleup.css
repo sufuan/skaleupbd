@@ -1490,12 +1490,12 @@ textarea.ccx-fld{height:auto;padding:9px 12px}
 .msg-detail-close{display:none}
 .msg-detail-backdrop{display:none}
 @media (min-width: 901px){
-.msg-panes{align-items:stretch;height:calc(100vh - 212px);height:calc(100dvh - 212px);min-height:320px;position:relative}
-.msg-panes .msg-list{display:flex;flex-direction:column;flex:0 1 290px;min-width:240px;overflow:hidden}
-.msg-panes .msg-list-scroll{flex:1;min-height:0;overflow-y:auto}
-.msg-panes .msg-thread{display:flex;flex-direction:column}
-.msg-panes .msg-scroll{flex:1;min-height:0;overflow-y:auto}
-.msg-panes .msg-detail{flex:0 0 295px;overflow-y:auto}
+.msg-panes{align-items:stretch;height:calc(100vh - 248px);height:calc(100dvh - 248px);min-height:380px;position:relative;overflow:hidden}
+.msg-panes .msg-list{display:flex;flex-direction:column;flex:0 1 300px;min-width:250px;overflow:hidden}
+.msg-panes .msg-list-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden}
+.msg-panes .msg-thread{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.msg-panes .msg-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden}
+.msg-panes .msg-detail{flex:0 0 295px;min-height:0;overflow-y:auto;overflow-x:hidden}
 }
 @media (min-width: 901px) and (max-width: 1279px){
 .msg-panes .msg-detail{display:none}
