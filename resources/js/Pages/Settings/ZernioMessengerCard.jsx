@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { router, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { AlertTriangle } from 'lucide-react';
 import { t } from '@/lib/i18n';
 import { confirmDialog } from '@/lib/confirm';
@@ -107,15 +107,18 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false, h
         >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <h3 style={{ margin: 0 }}>{t('Facebook Page (Messenger)')}</h3>
-                {isConnected ? (
-                    <span className="pill green">{t('Connected')}</span>
-                ) : needsReconnect ? (
-                    <span className="pill amber">{t('Reconnect required')}</span>
-                ) : conn ? (
-                    <span className="pill">{t('Disconnected')}</span>
-                ) : (
-                    <span className="pill">{t('Not connected')}</span>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <Link href="/help/facebook-setup" className="btn">{t('Setup Guide')}</Link>
+                    {isConnected ? (
+                        <span className="pill green">{t('Connected')}</span>
+                    ) : needsReconnect ? (
+                        <span className="pill amber">{t('Reconnect required')}</span>
+                    ) : conn ? (
+                        <span className="pill">{t('Disconnected')}</span>
+                    ) : (
+                        <span className="pill">{t('Not connected')}</span>
+                    )}
+                </div>
             </div>
 
             {needsReconnect && (

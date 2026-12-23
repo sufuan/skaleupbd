@@ -24,7 +24,15 @@ return [
     ],
 
     'meta_urls' => [
+        'business_portfolio' => 'https://business.facebook.com/overview',
+        'meta_developers_apps' => 'https://developers.facebook.com/apps',
+        'business_settings_system_users' => 'https://business.facebook.com/settings/system-users',
+        'business_settings_whatsapp_accounts' => 'https://business.facebook.com/settings/whatsapp-business-accounts',
+        'business_billing' => 'https://business.facebook.com/billing_hub/accounts',
+        'whatsapp_manager_phone_numbers' => 'https://business.facebook.com/latest/whatsapp_manager/phone_numbers',
         'whatsapp_manager_templates' => 'https://business.facebook.com/latest/whatsapp_manager/message_templates',
+        'facebook_pages_settings' => 'https://www.facebook.com/pages/?category=your_pages',
+        'graph_api_explorer' => 'https://developers.facebook.com/tools/explorer/',
     ],
 
     'limits' => [

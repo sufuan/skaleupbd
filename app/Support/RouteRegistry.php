@@ -216,6 +216,7 @@ class RouteRegistry
         'platform.settings.zernio.mapping' => ['platform', 'settings', 'edit'],
         'platform.settings.zernio.seller' => ['platform', 'settings', 'edit'],
         'platform.settings.whatsapp.seller' => ['platform', 'settings', 'edit'],
+        'platform.settings.whatsapp.usage' => ['platform', 'settings', 'view'],
         // AI behaviour (reply levels, negotiation, behaviour, and the
         // read-only provider check) is each shop's own: shop context,
         // owner-only via the settings key. A platform admin passes the
@@ -284,6 +285,8 @@ class RouteRegistry
         'settings.whatsapp.subscribe' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.whatsapp.templates' => ['shop', 'settings', 'view'],
         'settings.whatsapp.templates.sync' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'help.whatsapp.setup' => ['shop', 'settings', 'view'],
+        'help.facebook.setup' => ['shop', 'settings', 'view'],
         'settings.whatsapp.templates.purpose' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.whatsapp.disconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.courierMethods' => ['shop', 'settings', 'edit'],

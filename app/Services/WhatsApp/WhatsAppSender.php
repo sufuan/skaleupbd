@@ -61,6 +61,18 @@ class WhatsAppSender
             return [false, 'whatsapp_direct_disabled'];
         }
 
+        // Step 9 kill switches: force_legacy_all and ai_panic stop AI sends on WhatsApp within one request.
+        $isAiSend = ($message->sender === 'ai' || $message->sender === null);
+        if ($isAiSend) {
+            if ($this->sellerSettings->isForceLegacyAll()) {
+                return [false, 'blocked_by_force_legacy_all'];
+            }
+            $globalAuto = (array) app(\App\Services\SettingsService::class)->get('ai.autonomy', []);
+            if (! empty($globalAuto['panic'])) {
+                return [false, 'blocked_by_ai_panic'];
+            }
+        }
+
         $account = WhatsAppAccount::forBusiness($biz)->active()->latest('id')->first();
         if (! $account) {
             return [false, 'whatsapp_account_not_connected'];

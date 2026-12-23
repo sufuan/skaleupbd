@@ -1,7 +1,7 @@
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import { confirmDialog } from '@/lib/confirm';
-import { router } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 
@@ -244,6 +244,7 @@ export default function FacebookChannelCard({ conn, webhook, readOnly = false })
                 <h3 style={{ margin: 0 }}>{t('Connect with Page token')}</h3>
                 <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     {checkMsg ? <span style={{ fontSize: 12.5 }}>{checkMsg}</span> : null}
+                    <Link href="/help/facebook-setup" className="btn">{t('Setup Guide')}</Link>
                     {conn && !readOnly ? <button type="button" className="btn" onClick={check}>{t('Test connection')}</button> : null}
                     {conn ? (broken ? <span className="pill red">{t('Not working')}</span> : <span className="pill green">{t('Connected')}</span>) : <span className="pill amber">{t('Not connected')}</span>}
                 </span>

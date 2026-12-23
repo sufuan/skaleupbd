@@ -64,7 +64,17 @@ class ContactDataDeletionService
         if ($conversationId !== null && $conversationId > 0) {
             $convQuery->where('id', $conversationId);
         } elseif ($extId !== '') {
-            $convQuery->where('external_id', $extId);
+            $extDigits = preg_replace('/\D+/', '', $extId) ?? '';
+            $normExt = $extDigits !== '' ? PhoneNormalizer::normalize($extDigits) : null;
+            $convQuery->where(function ($q) use ($extId, $extDigits, $normExt) {
+                $q->where('external_id', $extId);
+                if ($extDigits !== '' && $extDigits !== $extId) {
+                    $q->orWhere('external_id', $extDigits);
+                }
+                if ($normExt !== null && $normExt !== '') {
+                    $q->orWhere('customer_phone', $normExt);
+                }
+            });
         } else {
             $convQuery->whereRaw('1 = 0');
         }
@@ -92,6 +102,8 @@ class ContactDataDeletionService
             'contact_knowledge_deleted' => 0,
             'webhook_payloads_scrubbed' => 0,
             'context_sources_deleted' => 0,
+            'whatsapp_notification_logs_deleted' => 0,
+            'whatsapp_media_deleted' => 0,
             'orders_retained' => 0,
             'dry_run' => $dryRun,
         ];
@@ -197,10 +209,61 @@ class ContactDataDeletionService
             $summary['context_sources_deleted'] = $dryRun ? $csQ->count() : $csQ->delete();
         }
 
+        // 5b. WhatsApp notification logs for this contact (orders stay untouched)
+        if (SchemaGuard::hasTable('whatsapp_notification_log') && $phones !== [] && $bizIds !== []) {
+            $contactOrderIds = Order::whereIn('business_id', $bizIds)
+                ->whereIn('customer_phone', $phones)
+                ->pluck('id')
+                ->all();
+            $contactCustomerIds = Customer::whereIn('business_id', $bizIds)
+                ->whereIn('phone', $phones)
+                ->pluck('id')
+                ->all();
+
+            if ($contactOrderIds !== [] || $contactCustomerIds !== []) {
+                $waLogQ = \Illuminate\Support\Facades\DB::table('whatsapp_notification_log')
+                    ->whereIn('business_id', $bizIds)
+                    ->where(function ($sub) use ($contactOrderIds, $contactCustomerIds) {
+                        if ($contactOrderIds !== []) {
+                            $sub->orWhereIn('order_id', $contactOrderIds);
+                        }
+                        if ($contactCustomerIds !== []) {
+                            $sub->orWhereIn('customer_id', $contactCustomerIds);
+                        }
+                    });
+                $summary['whatsapp_notification_logs_deleted'] = $dryRun ? $waLogQ->count() : $waLogQ->delete();
+            }
+        }
+
         // 6. Anonymize conversations & chat messages (keeping conversation rows intact for referential integrity)
         if ($convIds !== []) {
             $msgQ = ChatMessage::whereIn('conversation_id', $convIds);
             $summary['messages_anonymized'] = $msgQ->count();
+
+            // 6a. Purge cached WhatsApp media files linked to these messages
+            $mediaBase = realpath(storage_path('app/whatsapp-media')) ?: storage_path('app/whatsapp-media');
+            $msgsWithMeta = ChatMessage::whereIn('conversation_id', $convIds)->whereNotNull('meta')->get(['id', 'meta']);
+            foreach ($msgsWithMeta as $m) {
+                $metaArr = is_array($m->meta) ? $m->meta : [];
+                $candidatePaths = array_filter([
+                    $metaArr['cached_path'] ?? null,
+                    $metaArr['media_path'] ?? null,
+                    $metaArr['local_path'] ?? null,
+                ], 'is_string');
+                foreach ($candidatePaths as $relOrAbs) {
+                    $abs = str_starts_with($relOrAbs, $mediaBase)
+                        ? $relOrAbs
+                        : storage_path('app/'.ltrim($relOrAbs, '/\\'));
+                    $real = realpath($abs);
+                    if ($real && str_starts_with($real, $mediaBase) && is_file($real)) {
+                        $summary['whatsapp_media_deleted']++;
+                        if (! $dryRun) {
+                            @unlink($real);
+                        }
+                    }
+                }
+            }
+
             if (! $dryRun) {
                 $updateMsg = ['body' => '[deleted]', 'meta' => ['deleted_by_compliance' => true]];
                 if (SchemaGuard::hasColumn('chat_messages', 'normalized_text')) {

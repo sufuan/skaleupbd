@@ -65,10 +65,26 @@ class PurgeAiRetentionData extends Command
                 }
             });
 
+        // 3. Expired WhatsApp cached media files older than 30 days (safe within storage/app/whatsapp-media).
+        $expiredWaMedia = [];
+        $waMediaDir = storage_path('app/whatsapp-media');
+        if (is_dir($waMediaDir)) {
+            $cutoffTs = $webhookCutoffGlobal->timestamp;
+            $it = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($waMediaDir, \FilesystemIterator::SKIP_DOTS)
+            );
+            foreach ($it as $file) {
+                if ($file->isFile() && $file->getMTime() <= $cutoffTs) {
+                    $expiredWaMedia[] = $file->getPathname();
+                }
+            }
+        }
+
         if ($dryRun) {
             $this->info('[DRY-RUN] AI Data Retention Purge');
             $this->line('Raw webhook_events eligible for deletion (default >30d): '.count($webhookIds));
             $this->line('ai_runs context_snapshot_enc eligible to clear (default >90d): '.count($snapshotRunIds));
+            $this->line('WhatsApp cached media files eligible for deletion (>30d): '.count($expiredWaMedia));
             $this->line('conversations, chat_messages, and orders are NEVER touched.');
 
             return self::SUCCESS;
@@ -84,14 +100,22 @@ class PurgeAiRetentionData extends Command
             $clearedSnapshots += AiRun::whereIn('id', $chunk)->update(['context_snapshot_enc' => null]);
         }
 
+        $deletedWaMedia = 0;
+        foreach ($expiredWaMedia as $path) {
+            if (is_file($path) && @unlink($path)) {
+                $deletedWaMedia++;
+            }
+        }
+
         Log::info('AI retention purge completed', [
             'deleted_webhook_events' => $deletedWebhooks,
             'cleared_ai_run_snapshots' => $clearedSnapshots,
+            'deleted_whatsapp_media_files' => $deletedWaMedia,
             'webhook_cutoff_default' => $webhookCutoffGlobal->toIso8601String(),
             'snapshot_cutoff_default' => $snapshotCutoffGlobal->toIso8601String(),
         ]);
 
-        $this->info("AI retention purge done: deleted {$deletedWebhooks} webhook_events, cleared {$clearedSnapshots} ai_runs snapshots.");
+        $this->info("AI retention purge done: deleted {$deletedWebhooks} webhook_events, cleared {$clearedSnapshots} ai_runs snapshots, deleted {$deletedWaMedia} WhatsApp media files.");
 
         return self::SUCCESS;
     }

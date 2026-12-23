@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useForm, router } from '@inertiajs/react';
+import { useForm, router, Link } from '@inertiajs/react';
 import { t } from '../lib/i18n';
 
 /**
@@ -100,9 +100,14 @@ export default function WhatsAppConnectCard({ whatsappDirect }) {
                         আপনার নিজের Meta App ও WhatsApp Business Account (WABA) যুক্ত করুন। · Connect your own Meta App & WABA directly.
                     </div>
                 </div>
-                <span className={`pill ${isConnected ? 'green' : needsAttention ? 'red' : 'amber'}`}>
-                    {isConnected ? t('Connected') : needsAttention ? t('Needs Attention') : acc?.status === 'disconnected' ? t('Disconnected') : t('Pending Setup')}
-                </span>
+                <div className="flex" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <Link href="/help/whatsapp-setup" className="btn">
+                        {t('Setup Guide')}
+                    </Link>
+                    <span className={`pill ${isConnected ? 'green' : needsAttention ? 'red' : 'amber'}`}>
+                        {isConnected ? t('Connected') : needsAttention ? t('Needs Attention') : acc?.status === 'disconnected' ? t('Disconnected') : t('Pending Setup')}
+                    </span>
+                </div>
             </div>
 
             {needsAttention && (

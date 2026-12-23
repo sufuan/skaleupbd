@@ -173,6 +173,77 @@ class WhatsAppSettingsController extends Controller
         return back()->with('success', __('WhatsApp Direct setting updated.'));
     }
 
+    /** Step 9: Platform Admin per-seller WhatsApp usage summary (strictly zero secrets). */
+    public function adminUsage(Request $request): JsonResponse
+    {
+        abort_unless((bool) ($request->user()?->is_platform_admin), 403);
+
+        $since24h = now()->subHours(24);
+        $since30d = now()->subDays(30);
+
+        $accounts = \App\Services\Ai\SchemaGuard::hasTable('whatsapp_accounts')
+            ? \App\Models\WhatsAppAccount::all()->keyBy('business_id')
+            : collect();
+
+        $enabledMap = \App\Services\Ai\SchemaGuard::hasTable('seller_settings')
+            && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'whatsapp_direct_enabled')
+            ? \App\Models\SellerSetting::pluck('whatsapp_direct_enabled', 'business_id')->all()
+            : [];
+
+        $rows = Business::orderBy('id')->get(['id', 'name'])->map(function (Business $b) use ($accounts, $enabledMap, $since24h, $since30d) {
+            $acc = $accounts->get($b->id);
+            $waConvIds = \App\Models\Conversation::where('business_id', $b->id)
+                ->where('channel', 'whatsapp')
+                ->pluck('id');
+
+            $in24h = $waConvIds->isEmpty() ? 0 : \App\Models\ChatMessage::whereIn('conversation_id', $waConvIds)
+                ->where('direction', 'in')
+                ->where('created_at', '>=', $since24h)
+                ->count();
+            $out24h = $waConvIds->isEmpty() ? 0 : \App\Models\ChatMessage::whereIn('conversation_id', $waConvIds)
+                ->where('direction', 'out')
+                ->where('created_at', '>=', $since24h)
+                ->count();
+            $out30d = $waConvIds->isEmpty() ? 0 : \App\Models\ChatMessage::whereIn('conversation_id', $waConvIds)
+                ->where('direction', 'out')
+                ->where('created_at', '>=', $since30d)
+                ->count();
+
+            $tplCount = \App\Services\Ai\SchemaGuard::hasTable('whatsapp_templates')
+                ? \App\Models\WhatsAppTemplate::where('business_id', $b->id)->count()
+                : 0;
+            $tplApproved = \App\Services\Ai\SchemaGuard::hasTable('whatsapp_templates')
+                ? \App\Models\WhatsAppTemplate::where('business_id', $b->id)->where('status', 'APPROVED')->count()
+                : 0;
+            $notif30d = \App\Services\Ai\SchemaGuard::hasTable('whatsapp_notification_log')
+                ? \Illuminate\Support\Facades\DB::table('whatsapp_notification_log')
+                    ->where('business_id', $b->id)
+                    ->where('created_at', '>=', $since30d)
+                    ->count()
+                : 0;
+
+            return [
+                'business_id' => $b->id,
+                'shop_name' => $b->name,
+                'whatsapp_direct_enabled' => (bool) ($enabledMap[$b->id] ?? false),
+                'account_status' => $acc?->status ?? 'not_configured',
+                'display_phone_number' => $acc?->display_phone_number,
+                'quality_rating' => $acc?->quality_rating,
+                'messages_in_24h' => $in24h,
+                'messages_out_24h' => $out24h,
+                'messages_out_30d' => $out30d,
+                'templates_count' => $tplCount,
+                'templates_approved' => $tplApproved,
+                'notification_logs_30d' => $notif30d,
+            ];
+        })->values()->all();
+
+        return response()->json([
+            'ok' => true,
+            'sellers' => $rows,
+        ]);
+    }
+
     private function resolveBusinessId(Request $request): int
     {
         $biz = ShopContext::id($request);

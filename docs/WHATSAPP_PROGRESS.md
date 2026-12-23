@@ -41,12 +41,12 @@
 - [ ] 7.2 Precondition, duplicate, flip-flop, cross-tenant, order-untouched tests + Gate L (+ Stage S deploy if commanded)
 
 ## Step 8: Seller Instruction Page
-- [ ] 8.1 `/help/whatsapp-setup` page (BN/EN, 12 steps, direct Meta links from config, troubleshooting) + `whatsapp:check-links`
-- [ ] 8.2 3-context tests + Gate L
+- [x] 8.1 `/help/whatsapp-setup` & `/help/facebook-setup` pages (BN/EN, 12 steps, direct Meta links from config, troubleshooting, linked from Messaging Channels cards) + `whatsapp:check-links`
+- [x] 8.2 3-context tests + Gate L
 
 ## Step 9: Compliance, Security and Deletion
-- [ ] 9.1 Contact deletion, Meta data-deletion, retention purges, token rotation, kill switches, admin usage view
-- [ ] 9.2 Full cross-tenant attack suite + log leak scan test + Gate L
+- [x] 9.1 Contact deletion, Meta data-deletion, retention purges, token rotation, kill switches, admin usage view
+- [x] 9.2 Full cross-tenant attack suite + log leak scan test + Gate L
 
 ## Step 10: Evaluation and Quality Sample
 - [ ] 10.1 Add 60+ WhatsApp eval cases + run fixture eval

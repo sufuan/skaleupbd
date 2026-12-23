@@ -633,6 +633,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/whatsapp/templates/sync', [\App\Http\Controllers\WhatsAppSettingsController::class, 'syncTemplates'])->middleware('throttle:20,1')->name('settings.whatsapp.templates.sync');
     Route::post('/settings/whatsapp/templates/{template}/purpose', [\App\Http\Controllers\WhatsAppSettingsController::class, 'mapTemplatePurpose'])->middleware('throttle:30,1')->name('settings.whatsapp.templates.purpose');
     Route::delete('/settings/whatsapp', [\App\Http\Controllers\WhatsAppSettingsController::class, 'disconnect'])->middleware('throttle:20,1')->name('settings.whatsapp.disconnect');
+    // Step 8: Seller setup guides for WhatsApp Cloud API (Direct) and Facebook Page (Messenger).
+    Route::get('/help/whatsapp-setup', [\App\Http\Controllers\ChannelSetupGuideController::class, 'whatsapp'])->name('help.whatsapp.setup');
+    Route::get('/help/facebook-setup', [\App\Http\Controllers\ChannelSetupGuideController::class, 'facebook'])->name('help.facebook.setup');
     Route::patch('/settings/packages/{package}', [SettingsController::class, 'updatePackage'])->name('settings.packages.update');
     Route::delete('/settings/packages/{package}', [SettingsController::class, 'deletePackage'])->name('settings.packages.destroy');
     Route::post('/settings/pricing', [SettingsController::class, 'updatePricing'])->name('settings.pricing');
@@ -663,6 +666,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->middleware('throttle:30,1')->name('platform.settings.zernio.mapping');
     Route::post('/admin/settings/zernio/seller/{business}', [\App\Http\Controllers\ZernioSettingsController::class, 'toggleSeller'])->middleware('throttle:30,1')->name('platform.settings.zernio.seller');
     Route::post('/admin/sellers/{business}/whatsapp-direct', [\App\Http\Controllers\WhatsAppSettingsController::class, 'adminToggleDirect'])->middleware('throttle:30,1')->name('platform.settings.whatsapp.seller');
+    Route::get('/admin/settings/whatsapp/usage', [\App\Http\Controllers\WhatsAppSettingsController::class, 'adminUsage'])->middleware('throttle:30,1')->name('platform.settings.whatsapp.usage');
 
     // M19 Pricing — the seller's points page + self-serve purchase flow
     Route::get('/account/status', [\App\Http\Controllers\AccountStatusController::class, 'index'])->name('account.status');
