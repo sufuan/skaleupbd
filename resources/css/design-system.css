@@ -1884,7 +1884,7 @@ table.sn-table td.num {
 
 /* ---------- Multi-Panel Pages (Messages/Inbox, Storefront/Editor, POS, Orders/Create) ---------- */
 /* When main sidebar is expanded (264px), prevent 3-pane squeeze on 1280px–1380px laptops */
-@media (min-width: 901px) and (max-width: 1380px) {
+@media (min-width: 901px) and (max-width: 1279px) {
   .shell:not(.rail) .msg-panes .msg-detail {
     display: none;
   }
@@ -8231,20 +8231,25 @@ tr.inv-row-low td:first-child {
 }
 
 /* Thread Header & Live Product Context Bar */
+.msg-pg .sn-page-head,
+.msg-pg .pg-head {
+  margin-bottom: 10px !important;
+}
+
 .msg-thread-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
-  padding-bottom: 10px;
+  padding-bottom: 7px;
   border-bottom: 1px solid var(--line);
 }
 
 .msg-thread-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -8264,10 +8269,10 @@ tr.inv-row-low td:first-child {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  padding: 9px 11px;
-  margin-top: 8px;
+  padding: 6px 10px;
+  margin-top: 6px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--track-bg);
@@ -8440,8 +8445,8 @@ tr.inv-row-low td:first-child {
 /* Composer + Quick Replies Popover */
 .msg-composer-wrap {
   position: relative;
-  margin-top: 10px;
-  padding-top: 10px;
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px solid var(--line);
 }
 
@@ -8450,7 +8455,7 @@ tr.inv-row-low td:first-child {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  margin-bottom: 8px;
+  margin-bottom: 5px;
 }
 
 .msg-popover {

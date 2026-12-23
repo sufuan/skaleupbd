@@ -507,6 +507,7 @@ export default function Inbox({
         return new URLSearchParams(q).has('c') ? 'thread' : 'list';
     });
     const composerRef = useRef(null);
+    const threadScrollRef = useRef(null);
     const reply = useForm({ body: '' });
 
     useEffect(() => { setLiveChannelCounts(initialChannelCounts); }, [initialChannelCounts]);
@@ -837,6 +838,17 @@ export default function Inbox({
         setSummaryDraft(selected?.summary?.text || '');
     }, [selected?.id, selected?.staff_note, selected?.summary?.text]);
 
+    // Auto-scroll chat thread to the latest messages whenever chat opens or new messages arrive
+    const msgCount = (activeSelected?.messages || []).length;
+    const draftCount = (activeSelected?.drafts || []).length;
+    useEffect(() => {
+        const el = threadScrollRef.current;
+        if (!el) return;
+        requestAnimationFrame(() => {
+            el.scrollTop = el.scrollHeight;
+        });
+    }, [activeSelected?.id, msgCount, draftCount]);
+
     const sortedDrafts = useMemo(() => {
         if (!selected?.drafts?.length) return [];
         return [...selected.drafts].sort(
@@ -908,6 +920,35 @@ export default function Inbox({
                                 <Settings size={14} aria-hidden="true" />
                                 <span>{t('AI Auto Reply')}</span>
                             </Link>
+                            <button
+                                type="button"
+                                className="sn-btn sn-btn-sm !px-2"
+                                onClick={toggleSound}
+                                title={soundEnabled ? t('Sound on — click to mute') : t('Sound off — click to unmute')}
+                                aria-label={soundEnabled ? t('Mute notification sound') : t('Unmute notification sound')}
+                            >
+                                {soundEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+                            </button>
+                            {notifPerm === 'default' && (
+                                <button
+                                    type="button"
+                                    className="sn-btn sn-btn-sm !px-2"
+                                    onClick={requestBrowserNotif}
+                                    title={t('Enable browser notifications')}
+                                    aria-label={t('Enable notifications')}
+                                >
+                                    <Bell size={14} aria-hidden="true" />
+                                </button>
+                            )}
+                            {isPlatformAdmin && (
+                                <Button
+                                    variant={aiPanic ? 'primary' : 'danger'}
+                                    size="sm"
+                                    onClick={() => router.post('/messages/panic', {}, { preserveScroll: true })}
+                                >
+                                    {aiPanic ? t('Resume AI') : t('Pause all AI')}
+                                </Button>
+                            )}
                         </>
                     }
                 />
@@ -1031,50 +1072,14 @@ export default function Inbox({
                             </div>
                         )}
 
-                        {/* Always-visible Shop AI Status Bar */}
-                        <div className="msg-status-bar">
-                            <div className="msg-status-left">
-                                {aiPanic ? (
-                                    <StatusBadge label={t('AI is paused - Pause all AI is on')} tone="bad" />
-                                ) : (
-                                    <StatusBadge label={t(topBannerMeta.banner)} tone={topBannerMeta.tone} />
-                                )}
-                                <span className="text-[12px] text-[var(--mut)]">
-                                    {t('Prices & stock always come live from inventory. Nothing enters the Rule Brain without your approval.')}
-                                </span>
+                        {aiPanic && (
+                            <div className="msg-window-bar" role="status" style={{ marginBottom: 8 }}>
+                                <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
+                                <span>{t('AI is paused - Pause all AI is on')}</span>
                             </div>
-                            <div className="msg-status-right">
-                                <button
-                                    type="button"
-                                    className="sn-btn sn-btn-sm"
-                                    onClick={toggleSound}
-                                    title={soundEnabled ? t('Mute notification sound') : t('Unmute notification sound')}
-                                >
-                                    {soundEnabled ? <Volume2 size={13} aria-hidden="true" /> : <VolumeX size={13} aria-hidden="true" />}
-                                    <span>{soundEnabled ? t('Sound on') : t('Sound off')}</span>
-                                </button>
-                                {notifPerm === 'default' && (
-                                    <button type="button" className="sn-btn sn-btn-sm" onClick={requestBrowserNotif}>
-                                        <Bell size={13} aria-hidden="true" />
-                                        <span>{t('Enable notifications')}</span>
-                                    </button>
-                                )}
-                                <Link href="/settings?group=ai" className="text-[12px] font-bold text-[var(--acc-ink)] hover:underline">
-                                    {t('Configure AI in Settings')}
-                                </Link>
-                                {isPlatformAdmin && (
-                                    <Button
-                                        variant={aiPanic ? 'primary' : 'danger'}
-                                        size="sm"
-                                        onClick={() => router.post('/messages/panic', {}, { preserveScroll: true })}
-                                    >
-                                        {aiPanic ? t('Resume AI') : t('Pause all AI')}
-                                    </Button>
-                                )}
-                            </div>
-                        </div>
+                        )}
 
-                        <div className={`msg-panes ${mobilePane === 'thread' && selected ? 'is-mobile-thread' : 'is-mobile-list'}`}>
+                        <div className={`msg-panes ${mobilePane === 'thread' && activeSelected ? 'is-mobile-thread' : 'is-mobile-list'}`}>
                             {/* LEFT PANE — Calm Conversation List */}
                             <div className="sn-card msg-list !p-3">
                                 <div className="relative mb-2.5">
@@ -1218,7 +1223,7 @@ export default function Inbox({
 
                             {/* CENTER PANE — Active Thread */}
                             {activeSelected ? (
-                                <div className="sn-card msg-thread flex-1 min-w-0 !p-4">
+                                <div className="sn-card msg-thread flex-1 min-w-0 !p-3">
                                     <div className="msg-thread-head">
                                         <div className="msg-thread-title">
                                             <Button
@@ -1432,7 +1437,7 @@ export default function Inbox({
                                     )}
 
                                     {/* Thread Messages */}
-                                    <div className="msg-scroll flex flex-col gap-3 py-3 pr-1">
+                                    <div ref={threadScrollRef} className="msg-scroll flex flex-col gap-2 py-2 pr-1">
                                         {selected.thread_truncated && (
                                             <div className="self-center text-[11.5px] text-[var(--mut)]">
                                                 {t('Showing the latest 300 messages')}
@@ -1599,7 +1604,7 @@ export default function Inbox({
                                         <form onSubmit={sendReply} className="flex items-end gap-2">
                                             <textarea
                                                 ref={composerRef}
-                                                rows={2}
+                                                rows={1}
                                                 placeholder={selected.window_open ? t('Type a message...') : t('24h window closed - write follow-up carefully...')}
                                                 aria-label={t('Message reply')}
                                                 value={reply.data.body}
@@ -1610,7 +1615,7 @@ export default function Inbox({
                                                         sendReply(e);
                                                     }
                                                 }}
-                                                className="sn-input flex-1 min-w-0 !min-h-[42px] resize-none"
+                                                className="sn-input flex-1 min-w-0 !min-h-[38px] resize-none"
                                             />
                                             <Button
                                                 type="submit"
