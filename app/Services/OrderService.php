@@ -420,6 +420,85 @@ class OrderService
         });
     }
 
+    /**
+     * Update delivery address, phone number, and/or delivery note on an existing
+     * unshipped (Pending/Processing, not booked/sent to courier) order.
+     * Recomputes delivery_charge & grand_total server-side if the address changes zone.
+     *
+     * @param  array{customer_address?: ?string, customer_phone?: ?string, delivery_note?: ?string, delivery_charge?: ?float}  $changes
+     */
+    public function updateUnshippedOrderDetails(
+        Order $order,
+        array $changes,
+        ?User $actor = null,
+        string $note = 'AI Chat updated order details',
+    ): Order {
+        return DB::transaction(function () use ($order, $changes, $actor, $note) {
+            /** @var Order $locked */
+            $locked = Order::where('business_id', $order->business_id)
+                ->lockForUpdate()
+                ->with('items')
+                ->findOrFail($order->id);
+
+            if (! $this->isModifiableBeforeCourier($locked)) {
+                throw ValidationException::withMessages([
+                    'order' => 'Order has already been dispatched to courier and cannot be modified.',
+                ]);
+            }
+
+            $auditParts = [];
+
+            if (! empty($changes['customer_address'])) {
+                $newAddr = trim((string) $changes['customer_address']);
+                if ($newAddr !== '' && $newAddr !== (string) $locked->customer_address) {
+                    $locked->customer_address = $newAddr;
+                    $derivedDistrict = self::deriveDistrict($newAddr);
+                    if ($derivedDistrict !== null) {
+                        $locked->district = $derivedDistrict;
+                    }
+                    $auditParts[] = 'address updated';
+                }
+            }
+
+            if (! empty($changes['customer_phone'])) {
+                $newPhone = PhoneNormalizer::normalize((string) $changes['customer_phone']);
+                if (preg_match('/^01[3-9]\d{8}$/', $newPhone) && $newPhone !== (string) $locked->customer_phone) {
+                    $locked->customer_phone = $newPhone;
+                    $customer = $this->customerFor($locked->business_id, $newPhone, [
+                        'name' => $locked->customer_name,
+                        'address' => $locked->customer_address,
+                        'district' => $locked->district,
+                    ]);
+                    $locked->customer_id = $customer->id;
+                    $auditParts[] = 'phone updated';
+                }
+            }
+
+            if (array_key_exists('delivery_note', $changes) && trim((string) ($changes['delivery_note'] ?? '')) !== '') {
+                $newNote = trim((string) $changes['delivery_note']);
+                $locked->delivery_note = $newNote;
+                $auditParts[] = 'delivery note updated';
+            }
+
+            if (isset($changes['delivery_charge']) && is_numeric($changes['delivery_charge'])) {
+                $newDelivery = max(0.0, round((float) $changes['delivery_charge'], 2));
+                if (abs($newDelivery - (float) $locked->delivery_charge) >= 0.01) {
+                    $locked->delivery_charge = $newDelivery;
+                    $locked->grand_total = max(0.0, round((float) $locked->subtotal - (float) $locked->discount + $newDelivery, 2));
+                    $auditParts[] = "delivery charge updated to {$newDelivery}";
+                }
+            }
+
+            $locked->save();
+
+            if ($auditParts !== []) {
+                $locked->logActivity('system', "{$note}: ".implode(', ', $auditParts), $actor);
+            }
+
+            return $locked->fresh(['items']);
+        });
+    }
+
     /** Settings → Advanced: "Disable Stock Management" — orders flow without touching stock. */
     private function stockOff(int $businessId): bool
     {

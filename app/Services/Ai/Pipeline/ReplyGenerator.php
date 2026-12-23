@@ -153,8 +153,20 @@ class ReplyGenerator
                 $toolName = trim((string) ($json['tool'] ?? ''));
                 $args = is_array($json['args'] ?? null) ? $json['args'] : [];
                 // Always bind conversation_id for conversation-aware tools
-                if (in_array($toolName, ['QuoteNegotiationTool', 'LookupOrderStatusTool', 'CreateOrderDraftTool', 'EscalateToHumanTool'], true)) {
+                if (in_array($toolName, ['QuoteNegotiationTool', 'LookupOrderStatusTool', 'CreateOrderDraftTool', 'UpdateOrderDetailsTool', 'EscalateToHumanTool'], true)) {
                     $args['conversation_id'] = $conversation->id;
+                }
+                if ($toolName === 'UpdateOrderDetailsTool') {
+                    $entities = is_array($understanding['entities'] ?? null) ? $understanding['entities'] : [];
+                    if (empty($args['invoice_no']) && empty($args['order_id']) && ! empty($entities['order_id'])) {
+                        $args['invoice_no'] = (string) $entities['order_id'];
+                    }
+                    if (empty($args['customer_phone']) && empty($args['phone']) && empty($args['new_phone']) && ! empty($entities['phone'])) {
+                        $args['customer_phone'] = (string) $entities['phone'];
+                    }
+                    if (empty($args['customer_address']) && empty($args['address']) && empty($args['new_address']) && ! empty($entities['address'])) {
+                        $args['customer_address'] = (string) $entities['address'];
+                    }
                 }
                 // Guard QuoteNegotiationTool against hallucinating a different product than resolved focus
                 if ($toolName === 'QuoteNegotiationTool' && ! empty($understanding['resolved_product_id'])) {

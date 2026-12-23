@@ -1,0 +1,222 @@
+<?php
+
+namespace App\Services\Ai\Tools;
+
+use App\Models\Conversation;
+use App\Models\Order;
+use App\Services\Ai\Contracts\AiTool;
+use App\Services\OrderService;
+use App\Services\PhoneNormalizer;
+use App\Services\SettingsService;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Updates delivery address, phone number, and/or delivery note on an existing
+ * unshipped (Pending/Processing, not yet booked/sent to courier) order belonging
+ * strictly to this business and customer.
+ *
+ * Recomputes Inside/Outside Dhaka delivery charge & grand_total server-side
+ * whenever the delivery address changes zone. Refuses updates if the order is
+ * already shipped/booked with a courier.
+ */
+class UpdateOrderDetailsTool implements AiTool
+{
+    public function __construct(
+        private readonly OrderService $orders,
+        private readonly SettingsService $settings,
+    ) {}
+
+    public function name(): string
+    {
+        return 'UpdateOrderDetailsTool';
+    }
+
+    public function description(): string
+    {
+        return 'Update delivery address, phone number, or delivery time/note on an existing unshipped (Pending/Processing) order without creating a new order.';
+    }
+
+    public function validateArgs(array $args): array
+    {
+        $errors = [];
+        if (empty($args['conversation_id']) || ! is_numeric($args['conversation_id'])) {
+            $errors[] = 'conversation_id is required';
+        }
+
+        return $errors;
+    }
+
+    public function execute(int $businessId, array $args): array
+    {
+        $conv = Conversation::where('business_id', $businessId)->find((int) $args['conversation_id']);
+        if (! $conv || (int) $conv->business_id !== $businessId) {
+            return ['status' => 'error', 'error' => 'conversation_not_found'];
+        }
+
+        $invoiceNo = trim((string) ($args['invoice_no'] ?? $args['order_id'] ?? ''));
+        $newAddress = trim((string) ($args['customer_address'] ?? $args['address'] ?? $args['new_address'] ?? ''));
+        $rawPhone = trim((string) ($args['customer_phone'] ?? $args['phone'] ?? $args['new_phone'] ?? ''));
+        $deliveryNote = trim((string) ($args['delivery_note'] ?? $args['delivery_time'] ?? $args['note'] ?? ''));
+
+        $newPhone = '';
+        if ($rawPhone !== '') {
+            $norm = PhoneNormalizer::normalize($rawPhone);
+            if (! preg_match('/^01[3-9]\d{8}$/', $norm)) {
+                return [
+                    'status' => 'invalid_phone',
+                    'invalid_phone_provided' => $rawPhone,
+                    'phone_error' => 'The provided phone number is not a valid 11-digit Bangladesh mobile number (must start with 013-019).',
+                ];
+            }
+            $newPhone = $norm;
+        }
+
+        $state = (array) ($conv->state_data ?? []);
+        $verifiedPhone = PhoneNormalizer::normalize((string) ($conv->customer_phone ?? ''));
+        $lastOrderId = (int) ($state['ai_last_order']['order_id'] ?? 0);
+
+        $order = $this->findCustomerOrder($businessId, $invoiceNo, $verifiedPhone, $lastOrderId);
+        if (! $order) {
+            return [
+                'status' => 'order_not_found',
+                'invoice_no' => $invoiceNo !== '' ? $invoiceNo : null,
+            ];
+        }
+
+        if (! $this->orders->isModifiableBeforeCourier($order)) {
+            return [
+                'status' => 'already_shipped',
+                'order_id' => (int) $order->id,
+                'invoice_no' => (string) $order->invoice_no,
+                'order_status' => (string) $order->status,
+                'tracking_id' => $order->consignment_id ?: $order->tracking_id,
+            ];
+        }
+
+        if ($newAddress === '' && $newPhone === '' && $deliveryNote === '') {
+            return [
+                'status' => 'need_details',
+                'order_id' => (int) $order->id,
+                'invoice_no' => (string) $order->invoice_no,
+                'current_address' => (string) $order->customer_address,
+                'current_phone' => (string) $order->customer_phone,
+                'current_delivery_note' => $order->delivery_note,
+                'delivery_charge' => (float) $order->delivery_charge,
+                'grand_total' => (float) $order->grand_total,
+            ];
+        }
+
+        $oldDelivery = (float) $order->delivery_charge;
+        $computedDelivery = $newAddress !== ''
+            ? $this->deliveryChargeFor($businessId, $newAddress)
+            : $oldDelivery;
+
+        try {
+            $updated = $this->orders->updateUnshippedOrderDetails($order, [
+                'customer_address' => $newAddress !== '' ? $newAddress : null,
+                'customer_phone' => $newPhone !== '' ? $newPhone : null,
+                'delivery_note' => $deliveryNote !== '' ? $deliveryNote : null,
+                'delivery_charge' => $computedDelivery,
+            ], null, 'AI Chat updated order before courier dispatch');
+        } catch (ValidationException $e) {
+            return [
+                'status' => 'already_shipped',
+                'order_id' => (int) $order->id,
+                'invoice_no' => (string) $order->invoice_no,
+                'error' => implode('; ', array_merge(...array_values($e->errors()))),
+            ];
+        }
+
+        // Keep conversation contact profile synced with the customer's updated address/phone
+        $convDirty = false;
+        if ($newAddress !== '') {
+            $conv->customer_address = $newAddress;
+            $convDirty = true;
+        }
+        if ($newPhone !== '') {
+            $conv->customer_phone = $newPhone;
+            $convDirty = true;
+        }
+        if ($convDirty) {
+            $conv->save();
+        }
+
+        $items = $updated->items->map(fn ($it) => [
+            'product_id' => $it->product_id ? (int) $it->product_id : null,
+            'product_name' => (string) $it->name,
+            'variant' => $it->variant_name,
+            'quantity' => (int) $it->qty,
+            'unit_price' => (float) $it->price,
+            'line_subtotal' => round((float) $it->price * (int) $it->qty, 2),
+        ])->values()->all();
+
+        return [
+            'status' => 'order_updated',
+            'order_id' => (int) $updated->id,
+            'invoice_no' => (string) $updated->invoice_no,
+            'customer_name' => (string) $updated->customer_name,
+            'customer_phone' => (string) $updated->customer_phone,
+            'customer_address' => (string) $updated->customer_address,
+            'delivery_note' => $updated->delivery_note,
+            'subtotal' => (float) $updated->subtotal,
+            'discount' => (float) $updated->discount,
+            'delivery_charge' => (float) $updated->delivery_charge,
+            'delivery_charge_changed' => abs($oldDelivery - (float) $updated->delivery_charge) >= 0.01,
+            'grand_total' => (float) $updated->grand_total,
+            'items' => $items,
+        ];
+    }
+
+    private function findCustomerOrder(int $businessId, string $invoiceNo, string $verifiedPhone, int $lastOrderId): ?Order
+    {
+        if ($invoiceNo !== '') {
+            $order = Order::where('business_id', $businessId)
+                ->where('invoice_no', $invoiceNo)
+                ->with('items')
+                ->first();
+            if (! $order) {
+                return null;
+            }
+            // Ownership check: if conversation has a verified phone, ensure order matches it or was created in this conversation
+            if ($verifiedPhone !== '' && (int) $order->id !== $lastOrderId) {
+                $ordPhone = PhoneNormalizer::normalize((string) ($order->customer_phone ?? ''));
+                if ($ordPhone !== '' && $ordPhone !== $verifiedPhone) {
+                    return null;
+                }
+            }
+
+            return $order;
+        }
+
+        if ($lastOrderId > 0) {
+            $order = Order::where('business_id', $businessId)->with('items')->find($lastOrderId);
+            if ($order) {
+                return $order;
+            }
+        }
+
+        if ($verifiedPhone !== '') {
+            return Order::where('business_id', $businessId)
+                ->where('customer_phone', $verifiedPhone)
+                ->whereNotIn('status', ['Cancelled', 'Returned'])
+                ->with('items')
+                ->latest('id')
+                ->first();
+        }
+
+        return null;
+    }
+
+    private function deliveryChargeFor(int $businessId, string $address): float
+    {
+        $inside = (float) $this->settings->bizGet($businessId, "business.{$businessId}.default_delivery_cost", 'business.default_delivery_cost', 60);
+        $outside = (float) $this->settings->bizGet($businessId, "business.{$businessId}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', 120);
+        $lower = mb_strtolower($address, 'UTF-8');
+        $isDhaka = str_contains($lower, 'dhaka') || str_contains($lower, 'ঢাকা')
+            || str_contains($lower, 'mirpur') || str_contains($lower, 'uttara')
+            || str_contains($lower, 'dhanmondi') || str_contains($lower, 'gulshan')
+            || str_contains($lower, 'banani') || str_contains($lower, 'mohammadpur');
+
+        return $isDhaka ? $inside : $outside;
+    }
+}

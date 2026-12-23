@@ -1020,4 +1020,97 @@ class AiBudgetAndHumanToneTest extends TestCase
         $this->assertCount(3, $secondReload->items);
         $this->assertSame('M', $secondReload->items->firstWhere('product_id', $panjabiWhite->id)->variant_name);
     }
+
+    public function test_update_order_details_tool_updates_unshipped_order_in_place_and_validator_blocks_fake_update_claims(): void
+    {
+        $biz = Business::create(['name' => 'Upd Shop', 'public_id' => 'upd-'.uniqid()]);
+        app(\App\Services\TokenService::class)->manualCredit($biz->id, 10, 'Upd test', null);
+        $saree = Product::create(['business_id' => $biz->id, 'name' => 'Silk Saree - Red', 'sku' => 'SS-UP', 'price' => 3400, 'stock_qty' => 5, 'manage_stock' => true]);
+
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id, 'channel' => 'facebook', 'external_id' => 'psid_upd_1',
+            'customer_name' => 'Test Customer', 'customer_phone' => '01712345678',
+            'customer_address' => 'House 1, Road 1, Dhanmondi, Dhaka',
+        ]);
+
+        // Create 1 unshipped Processing order (3400 + 60 Dhaka = 3460)
+        $created = app(\App\Services\Ai\Tools\CreateOrderDraftTool::class)->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $saree->id,
+            'quantity' => 1,
+            'customer_name' => 'Test Customer',
+            'phone' => '01712345678',
+            'address' => 'House 1, Road 1, Dhanmondi, Dhaka',
+            'confirmed' => true,
+        ]);
+        $invoice = $created['invoice_no'];
+        $this->assertSame(1, \App\Models\Order::where('business_id', $biz->id)->count());
+
+        // 1. Update address (Mirpur, Dhaka — same zone 60 tk), phone (01712345679), delivery note -> updates IN PLACE, NO 2nd order!
+        $updTool = app(\App\Services\Ai\Tools\UpdateOrderDetailsTool::class);
+        $upd1 = $updTool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'invoice_no' => $invoice,
+            'customer_address' => 'House 2, Road 5, Mirpur, Dhaka',
+            'customer_phone' => '01712345679',
+            'delivery_note' => 'Deliver tomorrow after 5 PM',
+        ]);
+        $this->assertSame('order_updated', $upd1['status']);
+        $this->assertSame($created['order_id'], $upd1['order_id']);
+        $this->assertSame('House 2, Road 5, Mirpur, Dhaka', $upd1['customer_address']);
+        $this->assertSame('01712345679', $upd1['customer_phone']);
+        $this->assertSame('Deliver tomorrow after 5 PM', $upd1['delivery_note']);
+        $this->assertSame(60.0, (float) $upd1['delivery_charge']);
+        $this->assertFalse($upd1['delivery_charge_changed']);
+        $this->assertSame(3460.0, (float) $upd1['grand_total']);
+        $this->assertSame(1, \App\Models\Order::where('business_id', $biz->id)->count());
+
+        // Verify persisted in DB!
+        $dbOrd = \App\Models\Order::find($created['order_id']);
+        $this->assertSame('House 2, Road 5, Mirpur, Dhaka', $dbOrd->customer_address);
+        $this->assertSame('01712345679', $dbOrd->customer_phone);
+        $this->assertSame('Deliver tomorrow after 5 PM', $dbOrd->delivery_note);
+
+        // 2. Change address to outside Dhaka (Barishal) -> delivery charge updates 60 -> 120, grand_total 3460 -> 3520!
+        $upd2 = $updTool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'invoice_no' => $invoice,
+            'customer_address' => 'Sadar Road, Barishal',
+        ]);
+        $this->assertSame('order_updated', $upd2['status']);
+        $this->assertTrue($upd2['delivery_charge_changed']);
+        $this->assertSame(120.0, (float) $upd2['delivery_charge']);
+        $this->assertSame(3520.0, (float) $upd2['grand_total']);
+
+        // 3. Shipped order -> refuses update!
+        \App\Models\Order::whereKey($created['order_id'])->update(['status' => 'Shipped', 'consignment_id' => 'CN-777']);
+        $upd3 = $updTool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'invoice_no' => $invoice,
+            'customer_address' => 'Uttara, Dhaka',
+        ]);
+        $this->assertSame('already_shipped', $upd3['status']);
+
+        // 4. ReplyValidator blocks fake_order_update when UpdateOrderDetailsTool did NOT return order_updated
+        $validator = app(ReplyValidator::class);
+        $fake = $validator->validate(
+            $biz->id,
+            'Ji vaiya, apnar OB325 order er thikana, phone number o delivery time update kore dewa hoyeche.',
+            ['language' => 'banglish', 'intents' => ['modify_order'], 'entities' => []],
+            [],
+            ['House 2, Road 5, Mirpur, Dhaka'],
+        );
+        $this->assertFalse($fake['passed']);
+        $this->assertContains('fake_order_update', $fake['violations']);
+
+        // Passes when UpdateOrderDetailsTool DID return order_updated
+        $real = $validator->validate(
+            $biz->id,
+            'Ji vaiya, apnar '.$invoice.' order er thikana, phone number o delivery time update kore dewa hoyeche. Total 3460 taka thakbe.',
+            ['language' => 'banglish', 'intents' => ['modify_order'], 'entities' => []],
+            [['tool' => 'UpdateOrderDetailsTool', 'result' => ['status' => 'order_updated', 'order_id' => $created['order_id'], 'delivery_charge' => 60.0, 'grand_total' => 3460.0]]],
+            ['House 2, Road 5, Mirpur, Dhaka'],
+        );
+        $this->assertTrue($real['passed'], 'Real order_updated should pass: '.implode(', ', $real['violations']));
+    }
 }

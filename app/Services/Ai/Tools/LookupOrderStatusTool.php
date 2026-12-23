@@ -85,10 +85,12 @@ class LookupOrderStatusTool implements AiTool
             $query->where('customer_phone', $verifiedPhone);
         }
 
-        $rows = $query->latest('id')->take(3)->get([
+        $rows = $query->with('items')->latest('id')->take(3)->get([
             'id', 'business_id', 'invoice_no', 'status', 'processing_status',
-            'grand_total', 'advance', 'delivery_method', 'consignment_id',
-            'tracking_id', 'customer_phone', 'created_at', 'shipped_at', 'delivered_at',
+            'subtotal', 'discount', 'delivery_charge', 'grand_total', 'advance',
+            'delivery_method', 'consignment_id', 'tracking_id', 'booking_status',
+            'customer_phone', 'customer_address', 'delivery_note',
+            'created_at', 'shipped_at', 'delivered_at',
         ]);
 
         // Extra defense-in-depth: if lookup was by invoice_no AND we have a verified phone
@@ -111,10 +113,28 @@ class LookupOrderStatusTool implements AiTool
             'invoice_no' => (string) $o->invoice_no,
             'status' => (string) $o->status,
             'processing_status' => $o->processing_status,
+            'subtotal' => (float) $o->subtotal,
+            'discount' => (float) $o->discount,
+            'delivery_charge' => (float) $o->delivery_charge,
             'grand_total' => (float) $o->grand_total,
             'due_amount' => $o->codAmount(),
+            'customer_address' => $o->customer_address,
+            'delivery_note' => $o->delivery_note,
             'delivery_method' => $o->delivery_method,
             'tracking_id' => $o->tracking_id ?: $o->consignment_id,
+            'modifiable_before_courier' => in_array($o->status, ['Pending', 'Processing'], true)
+                && empty($o->consignment_id)
+                && empty($o->tracking_id)
+                && $o->booking_status !== 'booked'
+                && $o->shipped_at === null,
+            'items' => $o->items->map(fn ($it) => [
+                'product_id' => $it->product_id ? (int) $it->product_id : null,
+                'name' => (string) $it->name,
+                'variant' => $it->variant_name,
+                'qty' => (int) $it->qty,
+                'unit_price' => (float) $it->price,
+                'line_subtotal' => round((float) $it->price * (int) $it->qty, 2),
+            ])->values()->all(),
             'created_at' => $o->created_at?->toDateString(),
             'shipped_at' => $o->shipped_at?->toDateString(),
             'delivered_at' => $o->delivered_at?->toDateString(),

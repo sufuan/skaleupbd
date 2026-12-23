@@ -191,9 +191,14 @@ class ReplyValidator
             }
         }
 
-        // 8. Hard guard: NEVER claim an order has been placed/confirmed unless CreateOrderDraftTool actually created it!
+        // 8. Hard guards:
+        //    a) NEVER claim an order has been placed/confirmed unless CreateOrderDraftTool returned order_created!
         if ($this->claimsOrderPlaced($trimmed) && ! $this->hasRealOrderCreatedTrace($toolTraces)) {
             $violations[] = 'fake_order_confirmation';
+        }
+        //    b) NEVER claim an existing order's address/phone/delivery was updated unless UpdateOrderDetailsTool returned order_updated!
+        if ($this->claimsOrderUpdated($trimmed) && ! $this->hasRealOrderUpdatedTrace($toolTraces)) {
+            $violations[] = 'fake_order_update';
         }
 
         // 9. Language match check against customer's detected language
@@ -209,9 +214,13 @@ class ReplyValidator
         }
 
         $violations = array_values(array_unique($violations));
-        $extraCritique = in_array('fake_order_confirmation', $violations, true)
-            ? ' CRITICAL: You claimed the order was placed/confirmed, but CreateOrderDraftTool has NOT returned status="order_created". Call CreateOrderDraftTool with conversation_id, product_id, customer_name, customer_phone, customer_address, and confirmed=true (if the customer already confirmed), OR present the awaiting_confirmation summary and ask "Confirm korbo?". NEVER claim an order is placed without status="order_created" and invoice_no.'
-            : '';
+        $extraCritique = '';
+        if (in_array('fake_order_confirmation', $violations, true)) {
+            $extraCritique .= ' CRITICAL: You claimed an order was placed/confirmed, but CreateOrderDraftTool has NOT returned status="order_created". Call CreateOrderDraftTool with confirmed=true (if customer confirmed), OR show the awaiting_confirmation summary and ask "Confirm korbo?".';
+        }
+        if (in_array('fake_order_update', $violations, true)) {
+            $extraCritique .= ' CRITICAL: You claimed an order address/phone/delivery was updated, but UpdateOrderDetailsTool has NOT returned status="order_updated". Call UpdateOrderDetailsTool with invoice_no and the new customer_address / customer_phone / delivery_note FIRST before saying it is updated!';
+        }
         $critique = $violations !== []
             ? 'Fix these validation failures strictly: '.implode(', ', $violations).'. Use ONLY exact numbers from [LIVE TOOL OUTPUTS], match target language ('.$targetLang.'), include no unverified colors/URLs/phones.'.$extraCritique
             : '';
@@ -322,9 +331,29 @@ class ReplyValidator
                 }
             } elseif ($tool === 'LookupOrderStatusTool') {
                 foreach ((array) ($res['orders'] ?? []) as $o) {
-                    foreach (['grand_total', 'due_amount'] as $k) {
+                    foreach (['subtotal', 'discount', 'delivery_charge', 'grand_total', 'due_amount'] as $k) {
                         if (isset($o[$k]) && is_numeric($o[$k])) {
                             $nums[] = (float) $o[$k];
+                        }
+                    }
+                    foreach ((array) ($o['items'] ?? []) as $it) {
+                        foreach (['unit_price', 'line_subtotal'] as $ik) {
+                            if (isset($it[$ik]) && is_numeric($it[$ik])) {
+                                $nums[] = (float) $it[$ik];
+                            }
+                        }
+                    }
+                }
+            } elseif ($tool === 'UpdateOrderDetailsTool') {
+                foreach (['subtotal', 'discount', 'delivery_charge', 'grand_total'] as $k) {
+                    if (isset($res[$k]) && is_numeric($res[$k])) {
+                        $nums[] = (float) $res[$k];
+                    }
+                }
+                foreach ((array) ($res['items'] ?? []) as $it) {
+                    foreach (['unit_price', 'line_subtotal'] as $ik) {
+                        if (isset($it[$ik]) && is_numeric($it[$ik])) {
+                            $nums[] = (float) $it[$ik];
                         }
                     }
                 }
@@ -444,6 +473,43 @@ class ReplyValidator
                 ($t['tool'] ?? '') === 'CreateOrderDraftTool'
                 && is_array($t['result'] ?? null)
                 && ($t['result']['status'] ?? '') === 'order_created'
+                && ! empty($t['result']['order_id'])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Detect declarative claims that an existing order's address, phone, or delivery time was updated.
+     */
+    private function claimsOrderUpdated(string $text): bool
+    {
+        if (preg_match('/(?:update\s*korbo|change\s*korbo|update\s*korte|আপডেট\s*করব|পরিবর্তন\s*করব)/iu', $text)) {
+            return false;
+        }
+
+        if (preg_match('/(?:thikana|address|phone|delivery\s*time|order).{0,55}(?:update\s*(?:kore\s*dewa\s*hoyeche|kora\s*hoyeche|hoye\s*geche|hoyeche)|change\s*(?:kore\s*dewa\s*hoyeche|kora\s*hoyeche|hoye\s*geche)|has\s+been\s+updated|was\s+updated|successfully\s+updated)/iu', $text)) {
+            return true;
+        }
+
+        if (preg_match('/(?:ঠিকানা|ফোন|অর্ডার).{0,40}(?:আপডেট\s*(?:করা\s*হয়েছে|হয়েছে|হয়ে\s*গেছে)|পরিবর্তন\s*করা\s*হয়েছে)/iu', $text)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /** @param list<array<string, mixed>> $toolTraces */
+    private function hasRealOrderUpdatedTrace(array $toolTraces): bool
+    {
+        foreach ($toolTraces as $t) {
+            if (
+                ($t['tool'] ?? '') === 'UpdateOrderDetailsTool'
+                && is_array($t['result'] ?? null)
+                && ($t['result']['status'] ?? '') === 'order_updated'
                 && ! empty($t['result']['order_id'])
             ) {
                 return true;
