@@ -298,14 +298,17 @@ class AiPipelineOrchestrator
         }
 
         // Update conversation focus on product match or explicit new multi-candidate topic switch.
-        // Always reset stale negotiation state and mismatched order draft when switching products!
+        // Reset stale negotiation state when switching products; only clear ai_order_draft when the
+        // customer explicitly abandoned the topic (not when adding another item to an active cart).
+        $isAddingToOrder = is_array($understandingData) && in_array('place_order', (array) ($understandingData['intents'] ?? []), true);
         if ($isAiFirst && $productResolution['resolved_product_id'] !== null) {
             $newPid = (int) $productResolution['resolved_product_id'];
             $st = (array) ($conv->state_data ?? []);
             if ((int) $conv->product_id !== $newPid) {
                 $conv->neg_offer = null;
                 $conv->neg_step = 0;
-                if (isset($st['ai_order_draft']['product_id']) && (int) $st['ai_order_draft']['product_id'] !== $newPid) {
+                $draftItems = (array) ($st['ai_order_draft']['items'] ?? []);
+                if (! $isAddingToOrder && count($draftItems) <= 1 && isset($st['ai_order_draft']['product_id']) && (int) $st['ai_order_draft']['product_id'] !== $newPid) {
                     unset($st['ai_order_draft']);
                 }
             }
@@ -321,7 +324,8 @@ class AiPipelineOrchestrator
                 $conv->product_id = null;
                 $conv->neg_offer = null;
                 $conv->neg_step = 0;
-                if (isset($st['ai_order_draft']['product_id']) && ! in_array((int) $st['ai_order_draft']['product_id'], $cands, true)) {
+                $draftItems = (array) ($st['ai_order_draft']['items'] ?? []);
+                if (! $isAddingToOrder && count($draftItems) <= 1 && isset($st['ai_order_draft']['product_id']) && ! in_array((int) $st['ai_order_draft']['product_id'], $cands, true)) {
                     unset($st['ai_order_draft']);
                 }
             }
@@ -910,7 +914,7 @@ class AiPipelineOrchestrator
 
         $needsProduct = array_intersect($intents, ['price', 'stock', 'size_color', 'place_order', 'bargain', 'authenticity', 'collect_info']) !== [];
         if ($primaryProductId === null && $candidateIds !== [] && $needsProduct) {
-            foreach (array_slice($candidateIds, 0, 3) as $cid) {
+            foreach (array_slice($candidateIds, 0, 5) as $cid) {
                 $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $cid]);
             }
         }

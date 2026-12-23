@@ -329,21 +329,58 @@ class ReplyValidator
                     }
                 }
             } elseif ($tool === 'CreateOrderDraftTool') {
-                foreach (['subtotal', 'discount', 'delivery_charge', 'grand_total', 'unit_price'] as $k) {
+                foreach ([
+                    'subtotal', 'discount', 'delivery_charge', 'additional_delivery_charge',
+                    'existing_order_subtotal', 'existing_order_delivery_charge',
+                    'grand_total', 'unit_price',
+                ] as $k) {
                     if (isset($res[$k]) && is_numeric($res[$k])) {
                         $nums[] = (float) $res[$k];
+                    }
+                }
+                foreach (['items', 'added_items', 'all_items'] as $listKey) {
+                    foreach ((array) ($res[$listKey] ?? []) as $it) {
+                        if (! is_array($it)) {
+                            continue;
+                        }
+                        foreach (['unit_price', 'line_subtotal', 'line_discount', 'line_net'] as $ik) {
+                            if (isset($it[$ik]) && is_numeric($it[$ik])) {
+                                $nums[] = (float) $it[$ik];
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Allow exact product + delivery sums (e.g. 1250 + 60 = 1310) and qty 1..5 multiples!
-        foreach ($productPrices as $pp) {
+        // Allow exact product + delivery sums (e.g. 1250 + 60 = 1310), qty 1..5 multiples,
+        // and multi-product combined sums (2+ distinct items in one order + single delivery charge)!
+        $uniqueProductPrices = array_values(array_unique($productPrices));
+        foreach ($uniqueProductPrices as $pp) {
             for ($q = 1; $q <= 5; $q++) {
                 $sub = $pp * $q;
                 $nums[] = $sub;
                 foreach ($deliveryCharges as $dc) {
                     $nums[] = $sub + $dc;
+                }
+            }
+        }
+        $pCount = count($uniqueProductPrices);
+        if ($pCount >= 2 && $pCount <= 8) {
+            $subsetSums = [0.0];
+            foreach ($uniqueProductPrices as $pp) {
+                $next = $subsetSums;
+                foreach ($subsetSums as $s) {
+                    $next[] = round($s + $pp, 2);
+                }
+                $subsetSums = array_values(array_unique($next));
+            }
+            foreach ($subsetSums as $sumVal) {
+                if ($sumVal > 0) {
+                    $nums[] = $sumVal;
+                    foreach ($deliveryCharges as $dc) {
+                        $nums[] = round($sumVal + $dc, 2);
+                    }
                 }
             }
         }

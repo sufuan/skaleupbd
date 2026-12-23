@@ -14,18 +14,23 @@ use App\Services\SettingsService;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Phase 4 Part B6 — Server-side Order Draft & Creation tool.
+ * Server-side Multi-Item Order Draft, Unshipped-Order Merge & Creation tool.
  *
- * Strictly reuses the existing OrderService::create() for ALL pricing, stock
- * reservation, and 1-point non-refundable deduction:
- *   1. Collects step-by-step: product -> variant -> quantity -> name -> phone -> address -> payment.
- *   2. Requires explicit customer confirmation (`confirmed: true`) on a server-priced summary.
- *   3. Idempotent via deterministic `idempotency_key` (`ai-conv-{id}-v{summary_version}`) so
- *      duplicate webhooks/retries NEVER create a second order or burn a second point.
- *   4. Stock 0 / insufficient stock -> refuses order and returns live in-stock alternatives.
- *   5. Zero points (`InsufficientTokensException`) -> saves confirmed hold on conversation,
- *      opens Handoff (`zero_points`), and returns `status = 'held_zero_points'` so customer
- *      ALWAYS gets a polite holding reply (never silent!).
+ * Strictly reuses OrderService for ALL pricing, stock reservation, and 1-point
+ * non-refundable deduction:
+ *   1. Supports 1 or many items (`items[]`, `add_items[]`, `remove_product_id`, or single `product_id`).
+ *   2. Delivery charge is ALWAYS counted ONCE per order regardless of item count (1 item or 5 items).
+ *   3. Real-life warehouse rule:
+ *      - If the customer already has a recent unshipped order (`Pending`/`Processing`, not booked/sent to courier),
+ *        newly confirmed items are MERGED directly into that open order with ZERO extra delivery charge
+ *        and ZERO extra point deduction!
+ *      - If the previous order is ALREADY shipped/booked with courier, a NEW order is created with a fresh
+ *        delivery charge and the tool returns `previous_order_already_shipped: true` so the AI explains why.
+ *   4. Requires explicit customer confirmation (`confirmed: true`) on a server-priced summary.
+ *   5. Idempotent via deterministic `idempotency_key` so duplicate webhooks/retries NEVER double-create or double-merge.
+ *   6. Stock 0 / insufficient stock -> refuses order and returns live in-stock alternatives.
+ *   7. Zero points (`InsufficientTokensException`) -> saves confirmed hold, opens Handoff (`zero_points`),
+ *      and returns `status = 'held_zero_points'` so customer ALWAYS gets a polite holding reply.
  */
 class CreateOrderDraftTool implements AiTool
 {
@@ -42,7 +47,7 @@ class CreateOrderDraftTool implements AiTool
 
     public function description(): string
     {
-        return 'Validate order fields, compute server-side summary, check live stock, and create one idempotent order upon customer confirmation.';
+        return 'Validate single or multi-item order cart, compute server-side summary with one delivery charge, merge into unshipped Processing order when applicable, check live stock, and create/update one idempotent order upon confirmation.';
     }
 
     public function validateArgs(array $args): array
@@ -53,6 +58,21 @@ class CreateOrderDraftTool implements AiTool
         }
         if (isset($args['quantity']) && (! is_numeric($args['quantity']) || (int) $args['quantity'] < 1 || (int) $args['quantity'] > 50)) {
             $errors[] = 'quantity must be between 1 and 50';
+        }
+        foreach (['items', 'add_items'] as $listKey) {
+            if (isset($args[$listKey]) && is_array($args[$listKey])) {
+                foreach ($args[$listKey] as $idx => $item) {
+                    if (! is_array($item)) {
+                        $errors[] = "{$listKey}[{$idx}] must be an object";
+
+                        continue;
+                    }
+                    $q = $item['quantity'] ?? $item['qty'] ?? 1;
+                    if (! is_numeric($q) || (int) $q < 1 || (int) $q > 50) {
+                        $errors[] = "{$listKey}[{$idx}].quantity must be between 1 and 50";
+                    }
+                }
+            }
         }
 
         return $errors;
@@ -68,16 +88,9 @@ class CreateOrderDraftTool implements AiTool
         $state = (array) ($conv->state_data ?? []);
         $draft = is_array($state['ai_order_draft'] ?? null) ? $state['ai_order_draft'] : [];
 
-        // Merge newly provided fields over any previously collected draft fields.
-        // Accept common LLM parameter aliases (phone/customer_phone, address/customer_address, name/customer_name, qty/quantity, confirm/confirmed).
-        $incomingProductId = ! empty($args['product_id']) ? (int) $args['product_id'] : 0;
-        $draftProductId = (int) ($draft['product_id'] ?? 0);
-        if ($incomingProductId > 0 && $draftProductId > 0 && $incomingProductId !== $draftProductId) {
-            $draft['variant'] = '';
-        }
-        $productId = $incomingProductId > 0 ? $incomingProductId : ($draftProductId > 0 ? $draftProductId : (int) ($conv->product_id ?? 0));
-        $variantName = trim((string) ($args['variant'] ?? $args['variant_name'] ?? $args['size'] ?? $draft['variant'] ?? ''));
-        $qty = max(1, (int) ($args['quantity'] ?? $args['qty'] ?? $draft['quantity'] ?? 1));
+        // Build/merge cart items cleanly (supports multi-item `items[]`, incremental `add_items[]`, `remove_product_id`, and single `product_id`).
+        $cartItems = $this->mergeCartItems($draft, $conv, $args);
+
         $name = trim((string) ($args['customer_name'] ?? $args['name'] ?? $draft['customer_name'] ?? $conv->customer_name ?? ''));
         if (in_array(strtolower($name), ['messenger user', 'facebook user', 'unknown', 'customer'], true)) {
             $name = '';
@@ -91,12 +104,7 @@ class CreateOrderDraftTool implements AiTool
         $paymentMethod = strtoupper(trim((string) ($args['payment_method'] ?? $draft['payment_method'] ?? 'COD')));
         $confirmed = (bool) ($args['confirmed'] ?? $args['confirm'] ?? false);
 
-        // Step 1: Product verification (tenant-scoped)
-        $product = $productId > 0
-            ? Product::where('business_id', $businessId)->with('variants')->find($productId)
-            : null;
-
-        if (! $product) {
+        if ($cartItems === []) {
             return [
                 'status' => 'collect_more',
                 'missing_fields' => ['product'],
@@ -104,62 +112,134 @@ class CreateOrderDraftTool implements AiTool
             ];
         }
 
-        // Step 2: Variant resolution if product has variants
-        $matchedVariant = null;
-        if ($product->variants->isNotEmpty()) {
-            if ($variantName !== '') {
-                $lowerV = mb_strtolower($variantName, 'UTF-8');
-                $matchedVariant = $product->variants->first(
-                    fn ($v) => str_contains(mb_strtolower((string) $v->name, 'UTF-8'), $lowerV)
-                );
-            }
-            if (! $matchedVariant) {
-                $this->saveDraft($conv, $state, $draft, $product->id, '', $qty, $name, $phone, $address, $paymentMethod);
+        // Step 1 & 2 & 3: Verify EVERY item's tenant ownership, variant, and live stock availability.
+        $resolvedLines = [];
+        $missingVariantFor = null;
+        $missingVariantProduct = null;
 
+        foreach ($cartItems as $idx => $entry) {
+            $pid = (int) ($entry['product_id'] ?? 0);
+            $product = $pid > 0
+                ? Product::where('business_id', $businessId)->with('variants')->find($pid)
+                : null;
+
+            if (! $product) {
                 return [
                     'status' => 'collect_more',
-                    'missing_fields' => ['variant'],
-                    'next_field' => 'variant',
-                    'available_variants' => $product->variants->map(fn ($v) => [
-                        'name' => (string) $v->name,
-                        'available' => $v->available(),
-                        'effective_price' => $v->effectivePrice(),
-                    ])->values()->all(),
+                    'missing_fields' => ['product'],
+                    'next_field' => 'product',
                 ];
             }
-        }
 
-        // Step 3: Live stock availability check (NEVER take an out-of-stock order!)
-        $available = $matchedVariant
-            ? $matchedVariant->available()
-            : ($product->variants->isNotEmpty() ? (int) $product->variants->sum(fn ($v) => $v->available()) : max(0, $product->available()));
+            $variantName = trim((string) ($entry['variant'] ?? ''));
+            $qty = max(1, (int) ($entry['quantity'] ?? 1));
+            $matchedVariant = null;
 
-        if ((bool) $product->manage_stock && $available < $qty) {
-            $alternatives = Product::where('business_id', $businessId)
-                ->where('id', '!=', $product->id)
-                ->get(['id', 'name', 'price', 'offer_price', 'offer_starts_at', 'offer_ends_at', 'stock_qty', 'reserved_qty', 'manage_stock'])
-                ->filter(fn (Product $p) => ! $p->manage_stock || $p->available() > 0)
-                ->take(3)
-                ->map(fn (Product $p) => [
-                    'id' => (int) $p->id,
-                    'name' => (string) $p->name,
-                    'effective_price' => $p->effectivePrice(),
-                    'available_stock' => max(0, $p->available()),
-                ])
-                ->values()
-                ->all();
+            if ($product->variants->isNotEmpty()) {
+                if ($variantName !== '') {
+                    $matchedVariant = $this->matchVariant($product, $variantName);
+                }
+                if (! $matchedVariant && $missingVariantFor === null) {
+                    $missingVariantFor = $idx;
+                    $missingVariantProduct = $product;
+                }
+            }
 
-            return [
-                'status' => 'out_of_stock',
+            // Live stock availability check (NEVER take an out-of-stock order!)
+            if ($matchedVariant || $product->variants->isEmpty()) {
+                $available = $matchedVariant
+                    ? $matchedVariant->available()
+                    : max(0, $product->available());
+
+                if ((bool) $product->manage_stock && $available < $qty) {
+                    $alternatives = Product::where('business_id', $businessId)
+                        ->where('id', '!=', $product->id)
+                        ->get(['id', 'name', 'price', 'offer_price', 'offer_starts_at', 'offer_ends_at', 'stock_qty', 'reserved_qty', 'manage_stock'])
+                        ->filter(fn (Product $p) => ! $p->manage_stock || $p->available() > 0)
+                        ->take(3)
+                        ->map(fn (Product $p) => [
+                            'id' => (int) $p->id,
+                            'name' => (string) $p->name,
+                            'effective_price' => $p->effectivePrice(),
+                            'available_stock' => max(0, $p->available()),
+                        ])
+                        ->values()
+                        ->all();
+
+                    return [
+                        'status' => 'out_of_stock',
+                        'product_id' => (int) $product->id,
+                        'product_name' => (string) $product->name,
+                        'requested_qty' => $qty,
+                        'available_stock' => $available,
+                        'alternatives' => $alternatives,
+                    ];
+                }
+            }
+
+            $regularUnit = $matchedVariant ? $matchedVariant->effectivePrice() : $product->effectivePrice();
+            $lineDiscount = 0.0;
+            if ($conv->neg_offer !== null && (int) $conv->product_id === (int) $product->id && (float) $conv->neg_offer < $regularUnit) {
+                $lineDiscount = round(($regularUnit - (float) $conv->neg_offer) * $qty, 2);
+            }
+
+            $resolvedLines[] = [
+                'product' => $product,
+                'variant' => $matchedVariant,
                 'product_id' => (int) $product->id,
                 'product_name' => (string) $product->name,
-                'requested_qty' => $qty,
-                'available_stock' => $available,
-                'alternatives' => $alternatives,
+                'variant_id' => $matchedVariant?->id,
+                'variant_name' => $matchedVariant?->name,
+                'sku' => $matchedVariant?->sku ?: $product->sku,
+                'quantity' => $qty,
+                'unit_price' => $regularUnit,
+                'line_subtotal' => round($regularUnit * $qty, 2),
+                'line_discount' => $lineDiscount,
+                'line_net' => max(0.0, round(($regularUnit * $qty) - $lineDiscount, 2)),
             ];
         }
 
-        // Step 4: Check required customer fields in exact step-by-step order
+        // Persist normalized cart items in draft state
+        $normalizedCart = array_map(fn ($l) => [
+            'product_id' => $l['product_id'],
+            'variant' => (string) ($l['variant_name'] ?? ''),
+            'quantity' => $l['quantity'],
+        ], $resolvedLines);
+
+        if ($missingVariantProduct !== null) {
+            $this->saveDraft($conv, $state, $draft, $normalizedCart, $name, $phone, $address, $paymentMethod);
+
+            return [
+                'status' => 'collect_more',
+                'missing_fields' => ['variant'],
+                'next_field' => 'variant',
+                'product_id' => (int) $missingVariantProduct->id,
+                'product_name' => (string) $missingVariantProduct->name,
+                'available_variants' => $missingVariantProduct->variants->map(fn ($v) => [
+                    'name' => (string) $v->name,
+                    'available' => $v->available(),
+                    'effective_price' => $v->effectivePrice(),
+                ])->values()->all(),
+            ];
+        }
+
+        // Check if this customer already has a recent unshipped order (Pending/Processing, not yet sent to courier)
+        [$openUnshippedOrder, $lastShippedOrder] = $this->findRecentCustomerOrders($businessId, $conv, $state, $phone);
+
+        // If merging into an existing unshipped order and name/phone/address are already on that order, inherit them automatically!
+        if ($openUnshippedOrder) {
+            if ($name === '' && filled($openUnshippedOrder->customer_name)) {
+                $name = (string) $openUnshippedOrder->customer_name;
+            }
+            if ($phone === '' && filled($openUnshippedOrder->customer_phone)) {
+                $phone = PhoneNormalizer::normalize((string) $openUnshippedOrder->customer_phone);
+            }
+            if ($address === '' && filled($openUnshippedOrder->customer_address)) {
+                $address = (string) $openUnshippedOrder->customer_address;
+            }
+        }
+
+        // Step 4: Check required customer fields
         $missing = [];
         if ($name === '') {
             $missing[] = 'name';
@@ -171,18 +251,34 @@ class CreateOrderDraftTool implements AiTool
             $missing[] = 'address';
         }
 
-        $draftSaved = $this->saveDraft($conv, $state, $draft, $product->id, $matchedVariant?->name ?? $variantName, $qty, $name, $phone, $address, $paymentMethod);
+        $draftSaved = $this->saveDraft($conv, $state, $draft, $normalizedCart, $name, $phone, $address, $paymentMethod);
 
-        // Server-side authoritative pricing (NEVER trust frontend or LLM math!)
-        $regularUnit = $matchedVariant ? $matchedVariant->effectivePrice() : $product->effectivePrice();
-        $unitPrice = $regularUnit;
-        $discount = 0.0;
-        if ($conv->neg_offer !== null && (int) $conv->product_id === (int) $product->id && (float) $conv->neg_offer < $regularUnit) {
-            $discount = round(($regularUnit - (float) $conv->neg_offer) * $qty, 2);
-        }
-        $subtotal = round($unitPrice * $qty, 2);
-        $delivery = $this->deliveryChargeFor($businessId, $address);
-        $grandTotal = max(0.0, round($subtotal - $discount + $delivery, 2));
+        // Server-side authoritative totals across ALL items (delivery charge counted ONCE!)
+        $subtotal = round(array_sum(array_column($resolvedLines, 'line_subtotal')), 2);
+        $discount = round(array_sum(array_column($resolvedLines, 'line_discount')), 2);
+        $singleDelivery = $openUnshippedOrder
+            ? (float) $openUnshippedOrder->delivery_charge
+            : $this->deliveryChargeFor($businessId, $address);
+        $additionalDelivery = $openUnshippedOrder ? 0.0 : $singleDelivery;
+
+        $existingSubtotal = $openUnshippedOrder ? (float) $openUnshippedOrder->subtotal : 0.0;
+        $existingDiscount = $openUnshippedOrder ? (float) $openUnshippedOrder->discount : 0.0;
+        $grandTotal = $openUnshippedOrder
+            ? max(0.0, round(($existingSubtotal + $subtotal) - ($existingDiscount + $discount) + $singleDelivery, 2))
+            : max(0.0, round($subtotal - $discount + $singleDelivery, 2));
+
+        $publicItems = array_map(fn ($l) => [
+            'product_id' => $l['product_id'],
+            'product_name' => $l['product_name'],
+            'variant' => $l['variant_name'],
+            'quantity' => $l['quantity'],
+            'unit_price' => $l['unit_price'],
+            'line_subtotal' => $l['line_subtotal'],
+            'line_discount' => $l['line_discount'],
+            'line_net' => $l['line_net'],
+        ], $resolvedLines);
+
+        $primary = $resolvedLines[0];
 
         if ($missing !== []) {
             return [
@@ -190,73 +286,144 @@ class CreateOrderDraftTool implements AiTool
                 'missing_fields' => $missing,
                 'next_field' => $missing[0],
                 'collected' => [
-                    'product_id' => (int) $product->id,
-                    'product_name' => (string) $product->name,
-                    'variant' => $matchedVariant?->name,
-                    'quantity' => $qty,
+                    'product_id' => $primary['product_id'],
+                    'product_name' => $primary['product_name'],
+                    'variant' => $primary['variant_name'],
+                    'quantity' => $primary['quantity'],
+                    'items' => $publicItems,
+                    'item_count' => count($publicItems),
                     'customer_name' => $name !== '' ? $name : null,
                     'customer_phone' => $phone !== '' ? $phone : null,
                     'customer_address' => $address !== '' ? $address : null,
                     'payment_method' => $paymentMethod,
                 ],
-                'unit_price' => $unitPrice,
+                'items' => $publicItems,
+                'unit_price' => $primary['unit_price'],
                 'subtotal' => $subtotal,
                 'discount' => $discount,
-                'delivery_charge' => $delivery,
+                'delivery_charge' => $singleDelivery,
+                'additional_delivery_charge' => $additionalDelivery,
+                'will_merge_into_open_order' => $openUnshippedOrder !== null,
+                'merge_into_invoice_no' => $openUnshippedOrder?->invoice_no,
+                'previous_order_already_shipped' => $openUnshippedOrder === null && $lastShippedOrder !== null,
+                'previous_invoice_no' => $lastShippedOrder?->invoice_no,
                 'grand_total' => $grandTotal,
             ];
         }
 
         $summaryVersion = (int) ($draftSaved['version'] ?? 1);
 
-        // Step 5: Require explicit summary confirmation before creating order!
+        // Step 5: Require explicit summary confirmation before creating/merging order!
         if (! $confirmed) {
             return [
                 'status' => 'awaiting_confirmation',
                 'summary_version' => $summaryVersion,
-                'product_id' => (int) $product->id,
-                'product_name' => (string) $product->name,
-                'variant' => $matchedVariant?->name,
-                'quantity' => $qty,
+                'product_id' => $primary['product_id'],
+                'product_name' => $primary['product_name'],
+                'variant' => $primary['variant_name'],
+                'quantity' => $primary['quantity'],
+                'items' => $publicItems,
+                'item_count' => count($publicItems),
                 'customer_name' => $name,
                 'customer_phone' => $phone,
                 'customer_address' => $address,
                 'payment_method' => $paymentMethod,
-                'unit_price' => $unitPrice,
+                'unit_price' => $primary['unit_price'],
                 'subtotal' => $subtotal,
                 'discount' => $discount,
-                'delivery_charge' => $delivery,
+                'delivery_charge' => $singleDelivery,
+                'additional_delivery_charge' => $additionalDelivery,
+                'will_merge_into_open_order' => $openUnshippedOrder !== null,
+                'merge_into_order_id' => $openUnshippedOrder?->id,
+                'merge_into_invoice_no' => $openUnshippedOrder?->invoice_no,
+                'existing_order_subtotal' => $openUnshippedOrder ? $existingSubtotal : null,
+                'existing_order_delivery_charge' => $openUnshippedOrder ? (float) $openUnshippedOrder->delivery_charge : null,
+                'previous_order_already_shipped' => $openUnshippedOrder === null && $lastShippedOrder !== null,
+                'previous_invoice_no' => $lastShippedOrder?->invoice_no,
                 'grand_total' => $grandTotal,
             ];
         }
 
-        // Step 6: Idempotency check (duplicate webhook/retry MUST NEVER create a second order!)
+        // Step 6.0: Idempotency check FIRST so duplicate webhook/retry of the SAME summaryVersion
+        // NEVER creates a second order AND NEVER double-merges into the existing order!
         $idempotencyKey = "ai-conv-{$conv->id}-v{$summaryVersion}";
         $existingOrder = Order::where('business_id', $businessId)
             ->where('idempotency_key', $idempotencyKey)
+            ->with('items')
             ->first();
 
         if ($existingOrder) {
-            return [
-                'status' => 'order_created',
-                'idempotent_replay' => true,
-                'order_id' => (int) $existingOrder->id,
-                'invoice_no' => (string) $existingOrder->invoice_no,
-                'product_id' => (int) $product->id,
-                'product_name' => (string) $product->name,
-                'variant' => $matchedVariant?->name,
-                'quantity' => $qty,
-                'customer_name' => (string) $existingOrder->customer_name,
-                'customer_phone' => (string) $existingOrder->customer_phone,
-                'customer_address' => (string) $existingOrder->customer_address,
-                'subtotal' => (float) $existingOrder->subtotal,
-                'discount' => (float) $existingOrder->discount,
-                'delivery_charge' => (float) $existingOrder->delivery_charge,
-                'grand_total' => (float) $existingOrder->grand_total,
-            ];
+            return $this->buildOrderResponse(
+                order: $existingOrder,
+                idempotentReplay: true,
+                merged: false,
+                addedItems: $publicItems,
+                previousShippedInvoice: $lastShippedOrder?->invoice_no,
+            );
         }
 
-        // Step 7: Create order via the ONE authoritative OrderService::create()
+        // Step 6A: Merge into existing unshipped (Pending/Processing, not sent to courier) order with ZERO extra delivery charge!
+        if ($openUnshippedOrder !== null) {
+            $mergeKey = "ai-conv-{$conv->id}-merge-{$openUnshippedOrder->id}-v{$summaryVersion}";
+            $mergedKeys = (array) ($state['ai_merged_keys'] ?? []);
+            if (in_array($mergeKey, $mergedKeys, true)) {
+                $openUnshippedOrder->refresh()->load('items');
+
+                return $this->buildOrderResponse(
+                    order: $openUnshippedOrder,
+                    idempotentReplay: true,
+                    merged: true,
+                    addedItems: $publicItems,
+                    previousShippedInvoice: null,
+                );
+            }
+
+            try {
+                $updated = $this->orders->appendItemsToUnshippedOrder(
+                    order: $openUnshippedOrder,
+                    extraItems: array_map(fn ($l) => [
+                        'product_id' => $l['product_id'],
+                        'variant_id' => $l['variant_id'],
+                        'variant_name' => $l['variant_name'],
+                        'name' => $l['product_name'],
+                        'sku' => $l['sku'],
+                        'qty' => $l['quantity'],
+                        'price' => $l['unit_price'],
+                    ], $resolvedLines),
+                    extraDiscount: $discount,
+                    actor: null,
+                    note: 'AI Chat added item(s) before courier dispatch',
+                );
+            } catch (ValidationException $e) {
+                return [
+                    'status' => 'out_of_stock',
+                    'product_id' => $primary['product_id'],
+                    'product_name' => $primary['product_name'],
+                    'error' => implode('; ', array_merge(...array_values($e->errors()))),
+                    'alternatives' => [],
+                ];
+            }
+
+            unset($state['ai_order_draft'], $state['ai_order_hold']);
+            $mergedKeys[] = $mergeKey;
+            $state['ai_merged_keys'] = array_slice(array_values(array_unique($mergedKeys)), -20);
+            $state['ai_last_order'] = ['order_id' => $updated->id, 'invoice_no' => $updated->invoice_no];
+            $state['ai_order_next_version'] = $summaryVersion + 1;
+            $conv->state_data = $state;
+            $conv->customer_phone = $phone;
+            $conv->customer_address = $address;
+            $conv->save();
+
+            return $this->buildOrderResponse(
+                order: $updated,
+                idempotentReplay: false,
+                merged: true,
+                addedItems: $publicItems,
+                previousShippedInvoice: null,
+            );
+        }
+
+        // Step 7: Create ONE combined order via OrderService::create() (ONE delivery charge, ONE point!)
         try {
             $order = $this->orders->create($businessId, [
                 'customer_name' => $name,
@@ -266,20 +433,19 @@ class CreateOrderDraftTool implements AiTool
                 'status' => 'Processing',
                 'payment_method' => $paymentMethod,
                 'discount' => $discount,
-                'delivery_charge' => $delivery,
+                'delivery_charge' => $singleDelivery,
                 'idempotency_key' => $idempotencyKey,
-                'items' => [[
-                    'product_id' => $product->id,
-                    'variant_id' => $matchedVariant?->id,
-                    'variant_name' => $matchedVariant?->name,
-                    'name' => $product->name,
-                    'sku' => $matchedVariant?->sku ?: $product->sku,
-                    'qty' => $qty,
-                    'price' => $unitPrice,
-                ]],
+                'items' => array_map(fn ($l) => [
+                    'product_id' => $l['product_id'],
+                    'variant_id' => $l['variant_id'],
+                    'variant_name' => $l['variant_name'],
+                    'name' => $l['product_name'],
+                    'sku' => $l['sku'],
+                    'qty' => $l['quantity'],
+                    'price' => $l['unit_price'],
+                ], $resolvedLines),
             ], null, 'AI Chat');
         } catch (InsufficientTokensException $e) {
-            // Zero-points hold: store confirmed hold & open handoff so customer STILL gets a polite holding reply!
             $state['ai_order_hold'] = [
                 'reason' => 'zero_points',
                 'detail' => $e->getMessage(),
@@ -287,7 +453,7 @@ class CreateOrderDraftTool implements AiTool
                 'draft' => $draftSaved,
                 'subtotal' => $subtotal,
                 'discount' => $discount,
-                'delivery_charge' => $delivery,
+                'delivery_charge' => $singleDelivery,
                 'grand_total' => $grandTotal,
             ];
             $conv->state_data = $state;
@@ -300,20 +466,19 @@ class CreateOrderDraftTool implements AiTool
                 'hold_reason' => 'zero_points',
                 'subtotal' => $subtotal,
                 'discount' => $discount,
-                'delivery_charge' => $delivery,
+                'delivery_charge' => $singleDelivery,
                 'grand_total' => $grandTotal,
             ];
         } catch (ValidationException $e) {
             return [
                 'status' => 'out_of_stock',
-                'product_id' => (int) $product->id,
-                'product_name' => (string) $product->name,
+                'product_id' => $primary['product_id'],
+                'product_name' => $primary['product_name'],
                 'error' => implode('; ', array_merge(...array_values($e->errors()))),
                 'alternatives' => [],
             ];
         }
 
-        // Clear draft & bump version for any future order in this conversation.
         unset($state['ai_order_draft'], $state['ai_order_hold']);
         $state['ai_last_order'] = ['order_id' => $order->id, 'invoice_no' => $order->invoice_no];
         $state['ai_order_next_version'] = $summaryVersion + 1;
@@ -322,21 +487,267 @@ class CreateOrderDraftTool implements AiTool
         $conv->customer_address = $address;
         $conv->save();
 
+        return $this->buildOrderResponse(
+            order: $order->load('items'),
+            idempotentReplay: false,
+            merged: false,
+            addedItems: $publicItems,
+            previousShippedInvoice: $lastShippedOrder?->invoice_no,
+        );
+    }
+
+    /**
+     * Merge incoming item arguments (`items`, `add_items`, `remove_product_id`, or single `product_id`)
+     * with any existing cart stored in `ai_order_draft`.
+     *
+     * @param  array<string, mixed>  $draft
+     * @param  array<string, mixed>  $args
+     * @return list<array{product_id: int, variant: string, quantity: int}>
+     */
+    private function mergeCartItems(array $draft, Conversation $conv, array $args): array
+    {
+        $cart = [];
+        if (! empty($draft['items']) && is_array($draft['items'])) {
+            foreach ($draft['items'] as $di) {
+                if (is_array($di) && ! empty($di['product_id'])) {
+                    $cart[] = [
+                        'product_id' => (int) $di['product_id'],
+                        'variant' => trim((string) ($di['variant'] ?? '')),
+                        'quantity' => max(1, (int) ($di['quantity'] ?? 1)),
+                    ];
+                }
+            }
+        } elseif (! empty($draft['product_id'])) {
+            $cart[] = [
+                'product_id' => (int) $draft['product_id'],
+                'variant' => trim((string) ($draft['variant'] ?? '')),
+                'quantity' => max(1, (int) ($draft['quantity'] ?? 1)),
+            ];
+        }
+
+        // Explicit full item list replaces the draft cart cleanly
+        if (! empty($args['items']) && is_array($args['items'])) {
+            $cart = [];
+            foreach ($args['items'] as $raw) {
+                if (! is_array($raw) || empty($raw['product_id'])) {
+                    continue;
+                }
+                $this->upsertCartItem(
+                    $cart,
+                    (int) $raw['product_id'],
+                    trim((string) ($raw['variant'] ?? $raw['variant_name'] ?? $raw['size'] ?? '')),
+                    max(1, (int) ($raw['quantity'] ?? $raw['qty'] ?? 1)),
+                    accumulateQty: true,
+                );
+            }
+        }
+
+        // Incremental additions (`add_items: [...]`)
+        if (! empty($args['add_items']) && is_array($args['add_items'])) {
+            foreach ($args['add_items'] as $raw) {
+                if (! is_array($raw) || empty($raw['product_id'])) {
+                    continue;
+                }
+                $this->upsertCartItem(
+                    $cart,
+                    (int) $raw['product_id'],
+                    trim((string) ($raw['variant'] ?? $raw['variant_name'] ?? $raw['size'] ?? '')),
+                    max(1, (int) ($raw['quantity'] ?? $raw['qty'] ?? 1)),
+                    accumulateQty: true,
+                );
+            }
+        }
+
+        // Single-product argument (backward-compatible + supports `add_to_cart: true`)
+        $singlePid = ! empty($args['product_id']) ? (int) $args['product_id'] : 0;
+        if ($singlePid > 0 && empty($args['items'])) {
+            $singleVar = trim((string) ($args['variant'] ?? $args['variant_name'] ?? $args['size'] ?? ''));
+            $singleQty = isset($args['quantity']) || isset($args['qty'])
+                ? max(1, (int) ($args['quantity'] ?? $args['qty']))
+                : null;
+            $addToCart = (bool) ($args['add_to_cart'] ?? false);
+
+            if ($addToCart) {
+                $this->upsertCartItem($cart, $singlePid, $singleVar, $singleQty ?? 1, accumulateQty: true);
+            } elseif (count($cart) <= 1) {
+                // Single-item draft update: preserve existing variant/qty if omitted on confirmation turn
+                $prev = $cart[0] ?? null;
+                $sameProd = $prev !== null && (int) $prev['product_id'] === $singlePid;
+                $cart = [[
+                    'product_id' => $singlePid,
+                    'variant' => $singleVar !== '' ? $singleVar : ($sameProd ? (string) $prev['variant'] : ''),
+                    'quantity' => $singleQty ?? ($sameProd ? (int) $prev['quantity'] : 1),
+                ]];
+            } else {
+                // Cart already has multiple items -> upsert this product without wiping the other items!
+                $this->upsertCartItem($cart, $singlePid, $singleVar, $singleQty ?? 1, accumulateQty: false);
+            }
+        } elseif ($cart === [] && ! empty($conv->product_id)) {
+            $cart[] = [
+                'product_id' => (int) $conv->product_id,
+                'variant' => trim((string) ($args['variant'] ?? $args['variant_name'] ?? $args['size'] ?? '')),
+                'quantity' => max(1, (int) ($args['quantity'] ?? $args['qty'] ?? 1)),
+            ];
+        }
+
+        // Remove product from cart if requested
+        if (! empty($args['remove_product_id'])) {
+            $remId = (int) $args['remove_product_id'];
+            $cart = array_values(array_filter($cart, fn ($it) => (int) $it['product_id'] !== $remId));
+        }
+
+        return $cart;
+    }
+
+    /** @param list<array{product_id: int, variant: string, quantity: int}> $cart */
+    private function upsertCartItem(array &$cart, int $productId, string $variant, int $qty, bool $accumulateQty): void
+    {
+        $varLower = mb_strtolower($variant, 'UTF-8');
+        foreach ($cart as &$existing) {
+            if ((int) $existing['product_id'] === $productId
+                && ($varLower === '' || mb_strtolower((string) $existing['variant'], 'UTF-8') === $varLower)) {
+                if ($variant !== '') {
+                    $existing['variant'] = $variant;
+                }
+                $existing['quantity'] = $accumulateQty ? min(50, (int) $existing['quantity'] + $qty) : $qty;
+
+                return;
+            }
+        }
+        unset($existing);
+
+        $cart[] = [
+            'product_id' => $productId,
+            'variant' => $variant,
+            'quantity' => $qty,
+        ];
+    }
+
+    /**
+     * Match a product variant including Bangladeshi chest-size equivalence (38=S, 40=M, 42=L, 44=XL, 46=XXL, 48=3XL).
+     */
+    private function matchVariant(Product $product, string $variantName): mixed
+    {
+        $lowerV = mb_strtolower(trim($variantName), 'UTF-8');
+        $matched = $product->variants->first(
+            fn ($v) => str_contains(mb_strtolower((string) $v->name, 'UTF-8'), $lowerV)
+        );
+        if ($matched) {
+            return $matched;
+        }
+
+        $chestToLetter = ['38' => 's', '40' => 'm', '42' => 'l', '44' => 'xl', '46' => 'xxl', '48' => '3xl'];
+        $letterToChest = array_flip($chestToLetter);
+        $alias = $chestToLetter[$lowerV] ?? $letterToChest[$lowerV] ?? null;
+        if ($alias !== null) {
+            return $product->variants->first(
+                fn ($v) => mb_strtolower(trim((string) $v->name), 'UTF-8') === $alias
+                    || str_contains(mb_strtolower((string) $v->name, 'UTF-8'), $alias)
+            );
+        }
+
+        return null;
+    }
+
+    /**
+     * Look up recent orders for this customer in this business (last 72h):
+     *   - returns [$openUnshippedOrder, $lastShippedOrder]
+     *   - $openUnshippedOrder is ONLY set when status is Pending/Processing AND NOT booked/sent to courier!
+     *   - $lastShippedOrder is set when the most recent order was already shipped/booked to courier.
+     *
+     * @param  array<string, mixed>  $state
+     * @return array{0: ?Order, 1: ?Order}
+     */
+    private function findRecentCustomerOrders(int $businessId, Conversation $conv, array $state, string $phone): array
+    {
+        $candidateIds = [];
+        if (! empty($state['ai_last_order']['order_id'])) {
+            $candidateIds[] = (int) $state['ai_last_order']['order_id'];
+        }
+
+        $query = Order::where('business_id', $businessId)
+            ->where('created_at', '>=', now()->subHours(72))
+            ->whereNotIn('status', ['Cancelled', 'Returned'])
+            ->where(function ($q) use ($phone, $candidateIds) {
+                if ($phone !== '') {
+                    $q->where('customer_phone', $phone);
+                    if ($candidateIds !== []) {
+                        $q->orWhereIn('id', $candidateIds);
+                    }
+                } elseif ($candidateIds !== []) {
+                    $q->whereIn('id', $candidateIds);
+                } else {
+                    $q->whereRaw('1 = 0');
+                }
+            })
+            ->with('items')
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get();
+
+        if ($query->isEmpty()) {
+            return [null, null];
+        }
+
+        $openUnshipped = null;
+        $shipped = null;
+        foreach ($query as $ord) {
+            if ($this->orders->isModifiableBeforeCourier($ord)) {
+                $openUnshipped = $ord;
+                break;
+            }
+            if ($shipped === null && ($ord->status === 'Shipped' || $ord->status === 'Delivered' || filled($ord->consignment_id) || filled($ord->tracking_id) || $ord->booking_status === 'booked')) {
+                $shipped = $ord;
+            }
+        }
+
+        return [$openUnshipped, $shipped];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $addedItems
+     * @return array<string, mixed>
+     */
+    private function buildOrderResponse(
+        Order $order,
+        bool $idempotentReplay,
+        bool $merged,
+        array $addedItems,
+        ?string $previousShippedInvoice,
+    ): array {
+        $allItems = $order->items->map(fn ($it) => [
+            'product_id' => $it->product_id ? (int) $it->product_id : null,
+            'product_name' => (string) $it->name,
+            'variant' => $it->variant_name,
+            'quantity' => (int) $it->qty,
+            'unit_price' => (float) $it->price,
+            'line_subtotal' => round((float) $it->price * (int) $it->qty, 2),
+        ])->values()->all();
+
+        $first = $addedItems[0] ?? ($allItems[0] ?? null);
+
         return [
             'status' => 'order_created',
-            'idempotent_replay' => false,
+            'idempotent_replay' => $idempotentReplay,
+            'merged_into_existing_order' => $merged,
+            'previous_order_already_shipped' => ! $merged && $previousShippedInvoice !== null,
+            'previous_invoice_no' => $previousShippedInvoice,
             'order_id' => (int) $order->id,
             'invoice_no' => (string) $order->invoice_no,
-            'product_id' => (int) $product->id,
-            'product_name' => (string) $product->name,
-            'variant' => $matchedVariant?->name,
-            'quantity' => $qty,
-            'customer_name' => $name,
-            'customer_phone' => $phone,
-            'customer_address' => $address,
+            'product_id' => $first['product_id'] ?? null,
+            'product_name' => $first['product_name'] ?? null,
+            'variant' => $first['variant'] ?? null,
+            'quantity' => $first['quantity'] ?? 1,
+            'added_items' => $addedItems,
+            'all_items' => $allItems,
+            'item_count' => count($allItems),
+            'customer_name' => (string) $order->customer_name,
+            'customer_phone' => (string) $order->customer_phone,
+            'customer_address' => (string) $order->customer_address,
             'subtotal' => (float) $order->subtotal,
             'discount' => (float) $order->discount,
             'delivery_charge' => (float) $order->delivery_charge,
+            'additional_delivery_charge' => $merged ? 0.0 : (float) $order->delivery_charge,
             'grand_total' => (float) $order->grand_total,
         ];
     }
@@ -344,26 +755,27 @@ class CreateOrderDraftTool implements AiTool
     /**
      * @param  array<string, mixed>  $state
      * @param  array<string, mixed>  $existingDraft
+     * @param  list<array{product_id: int, variant: string, quantity: int}>  $cartItems
      * @return array<string, mixed>
      */
     private function saveDraft(
         Conversation $conv,
         array &$state,
         array $existingDraft,
-        int $productId,
-        string $variant,
-        int $qty,
+        array $cartItems,
         string $name,
         string $phone,
         string $address,
         string $paymentMethod,
     ): array {
         $version = (int) ($existingDraft['version'] ?? $state['ai_order_next_version'] ?? 1);
+        $first = $cartItems[0] ?? ['product_id' => 0, 'variant' => '', 'quantity' => 1];
         $draft = [
             'version' => $version,
-            'product_id' => $productId,
-            'variant' => $variant,
-            'quantity' => $qty,
+            'product_id' => (int) $first['product_id'],
+            'variant' => (string) $first['variant'],
+            'quantity' => (int) $first['quantity'],
+            'items' => $cartItems,
             'customer_name' => $name,
             'customer_phone' => $phone,
             'customer_address' => $address,

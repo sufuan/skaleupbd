@@ -301,6 +301,125 @@ class OrderService
         });
     }
 
+    /**
+     * True while an order is still in our warehouse (Pending or Processing)
+     * and has NOT yet been booked/dispatched to a courier.
+     */
+    public function isModifiableBeforeCourier(Order $order): bool
+    {
+        return in_array($order->status, ['Pending', 'Processing'], true)
+            && empty($order->consignment_id)
+            && empty($order->tracking_id)
+            && $order->booking_status !== 'booked'
+            && $order->shipped_at === null;
+    }
+
+    /**
+     * Append additional item(s) to an existing unshipped (Pending/Processing) order
+     * without adding a second delivery charge or deducting a second order point.
+     * Reserves stock for the added units when the order is already in Processing.
+     *
+     * @param  list<array<string, mixed>>  $extraItems
+     */
+    public function appendItemsToUnshippedOrder(
+        Order $order,
+        array $extraItems,
+        float $extraDiscount = 0.0,
+        ?User $actor = null,
+        string $note = 'AI Chat item added',
+    ): Order {
+        return DB::transaction(function () use ($order, $extraItems, $extraDiscount, $actor, $note) {
+            /** @var Order $locked */
+            $locked = Order::where('business_id', $order->business_id)
+                ->lockForUpdate()
+                ->with('items')
+                ->findOrFail($order->id);
+
+            if (! $this->isModifiableBeforeCourier($locked)) {
+                throw ValidationException::withMessages([
+                    'order' => 'Order has already been dispatched to courier and cannot be modified.',
+                ]);
+            }
+
+            $normalized = collect($extraItems)->map(function ($i) use ($locked) {
+                $product = ! empty($i['product_id'])
+                    ? Product::where('business_id', $locked->business_id)->find($i['product_id'])
+                    : null;
+                $variant = $product ? $this->variantForItem($product, $i) : null;
+
+                return [
+                    'product' => $product,
+                    'product_id' => $product?->id,
+                    'name' => $i['name'] ?? $product?->name ?? 'Item',
+                    'sku' => $i['sku'] ?? $variant?->sku ?? $product?->sku,
+                    'variant_id' => $variant?->id,
+                    'variant_name' => $i['variant_name'] ?? $variant?->name,
+                    'qty' => max(1, (int) ($i['qty'] ?? 1)),
+                    'price' => max(0.0, (float) ($i['price'] ?? $variant?->effectivePrice() ?? $product?->effectivePrice() ?? 0)),
+                    'cost' => $product ? $this->lineUnitCost($product, $variant) : (float) ($i['cost'] ?? 0),
+                ];
+            });
+
+            if ($locked->status === 'Processing') {
+                $short = $this->shortagesForAdditionalItems($locked, $normalized->map(fn ($i) => [
+                    'product_id' => $i['product_id'],
+                    'qty' => $i['qty'],
+                    'variant_id' => $i['variant_id'],
+                    'variant_name' => $i['variant_name'],
+                ])->all());
+                if ($short) {
+                    throw ValidationException::withMessages([
+                        'stock' => 'Not enough stock - '.implode('; ', $short),
+                    ]);
+                }
+            }
+
+            foreach ($normalized as $line) {
+                $existingLine = $locked->items->first(function ($item) use ($line) {
+                    return (int) $item->product_id === (int) $line['product_id']
+                        && (int) ($item->variant_id ?? 0) === (int) ($line['variant_id'] ?? 0)
+                        && abs((float) $item->price - (float) $line['price']) < 0.01;
+                });
+
+                if ($existingLine) {
+                    $existingLine->qty = (int) $existingLine->qty + (int) $line['qty'];
+                    $existingLine->save();
+                } else {
+                    $locked->items()->create([
+                        'product_id' => $line['product_id'],
+                        'name' => $line['name'],
+                        'sku' => $line['sku'],
+                        'variant_id' => $line['variant_id'],
+                        'variant_name' => $line['variant_name'],
+                        'qty' => $line['qty'],
+                        'price' => $line['price'],
+                        'cost' => $line['cost'],
+                    ]);
+                }
+            }
+
+            $locked->load('items');
+            $subtotal = max(0.0, round($locked->items->sum(fn ($it) => (float) $it->price * max(0, (int) $it->qty)), 2));
+            $discount = min(max(0.0, round((float) $locked->discount + max(0.0, $extraDiscount), 2)), $subtotal);
+            $delivery = max(0.0, (float) $locked->delivery_charge);
+            $grandTotal = max(0.0, round($subtotal - $discount + $delivery, 2));
+
+            $locked->subtotal = $subtotal;
+            $locked->discount = $discount;
+            $locked->grand_total = $grandTotal;
+            $locked->save();
+
+            if ($locked->status === 'Processing') {
+                $this->ensureReserved($locked, $actor, "Reserved added items on {$locked->invoice_no}");
+            }
+
+            $addedSummary = $normalized->map(fn ($i) => $i['name'].($i['variant_name'] ? " ({$i['variant_name']})" : '')." x{$i['qty']}")->implode(', ');
+            $locked->logActivity('system', "{$note}: {$addedSummary} (delivery charge unchanged)", $actor);
+
+            return $locked->fresh(['items']);
+        });
+    }
+
     /** Settings → Advanced: "Disable Stock Management" — orders flow without touching stock. */
     private function stockOff(int $businessId): bool
     {

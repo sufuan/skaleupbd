@@ -607,4 +607,153 @@ class AiBudgetAndHumanToneTest extends TestCase
         $this->assertSame('duplicate_reply_suppressed', $res['error']);
         $this->assertSame($existingOut->id, $res['message_id']);
     }
+
+    public function test_multi_product_order_charges_delivery_once_and_creates_one_order_with_all_items(): void
+    {
+        $biz = Business::create(['name' => 'Multi Shop', 'public_id' => 'multi-'.uniqid()]);
+        app(\App\Services\TokenService::class)->manualCredit($biz->id, 10, 'Multi test', null);
+
+        $panjabi = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi', 'sku' => 'CP-M1', 'price' => 1250, 'stock_qty' => 10, 'manage_stock' => true]);
+        $wallet = Product::create(['business_id' => $biz->id, 'name' => 'Leather Wallet', 'sku' => 'LW-M1', 'price' => 650, 'stock_qty' => 10, 'manage_stock' => true]);
+        $tshirt = Product::create(['business_id' => $biz->id, 'name' => 'T-Shirt Pack', 'sku' => 'TS-M1', 'price' => 899, 'stock_qty' => 10, 'manage_stock' => true]);
+
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid_multi_1',
+            'customer_name' => 'Abu Sufian',
+        ]);
+
+        $tool = app(\App\Services\Ai\Tools\CreateOrderDraftTool::class);
+
+        // Step 1: Customer starts with 2 products together (Panjabi + Wallet)
+        $step1 = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'items' => [
+                ['product_id' => $panjabi->id, 'quantity' => 1],
+                ['product_id' => $wallet->id, 'quantity' => 1],
+            ],
+            'customer_name' => 'Abu Sufian',
+            'phone' => '01774251164',
+            'address' => 'Barishal',
+            'confirmed' => false,
+        ]);
+        $this->assertSame('awaiting_confirmation', $step1['status']);
+        $this->assertSame(2, $step1['item_count']);
+        $this->assertSame(1900.0, (float) $step1['subtotal']); // 1250 + 650
+        $this->assertSame(120.0, (float) $step1['delivery_charge']); // ONCE, not 240!
+        $this->assertSame(2020.0, (float) $step1['grand_total']);
+
+        // Step 2: Before confirming, customer adds a 3rd product (T-Shirt Pack) in a separate message
+        $step2 = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'add_items' => [['product_id' => $tshirt->id, 'quantity' => 1]],
+            'confirmed' => true,
+        ]);
+        $this->assertSame('order_created', $step2['status']);
+        $this->assertSame(3, $step2['item_count']);
+        $this->assertSame(2799.0, (float) $step2['subtotal']); // 1250 + 650 + 899
+        $this->assertSame(120.0, (float) $step2['delivery_charge']); // STILL ONCE (NOT 360)!
+        $this->assertSame(2919.0, (float) $step2['grand_total']);
+
+        // Verify ONE single order row, 3 order_items, and ONLY 1 point deducted (10 -> 9)!
+        $this->assertSame(1, \App\Models\Order::where('business_id', $biz->id)->count());
+        $dbOrder = \App\Models\Order::with('items')->find($step2['order_id']);
+        $this->assertCount(3, $dbOrder->items);
+        $this->assertSame(120.0, (float) $dbOrder->delivery_charge);
+        $this->assertSame(2919.0, (float) $dbOrder->grand_total);
+        $this->assertSame(9, app(\App\Services\TokenService::class)->balance($biz->id));
+    }
+
+    public function test_followup_item_merges_into_unshipped_processing_order_with_zero_extra_delivery_and_charges_new_delivery_if_already_shipped(): void
+    {
+        $biz = Business::create(['name' => 'Merge Shop', 'public_id' => 'mrg-'.uniqid()]);
+        app(\App\Services\TokenService::class)->manualCredit($biz->id, 10, 'Merge test', null);
+
+        $panjabi = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi', 'sku' => 'CP-MG', 'price' => 1250, 'stock_qty' => 10, 'manage_stock' => true]);
+        $wallet = Product::create(['business_id' => $biz->id, 'name' => 'Leather Wallet', 'sku' => 'LW-MG', 'price' => 650, 'stock_qty' => 10, 'manage_stock' => true]);
+        $tshirt = Product::create(['business_id' => $biz->id, 'name' => 'T-Shirt Pack', 'sku' => 'TS-MG', 'price' => 899, 'stock_qty' => 10, 'manage_stock' => true]);
+
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid_merge_1',
+            'customer_name' => 'Abu Sufian',
+        ]);
+
+        $tool = app(\App\Services\Ai\Tools\CreateOrderDraftTool::class);
+
+        // 1. Night order: Panjabi placed (status=Processing, NOT shipped to courier yet) -> 1250 + 120 = 1370
+        $night = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $panjabi->id,
+            'quantity' => 1,
+            'customer_name' => 'Abu Sufian',
+            'phone' => '01774251164',
+            'address' => 'Barishal',
+            'confirmed' => true,
+        ]);
+        $this->assertSame('order_created', $night['status']);
+        $this->assertFalse($night['merged_into_existing_order']);
+        $this->assertSame(1370.0, (float) $night['grand_total']);
+        $this->assertSame(9, app(\App\Services\TokenService::class)->balance($biz->id));
+
+        // 2. Next morning (STILL in Processing, not handed to courier): customer adds Leather Wallet!
+        //    Preview must show will_merge_into_open_order=true and additional_delivery_charge=0.0!
+        $morningPreview = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $wallet->id,
+            'quantity' => 1,
+            'confirmed' => false,
+        ]);
+        $this->assertSame('awaiting_confirmation', $morningPreview['status']);
+        $this->assertTrue($morningPreview['will_merge_into_open_order']);
+        $this->assertSame(0.0, (float) $morningPreview['additional_delivery_charge']);
+        $this->assertSame(120.0, (float) $morningPreview['delivery_charge']);
+        $this->assertSame(2020.0, (float) $morningPreview['grand_total']); // 1250 + 650 + 120 (ONCE!)
+
+        // Confirm morning add-on -> MERGED into the SAME order, ZERO extra delivery, ZERO extra point!
+        $morningMerged = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $wallet->id,
+            'quantity' => 1,
+            'confirmed' => true,
+        ]);
+        $this->assertSame('order_created', $morningMerged['status']);
+        $this->assertTrue($morningMerged['merged_into_existing_order']);
+        $this->assertSame($night['order_id'], $morningMerged['order_id']);
+        $this->assertSame($night['invoice_no'], $morningMerged['invoice_no']);
+        $this->assertSame(0.0, (float) $morningMerged['additional_delivery_charge']);
+        $this->assertSame(120.0, (float) $morningMerged['delivery_charge']);
+        $this->assertSame(2020.0, (float) $morningMerged['grand_total']);
+        $this->assertSame(1, \App\Models\Order::where('business_id', $biz->id)->count());
+        $this->assertSame(9, app(\App\Services\TokenService::class)->balance($biz->id)); // Still 9 points!
+        $wallet->refresh();
+        $this->assertSame(1, (int) $wallet->reserved_qty); // Added item stock properly reserved!
+
+        // 3. Now simulate handing that order to courier (status = Shipped + consignment_id)!
+        \App\Models\Order::whereKey($night['order_id'])->update([
+            'status' => 'Shipped',
+            'consignment_id' => 'CN-999888',
+            'shipped_at' => now(),
+        ]);
+
+        // 4. Customer now asks for T-Shirt Pack AFTER parcel already went to courier!
+        //    MUST create a NEW order with a NEW 120 tk delivery charge!
+        $afterShip = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $tshirt->id,
+            'quantity' => 1,
+            'confirmed' => true,
+        ]);
+        $this->assertSame('order_created', $afterShip['status']);
+        $this->assertFalse($afterShip['merged_into_existing_order']);
+        $this->assertTrue($afterShip['previous_order_already_shipped']);
+        $this->assertSame($night['invoice_no'], $afterShip['previous_invoice_no']);
+        $this->assertNotSame($night['order_id'], $afterShip['order_id']);
+        $this->assertSame(120.0, (float) $afterShip['delivery_charge']);
+        $this->assertSame(1019.0, (float) $afterShip['grand_total']); // 899 + 120 NEW delivery!
+        $this->assertSame(2, \App\Models\Order::where('business_id', $biz->id)->count());
+        $this->assertSame(8, app(\App\Services\TokenService::class)->balance($biz->id)); // 2nd order -> 8 points!
+    }
 }
