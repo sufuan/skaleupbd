@@ -102,7 +102,7 @@ class ReplyGenerator
                 businessId: $biz,
                 conversationId: $conversation->id,
                 temperature: 0.3,
-                maxOutputTokens: 650,
+                maxOutputTokens: 850,
                 expectJson: true,
             ));
 
@@ -313,7 +313,7 @@ class ReplyGenerator
         );
 
         $lengthInstruction = $wantsItemBreakdown
-            ? "Target language: {$targetLang}. Channel: {$conversation->channel}. DETAILED ITEMIZED BREAKDOWN REQUIRED: Use clean plain lines (one line per item or per invoice, NO markdown bold/headers). For EVERY requested invoice in LookupOrderStatusTool, you MUST include each item's exact name, qty, unit price (and discounted effective_unit_price if discounted), delivery charge, grand total, and status. NEVER drop or summarize away item names! NEVER mention being an automated assistant or offer a human representative."
+            ? "Target language: {$targetLang}. Channel: {$conversation->channel}. DETAILED ITEMIZED BREAKDOWN REQUIRED: Use a compact 1-line-per-invoice plain format (NO markdown bold/headers). You MUST include EVERY SINGLE invoice returned by LookupOrderStatusTool (do NOT stop after 2 invoices!) with its exact item name(s), qty, unit price (or discounted effective_unit_price), delivery charge, grand total, and status. NEVER drop any invoice or item name! NEVER mention being an automated assistant or offer a human representative."
             : "Target language: {$targetLang}. Channel: {$conversation->channel}. Keep reply to 1-3 short plain sentences, at most 1 question, no markdown, at most 1 emoji. Answer directly without mentioning automated assistant or offering a human representative.";
 
         $critiqueBlock = $critique !== null && trim($critique) !== ''

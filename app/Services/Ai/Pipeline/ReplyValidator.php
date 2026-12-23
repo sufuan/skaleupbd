@@ -23,7 +23,7 @@ use App\Services\SettingsService;
  */
 class ReplyValidator
 {
-    private const MAX_REPLY_CHARS = 950;
+    private const MAX_REPLY_CHARS = 1400;
 
     /** @var list<string> */
     private const PROMPT_LEAK_MARKERS = [
@@ -564,6 +564,17 @@ class ReplyValidator
         }
 
         $replyLower = mb_strtolower($replyText, 'UTF-8');
+
+        // When multiple invoices were returned (e.g. OB324, OB325, OB326, OB327), EVERY invoice_no MUST appear!
+        if (count($orders) >= 2) {
+            foreach ($orders as $ord) {
+                $inv = mb_strtolower(trim((string) ($ord['invoice_no'] ?? '')), 'UTF-8');
+                if ($inv !== '' && ! str_contains($replyLower, $inv)) {
+                    return true;
+                }
+            }
+        }
+
         // Check that at least one meaningful word from the returned order items appears in the reply
         $foundAnyItemName = false;
         $uniqueProductKeywords = [];
