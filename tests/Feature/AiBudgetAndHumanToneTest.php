@@ -358,4 +358,44 @@ class AiBudgetAndHumanToneTest extends TestCase
         $this->assertSame('L', $res['matched_variant']['name']);
         $this->assertSame(7, $res['matched_variant']['available']);
     }
+
+    public function test_stale_negotiation_from_previous_product_never_bleeds_or_undercuts_customer_offer(): void
+    {
+        $biz = Business::create(['name' => 'No Bleed Shop', 'public_id' => 'nb-'.uniqid()]);
+        $wallet = Product::create(['business_id' => $biz->id, 'name' => 'Leather Wallet', 'sku' => 'LW-NB', 'price' => 650, 'stock_qty' => 5]);
+        $tshirt = Product::create(['business_id' => $biz->id, 'name' => 'T-Shirt Pack', 'sku' => 'TS-NB', 'price' => 899, 'stock_qty' => 20]);
+        $panjabi = Product::create(['business_id' => $biz->id, 'name' => 'Cotton Panjabi', 'sku' => 'CP-NB', 'price' => 1250, 'stock_qty' => 20]);
+
+        // Conversation previously bargained Leather Wallet down to 553 (step 4)
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid_nb_1',
+            'customer_name' => 'Test',
+            'product_id' => $wallet->id,
+            'neg_offer' => 553,
+            'neg_step' => 4,
+        ]);
+
+        // Customer switches to T-Shirt Pack (899, floor 765) and offers 850:
+        // Must NEVER offer 553 or 765 (must counter >= 850 or accept 850!)
+        $qTshirt = app(\App\Services\Ai\Tools\QuoteNegotiationTool::class)->execute($biz->id, [
+            'product_id' => $tshirt->id,
+            'conversation_id' => $conv->id,
+            'customer_offer' => 850,
+        ]);
+        $this->assertTrue($qTshirt['found']);
+        $this->assertGreaterThanOrEqual(850.0, (float) $qTshirt['decision']['offer']);
+        $this->assertGreaterThanOrEqual((float) $qTshirt['floor_price'], (float) $qTshirt['decision']['offer']);
+
+        // Customer switches to Cotton Panjabi (1250, floor 1063) and offers 850:
+        // Must counter at step 1 (1188), NEVER leak 553!
+        $qPanjabi = app(\App\Services\Ai\Tools\QuoteNegotiationTool::class)->execute($biz->id, [
+            'product_id' => $panjabi->id,
+            'conversation_id' => $conv->id,
+            'customer_offer' => 850,
+        ]);
+        $this->assertSame('counter', $qPanjabi['decision']['kind']);
+        $this->assertSame(1188.0, (float) $qPanjabi['decision']['offer']);
+    }
 }

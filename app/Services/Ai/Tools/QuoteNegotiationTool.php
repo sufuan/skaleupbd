@@ -57,32 +57,49 @@ class QuoteNegotiationTool implements AiTool
             $conv = Conversation::where('business_id', $businessId)->find((int) $args['conversation_id']);
         }
 
+        $floor = $this->negotiation->floor($product);
+        $effective = $product->effectivePrice();
+        $ladder = $this->negotiation->ladder($product);
+
+        // NEVER let a previous product's negotiation state (e.g. Leather Wallet 553 tk)
+        // bleed into a different product (e.g. T-Shirt Pack 899 tk or Cotton Panjabi 1250 tk)!
+        $sameProduct = $conv !== null && (int) $conv->product_id === (int) $product->id;
+        $rawOffer = ($sameProduct && $conv->neg_offer !== null) ? (float) $conv->neg_offer : null;
+        $validOffer = ($rawOffer !== null && $rawOffer >= $floor - 0.01 && $rawOffer <= $effective + 0.01) ? $rawOffer : null;
+        $stateData = $sameProduct && $conv ? (array) ($conv->state_data ?? []) : [];
+        if (! $sameProduct || $validOffer === null) {
+            unset($stateData['floor_repeats']);
+        }
+
         // Detached in-memory copy so nothing can EVER save to the database.
         $simConv = new Conversation([
             'business_id' => $businessId,
-            'neg_step' => $conv ? (int) $conv->neg_step : 0,
-            'neg_offer' => $conv ? $conv->neg_offer : null,
-            'state_data' => $conv ? (array) ($conv->state_data ?? []) : [],
+            'product_id' => $product->id,
+            'neg_step' => ($sameProduct && $validOffer !== null) ? (int) $conv->neg_step : 0,
+            'neg_offer' => $validOffer,
+            'state_data' => $stateData,
         ]);
 
         $named = isset($args['customer_offer']) && $args['customer_offer'] !== null
             ? (float) $args['customer_offer']
             : null;
 
-        $floor = $this->negotiation->floor($product);
-        $ladder = $this->negotiation->ladder($product);
-        $current = $simConv->neg_offer !== null ? (float) $simConv->neg_offer : $product->effectivePrice();
+        $current = $validOffer !== null ? $validOffer : $effective;
         $next = $this->negotiation->nextOfferValue($simConv, $product);
+        if ($next !== null && $next < $floor) {
+            $next = $floor;
+        }
 
         // Mirror NegotiationService::quote() decision tree 100% read-only.
+        // Guardrail: NEVER accept/counter below floor, and NEVER undercut a valid customer offer!
         $decision = null;
         if ($named !== null && $named >= $current) {
-            $decision = ['kind' => 'accept', 'offer' => $current];
+            $decision = ['kind' => 'accept', 'offer' => min($effective, round($named, 2))];
         } elseif ($named !== null && $named >= $floor && ($next === null || $named >= $next)) {
             $decision = ['kind' => 'accept', 'offer' => round($named, 2)];
         } elseif ($next !== null) {
-            $decision = ['kind' => 'counter', 'offer' => $next];
-        } elseif ($current <= $floor + 0.01 && (int) (($simConv->state_data ?? [])['floor_repeats'] ?? 0) < 1) {
+            $decision = ['kind' => 'counter', 'offer' => max($floor, $next)];
+        } elseif ($current <= $floor + 0.01 && (int) ($stateData['floor_repeats'] ?? 0) < 1) {
             $decision = ['kind' => 'floor_repeat', 'offer' => $floor];
         }
 
@@ -126,8 +143,9 @@ class QuoteNegotiationTool implements AiTool
         }
 
         if (in_array($kind, ['counter', 'accept'], true)) {
+            $switched = (int) $conversation->product_id !== (int) $product->id;
             $conversation->product_id = $product->id;
-            $conversation->neg_step = (int) $conversation->neg_step + 1;
+            $conversation->neg_step = $switched ? 1 : ((int) $conversation->neg_step + 1);
             $conversation->neg_offer = round($offer, 2);
             $conversation->save();
 

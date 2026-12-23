@@ -297,10 +297,30 @@ class AiPipelineOrchestrator
             $understandingData = $resolver->applyToUnderstanding($understandingData, $productResolution, $biz);
         }
 
-        // Update conversation focus ONLY when deterministic resolver identified one exact product (in ai_first mode).
+        // Update conversation focus on product match or explicit new multi-candidate topic switch.
+        // Always reset stale negotiation state when switching products so old offers never bleed over!
         if ($isAiFirst && $productResolution['resolved_product_id'] !== null) {
-            $conv->product_id = (int) $productResolution['resolved_product_id'];
+            $newPid = (int) $productResolution['resolved_product_id'];
+            if ((int) $conv->product_id !== $newPid) {
+                $conv->neg_offer = null;
+                $conv->neg_step = 0;
+            }
+            $conv->product_id = $newPid;
             $conv->focus_at = now();
+            $st = (array) ($conv->state_data ?? []);
+            unset($st['last_candidate_product_ids']);
+            $conv->state_data = $st;
+            $conv->save();
+        } elseif ($isAiFirst && ! empty($productResolution['explicit_match_found']) && ! empty($productResolution['candidate_product_ids'])) {
+            $cands = array_map('intval', (array) $productResolution['candidate_product_ids']);
+            if ($conv->product_id && ! in_array((int) $conv->product_id, $cands, true)) {
+                $conv->product_id = null;
+                $conv->neg_offer = null;
+                $conv->neg_step = 0;
+            }
+            $st = (array) ($conv->state_data ?? []);
+            $st['last_candidate_product_ids'] = $cands;
+            $conv->state_data = $st;
             $conv->save();
         }
 
@@ -889,18 +909,19 @@ class AiPipelineOrchestrator
             ]);
         }
 
+        $isBargain = in_array('bargain', $intents, true);
         $budgetNum = is_numeric($entities['budget'] ?? null) && (float) $entities['budget'] > 0
             ? (float) $entities['budget']
             : $this->extractDeterministicBudget($turnText);
         $isGiftOrBrowse = $turnText !== '' && (bool) preg_match('/\b(gift|budget|suggest|recommend|ki\s+ache|ki\s+ase|dekhan)\b|গিফট|উপহার|বাজেট|কী\s*আছে|কি\s*আছে|দেখান/iu', $turnText);
 
-        if ($primaryProductId === null && $budgetNum !== null) {
+        if (! $isBargain && $primaryProductId === null && $budgetNum !== null) {
             $traces[] = $this->tools->execute('SearchProductsTool', $biz, [
                 'query' => '',
                 'max_price' => $budgetNum,
                 'limit' => 5,
             ]);
-        } elseif ($primaryProductId === null && $candidateIds === [] && ($isGiftOrBrowse || array_intersect($intents, ['browse', 'gift', 'product_recommendation', 'general_question']) !== [])) {
+        } elseif (! $isBargain && $primaryProductId === null && $candidateIds === [] && ($isGiftOrBrowse || array_intersect($intents, ['browse', 'gift', 'product_recommendation', 'general_question']) !== [])) {
             $traces[] = $this->tools->execute('SearchProductsTool', $biz, [
                 'query' => '',
                 'limit' => 5,
@@ -913,9 +934,18 @@ class AiPipelineOrchestrator
             ]);
         }
 
-        if (in_array('bargain', $intents, true) && $primaryProductId !== null) {
+        $bargainProductId = $primaryProductId;
+        if ($isBargain && $bargainProductId === null) {
+            $recentCands = array_map('intval', (array) (($conv->state_data ?? [])['last_candidate_product_ids'] ?? []));
+            $bargainProductId = $candidateIds[0] ?? ($recentCands[0] ?? null);
+            if ($bargainProductId !== null) {
+                $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $bargainProductId]);
+            }
+        }
+
+        if ($isBargain && $bargainProductId !== null) {
             $traces[] = $this->tools->execute('QuoteNegotiationTool', $biz, [
-                'product_id' => $primaryProductId,
+                'product_id' => $bargainProductId,
                 'conversation_id' => $conv->id,
                 'customer_offer' => is_numeric($entities['budget'] ?? null) ? (float) $entities['budget'] : null,
             ]);
