@@ -49,6 +49,13 @@ class MessagesSeeder extends Seeder
             KnowledgeEntry::updateOrCreate(['business_id' => $biz->id, 'title' => $k['title']], ['body' => $k['body']]);
         }
 
+        // Demo conversations, comments & proposals are ONLY for local/testing —
+        // never re-seed fake threads (Rahim Uddin, Sharmin Akter, +880 1712-345678)
+        // on simulation or production databases.
+        if (! app()->environment(['local', 'testing'])) {
+            return;
+        }
+
         $brain = app(RuleBrainService::class);
         $mk = function (array $attrs) use ($biz) {
             return Conversation::updateOrCreate(

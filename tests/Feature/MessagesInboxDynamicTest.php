@@ -423,4 +423,29 @@ class MessagesInboxDynamicTest extends TestCase
         $this->assertSame('Needs human reply', InboxQueryService::humanHandoffReason('validator_failed_twice', 'en'));
         $this->assertSame('মানুষের উত্তর প্রয়োজন', InboxQueryService::humanHandoffReason('llm_failure', 'bn'));
     }
+
+    public function test_problem_1_messages_seeder_does_not_seed_demo_conversations_outside_local_or_testing(): void
+    {
+        $biz = Business::create(['name' => 'Demo Shop', 'public_id' => 'demo-shop']);
+        Product::create([
+            'business_id' => $biz->id,
+            'name' => 'Silk Saree - Red',
+            'sku' => 'SS-201',
+            'price' => 3400,
+            'cost' => 2400,
+            'stock_qty' => 5,
+            'is_active' => true,
+        ]);
+
+        // Simulate production/simulation environment -> MessagesSeeder must NOT create Rahim/Sharmin/Karim threads
+        $origEnv = $this->app['env'];
+        $this->app['env'] = 'simulation';
+        try {
+            (new \Database\Seeders\MessagesSeeder())->run();
+        } finally {
+            $this->app['env'] = $origEnv;
+        }
+
+        $this->assertSame(0, Conversation::where('business_id', $biz->id)->count(), 'MessagesSeeder must never seed fake demo conversations in simulation/production');
+    }
 }

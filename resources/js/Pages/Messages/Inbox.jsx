@@ -1409,7 +1409,15 @@ export default function Inbox({
                                     {!selected.window_open && (
                                         <div className="msg-window-bar" role="status">
                                             <AlertTriangle size={15} className="shrink-0" aria-hidden="true" />
-                                            <span>{t('24-hour Facebook window is closed — customer must message first or send a Meta-approved follow-up.')}</span>
+                                            <span>
+                                                {selected.channel === 'whatsapp'
+                                                    ? `${selected.window_hours || 24}h ${t('WhatsApp window is closed — customer must message first or send an approved WhatsApp template.')}`
+                                                    : selected.channel === 'tiktok'
+                                                        ? `${selected.window_hours || 48}h ${t('TikTok window is closed — customer must message first before you can reply.')}`
+                                                        : selected.channel === 'instagram'
+                                                            ? `${selected.window_hours || 24}h ${t('Instagram window is closed — customer must message first before you can reply.')}`
+                                                            : `${selected.window_hours || 24}h ${t('Messenger window is closed — customer must message first before you can reply.')}`}
+                                            </span>
                                         </div>
                                     )}
 
