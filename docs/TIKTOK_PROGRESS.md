@@ -9,10 +9,10 @@
 - [x] 0.4 Tag `tiktok-step-0`, push, report in Bangla, ask owner for Step 0 confirmations
 
 ## Step 1: Fix the Four Open Bugs First
-- [ ] 1.1 Deterministic order breakdown (OB325) + validator + challenge re-read across Messenger & WhatsApp
-- [ ] 1.2 Admin Zernio status page (`/admin/settings/zernio/status` HTML/JSON, cap & estimated cost, 24h errors)
-- [ ] 1.3 Full seller-side Zernio leak audit & removal + automated HTML/props/translation leak scan test
-- [ ] 1.4 Verify WhatsApp Message Templates panel on local & simulation (3 contexts, APPROVED mapping, MARKETING block)
+- [x] 1.1 Deterministic order breakdown (OB325) + validator + challenge re-read across Messenger & WhatsApp
+- [x] 1.2 Admin Zernio status page (`/admin/settings/zernio/status` HTML/JSON, cap & estimated cost, 24h errors)
+- [x] 1.3 Full seller-side Zernio leak audit & removal + automated HTML/props/translation leak scan test
+- [x] 1.4 Verify WhatsApp Message Templates panel on local & simulation (3 contexts, APPROVED mapping, MARKETING block)
 
 ## Step 2: Verify TikTok Connection Facts with Real Probe (deploy required)
 - [ ] 2.1 `php artisan tiktok:verify-connection {business}` + live probe on `@scalenowbd5` -> `docs/TIKTOK_PROBE_RESULT.md`

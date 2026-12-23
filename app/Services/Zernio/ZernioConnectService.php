@@ -138,7 +138,9 @@ class ZernioConnectService
                 'page_id' => (string) ($meta['page_id'] ?? ''),
                 'picture_url' => (string) ($meta['picture_url'] ?? ''),
                 'username' => (string) ($meta['username'] ?? ''),
-                'last_error' => $conn->last_error,
+                'last_error' => $conn->last_error !== null
+                    ? trim((string) preg_replace('/zernio/i', 'Messenger', (string) $conn->last_error))
+                    : null,
                 'disconnected_at' => $disconnectedAt instanceof \Carbon\CarbonInterface ? $disconnectedAt->toIso8601String() : ($disconnectedAt ? (string) $disconnectedAt : null),
                 'delete_after_at' => $deleteAfter instanceof \Carbon\CarbonInterface ? $deleteAfter->toIso8601String() : ($deleteAfter ? (string) $deleteAfter : null),
                 'scopes' => $scopes,

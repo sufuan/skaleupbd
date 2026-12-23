@@ -409,7 +409,7 @@ function HandoffQueuePanel({ handoffs = [], locale = 'en' }) {
     );
 }
 
-export default function Inbox({ conversations = [], selected, handoffs = [], initialView = 'main', initialFilter = 'all', report = {}, aiMode, aiPanic, listTruncated, zernioReconnect = null }) {
+export default function Inbox({ conversations = [], selected, handoffs = [], initialView = 'main', initialFilter = 'all', report = {}, aiMode, aiPanic, listTruncated, messengerReconnect = null }) {
     const pageProps = usePage().props;
     const isPlatformAdmin = !!pageProps.auth?.user?.is_platform_admin;
     const canCreateOrder = pageProps.auth?.permission_ticks?.orders?.edit !== undefined
@@ -673,12 +673,12 @@ export default function Inbox({ conversations = [], selected, handoffs = [], ini
 
                 {view === 'main' && (
                     <>
-                        {zernioReconnect && (
+                        {messengerReconnect && (
                             <div className="msg-window-bar" role="status" style={{ marginBottom: 10 }}>
                                 <AlertTriangle size={15} className="shrink-0" aria-hidden="true" />
                                 <span>
-                                    {t('Facebook Page Messenger connection needs reconnect')}: <strong>{zernioReconnect.page_name}</strong>
-                                    {zernioReconnect.last_error ? ` — ${zernioReconnect.last_error}` : ''}
+                                    {t('Facebook Page Messenger connection needs reconnect')}: <strong>{messengerReconnect.page_name}</strong>
+                                    {messengerReconnect.last_error ? ` — ${messengerReconnect.last_error}` : ''}
                                 </span>
                                 <Link href="/settings?group=api&tab=channels" className="ml-auto font-bold underline">
                                     {t('Reconnect')}

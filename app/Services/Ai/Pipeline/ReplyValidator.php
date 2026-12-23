@@ -545,7 +545,7 @@ class ReplyValidator
      */
     private function isMissingRequestedOrderItems(string $replyText, string $latestCustMsg, array $toolTraces): bool
     {
-        if ($latestCustMsg === '' || ! preg_match('/\b(item\s+onujayi|alada\s+alada|table\s+akare|invoice\s*,\s*item|item\s*,\s*total|item\s+breakdown|itemized)\b|আইটেম\s*অনুযায়ী|আলাদা\s*আলাদা/iu', $latestCustMsg)) {
+        if ($latestCustMsg === '' || ! \App\Services\Ai\OrderBreakdownFormatter::isBreakdownOrChallenge($latestCustMsg)) {
             return false;
         }
 
@@ -563,59 +563,7 @@ class ReplyValidator
             return false;
         }
 
-        $replyLower = mb_strtolower($replyText, 'UTF-8');
-
-        // When multiple invoices were returned (e.g. OB324, OB325, OB326, OB327), EVERY invoice_no MUST appear!
-        if (count($orders) >= 2) {
-            foreach ($orders as $ord) {
-                $inv = mb_strtolower(trim((string) ($ord['invoice_no'] ?? '')), 'UTF-8');
-                if ($inv !== '' && ! str_contains($replyLower, $inv)) {
-                    return true;
-                }
-            }
-        }
-
-        // Check that at least one meaningful word from the returned order items appears in the reply
-        $foundAnyItemName = false;
-        $uniqueProductKeywords = [];
-        foreach ($orders as $ord) {
-            foreach ((array) $ord['items'] as $it) {
-                $name = mb_strtolower(trim((string) ($it['name'] ?? '')), 'UTF-8');
-                if ($name === '') {
-                    continue;
-                }
-                // Extract first meaningful product keyword (e.g. "panjabi", "saree", "t-shirt", "wallet", "earbuds")
-                $words = preg_split('/[\s\-\(\)]+/u', $name, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-                foreach ($words as $w) {
-                    if (mb_strlen($w, 'UTF-8') >= 4 && ! in_array($w, ['cotton', 'silk', 'leather', 'pack', 'white', 'blue', 'black', 'wireless'], true)) {
-                        $uniqueProductKeywords[$w] = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        if ($uniqueProductKeywords === []) {
-            return false;
-        }
-
-        $matchedKeywords = 0;
-        foreach (array_keys($uniqueProductKeywords) as $kw) {
-            if (str_contains($replyLower, $kw)) {
-                $matchedKeywords++;
-                $foundAnyItemName = true;
-            }
-        }
-
-        // If 0 item keywords appeared, OR if a single order with multiple distinct items was requested and <2 appeared, fail!
-        if (! $foundAnyItemName) {
-            return true;
-        }
-        if (count($uniqueProductKeywords) >= 2 && $matchedKeywords < 2) {
-            return true;
-        }
-
-        return false;
+        return \App\Services\Ai\OrderBreakdownFormatter::findMismatches($replyText, $orders) !== [];
     }
 
     private function languagesCompatible(string $expected, string $actual): bool

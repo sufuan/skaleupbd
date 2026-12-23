@@ -220,6 +220,29 @@ class ReplyGenerator
                 : trim($res->text);
             $text = $this->stripMarkdownArtifacts($text);
 
+            // Step 1.1 (OB325 deterministic breakdown): whenever LookupOrderStatusTool returned
+            // order rows with items AND the customer asked for an itemized breakdown or challenged
+            // an item ("ei product ta to chai nai"), compose the breakdown deterministically from
+            // exact DB order_items so the LLM can never swap or drop a product.
+            $custText = (string) ($understanding['normalized_text'] ?? '');
+            if (\App\Services\Ai\OrderBreakdownFormatter::isBreakdownOrChallenge($custText)) {
+                $lookupOrders = [];
+                foreach ($toolTraces as $tr) {
+                    if (($tr['tool'] ?? '') === 'LookupOrderStatusTool' && ! empty($tr['result']['orders'])) {
+                        foreach ((array) $tr['result']['orders'] as $ordRow) {
+                            if (! empty($ordRow['items']) && is_array($ordRow['items'])) {
+                                $lookupOrders[] = $ordRow;
+                            }
+                        }
+                    }
+                }
+                if ($lookupOrders !== []) {
+                    $targetLang = (string) ($understanding['language'] ?? 'banglish');
+                    $isChallenge = \App\Services\Ai\OrderBreakdownFormatter::isChallengeText($custText);
+                    $text = \App\Services\Ai\OrderBreakdownFormatter::formatOrders($lookupOrders, $targetLang, $isChallenge);
+                }
+            }
+
             $quickReplies = $this->sanitizeQuickReplies(
                 $json !== null ? (array) ($json['quick_replies'] ?? []) : [],
                 (string) ($conversation->channel ?: 'facebook'),

@@ -22,18 +22,27 @@ class ZernioSettingsController extends Controller
 {
     public function __construct(private readonly SettingsService $settings) {}
 
-    public function status(Request $request): JsonResponse
+    public function status(Request $request): JsonResponse|\Inertia\Response
     {
         abort_unless((bool) $request->user()?->is_platform_admin, 403);
 
         $biz = ShopContext::id($request);
+        $adminView = app(ZernioService::class)->adminView();
+        $shopStatus = $biz > 0
+            ? app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($biz)
+            : null;
 
-        return response()->json([
-            'ok' => true,
-            'zernio' => app(ZernioService::class)->adminView(),
-            'shop_status' => $biz > 0
-                ? app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($biz)
-                : null,
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json([
+                'ok' => true,
+                'zernio' => $adminView,
+                'shop_status' => $shopStatus,
+            ]);
+        }
+
+        return \Inertia\Inertia::render('Settings/AdminZernioStatus', [
+            'zernio' => $adminView,
+            'shopStatus' => $shopStatus,
         ]);
     }
 

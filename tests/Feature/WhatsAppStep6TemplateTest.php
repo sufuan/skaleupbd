@@ -338,8 +338,8 @@ class WhatsAppStep6TemplateTest extends TestCase
             ->get('/settings?group=api&tab=channels')
             ->assertOk();
         $inertia = $sellerPage->viewData('page')['props'] ?? [];
-        $this->assertNull($inertia['zernio'] ?? null);
-        $connPayload = $inertia['myChannels']['zernio']['connection'] ?? [];
+        $this->assertArrayNotHasKey('zernio', $inertia);
+        $connPayload = $inertia['myChannels']['messenger_oauth']['connection'] ?? [];
         $this->assertSame('Scalenow Test Page', $connPayload['display_name'] ?? null);
         $this->assertArrayNotHasKey('account_id', $connPayload);
         $this->assertArrayNotHasKey('profile_id', $connPayload);

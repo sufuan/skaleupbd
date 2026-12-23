@@ -279,6 +279,8 @@ class RouteRegistry
         'settings.zernio.connect' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.zernio.callback' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.zernio.disconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.channels.messenger.connect' => ['shop', 'settings', 'edit', ['ownerOnly']],
+        'settings.channels.messenger.disconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.whatsapp.connect' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.whatsapp.reconnect' => ['shop', 'settings', 'edit', ['ownerOnly']],
         'settings.whatsapp.test' => ['shop', 'settings', 'edit', ['ownerOnly']],

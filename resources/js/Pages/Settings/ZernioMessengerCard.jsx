@@ -17,24 +17,25 @@ const FALLBACK_RECONNECT_EN = "When reconnecting, Facebook will show 'Marketing 
  * this shop (or when an existing Zernio connection/reconnect notice exists).
  * Uses strictly existing Settings card/button/pill classes — zero redesign.
  */
-export default function ZernioMessengerCard({ zernio = null, readOnly = false, highlighted = false }) {
+export default function ZernioMessengerCard({ messengerOauth = null, zernio = null, readOnly = false, highlighted = false }) {
+    const channelData = messengerOauth || zernio;
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState('');
     const locale = usePage().props?.locale === 'en' ? 'en' : 'bn';
 
-    if (!zernio || (!zernio.enabled && !zernio.connection)) {
+    if (!channelData || (!channelData.enabled && !channelData.connection)) {
         return null;
     }
 
-    const conn = zernio.connection;
+    const conn = channelData.connection;
     const isConnected = !!conn?.is_connected;
     const needsReconnect = !!conn?.needs_reconnect;
-    const blocked = !!zernio.billing_blocked || (!!zernio.cap_reached && !isConnected);
+    const blocked = !!channelData.billing_blocked || (!!channelData.cap_reached && !isConnected);
 
-    const noticeBn = zernio.notice_bn || FALLBACK_NOTICE_BN;
-    const noticeEn = zernio.notice_en || FALLBACK_NOTICE_EN;
-    const reconnectBn = zernio.reconnect_notice_bn || FALLBACK_RECONNECT_BN;
-    const reconnectEn = zernio.reconnect_notice_en || FALLBACK_RECONNECT_EN;
+    const noticeBn = channelData.notice_bn || FALLBACK_NOTICE_BN;
+    const noticeEn = channelData.notice_en || FALLBACK_NOTICE_EN;
+    const reconnectBn = channelData.reconnect_notice_bn || FALLBACK_RECONNECT_BN;
+    const reconnectEn = channelData.reconnect_notice_en || FALLBACK_RECONNECT_EN;
 
     // Show both Bangla and English directly on the card (never hidden behind a
     // click or modal), ordering the active app locale first with the companion
@@ -47,11 +48,11 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false, h
         : (locale === 'en' ? noticeBn : noticeEn);
 
     const startConnect = async () => {
-        if (busy || readOnly || !zernio.enabled) return;
+        if (busy || readOnly || !channelData.enabled) return;
         setBusy(true);
         setErr('');
         try {
-            const res = await fetch('/settings/zernio/connect', {
+            const res = await fetch('/settings/channels/messenger/connect', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -83,7 +84,7 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false, h
         });
         if (!ok) return;
         setBusy(true);
-        router.post('/settings/zernio/disconnect', { connection_id: conn?.id }, {
+        router.post('/settings/channels/messenger/disconnect', { connection_id: conn?.id }, {
             preserveScroll: true,
             onFinish: () => setBusy(false),
         });
@@ -91,7 +92,7 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false, h
 
     return (
         <div
-            id="seller-zernio-messenger-card"
+            id="seller-messenger-connect-card"
             className="card setx-card"
             style={{
                 scrollMarginTop: 88,
@@ -165,12 +166,12 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false, h
                 </div>
             )}
 
-            {zernio.billing_blocked && (
+            {channelData.billing_blocked && (
                 <div className="sm" style={{ marginTop: 10, color: 'var(--bad)' }}>
                     {t('Messenger connection is temporarily paused by the platform. Please contact support.')}
                 </div>
             )}
-            {!zernio.billing_blocked && zernio.cap_reached && !isConnected && (
+            {!channelData.billing_blocked && channelData.cap_reached && !isConnected && (
                 <div className="sm" style={{ marginTop: 10, color: 'var(--bad)' }}>
                     {t('Platform Messenger account limit has been reached. Please contact support.')}
                 </div>
@@ -186,7 +187,7 @@ export default function ZernioMessengerCard({ zernio = null, readOnly = false, h
                     </button>
                 )}
                 <span className="spacer" />
-                {zernio.enabled && !isConnected && (
+                {channelData.enabled && !isConnected && (
                     <button
                         type="button"
                         className="btn pri"

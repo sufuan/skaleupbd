@@ -624,6 +624,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/zernio/connect', [\App\Http\Controllers\ZernioConnectController::class, 'start'])->middleware('throttle:zernio-connect')->name('settings.zernio.connect');
     Route::get('/settings/zernio/callback', [\App\Http\Controllers\ZernioConnectController::class, 'callback'])->middleware('throttle:zernio-connect')->name('settings.zernio.callback');
     Route::post('/settings/zernio/disconnect', [\App\Http\Controllers\ZernioConnectController::class, 'disconnect'])->middleware('throttle:zernio-connect')->name('settings.zernio.disconnect');
+    // Neutral seller-facing Messenger connect/disconnect aliases (zero internal transport naming in seller UI).
+    Route::post('/settings/channels/messenger/connect', [\App\Http\Controllers\ZernioConnectController::class, 'start'])->middleware('throttle:zernio-connect')->name('settings.channels.messenger.connect');
+    Route::post('/settings/channels/messenger/disconnect', [\App\Http\Controllers\ZernioConnectController::class, 'disconnect'])->middleware('throttle:zernio-connect')->name('settings.channels.messenger.disconnect');
     // Direct WhatsApp Cloud API (seller-own-token, gated by seller_settings.whatsapp_direct_enabled).
     Route::post('/settings/whatsapp/connect', [\App\Http\Controllers\WhatsAppSettingsController::class, 'connect'])->middleware('throttle:30,1')->name('settings.whatsapp.connect');
     Route::post('/settings/whatsapp/reconnect', [\App\Http\Controllers\WhatsAppSettingsController::class, 'reconnect'])->middleware('throttle:30,1')->name('settings.whatsapp.reconnect');

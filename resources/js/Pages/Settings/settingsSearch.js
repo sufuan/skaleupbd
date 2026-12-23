@@ -30,7 +30,7 @@ export const SELLER_SETTINGS_CATALOG = [
         keywords: 'facebook page messenger marketing connector connect reconnect disconnect page messaging fb page মেসেঞ্জার ফেসবুক পেজ সংযোগ মার্কেটিং কানেক্টর পেজ কানেক্ট রিকানেক্ট',
         gid: 'api',
         tid: 'channels',
-        targetId: 'seller-zernio-messenger-card',
+        targetId: 'seller-messenger-connect-card',
         label: 'Facebook Page (Messenger) — Marketing Connector',
         groupLabel: 'API Connection · Messaging Channels',
         adminOnly: false,

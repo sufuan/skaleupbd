@@ -47,7 +47,7 @@ test('seller and view-as-seller search finds Facebook Page (Messenger) / Marketi
 
         for (const q of ['Facebook Page', 'Messenger', 'Marketing Connector', 'মেসেঞ্জার', 'ফেসবুক পেজ', 'সংযোগ']) {
             const hits = searchSettingsIndex(index, q);
-            const sellerCard = hits.find((h) => h.targetId === 'seller-zernio-messenger-card');
+            const sellerCard = hits.find((h) => h.targetId === 'seller-messenger-connect-card');
             assert.ok(sellerCard, `Expected ${mode} search for "${q}" to match Facebook Page (Messenger) card`);
             assert.equal(sellerCard.gid, 'api');
             assert.equal(sellerCard.tid, 'channels');

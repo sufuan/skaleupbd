@@ -147,9 +147,9 @@ class ZernioPhase21FixesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Settings/Index')
                 ->where('channelsPlatform', false)
-                ->where('zernio', null)
-                ->where('myChannels.zernio.enabled', false)
-                ->where('myChannels.zernio.connection', null)
+                ->missing('zernio')
+                ->where('myChannels.messenger_oauth.enabled', false)
+                ->where('myChannels.messenger_oauth.connection', null)
             );
 
         // Enabled shop: exact approved Bangla + English notice + short reconnect notice present on props.
@@ -160,12 +160,12 @@ class ZernioPhase21FixesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Settings/Index')
                 ->where('channelsPlatform', false)
-                ->where('zernio', null)
-                ->where('myChannels.zernio.enabled', true)
-                ->where('myChannels.zernio.notice_bn', ZernioConnectService::BANGLA_CONNECT_NOTICE)
-                ->where('myChannels.zernio.notice_en', ZernioConnectService::ENGLISH_CONNECT_NOTICE)
-                ->where('myChannels.zernio.reconnect_notice_bn', ZernioConnectService::BANGLA_RECONNECT_NOTICE)
-                ->where('myChannels.zernio.reconnect_notice_en', ZernioConnectService::ENGLISH_RECONNECT_NOTICE)
+                ->missing('zernio')
+                ->where('myChannels.messenger_oauth.enabled', true)
+                ->where('myChannels.messenger_oauth.notice_bn', ZernioConnectService::BANGLA_CONNECT_NOTICE)
+                ->where('myChannels.messenger_oauth.notice_en', ZernioConnectService::ENGLISH_CONNECT_NOTICE)
+                ->where('myChannels.messenger_oauth.reconnect_notice_bn', ZernioConnectService::BANGLA_RECONNECT_NOTICE)
+                ->where('myChannels.messenger_oauth.reconnect_notice_en', ZernioConnectService::ENGLISH_RECONNECT_NOTICE)
             );
     }
 
@@ -184,10 +184,10 @@ class ZernioPhase21FixesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Settings/Index')
                 ->where('channelsPlatform', false)
-                ->where('zernio', null)
-                ->where('myChannels.zernio.enabled', true)
-                ->where('myChannels.zernio.notice_bn', ZernioConnectService::BANGLA_CONNECT_NOTICE)
-                ->where('myChannels.zernio.notice_en', ZernioConnectService::ENGLISH_CONNECT_NOTICE)
+                ->missing('zernio')
+                ->where('myChannels.messenger_oauth.enabled', true)
+                ->where('myChannels.messenger_oauth.notice_bn', ZernioConnectService::BANGLA_CONNECT_NOTICE)
+                ->where('myChannels.messenger_oauth.notice_en', ZernioConnectService::ENGLISH_CONNECT_NOTICE)
             );
     }
 
@@ -256,7 +256,7 @@ class ZernioPhase21FixesTest extends TestCase
             ->get('/settings?group=api&tab=channels')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('myChannels.zernio.enabled', false)
+                ->where('myChannels.messenger_oauth.enabled', false)
             );
 
         // 3. Seller Inbox works (200 OK, no 500).

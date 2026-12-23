@@ -873,9 +873,9 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
     return (
         <>
             <ZernioMessengerCard
-                zernio={data?.zernio}
+                messengerOauth={data?.messenger_oauth}
                 readOnly={readOnly}
-                highlighted={highlightTarget === 'seller-zernio-messenger-card'}
+                highlighted={highlightTarget === 'seller-messenger-connect-card'}
             />
             <WhatsAppConnectCard whatsappDirect={whatsappDirect} />
             <WhatsAppTemplatesPanel whatsappDirect={whatsappDirect} />

@@ -256,14 +256,42 @@ class ZernioService
             ? \App\Models\SellerSetting::pluck('zernio_connect_enabled', 'business_id')->all()
             : [];
 
+        $activeCount = $connect->activeConnectedAccountCount();
+        $estimatedCostUsd = self::estimateMonthlyCostUsd($activeCount);
+        $webhookLastAt = \App\Services\Ai\SchemaGuard::hasTable('webhook_events')
+            ? \App\Models\WebhookEvent::where('provider', self::CHANNEL)->latest('received_at')->value('received_at')
+            : null;
+        $errors24h = \App\Services\Ai\SchemaGuard::hasTable('webhook_events')
+            ? \App\Models\WebhookEvent::where('provider', self::CHANNEL)
+                ->where('status', 'failed')
+                ->where('created_at', '>=', now()->subHours(24))
+                ->count()
+            : 0;
+
+        $allMappings = ChannelConnection::where('channel', self::CHANNEL)->with('business:id,name')->orderBy('id')->get();
+        $byPlatform = ['facebook' => 0, 'tiktok' => 0, 'instagram' => 0];
+        foreach ($allMappings as $mc) {
+            if ($mc->status !== 'disconnected') {
+                $plat = strtolower((string) (($mc->meta ?? [])['platform'] ?? 'facebook'));
+                if (! isset($byPlatform[$plat])) {
+                    $byPlatform[$plat] = 0;
+                }
+                $byPlatform[$plat]++;
+            }
+        }
+
         return [
             'webhook_url' => url('/api/webhooks/zernio'),
             'api_key_set' => $key !== null,
             'api_key_last4' => $key ? substr($key, -4) : null,
             'webhook_secret_set' => $secret !== null,
             'webhook_secret_last4' => $secret ? substr($secret, -4) : null,
+            'webhook_last_received_at' => $webhookLastAt instanceof \Carbon\CarbonInterface ? $webhookLastAt->toIso8601String() : ($webhookLastAt ? (string) $webhookLastAt : null),
+            'errors_last_24h' => $errors24h,
             'max_connected_accounts' => $connect->maxConnectedAccounts(),
-            'active_connected_accounts' => $connect->activeConnectedAccountCount(),
+            'active_connected_accounts' => $activeCount,
+            'estimated_monthly_cost_usd' => $estimatedCostUsd,
+            'by_platform' => $byPlatform,
             'billing_blocked' => $client->isBillingBlocked(),
             'billing_blocked_reason' => $client->billingBlockedReason(),
             'shops' => Business::orderBy('name')->get(['id', 'name'])
@@ -272,7 +300,7 @@ class ZernioService
                     'name' => $b->name,
                     'zernio_connect_enabled' => (bool) ($enabledByShop[$b->id] ?? false),
                 ])->all(),
-            'mappings' => ChannelConnection::where('channel', self::CHANNEL)->with('business:id,name')->orderBy('id')->get()
+            'mappings' => $allMappings
                 ->map(function ($c) use ($hasDeleteAfter) {
                     $del = $hasDeleteAfter ? $c->zernio_delete_after_at : null;
 
@@ -280,6 +308,7 @@ class ZernioService
                         'id' => $c->id,
                         'business_id' => $c->business_id,
                         'shop' => $c->business?->name,
+                        'platform' => (string) (($c->meta ?? [])['platform'] ?? 'facebook'),
                         'account_id' => (string) $c->external_id,
                         'profile_id' => (string) ($c->parent_external_id ?? ''),
                         'page_id' => (string) (($c->meta ?? [])['page_id'] ?? ''),
@@ -289,5 +318,21 @@ class ZernioService
                     ];
                 })->all(),
         ];
+    }
+
+    /**
+     * Graduated Zernio pricing estimate (verified 2026-12-23):
+     * 1-2 accounts: $0; 3-10: $6/each; 11-100: $3/each; 101+: $1/each.
+     */
+    public static function estimateMonthlyCostUsd(int $activeAccounts): int
+    {
+        if ($activeAccounts <= 2) {
+            return 0;
+        }
+        $tier1 = min($activeAccounts, 10) - 2;
+        $tier2 = max(0, min($activeAccounts, 100) - 10);
+        $tier3 = max(0, $activeAccounts - 100);
+
+        return ($tier1 * 6) + ($tier2 * 3) + ($tier3 * 1);
     }
 }

@@ -401,10 +401,10 @@ class MessagesController extends Controller
 
         $auto = $this->brain->autonomy($biz > 0 ? $biz : null);
         $modeLabel = $auto['panic'] ? 'paused' : ($auto['facebook'] ?? 'draft');
-        $zernioStatus = $biz > 0 ? app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($biz) : null;
-        $zernioReconnect = ($zernioStatus['connection']['needs_reconnect'] ?? false) ? [
-            'page_name' => $zernioStatus['connection']['display_name'] ?? 'Facebook Page',
-            'last_error' => $zernioStatus['connection']['last_error'] ?? null,
+        $messengerStatus = $biz > 0 ? app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($biz) : null;
+        $messengerReconnect = ($messengerStatus['connection']['needs_reconnect'] ?? false) ? [
+            'page_name' => $messengerStatus['connection']['display_name'] ?? 'Facebook Page',
+            'last_error' => $messengerStatus['connection']['last_error'] ?? null,
         ] : null;
 
         return Inertia::render('Messages/Inbox', [
@@ -421,7 +421,7 @@ class MessagesController extends Controller
             'report' => $report,
             'aiMode' => $modeLabel,
             'aiPanic' => (bool) $auto['panic'],
-            'zernioReconnect' => $zernioReconnect,
+            'messengerReconnect' => $messengerReconnect,
         ]);
     }
 
