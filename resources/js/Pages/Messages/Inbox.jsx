@@ -562,12 +562,22 @@ export default function Inbox({
     const topBannerMeta = AI_MODE_META[topBannerMode] || AI_MODE_META.draft;
     const effectiveModeMeta = AI_MODE_META[effectiveMode] || AI_MODE_META.draft;
 
+    const channelToOrderSource = (chKey) => ({
+        facebook: 'Facebook',
+        whatsapp: 'WhatsApp',
+        instagram: 'Instagram',
+        tiktok: 'TikTok',
+    }[chKey] || 'Facebook');
+
     const createOrderHref = activeSelected
         ? '/orders/create?' + new URLSearchParams({
             customer_name: activeSelected.customer_name || '',
             customer_phone: activeSelected.customer_phone || '',
             customer_address: activeSelected.customer_address || '',
+            channel: activeSelected.channel || 'facebook',
+            source: channelToOrderSource(activeSelected.channel),
             delivery_charge: String(deliveryCharge),
+            ...(activeSelected.delivery_district ? { district: activeSelected.delivery_district } : {}),
             ...(activeSelected.product ? { product_id: String(activeSelected.product.id) } : {}),
             ...(activeSelected.neg_offer !== null && activeSelected.neg_offer !== undefined ? { agreed_price: String(activeSelected.neg_offer) } : {}),
         }).toString()

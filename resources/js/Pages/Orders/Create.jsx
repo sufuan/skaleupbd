@@ -60,7 +60,9 @@ export default function Create({
             : [
                   { code: 'FB', label: 'Facebook' },
                   { code: 'WEB', label: 'Website' },
-                  { code: 'WA', label: 'WhatsApp' },
+                  { code: 'WHATSAPP', label: 'WhatsApp' },
+                  { code: 'INSTAGRAM', label: 'Instagram' },
+                  { code: 'TIKTOK', label: 'TikTok' },
                   { code: 'MANUAL', label: 'Manual' },
               ];
     }, [sources]);
@@ -83,13 +85,32 @@ export default function Create({
     const prefillItems = useMemo(() => {
         const p = prefill?.product_id;
         if (!p) return [];
+        const agreed = prefill?.agreed_price !== null && prefill?.agreed_price !== undefined && Number.isFinite(Number(prefill.agreed_price))
+            ? Number(prefill.agreed_price)
+            : null;
         if (typeof p === 'object' && p.name) {
-            return [{ product_id: p.id, variant_id: null, name: p.name, sku: p.sku || '', qty: 1, price: Number(p.price || 0) }];
+            return [{ product_id: p.id, variant_id: null, name: p.name, sku: p.sku || '', qty: 1, price: agreed ?? Number(p.price || 0) }];
         }
         const match = (products || []).find((x) => String(x.id) === String(p));
         if (!match) return [];
-        return [{ product_id: match.id, variant_id: null, name: match.name, sku: match.sku || '', qty: 1, price: Number(match.price || 0) }];
+        return [{ product_id: match.id, variant_id: null, name: match.name, sku: match.sku || '', qty: 1, price: agreed ?? Number(match.price || 0) }];
     }, [prefill, products]);
+
+    const resolvedPrefillSource = useMemo(() => {
+        const raw = String(prefill?.source || '').trim();
+        if (!raw) return defaults?.source || safeSources[0]?.label || 'Facebook';
+        const low = raw.toLowerCase();
+        const hit = safeSources.find((s) => String(s.label).toLowerCase() === low || String(s.code).toLowerCase() === low);
+        return hit ? hit.label : raw;
+    }, [prefill?.source, defaults?.source, safeSources]);
+
+    const resolvedPrefillDistrict = prefill?.has_prefill
+        ? String(prefill?.district || '')
+        : (prefill?.district || 'Dhaka');
+
+    const resolvedPrefillDelivery = prefill?.delivery_charge !== null && prefill?.delivery_charge !== undefined && Number.isFinite(Number(prefill.delivery_charge))
+        ? Math.max(0, Number(prefill.delivery_charge))
+        : Number(defaults?.delivery_charge ?? 60);
 
     const [mode, setMode] = useState('manual'); // manual | approved | preorder
     const [layout, setLayout] = useState('v2'); // v2 | v1
@@ -101,16 +122,16 @@ export default function Create({
         customer_phone: prefill?.customer_phone || '',
         customer_email: '',
         customer_address: prefill?.customer_address || '',
-        district: 'Dhaka',
+        district: resolvedPrefillDistrict,
         area: '',
-        source: defaults?.source || safeSources[0]?.label || 'Facebook',
+        source: resolvedPrefillSource,
         delivery_method: safeCouriers[0] || 'Pathao',
         shipping_note: '',
         delivery_note: '',
         preorder_reason: '',
         notify_date: '',
         discount: 0,
-        delivery_charge: Number(defaults?.delivery_charge ?? 60),
+        delivery_charge: resolvedPrefillDelivery,
         advance: 0,
         txn_id: '',
         tags: [],

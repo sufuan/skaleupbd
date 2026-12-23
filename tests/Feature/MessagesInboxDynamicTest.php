@@ -448,4 +448,55 @@ class MessagesInboxDynamicTest extends TestCase
 
         $this->assertSame(0, Conversation::where('business_id', $biz->id)->count(), 'MessagesSeeder must never seed fake demo conversations in simulation/production');
     }
+
+    public function test_problem_2_create_order_prefill_source_delivery_charge_and_district_across_all_channels(): void
+    {
+        [$biz, $seller] = $this->seedShop('Order Prefill Shop');
+        foreach ([
+            ['code' => 'FB', 'label' => 'Facebook', 'sort' => 0],
+            ['code' => 'WHATSAPP', 'label' => 'WhatsApp', 'sort' => 1],
+            ['code' => 'INSTAGRAM', 'label' => 'Instagram', 'sort' => 2],
+            ['code' => 'TIKTOK', 'label' => 'TikTok', 'sort' => 3],
+        ] as $src) {
+            \App\Models\OrderSource::create([
+                'business_id' => $biz->id,
+                'code' => $src['code'],
+                'label' => $src['label'],
+                'is_visible' => true,
+                'sort' => $src['sort'],
+            ]);
+        }
+
+        // 1. WhatsApp chat -> Source WhatsApp, inside Dhaka 60, District Dhaka
+        $waRes = $this->actingAs($seller)
+            ->get('/orders/create?channel=whatsapp&source=WhatsApp&customer_address='.urlencode('House 10, Mirpur 10, Dhaka').'&delivery_charge=60')
+            ->assertOk();
+        $waPre = $waRes->viewData('page')['props']['prefill'];
+        $this->assertSame('WhatsApp', $waPre['source']);
+        $this->assertSame('Dhaka', $waPre['district']);
+        $this->assertSame(60.0, (float) $waPre['delivery_charge']);
+
+        // 2. Instagram chat in Sonadanga, Khulna -> Source Instagram, District Khulna (NOT Dhaka), delivery 120
+        $igRes = $this->actingAs($seller)
+            ->get('/orders/create?channel=instagram&source=Instagram&customer_address='.urlencode('Sonadanga, Khulna').'&delivery_charge=120')
+            ->assertOk();
+        $igPre = $igRes->viewData('page')['props']['prefill'];
+        $this->assertSame('Instagram', $igPre['source']);
+        $this->assertSame('Khulna', $igPre['district']);
+        $this->assertSame(120.0, (float) $igPre['delivery_charge']);
+
+        // 3. TikTok chat with unknown address -> Source TikTok, District '' (NOT falsely Dhaka!)
+        $ttRes = $this->actingAs($seller)
+            ->get('/orders/create?channel=tiktok&customer_address='.urlencode('Near Station Road'))
+            ->assertOk();
+        $ttPre = $ttRes->viewData('page')['props']['prefill'];
+        $this->assertSame('TikTok', $ttPre['source']);
+        $this->assertSame('', $ttPre['district']);
+
+        // 4. Messenger chat -> Source Facebook
+        $fbRes = $this->actingAs($seller)
+            ->get('/orders/create?channel=facebook')
+            ->assertOk();
+        $this->assertSame('Facebook', $fbRes->viewData('page')['props']['prefill']['source']);
+    }
 }

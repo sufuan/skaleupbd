@@ -342,6 +342,7 @@ class MessagesController extends Controller
                 'delivery_inside' => $deliveryInfo['inside'],
                 'delivery_outside' => $deliveryInfo['outside'],
                 'delivery_area' => $deliveryInfo['area'],
+                'delivery_district' => $deliveryInfo['district'] ?? '',
                 'saved_replies' => $savedReplies,
                 'thread_truncated' => $msgs->count() >= 300 && ChatMessage::where('conversation_id', $sel->id)->count() > $msgs->count(),
                 'product' => $product ? [

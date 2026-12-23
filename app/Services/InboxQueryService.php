@@ -207,6 +207,91 @@ class InboxQueryService
         ];
     }
 
+    /** Extract canonical Bangladesh district name from free-text address (English or Bangla), or '' if unknown. */
+    public static function extractDistrict(?string $address): string
+    {
+        $addr = mb_strtolower(trim((string) ($address ?? '')), 'UTF-8');
+        if ($addr === '') {
+            return '';
+        }
+
+        // Check non-Dhaka districts FIRST when explicitly named (e.g. "Sonadanga, Khulna")
+        $districts = [
+            'Chattogram' => '/\b(chattogram|chittagong|agrabad|nasirabad|gec|halishahar|panchlaish)\b|চট্টগ্রাম|আগ্রাবাদ/iu',
+            'Khulna' => '/\b(khulna|sonadanga|khalishpur|daulatpur)\b|খুলনা|সোনাডাঙ্গা/iu',
+            'Sylhet' => '/\b(sylhet|zindabazar|amberkhana|uposhohor)\b|সিলেট/iu',
+            'Rajshahi' => '/\b(rajshahi|shaheb\s*bazar|boalia)\b|রাজশাহী/iu',
+            'Barishal' => '/\b(barishal|barisal)\b|বরিশাল/iu',
+            'Rangpur' => '/\b(rangpur)\b|রংপুর/iu',
+            'Mymensingh' => '/\b(mymensingh)\b|ময়মনসিংহ|ময়মনসিংহ/iu',
+            'Cumilla' => '/\b(cumilla|comilla)\b|কুমিল্লা/iu',
+            'Gazipur' => '/\b(gazipur|tongi|joydebpur|konabari)\b|গাজীপুর|টঙ্গী/iu',
+            'Narayanganj' => '/\b(narayanganj|fatullah|siddhirganj)\b|নারায়ণগঞ্জ|নারায়ণগঞ্জ/iu',
+            'Bogura' => '/\b(bogura|bogra)\b|বগুড়া|বগুড়া/iu',
+            'Jashore' => '/\b(jashore|jessore)\b|যশোর/iu',
+            'Dinajpur' => '/\b(dinajpur)\b|দিনাজপুর/iu',
+            'Tangail' => '/\b(tangail)\b|টাঙ্গাইল/iu',
+            'Noakhali' => '/\b(noakhali|maijdee)\b|নোয়াখালী|নোয়াখালী/iu',
+            'Feni' => '/\b(feni)\b|ফেনী/iu',
+            "Cox's Bazar" => '/\b(cox[\'’]?s?\s*bazar)\b|কক্সবাজার/iu',
+            'Kushtia' => '/\b(kushtia|kustia)\b|কুষ্টিয়া|কুষ্টিয়া/iu',
+            'Pabna' => '/\b(pabna)\b|পাবনা/iu',
+            'Faridpur' => '/\b(faridpur)\b|ফরিদপুর/iu',
+            'Brahmanbaria' => '/\b(brahmanbaria)\b|ব্রাহ্মণবাড়িয়া|ব্রাহ্মণবাড়িয়া/iu',
+            'Narsingdi' => '/\b(narsingdi)\b|নরসিংদী/iu',
+            'Kishoreganj' => '/\b(kishoreganj)\b|কিশোরগঞ্জ/iu',
+            'Jamalpur' => '/\b(jamalpur)\b|জামালপুর/iu',
+            'Sherpur' => '/\b(sherpur)\b|শেরপুর/iu',
+            'Netrokona' => '/\b(netrokona)\b|নেত্রকোণা|নেত্রকোনা/iu',
+            'Habiganj' => '/\b(habiganj)\b|হবিগঞ্জ/iu',
+            'Moulvibazar' => '/\b(moulvibazar|sreemangal)\b|মৌলভীবাজার/iu',
+            'Sunamganj' => '/\b(sunamganj)\b|সুনামগঞ্জ/iu',
+            'Sirajganj' => '/\b(sirajganj)\b|সিরাজগঞ্জ/iu',
+            'Natore' => '/\b(natore)\b|নাটোর/iu',
+            'Naogaon' => '/\b(naogaon)\b|নওগাঁ/iu',
+            'Chapainawabganj' => '/\b(chapai\s*nawabganj|chapainawabganj)\b|চাঁপাইনবাবগঞ্জ/iu',
+            'Satkhira' => '/\b(satkhira)\b|সাতক্ষীরা/iu',
+            'Bagerhat' => '/\b(bagerhat)\b|বাগেরহাট/iu',
+            'Narail' => '/\b(narail)\b|নড়াইল|নড়াইল/iu',
+            'Magura' => '/\b(magura)\b|মাগুরা/iu',
+            'Jhenaidah' => '/\b(jhenaidah)\b|ঝিনাইদহ/iu',
+            'Chuadanga' => '/\b(chuadanga)\b|চুয়াডাঙ্গা|চুয়াডাঙ্গা/iu',
+            'Meherpur' => '/\b(meherpur)\b|মেহেরপুর/iu',
+            'Bhola' => '/\b(bhola)\b|ভোলা/iu',
+            'Patuakhali' => '/\b(patuakhali)\b|পটুয়াখালী|পটুয়াখালী/iu',
+            'Pirojpur' => '/\b(pirojpur)\b|পিরোজপুর/iu',
+            'Jhalokathi' => '/\b(jhalokathi|jhalokati)\b|ঝালকাঠি/iu',
+            'Barguna' => '/\b(barguna)\b|বরগুনা/iu',
+            'Kurigram' => '/\b(kurigram)\b|কুড়িগ্রাম|কুড়িগ্রাম/iu',
+            'Gaibandha' => '/\b(gaibandha)\b|গাইবান্ধা/iu',
+            'Lalmonirhat' => '/\b(lalmonirhat)\b|লালমনিরহাট/iu',
+            'Nilphamari' => '/\b(nilphamari|saidpur)\b|নীলফামারী/iu',
+            'Panchagarh' => '/\b(panchagarh)\b|পঞ্চগড়|পঞ্চগড়/iu',
+            'Thakurgaon' => '/\b(thakurgaon)\b|ঠাকুরগাঁও/iu',
+            'Chandpur' => '/\b(chandpur)\b|চাঁদপুর/iu',
+            'Lakshmipur' => '/\b(lakshmipur|laxmipur)\b|লক্ষ্মীপুর/iu',
+            'Rangamati' => '/\b(rangamati)\b|রাঙ্গামাটি/iu',
+            'Bandarban' => '/\b(bandarban)\b|বান্দরবান/iu',
+            'Khagrachhari' => '/\b(khagrachari|khagrachhari)\b|খাগড়াছড়ি|খাগড়াছড়ি/iu',
+            'Madaripur' => '/\b(madaripur)\b|মাদারীপুর/iu',
+            'Gopalganj' => '/\b(gopalganj)\b|গোপালগঞ্জ/iu',
+            'Shariatpur' => '/\b(shariatpur)\b|শরীয়তপুর|শরীয়তপুর/iu',
+            'Rajbari' => '/\b(rajbari)\b|রাজবাড়ী|রাজবাড়ী/iu',
+            'Manikganj' => '/\b(manikganj)\b|মানিকগঞ্জ/iu',
+            'Munshiganj' => '/\b(munshiganj)\b|মুন্সীগঞ্জ/iu',
+            'Joypurhat' => '/\b(joypurhat)\b|জয়পুরহাট|জয়পুরহাট/iu',
+            'Dhaka' => '/\b(dhaka|dhanmondi|mirpur|uttara|gulshan|banani|mohammadpur|badda|rampura|motijheel|bashundhara|farmgate|khilgaon|wari|jatrabari|tejgaon|shyamoli|adabor|kalabagan|azimpur|lalbagh|shahbag|niketan|baridhara|cantonment|savar|keraniganj)\b|ঢাকা|ধানমন্ডি|মিরপুর|উত্তরা|গুলশান|বনানী|মোহাম্মদপুর/iu',
+        ];
+
+        foreach ($districts as $canonical => $pattern) {
+            if (preg_match($pattern, $addr)) {
+                return $canonical;
+            }
+        }
+
+        return '';
+    }
+
     /** Area-aware delivery charge from shop Business Profile settings (single batched query). */
     public function deliveryCharges(int $biz, ?string $address = null): array
     {
@@ -222,19 +307,15 @@ class InboxQueryService
         $inside = is_numeric($insideRaw) ? (float) $insideRaw : 60.0;
         $outside = is_numeric($outsideRaw) ? (float) $outsideRaw : 120.0;
 
-        $addr = mb_strtolower(trim((string) ($address ?? '')), 'UTF-8');
-        $isOutside = false;
-        if ($addr !== '') {
-            $dhakaHit = (bool) preg_match('/\b(dhaka|dhanmondi|mirpur|uttara|gulshan|banani|mohammadpur|badda|rampura|motijheel|bashundhara|farmgate|khilgaon|wari|jatrabari|tejgaon|shyamoli|adabor|kalabagan|azimpur|lalbagh|shahbag|niketan|baridhara|cantonment|savar|keraniganj)\b|ঢাকা|ধানমন্ডি|মিরপুর|উত্তরা|গুলশান|বনানী|মোহাম্মদপুর/iu', $addr);
-            $outsideDistrictHit = (bool) preg_match('/\b(chattogram|chittagong|sylhet|rajshahi|khulna|barishal|barisal|rangpur|mymensingh|comilla|cumilla|gazipur|narayanganj|bogura|bogra|jessore|jashore|dinajpur|tangail|noakhali|feni|cox|kustia|kushtia|pabna|faridpur|brahmanbaria|narsingdi|kishoreganj|jamalpur|sherpur|netrokona|habiganj|moulvibazar|sunamganj|sirajganj|natore|naogaon|chapai|satkhira|bagerhat|narail|magura|jhenaidah|chuadanga|meherpur|bhola|patuakhali|pirojpur|jhalokathi|barguna|kurigram|gaibandha|lalmonirhat|nilphamari|panchagarh|thakurgaon|chandpur|lakshmipur|rangamati|bandarban|khagrachari|madaripur|gopalganj|shariatpur|rajbari|manikganj|munshiganj)\b|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|কুমিল্লা|গাজীপুর|নারায়ণগঞ্জ|বগুড়া|যশোর|দিনাজপুর|নোয়াখালী|ফেনী/iu', $addr);
-            $isOutside = $outsideDistrictHit && ! $dhakaHit;
-        }
+        $district = self::extractDistrict($address);
+        $isOutside = $district !== '' && strcasecmp($district, 'Dhaka') !== 0;
 
         return [
             'inside' => $inside,
             'outside' => $outside,
             'effective' => $isOutside ? $outside : $inside,
             'area' => $isOutside ? 'outside' : 'inside',
+            'district' => $district,
         ];
     }
 

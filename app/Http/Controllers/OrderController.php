@@ -630,19 +630,61 @@ class OrderController extends Controller
             $prefillProductId = Product::where('business_id', $biz)->where('is_active', true)
                 ->find((int) $request->query('product_id'))?->id;
         }
+
+        $prefillAddress = mb_substr(trim((string) $request->query('customer_address', '')), 0, 500);
+        $rawSource = trim((string) $request->query('source', ''));
+        $rawChannel = strtolower(trim((string) $request->query('channel', '')));
+        if ($rawSource === '' && $rawChannel !== '') {
+            $rawSource = match (\App\Services\InboxQueryService::normalizeChannel($rawChannel)) {
+                'whatsapp' => 'WhatsApp',
+                'instagram' => 'Instagram',
+                'tiktok' => 'TikTok',
+                default => 'Facebook',
+            };
+        }
+        $sourcesList = OrderSource::where('business_id', $biz)->where('is_visible', true)->orderBy('sort')
+            ->get(['code', 'label']);
+        $prefillSource = null;
+        if ($rawSource !== '') {
+            $low = mb_strtolower($rawSource, 'UTF-8');
+            $matched = $sourcesList->first(fn ($s) => mb_strtolower((string) $s->label, 'UTF-8') === $low
+                || mb_strtolower((string) $s->code, 'UTF-8') === $low
+                || ($low === 'facebook' && strtoupper((string) $s->code) === 'FB')
+                || ($low === 'whatsapp' && in_array(strtoupper((string) $s->code), ['WA', 'WHATSAPP'], true))
+                || ($low === 'instagram' && in_array(strtoupper((string) $s->code), ['IG', 'INSTAGRAM'], true))
+                || ($low === 'tiktok' && in_array(strtoupper((string) $s->code), ['TT', 'TIKTOK'], true)));
+            $prefillSource = $matched ? (string) $matched->label : $rawSource;
+        }
+
+        $hasPrefillQuery = $request->hasAny(['customer_name', 'customer_phone', 'customer_address', 'product_id', 'source', 'channel', 'delivery_charge', 'district']);
+        $rawDistrict = mb_substr(trim((string) $request->query('district', '')), 0, 80);
+        $prefillDistrict = $rawDistrict !== ''
+            ? $rawDistrict
+            : ($prefillAddress !== '' ? \App\Services\InboxQueryService::extractDistrict($prefillAddress) : '');
+
+        $prefillDelivery = null;
+        if (is_numeric($request->query('delivery_charge'))) {
+            $prefillDelivery = max(0, (float) $request->query('delivery_charge'));
+        } elseif ($hasPrefillQuery && $prefillDistrict !== '') {
+            $delivInfo = app(\App\Services\InboxQueryService::class)->deliveryCharges($biz, $prefillAddress ?: $prefillDistrict);
+            $prefillDelivery = (float) $delivInfo['effective'];
+        }
+
         $prefill = [
+            'has_prefill' => $hasPrefillQuery,
             'customer_name' => mb_substr(trim((string) $request->query('customer_name', '')), 0, 120),
             'customer_phone' => mb_substr(trim((string) $request->query('customer_phone', '')), 0, 25),
-            'customer_address' => mb_substr(trim((string) $request->query('customer_address', '')), 0, 500),
+            'customer_address' => $prefillAddress,
+            'district' => $prefillDistrict,
+            'source' => $prefillSource,
             'product_id' => $prefillProductId,
-            'delivery_charge' => is_numeric($request->query('delivery_charge')) ? max(0, (float) $request->query('delivery_charge')) : null,
+            'delivery_charge' => $prefillDelivery,
             'agreed_price' => is_numeric($request->query('agreed_price')) ? max(0, (float) $request->query('agreed_price')) : null,
         ];
 
         return Inertia::render('Orders/Create', [
             'prefill' => $prefill,
-            'sources' => OrderSource::where('business_id', $biz)->where('is_visible', true)->orderBy('sort')
-                ->get(['code', 'label']),
+            'sources' => $sourcesList,
             'products' => $this->catalogue($biz),
             'couriers' => app(\App\Services\DeliveryMethodList::class)->forBusiness($biz),
             'allTags' => Order::where('business_id', $biz)->pluck('tags')->filter()
