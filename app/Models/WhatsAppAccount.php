@@ -75,21 +75,25 @@ class WhatsAppAccount extends Model
 
     public function maskedTokenTail(): ?string
     {
-        $raw = (string) ($this->access_token_enc ?? '');
+        $raw = trim((string) ($this->access_token_enc ?? ''));
         if ($raw === '') {
             return null;
         }
 
-        return substr($raw, -4);
+        $clean = mb_convert_encoding($raw, 'UTF-8', 'UTF-8');
+
+        return mb_substr($clean, -4, null, 'UTF-8');
     }
 
     public function maskedSecretTail(): ?string
     {
-        $raw = (string) ($this->app_secret_enc ?? '');
+        $raw = trim((string) ($this->app_secret_enc ?? ''));
         if ($raw === '') {
             return null;
         }
 
-        return substr($raw, -4);
+        $clean = mb_convert_encoding($raw, 'UTF-8', 'UTF-8');
+
+        return mb_substr($clean, -4, null, 'UTF-8');
     }
 }

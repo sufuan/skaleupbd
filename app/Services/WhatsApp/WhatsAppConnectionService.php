@@ -58,15 +58,11 @@ class WhatsAppConnectionService
         $newToken = trim((string) ($data['access_token'] ?? ''));
         if ($newToken !== '') {
             $attrs['access_token_enc'] = $newToken;
-        } elseif ($existing) {
-            $attrs['access_token_enc'] = $existing->access_token_enc;
         }
 
         $newSecret = trim((string) ($data['app_secret'] ?? ''));
         if ($newSecret !== '') {
             $attrs['app_secret_enc'] = $newSecret;
-        } elseif ($existing) {
-            $attrs['app_secret_enc'] = $existing->app_secret_enc;
         }
 
         if ($existing) {
