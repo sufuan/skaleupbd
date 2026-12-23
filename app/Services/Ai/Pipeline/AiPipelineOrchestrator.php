@@ -112,6 +112,15 @@ class AiPipelineOrchestrator
         try {
             $lock = Cache::lock('ai-pipeline-conv-'.$conversationId, 120);
             if (! $lock->acquire()) {
+                // Another worker is currently finishing a turn on this conversation:
+                // re-queue once (deduplicated by ShouldBeUniqueUntilProcessing) so
+                // newly arrived messages are NEVER dropped!
+                try {
+                    RunAiPipelineJob::dispatch($conversationId, $triggerMessageId)
+                        ->delay(now()->addSeconds(3));
+                } catch (\Throwable) {
+                }
+
                 return null;
             }
         } catch (\Throwable $lockErr) {
@@ -897,6 +906,20 @@ class AiPipelineOrchestrator
                 ->orderBy('id')
                 ->limit(20)
                 ->get();
+        }
+
+        // Prevent ancient/orphaned messages from an older session (> 90s before the newest inbound
+        // message in this burst) from leaking into a fresh turn (e.g. an old invalid phone from 10
+        // minutes ago hijacking a brand-new order confirmation turn).
+        if ($burst->count() > 1) {
+            $latestAt = $burst->last()->created_at;
+            if ($latestAt !== null) {
+                $cutoff = $latestAt->copy()->subSeconds(90);
+                $recentOnly = $burst->filter(fn (ChatMessage $m) => $m->created_at === null || $m->created_at->gte($cutoff))->values();
+                if ($recentOnly->isNotEmpty()) {
+                    $burst = $recentOnly;
+                }
+            }
         }
 
         return $burst;

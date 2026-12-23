@@ -883,4 +883,44 @@ class AiBudgetAndHumanToneTest extends TestCase
         $this->assertSame('01000000000', $res['invalid_phone_provided']);
         $this->assertNotEmpty($res['phone_error']);
     }
+
+    public function test_old_orphaned_messages_from_prior_session_are_excluded_from_fresh_burst_and_job_is_unique_until_processing(): void
+    {
+        $this->assertInstanceOf(
+            \Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing::class,
+            new \App\Jobs\Ai\RunAiPipelineJob(1, 1)
+        );
+
+        $biz = Business::create(['name' => 'Span Shop', 'public_id' => 'spn-'.uniqid()]);
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id, 'channel' => 'facebook', 'external_id' => 'psid_span_1', 'customer_name' => 'Test Customer',
+        ]);
+
+        // Old unprocessed message with bad phone from 10 minutes ago
+        $oldBadPhone = new \App\Models\ChatMessage([
+            'business_id' => $biz->id, 'conversation_id' => $conv->id,
+            'direction' => 'in', 'sender' => 'customer', 'body' => 'phone: 01000000000', 'status' => 'sent',
+        ]);
+        $oldBadPhone->created_at = now()->subMinutes(10);
+        $oldBadPhone->updated_at = now()->subMinutes(10);
+        $oldBadPhone->save();
+
+        // Fresh turn sent right now (within 2 seconds of each other)
+        $fresh1 = \App\Models\ChatMessage::create([
+            'business_id' => $biz->id, 'conversation_id' => $conv->id,
+            'direction' => 'in', 'sender' => 'customer', 'body' => 'accha 1125 takay order confirm koren', 'status' => 'sent',
+        ]);
+        $fresh2 = \App\Models\ChatMessage::create([
+            'business_id' => $biz->id, 'conversation_id' => $conv->id,
+            'direction' => 'in', 'sender' => 'customer', 'body' => 'phone: 01712345678', 'status' => 'sent',
+        ]);
+
+        $orch = app(\App\Services\Ai\Pipeline\AiPipelineOrchestrator::class);
+        $ref = new \ReflectionMethod($orch, 'collectUnprocessedBurst');
+        $ref->setAccessible(true);
+        $burst = $ref->invoke($orch, $conv, $fresh2->id);
+
+        // Old 10-min bad phone MUST be excluded; both fresh messages included together!
+        $this->assertSame([$fresh1->id, $fresh2->id], $burst->pluck('id')->all());
+    }
 }

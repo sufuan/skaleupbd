@@ -5,7 +5,7 @@ namespace App\Jobs\Ai;
 use App\Services\Ai\AiLog;
 use App\Services\Ai\Pipeline\AiPipelineOrchestrator;
 use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -13,13 +13,13 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * Debounced, unique-per-conversation queued job for the Phase 3 AI-first
- * core pipeline (Steps 1-6, analysis only — ZERO customer-facing sends).
+ * Debounced, unique-until-processing queued job for the AI-first pipeline.
  *
- * Any exception is caught and logged inside the job so it can NEVER affect
- * legacy replies or poison the queue.
+ * Uses ShouldBeUniqueUntilProcessing (NOT ShouldBeUnique) so duplicate webhooks
+ * during the debounce window collapse into ONE job, while messages arriving
+ * mid-run or stale-run self-dispatches are NEVER silently dropped!
  */
-class RunAiPipelineJob implements ShouldBeUnique, ShouldQueue
+class RunAiPipelineJob implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
