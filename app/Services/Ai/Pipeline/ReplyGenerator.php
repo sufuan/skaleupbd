@@ -156,6 +156,26 @@ class ReplyGenerator
                 if (in_array($toolName, ['QuoteNegotiationTool', 'LookupOrderStatusTool', 'CreateOrderDraftTool', 'EscalateToHumanTool'], true)) {
                     $args['conversation_id'] = $conversation->id;
                 }
+                // Guard QuoteNegotiationTool against hallucinating a different product than resolved focus
+                if ($toolName === 'QuoteNegotiationTool' && ! empty($understanding['resolved_product_id'])) {
+                    $args['product_id'] = (int) $understanding['resolved_product_id'];
+                }
+                // Auto-fill CreateOrderDraftTool fields from verified understanding entities when LLM omits them
+                if ($toolName === 'CreateOrderDraftTool') {
+                    $entities = is_array($understanding['entities'] ?? null) ? $understanding['entities'] : [];
+                    if (empty($args['product_id']) && ! empty($understanding['resolved_product_id'])) {
+                        $args['product_id'] = (int) $understanding['resolved_product_id'];
+                    }
+                    if (empty($args['customer_phone']) && empty($args['phone']) && empty($args['mobile']) && ! empty($entities['phone'])) {
+                        $args['customer_phone'] = (string) $entities['phone'];
+                    }
+                    if (empty($args['customer_address']) && empty($args['address']) && empty($args['delivery_address'])) {
+                        $entAddr = trim((string) ($entities['address'] ?? $entities['area'] ?? ''));
+                        if ($entAddr !== '') {
+                            $args['customer_address'] = $entAddr;
+                        }
+                    }
+                }
                 $trace = $this->tools->execute($toolName, $biz, $args);
                 $toolTraces[] = $trace;
                 $toolCallsMade++;

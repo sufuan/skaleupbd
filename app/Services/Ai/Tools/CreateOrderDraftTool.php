@@ -69,21 +69,27 @@ class CreateOrderDraftTool implements AiTool
         $draft = is_array($state['ai_order_draft'] ?? null) ? $state['ai_order_draft'] : [];
 
         // Merge newly provided fields over any previously collected draft fields.
-        $productId = ! empty($args['product_id']) ? (int) $args['product_id'] : (int) ($draft['product_id'] ?? $conv->product_id ?? 0);
-        $variantName = trim((string) ($args['variant'] ?? $draft['variant'] ?? ''));
-        $qty = max(1, (int) ($args['quantity'] ?? $draft['quantity'] ?? 1));
-        $name = trim((string) ($args['customer_name'] ?? $draft['customer_name'] ?? $conv->customer_name ?? ''));
+        // Accept common LLM parameter aliases (phone/customer_phone, address/customer_address, name/customer_name, qty/quantity, confirm/confirmed).
+        $incomingProductId = ! empty($args['product_id']) ? (int) $args['product_id'] : 0;
+        $draftProductId = (int) ($draft['product_id'] ?? 0);
+        if ($incomingProductId > 0 && $draftProductId > 0 && $incomingProductId !== $draftProductId) {
+            $draft['variant'] = '';
+        }
+        $productId = $incomingProductId > 0 ? $incomingProductId : ($draftProductId > 0 ? $draftProductId : (int) ($conv->product_id ?? 0));
+        $variantName = trim((string) ($args['variant'] ?? $args['variant_name'] ?? $args['size'] ?? $draft['variant'] ?? ''));
+        $qty = max(1, (int) ($args['quantity'] ?? $args['qty'] ?? $draft['quantity'] ?? 1));
+        $name = trim((string) ($args['customer_name'] ?? $args['name'] ?? $draft['customer_name'] ?? $conv->customer_name ?? ''));
         if (in_array(strtolower($name), ['messenger user', 'facebook user', 'unknown', 'customer'], true)) {
             $name = '';
         }
-        $rawPhone = trim((string) ($args['customer_phone'] ?? $draft['customer_phone'] ?? $conv->customer_phone ?? ''));
+        $rawPhone = trim((string) ($args['customer_phone'] ?? $args['phone'] ?? $args['mobile'] ?? $draft['customer_phone'] ?? $conv->customer_phone ?? ''));
         $phone = PhoneNormalizer::normalize($rawPhone);
         if (! preg_match('/^01[3-9]\d{8}$/', $phone)) {
             $phone = '';
         }
-        $address = trim((string) ($args['customer_address'] ?? $draft['customer_address'] ?? $conv->customer_address ?? ''));
+        $address = trim((string) ($args['customer_address'] ?? $args['address'] ?? $args['delivery_address'] ?? $draft['customer_address'] ?? $conv->customer_address ?? ''));
         $paymentMethod = strtoupper(trim((string) ($args['payment_method'] ?? $draft['payment_method'] ?? 'COD')));
-        $confirmed = (bool) ($args['confirmed'] ?? false);
+        $confirmed = (bool) ($args['confirmed'] ?? $args['confirm'] ?? false);
 
         // Step 1: Product verification (tenant-scoped)
         $product = $productId > 0
@@ -236,6 +242,13 @@ class CreateOrderDraftTool implements AiTool
                 'idempotent_replay' => true,
                 'order_id' => (int) $existingOrder->id,
                 'invoice_no' => (string) $existingOrder->invoice_no,
+                'product_id' => (int) $product->id,
+                'product_name' => (string) $product->name,
+                'variant' => $matchedVariant?->name,
+                'quantity' => $qty,
+                'customer_name' => (string) $existingOrder->customer_name,
+                'customer_phone' => (string) $existingOrder->customer_phone,
+                'customer_address' => (string) $existingOrder->customer_address,
                 'subtotal' => (float) $existingOrder->subtotal,
                 'discount' => (float) $existingOrder->discount,
                 'delivery_charge' => (float) $existingOrder->delivery_charge,
@@ -314,6 +327,13 @@ class CreateOrderDraftTool implements AiTool
             'idempotent_replay' => false,
             'order_id' => (int) $order->id,
             'invoice_no' => (string) $order->invoice_no,
+            'product_id' => (int) $product->id,
+            'product_name' => (string) $product->name,
+            'variant' => $matchedVariant?->name,
+            'quantity' => $qty,
+            'customer_name' => $name,
+            'customer_phone' => $phone,
+            'customer_address' => $address,
             'subtotal' => (float) $order->subtotal,
             'discount' => (float) $order->discount,
             'delivery_charge' => (float) $order->delivery_charge,

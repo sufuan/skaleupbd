@@ -191,7 +191,12 @@ class ReplyValidator
             }
         }
 
-        // 8. Language match check against customer's detected language
+        // 8. Hard guard: NEVER claim an order has been placed/confirmed unless CreateOrderDraftTool actually created it!
+        if ($this->claimsOrderPlaced($trimmed) && ! $this->hasRealOrderCreatedTrace($toolTraces)) {
+            $violations[] = 'fake_order_confirmation';
+        }
+
+        // 9. Language match check against customer's detected language
         $targetLang = strtolower((string) ($understanding['language'] ?? 'banglish'));
         $replyLang = $this->languageDetector->detect($trimmed, $targetLang);
         $latestCustMsg = trim((string) ($customerMessages[0] ?? ''));
@@ -204,8 +209,11 @@ class ReplyValidator
         }
 
         $violations = array_values(array_unique($violations));
+        $extraCritique = in_array('fake_order_confirmation', $violations, true)
+            ? ' CRITICAL: You claimed the order was placed/confirmed, but CreateOrderDraftTool has NOT returned status="order_created". Call CreateOrderDraftTool with conversation_id, product_id, customer_name, customer_phone, customer_address, and confirmed=true (if the customer already confirmed), OR present the awaiting_confirmation summary and ask "Confirm korbo?". NEVER claim an order is placed without status="order_created" and invoice_no.'
+            : '';
         $critique = $violations !== []
-            ? 'Fix these validation failures strictly: '.implode(', ', $violations).'. Use ONLY exact numbers from [LIVE TOOL OUTPUTS], match target language ('.$targetLang.'), include no unverified colors/URLs/phones.'
+            ? 'Fix these validation failures strictly: '.implode(', ', $violations).'. Use ONLY exact numbers from [LIVE TOOL OUTPUTS], match target language ('.$targetLang.'), include no unverified colors/URLs/phones.'.$extraCritique
             : '';
 
         return [
@@ -360,6 +368,52 @@ class ReplyValidator
         }
 
         return implode(' ', $parts);
+    }
+
+    /**
+     * Detect declarative claims that an order has already been placed / confirmed / created.
+     * Excludes polite questions or instructions asking the customer to confirm or give details.
+     */
+    private function claimsOrderPlaced(string $text): bool
+    {
+        // Exclude pure confirmation prompts ("order confirm korbo?", "order confirm korte ... den", "confirm korben?")
+        if (preg_match('/(?:order\s*(?:ta|ti)?\s*confirm\s*(?:korbo|korben|korte|korar)|confirm\s*korbo\??|অর্ডার(?:টি|টা)?\s*কনফার্ম\s*(?:করব|করবো|করবেন|করতে|করার))/iu', $text)) {
+            return false;
+        }
+
+        // English declarative order-placed claims
+        if (preg_match('/\border\b.{0,45}\b(?:has\s+been\s+|is\s+|was\s+)?(?:placed|confirmed|created|booked|completed|submitted|received)\b|\b(?:placed|confirmed|created|booked)\s+(?:your|the)\s+order\b/iu', $text)) {
+            return true;
+        }
+
+        // Banglish declarative order-placed claims
+        if (preg_match('/\border\s*(?:ta|ti)?\s*(?:confirm|place|done|complete)?\s*(?:hoye\s*geche|hoyeche|kora\s*hoyeche|neya\s*hoyeche|newa\s*hoyeche|niye\s*niyechi|kore\s*diyechi|done\s*hoye\s*geche)\b/iu', $text)) {
+            return true;
+        }
+
+        // Bangla declarative order-placed claims
+        if (preg_match('/অর্ডার(?:টি|টা)?\s*.{0,30}(?:কনফার্ম\s*হয়েছে|হয়ে\s*গেছে|প্লেস\s*হয়েছে|সম্পন্ন\s*হয়েছে|নেওয়া\s*হয়েছে|নিয়ে\s*নিয়েছি|করে\s*দিয়েছি)/iu', $text)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /** @param list<array<string, mixed>> $toolTraces */
+    private function hasRealOrderCreatedTrace(array $toolTraces): bool
+    {
+        foreach ($toolTraces as $t) {
+            if (
+                ($t['tool'] ?? '') === 'CreateOrderDraftTool'
+                && is_array($t['result'] ?? null)
+                && ($t['result']['status'] ?? '') === 'order_created'
+                && ! empty($t['result']['order_id'])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function languagesCompatible(string $expected, string $actual): bool

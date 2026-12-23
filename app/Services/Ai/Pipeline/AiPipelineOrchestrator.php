@@ -298,27 +298,33 @@ class AiPipelineOrchestrator
         }
 
         // Update conversation focus on product match or explicit new multi-candidate topic switch.
-        // Always reset stale negotiation state when switching products so old offers never bleed over!
+        // Always reset stale negotiation state and mismatched order draft when switching products!
         if ($isAiFirst && $productResolution['resolved_product_id'] !== null) {
             $newPid = (int) $productResolution['resolved_product_id'];
+            $st = (array) ($conv->state_data ?? []);
             if ((int) $conv->product_id !== $newPid) {
                 $conv->neg_offer = null;
                 $conv->neg_step = 0;
+                if (isset($st['ai_order_draft']['product_id']) && (int) $st['ai_order_draft']['product_id'] !== $newPid) {
+                    unset($st['ai_order_draft']);
+                }
             }
             $conv->product_id = $newPid;
             $conv->focus_at = now();
-            $st = (array) ($conv->state_data ?? []);
             unset($st['last_candidate_product_ids']);
             $conv->state_data = $st;
             $conv->save();
         } elseif ($isAiFirst && ! empty($productResolution['explicit_match_found']) && ! empty($productResolution['candidate_product_ids'])) {
             $cands = array_map('intval', (array) $productResolution['candidate_product_ids']);
+            $st = (array) ($conv->state_data ?? []);
             if ($conv->product_id && ! in_array((int) $conv->product_id, $cands, true)) {
                 $conv->product_id = null;
                 $conv->neg_offer = null;
                 $conv->neg_step = 0;
+                if (isset($st['ai_order_draft']['product_id']) && ! in_array((int) $st['ai_order_draft']['product_id'], $cands, true)) {
+                    unset($st['ai_order_draft']);
+                }
             }
-            $st = (array) ($conv->state_data ?? []);
             $st['last_candidate_product_ids'] = $cands;
             $conv->state_data = $st;
             $conv->save();
@@ -445,17 +451,13 @@ class AiPipelineOrchestrator
             $totalUsd += $gen1['cost_usd'];
             $totalBdt += $gen1['cost_bdt'];
 
-            // Inspect tool traces for order creation or zero-points hold!
-            $zeroPointsHeld = false;
-            foreach ($toolTraces as $tr) {
-                if (($tr['tool'] ?? '') === 'CreateOrderDraftTool' && is_array($tr['result'] ?? null)) {
-                    if (($tr['result']['status'] ?? '') === 'order_created' && ! empty($tr['result']['order_id'])) {
-                        $createdOrderId = (int) $tr['result']['order_id'];
-                    } elseif (($tr['result']['status'] ?? '') === 'held_zero_points') {
-                        $zeroPointsHeld = true;
-                    }
-                }
+            // Sync conversation focus if ReplyGenerator discovered a single unambiguous product via SearchProductsTool/GetProductDetailsTool
+            if ($isAiFirst && $productResolution['resolved_product_id'] === null) {
+                $this->syncDiscoveredProductFocus($conv, $toolTraces);
             }
+
+            // Inspect tool traces for order creation or zero-points hold!
+            [$createdOrderId, $zeroPointsHeld] = $this->inspectOrderToolTraces($toolTraces);
 
             if ($zeroPointsHeld) {
                 // Zero-points hold ALWAYS gives the customer a polite holding reply (never silent!).
@@ -483,32 +485,45 @@ class AiPipelineOrchestrator
                     $totalUsd += $gen2['cost_usd'];
                     $totalBdt += $gen2['cost_bdt'];
 
-                    $val2 = $gen2['ok']
-                        ? $validator->validate($biz, $gen2['text'], (array) $understandingData, $toolTraces, $customerHistory)
-                        : ['passed' => false, 'violations' => ['regeneration_failed:'.($gen2['error'] ?? 'unknown')], 'critique' => ''];
-
-                    if ($gen2['ok'] && $val2['passed']) {
-                        $draftText = $gen2['text'];
-                        $quickReplies = $gen2['quick_replies'];
-                        $usedNegotiationOffer = $gen2['used_negotiation_offer'];
-                        $fallbackLevel = ! empty($understandingData['needs_clarification']) ? 2 : 1;
-                        $validatorTrace = ['passed' => true, 'violations' => [], 'regenerated' => true, 'first_violations' => $val1['violations']];
+                    [$gen2OrderId, $gen2ZeroPointsHeld] = $this->inspectOrderToolTraces($toolTraces);
+                    if ($gen2OrderId !== null) {
+                        $createdOrderId = $gen2OrderId;
+                    }
+                    if ($gen2ZeroPointsHeld) {
+                        $isHandoffReply = true;
+                        $fallbackLevel = 4;
+                        $fallbackReason = 'policy_handoff';
+                        $hold = $fallback->level4Holding($conv, $customerLang, 'zero_points', null);
+                        $draftText = $hold['text'];
+                        $openHandoffForRun = $handoffs->findOpen($biz, $conv->id);
                     } else {
-                        // Validator failed twice -> deterministic fallback ladder (Level 2 / 3 / 4)
-                        $validatorTrace = [
-                            'passed' => false,
-                            'violations' => $val2['violations'],
-                            'first_violations' => $val1['violations'],
-                            'regenerated' => true,
-                        ];
-                        $gen2Err = (string) ($gen2['error'] ?? '');
-                        $rawReason = (! $gen2['ok'] && $gen2Err !== '') ? $gen2Err : 'validator_failed_twice';
-                        [$draftText, $quickReplies, $fallbackLevel, $isHandoffReply, $holdingThrottled, $openHandoffForRun] =
-                            $this->applyFallbackLadder($biz, $conv, $customerLang, $productResolution, $understandingData, $isAiFirst, $rawReason, $fallback, $handoffs);
-                        if ($fallbackLevel === 4) {
-                            $fallbackReason = $this->classifyFallbackReason($rawReason, $toolTraces);
-                            if ($fallbackReason === 'budget_cap') {
-                                $this->notifyBudgetCapAlert($biz, $gen2Err);
+                        $val2 = $gen2['ok']
+                            ? $validator->validate($biz, $gen2['text'], (array) $understandingData, $toolTraces, $customerHistory)
+                            : ['passed' => false, 'violations' => ['regeneration_failed:'.($gen2['error'] ?? 'unknown')], 'critique' => ''];
+
+                        if ($gen2['ok'] && $val2['passed']) {
+                            $draftText = $gen2['text'];
+                            $quickReplies = $gen2['quick_replies'];
+                            $usedNegotiationOffer = $gen2['used_negotiation_offer'];
+                            $fallbackLevel = ! empty($understandingData['needs_clarification']) ? 2 : 1;
+                            $validatorTrace = ['passed' => true, 'violations' => [], 'regenerated' => true, 'first_violations' => $val1['violations']];
+                        } else {
+                            // Validator failed twice -> deterministic fallback ladder (Level 2 / 3 / 4)
+                            $validatorTrace = [
+                                'passed' => false,
+                                'violations' => $val2['violations'],
+                                'first_violations' => $val1['violations'],
+                                'regenerated' => true,
+                            ];
+                            $gen2Err = (string) ($gen2['error'] ?? '');
+                            $rawReason = (! $gen2['ok'] && $gen2Err !== '') ? $gen2Err : 'validator_failed_twice';
+                            [$draftText, $quickReplies, $fallbackLevel, $isHandoffReply, $holdingThrottled, $openHandoffForRun] =
+                                $this->applyFallbackLadder($biz, $conv, $customerLang, $productResolution, $understandingData, $isAiFirst, $rawReason, $fallback, $handoffs);
+                            if ($fallbackLevel === 4) {
+                                $fallbackReason = $this->classifyFallbackReason($rawReason, $toolTraces);
+                                if ($fallbackReason === 'budget_cap') {
+                                    $this->notifyBudgetCapAlert($biz, $gen2Err);
+                                }
                             }
                         }
                     }
@@ -969,6 +984,68 @@ class AiPipelineOrchestrator
         }
 
         return $traces;
+    }
+
+    /**
+     * Inspect tool traces for real order creation or zero-points hold.
+     *
+     * @param  list<array<string, mixed>>  $toolTraces
+     * @return array{0: ?int, 1: bool}
+     */
+    private function inspectOrderToolTraces(array $toolTraces): array
+    {
+        $createdOrderId = null;
+        $zeroPointsHeld = false;
+        foreach ($toolTraces as $tr) {
+            if (($tr['tool'] ?? '') === 'CreateOrderDraftTool' && is_array($tr['result'] ?? null)) {
+                if (($tr['result']['status'] ?? '') === 'order_created' && ! empty($tr['result']['order_id'])) {
+                    $createdOrderId = (int) $tr['result']['order_id'];
+                } elseif (($tr['result']['status'] ?? '') === 'held_zero_points') {
+                    $zeroPointsHeld = true;
+                }
+            }
+        }
+
+        return [$createdOrderId, $zeroPointsHeld];
+    }
+
+    /**
+     * When ProductResolver did not pre-lock a product but ReplyGenerator discovered a single
+     * unambiguous product via SearchProductsTool (count === 1) or GetProductDetailsTool (1 product),
+     * persist that focus on the conversation so follow-up turns ("100 tk dimu") stay on the right product.
+     *
+     * @param  list<array<string, mixed>>  $toolTraces
+     */
+    private function syncDiscoveredProductFocus(Conversation $conv, array $toolTraces): void
+    {
+        $discoveredIds = [];
+        foreach ($toolTraces as $tr) {
+            $tool = (string) ($tr['tool'] ?? '');
+            $res = is_array($tr['result'] ?? null) ? $tr['result'] : [];
+            if ($tool === 'SearchProductsTool' && (int) ($res['count'] ?? 0) === 1 && ! empty($res['products'][0]['id'])) {
+                $discoveredIds[] = (int) $res['products'][0]['id'];
+            } elseif ($tool === 'GetProductDetailsTool' && ! empty($res['found']) && ! empty($res['id'])) {
+                $discoveredIds[] = (int) $res['id'];
+            }
+        }
+        $unique = array_values(array_unique(array_filter($discoveredIds)));
+        if (count($unique) !== 1) {
+            return;
+        }
+        $newPid = $unique[0];
+        $st = (array) ($conv->state_data ?? []);
+        if ((int) $conv->product_id !== $newPid) {
+            $conv->neg_offer = null;
+            $conv->neg_step = 0;
+            if (isset($st['ai_order_draft']['product_id']) && (int) $st['ai_order_draft']['product_id'] !== $newPid) {
+                unset($st['ai_order_draft']);
+            }
+        }
+        $conv->product_id = $newPid;
+        $conv->focus_at = now();
+        unset($st['last_candidate_product_ids']);
+        $conv->state_data = $st;
+        $conv->save();
     }
 
     private function parseNumericAmount(mixed $raw): ?float

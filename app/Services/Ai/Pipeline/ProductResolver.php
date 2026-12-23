@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai\Pipeline;
 
+use App\Models\ChatMessage;
 use App\Models\ContextSource;
 use App\Models\Conversation;
 use App\Models\Product;
@@ -48,8 +49,15 @@ class ProductResolver
         'vai', 'vaiya', 'bhai', 'apu', 'what', 'is', 'the', 'of', 'for', 'in', 'this',
         'that', 'eta', 'oita', 'ta', 'ti', 'ki', 'nibo', 'den', 'din', 'lagbe', 'hobe',
         'please', 'pls', 'plz', 'how', 'much', 'want', 'order', 'confirm', 'are', 'you',
-        'do', 'have', 'any', 'কত', 'দাম', 'আছে', 'কি', 'কী', 'এটা', 'ওইটা', 'ভাই', 'আপু',
+        'do', 'have', 'any', 'er', 'r', 'gulo', 'gula', 'to', 'ar', 'aar', 'o', 'na',
+        'naki', 'kono', 'kon', 'kemon', 'dibo', 'dimu', 'rakha', 'rakhte', 'parben',
+        'parbo', 'jabe', 'ekta', 'akta', 'duita', 'piece', 'pcs', 'pic', 'pice',
+        'apnar', 'amar', 'amader', 'dewa', 'dite', 'nite', 'chaile', 'chai', 'korte',
+        'korbo', 'koren', 'korun',
+        'কত', 'দাম', 'আছে', 'কি', 'কী', 'এটা', 'ওইটা', 'ভাই', 'আপু',
         'নিব', 'চাই', 'অর্ডার', 'ডেলিভারি', 'স্টক', 'সাইজ', 'রং', 'কালার',
+        'এর', 'টা', 'টি', 'গুলো', 'গুলা', 'নাকি', 'কোন', 'কেমন', 'দিব', 'দিমু',
+        'রাখা', 'যাবে', 'হবে', 'লাগবে', 'একটা', 'দুইটা', 'পিস', 'নিতে', 'দিতে',
     ];
 
     public function __construct(private readonly MessageNormalizer $normalizer) {}
@@ -175,6 +183,21 @@ class ProductResolver
             }
         }
 
+        // 4a. Recent conversation messages scan (last 6 messages within 60 min, newest first).
+        //     Ensures a newly discussed product (e.g. "wallet er dam koto?") ALWAYS takes
+        //     precedence over stale conversation_summaries even if focus wasn't stamped yet.
+        $recentMsgPid = $this->resolveFromRecentMessages($businessId, $conversation, $products);
+        if ($recentMsgPid !== null) {
+            return [
+                'resolved_product_id' => $recentMsgPid,
+                'candidate_product_ids' => [$recentMsgPid],
+                'source' => 'recent_message_focus',
+                'needs_clarification' => false,
+                'explicit_match_found' => false,
+                'scores' => [$recentMsgPid => 0.78],
+            ];
+        }
+
         // 4b. Summary / open-order fallback when customer uses anaphora or order/variant follow-up
         //     (strictly tenant-scoped: resolved ID must exist in $products for $businessId).
         $summaryPid = $this->resolveFromConversationSummary($businessId, $conversation, $products, $currentTurnText, (array) ($turnSignals['intents'] ?? []));
@@ -257,7 +280,7 @@ class ProductResolver
             if ($needsProd) {
                 $understanding['needs_clarification'] = true;
             }
-        } elseif ($resolvedId !== null && in_array((string) ($resolution['source'] ?? ''), ['explicit_text', 'context_source', 'recent_focus', 'summary_focus', 'image_match'], true)) {
+        } elseif ($resolvedId !== null && in_array((string) ($resolution['source'] ?? ''), ['explicit_text', 'context_source', 'recent_focus', 'recent_message_focus', 'summary_focus', 'image_match'], true)) {
             // Deterministic single product resolved cleanly -> clear product-ambiguity clarification,
             // EXCEPT when the turn still needs order/customer details (place_order, collect_info, order_status).
             $intents = (array) ($understanding['intents'] ?? []);
@@ -532,6 +555,54 @@ class ProductResolver
             ->value('product_id');
 
         return $recentPid ? (int) $recentPid : null;
+    }
+
+    /**
+     * Scan the most recent messages (within RECENT_FOCUS_MINUTES, newest first) for an
+     * unambiguous product mention so stale conversation summaries can never hijack a newer product.
+     * If a newer message mentions an ambiguous set of products (e.g. two Cotton Panjabi items),
+     * stop immediately instead of jumping backwards to an older product.
+     *
+     * @param  Collection<int, Product>  $products
+     */
+    private function resolveFromRecentMessages(int $businessId, Conversation $conversation, Collection $products): ?int
+    {
+        if (! SchemaGuard::hasTable('chat_messages')) {
+            return null;
+        }
+
+        $recentMsgs = ChatMessage::where('business_id', $businessId)
+            ->where('conversation_id', $conversation->id)
+            ->where('created_at', '>=', now()->subMinutes(self::RECENT_FOCUS_MINUTES))
+            ->orderByDesc('id')
+            ->limit(6)
+            ->get(['id', 'body']);
+
+        foreach ($recentMsgs as $msg) {
+            $body = trim((string) $msg->body);
+            if ($body === '') {
+                continue;
+            }
+            $scored = $this->scoreCatalog($body, $products);
+            if ($scored === []) {
+                continue;
+            }
+            $topScore = $scored[0]['score'];
+            $close = [];
+            foreach ($scored as $row) {
+                if (($topScore - $row['score']) <= self::AMBIGUITY_MARGIN) {
+                    $close[] = $row['id'];
+                }
+            }
+            if (count($close) === 1) {
+                return (int) $close[0];
+            }
+
+            // Newer message had an ambiguous product mention -> stop scanning older messages.
+            return null;
+        }
+
+        return null;
     }
 
     /**

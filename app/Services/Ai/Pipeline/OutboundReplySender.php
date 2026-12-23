@@ -116,6 +116,25 @@ class OutboundReplySender
         }
 
         // 4. Live send (`auto` or `full_auto`).
+        // Short-window identical-body dedupe guard: never send the exact same text twice within 30 seconds.
+        $recentDup = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', 'out')
+            ->where('sender', 'ai')
+            ->where('status', 'sent')
+            ->where('created_at', '>=', now()->subSeconds(30))
+            ->latest('id')
+            ->first(['id', 'body']);
+        if ($recentDup && trim((string) $recentDup->body) === $trimmed) {
+            return [
+                'final_action' => 'ignored',
+                'sent' => false,
+                'message_id' => (int) $recentDup->id,
+                'error' => 'duplicate_reply_suppressed',
+                'window_blocked' => false,
+            ];
+        }
+
         // Route direct WhatsApp Cloud API conversations through WhatsAppSender;
         // Messenger & Instagram continue through MetaGraphService / ZernioService untouched.
         $msg = $this->persistMessage($biz, $conversation, $trimmed, 'sent', array_merge($meta, [

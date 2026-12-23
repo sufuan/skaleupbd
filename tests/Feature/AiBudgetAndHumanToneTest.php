@@ -398,4 +398,213 @@ class AiBudgetAndHumanToneTest extends TestCase
         $this->assertSame('counter', $qPanjabi['decision']['kind']);
         $this->assertSame(1188.0, (float) $qPanjabi['decision']['offer']);
     }
+
+    public function test_wallet_er_dam_koto_resolves_leather_wallet_and_followup_never_jumps_to_stale_summary(): void
+    {
+        $biz = Business::create(['name' => 'Focus Shop', 'public_id' => 'foc-'.uniqid()]);
+        $tshirt = Product::create(['business_id' => $biz->id, 'name' => 'T-Shirt Pack (3 pcs)', 'sku' => 'TS-301', 'price' => 899, 'stock_qty' => 20]);
+        $wallet = Product::create(['business_id' => $biz->id, 'name' => 'Leather Wallet', 'sku' => 'LW-401', 'price' => 650, 'stock_qty' => 5]);
+
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid_wallet_1',
+            'customer_name' => 'Abu Sufian',
+        ]);
+
+        // Stale summary has T-Shirt Pack
+        \App\Models\ConversationSummary::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'version' => 1,
+            'summary_json_enc' => [
+                'products_discussed' => [['id' => $tshirt->id, 'name' => $tshirt->name]],
+                'open_order_state' => ['items' => [['product_id' => $tshirt->id, 'name' => $tshirt->name]]],
+            ],
+            'covers_up_to_message_id' => 1,
+            'turn_count' => 1,
+        ]);
+
+        $resolver = app(\App\Services\Ai\Pipeline\ProductResolver::class);
+
+        // 1. "wallet er dam koto?" MUST deterministically resolve Leather Wallet (not missed by "er")
+        $res1 = $resolver->resolve($biz->id, 'wallet er dam koto?', $conv, ['intents' => ['price']]);
+        $this->assertSame($wallet->id, $res1['resolved_product_id']);
+        $this->assertSame('explicit_text', $res1['source']);
+        $this->assertFalse($res1['needs_clarification']);
+
+        // 2. Even if conv->product_id was still null, recent message mentioning Leather Wallet MUST win over stale T-Shirt summary!
+        \App\Models\ChatMessage::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'in',
+            'sender' => 'customer',
+            'body' => 'wallet er dam koto?',
+            'status' => 'sent',
+        ]);
+        \App\Models\ChatMessage::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'out',
+            'sender' => 'ai',
+            'body' => 'Ji vaiya, Leather Wallet er dam 650 taka, stock e ache.',
+            'status' => 'sent',
+        ]);
+
+        $res2 = $resolver->resolve($biz->id, '100 tk dimu', $conv, ['intents' => ['bargain']]);
+        $this->assertSame($wallet->id, $res2['resolved_product_id']);
+        $this->assertSame('recent_message_focus', $res2['source']);
+    }
+
+    public function test_create_order_draft_tool_accepts_phone_address_aliases_and_creates_real_order_with_server_pricing(): void
+    {
+        $biz = Business::create([
+            'name' => 'Order Shop',
+            'public_id' => 'ord-'.uniqid(),
+        ]);
+        app(\App\Services\TokenService::class)->manualCredit($biz->id, 10, 'Test order credit', null);
+        $wallet = Product::create(['business_id' => $biz->id, 'name' => 'Leather Wallet', 'sku' => 'LW-ORD', 'price' => 650, 'stock_qty' => 5, 'manage_stock' => true]);
+
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid_ord_1',
+            'customer_name' => 'Abu Sufian',
+            'product_id' => $wallet->id,
+            'neg_offer' => 618,
+            'neg_step' => 1,
+        ]);
+
+        $tool = app(\App\Services\Ai\Tools\CreateOrderDraftTool::class);
+
+        // Pass LLM-style aliases ("phone", "address", "name", arbitrary fake "unit_price": 854) with confirmed=false
+        $preview = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $wallet->id,
+            'qty' => 1,
+            'unit_price' => 854, // MUST be ignored — server computes 650 - 32 discount = 618!
+            'name' => 'Abu Sufian',
+            'phone' => '01774251164',
+            'address' => 'Barishal',
+            'confirmed' => false,
+        ]);
+        $this->assertSame('awaiting_confirmation', $preview['status']);
+        $this->assertSame('01774251164', $preview['customer_phone']);
+        $this->assertSame('Barishal', $preview['customer_address']);
+        $this->assertSame(650.0, (float) $preview['subtotal']);
+        $this->assertSame(32.0, (float) $preview['discount']);
+        $this->assertSame(120.0, (float) $preview['delivery_charge']);
+        $this->assertSame(738.0, (float) $preview['grand_total']);
+
+        // Confirm with alias "confirm" => true -> REAL order row created in orders table!
+        $created = $tool->execute($biz->id, [
+            'conversation_id' => $conv->id,
+            'product_id' => $wallet->id,
+            'phone' => '01774251164',
+            'address' => 'Barishal',
+            'confirm' => true,
+        ]);
+        $this->assertSame('order_created', $created['status']);
+        $this->assertNotEmpty($created['order_id']);
+        $this->assertNotEmpty($created['invoice_no']);
+        $this->assertSame('Leather Wallet', $created['product_name']);
+        $this->assertSame(738.0, (float) $created['grand_total']);
+
+        $dbOrder = \App\Models\Order::find($created['order_id']);
+        $this->assertNotNull($dbOrder);
+        $this->assertSame('01774251164', $dbOrder->customer_phone);
+        $this->assertSame('Barishal', $dbOrder->customer_address);
+        $this->assertSame(738.0, (float) $dbOrder->grand_total);
+    }
+
+    public function test_validator_blocks_fake_order_confirmation_when_no_real_order_created(): void
+    {
+        $biz = Business::create(['name' => 'Val Order Shop', 'public_id' => 'vo-'.uniqid()]);
+        $validator = app(ReplyValidator::class);
+
+        // No CreateOrderDraftTool order_created trace -> MUST FAIL with fake_order_confirmation!
+        $fakeEn = $validator->validate(
+            $biz->id,
+            'Thank you Abu Sufian. Your order for Leather Wallet has been placed with 120 taka delivery charge for Barishal.',
+            ['language' => 'en', 'intents' => ['place_order'], 'entities' => []],
+            [
+                ['tool' => 'GetDeliveryInfoTool', 'result' => ['outside_dhaka_charge' => 120.0, 'applicable_charge' => 120.0]],
+                ['tool' => 'CreateOrderDraftTool', 'result' => ['status' => 'collect_more', 'missing_fields' => ['phone']]],
+            ],
+            ['Abu Sufian 01774251164 Barishal'],
+        );
+        $this->assertFalse($fakeEn['passed']);
+        $this->assertContains('fake_order_confirmation', $fakeEn['violations']);
+
+        $fakeBn = $validator->validate(
+            $biz->id,
+            'ধন্যবাদ ভাইয়া, আপনার অর্ডারটি কনফার্ম হয়েছে।',
+            ['language' => 'bn', 'intents' => ['place_order'], 'entities' => []],
+            [],
+            ['অর্ডার দেন'],
+        );
+        $this->assertFalse($fakeBn['passed']);
+        $this->assertContains('fake_order_confirmation', $fakeBn['violations']);
+
+        // Asking the customer to confirm MUST NOT be falsely flagged
+        $askConfirm = $validator->validate(
+            $biz->id,
+            'Leather Wallet 618 taka ar delivery 120 taka, mot 738 taka. Order confirm korbo?',
+            ['language' => 'banglish', 'intents' => ['place_order'], 'entities' => []],
+            [['tool' => 'CreateOrderDraftTool', 'result' => ['status' => 'awaiting_confirmation', 'unit_price' => 618.0, 'delivery_charge' => 120.0, 'grand_total' => 738.0]]],
+            ['Abu Sufian 01774251164 Barishal'],
+        );
+        $this->assertTrue($askConfirm['passed'], 'Asking confirmation should pass: '.implode(', ', $askConfirm['violations']));
+
+        // Real order_created trace -> PASSES!
+        $realOrder = $validator->validate(
+            $biz->id,
+            'Thank you Abu Sufian. Your order for Leather Wallet has been placed, total 738 taka including 120 taka delivery.',
+            ['language' => 'en', 'intents' => ['place_order'], 'entities' => []],
+            [['tool' => 'CreateOrderDraftTool', 'result' => ['status' => 'order_created', 'order_id' => 99, 'invoice_no' => 'OB999', 'delivery_charge' => 120.0, 'grand_total' => 738.0]]],
+            ['Confirm'],
+        );
+        $this->assertTrue($realOrder['passed'], 'Real order_created should pass: '.implode(', ', $realOrder['violations']));
+    }
+
+    public function test_outbound_reply_sender_suppresses_identical_duplicate_within_30_seconds(): void
+    {
+        $biz = Business::create(['name' => 'Dup Shop', 'public_id' => 'dup-'.uniqid()]);
+        $conv = \App\Models\Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'facebook',
+            'external_id' => 'psid_dup_1',
+            'customer_name' => 'Dup Customer',
+            'last_message_at' => now(),
+        ]);
+        \App\Models\ChatMessage::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'in',
+            'sender' => 'customer',
+            'body' => 'Order den',
+            'status' => 'sent',
+        ]);
+        $existingOut = \App\Models\ChatMessage::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'out',
+            'sender' => 'ai',
+            'body' => 'Ji vaiya, order confirm korar jonno nam, phone ar address den.',
+            'status' => 'sent',
+        ]);
+
+        $res = app(\App\Services\Ai\Pipeline\OutboundReplySender::class)->deliver(
+            conversation: $conv,
+            text: 'Ji vaiya, order confirm korar jonno nam, phone ar address den.',
+            aiMode: 'full_auto',
+            withinBusinessHours: true,
+            outsideHoursAction: 'draft',
+        );
+
+        $this->assertFalse($res['sent']);
+        $this->assertSame('ignored', $res['final_action']);
+        $this->assertSame('duplicate_reply_suppressed', $res['error']);
+        $this->assertSame($existingOut->id, $res['message_id']);
+    }
 }
