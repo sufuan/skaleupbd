@@ -3,10 +3,10 @@
 - [x] Pre-Step: Pull `ui-redesign`, save `docs/prompts/WHATSAPP_PROMPT.md`, `docs/prompts/COMMON_RULES.md`, and `docs/WHATSAPP_PROGRESS.md`
 
 ## Step 0: Audit and Design (read-only; NO code, NO migrations)
-- [ ] 0.1 Verify every item in CURRENT STATE against codebase -> `docs/WHATSAPP_AUDIT.md`
-- [ ] 0.2 Verify Meta Cloud API official documentation -> `docs/WHATSAPP_META_NOTES.md`
-- [ ] 0.3 Write target architecture adapted to real codebase + risks -> `docs/WHATSAPP_ARCHITECTURE.md`
-- [ ] 0.4 Tag `whatsapp-step-0`, push, report in Bangla, ask owner for missing Step 0 answers
+- [x] 0.1 Verify every item in CURRENT STATE against codebase -> `docs/WHATSAPP_AUDIT.md`
+- [x] 0.2 Verify Meta Cloud API official documentation -> `docs/WHATSAPP_META_NOTES.md`
+- [x] 0.3 Write target architecture adapted to real codebase + risks -> `docs/WHATSAPP_ARCHITECTURE.md`
+- [x] 0.4 Tag `whatsapp-step-0`, push, report in Bangla, ask owner for missing Step 0 answers
 
 ## Step 1: Schema, Models, Flags
 - [ ] 1.1 Additive guarded migrations (`whatsapp_accounts`, `whatsapp_templates`, `whatsapp_notification_log`, additive columns)
