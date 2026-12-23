@@ -2,10 +2,12 @@
 
 namespace App\Services\Ai\Pipeline;
 
+use App\Models\AiActivity;
 use App\Models\ChatMessage;
 use App\Models\Conversation;
 use App\Services\Ai\AiLog;
 use App\Services\Ai\SchemaGuard;
+use App\Services\InboxQueryService;
 use App\Services\MetaGraphService;
 use App\Services\Zernio\WindowGuard;
 
@@ -116,6 +118,11 @@ class OutboundReplySender
                 'quick_replies' => $quickReplies !== [] ? $quickReplies : null,
             ]));
             $this->handoffs->openOrTouch($conversation, 'bargain_review', 'normal', null, 'Auto (safe replies) mode routed price bargaining to human.');
+            $this->logActivity($biz, $conversation, 'draft_created', $trimmed, array_merge($meta, [
+                'message_id' => $draftMsg->id,
+                'ai_mode' => 'auto',
+                'draft_reason' => 'bargain_requires_human_in_auto_mode',
+            ]));
 
             return [
                 'final_action' => 'draft',
@@ -135,6 +142,10 @@ class OutboundReplySender
                 'fallback_level' => $fallbackLevel,
             ]));
             $this->handoffs->openOrTouch($conversation, 'window_closed_24h', 'normal', null, '24h messaging window closed before AI reply could send.');
+            $this->logActivity($biz, $conversation, 'draft_created', $trimmed, array_merge($meta, [
+                'message_id' => $draftMsg->id,
+                'draft_reason' => 'window_closed_24h',
+            ]));
 
             return [
                 'final_action' => 'draft',
@@ -150,6 +161,10 @@ class OutboundReplySender
             $draftMsg = $this->persistMessage($biz, $conversation, $trimmed, 'draft', array_merge($meta, [
                 'outside_hours' => true,
                 'fallback_level' => $fallbackLevel,
+            ]));
+            $this->logActivity($biz, $conversation, 'draft_created', $trimmed, array_merge($meta, [
+                'message_id' => $draftMsg->id,
+                'draft_reason' => 'outside_business_hours',
             ]));
 
             return [
@@ -167,6 +182,11 @@ class OutboundReplySender
                 'ai_mode' => 'draft',
                 'fallback_level' => $fallbackLevel,
                 'quick_replies' => $quickReplies !== [] ? $quickReplies : null,
+            ]));
+            $this->logActivity($biz, $conversation, 'draft_created', $trimmed, array_merge($meta, [
+                'message_id' => $draftMsg->id,
+                'ai_mode' => 'draft',
+                'draft_reason' => 'draft_only_mode',
             ]));
 
             return [
@@ -247,6 +267,10 @@ class OutboundReplySender
                 null,
                 'Outbound delivery failed ('.substr((string) $error, 0, 120).'); reply saved as draft.'
             );
+            $this->logActivity($biz, $conversation, 'draft_created', $trimmed, array_merge($meta, [
+                'message_id' => $msg->id,
+                'draft_reason' => 'provider_send_failed',
+            ]));
 
             return [
                 'final_action' => 'draft',
@@ -265,6 +289,18 @@ class OutboundReplySender
             $this->handoffs->autoResolveStaleVoiceHandoffs($conversation, 'Auto-resolved: subsequent AI reply succeeded');
         }
 
+        $this->logActivity(
+            $biz,
+            $conversation,
+            $isHandoffReply ? 'handed_human' : 'auto_sent',
+            $trimmed,
+            array_merge($meta, [
+                'message_id' => $msg->id,
+                'ai_mode' => $aiMode,
+                'fallback_level' => $fallbackLevel,
+            ]),
+        );
+
         $finalAction = $isHandoffReply
             ? 'handoff'
             : ($fallbackLevel >= 2 ? 'fallback' : 'sent');
@@ -276,6 +312,46 @@ class OutboundReplySender
             'error' => null,
             'window_blocked' => false,
         ];
+    }
+
+    /** Record every AI-first send, draft, or handoff into ai_activity so AI Activity log matches stats 1:1. */
+    private function logActivity(int $biz, Conversation $conv, string $action, string $replyText, array $meta = []): void
+    {
+        if (! SchemaGuard::hasTable('ai_activity')) {
+            return;
+        }
+        try {
+            $chNorm = InboxQueryService::normalizeChannel($conv->channel);
+            $chLabel = match ($chNorm) {
+                'whatsapp' => 'WhatsApp',
+                'instagram' => 'Instagram',
+                'tiktok' => 'TikTok',
+                default => 'Messenger',
+            };
+            $cust = InboxQueryService::cleanUtf8($conv->customer_name ?: 'Customer');
+            $snip = InboxQueryService::safeSnippet($replyText, 80);
+
+            AiActivity::create([
+                'business_id' => $biz,
+                'conversation_id' => $conv->id,
+                'action' => $action,
+                'detail' => "{$cust} ({$chLabel}) — {$snip}",
+                'source' => 'ai_first',
+                'latency_ms' => isset($meta['latency_ms']) ? (int) $meta['latency_ms'] : null,
+                'tokens' => isset($meta['total_tokens']) ? (int) $meta['total_tokens'] : null,
+                'meta' => json_encode(array_filter([
+                    'channel' => $chNorm,
+                    'message_id' => $meta['message_id'] ?? null,
+                    'model' => $meta['talker_model'] ?? ($meta['model'] ?? null),
+                    'cost_bdt' => $meta['cost_bdt'] ?? null,
+                    'ai_mode' => $meta['ai_mode'] ?? null,
+                    'draft_reason' => $meta['draft_reason'] ?? null,
+                    'fallback_level' => $meta['fallback_level'] ?? null,
+                ], fn ($v) => $v !== null)),
+            ]);
+        } catch (\Throwable) {
+            // Never break outbound delivery if activity logging hits a transient error.
+        }
     }
 
     /** @param array<string, mixed> $meta */

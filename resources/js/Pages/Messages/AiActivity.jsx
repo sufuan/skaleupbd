@@ -458,7 +458,9 @@ export default function AiActivity({
                                         <strong className="text-[var(--ink)]">{a.action}</strong>
                                         <span className="text-[var(--mut)]"> — {a.detail}</span>
                                     </div>
-                                    <span className="text-[11.5px] text-[var(--mut)] whitespace-nowrap">{a.when}</span>
+                                    <span className="text-[11.5px] text-[var(--mut)] whitespace-nowrap">
+                                        {a.time ? `${a.time} · ${a.when}` : a.when}
+                                    </span>
                                 </div>
                             ))}
                         </div>

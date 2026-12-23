@@ -609,4 +609,53 @@ class MessagesInboxDynamicTest extends TestCase
         $this->assertFalse($view2['tiktok']['connection']['is_expired']);
         $this->assertFalse($view2['tiktok']['connection']['is_expiring_soon']);
     }
+
+    public function test_problem_5_ai_first_sends_and_drafts_appear_newest_first_in_ai_activity_log(): void
+    {
+        [$biz, $seller] = $this->seedShop('Activity Log Shop');
+        $conv = Conversation::create([
+            'business_id' => $biz->id,
+            'channel' => 'whatsapp',
+            'external_id' => '8801315775550',
+            'customer_name' => '8383',
+            'last_inbound_at' => now()->subMinutes(2),
+            'window_expires_at' => now()->addHours(23),
+        ]);
+
+        // Seed an older rejection so we prove newest AI send lands ABOVE it!
+        \App\Models\AiActivity::create([
+            'business_id' => $biz->id,
+            'conversation_id' => $conv->id,
+            'action' => 'draft_rejected',
+            'detail' => 'Old rejection',
+            'created_at' => now()->subHours(22),
+            'updated_at' => now()->subHours(22),
+        ]);
+
+        $sender = app(OutboundReplySender::class);
+
+        // 1. Draft-mode AI reply logs draft_created into ai_activity
+        $draftRes = $sender->deliver($conv, 'ড্রাফট উত্তর পরীক্ষা', 'draft', true, 'draft');
+        $this->assertSame('draft', $draftRes['final_action']);
+
+        // 2. Full-auto live send logs auto_sent into ai_activity (mock MetaGraphService)
+        $graphMock = \Mockery::mock(\App\Services\MetaGraphService::class);
+        $graphMock->shouldReceive('dispatch')->andReturn([true, null]);
+        $this->app->instance(\App\Services\MetaGraphService::class, $graphMock);
+        $liveSender = app(OutboundReplySender::class);
+        $sendRes = $liveSender->deliver($conv, 'লাইভ উত্তর সফলভাবে পাঠানো হয়েছে', 'full_auto', true, 'draft');
+        $this->assertTrue($sendRes['sent']);
+
+        // 3. AI Activity page shows today's live send FIRST with Dhaka timestamp + matching stats
+        $actRes = $this->actingAs($seller)->get('/messages/activity')->assertOk();
+        $props = $actRes->viewData('page')['props'];
+        $this->assertSame(2, $props['stats']['ai_replies_today']);
+        $this->assertSame(1, $props['stats']['sent_by_ai']);
+        $feed = $props['feed'] ?? [];
+        $this->assertNotEmpty($feed);
+        $this->assertSame('auto_sent', $feed[0]['action']);
+        $this->assertStringContainsString('8383 (WhatsApp)', $feed[0]['detail']);
+        $this->assertNotEmpty($feed[0]['time']);
+        $this->assertSame('draft_created', $feed[1]['action']);
+    }
 }

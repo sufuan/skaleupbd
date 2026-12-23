@@ -1449,16 +1449,20 @@ class MessagesController extends Controller
 
     public function activity(Request $request): Response
     {
+        $adminAll = $this->isAdminAll($request);
         $biz = $this->biz($request);
-        $allRules = \App\Models\AiRule::where('business_id', $biz)->get(['id', 'name']);
+        $todayStartUtc = \Carbon\Carbon::now('Asia/Dhaka')->startOfDay()->utc();
+        $monthStartUtc = \Carbon\Carbon::now('Asia/Dhaka')->startOfMonth()->utc();
+
+        $allRules = \App\Models\AiRule::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->get(['id', 'name']);
         $ruleNames = $allRules->pluck('name', 'id')->all();
 
-        $drafts = ChatMessage::where('business_id', $biz)->whereIn('status', ['draft', 'flagged'])
+        $drafts = ChatMessage::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->whereIn('status', ['draft', 'flagged'])
             ->with('conversation')->orderBy('id')->get()
-            ->map(function ($m) use ($biz, $ruleNames) {
+            ->map(function ($m) use ($ruleNames) {
                 $meta = (array) ($m->meta ?? []);
                 $prodId = ! empty($meta['product_id']) ? (int) $meta['product_id'] : (int) ($m->conversation?->product_id ?? 0);
-                $prod = $prodId > 0 ? Product::where('business_id', $biz)->find($prodId) : null;
+                $prod = $prodId > 0 ? Product::where('business_id', $m->business_id)->find($prodId) : null;
                 $avail = $prod ? $this->liveAvailable($prod) : null;
 
                 return [
@@ -1477,7 +1481,7 @@ class MessagesController extends Controller
                     ] : null,
                 ];
             })->all();
-        $commentDrafts = \App\Models\CommentReply::where('business_id', $biz)->whereIn('status', ['draft', 'flagged'])
+        $commentDrafts = \App\Models\CommentReply::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->whereIn('status', ['draft', 'flagged'])
             ->with('comment')->orderBy('id')->get()
             ->map(fn ($r) => [
                 'id' => $r->id, 'kind' => 'comment', 'customer' => $r->comment?->author_name, 'channel' => $r->comment?->channel,
@@ -1485,11 +1489,11 @@ class MessagesController extends Controller
                 'rule' => $r->ai_rule_id ? ($ruleNames[$r->ai_rule_id] ?? null) : null, 'summary_kind' => null,
             ])->all();
 
-        $handed = Conversation::where('business_id', $biz)->where('needs_human', true)->get()
-            ->map(function ($c) use ($biz) {
+        $handed = Conversation::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('needs_human', true)->get()
+            ->map(function ($c) {
                 // The reason comes from the handover record itself — guessing
                 // it from the negotiation state blamed the wrong cause.
-                $last = AiActivity::where('business_id', $biz)->where('conversation_id', $c->id)
+                $last = AiActivity::where('business_id', $c->business_id)->where('conversation_id', $c->id)
                     ->whereIn('action', ['handed_human', 'human_takeover', 'image_rejected', 'image_no_match', 'voice_to_human'])
                     ->latest('id')->first();
                 $reason = __('Customer needs a human reply');
@@ -1507,16 +1511,16 @@ class MessagesController extends Controller
         // Last 7 days, from the activity log the brief implementation now
         // enriches with source + latency (brief §3.13).
         $since = now()->subDays(7);
-        $acts = fn () => AiActivity::where('business_id', $biz)->where('created_at', '>=', $since);
+        $acts = fn () => AiActivity::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('created_at', '>=', $since);
         $autoSent = $acts()->where('action', 'auto_sent')->count();
         $draftMade = $acts()->where('action', 'draft_created')->count();
         $replyRows = $acts()->whereIn('action', ['auto_sent', 'draft_created'])->whereNotNull('source')->count();
-        $talkerRows = $acts()->whereIn('action', ['auto_sent', 'draft_created'])->where('source', 'talker')->count();
+        $talkerRows = $acts()->whereIn('action', ['auto_sent', 'draft_created'])->whereIn('source', ['talker', 'ai_first'])->count();
         $avgLatency = $acts()->whereNotNull('latency_ms')->avg('latency_ms');
         $metrics = [
             'auto_sent' => $autoSent,
             'drafts' => $draftMade,
-            'flagged' => ChatMessage::where('business_id', $biz)->where('sender', 'ai')->where('status', 'flagged')->where('created_at', '>=', $since)->count(),
+            'flagged' => ChatMessage::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('sender', 'ai')->where('status', 'flagged')->where('created_at', '>=', $since)->count(),
             'handed' => $acts()->whereIn('action', ['handed_human', 'human_takeover'])->count(),
             'auto_rate' => ($autoSent + $draftMade) > 0 ? (int) round($autoSent / ($autoSent + $draftMade) * 100) : null,
             'talker_share' => $replyRows > 0 ? (int) round($talkerRows / $replyRows * 100) : null,
@@ -1526,31 +1530,30 @@ class MessagesController extends Controller
         return Inertia::render('Messages/AiActivity', [
             'metrics' => $metrics,
             'stats' => [
-                'ai_replies_today' => ChatMessage::where('business_id', $biz)->where('sender', 'ai')->whereDate('created_at', today())->count()
-                    + \App\Models\CommentReply::where('business_id', $biz)->where('sender', 'ai')->whereDate('created_at', today())->count(),
-                // Same TODAY window as the card beside it (it was all-time,
-                // which read as a contradiction next to today's count).
-                'sent_by_ai' => ChatMessage::where('business_id', $biz)->where('sender', 'ai')->where('status', 'sent')->whereDate('created_at', today())->count()
-                    + \App\Models\CommentReply::where('business_id', $biz)->where('sender', 'ai')->where('status', 'sent')->whereDate('created_at', today())->count(),
+                'ai_replies_today' => ChatMessage::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('sender', 'ai')->where('created_at', '>=', $todayStartUtc)->count()
+                    + \App\Models\CommentReply::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('sender', 'ai')->where('created_at', '>=', $todayStartUtc)->count(),
+                // Same Asia/Dhaka TODAY window as the card beside it.
+                'sent_by_ai' => ChatMessage::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('sender', 'ai')->where('status', 'sent')->where('created_at', '>=', $todayStartUtc)->count()
+                    + \App\Models\CommentReply::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('sender', 'ai')->where('status', 'sent')->where('created_at', '>=', $todayStartUtc)->count(),
                 'drafts_waiting' => count($drafts) + count($commentDrafts),
                 'handed' => count($handed),
-                // The two card sub-lines the design reads (same TODAY
+                // The two card sub-lines the design reads (same Dhaka TODAY
                 // window; revenue Delivered-only, as everywhere).
-                'orders_taken' => Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])->whereDate('created_at', today())->count(),
-                'orders_revenue' => (float) Order::where('business_id', $biz)->whereIn('source', ['FB', 'WA', 'IG'])->where('status', 'Delivered')->whereDate('created_at', today())->sum('grand_total'),
+                'orders_taken' => Order::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->whereIn('source', \App\Services\InboxQueryService::CHAT_ORDER_SOURCES)->where('created_at', '>=', $todayStartUtc)->count(),
+                'orders_revenue' => (float) Order::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->whereIn('source', \App\Services\InboxQueryService::CHAT_ORDER_SOURCES)->where('status', 'Delivered')->where('created_at', '>=', $todayStartUtc)->sum('grand_total'),
             ],
             'draftQueue' => array_merge($drafts, $commentDrafts),
             // Pending Rule Brain proposals, in the shape the suggested-
             // rules cards read. They were never sent, so that whole
             // section could not appear; approving still happens in
             // Settings - nothing enters the Rule Brain from here.
-            'suggestedRules' => \App\Models\AiRuleProposal::where('business_id', $biz)->where('status', 'pending')
+            'suggestedRules' => \App\Models\AiRuleProposal::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('status', 'pending')
                 ->when(
                     \App\Services\Ai\SchemaGuard::hasColumn('ai_rule_proposals', 'dismissed_at'),
                     fn ($q) => $q->whereNull('dismissed_at')
                 )
                 ->orderByDesc('id')->limit(20)->get()
-                ->map(function ($p) use ($biz) {
+                ->map(function ($p) {
                     $data = (array) ($p->rule_data ?? []);
                     $pattern = $data['pattern_key'] ?? null;
 
@@ -1558,7 +1561,7 @@ class MessagesController extends Controller
                         'id' => $p->id,
                         'title' => $p->title,
                         'occurrences' => $pattern
-                            ? \App\Models\AiRuleProposal::where('business_id', $biz)->where('status', '!=', 'rejected')->get()
+                            ? \App\Models\AiRuleProposal::where('business_id', $p->business_id)->where('status', '!=', 'rejected')->get()
                                 ->filter(fn ($x) => ($x->rule_data['pattern_key'] ?? null) === $pattern)->count()
                             : 1,
                         'trigger_sample' => $data['customer_message'] ?? ($data['new_rule']['match_text'] ?? $p->detail),
@@ -1566,11 +1569,11 @@ class MessagesController extends Controller
                     ];
                 })->all(),
             'handed' => $handed,
-            'ruleStats' => (function () use ($biz) {
-                $rules = \App\Models\AiRule::where('business_id', $biz)->get(['id', 'name']);
-                $todayAgg = AiActivity::where('business_id', $biz)
+            'ruleStats' => (function () use ($biz, $adminAll, $todayStartUtc) {
+                $rules = \App\Models\AiRule::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->get(['id', 'name']);
+                $todayAgg = AiActivity::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))
                     ->whereNotNull('ai_rule_id')
-                    ->whereDate('created_at', today())
+                    ->where('created_at', '>=', $todayStartUtc)
                     ->selectRaw('ai_rule_id, COUNT(*) as cnt, MAX(created_at) as last_at')
                     ->groupBy('ai_rule_id')
                     ->get()
@@ -1584,23 +1587,29 @@ class MessagesController extends Controller
                 })->all();
             })(),
             'usageSummary' => [
-                'today_cost_bdt' => round((float) \App\Models\AiUsageLog::where('business_id', $biz)->where('created_at', '>=', now()->startOfDay())->sum('cost_bdt'), 4),
-                'month_cost_bdt' => round((float) \App\Models\AiUsageLog::where('business_id', $biz)->where('created_at', '>=', now()->startOfMonth())->sum('cost_bdt'), 4),
-                'month_tokens' => (int) \App\Models\AiUsageLog::where('business_id', $biz)->where('created_at', '>=', now()->startOfMonth())->sum('total_tokens'),
-                'month_calls' => (int) \App\Models\AiUsageLog::where('business_id', $biz)->where('created_at', '>=', now()->startOfMonth())->count(),
+                'today_cost_bdt' => round((float) \App\Models\AiUsageLog::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('created_at', '>=', $todayStartUtc)->sum('cost_bdt'), 4),
+                'month_cost_bdt' => round((float) \App\Models\AiUsageLog::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('created_at', '>=', $monthStartUtc)->sum('cost_bdt'), 4),
+                'month_tokens' => (int) \App\Models\AiUsageLog::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('created_at', '>=', $monthStartUtc)->sum('total_tokens'),
+                'month_calls' => (int) \App\Models\AiUsageLog::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->where('created_at', '>=', $monthStartUtc)->count(),
             ],
-            'feed' => (function () use ($biz) {
-                $ruleNames = \App\Models\AiRule::where('business_id', $biz)->pluck('name', 'id')->all();
+            'feed' => (function () use ($biz, $adminAll) {
+                $ruleNames = \App\Models\AiRule::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))->pluck('name', 'id')->all();
 
-                return AiActivity::where('business_id', $biz)->latest('id')->limit(30)->get()
+                return AiActivity::when(! $adminAll, fn ($q) => $q->where('business_id', $biz))
+                    ->orderByDesc('created_at')
+                    ->orderByDesc('id')
+                    ->limit(50)
+                    ->get()
                     ->map(function ($a) use ($ruleNames) {
                         $meta = is_string($a->meta) ? (json_decode($a->meta, true) ?: []) : (is_array($a->meta) ? $a->meta : []);
 
                         return [
                             'id' => (int) $a->id,
                             'action' => $a->action,
-                            'detail' => $a->detail,
+                            'detail' => \App\Services\InboxQueryService::cleanUtf8($a->detail),
                             'when' => $a->created_at?->diffForHumans(null, true),
+                            'time' => $a->created_at ? DhakaTime::fmt($a->created_at, 'd M, h:i A') : null,
+                            'channel' => $meta['channel'] ?? null,
                             'source' => $a->source,
                             'rule' => $meta['rule'] ?? ($a->ai_rule_id ? ($ruleNames[$a->ai_rule_id] ?? null) : null),
                             'model' => $meta['model'] ?? null,
