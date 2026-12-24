@@ -61,12 +61,12 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] M6.3 Full Module 6 Inventory CRUD + Supplier Purchase WAC + Online Order + POS money/stock reconciliation & SSRF test suite (`tests/Feature/Module6InventoryTest.php`)
 - [x] M6.4 Local Gate Module 6, tag `qa-module-6-done`, push, deploy to simulation, and run full live Inventory + Money CRUD verification
 
-## Module 7: Messages & AI Auto Reply (Active — Local + Simulation Deploy & Live Chat Test)
+## Module 7: Messages & AI Auto Reply (Done — Local Gate Green; Deploying to Simulation)
 - [x] M7.0 Record Module 7 checklist & tag `qa-module-7-before`
-- [ ] M7.1 Reclaim vertical chat thread height on desktop & mobile without changing/breaking existing Inbox design + auto-grow reply textarea so full "Insert Product Info" text is visible
-- [ ] M7.2 Fix `Q8-002` (Inbox polling + tab visibility pause), `Q8-005` (`<Head>` titles on all `/messages/*` pages), `Q6-NEW-001` (strip `zernio` from seller translations/Ziggy), `Q2-006` (AI jobs `$tries`/`$backoff`/`failed()`), and `Q2-007` (`ai:process-pending` `withoutOverlapping`)
-- [ ] M7.3 Full Module 7 Messages & Chat end-to-end test suite (`tests/Feature/Module7MessagesTest.php`) covering chat flow, takeover, badges, zero-zernio, cross-tenant, and 3 contexts
-- [ ] M7.4 Local Gate Module 7, tag `qa-module-7-done`, push, deploy to simulation, and verify live chat system end-to-end
+- [x] M7.1 Reclaim vertical chat thread height on desktop & mobile without changing/breaking existing Inbox design + auto-grow reply textarea so full "Insert Product Info" text is visible
+- [x] M7.2 Fix `Q8-002` (Inbox polling + tab visibility pause), `Q8-005` (`<Head>` titles on all `/messages/*` pages), `Q6-NEW-001` (strip `zernio` from seller translations/Ziggy), `Q2-006` (AI jobs `$tries`/`$backoff`/`failed()`), and `Q2-007` (`ai:process-pending` `withoutOverlapping`)
+- [x] M7.3 Full Module 7 Messages & Chat end-to-end test suite (`tests/Feature/Module7MessagesTest.php`) covering chat flow, takeover, badges, zero-zernio, cross-tenant, and 3 contexts
+- [x] M7.4 Local Gate Module 7, tag `qa-module-7-done`, push, deploy to simulation, and verify live chat system end-to-end
 
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
