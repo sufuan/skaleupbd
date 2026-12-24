@@ -346,36 +346,10 @@ class OrderToolsController extends Controller
         return back()->with('success', __('Customer notified'));
     }
 
-    // ---------- Orders Dashboard (report) ----------
-    public function dashboard(Request $request): Response
+    // ---------- Orders Dashboard (removed per owner decision 2026-12-24) ----------
+    public function dashboard(Request $request): RedirectResponse
     {
-        $biz = $this->biz($request);
-        $f = $request->only(['source', 'status', 'from', 'to', 'search', 'district', 'taken_by',
-            'product', 'courier', 'payment_status', 'processing_status', 'tag']);
-        $hasFilter = collect($f)->filter(fn ($v) => $v !== null && $v !== '')->isNotEmpty();
-        $result = null;
-        if ($hasFilter) {
-            $q = Order::where('business_id', $biz);
-            $this->applyDashboardFilters($q, $f, $biz);
-            $orders = $q->get();
-            $result = [
-                'total' => $orders->count(),
-                // Revenue is Delivered-only everywhere (Dashboard money(),
-                // Finance) — one definition for the word. The booked value
-                // of the same selection rides along under its own name.
-                'revenue' => (float) $orders->where('status', 'Delivered')->sum('grand_total'),
-                'booked' => (float) $orders->whereNotIn('status', ['Cancelled'])->sum('grand_total'),
-                'breakdown' => $orders->groupBy('status')->map(fn ($g) => $g->count()),
-            ];
-        }
-
-        return Inertia::render('Orders/Dashboard', [
-            'filters' => $f, 'hasFilter' => $hasFilter, 'result' => $result,
-            'sources' => \App\Models\OrderSource::where('business_id', $biz)->orderBy('sort')->get(['code', 'label']),
-            'statuses' => array_merge(Order::STATUSES, Order::EXTRA_STATUSES),
-            'couriers' => app(\App\Services\DeliveryMethodList::class)->forBusiness($biz),
-            'processingStatuses' => Order::PROCESSING_STATUSES,
-        ]);
+        return redirect()->route('orders.index', $request->query());
     }
 
     private function applyDashboardFilters($q, array $f, int $biz): void

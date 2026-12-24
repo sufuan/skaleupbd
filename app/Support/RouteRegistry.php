@@ -892,7 +892,6 @@ class RouteRegistry
                 ['label' => 'Auto Call Center', 'href' => '/orders/autocall'],
                 ['label' => 'Order Block List', 'href' => '/orders/block-list'],
                 ['label' => 'Preorders', 'href' => '/orders/preorders'],
-                ['label' => 'Orders Dashboard', 'href' => '/orders/dashboard'],
             ]],
             ['label' => 'POS', 'icon' => 'cart', 'href' => '/pos', 'key' => 'orders'],
             ['label' => 'Delivery', 'icon' => 'truck', 'href' => '/delivery/ready', 'key' => 'delivery', 'children' => [

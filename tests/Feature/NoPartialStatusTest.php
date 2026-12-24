@@ -93,10 +93,6 @@ class NoPartialStatusTest extends TestCase
             ->assertSessionHasErrors('status');
         $this->assertSame('Pending', $order->fresh()->status);
 
-        // Orders dashboard filter list has no Partial.
-        $page = $this->actingAs($owner)->get('/orders/dashboard')->assertOk()->viewData('page');
-        $this->assertNotContains('Partial', $page['props']['statuses']);
-
         // Order list counts carry no Partial bucket.
         $page = $this->actingAs($owner)->get('/orders')->assertOk()->viewData('page');
         $this->assertArrayNotHasKey('Partial', $page['props']['counts']);

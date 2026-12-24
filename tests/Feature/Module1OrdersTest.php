@@ -140,4 +140,31 @@ class Module1OrdersTest extends TestCase
         $this->assertSame('SN16', $batch[14]);
         $this->assertSame(16, (int) app(SettingsService::class)->get("business.{$shop->id}.invoice_seq"));
     }
+
+    // ---------------------------------------------------------------- M1.2 Orders Dashboard removed
+
+    public function test_orders_dashboard_is_removed_from_sidebar_and_redirects_to_order_list_in_all_three_contexts(): void
+    {
+        [$shop, $owner] = $this->makeShop('Seller Shop');
+        $admin = User::factory()->platformAdmin()->create();
+
+        foreach ([
+            \App\Support\RouteRegistry::menuFor($owner),
+            \App\Support\RouteRegistry::menuFor($admin),
+            \App\Support\RouteRegistry::menuFor($admin, $shop->id),
+        ] as $menu) {
+            $json = json_encode($menu);
+            $this->assertStringNotContainsString('/orders/dashboard', $json);
+            $this->assertStringNotContainsString('Orders Dashboard', $json);
+        }
+
+        // Direct visits redirect cleanly to Order List (preserving query filters) across all 3 contexts.
+        $this->actingAs($owner)->get('/orders/dashboard?status=Pending')
+            ->assertRedirect(route('orders.index', ['status' => 'Pending']));
+        $this->actingAs($admin)->get('/orders/dashboard')
+            ->assertRedirect(route('orders.index'));
+        $this->actingAs($admin)->withSession(['view_as_business_id' => $shop->id])
+            ->get('/orders/dashboard?status=Processing')
+            ->assertRedirect(route('orders.index', ['status' => 'Processing']));
+    }
 }

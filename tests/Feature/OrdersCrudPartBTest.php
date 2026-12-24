@@ -46,7 +46,6 @@ class OrdersCrudPartBTest extends TestCase
         '/orders/autocall' => ['Orders/AutoCall', ['stats', 'waitingOrders', 'logs']],
         '/orders/block-list' => ['Orders/BlockList', ['blocks']],
         '/orders/preorders' => ['Orders/Preorders', ['orders', 'counts', 'tab', 'reasons', 'filters']],
-        '/orders/dashboard' => ['Orders/Dashboard', ['filters', 'hasFilter', 'result', 'sources', 'statuses', 'couriers', 'processingStatuses']],
         '/orders/super-edit' => ['Orders/SuperEdit', ['order', 'searched', 'statuses', 'recent']],
     ];
 
@@ -143,7 +142,7 @@ class OrdersCrudPartBTest extends TestCase
     {
         [$biz, $owner] = $this->seller();
         [$noCall, $noCallOwner] = $this->seller(features: []);
-        $tools = ['/orders/autopick', '/orders/autocall', '/orders/block-list', '/orders/preorders', '/orders/dashboard'];
+        $tools = ['/orders/autopick', '/orders/autocall', '/orders/block-list', '/orders/preorders'];
 
         foreach ($tools as $href) {
             $this->assertContains($href, $this->menuHrefs(RouteRegistry::menuFor($owner)), "seller menu {$href}");
@@ -151,6 +150,10 @@ class OrdersCrudPartBTest extends TestCase
             // Admin inside a no-Call-Center seller still keeps every menu.
             $this->assertContains($href, $this->menuHrefs(RouteRegistry::menuFor($this->admin, $noCall->id)), "view-as menu {$href}");
         }
+        // Orders Dashboard was removed from the Orders sidebar menu per owner decision (2026-12-24).
+        $this->assertNotContains('/orders/dashboard', $this->menuHrefs(RouteRegistry::menuFor($owner)));
+        $this->assertNotContains('/orders/dashboard', $this->menuHrefs(RouteRegistry::menuFor($this->admin)));
+        $this->assertNotContains('/orders/dashboard', $this->menuHrefs(RouteRegistry::menuFor($this->admin, $noCall->id)));
         // Pack without Call Center: seller sees no Auto Call and cannot open it.
         $this->assertNotContains('/orders/autocall', $this->menuHrefs(RouteRegistry::menuFor($noCallOwner)));
         $this->actingAs($noCallOwner)->get('/orders/autocall')->assertForbidden();
@@ -369,7 +372,7 @@ class OrdersCrudPartBTest extends TestCase
 
     // ------------------------------------------------------------ Dashboard + export
 
-    public function test_dashboard_numbers_reconcile_and_every_design_filter_really_filters(): void
+    public function test_dashboard_redirects_to_orders_list_and_export_stays_shop_scoped(): void
     {
         [$biz, $owner] = $this->seller();
         [$other] = $this->seller();
@@ -377,57 +380,21 @@ class OrdersCrudPartBTest extends TestCase
             'advance' => 1500, 'customer_name' => 'Karim Rahman', 'customer_phone' => '01716660001',
             'district' => 'Dhaka', 'taken_by' => 'Staff Sumi', 'delivery_method' => 'Pathao - Inside Dhaka', 'tags' => ['VIP']]);
         OrderItem::create(['order_id' => $a->id, 'name' => 'Panjabi', 'sku' => 'PJ-9', 'qty' => 2, 'price' => 750]);
-        $this->order($biz->id, ['status' => 'Pending', 'source' => 'WEB', 'grand_total' => 800, 'advance' => 200, 'district' => 'Khulna']);
         $this->order($biz->id, ['status' => 'Cancelled', 'source' => 'FB', 'grand_total' => 600, 'advance' => 0]);
-        $this->order($biz->id, ['status' => 'Delivered', 'source' => 'WEB', 'grand_total' => 500, 'advance' => 0, 'archived_at' => now()]); // archived: money still counts
-        $this->order($biz->id, ['status' => 'Delivered', 'source' => 'FB', 'grand_total' => 9999, 'is_history' => true]); // pre-connect history: never in report numbers
+        $this->order($biz->id, ['status' => 'Delivered', 'source' => 'FB', 'grand_total' => 9999, 'is_history' => true]);
         $foreign = $this->order($other->id, ['status' => 'Delivered', 'grand_total' => 99999]);
 
-        $get = fn (string $qs) => $this->props($this->actingAs($owner)->get('/orders/dashboard?'.$qs));
-        $all = $get('from=2020-01-01')['result'];
-        $this->assertSame(4, $all['total']);
-        $this->assertSame(2000.0, (float) $all['revenue'], 'Delivered only');
-        $this->assertSame(2800.0, (float) $all['booked'], 'everything except Cancelled');
-        $this->assertSame(4, array_sum($all['breakdown']));
-        $this->assertSame(2, $all['breakdown']['Delivered']);
+        // Legacy /orders/dashboard URL redirects cleanly to /orders preserving filters.
+        $this->actingAs($owner)->get('/orders/dashboard?status=Delivered')
+            ->assertRedirect(route('orders.index', ['status' => 'Delivered']));
 
-        // The select sends the LABEL ("Facebook"), orders store the code (FB).
-        $this->assertSame(2, $get('source=Facebook')['result']['total']);
-        $this->assertSame(2, $get('source=FB')['result']['total']);
-        // The design's payment values, not the old full|partial|none.
-        $this->assertSame(1, $get('payment_status=paid')['result']['total']);
-        $this->assertSame(1, $get('payment_status=advance')['result']['total']);
-        $this->assertSame(2, $get('payment_status=cod')['result']['total']);
-        // Search box says invoice, phone, customer.
-        foreach ([$a->invoice_no, '01716660001', 'Karim'] as $term) {
-            $this->assertSame(1, $get('search='.rawurlencode($term))['result']['total'], "search {$term}");
-        }
-        $this->assertSame(1, $get('district=Khul')['result']['total'], 'free-text district is partial');
-        $this->assertSame(1, $get('taken_by=Sumi')['result']['total'], 'free-text staff is partial');
-        $this->assertSame(1, $get('product=PJ-9')['result']['total']);
-        $this->assertSame(1, $get('courier='.rawurlencode('Pathao - Inside Dhaka'))['result']['total']);
-        $this->assertSame(1, $get('tag=VIP')['result']['total']);
-        $this->assertSame(2, $get('status=Delivered')['result']['total']);
-        $this->assertNull($this->props($this->actingAs($owner)->get('/orders/dashboard'))['result']);
-
-        // Export = same selection, this shop only, server money.
+        // Export stays shop-scoped and excludes imported history & other shops.
         $csv = $this->actingAs($owner)->get('/orders/dashboard/export?source=Facebook')
             ->assertOk()->streamedContent();
         $this->assertStringContainsString($a->invoice_no, $csv);
         $this->assertStringContainsString('Panjabi x2', $csv);
         $this->assertStringNotContainsString($foreign->invoice_no, $csv);
         $this->assertSame(3, substr_count(trim($csv), "\n") + 1, 'header + 2 Facebook orders');
-    }
-
-    public function test_dashboard_date_range_is_dhaka_days(): void
-    {
-        [$biz, $owner] = $this->seller();
-        $o = $this->order($biz->id);
-        // 19:30 UTC on the 20th is 01:30 on the 21st in Dhaka.
-        $o->forceFill(['created_at' => Carbon::parse('2026-12-20 19:30:00', 'UTC')])->save();
-        $get = fn (string $qs) => $this->props($this->actingAs($owner)->get('/orders/dashboard?'.$qs))['result']['total'];
-        $this->assertSame(1, $get('from=2026-12-21&to=2026-12-21'));
-        $this->assertSame(0, $get('from=2026-12-20&to=2026-12-20'));
     }
 
     // ------------------------------------------------------------ SuperEdit

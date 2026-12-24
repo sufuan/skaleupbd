@@ -879,7 +879,7 @@ class Part2SellerFullE2eTest extends TestCase
 
         // Flow 20: Hit EVERY main seller page and verify HTTP 200 (zero 403/404/500)
         $sellerPages = [
-            '/dashboard', '/orders', '/orders/pos', '/orders/create', '/orders/dashboard',
+            '/dashboard', '/orders', '/orders/pos', '/orders/create',
             '/orders/autocall', '/orders/autopick', '/orders/block-list', '/orders/preorders', '/orders/super-edit',
             '/delivery/ready', '/delivery/parcels', '/delivery/scan', '/delivery/ledger', '/delivery/invoice',
             '/inventory/dashboard', '/inventory/products', '/inventory/products/create', '/inventory/ledger', '/inventory/branches', '/inventory/warranty',
@@ -908,6 +908,8 @@ class Part2SellerFullE2eTest extends TestCase
                 $passed++;
             }
         }
-        $this->assertGreaterThanOrEqual(70, $passed);
+        // Orders Dashboard was removed per owner decision (2026-12-24) and redirects cleanly to /orders.
+        $this->actingAs($s1)->get('/orders/dashboard')->assertRedirect(route('orders.index'));
+        $this->assertGreaterThanOrEqual(69, $passed);
     }
 }
