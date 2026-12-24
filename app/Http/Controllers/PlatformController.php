@@ -522,4 +522,108 @@ class PlatformController extends Controller
 
         return back()->with('success', __('Seller details saved'));
     }
+
+    /**
+     * Reset operational data for a specific seller shop (Full Reset or Selective Reset).
+     * Never deletes the business, users, or wallets, and never touches any other shop.
+     */
+    public function resetShopData(Request $request, Business $business): RedirectResponse
+    {
+        abort_unless((bool) ($request->user()?->is_platform_admin), 403);
+
+        $data = $request->validate([
+            'mode' => ['required', 'string', 'in:full,selective'],
+            'categories' => ['nullable', 'array'],
+            'categories.*' => ['string', 'in:orders,products,customers,messages,finance'],
+            'confirm_text' => ['required', 'string', 'in:RESET'],
+        ]);
+
+        $categories = $data['mode'] === 'full'
+            ? ['orders', 'products', 'customers', 'messages', 'finance']
+            : array_values(array_unique((array) ($data['categories'] ?? [])));
+
+        if ($categories === []) {
+            return back()->with('error', __('Select at least one data category to reset.'));
+        }
+
+        $bizId = (int) $business->id;
+        $deleted = [];
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($bizId, $categories, &$deleted) {
+            $safeDelete = function (string $table, string $column = 'business_id', ?array $ids = null) use ($bizId): int {
+                if (! \Illuminate\Support\Facades\Schema::hasTable($table)) {
+                    return 0;
+                }
+                if ($ids !== null) {
+                    if ($ids === []) {
+                        return 0;
+                    }
+
+                    return (int) \Illuminate\Support\Facades\DB::table($table)->whereIn($column, $ids)->delete();
+                }
+                if (! \Illuminate\Support\Facades\Schema::hasColumn($table, $column)) {
+                    return 0;
+                }
+
+                return (int) \Illuminate\Support\Facades\DB::table($table)->where($column, $bizId)->delete();
+            };
+
+            if (in_array('orders', $categories, true)) {
+                $orderIds = \Illuminate\Support\Facades\Schema::hasTable('orders')
+                    ? \Illuminate\Support\Facades\DB::table('orders')->where('business_id', $bizId)->pluck('id')->all()
+                    : [];
+                $safeDelete('order_items', 'order_id', $orderIds);
+                $safeDelete('order_histories', 'order_id', $orderIds);
+                $safeDelete('order_activities', 'order_id', $orderIds);
+                $safeDelete('external_orders', 'order_id', $orderIds);
+                $safeDelete('deletion_logs');
+                $deleted['orders'] = $safeDelete('orders');
+            }
+
+            if (in_array('products', $categories, true)) {
+                $prodIds = \Illuminate\Support\Facades\Schema::hasTable('products')
+                    ? \Illuminate\Support\Facades\DB::table('products')->where('business_id', $bizId)->pluck('id')->all()
+                    : [];
+                $safeDelete('product_variants', 'product_id', $prodIds);
+                $safeDelete('branch_stocks', 'business_id');
+                $safeDelete('stock_movements', 'business_id');
+                $deleted['products'] = $safeDelete('products');
+            }
+
+            if (in_array('customers', $categories, true)) {
+                $deleted['customers'] = $safeDelete('customers');
+            }
+
+            if (in_array('messages', $categories, true)) {
+                $convIds = \Illuminate\Support\Facades\Schema::hasTable('conversations')
+                    ? \Illuminate\Support\Facades\DB::table('conversations')->where('business_id', $bizId)->pluck('id')->all()
+                    : [];
+                $safeDelete('messages', 'conversation_id', $convIds);
+                $safeDelete('ai_runs', 'business_id');
+                $deleted['messages'] = $safeDelete('conversations');
+            }
+
+            if (in_array('finance', $categories, true)) {
+                $deleted['finance'] = $safeDelete('finance_transactions');
+            }
+        });
+
+        try {
+            app(\App\Services\Ai\AiAuditService::class)->record(
+                action: 'reset_shop_data',
+                actor: $request->user(),
+                businessId: $bizId,
+                targetType: 'business',
+                targetId: $bizId,
+                from: $data['mode'],
+                to: implode(',', $categories),
+            );
+        } catch (\Throwable) {
+            // Audit log must never block a completed reset.
+        }
+
+        return back()->with('success', $data['mode'] === 'full'
+            ? __('Shop operational data has been fully reset.')
+            : __('Selected shop data categories have been reset.'));
+    }
 }

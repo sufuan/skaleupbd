@@ -14,6 +14,7 @@ class LandingController extends Controller
                 'id'=>$p->id,'name'=>$p->name,'price_bdt'=>(float)$p->price_bdt,'credits'=>(int)$p->credits,
                 'validity_type'=>$p->validity_type,'validity_days'=>$p->effectiveValidityDays(),'has_call_center'=>$p->hasFeature('call_center'),
                 'feature_labels'=>$p->featureLabels(),
+                'custom_features'=>$p->customFeatureLines(),
             ])->values()->all(),
             'onboardingFee' => $this->tokens->onboardingFee(),
             'pointsPerOrder' => $this->tokens->pointsPerOrder(),

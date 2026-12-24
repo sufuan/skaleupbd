@@ -22,13 +22,11 @@ class TotpController extends Controller
 
     public function setup(Request $request): Response|RedirectResponse
     {
-        if (! $this->totp->enabled()) {
-            return redirect()->route('dashboard');
-        }
-
         $user = $request->user();
         if ($user->hasTotpEnabled()) {
-            return redirect()->route('totp.challenge');
+            return $request->session()->has('totp_passed_at')
+                ? redirect()->route('settings', ['group' => 'business', 'tab' => 'merchant'])
+                : redirect()->route('totp.challenge');
         }
 
         $secret = $request->session()->get('totp_setup_secret');
@@ -47,10 +45,6 @@ class TotpController extends Controller
 
     public function confirmSetup(Request $request): RedirectResponse
     {
-        if (! $this->totp->enabled()) {
-            return redirect()->route('dashboard');
-        }
-
         $request->validate(['code' => ['required', 'string']]);
         $secret = $request->session()->get('totp_setup_secret');
         $user = $request->user();
@@ -63,15 +57,25 @@ class TotpController extends Controller
         $request->session()->forget('totp_setup_secret');
         $request->session()->put('totp_passed_at', now()->toDateTimeString());
 
-        return redirect()->intended(route('dashboard'))->with('success', __('Two-factor authentication is on for your account.'));
+        return redirect()->intended(route('settings', ['group' => 'business', 'tab' => 'merchant']))->with('success', __('Two-factor authentication is on for your account.'));
+    }
+
+    public function disable(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        $user->forceFill(['totp_secret' => null, 'totp_confirmed_at' => null])->save();
+        $request->session()->forget(['totp_setup_secret', 'totp_passed_at']);
+
+        return back()->with('success', __('Two-factor authentication has been turned off for your account.'));
     }
 
     public function challenge(Request $request): Response|RedirectResponse
     {
-        if (! $this->totp->enabled()) {
+        $user = $request->user();
+        if (! $user->hasTotpEnabled() && ! $this->totp->enabled()) {
             return redirect()->route('dashboard');
         }
-        if (! $request->user()->hasTotpEnabled()) {
+        if (! $user->hasTotpEnabled()) {
             return redirect()->route('totp.setup');
         }
         if ($request->session()->has('totp_passed_at')) {
@@ -83,12 +87,12 @@ class TotpController extends Controller
 
     public function verifyChallenge(Request $request): RedirectResponse
     {
-        if (! $this->totp->enabled()) {
+        $user = $request->user();
+        if (! $user->hasTotpEnabled() && ! $this->totp->enabled()) {
             return redirect()->route('dashboard');
         }
 
         $request->validate(['code' => ['required', 'string']]);
-        $user = $request->user();
 
         if (! $user->hasTotpEnabled() || ! $this->totp->verify($user->totp_secret, $request->input('code'))) {
             throw ValidationException::withMessages(['code' => 'The code is not correct. Check your authenticator app and try again.']);

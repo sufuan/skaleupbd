@@ -133,6 +133,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/totp/setup', [TotpController::class, 'confirmSetup'])->middleware('throttle:6,1')->name('totp.setup.confirm');
     Route::get('/totp/challenge', [TotpController::class, 'challenge'])->name('totp.challenge');
     Route::post('/totp/challenge', [TotpController::class, 'verifyChallenge'])->middleware('throttle:6,1')->name('totp.challenge.verify');
+    Route::post('/totp/disable', [TotpController::class, 'disable'])->name('totp.disable');
 });
 
 Route::middleware(['auth', 'verified', 'totp'])->group(function () {
@@ -177,7 +178,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/devices/{device}/reject', [SettingsController::class, 'rejectDevice'])->name('settings.devices.reject');
     Route::post('/settings/devices/{device}/revoke', [SettingsController::class, 'revokeDevice'])->name('settings.devices.revoke');
     Route::post('/settings/business', [SettingsController::class, 'updateBusiness'])->name('settings.business');
+    Route::post('/settings/meta-app', [SettingsController::class, 'updateSharedMetaApp'])->name('settings.metaApp');
     Route::post('/settings/features-menu', [SettingsController::class, 'updateFeaturesMenu'])->name('settings.featuresMenu');
+    Route::post('/admin/settings/seller-features-menu', [SettingsController::class, 'updateSellerFeaturesMenu'])->name('platform.settings.sellerFeaturesMenu');
     Route::post('/settings/merchant', [SettingsController::class, 'updateMerchant'])->name('settings.merchant');
     Route::post('/settings/sources', [SettingsController::class, 'updateSources'])->name('settings.sources');
     Route::post('/settings/sources/reset', [SettingsController::class, 'resetSources'])->name('settings.sources.reset');
@@ -587,6 +590,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/view-as/exit', [\App\Http\Controllers\ViewAsController::class, 'exit'])->name('platform.viewAs.exit');
     Route::post('/admin/sellers/{business}/approve', [\App\Http\Controllers\PlatformController::class, 'approveSeller'])->name('platform.seller.approve');
     Route::post('/admin/sellers/{business}/reject', [\App\Http\Controllers\PlatformController::class, 'rejectSeller'])->name('platform.seller.reject');
+    Route::post('/admin/sellers/{business}/reset-data', [\App\Http\Controllers\PlatformController::class, 'resetShopData'])->name('platform.seller.resetData');
     Route::get('/admin/packages', [\App\Http\Controllers\PlatformController::class, 'packages'])->name('platform.packages');
     Route::get('/admin/audit-log', [\App\Http\Controllers\PlatformController::class, 'auditLog'])->name('platform.auditLog');
     Route::get('/admin/claims', [\App\Http\Controllers\PlatformController::class, 'claims'])->name('platform.claims');

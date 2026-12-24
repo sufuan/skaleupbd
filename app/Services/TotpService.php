@@ -34,6 +34,11 @@ class TotpService
 
     public function requiredFor(User $user): bool
     {
+        // Personal 2FA: any user who enrolled their own authenticator is always challenged on login.
+        if ($user->hasTotpEnabled()) {
+            return true;
+        }
+
         if (! $this->enabled()) {
             return false;
         }

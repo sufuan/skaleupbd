@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { AlertTriangle, CheckCircle2, Eye, ShieldCheck, Sparkles } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Eye, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { confirmDialog } from '@/lib/confirm';
 import {
@@ -98,7 +98,47 @@ function ClaimActions({ c, allClaims }) {
 function ApprovalCard({ seller, regCredit }) {
     const reject = useForm({ status_note: '' });
     const [showReject, setShowReject] = useState(false);
+    const [showReset, setShowReset] = useState(false);
+    const [resetMode, setResetMode] = useState('selective');
+    const [resetCats, setResetCats] = useState(['orders']);
+    const [resetConfirm, setResetConfirm] = useState('');
+    const [resetBusy, setResetBusy] = useState(false);
     const st = seller.approval_status || 'approved';
+
+    const RESET_CATEGORIES = [
+        { key: 'orders', label: 'Orders & Invoices' },
+        { key: 'products', label: 'Products & Stock' },
+        { key: 'customers', label: 'Customers' },
+        { key: 'messages', label: 'Inbox Messages & AI Logs' },
+        { key: 'finance', label: 'Finance Transactions' },
+    ];
+
+    const toggleResetCat = (key) => {
+        setResetCats((cur) => (cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key]));
+    };
+
+    const doReset = (e) => {
+        e.preventDefault();
+        if (resetConfirm.trim() !== 'RESET') return;
+        if (resetMode === 'selective' && resetCats.length === 0) return;
+        setResetBusy(true);
+        router.post(
+            `/admin/sellers/${seller.id}/reset-data`,
+            {
+                mode: resetMode,
+                categories: resetMode === 'full' ? ['orders', 'products', 'customers', 'messages', 'finance'] : resetCats,
+                confirm_text: resetConfirm.trim(),
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setShowReset(false);
+                    setResetConfirm('');
+                },
+                onFinish: () => setResetBusy(false),
+            },
+        );
+    };
 
     const approve = async () => {
         const creditText = regCredit.hasPackage && regCredit.credits > 0
@@ -188,11 +228,110 @@ function ApprovalCard({ seller, regCredit }) {
                 <button
                     type="button"
                     className="pa-btn-danger"
-                    onClick={() => setShowReject((s) => !s)}
+                    onClick={() => { setShowReject((s) => !s); setShowReset(false); }}
                 >
                     {st === 'approved' ? t('Suspend seller') : st === 'rejected' ? t('Update suspension note') : t('Reject')}
                 </button>
+                <button
+                    type="button"
+                    className="btn"
+                    style={{ borderColor: '#fecaca', color: '#b91c1c' }}
+                    onClick={() => { setShowReset((s) => !s); setShowReject(false); }}
+                >
+                    <RotateCcw size={14} aria-hidden="true" />
+                    <span>{t('Reset Shop Data')}</span>
+                </button>
             </div>
+
+            {showReset && (
+                <form
+                    onSubmit={doReset}
+                    style={{
+                        marginTop: 12,
+                        padding: 16,
+                        borderRadius: 10,
+                        border: '1px solid #fecaca',
+                        background: 'rgba(220, 38, 38, 0.04)',
+                    }}
+                >
+                    <div style={{ fontWeight: 700, fontSize: 14, color: '#991b1b', marginBottom: 4 }}>
+                        {t('Reset Shop Data')} ({seller.name})
+                    </div>
+                    <div className="pa-muted" style={{ marginBottom: 12 }}>
+                        {t('This removes operational records for this shop only. Login accounts, wallet balance and other sellers are never affected.')}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                        <button
+                            type="button"
+                            className={`btn ${resetMode === 'selective' ? 'pri' : ''}`}
+                            onClick={() => setResetMode('selective')}
+                        >
+                            {t('Selective Reset')}
+                        </button>
+                        <button
+                            type="button"
+                            className={`btn ${resetMode === 'full' ? 'pri' : ''}`}
+                            onClick={() => setResetMode('full')}
+                        >
+                            {t('Full Reset (Start from zero)')}
+                        </button>
+                    </div>
+
+                    {resetMode === 'selective' && (
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                            {RESET_CATEGORIES.map((cat) => {
+                                const on = resetCats.includes(cat.key);
+                                return (
+                                    <label
+                                        key={cat.key}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            padding: '6px 10px',
+                                            borderRadius: 8,
+                                            border: `1px solid ${on ? '#dc2626' : 'var(--line)'}`,
+                                            background: on ? 'rgba(220, 38, 38, 0.08)' : 'var(--card)',
+                                            fontSize: 12.5,
+                                            fontWeight: 600,
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            checked={on}
+                                            onChange={() => toggleResetCat(cat.key)}
+                                        />
+                                        <span>{t(cat.label)}</span>
+                                    </label>
+                                );
+                            })}
+                        </div>
+                    )}
+
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <input
+                            className="pa-fld pa-fld-sm"
+                            style={{ minWidth: 220 }}
+                            placeholder={t('Type RESET to confirm')}
+                            value={resetConfirm}
+                            onChange={(e) => setResetConfirm(e.target.value)}
+                            required
+                        />
+                        <button
+                            type="submit"
+                            className="pa-btn-danger"
+                            disabled={resetBusy || resetConfirm.trim() !== 'RESET' || (resetMode === 'selective' && resetCats.length === 0)}
+                        >
+                            {resetBusy ? t('Resetting...') : t('Confirm Reset')}
+                        </button>
+                        <button type="button" className="btn" onClick={() => { setShowReset(false); setResetConfirm(''); }}>
+                            {t('Cancel')}
+                        </button>
+                    </div>
+                </form>
+            )}
 
             {showReject && (
                 <form onSubmit={doReject} className="pa-reject-form">

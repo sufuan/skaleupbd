@@ -16,6 +16,7 @@ import {
     ShieldCheck,
 } from 'lucide-react';
 import PixelSettings from './PixelSettings';
+import SmartSecretInput from '@/Components/SmartSecretInput';
 import { MetaTokenHelp, TikTokAdsHelp } from '../Ads/ConnectHelp';
 import '../Ads/ads.css';
 
@@ -186,7 +187,7 @@ function MetaAdAccountCard({ meta }) {
                         <span className="adsx-k">{t('Access token')}</span>
                         <span className="adsx-state green">
                             <ShieldCheck size={14} strokeWidth={2.2} aria-hidden="true" />
-                            <span>{t('Stored encrypted — never shown again')}</span>
+                            <span>{t('Saved encrypted')}</span>
                         </span>
                     </div>
                     <div className="adsx-row">
@@ -466,12 +467,11 @@ function PlatformAdCard({ platform, config }) {
             </div>
             <label className="adsx-fld">
                 {t('Access token')}
-                <input
-                    type="password"
-                    autoComplete="new-password"
+                <SmartSecretInput
                     value={form.data.token}
-                    onChange={(e) => form.setData('token', e.target.value)}
-                    placeholder={t(maskTokenDisplay(Boolean(config?.connected)))}
+                    onChange={(v) => form.setData('token', v)}
+                    saved={Boolean(config?.connected)}
+                    placeholder={t('Paste access token')}
                 />
             </label>
             <div className="adsx-actions">

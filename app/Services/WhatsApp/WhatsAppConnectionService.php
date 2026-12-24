@@ -44,10 +44,21 @@ class WhatsAppConnectionService
     public function saveCredentials(int $businessId, array $data, ?User $actor = null): WhatsAppAccount
     {
         $existing = $this->forBusiness($businessId);
+        $settings = app(\App\Services\SettingsService::class);
+        $sharedAppId = trim((string) $settings->get("channels.{$businessId}.meta_app_id", ''));
+        $sharedSecretEnc = (string) $settings->get("channels.{$businessId}.meta_app_secret_enc", '');
+        $sharedSecretPlain = $sharedSecretEnc !== ''
+            ? (string) (\App\Services\MetaGraphService::decrypt($sharedSecretEnc) ?? '')
+            : '';
+
+        $incomingAppId = trim((string) ($data['app_id'] ?? ''));
+        $resolvedAppId = $incomingAppId !== ''
+            ? $incomingAppId
+            : ($existing?->app_id ?: ($sharedAppId !== '' ? $sharedAppId : null));
 
         $attrs = [
             'business_id' => $businessId,
-            'app_id' => trim((string) ($data['app_id'] ?? '')) ?: ($existing?->app_id),
+            'app_id' => $resolvedAppId,
             'waba_id' => trim((string) $data['waba_id']),
             'phone_number_id' => trim((string) $data['phone_number_id']),
             'status' => WhatsAppAccount::STATUS_PENDING,
@@ -63,6 +74,8 @@ class WhatsAppConnectionService
         $newSecret = trim((string) ($data['app_secret'] ?? ''));
         if ($newSecret !== '') {
             $attrs['app_secret_enc'] = $newSecret;
+        } elseif (! $existing?->app_secret_enc && $sharedSecretPlain !== '') {
+            $attrs['app_secret_enc'] = $sharedSecretPlain;
         }
 
         if ($existing) {
@@ -72,6 +85,14 @@ class WhatsAppConnectionService
             $attrs['webhook_key'] = Str::random(48);
             $attrs['verify_token_enc'] = 'wa_vt_'.Str::random(32);
             $account = WhatsAppAccount::create($attrs);
+        }
+
+        // Sync App ID & App Secret back to the shop's shared Meta App store so Messenger & WhatsApp share one entry.
+        if ($incomingAppId !== '') {
+            $settings->set("channels.{$businessId}.meta_app_id", $incomingAppId);
+        }
+        if ($newSecret !== '') {
+            $settings->set("channels.{$businessId}.meta_app_secret_enc", \App\Services\MetaGraphService::encrypt($newSecret));
         }
 
         $this->audit->record(

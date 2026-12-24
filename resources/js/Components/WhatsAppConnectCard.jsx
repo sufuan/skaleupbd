@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useForm, router, Link } from '@inertiajs/react';
 import { t } from '../lib/i18n';
+import SmartSecretInput from './SmartSecretInput';
 
 /**
  * Seller-own-token WhatsApp Direct Cloud API card (Settings > API Connection > Messaging Channels).
@@ -186,20 +187,32 @@ export default function WhatsAppConnectCard({ whatsappDirect }) {
 
                 <div className="setx-form2">
                     <div className="frow">
-                        <label className="fl">Meta App ID (ঐচ্ছিক / Optional — for full scope check)</label>
+                        <label className="fl">Meta App ID (Optional, shared with Messenger)</label>
                         <input className="inp" value={form.data.app_id} onChange={(e) => form.setData('app_id', e.target.value)} placeholder="e.g. 1868393160858315" />
                         {form.errors.app_id && <div className="sm" style={{ color: 'var(--bad)' }}>{form.errors.app_id}</div>}
                     </div>
                     <div className="frow">
-                        <label className="fl">App Secret {acc?.secret_last4 ? `(saved ••••${acc.secret_last4})` : ''}</label>
-                        <input className="inp" type="password" value={form.data.app_secret} onChange={(e) => form.setData('app_secret', e.target.value)} placeholder={acc?.secret_last4 ? 'Leave blank to keep saved secret' : 'Paste Meta App Secret'} />
+                        <label className="fl">App Secret</label>
+                        <SmartSecretInput
+                            value={form.data.app_secret}
+                            onChange={(v) => form.setData('app_secret', v)}
+                            saved={Boolean(acc?.secret_last4)}
+                            last4={acc?.secret_last4 || null}
+                            placeholder="Paste Meta App Secret"
+                        />
                         {form.errors.app_secret && <div className="sm" style={{ color: 'var(--bad)' }}>{form.errors.app_secret}</div>}
                     </div>
                 </div>
 
                 <div className="frow">
-                    <label className="fl">Permanent System User Access Token {acc?.token_last4 ? `(saved ••••${acc.token_last4})` : ''}</label>
-                    <input className="inp" type="password" value={form.data.access_token} onChange={(e) => form.setData('access_token', e.target.value)} placeholder={acc?.token_last4 ? 'Leave blank to keep saved token' : 'Paste permanent System User token'} />
+                    <label className="fl">Permanent System User Access Token</label>
+                    <SmartSecretInput
+                        value={form.data.access_token}
+                        onChange={(v) => form.setData('access_token', v)}
+                        saved={Boolean(acc?.token_last4)}
+                        last4={acc?.token_last4 || null}
+                        placeholder="Paste permanent System User token"
+                    />
                     {form.errors.access_token && <div className="sm" style={{ color: 'var(--bad)' }}>{form.errors.access_token}</div>}
                     <div className="sm mut" style={{ marginTop: 4 }}>
                         টোকেন এনক্রিপ্টেড অবস্থায় সংরক্ষিত থাকে। টোকেন ফাঁস হলে Meta Business Settings থেকে সাথে সাথে Revoke করা যাবে।

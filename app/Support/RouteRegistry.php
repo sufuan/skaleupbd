@@ -105,6 +105,7 @@ class RouteRegistry
         'totp.setup.confirm' => ['account', null, 'edit'],
         'totp.challenge' => ['account', null, 'view'],
         'totp.challenge.verify' => ['account', null, 'edit'],
+        'totp.disable' => ['account', null, 'edit'],
         'verification.notice' => ['account', null, 'view'],
         'verification.verify' => ['account', null, 'view'],
         'verification.send' => ['account', null, 'edit'],
@@ -144,6 +145,7 @@ class RouteRegistry
         'platform.seller.points' => ['platform', null, 'edit'],
         'platform.seller.approve' => ['platform', null, 'edit'],
         'platform.seller.reject' => ['platform', null, 'edit'],
+        'platform.seller.resetData' => ['platform', null, 'edit'],
         // View-as-seller (ধাপ ৩): enter/exit are platform actions;
         // inside the view the admin has full power (owner rule
         // 2026-12-10) - ViewAsReadOnly only guards session hygiene.
@@ -203,6 +205,7 @@ class RouteRegistry
         'platform.settings.courierPlatform' => ['platform', 'settings', 'edit'],
         'platform.settings.callCenterPricing' => ['platform', 'settings', 'edit'],
         'platform.settings.aiLimits' => ['platform', 'settings', 'edit'],
+        'platform.settings.sellerFeaturesMenu' => ['platform', 'settings', 'edit'],
         'platform.aiIntegration' => ['platform', 'settings', 'view'],
         'platform.settings.aiIntegration' => ['platform', 'settings', 'edit'],
         'platform.settings.aiIntegration.test' => ['platform', 'settings', 'edit'],
@@ -248,6 +251,7 @@ class RouteRegistry
         // ------------------------------------------------ shop: settings
         'settings' => ['shop', 'settings', 'view'],
         'settings.business' => ['shop', 'settings', 'edit'],
+        'settings.metaApp' => ['shop', 'settings', 'edit'],
         'settings.featuresMenu' => ['shop', 'settings', 'edit'],
         'settings.merchant' => ['shop', 'settings', 'edit'],
         'settings.sources' => ['shop', 'settings', 'edit'],

@@ -644,6 +644,13 @@ export function configureLandingData(serverPacks:any[]=[], onboardingFee?:number
      .replace(bangla?/৳[০-৯]+\.[০-৯]+/g:/৳[0-9]+\.[0-9]+/g,(bangla?'৳'+bn(Math.floor(Number(sp.price_bdt)/Math.max(1,Number(sp.credits))))+'.'+bn(Math.round((Number(sp.price_bdt)/Math.max(1,Number(sp.credits))%1)*100)).padStart(2,'০'):'৳'+(Number(sp.price_bdt)/Math.max(1,Number(sp.credits))).toFixed(2)));
    base.summary={bn:fix(base.summary.bn,true),en:fix(base.summary.en,false)};
    base.adminFeatureList=base.adminFeatureList.map(f=>({...f,label:{bn:fix(f.label.bn,true),en:fix(f.label.en,false)}})); }
+  if(Array.isArray(sp.custom_features) && sp.custom_features.length > 0){
+   const extras = sp.custom_features.filter((x:any)=>typeof x==='string' && x.trim()!=='').map((x:string)=>({label:{bn:x.trim(),en:x.trim()},included:true}));
+   if(extras.length>0){
+    const existing = new Set(base.adminFeatureList.map(f=>f.label.en.toLowerCase()));
+    base.adminFeatureList = [...base.adminFeatureList, ...extras.filter(e=>!existing.has(e.label.en.toLowerCase()))];
+   }
+  }
   return {...base,dbId:sp.id,name:sp.name,priceBdt:Number(sp.price_bdt),points:Number(sp.credits),validityType:vType,validityDays:days,
    validityLabel:vLabel,hasCallCenter:has};
  });

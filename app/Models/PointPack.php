@@ -42,6 +42,20 @@ class PointPack extends Model
             ->all();
     }
 
+    /** @return array<int, string> custom feature lines configured by admin for Landing & Pricing */
+    public function customFeatureLines(): array
+    {
+        $raw = (string) ($this->custom_features ?? '');
+        if (trim($raw) === '') {
+            return [];
+        }
+
+        return array_values(array_filter(
+            array_map('trim', preg_split('/\r\n|\r|\n/', $raw) ?: []),
+            fn ($line) => $line !== '',
+        ));
+    }
+
     /** Derived per-order rate in BDT (price ÷ credits). Never stored. */
     public function rate(): float
     {

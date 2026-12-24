@@ -5,6 +5,7 @@ import { toLocaleDigits } from '@/lib/money';
 import { maskTokenDisplay, normalizePixelState } from '@/lib/step13Modules';
 import { AlertCircle, CheckCircle2, CircleDashed, Clock, Send } from 'lucide-react';
 import { MetaPixelHelp } from '../Ads/ConnectHelp';
+import SmartSecretInput from '@/Components/SmartSecretInput';
 import '../Ads/ads.css';
 
 const PROVIDERS = [
@@ -112,12 +113,11 @@ function ProviderCard({ provider, title, idLabel, idPh, help, data }) {
             </label>
             <label className="adsx-fld">
                 {t('Access token')}
-                <input
-                    type="password"
-                    autoComplete="new-password"
+                <SmartSecretInput
                     value={form.data.token}
-                    onChange={(e) => form.setData('token', e.target.value)}
-                    placeholder={t(maskTokenDisplay(norm.hasToken))}
+                    onChange={(v) => form.setData('token', v)}
+                    saved={Boolean(norm.hasToken)}
+                    placeholder={t('Paste access token')}
                 />
             </label>
             <label className="adsx-fld">
@@ -125,7 +125,7 @@ function ProviderCard({ provider, title, idLabel, idPh, help, data }) {
                 <input
                     value={form.data.test_event_code}
                     onChange={(e) => form.setData('test_event_code', e.target.value)}
-                    placeholder={provider === 'ga4' ? t('Not needed for GA4 — test uses the debug endpoint') : 'TEST12345'}
+                    placeholder={provider === 'ga4' ? t('Not needed for GA4 (uses debug endpoint)') : 'TEST12345'}
                 />
             </label>
 

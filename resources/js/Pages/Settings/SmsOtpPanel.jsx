@@ -3,6 +3,7 @@ import { Link, useForm, usePage } from '@inertiajs/react';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import { ArrowUpRight, CheckCircle2, MessageSquareText, PlugZap, Send, Wallet } from 'lucide-react';
+import SmartSecretInput from '@/Components/SmartSecretInput';
 
 export default function SmsOtpPanel({ ms }) {
     const isPlatform = Boolean(usePage().props?.isPlatform);
@@ -158,24 +159,22 @@ export default function SmsOtpPanel({ ms }) {
                     </div>
                     <div className="frow">
                         <label className="fl">{t('API key')}</label>
-                        <input
-                            className="inp"
-                            type="password"
-                            autoComplete="new-password"
+                        <SmartSecretInput
                             value={form.data.api_key}
-                            onChange={(e) => form.setData('api_key', e.target.value)}
-                            placeholder={ms?.has_key ? t('Saved - leave blank to keep it') : t('Paste provider API key')}
+                            onChange={(v) => form.setData('api_key', v)}
+                            saved={Boolean(ms?.has_key)}
+                            last4={ms?.api_key_last4 || null}
+                            placeholder={t('Paste provider API key')}
                         />
                     </div>
                     <div className="frow">
                         <label className="fl">{t('Webhook secret')}</label>
-                        <input
-                            className="inp"
-                            type="password"
-                            autoComplete="new-password"
+                        <SmartSecretInput
                             value={form.data.webhook_secret}
-                            onChange={(e) => form.setData('webhook_secret', e.target.value)}
-                            placeholder={ms?.has_webhook_secret ? t('Saved - leave blank to keep it') : t('Optional delivery webhook secret')}
+                            onChange={(v) => form.setData('webhook_secret', v)}
+                            saved={Boolean(ms?.has_webhook_secret)}
+                            last4={ms?.webhook_secret_last4 || null}
+                            placeholder={t('Optional delivery webhook secret')}
                         />
                     </div>
                     <div className="frow">
@@ -213,7 +212,7 @@ export default function SmsOtpPanel({ ms }) {
             >
                 <h3>{t('Send test SMS')}</h3>
                 <div className="card-sub">
-                    {t('Verify your SMS setup right away — Demo mode logs only, Live mode sends a real SMS via your connected provider.')}
+                    {t('Verify your SMS setup right away. Demo mode logs only; Live mode sends a real SMS via your connected provider.')}
                 </div>
                 <div className="setx-form2">
                     <div className="frow">

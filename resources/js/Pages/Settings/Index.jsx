@@ -9,6 +9,8 @@ import { buildSettingsSearchIndex, searchSettingsIndex } from './settingsSearch'
 import PixelSettings from './PixelSettings';
 import AdsSettingsPanel from './AdsSettingsPanel';
 import SmsOtpPanel from './SmsOtpPanel';
+import AdminSellerMenusPanel from './AdminSellerMenusPanel';
+import SmartSecretInput from '@/Components/SmartSecretInput';
 import PaymentGatewayForm from './PaymentGatewayForm';
 import StaffRoles from './StaffRoles';
 import {
@@ -72,20 +74,17 @@ import {
 import './settings.css';
 
 const GROUP_SUB = {
-    home: 'Your complete shop control center — monitor every connection, payment number, AI rule and tool from one screen.',
+    home: 'Your complete shop control center. Monitor every connection, payment number, AI rule and tool from one screen.',
     api: 'Connect your couriers, messaging channels, website, ad accounts, pixels and SMS gateway in one place.',
-    gateway: 'Your bKash, Nagad, Rocket and online payment accounts.',
-    pbx: 'PBX call setup, calling minutes, auto-call and calling team.',
-    business: "Your shop's identity, invoice prefix, delivery charges and payout details.",
-    calls: 'Print templates, message texts and order sources.',
+    gateway: 'Your bKash, Nagad, Rocket, online payment accounts and daily payout rules.',
+    pbx: 'PBX call setup, calling minutes, auto confirmation calls and calling team.',
+    business: 'Shop identity, invoice prefix, order form rules, order sources, inventory and merchant payout details.',
+    calls: 'Print templates, invoice SKU visibility and message texts.',
     ai: 'How the AI answers, negotiates and learns for your shop.',
-    security: 'Login devices, deletion history and shop switches.',
     staff: 'Who can log in and which pages each role can open.',
-    features: 'Show or hide modules from your shop sidebar.',
-    packages: 'Create and edit point packs, call center availability, onboarding fee and verification.',
-    platform_branding: 'Site name, logo, top announcement bar, registration access and maintenance mode.',
-    platform_landing: 'Dynamic public landing page copy, features, steps, FAQ, footer and package pricing sync.',
-    platform_services: 'Platform SMS/OTP gateway, courier platform defaults, voice minute rates and AI quotas.',
+    packages: 'Create and edit point packs, custom landing page features, call center availability, onboarding fee and verification.',
+    platform_features: 'Control sidebar modules individually for each seller shop.',
+    platform_services: 'Platform SMS/OTP gateway defaults, courier platform defaults, voice minute rates and AI quotas.',
     platform_ai: 'AI provider keys, task-based models, fallback chains, per-seller limits and live usage costs.',
 };
 
@@ -94,10 +93,9 @@ const GROUPS = [
     { id: 'api', label: 'Connect Accounts', tabs: [['courier', 'Courier'], ['channels', 'Messaging'], ['website', 'Website'], ['ads', 'Ads'], ['sms', 'SMS and OTP']] },
     { id: 'gateway', label: 'Payment Gateway', tabs: [] },
     { id: 'pbx', label: 'PBX & Auto Call', tabs: [] },
-    { id: 'business', label: 'Business Settings', tabs: [['profile', 'Business Profile'], ['merchant', 'Merchant Profile']] },
-    { id: 'calls', label: 'Templates & Sources', tabs: [['templates', 'Templates'], ['sources', 'Order Sources']] },
+    { id: 'business', label: 'Business & Merchant', tabs: [['profile', 'Business Profile'], ['merchant', 'Merchant Profile']] },
+    { id: 'calls', label: 'Templates', tabs: [['templates', 'Templates']] },
     { id: 'ai', label: 'AI & Auto Reply', tabs: [['training', 'AI Training'], ['brain', 'Rule Brain'], ['ailvl', 'AI Reply'], ['negotiation', 'Price & Negotiation'], ['knowledge', 'Knowledge']] },
-    { id: 'security', label: 'Security & Records', tabs: [['devices', 'Device Approvals'], ['records', 'Deletion Logs & History'], ['advanced', 'Advanced Settings']] },
 ];
 
 const NAV_ICONS = {
@@ -115,6 +113,7 @@ const NAV_ICONS = {
     staff: Users,
     devices: ShieldCheck,
     features: Layers,
+    platform_features: Layers,
     app: KeyRound,
     templates: FileText,
     sources: Sliders,
@@ -192,7 +191,7 @@ const SETUP_TARGETS = {
     'At least one courier connected': ['api', 'courier'],
     'Facebook Page connected': ['api', 'channels'],
     'WhatsApp connected': ['api', 'channels'],
-    'Order sources set up': ['calls', 'sources'],
+    'Order sources set up': ['business', 'profile'],
     'AI reply level chosen': ['ai', 'ailvl'],
 };
 
@@ -449,27 +448,13 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
             id: 'merchant',
             tone: 'c-emerald',
             wide: false,
-            label: 'Merchant Profile',
-            desc: 'Trade licence, TIN and bank payout account details.',
+            label: 'Merchant Profile & 2FA',
+            desc: 'Trade licence, bank payout details, personal 2FA security and account password.',
             status: m2?.merchant?.bank_account_name ? t('Saved') : t('Optional'),
             ok: Boolean(m2?.merchant?.bank_account_name),
             Icon: Store,
             gid: 'business',
             tid: 'merchant',
-        },
-        {
-            id: 'security',
-            tone: 'c-slate',
-            wide: false,
-            full: Boolean(staffRoles?.can_manage),
-            label: 'Security & Records',
-            desc: 'Login devices, deletion history, order archive & shop switches.',
-            status: t('Manage'),
-            ok: true,
-            chips: [t('Devices'), t('Deletion Logs'), t('Archive')],
-            Icon: ShieldCheck,
-            gid: 'security',
-            tid: 'advanced',
         },
     ];
 
@@ -483,7 +468,7 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
                         <input
                             ref={searchInputRef}
                             className="inp"
-                            placeholder={t('Jump to any setting — courier, whatsapp, meta ads, pixel, bkash, sms, invoice...')}
+                            placeholder={t('Search settings: courier, whatsapp, meta ads, pixel, bkash, sms, invoice, 2fa...')}
                             value={q}
                             onChange={(e) => setQ(e.target.value)}
                         />
@@ -683,40 +668,33 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
 
 const SETTINGS_PAGES = [
     ['Overview', [
-        ['home', 'Settings Dashboard', 'home', null, 'Dynamic control center & instant search'],
+        ['home', 'Settings Dashboard', 'home', null, 'Dynamic control center & search'],
     ]],
     ['Connections', [
         ['api', 'Connect Accounts', 'api', 'courier', 'Courier, Messaging, Website, Ads & SMS'],
-        ['gateway', 'Payment Gateway', 'gateway', null, 'Your bKash, Nagad & payment numbers'],
-        ['pbx', 'PBX & Auto Call', 'pbx', null, 'Call setup, minutes & calling team'],
+        ['gateway', 'Payment Gateway', 'gateway', null, 'bKash, Nagad, Rocket & payout rules'],
+        ['pbx', 'PBX & Auto Call', 'pbx', null, 'Call setup, minutes & auto confirmation'],
     ]],
-    ['Shop & Automation', [
-        ['profile', 'Business Profile', 'business', 'profile', 'Shop identity, prefix & delivery fees'],
-        ['merchant', 'Merchant Profile', 'business', 'merchant', 'Trade licence & bank payout details'],
+    ['Shop', [
+        ['profile', 'Business Profile', 'business', 'profile', 'Shop info, orders, sources & inventory'],
+        ['merchant', 'Merchant Profile', 'business', 'merchant', 'Bank payout, personal 2FA & account'],
         ['ai', 'AI & Auto Reply', 'ai', 'training', 'Rules, reply mode & bargaining'],
-        ['templates', 'Templates', 'calls', 'templates', 'Invoice sizes, labels & message texts'],
-        ['sources', 'Order Sources', 'calls', 'sources', 'Where orders come from'],
-    ]],
-    ['Team & Control', [
+        ['templates', 'Templates', 'calls', 'templates', 'Invoice sizes, SKU, labels & messages'],
         ['staff', 'Staff & Roles', 'staff', null, 'Team logins and permission ticks'],
-        ['features', 'Features & Menu', 'features', null, 'Show or hide modules in sidebar'],
-        ['advanced', 'Security & Records', 'security', 'advanced', 'Devices, deletion logs & switches'],
     ]],
 ];
 
 const PLATFORM_SETTINGS_PAGES = [
-    ['Platform Control', [
-        ['home', 'Platform Control Studio', 'home', null, 'Overview of website, packs & services'],
-        ['platform_branding', 'Brand, Logo & Access', 'platform_branding', null, 'Site name, logo, banner & maintenance'],
-        ['platform_landing', 'Dynamic Landing Page', 'platform_landing', null, 'Hero, features, FAQ & synced pricing'],
-        ['packages', 'Seller Packages & Pricing', 'packages', null, 'Packs, points, onboarding & verification'],
-        ['platform_services', 'SMS/OTP, Courier & Voice', 'platform_services', null, 'OTP gateway, couriers, rates & AI cap'],
+    ['Platform Studio', [
+        ['home', 'Platform Control Studio', 'home', null, 'Brand, landing page, overview & cache'],
+        ['packages', 'Seller Packages & Pricing', 'packages', null, 'Packs, custom features & verification'],
+        ['platform_features', 'Features & Menu', 'platform_features', null, 'Toggle sidebar menus per seller'],
         ['platform_ai', 'AI Integration', 'platform_ai', null, 'Models, keys, seller limits & cost'],
     ]],
-    ['Platform Infrastructure', [
+    ['Infrastructure', [
         ['channels', 'Meta App Webhook & Channels', 'api', 'channels', 'Global webhook & app credentials'],
         ['gateway', 'Platform Payment Gateway', 'gateway', null, 'Accounts shown on seller Billing'],
-        ['advanced', 'Global 2FA Security', 'security', 'advanced', 'Platform-wide two-factor login'],
+        ['platform_services', 'Service Rates & Quotas', 'platform_services', null, 'OTP defaults, voice rates & caps'],
     ]],
 ];
 
@@ -746,26 +724,216 @@ function FeaturesMenu({ m2 }) {
     );
 }
 
-function Business({ tab, m2 }) {
-    if (tab === 'merchant') return <MerchantProfileForm m2={m2} />;
-    return <BusinessProfileForm m2={m2} />;
+function Business({ tab, m2, orderArchive, totpEnrolled }) {
+    if (tab === 'merchant') return <MerchantProfileForm m2={m2} totpEnrolled={totpEnrolled} />;
+    return <BusinessProfileWorkspace m2={m2} orderArchive={orderArchive} />;
 }
 
-function MerchantProfileForm({ m2 }) {
-    const form = useForm({ ...(m2?.merchant || {}) });
+function BusinessProfileWorkspace({ m2, orderArchive }) {
+    const [subTab, setSubTab] = useState('profile');
+    const [adv, setAdv] = useSyncedState(m2?.advanced || { invoice_show_sku: true, default_source: '', auto_call_enabled: false });
+    const [oa, setOa] = useSyncedState(orderArchive || { enabled: true, days: 30 });
+    const visibleSources = (m2?.sources || []).filter((s) => s.is_visible);
+
     return (
-        <form className="card setx-card" onSubmit={(e) => { e.preventDefault(); form.post('/settings/merchant', { preserveScroll: true }); }}>
-            <h3>{t('Merchant Profile')}</h3>
-            <div className="card-sub">{t('Verification details for courier and payment')}</div>
-            <div className="setx-form2">
-                <div className="frow"><label className="fl">{t('Trade Licence No.')}</label><input className="inp" value={form.data.trade_licence || ''} onChange={(e) => form.setData('trade_licence', e.target.value)} /></div>
-                <div className="frow"><label className="fl">{t('TIN')}</label><input className="inp" value={form.data.tin || ''} onChange={(e) => form.setData('tin', e.target.value)} /></div>
-                <div className="frow"><label className="fl">{t('Bank Account Name')}</label><input className="inp" value={form.data.bank_account_name || ''} onChange={(e) => form.setData('bank_account_name', e.target.value)} /></div>
-                <div className="frow"><label className="fl">{t('Bank / Branch')}</label><input className="inp" value={form.data.bank_branch || ''} onChange={(e) => form.setData('bank_branch', e.target.value)} /></div>
-                <div className="frow full"><label className="fl">{t('Account Number')}</label><input className="inp" value={form.data.account_number || ''} onChange={(e) => form.setData('account_number', e.target.value)} /></div>
+        <>
+            <div className="setx-tabs" role="tablist" style={{ marginTop: 0 }}>
+                {[
+                    ['profile', 'Shop Info'],
+                    ['orders', 'Orders & Sources'],
+                    ['inventory', 'Inventory'],
+                ].map(([id, label]) => (
+                    <button
+                        key={id}
+                        type="button"
+                        role="tab"
+                        aria-selected={subTab === id}
+                        className={`setx-tab ${subTab === id ? 'act' : ''}`}
+                        onClick={() => setSubTab(id)}
+                    >
+                        {t(label)}
+                    </button>
+                ))}
             </div>
-            <div className="setx-save"><span className="spacer" /><button type="submit" className="btn pri" disabled={form.processing}>{t('Save Changes')}</button></div>
-        </form>
+
+            {subTab === 'profile' && <BusinessProfileForm m2={m2} />}
+
+            {subTab === 'orders' && (
+                <>
+                    <div className="card setx-card" style={{ marginBottom: 14 }}>
+                        <h3>{t('Default Order Source')}</h3>
+                        <div className="card-sub">{t('Pre-selected on the New Order form. Staff can still change it per order.')}</div>
+                        <div className="conn-row">
+                            <div style={{ flex: 1 }}>
+                                <div className="b">{t('Default Order Source')}</div>
+                                <div className="sm mut">{t('Choose the starting source when creating a manual order')}</div>
+                            </div>
+                            <select
+                                className="inp"
+                                style={{ maxWidth: 240 }}
+                                value={adv.default_source || ''}
+                                onChange={(e) => setAdv({ ...adv, default_source: e.target.value })}
+                            >
+                                <option value="">{t('None - staff must choose')}</option>
+                                {visibleSources.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
+                            </select>
+                        </div>
+                        <div className="flex mt16">
+                            <span className="spacer" />
+                            <button
+                                type="button"
+                                className="btn pri"
+                                onClick={() => router.post('/settings/advanced', { invoice_show_sku: !!adv.invoice_show_sku, default_source: adv.default_source || '' }, { preserveScroll: true })}
+                            >
+                                {t('Save Changes')}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div style={{ marginBottom: 14 }}>
+                        <SourcesForm m2={m2} />
+                    </div>
+
+                    <div style={{ marginBottom: 14 }}>
+                        <OrderTogglesForm m2={m2} />
+                    </div>
+
+                    <div className="card setx-card">
+                        <h3>{t('Order Archive')}</h3>
+                        <div className="card-sub">
+                            {t('Delivered orders move out of the main order list after this many days. Nothing is deleted, and reports stay intact.')}
+                        </div>
+                        <div className="conn-row">
+                            <div style={{ flex: 1 }}>
+                                <div className="b">{t('Auto-archive delivered orders')}</div>
+                                <div className="sm mut">{t('Counted from the delivery date')}</div>
+                            </div>
+                            <input
+                                className="inp"
+                                type="number"
+                                min="1"
+                                max="3650"
+                                style={{ maxWidth: 90 }}
+                                value={oa.days}
+                                onChange={(e) => setOa({ ...oa, days: e.target.value })}
+                                aria-label={t('Archive after days')}
+                            />
+                            <span className="sm mut">{t('days')}</span>
+                            <button
+                                type="button"
+                                className={`switch ${oa.enabled ? 'on' : ''}`}
+                                aria-label="Auto-archive delivered orders"
+                                onClick={() => setOa({ ...oa, enabled: !oa.enabled })}
+                            />
+                        </div>
+                        <div className="flex mt16">
+                            <span className="spacer" />
+                            <button
+                                type="button"
+                                className="btn pri"
+                                onClick={() => router.post('/settings/order-archive', { auto_archive_enabled: !!oa.enabled, auto_archive_days: Number(oa.days) || 30 }, { preserveScroll: true })}
+                            >
+                                {t('Save Changes')}
+                            </button>
+                        </div>
+                    </div>
+                </>
+            )}
+
+            {subTab === 'inventory' && (
+                <>
+                    <InventorySettingsForm m2={m2} />
+                    <div className="card setx-card" style={{ marginTop: 14 }}>
+                        <h3>{t('Stock Maintenance')}</h3>
+                        <div className="card-sub">{t('Safe stock recalculation for your shop. Nothing here deletes products or orders.')}</div>
+                        <div className="conn-row">
+                            <div style={{ flex: 1 }}>
+                                <div className="b">{t('Rebuild Branch Stock')}</div>
+                                <div className="sm mut">{t('Re-derives branch stock figures from product stock')}</div>
+                            </div>
+                            <button
+                                type="button"
+                                className="btn"
+                                onClick={() => router.post('/settings/maintenance/rederive-stock', {}, { preserveScroll: true })}
+                            >
+                                {t('Rebuild')}
+                            </button>
+                        </div>
+                    </div>
+                </>
+            )}
+        </>
+    );
+}
+
+function MerchantProfileForm({ m2, totpEnrolled = false }) {
+    const form = useForm({ ...(m2?.merchant || {}) });
+    const [disabling2fa, setDisabling2fa] = useState(false);
+
+    const disablePersonal2fa = async () => {
+        if (!(await confirmDialog(t('Turn off personal two-factor authentication for your login?')))) return;
+        setDisabling2fa(true);
+        router.post('/totp/disable', {}, {
+            preserveScroll: true,
+            onFinish: () => setDisabling2fa(false),
+        });
+    };
+
+    return (
+        <>
+            <form className="card setx-card" onSubmit={(e) => { e.preventDefault(); form.post('/settings/merchant', { preserveScroll: true }); }}>
+                <h3>{t('Merchant Profile')}</h3>
+                <div className="card-sub">{t('Verification details for courier and payment settlement')}</div>
+                <div className="setx-form2">
+                    <div className="frow"><label className="fl">{t('Trade Licence No.')}</label><input className="inp" value={form.data.trade_licence || ''} onChange={(e) => form.setData('trade_licence', e.target.value)} /></div>
+                    <div className="frow"><label className="fl">{t('TIN')}</label><input className="inp" value={form.data.tin || ''} onChange={(e) => form.setData('tin', e.target.value)} /></div>
+                    <div className="frow"><label className="fl">{t('Bank Account Name')}</label><input className="inp" value={form.data.bank_account_name || ''} onChange={(e) => form.setData('bank_account_name', e.target.value)} /></div>
+                    <div className="frow"><label className="fl">{t('Bank / Branch')}</label><input className="inp" value={form.data.bank_branch || ''} onChange={(e) => form.setData('bank_branch', e.target.value)} /></div>
+                    <div className="frow full"><label className="fl">{t('Account Number')}</label><input className="inp" value={form.data.account_number || ''} onChange={(e) => form.setData('account_number', e.target.value)} /></div>
+                </div>
+                <div className="setx-save"><span className="spacer" /><button type="submit" className="btn pri" disabled={form.processing}>{t('Save Changes')}</button></div>
+            </form>
+
+            {/* Personal 2FA Security (Step 5: per-user, independent of global switch) */}
+            <div className="card setx-card" style={{ marginTop: 14 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                    <div>
+                        <h3 style={{ margin: 0 }}>{t('Personal Two-Factor Login (2FA)')}</h3>
+                        <div className="card-sub" style={{ marginBottom: 0 }}>
+                            {totpEnrolled
+                                ? t('Active for your login. Every sign-in asks for a 6-digit code from your authenticator app.')
+                                : t('Protect your login with a 6-digit code from Google Authenticator or Authy. Only applies to your account.')}
+                        </div>
+                    </div>
+                    {totpEnrolled ? (
+                        <span className="setx-status-dot is-ok">{t('Connected')}</span>
+                    ) : null}
+                </div>
+                <div className="flex mt16" style={{ gap: 8 }}>
+                    {totpEnrolled ? (
+                        <button type="button" className="btn" disabled={disabling2fa} onClick={disablePersonal2fa}>
+                            {disabling2fa ? t('Turning off...') : t('Turn off 2FA')}
+                        </button>
+                    ) : (
+                        <Link href="/totp/setup" className="btn pri">{t('Set up Authenticator (2FA)')}</Link>
+                    )}
+                </div>
+            </div>
+
+            {/* Profile & Account Shortcut */}
+            <div className="card setx-card" style={{ marginTop: 14 }}>
+                <div className="conn-row" style={{ borderBottom: 'none', padding: 0 }}>
+                    <div style={{ flex: 1 }}>
+                        <div className="b">{t('Profile & Password')}</div>
+                        <div className="sm mut">{t('Update your personal display name, login email and account password.')}</div>
+                    </div>
+                    <Link href="/account" className="btn">
+                        <span>{t('Manage Account')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </Link>
+                </div>
+            </div>
+        </>
     );
 }
 
@@ -842,23 +1010,28 @@ function AutoApproveForm({ data }) {
     );
 }
 
-function PaymentGatewayPanel({ paymentGateway, platformPaymentGateway }) {
+function PaymentGatewayPanel({ paymentGateway, platformPaymentGateway, m2 = null }) {
     return (
         <>
             {paymentGateway && (
                 <PaymentGatewayForm
                     title={t('Payment Gateway - your shop')}
-                    subtitle={t('Your own merchant accounts. Your customers pay YOU here - for example the advance-payment numbers shown on your storefront. Only your shop sees these.')}
+                    subtitle={t('Your own merchant accounts. Your customers pay YOU here, for example the advance-payment numbers shown on your storefront. Only your shop sees these.')}
                     data={paymentGateway}
                     action="/settings/payment-gateway"
                     saveLabel={t('Save - your shop')}
                 />
             )}
+            {paymentGateway && m2?.finance && (
+                <div style={{ marginTop: 14 }}>
+                    <FinanceSettingsForm m2={m2} />
+                </div>
+            )}
             {platformPaymentGateway && (
-                <div style={{ marginTop: paymentGateway ? 12 : 0 }}>
+                <div style={{ marginTop: paymentGateway ? 14 : 0 }}>
                     <PaymentGatewayForm
                         title={t('Payment Gateway - platform (Scalenow Bd)')}
-                        subtitle={t("The platform's own merchant accounts. Sellers pay US for points packs with these numbers - they appear on every seller's Billing page. Sellers never see or change these.")}
+                        subtitle={t("The platform's own merchant accounts. Sellers pay US for points packs with these numbers. They appear on every seller's Billing page.")}
                         data={platformPaymentGateway}
                         action="/settings/payment-gateway/platform"
                         saveLabel={t('Save - platform')}
@@ -869,17 +1042,18 @@ function PaymentGatewayPanel({ paymentGateway, platformPaymentGateway }) {
     );
 }
 
-function PbxAutoCallPanel() {
+function PbxAutoCallPanel({ m2 = null }) {
     const { callCenterAccess } = usePage().props;
     const hasCallCenterPack = Boolean(callCenterAccess?.has_pack);
     const canManageCallCenter = Boolean(callCenterAccess?.can_manage);
+    const [autoCallOn, setAutoCallOn] = useSyncedState(Boolean(m2?.advanced?.auto_call_enabled));
 
     return (
         <div className="card setx-card">
             <h3>{t('PBX & Auto Call')}</h3>
-            <div className="card-sub">{t('Call setup, agents, minutes and auto-call live in the Call Center module')}</div>
+            <div className="card-sub">{t('Call setup, agents, minutes and auto confirmation calls for your shop')}</div>
             {!hasCallCenterPack ? (
-                <div className="sm" role="status" style={{ padding: '14px 16px', borderRadius: 12, border: '1px solid var(--line)', background: 'var(--track-bg)' }}>
+                <div className="sm" role="status" style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--sx-border)', background: 'var(--sx-muted)' }}>
                     <div className="b" style={{ marginBottom: 4 }}>{t('Call Center is not included in your current package')}</div>
                     <div className="mut" style={{ marginBottom: 12 }}>{t('Upgrade to a package with PBX Call Center enabled to access the dialer, call minutes, and calling team.')}</div>
                     <Link className="btn pri" href="/billing">{t('View Packages & Upgrade')}</Link>
@@ -890,6 +1064,22 @@ function PbxAutoCallPanel() {
                 </div>
             ) : (
                 <>
+                    <div className="conn-row">
+                        <div style={{ flex: 1 }}>
+                            <div className="b">{t('Auto Confirmation Call')}</div>
+                            <div className="sm mut">{t('New orders trigger an automatic press-1 / press-2 confirmation call.')}</div>
+                        </div>
+                        <button
+                            type="button"
+                            className={`switch ${autoCallOn ? 'on' : ''}`}
+                            aria-label="Auto Confirmation Call"
+                            onClick={() => {
+                                const next = !autoCallOn;
+                                setAutoCallOn(next);
+                                router.post('/call-center/auto/toggle', { enabled: next }, { preserveScroll: true });
+                            }}
+                        />
+                    </div>
                     <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Center')}</div><div className="sm mut">{t('Dashboard, dial pad, minutes remaining and talked time')}</div></div><Link className="btn" href="/call-center/dashboard">{t('Open')}</Link></div>
                     <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Setup & Minutes')}</div><div className="sm mut">{t('Request call minutes from the admin and see your balance')}</div></div><Link className="btn" href="/call-center/setup">{t('Open')}</Link></div>
                     <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Calling Team')}</div><div className="sm mut">{t('The one calling staff seat for your shop')}</div></div><Link className="btn" href="/call-center/team">{t('Open')}</Link></div>
@@ -899,13 +1089,13 @@ function PbxAutoCallPanel() {
     );
 }
 
-function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatform, channelsReadOnly, zernio = null, highlightTarget = null, paymentGateway, platformPaymentGateway, integration, woo = null, pixel = null, adsConnections = null, hasShop = true, m2 = null, onGo = null }) {
+function Api({ tab, couriers, autoApprove, channels, myChannels, sharedMetaApp = null, channelsPlatform, channelsReadOnly, zernio = null, highlightTarget = null, paymentGateway, platformPaymentGateway, integration, woo = null, pixel = null, adsConnections = null, hasShop = true, m2 = null, onGo = null }) {
     if (tab === 'channels') {
         return (
             <>
                 {channelsPlatform && <ChannelsForm channels={channels} />}
                 {channelsPlatform && <ZernioSettingsCard zernio={zernio} highlighted={highlightTarget === 'admin-zernio-transport-card'} />}
-                {myChannels && <SellerChannelsForm data={myChannels} readOnly={channelsReadOnly} highlightTarget={highlightTarget} />}
+                {myChannels && <SellerChannelsForm data={myChannels} sharedMetaApp={sharedMetaApp} readOnly={channelsReadOnly} highlightTarget={highlightTarget} />}
             </>
         );
     }
@@ -1056,13 +1246,14 @@ function ChannelsForm({ channels }) {
                 <div className="frow"><label className="fl">{t('Verify Token')}</label><input className="inp" readOnly value={c.verify_token || ''} onFocus={(e) => e.target.select()} /></div>
                 <div className="frow"><label className="fl">{t('App ID')}</label><input className="inp" value={form.data.app_id} onChange={(e) => form.setData('app_id', e.target.value)} /></div>
                 <div className="frow">
-                    <label className="fl">
-                        {t('App Secret')}
-                        {c.app_secret_set
-                            ? <span className="pill green" style={{ marginLeft: 6 }}>....{c.app_secret_last4}</span>
-                            : <span className="pill amber" style={{ marginLeft: 6 }}>{t('Not set')}</span>}
-                    </label>
-                    <input className="inp" type="password" autoComplete="new-password" value={form.data.app_secret} onChange={(e) => form.setData('app_secret', e.target.value)} placeholder={savedNote(c.app_secret_set)} />
+                    <label className="fl">{t('App Secret')}</label>
+                    <SmartSecretInput
+                        value={form.data.app_secret}
+                        onChange={(v) => form.setData('app_secret', v)}
+                        saved={Boolean(c.app_secret_set)}
+                        last4={c.app_secret_last4 || null}
+                        placeholder={t('Paste Meta App Secret')}
+                    />
                 </div>
             </div>
 
@@ -1070,7 +1261,15 @@ function ChannelsForm({ channels }) {
                 <>
                     <div className="frow"><label className="fl">{t('Page ID')}</label><input className="inp" value={form.data.facebook_account_id} onChange={(e) => form.setData('facebook_account_id', e.target.value)} /></div>
                     <div className="frow"><label className="fl">{t('Page name')}</label><input className="inp" value={form.data.facebook_page_name} onChange={(e) => form.setData('facebook_page_name', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('Page Access Token')}</label><input className="inp" type="password" autoComplete="new-password" value={form.data.facebook_token} onChange={(e) => form.setData('facebook_token', e.target.value)} placeholder={savedNote(c.facebook?.token_set)} /></div>
+                    <div className="frow">
+                        <label className="fl">{t('Page Access Token')}</label>
+                        <SmartSecretInput
+                            value={form.data.facebook_token}
+                            onChange={(v) => form.setData('facebook_token', v)}
+                            saved={Boolean(c.facebook?.token_set)}
+                            placeholder={t('Paste Page Access Token')}
+                        />
+                    </div>
                 </>
             ))}
 
@@ -1079,7 +1278,15 @@ function ChannelsForm({ channels }) {
                     <div className="frow"><label className="fl">{t('Phone Number ID')}</label><input className="inp" value={form.data.whatsapp_account_id} onChange={(e) => form.setData('whatsapp_account_id', e.target.value)} /></div>
                     <div className="frow"><label className="fl">{t('WhatsApp Business Account ID')}</label><input className="inp" value={form.data.whatsapp_waba_id} onChange={(e) => form.setData('whatsapp_waba_id', e.target.value)} /></div>
                     <div className="frow"><label className="fl">{t('Phone number')}</label><input className="inp" value={form.data.whatsapp_phone_number} onChange={(e) => form.setData('whatsapp_phone_number', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('Permanent Access Token')}</label><input className="inp" type="password" autoComplete="new-password" value={form.data.whatsapp_token} onChange={(e) => form.setData('whatsapp_token', e.target.value)} placeholder={savedNote(c.whatsapp?.token_set)} /></div>
+                    <div className="frow">
+                        <label className="fl">{t('Permanent Access Token')}</label>
+                        <SmartSecretInput
+                            value={form.data.whatsapp_token}
+                            onChange={(v) => form.setData('whatsapp_token', v)}
+                            saved={Boolean(c.whatsapp?.token_set)}
+                            placeholder={t('Paste Permanent Access Token')}
+                        />
+                    </div>
                 </>
             ))}
 
@@ -1087,7 +1294,15 @@ function ChannelsForm({ channels }) {
                 <>
                     <div className="frow"><label className="fl">{t('Instagram User ID')}</label><input className="inp" value={form.data.instagram_account_id} onChange={(e) => form.setData('instagram_account_id', e.target.value)} /></div>
                     <div className="frow"><label className="fl">{t('Username')}</label><input className="inp" value={form.data.instagram_username} onChange={(e) => form.setData('instagram_username', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('Access Token')}</label><input className="inp" type="password" autoComplete="new-password" value={form.data.instagram_token} onChange={(e) => form.setData('instagram_token', e.target.value)} placeholder={savedNote(c.instagram?.token_set)} /></div>
+                    <div className="frow">
+                        <label className="fl">{t('Access Token')}</label>
+                        <SmartSecretInput
+                            value={form.data.instagram_token}
+                            onChange={(v) => form.setData('instagram_token', v)}
+                            saved={Boolean(c.instagram?.token_set)}
+                            placeholder={t('Paste Access Token')}
+                        />
+                    </div>
                 </>
             ))}
 
@@ -1178,7 +1393,75 @@ function SellerChannelCard({ channel, title, intro, conn, fields, readOnly }) {
     );
 }
 
-function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) {
+function SharedMetaAppCard({ sharedMetaApp, readOnly = false, highlighted = false }) {
+    const form = useForm({
+        app_id: sharedMetaApp?.app_id || '',
+        app_secret: '',
+    });
+    const isSaved = Boolean(sharedMetaApp?.app_id && sharedMetaApp?.app_secret_set);
+
+    return (
+        <form
+            id="seller-shared-meta-card"
+            className="card setx-card"
+            style={{
+                marginBottom: 14,
+                scrollMarginTop: 88,
+                ...(highlighted ? { outline: '2px solid var(--sx-primary)', outlineOffset: 2 } : {}),
+            }}
+            onSubmit={(e) => {
+                e.preventDefault();
+                form.post('/settings/meta-app', {
+                    preserveScroll: true,
+                    onSuccess: () => form.reset('app_secret'),
+                });
+            }}
+        >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+                <div>
+                    <h3 style={{ margin: 0 }}>{t('Shared Meta App Credentials')}</h3>
+                    <div className="card-sub" style={{ marginBottom: 0 }}>
+                        {t('Enter your Meta App ID and App Secret once here. Both Messenger and WhatsApp Direct reuse them automatically.')}
+                    </div>
+                </div>
+                {isSaved ? <span className="setx-status-dot is-ok">{t('Connected')}</span> : null}
+            </div>
+            <div className="setx-form2" style={{ marginTop: 14 }}>
+                <div className="frow">
+                    <label className="fl">{t('Meta App ID')}</label>
+                    <input
+                        className="inp"
+                        value={form.data.app_id}
+                        disabled={readOnly}
+                        onChange={(e) => form.setData('app_id', e.target.value)}
+                        placeholder="e.g. 1868393160858315"
+                    />
+                </div>
+                <div className="frow">
+                    <label className="fl">{t('Meta App Secret')}</label>
+                    <SmartSecretInput
+                        value={form.data.app_secret}
+                        onChange={(v) => form.setData('app_secret', v)}
+                        saved={Boolean(sharedMetaApp?.app_secret_set)}
+                        last4={sharedMetaApp?.app_secret_last4 || null}
+                        disabled={readOnly}
+                        placeholder={t('Paste Meta App Secret')}
+                    />
+                </div>
+            </div>
+            {!readOnly && (
+                <div className="flex mt16">
+                    <span className="spacer" />
+                    <button type="submit" className="btn pri" disabled={form.processing}>
+                        {form.processing ? t('Saving...') : t('Save Shared Credentials')}
+                    </button>
+                </div>
+            )}
+        </form>
+    );
+}
+
+function SellerChannelsForm({ data, sharedMetaApp = null, readOnly = false, highlightTarget = null }) {
     const { whatsappDirect } = usePage().props;
     const fbOauthOn = Boolean(data?.messenger_oauth?.enabled || data?.messenger_oauth?.connection);
     const fbConnected = Boolean(
@@ -1255,7 +1538,7 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
                 <div className="setx-easy-banner" role="region" aria-label={t('Quick setup guide')}>
                     <div className="setx-easy-banner-head">
                         <div>
-                            <div className="b" style={{ fontSize: 15 }}>{t('Easy Messaging Setup — No Coding Needed')}</div>
+                            <div className="b" style={{ fontSize: 15 }}>{t('Easy Messaging Setup (No Coding Needed)')}</div>
                             <div className="sm mut">
                                 {t('Connect your Facebook Page in one click or follow our step-by-step WhatsApp guide. All customer messages arrive directly in your Inbox.')}
                             </div>
@@ -1272,6 +1555,12 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
                     </div>
                 </div>
             )}
+
+            <SharedMetaAppCard
+                sharedMetaApp={sharedMetaApp}
+                readOnly={readOnly}
+                highlighted={highlightTarget === 'seller-shared-meta-card'}
+            />
 
             <ZernioMessengerCard
                 messengerOauth={data?.messenger_oauth}
@@ -1553,9 +1842,20 @@ function TemplatesForm({ m2 }) {
     };
     const form = useForm(initial);
     useEffect(() => { form.setData(initial); }, [m2?.templates]);
+    const [showSku, setShowSku] = useSyncedState(Boolean(m2?.advanced?.invoice_show_sku ?? true));
     const [tab, setTab] = useState('invoice');
     const tabs = [['invoice', 'Invoice'], ['sticker', 'Sticker'], ['voucher', 'Purchase Voucher'], ['label', 'Shipping Label'], ['message', 'Message']];
     const shopName = m2?.business?.name || '';
+
+    const toggleShowSku = () => {
+        const next = !showSku;
+        setShowSku(next);
+        router.post(
+            '/settings/advanced',
+            { invoice_show_sku: next, default_source: m2?.advanced?.default_source || '' },
+            { preserveScroll: true },
+        );
+    };
 
     const sizeField = (label, field, options, note) => (
         <div className="setx-tpl-stage">
@@ -1579,9 +1879,25 @@ function TemplatesForm({ m2 }) {
             <div className="setx-tabs" style={{ marginBottom: 14 }}>
                 {tabs.map(([id, label]) => <button type="button" key={id} className={`setx-tab ${tab === id ? 'act' : ''}`} onClick={() => setTab(id)}>{t(label)}</button>)}
             </div>
-            {tab === 'invoice' && sizeField('Invoice Template', 'invoice_template',
-                [['a4', 'A4 Full Page'], ['a5', 'A5 Half Page'], ['thermal', 'Thermal Label 4.5 × 3.5 inch'], ['t80', 'Thermal Roll 80mm'], ['t58', 'Thermal Roll 58mm']],
-                'Used when you print an order invoice. You can also change it on the print page itself.')}
+            {tab === 'invoice' && (
+                <>
+                    {sizeField('Invoice Template', 'invoice_template',
+                        [['a4', 'A4 Full Page'], ['a5', 'A5 Half Page'], ['thermal', 'Thermal Label 4.5 × 3.5 inch'], ['t80', 'Thermal Roll 80mm'], ['t58', 'Thermal Roll 58mm']],
+                        'Used when you print an order invoice. You can also change it on the print page itself.')}
+                    <div className="conn-row" style={{ marginTop: 14 }}>
+                        <div style={{ flex: 1 }}>
+                            <div className="b">{t('Show SKU on Invoice')}</div>
+                            <div className="sm mut">{t('Print each product SKU beside its name on order invoices.')}</div>
+                        </div>
+                        <button
+                            type="button"
+                            className={`switch ${showSku ? 'on' : ''}`}
+                            aria-label="Show SKU on Invoice"
+                            onClick={toggleShowSku}
+                        />
+                    </div>
+                </>
+            )}
             {tab === 'sticker' && sizeField('Sticker / Packing Slip Size', 'slip_template',
                 [['a4', 'A4 Full Page'], ['a5', 'A5 Half Page'], ['label', 'Courier Label 100 × 150mm'], ['t80', 'Thermal Roll 80mm']],
                 'Used when you print the packing slip sticker for a parcel.')}
@@ -2755,8 +3071,8 @@ function PackagesSettings({ data, onGoLanding }) {
     const pricing0 = data?.pricing || {};
     const [editing, setEditing] = useState(null);
     const [formErr, setFormErr] = useState('');
-    const addForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', validity_days: '', features: [] });
-    const editForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', validity_days: '', active: true, features: [] });
+    const addForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', validity_days: '', features: [], custom_features: '' });
+    const editForm = useForm({ name: '', price_bdt: '', credits: '', validity_type: 'monthly', validity_days: '', active: true, features: [], custom_features: '' });
 
     const add = (e) => {
         e.preventDefault();
@@ -2779,6 +3095,7 @@ function PackagesSettings({ data, onGoLanding }) {
             validity_days: p.validity_days ?? '',
             active: p.active,
             features: Array.isArray(p.features) ? p.features : [],
+            custom_features: p.custom_features || '',
         });
     };
     const saveEdit = (e) => {
@@ -2834,7 +3151,20 @@ function PackagesSettings({ data, onGoLanding }) {
                         {t(f.label)}
                     </label>
                 ))}
-                <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 4 }}>{t('A feature shows for a seller only when their current pack includes it. Changing a pack here applies to new purchases - sellers who already bought keep the features from their purchase.')}</div>
+                <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 4 }}>{t('A feature shows for a seller only when their current pack includes it. Changing a pack here applies to new purchases. Sellers who already bought keep the features from their purchase.')}</div>
+            </div>
+            <div className="frow">
+                <label className="fl">{t('Custom Package Features (shown on Landing Page & Pricing)')}</label>
+                <textarea
+                    className="inp"
+                    rows={3}
+                    value={form.data.custom_features || ''}
+                    onChange={(e) => form.setData('custom_features', e.target.value)}
+                    placeholder={t('One feature per line, e.g.:\nPriority WhatsApp onboarding\nFree store setup assistance')}
+                />
+                <div style={{ fontSize: 12, color: 'var(--mut)', marginTop: 4 }}>
+                    {t('Each line appears automatically on the public Landing Page and Pricing cards for this pack.')}
+                </div>
             </div>
         </>
     );
@@ -3016,6 +3346,8 @@ export default function SettingsIndex({
     packagesData = null,
     channels = null,
     myChannels = null,
+    sharedMetaApp = null,
+    adminSellersMenus = null,
     channelsPlatform = false,
     paymentGateway = null,
     platformPaymentGateway = null,
@@ -3035,22 +3367,28 @@ export default function SettingsIndex({
     const scope = resolveSettingsScope({ isPlatform, viewing, hasShop });
 
     const groups = useMemo(() => ([
-        ...GROUPS,
-        { id: 'features', label: 'Features & Menu', tabs: [] },
+        ...GROUPS.map((grp) => (
+            grp.id === 'home' && scope.mode === 'platform_admin'
+                ? { ...grp, label: 'Platform Control Studio', tabs: [['overview', 'Overview'], ['branding', 'Brand & Access'], ['landing', 'Landing Page'], ['maintenance', 'Maintenance']] }
+                : grp
+        )),
         ...(staffRoles?.can_manage && hasShop ? [{ id: 'staff', label: 'Staff & Roles', tabs: [] }] : []),
         ...(scope.canEditPlatform ? [
-            { id: 'platform_branding', label: 'Brand, Logo & Access', tabs: [] },
-            { id: 'platform_landing', label: 'Dynamic Landing Page', tabs: [] },
-            { id: 'packages', label: 'Seller Packages', tabs: [] },
-            { id: 'platform_services', label: 'SMS/OTP, Courier & Voice', tabs: [] },
+            { id: 'packages', label: 'Seller Packages & Pricing', tabs: [] },
+            { id: 'platform_features', label: 'Features & Menu', tabs: [] },
+            { id: 'platform_services', label: 'Service Rates & Quotas', tabs: [] },
             { id: 'platform_ai', label: 'AI Integration', tabs: [] },
         ] : []),
-    ]), [staffRoles?.can_manage, hasShop, scope.canEditPlatform]);
+    ]), [staffRoles?.can_manage, hasShop, scope.canEditPlatform, scope.mode]);
 
     const normalizeRoute = (rawGid, rawTid) => {
         if (rawGid === 'api' && rawTid === 'gateway') return ['gateway', null];
         if (rawGid === 'api' && rawTid === 'app') return ['home', null];
         if (rawGid === 'calls' && rawTid === 'pbx') return ['pbx', null];
+        if (rawGid === 'calls' && rawTid === 'sources') return ['business', 'profile'];
+        if (rawGid === 'platform_branding') return ['home', 'branding'];
+        if (rawGid === 'platform_landing') return ['home', 'landing'];
+        if (rawGid === 'security' || rawGid === 'features') return ['home', null];
         return [rawGid, rawTid];
     };
 
@@ -3378,14 +3716,49 @@ export default function SettingsIndex({
 
                     {group === 'home' && (
                         scope.mode === 'platform_admin' ? (
-                            <PlatformControlOverview
-                                platformDynamic={activeDyn}
-                                packagesData={packagesData}
-                                paymentGateway={platformPaymentGateway}
-                                channels={channels}
-                                totpEnabled={totpEnabled}
-                                onGo={go}
-                            />
+                            <>
+                                {(!tab || tab === 'overview') && (
+                                    <PlatformControlOverview
+                                        platformDynamic={activeDyn}
+                                        packagesData={packagesData}
+                                        paymentGateway={platformPaymentGateway}
+                                        channels={channels}
+                                        totpEnabled={totpEnabled}
+                                        onGo={go}
+                                    />
+                                )}
+                                {tab === 'branding' && <PlatformBrandingForm platformDynamic={activeDyn} />}
+                                {tab === 'landing' && <PlatformLandingStudio platformDynamic={activeDyn} packagesData={packagesData} onGo={go} />}
+                                {tab === 'maintenance' && (
+                                    <>
+                                        <div className="card setx-card" style={{ marginBottom: 14 }}>
+                                            <h3>{t('Platform Maintenance')}</h3>
+                                            <div className="card-sub">{t('Safe housekeeping actions. Nothing here deletes seller orders or products.')}</div>
+                                            <div className="conn-row">
+                                                <div style={{ flex: 1 }}>
+                                                    <div className="b">{t('Clear Cache')}</div>
+                                                    <div className="sm mut">{t('Clears cached platform settings and summary figures so every screen reads fresh values.')}</div>
+                                                </div>
+                                                <button type="button" className="btn pri" onClick={() => router.post('/settings/cache-clear', {}, { preserveScroll: true })}>
+                                                    {t('Clear Cache')}
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div className="card setx-card">
+                                            <div className="conn-row" style={{ borderBottom: 'none', padding: 0 }}>
+                                                <div style={{ flex: 1 }}>
+                                                    <div className="b">{t('Profile & Account')}</div>
+                                                    <div className="sm mut">{t('Update your platform admin name, login email and password.')}</div>
+                                                </div>
+                                                <Link href="/account" className="btn">
+                                                    <span>{t('Manage Account')}</span>
+                                                    <ArrowUpRight size={14} aria-hidden="true" />
+                                                </Link>
+                                            </div>
+                                        </div>
+                                    </>
+                                )}
+                            </>
                         ) : hasShop ? (
                             <Home
                                 home={home}
@@ -3407,12 +3780,13 @@ export default function SettingsIndex({
                         <PaymentGatewayPanel
                             paymentGateway={paymentGateway}
                             platformPaymentGateway={platformPaymentGateway}
+                            m2={m2}
                         />
                     )}
 
-                    {group === 'pbx' && (hasShop || scope.mode === 'platform_admin' ? <PbxAutoCallPanel /> : <ShopScopeNotice />)}
+                    {group === 'pbx' && (hasShop || scope.mode === 'platform_admin' ? <PbxAutoCallPanel m2={m2} /> : <ShopScopeNotice />)}
 
-                    {group === 'business' && (hasShop ? <Business tab={tab} m2={m2} /> : <ShopScopeNotice />)}
+                    {group === 'business' && (hasShop ? <Business tab={tab} m2={m2} orderArchive={orderArchive} totpEnrolled={totpEnrolled} /> : <ShopScopeNotice />)}
                     {group === 'api' && (
                         <Api
                             tab={tab}
@@ -3420,6 +3794,7 @@ export default function SettingsIndex({
                             autoApprove={autoApprove}
                             channels={channels}
                             myChannels={myChannels}
+                            sharedMetaApp={sharedMetaApp}
                             channelsPlatform={channelsPlatform}
                             channelsReadOnly={false}
                             zernio={zernio}
@@ -3437,15 +3812,11 @@ export default function SettingsIndex({
                     )}
                     {group === 'calls' && (hasShop ? <Calls tab={tab} m2={m2} onGo={go} /> : <ShopScopeNotice />)}
                     {group === 'ai' && <Ai tab={tab} ai={ai} hasShop={hasShop} />}
-                    {group === 'security' && <Security tab={tab} totpEnabled={totpEnabled} totpEnrolled={totpEnrolled} devices={devices} m2={m2} hasShop={hasShop} isPlatform={isPlatform} viewing={viewing} autoApprove={autoApprove} orderArchive={orderArchive} />}
                     {group === 'packages' && scope.canEditPlatform && (
-                        <PackagesSettings data={packagesData} onGoLanding={() => go('platform_landing')} />
+                        <PackagesSettings data={packagesData} onGoLanding={() => go('home', 'landing')} />
                     )}
-                    {group === 'platform_branding' && scope.canEditPlatform && (
-                        <PlatformBrandingForm platformDynamic={activeDyn} />
-                    )}
-                    {group === 'platform_landing' && scope.canEditPlatform && (
-                        <PlatformLandingStudio platformDynamic={activeDyn} packagesData={packagesData} onGo={go} />
+                    {group === 'platform_features' && scope.canEditPlatform && (
+                        <AdminSellerMenusPanel sellers={adminSellersMenus || []} />
                     )}
                     {group === 'platform_services' && scope.canEditPlatform && (
                         <PlatformServicesSettings platformDynamic={activeDyn} />
@@ -3454,7 +3825,6 @@ export default function SettingsIndex({
                         <PlatformAiIntegration platformDynamic={activeDyn} aiAnalytics={aiAnalytics} />
                     )}
                     {group === 'staff' && staffRoles?.can_manage && hasShop && <StaffRoles data={staffRoles} />}
-                    {group === 'features' && (hasShop ? <FeaturesMenu m2={m2} /> : <ShopScopeNotice />)}
                 </div>
             </div>
         </AppLayout>

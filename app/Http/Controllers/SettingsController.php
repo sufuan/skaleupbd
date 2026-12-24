@@ -148,9 +148,40 @@ class SettingsController extends Controller
             'group' => match ($g = $request->query('group', 'home')) {
                 'courier' => 'api',
                 'home', 'business', 'api', 'gateway', 'pbx', 'calls', 'ai', 'security', 'features', 'staff',
-                'packages', 'platform_branding', 'platform_landing', 'platform_services', 'platform_ai' => $g,
+                'packages', 'platform_branding', 'platform_landing', 'platform_services', 'platform_ai', 'platform_features' => $g,
                 default => 'home',
             },
+            'sharedMetaApp' => $biz > 0 ? (function () use ($biz) {
+                $appId = trim((string) $this->settings->get("channels.{$biz}.meta_app_id", ''));
+                $secretEnc = (string) $this->settings->get("channels.{$biz}.meta_app_secret_enc", '');
+                $secretPlain = $secretEnc !== '' ? (string) (\App\Services\MetaGraphService::decrypt($secretEnc) ?? '') : '';
+                if ($appId === '' || $secretPlain === '') {
+                    $waAcc = \App\Services\Ai\SchemaGuard::hasTable('whatsapp_accounts')
+                        ? \App\Models\WhatsAppAccount::forBusiness($biz)->latest('id')->first()
+                        : null;
+                    if ($appId === '' && $waAcc && ! empty($waAcc->app_id)) {
+                        $appId = (string) $waAcc->app_id;
+                    }
+                    if ($secretPlain === '' && $waAcc && ! empty($waAcc->app_secret_enc)) {
+                        $secretPlain = (string) $waAcc->app_secret_enc;
+                    }
+                }
+
+                return [
+                    'app_id' => $appId,
+                    'app_secret_set' => $secretPlain !== '',
+                    'app_secret_last4' => $secretPlain !== '' ? substr($secretPlain, -4) : null,
+                ];
+            })() : null,
+            'adminSellersMenus' => ($isPlatform && ! $viewing)
+                ? \App\Models\Business::orderBy('name')->get(['id', 'name', 'public_id', 'status'])->map(fn ($b) => [
+                    'id' => (int) $b->id,
+                    'name' => (string) $b->name,
+                    'public_id' => (string) ($b->public_id ?? ''),
+                    'status' => (string) ($b->status ?? 'approved'),
+                    'hidden' => array_values((array) $this->settings->get("business.{$b->id}.hidden_menus", [])),
+                ])->all()
+                : null,
             // A deep link may name the tab too (?group=api&tab=website -
             // the Ads pages' Pixel settings button used to land on the
             // Courier tab and leave the seller hunting). The JSX only
@@ -322,6 +353,8 @@ class SettingsController extends Controller
                     'validity_type' => $p->validity_type, 'validity_days' => $p->effectiveValidityDays(),
                     'rate' => round($p->rate(), 2), 'active' => (bool) $p->is_active,
                     'features' => array_values($p->features ?? []), 'feature_labels' => $p->featureLabels(),
+                    'custom_features' => (string) ($p->custom_features ?? ''),
+                    'custom_feature_lines' => $p->customFeatureLines(),
                     // Seller wallets only - the admin's own shop is not a seller.
                     'sellers' => \App\Models\BusinessWallet::whereIn('business_id', \App\Services\PlatformHomeService::sellerIds())->where('pack_id', $p->id)->count(),
                 ])->all(),
@@ -434,7 +467,19 @@ class SettingsController extends Controller
                     // Only the seller's OWN key counts — the platform's
                     // legacy global key is not the seller's configuration.
                     'has_key' => (bool) $this->settings->get('marketing.' . $biz . '.sms_api_key_enc'),
+                    'api_key_last4' => (function () use ($biz) {
+                        $enc = (string) $this->settings->get('marketing.' . $biz . '.sms_api_key_enc', '');
+                        if ($enc === '') return null;
+                        $plain = (string) rescue(fn () => \Illuminate\Support\Facades\Crypt::decryptString($enc), '', false);
+                        return $plain !== '' ? substr($plain, -4) : null;
+                    })(),
                     'has_webhook_secret' => (bool) $this->settings->get('marketing.' . $biz . '.sms_webhook_secret_enc'),
+                    'webhook_secret_last4' => (function () use ($biz) {
+                        $enc = (string) $this->settings->get('marketing.' . $biz . '.sms_webhook_secret_enc', '');
+                        if ($enc === '') return null;
+                        $plain = (string) rescue(fn () => \Illuminate\Support\Facades\Crypt::decryptString($enc), '', false);
+                        return $plain !== '' ? substr($plain, -4) : null;
+                    })(),
                 ],
                 'toggles' => [
                     'show_email' => (bool) $this->settings->bizGet($biz, "orders.{$biz}.show_email", 'orders.show_email', true),
@@ -2188,6 +2233,7 @@ class SettingsController extends Controller
             'active' => ['sometimes', 'boolean'],
             'features' => ['sometimes', 'array'],
             'features.*' => [\Illuminate\Validation\Rule::in(array_keys(\App\Models\PointPack::FEATURE_CATALOG))],
+            'custom_features' => ['nullable', 'string', 'max:2000'],
         ]);
 
         if (($data['validity_type'] ?? '') === 'custom' && empty($data['validity_days'])) {
@@ -2215,6 +2261,9 @@ class SettingsController extends Controller
                 ? (int) $data['validity_days']
                 : null;
         }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('point_packs', 'custom_features')) {
+            $attrs['custom_features'] = trim((string) ($data['custom_features'] ?? '')) ?: null;
+        }
         \App\Models\PointPack::create($attrs);
 
         return back()->with('success', __('Pack created'));
@@ -2237,9 +2286,61 @@ class SettingsController extends Controller
                 ? (int) $data['validity_days']
                 : null;
         }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('point_packs', 'custom_features')) {
+            $attrs['custom_features'] = trim((string) ($data['custom_features'] ?? '')) ?: null;
+        }
         $package->update($attrs);
 
         return back()->with('success', __('Pack saved'));
+    }
+
+    /** Save shared per-shop Meta App ID & App Secret used across Messenger & WhatsApp Direct (Step 3). */
+    public function updateSharedMetaApp(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        $data = $request->validate([
+            'app_id' => ['nullable', 'string', 'max:64'],
+            'app_secret' => ['nullable', 'string', 'max:256'],
+        ]);
+
+        $appId = trim((string) ($data['app_id'] ?? ''));
+        $appSecret = trim((string) ($data['app_secret'] ?? ''));
+
+        $this->settings->set("channels.{$biz}.meta_app_id", $appId);
+        if ($appSecret !== '') {
+            $this->settings->set("channels.{$biz}.meta_app_secret_enc", \App\Services\MetaGraphService::encrypt($appSecret));
+        }
+
+        // Sync to existing WhatsApp Direct account if present.
+        if (\App\Services\Ai\SchemaGuard::hasTable('whatsapp_accounts')) {
+            $wa = \App\Models\WhatsAppAccount::forBusiness($biz)->latest('id')->first();
+            if ($wa) {
+                if ($appId !== '') {
+                    $wa->app_id = $appId;
+                }
+                if ($appSecret !== '') {
+                    $wa->app_secret_enc = $appSecret;
+                }
+                $wa->save();
+            }
+        }
+
+        return back()->with('success', __('Shared Meta App credentials saved'));
+    }
+
+    /** Platform Admin: configure visible/hidden sidebar modules for a specific seller business (Step 4). */
+    public function updateSellerFeaturesMenu(Request $request): RedirectResponse
+    {
+        abort_unless((bool) ($request->user()?->is_platform_admin), 403);
+        $data = $request->validate([
+            'business_id' => ['required', 'integer', 'exists:businesses,id'],
+            'hidden' => ['present', 'array'],
+            'hidden.*' => ['string', 'max:60'],
+        ]);
+        $targetBiz = (int) $data['business_id'];
+        $this->settings->set("business.{$targetBiz}.hidden_menus", array_values($data['hidden']));
+
+        return back()->with('success', __('Seller menu visibility updated'));
     }
 
     public function deletePackage(Request $request, \App\Models\PointPack $package): RedirectResponse

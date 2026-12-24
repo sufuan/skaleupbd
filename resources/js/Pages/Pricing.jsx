@@ -91,6 +91,7 @@ function PackCard({ p, best, bestValue, loggedIn, fee = 0 }) {
             <div className="pp-pack-line">{t('Covers about')} <b>{num(p.orders)}</b> {t('orders')}</div>
             <div className="pp-pack-line">{tk(p.per_order)} {t('per order')}</div>
             {(p.feature_labels || []).map((f) => <div key={f} className="pp-pack-line" style={{ color: '#1E7B34', fontWeight: 600 }}>{t('Includes')} {f}</div>)}
+            {(p.custom_features || []).map((line, idx) => <div key={`cf-${idx}`} className="pp-pack-line" style={{ fontWeight: 500 }}>{line}</div>)}
             <div className="pp-pack-note">{p.validity_type === 'custom'
                 ? `${t('Points reset after')} ${toLocaleDigits(p.validity_days || 30)} ${t('days')} - ${t('unused points do not carry over.')}`
                 : p.validity_type === 'monthly'
