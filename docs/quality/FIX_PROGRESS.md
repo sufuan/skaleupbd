@@ -37,6 +37,15 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] M2.5 Full verification tests: Dashboard, Translation (EN/BN), Quick Search, Login/Logout, Platform Admin & Sellers CRUD
 - [x] M2.6 Module 2 Local Gate: full PHPUnit, JS tests, `npm run build`, `ai:eval --validate`, `docs/quality/GATE_MODULE_2.md`, tag `qa-module-2-done`
 
+## Module 4: POS (Active — Local Only; Module 3 Call Center deferred per owner)
+- [x] M4.0 Record Module 4 checklist & tag `qa-module-4-before`
+- [ ] M4.1 Add editable `pos_due_reminder` default Bangla SMS template in Settings -> Templates, BusinessProvisioner & AutomationService
+- [ ] M4.2 Add single (`POST /pos/orders/{order}/due-sms`) & bulk (`POST /pos/orders/due-sms/bulk`) POS Due Reminder SMS endpoints with 24h duplicate guard, tenancy, and `UserError` hardening
+- [ ] M4.3 Upgrade POS Counter (`/pos`) to 3 explicit payment options (Full Paid, Partially Paid, Unpaid) with refined shadcn `#411550` UI & JS unit tests
+- [ ] M4.4 Upgrade POS Orders (`/orders/pos`) with Full Paid / Partially Paid / Unpaid badges, per-row Send Due SMS button, and bulk Send SMS to All Due modal
+- [ ] M4.5 Full Module 4 POS CRUD, payment modes, due collection, return/exchange, and SMS reminder tests (3 contexts)
+- [ ] M4.6 Module 4 Local Gate: full PHPUnit, JS tests, `npm run build`, `ai:eval --validate`, `docs/quality/GATE_MODULE_4.md`, tag `qa-module-4-done`
+
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
 - [ ] 1.2 `Q4-002` Throttle middleware on 16 unthrottled API/webhook routes
