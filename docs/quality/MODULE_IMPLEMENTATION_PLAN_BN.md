@@ -20,7 +20,7 @@
 - **Module 1: Orders (সম্পন্ন):** `qa-module-1-done` (`Q3-001`, `Q3-005` design note, `Orders Dashboard` অপসারণ, অর্ডার লিস্ট টেবিল ফিক্স, `UserError` হেল্পার, পূর্ণ Orders CRUD ও ব্যাজ যাচাই)
 - **Module 2: Dashboard, Platform Admin/Sellers, Notifications & Shell (সম্পন্ন):** `qa-module-2-done` (`Q7-003` View-as-Seller ফিক্স, `Q5-004` মোবাইল চার্ট তারিখ ফিক্স, সব মডিউলের নোটিফিকেশন ব্যাজ ফিক্স, Translation/Search/Login-Logout ও Admin Sellers CRUD)
 - **Module 3: Call Center:** `Q7-002` + `SERVER_DRIFT.md`, `Q8-003` (`phone.js` টাইমার লিক), `Q8-001` (`PhoneHost`/`JsSIP` lazy-load), সহজ বাংলা Inactive পেজ, `Q0-003` (`Hind Siliguri` বাংলা ফন্ট), কল সেন্টার CRUD ও ব্যাজ যাচাই
-- **Module 4: POS:** কাউন্টার বিলিং, বাকি, রিটার্ন/এক্সচেঞ্জ, স্টক, পয়েন্ট, রসিদ ও পূর্ণ POS CRUD যাচাই
+- **Module 4: POS (সম্পন্ন):** `qa-module-4-done` (কাউন্টার ৩ পেমেন্ট মোড Full Paid / Partially Paid / Unpaid, বাকি হিসাব ও কালেকশন, Settings -> Templates-এ সম্পাদনাযোগ্য `pos_due_reminder` ডিফল্ট বাংলা SMS টেমপ্লেট, সিঙ্গেল ও বাল্ক Due Reminder SMS + ২৪ ঘণ্টা ডুপ্লিকেট গার্ড, রিটার্ন/রিস্টক, পূর্ণ POS CRUD যাচাই)
 - **Module 5: Delivery:** `Q4-002` (৬টি কুরিয়ার ওয়েবহুক throttle), `Q8-005` (`/delivery/*` টাইটেল), `Q2-006` (কুরিয়ার জব), `Q2-007` (কুরিয়ার সিঙ্ক কমান্ড), ডেলিভারি CRUD ও ব্যাজ যাচাই
 - **Module 6: Inventory:** `Q4-001`/`Q8-004` (**P0 SSRF** ইমেজ ডাউনলোড ফিক্স), `Q4-009` (`dangerouslySetInnerHTML` অপসারণ), `Q8-005` (`/inventory/*` টাইটেল), ইনভেন্টরি CRUD ও ব্যাজ যাচাই
 - **Module 7: Messages & AI Auto Reply:** `Q8-002` (Inbox পোলিং), `Q8-005` (`/messages/*` টাইটেল), `Q6-001` (সহজ বাংলা), `Q6-NEW-001` (Ziggy/lang zernio লিক), `Q2-006`/`Q2-007` (AI জব ও `ai:process-pending`), মেসেজ CRUD ও ব্যাজ যাচাই
