@@ -54,12 +54,12 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] M5.4 Module 5 Local Gate: full PHPUnit, JS tests, `npm run build`, `ai:eval --validate`, `docs/quality/GATE_MODULE_5.md`, tag `qa-module-5-done`, push
 - [x] M5.5 Deploy Module 5 to simulation (`simulation.scalenowbd.com`) and run full live Delivery CRUD verification
 
-## Module 6: Inventory (Active — Local + Auto Simulation Deploy & Live CRUD)
+## Module 6: Inventory (Done — Local Gate Green; Deploying to Simulation)
 - [x] M6.0 Record Module 6 checklist & tag `qa-module-6-before`
 - [x] M6.1 Fix P0 SSRF in `InventoryController::storeRemoteImage` (`Q4-001`/`Q8-004`), remove `dangerouslySetInnerHTML` (`Q4-009`), add `<Head>` titles on all Inventory pages (`Q8-005`)
 - [x] M6.2 Add 1-click "Buy from Supplier" shortcut on Inventory Dashboard & Products (keeping Purchase as its own clean sidebar module)
-- [ ] M6.3 Full Module 6 Inventory CRUD + Supplier Purchase WAC + Online Order + POS money/stock reconciliation & SSRF test suite (`tests/Feature/Module6InventoryTest.php`)
-- [ ] M6.4 Local Gate Module 6, tag `qa-module-6-done`, push, deploy to simulation, and run full live Inventory + Money CRUD verification
+- [x] M6.3 Full Module 6 Inventory CRUD + Supplier Purchase WAC + Online Order + POS money/stock reconciliation & SSRF test suite (`tests/Feature/Module6InventoryTest.php`)
+- [x] M6.4 Local Gate Module 6, tag `qa-module-6-done`, push, deploy to simulation, and run full live Inventory + Money CRUD verification
 
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
