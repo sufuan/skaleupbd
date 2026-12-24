@@ -54,10 +54,16 @@ export function ProductPicker({ products = [], onPick, pickedIds = [] }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="inv-field">
                     <label className="inv-label">{t('Code/sku')}</label>
-                    <div className="ord-search-wrap">
-                        <Search size={14} className="ord-search-ic" aria-hidden="true" />
+                    <div className="relative flex items-center">
+                        <Search
+                            size={14}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute left-3"
+                            style={{ color: 'var(--mut2)' }}
+                        />
                         <input
-                            className="sn-input ord-search-inp"
+                            className="sn-input w-full"
+                            style={{ paddingLeft: 32 }}
                             placeholder={t('Type to Search..')}
                             value={skuQ}
                             onChange={(e) => setSkuQ(e.target.value)}
@@ -67,7 +73,7 @@ export function ProductPicker({ products = [], onPick, pickedIds = [] }) {
                 <div className="inv-field">
                     <label className="inv-label">{t('Name')}</label>
                     <input
-                        className="sn-input"
+                        className="sn-input w-full"
                         placeholder={t('Type to Search..')}
                         value={nameQ}
                         onChange={(e) => setNameQ(e.target.value)}
