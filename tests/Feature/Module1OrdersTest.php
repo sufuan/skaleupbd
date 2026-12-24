@@ -243,4 +243,134 @@ class Module1OrdersTest extends TestCase
         $this->assertTrue($resViewAs->viewData('page')['props']['pbx']['has_pack']);
         $this->assertSame(2, $resViewAs->viewData('page')['props']['counts']['All']);
     }
+
+    // ---------------------------------------------------------------- M2.1 Full Orders CRUD + Notification Badge
+
+    public function test_module1_orders_full_crud_and_notification_badges_lifecycle(): void
+    {
+        [$shop, $owner] = $this->makeShop('CRUD Shop', 'CR');
+        $product = \App\Models\Product::create([
+            'business_id' => $shop->id,
+            'name' => 'Cotton Panjabi',
+            'sku' => 'CP-CRUD-1',
+            'price' => 1200,
+            'cost' => 600,
+            'stock_qty' => 10,
+            'reserved_qty' => 0,
+            'is_active' => true,
+        ]);
+        $extraProduct = \App\Models\Product::create([
+            'business_id' => $shop->id,
+            'name' => 'Leather Wallet',
+            'sku' => 'LW-CRUD-2',
+            'price' => 500,
+            'cost' => 250,
+            'stock_qty' => 5,
+            'reserved_qty' => 0,
+            'is_active' => true,
+        ]);
+
+        // 1. CREATE order via HTTP POST /orders
+        $createRes = $this->actingAs($owner)->post('/orders', [
+            'customer_name' => 'Rahim Uddin',
+            'customer_phone' => '01715551111',
+            'customer_address' => 'House 10, Dhanmondi, Dhaka',
+            'district' => 'Dhaka',
+            'source' => 'FB',
+            'delivery_charge' => 60,
+            'discount' => 0,
+            'advance' => 0,
+            'items' => [
+                ['product_id' => $product->id, 'name' => $product->name, 'qty' => 2, 'price' => 1200],
+            ],
+        ]);
+        $createRes->assertRedirect();
+        $order = Order::where('business_id', $shop->id)->firstOrFail();
+        $this->assertSame('CR1', $order->invoice_no);
+        $this->assertSame('Pending', $order->status);
+        $this->assertEquals(2460.0, (float) $order->grand_total);
+
+        // Notification badges immediately reflect the new Pending order + bell notification
+        $counts = $this->actingAs($owner)->getJson('/sidebar-counts')->assertOk()->json();
+        $this->assertSame(1, $counts['orders_list']);
+        $this->assertGreaterThanOrEqual(1, $counts['notifications_unread']);
+
+        // 2. READ order list + detail page + clear orders_list watermark
+        $this->actingAs($owner)->get('/orders')->assertOk();
+        $this->actingAs($owner)->get("/orders/{$order->id}")->assertOk();
+        $cleared = $this->actingAs($owner)->postJson('/sidebar-counts/seen', ['key' => 'orders_list'])->assertOk()->json();
+        $this->assertSame(0, $cleared['orders_list']);
+
+        // 3. UPDATE order fields + items CRUD (Add, Update qty, Delete extra item)
+        $this->actingAs($owner)->patch("/orders/{$order->id}", [
+            'delivery_note' => 'Deliver before 5 PM',
+            'shipping_note' => 'Fragile parcel',
+        ])->assertRedirect();
+        $this->assertSame('Deliver before 5 PM', $order->fresh()->delivery_note);
+
+        $this->actingAs($owner)->post("/orders/{$order->id}/items", [
+            'product_id' => $extraProduct->id,
+            'qty' => 1,
+            'price' => 500,
+        ])->assertRedirect();
+        $addedItem = $order->fresh()->items()->where('product_id', $extraProduct->id)->firstOrFail();
+        $this->assertEquals(2960.0, (float) $order->fresh()->grand_total);
+
+        $this->actingAs($owner)->patch("/orders/{$order->id}/items/{$addedItem->id}", [
+            'qty' => 2,
+            'price' => 500,
+        ])->assertRedirect();
+        $this->assertEquals(3460.0, (float) $order->fresh()->grand_total);
+
+        $this->actingAs($owner)->delete("/orders/{$order->id}/items/{$addedItem->id}")->assertRedirect();
+        $this->assertEquals(2460.0, (float) $order->fresh()->grand_total);
+
+        // 4. APPROVE -> moves to Processing, reserves 2 units, lights up delivery_ready badge
+        $this->actingAs($owner)->post("/orders/{$order->id}/approve")->assertRedirect();
+        $this->assertSame('Processing', $order->fresh()->status);
+        $this->assertSame(2, (int) $product->fresh()->reserved_qty);
+        $afterApprove = $this->actingAs($owner)->getJson('/sidebar-counts')->assertOk()->json();
+        $this->assertSame(1, $afterApprove['delivery_ready']);
+
+        // 5. BLOCKLIST CRUD (Create -> Read -> Delete)
+        $this->actingAs($owner)->post('/orders/block-list', [
+            'type' => 'phone',
+            'value' => '01799887766',
+            'reason' => 'Fake order test',
+        ])->assertRedirect();
+        $block = \App\Models\IpPhoneBlock::where('business_id', $shop->id)->where('value', '01799887766')->firstOrFail();
+        $this->actingAs($owner)->get('/orders/block-list')->assertOk();
+        $this->actingAs($owner)->delete("/orders/block-list/{$block->id}")->assertRedirect();
+        $this->assertDatabaseMissing('ip_phone_blocks', ['id' => $block->id]);
+
+        // 6. DELIVER -> ARCHIVE -> UNARCHIVE lifecycle
+        $this->actingAs($owner)->post('/orders/bulk-status', ['ids' => [$order->id], 'status' => 'Delivered'])->assertRedirect();
+        $this->assertSame('Delivered', $order->fresh()->status);
+        $this->actingAs($owner)->post("/orders/{$order->id}/archive")->assertRedirect();
+        $this->assertNotNull($order->fresh()->archived_at);
+        $this->actingAs($owner)->post("/orders/{$order->id}/unarchive")->assertRedirect();
+        $this->assertNull($order->fresh()->archived_at);
+
+        // 7. DELETE unbooked Processing order -> releases reserved stock cleanly
+        $this->actingAs($owner)->post('/orders', [
+            'customer_name' => 'Delete Candidate',
+            'customer_phone' => '01715552222',
+            'customer_address' => 'Mirpur, Dhaka',
+            'district' => 'Dhaka',
+            'source' => 'FB',
+            'delivery_charge' => 60,
+            'mode' => 'approved',
+            'items' => [
+                ['product_id' => $product->id, 'name' => $product->name, 'qty' => 1, 'price' => 1200],
+            ],
+        ])->assertRedirect();
+        $toDelete = Order::where('business_id', $shop->id)->where('invoice_no', 'CR2')->firstOrFail();
+        $this->assertSame('Processing', $toDelete->status);
+        $reservedBefore = (int) $product->fresh()->reserved_qty;
+        $this->assertSame(1, $reservedBefore);
+
+        $this->actingAs($owner)->delete("/orders/{$toDelete->id}", ['reason' => 'CRUD verification cleanup'])->assertRedirect(route('orders.index'));
+        $this->assertDatabaseMissing('orders', ['id' => $toDelete->id]);
+        $this->assertSame(0, (int) $product->fresh()->reserved_qty, 'Deleting unbooked Processing order releases reserved stock');
+    }
 }
