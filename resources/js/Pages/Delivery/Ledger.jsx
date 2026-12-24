@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import { Card, EmptyState, Money, PageHeader, Tabs } from '@/Components/UI/DesignSystem';
 import { CopyButton, fmt, fmtInt } from '@/Pages/Orders/ui';
@@ -88,14 +88,15 @@ export default function Ledger({
 
     return (
         <AppLayout title={t('Courier Ledger')}>
+            <Head title={t('Courier Ledger')} />
             <div className="dlv-pg">
                 <PageHeader
                     title={t('Courier Ledger')}
                     subtitle={t('Clear money tracking per connected courier: COD collected, delivery charge, net payable, paid, and still with courier')}
                     action={(
-                        <Link href="/delivery/invoice" className="sn-btn sn-btn-pri sn-btn-sm">
-                            <Upload size={14} aria-hidden="true" />
-                            <span>{t('Update Courier Payment')}</span>
+                        <Link href="/delivery/parcels" className="sn-btn sn-btn-sm">
+                            <Truck size={14} aria-hidden="true" />
+                            <span>{t('Courier Management')}</span>
                         </Link>
                     )}
                 />

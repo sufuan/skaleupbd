@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import {
     Button,
@@ -31,10 +31,12 @@ import {
     Phone,
     RefreshCw,
     RotateCcw,
+    ScanBarcode,
     Search,
     Settings,
     Tag,
     Truck,
+    Upload,
     UserCheck,
 } from 'lucide-react';
 
@@ -220,12 +222,21 @@ export default function Parcels({
 
     return (
         <AppLayout title={t('Courier Management')}>
+            <Head title={t('Courier Management')} />
             <div className="dlv-pg">
                 <PageHeader
                     title={t('Courier Management')}
                     subtitle={t('Track and manage parcels in transit, automatic status syncs, returns, and courier bookings')}
                     action={(
                         <>
+                            <Link href="/delivery/scan" className="sn-btn sn-btn-sm">
+                                <ScanBarcode size={14} aria-hidden="true" />
+                                <span>{t('Scan To Update')}</span>
+                            </Link>
+                            <Link href="/delivery/invoice" className="sn-btn sn-btn-sm">
+                                <Upload size={14} aria-hidden="true" />
+                                <span>{t('Courier Invoice Upload')}</span>
+                            </Link>
                             <Button
                                 variant="secondary"
                                 size="sm"

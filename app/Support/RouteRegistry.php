@@ -899,8 +899,6 @@ class RouteRegistry
             ['label' => 'Delivery', 'icon' => 'truck', 'href' => '/delivery/ready', 'key' => 'delivery', 'children' => [
                 ['label' => 'Ready to Ship', 'href' => '/delivery/ready', 'badgeKey' => 'delivery_ready'],
                 ['label' => 'Courier Management', 'href' => '/delivery/parcels'],
-                ['label' => 'Scan To Update', 'href' => '/delivery/scan'],
-                ['label' => 'Courier Invoice Upload', 'href' => '/delivery/invoice'],
                 ['label' => 'Courier Ledger', 'href' => '/delivery/ledger'],
             ]],
             ['label' => 'Inventory', 'icon' => 'layers', 'href' => '/inventory/dashboard', 'key' => 'inventory', 'children' => [

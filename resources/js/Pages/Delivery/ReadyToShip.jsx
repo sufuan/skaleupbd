@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import SendCourierModal from '@/Components/SendCourierModal';
@@ -82,10 +82,11 @@ export default function ReadyToShip({
 
     return (
         <AppLayout title={t('Ready to Ship')}>
+            <Head title={t('Ready to Ship')} />
             <div className="dlv-pg">
                 <PageHeader
                     title={t('Ready to Ship')}
-                    subtitle={t('Approved orders being packed — print the invoice, pack the parcel, then send it to a connected courier')}
+                    subtitle={t('Approved orders being packed - print the invoice, pack the parcel, then send it to a connected courier')}
                     action={(
                         <div className="flex items-center gap-2 flex-wrap">
                             <ModuleSettingsShortcut href="/settings?group=api&tab=courier" label="Courier Settings" className="sn-btn" />

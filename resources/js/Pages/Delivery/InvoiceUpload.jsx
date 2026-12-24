@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import { Button, Card, EmptyState, Money, PageHeader, Tabs } from '@/Components/UI/DesignSystem';
 import { CopyButton, fmt, fmtInt } from '@/Pages/Orders/ui';
@@ -9,6 +9,7 @@ import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import {
     AlertCircle,
+    ArrowLeft,
     FileSpreadsheet,
     HelpCircle,
     Plus,
@@ -166,16 +167,23 @@ export default function InvoiceUpload({
     };
 
     return (
-        <AppLayout title={t('Update Courier Payment')}>
+        <AppLayout title={t('Courier Invoice Upload')}>
+            <Head title={t('Courier Invoice Upload')} />
             <div className="dlv-pg">
                 <PageHeader
                     title={t('Update Courier Payment')}
                     subtitle={t('Record COD settlements by invoice search, courier statement upload, one-line payment, or Steadfast API sync')}
                     action={(
-                        <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)}>
-                            <HelpCircle size={14} aria-hidden="true" />
-                            <span>{t('Fixing invalid lines')}</span>
-                        </Button>
+                        <>
+                            <Link href="/delivery/parcels" className="sn-btn sn-btn-sm">
+                                <ArrowLeft size={14} aria-hidden="true" />
+                                <span>{t('Courier Management')}</span>
+                            </Link>
+                            <Button variant="secondary" size="sm" onClick={() => setGuideOpen(true)}>
+                                <HelpCircle size={14} aria-hidden="true" />
+                                <span>{t('Fixing invalid lines')}</span>
+                            </Button>
+                        </>
                     )}
                 />
 

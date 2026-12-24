@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
-import { usePage } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
 import { Button, Card, EmptyState, PageHeader, StatCard, Tabs } from '@/Components/UI/DesignSystem';
 import { fmtInt } from '@/Pages/Orders/ui';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import {
+    ArrowLeft,
     Camera,
     CheckCircle2,
     ChevronLeft,
@@ -220,12 +221,17 @@ export default function Scan({ todayEvents = [] }) {
 
     return (
         <AppLayout title={t('Logistics Scanner Console')}>
+            <Head title={t('Scan To Update')} />
             <div className="dlv-pg">
                 <PageHeader
                     title={t('Logistics Scanner Console')}
                     subtitle={t('Scan order barcodes or invoices to perform high-speed state changes')}
                     action={(
                         <>
+                            <Link href="/delivery/parcels" className="sn-btn sn-btn-sm">
+                                <ArrowLeft size={14} aria-hidden="true" />
+                                <span>{t('Courier Management')}</span>
+                            </Link>
                             <Button
                                 variant="secondary"
                                 size="sm"
