@@ -226,7 +226,7 @@ function LiveDocumentPreview({ kind, sizeKey, form, shop, previewRef }) {
                                     )}
                                 </div>
                                 <div style={{ textAlign: 'right' }}>
-                                    <span style={{ display: 'inline-block', padding: '2px 7px', borderRadius: 4, background: '#18181b', color: '#fff', fontSize: 10, fontWeight: 700 }}>
+                                    <span style={{ display: 'inline-block', padding: '2px 7px', borderRadius: 4, background: '#411550', color: '#fff', fontSize: 10, fontWeight: 700 }}>
                                         STEADFAST
                                     </span>
                                     <div style={{ fontSize: 10, fontFamily: 'monospace', color: '#52525b', marginTop: 2 }}>#OB-1042</div>
@@ -246,7 +246,7 @@ function LiveDocumentPreview({ kind, sizeKey, form, shop, previewRef }) {
                             </div>
 
                             {form.label_show_cod && (
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', borderRadius: 6, background: '#18181b', color: '#fff', marginBottom: 8 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', borderRadius: 6, background: '#411550', color: '#fff', marginBottom: 8 }}>
                                     <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>{t('Cash on Delivery')}</span>
                                     <strong style={{ fontSize: 14 }}>৳1,960</strong>
                                 </div>
