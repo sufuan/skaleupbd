@@ -936,19 +936,83 @@ class InventoryController extends Controller
         return $issue;
     }
 
+    /**
+     * Validate that a remote image URL is safe to fetch server-side (SSRF guard, Q4-001).
+     * Allows only http/https to public non-private, non-reserved IP addresses.
+     */
+    public static function isSafeRemoteImageUrl(string $url): bool
+    {
+        $parts = parse_url(trim($url));
+        if (! is_array($parts)) {
+            return false;
+        }
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        if (! in_array($scheme, ['http', 'https'], true)) {
+            return false;
+        }
+        $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
+        if ($host === '' || $host === 'localhost' || str_ends_with($host, '.localhost') || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
+            return false;
+        }
+
+        // Literal IP check first
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        }
+
+        // Resolve DNS A/AAAA records and verify every resolved IP is public
+        $ips = [];
+        $v4 = @gethostbynamel($host);
+        if (is_array($v4)) {
+            $ips = array_merge($ips, $v4);
+        }
+        if (function_exists('dns_get_record')) {
+            $aaaa = @dns_get_record($host, DNS_AAAA);
+            if (is_array($aaaa)) {
+                foreach ($aaaa as $rec) {
+                    if (! empty($rec['ipv6'])) {
+                        $ips[] = $rec['ipv6'];
+                    }
+                }
+            }
+        }
+        if ($ips === []) {
+            return false;
+        }
+        foreach ($ips as $ip) {
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** Download a photo link and store it like a manual product upload. Null on any failure. */
     private function storeRemoteImage(string $url): ?string
     {
+        if (! self::isSafeRemoteImageUrl($url)) {
+            \Illuminate\Support\Facades\Log::warning('Inventory remote image blocked by SSRF guard', [
+                'url_host' => parse_url($url, PHP_URL_HOST) ?: 'invalid',
+            ]);
+
+            return null;
+        }
         try {
-            $resp = Http::timeout(15)->get($url);
+            $resp = Http::timeout(10)->withOptions(['allow_redirects' => false])->get($url);
         } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Inventory remote image download failed', [
+                'url_host' => parse_url($url, PHP_URL_HOST) ?: 'invalid',
+                'error' => $e->getMessage(),
+            ]);
+
             return null;
         }
         if (! $resp->successful()) {
             return null;
         }
         $body = $resp->body();
-        if ($body === '' || strlen($body) > 10 * 1024 * 1024) {
+        if ($body === '' || strlen($body) > 5 * 1024 * 1024) {
             return null;
         }
         $mime = strtolower(trim(explode(';', (string) $resp->header('Content-Type'))[0]));

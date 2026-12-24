@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowUpDown,
@@ -550,6 +550,7 @@ export default function Products({
 
     return (
         <AppLayout title={t('Products')}>
+            <Head title={t('Products')} />
             <div className="dlv-page inv-page">
                 <PageHeader
                     title={t('Products')}
@@ -719,8 +720,9 @@ export default function Products({
                                         disabled={!l.url}
                                         onClick={() => l.url && router.get(l.url, {}, { preserveState: true })}
                                         className={`sn-page-btn ${l.active ? 'act' : ''}`}
-                                        dangerouslySetInnerHTML={{ __html: l.label }}
-                                    />
+                                    >
+                                        {String(l.label || '').replace(/&laquo;/g, '«').replace(/&raquo;/g, '»').replace(/<[^>]*>/g, '')}
+                                    </button>
                                 ))}
                             </div>
                         </div>

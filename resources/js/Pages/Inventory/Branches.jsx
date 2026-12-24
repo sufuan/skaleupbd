@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { ArrowLeftRight, Building2, MapPin, Phone, Plus, Warehouse, X } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { confirmDialog } from '@/lib/confirm';
@@ -26,6 +26,7 @@ export default function Branches({
 
     return (
         <AppLayout title={t('Branches')}>
+            <Head title={t('Branches')} />
             <div className="dlv-page inv-page">
                 <PageHeader
                     title={t('Branches')}

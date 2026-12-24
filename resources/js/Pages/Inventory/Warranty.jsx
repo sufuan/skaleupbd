@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { Plus, Search, ShieldCheck, X } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { EmptyState, PageHeader, StatCard, Tabs } from '@/Components/UI/DesignSystem';
@@ -152,6 +152,7 @@ export default function Warranty({
 
     return (
         <AppLayout title={t('Warranty')}>
+            <Head title={t('Warranty')} />
             <div className="dlv-page inv-page">
                 <PageHeader
                     title={t('Warranty')}

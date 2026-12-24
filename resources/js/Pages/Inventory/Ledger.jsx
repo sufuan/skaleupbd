@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowDownRight,
@@ -64,6 +64,7 @@ export default function Ledger({
 
     return (
         <AppLayout title={t('Stock Ledger')}>
+            <Head title={t('Stock Ledger')} />
             <div className="dlv-page inv-page">
                 <PageHeader
                     title={t('Stock Ledger')}

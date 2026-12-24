@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowRight,
@@ -100,6 +100,7 @@ export default function Dashboard({
 
     return (
         <AppLayout title={t('Inventory Dashboard')}>
+            <Head title={t('Inventory Dashboard')} />
             <div className="dlv-page inv-page">
                 <PageHeader
                     title={t('Inventory Dashboard')}

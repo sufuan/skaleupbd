@@ -1,4 +1,4 @@
-import { Link, useForm } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
 import { ArrowLeft, CheckCircle2 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { Button, PageHeader } from '@/Components/UI/DesignSystem';
@@ -22,6 +22,7 @@ export default function AddProduct({ categories, brands, businessName, allProduc
 
     return (
         <AppLayout title={t('Add Product')}>
+            <Head title={t('Add Product')} />
             <div className="dlv-page inv-page">
                 <PageHeader
                     title={t('Add Product')}
