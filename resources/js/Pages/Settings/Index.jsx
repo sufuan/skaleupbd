@@ -1052,34 +1052,34 @@ function PbxAutoCallPanel({ m2 = null }) {
         <div className="card setx-card">
             <h3>{t('PBX & Auto Call')}</h3>
             <div className="card-sub">{t('Call setup, agents, minutes and auto confirmation calls for your shop')}</div>
+            <div className="conn-row">
+                <div style={{ flex: 1 }}>
+                    <div className="b">{t('Auto Confirmation Call')}</div>
+                    <div className="sm mut">{t('New orders trigger an automatic press-1 / press-2 confirmation call.')}</div>
+                </div>
+                <button
+                    type="button"
+                    className={`switch ${autoCallOn ? 'on' : ''}`}
+                    aria-label="Auto Confirmation Call"
+                    onClick={() => {
+                        const next = !autoCallOn;
+                        setAutoCallOn(next);
+                        router.post('/call-center/auto/toggle', { enabled: next }, { preserveScroll: true });
+                    }}
+                />
+            </div>
             {!hasCallCenterPack ? (
-                <div className="sm" role="status" style={{ padding: '14px 16px', borderRadius: 10, border: '1px solid var(--sx-border)', background: 'var(--sx-muted)' }}>
+                <div className="sm" role="status" style={{ marginTop: 12, padding: '14px 16px', borderRadius: 10, border: '1px solid var(--sx-border)', background: 'var(--sx-muted)' }}>
                     <div className="b" style={{ marginBottom: 4 }}>{t('Call Center is not included in your current package')}</div>
                     <div className="mut" style={{ marginBottom: 12 }}>{t('Upgrade to a package with PBX Call Center enabled to access the dialer, call minutes, and calling team.')}</div>
                     <Link className="btn pri" href="/billing">{t('View Packages & Upgrade')}</Link>
                 </div>
             ) : !canManageCallCenter ? (
-                <div className="sm mut" role="status">
+                <div className="sm mut" role="status" style={{ marginTop: 12 }}>
                     {t('Only the shop owner can open Call Center setup and team settings.')}
                 </div>
             ) : (
                 <>
-                    <div className="conn-row">
-                        <div style={{ flex: 1 }}>
-                            <div className="b">{t('Auto Confirmation Call')}</div>
-                            <div className="sm mut">{t('New orders trigger an automatic press-1 / press-2 confirmation call.')}</div>
-                        </div>
-                        <button
-                            type="button"
-                            className={`switch ${autoCallOn ? 'on' : ''}`}
-                            aria-label="Auto Confirmation Call"
-                            onClick={() => {
-                                const next = !autoCallOn;
-                                setAutoCallOn(next);
-                                router.post('/call-center/auto/toggle', { enabled: next }, { preserveScroll: true });
-                            }}
-                        />
-                    </div>
                     <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Center')}</div><div className="sm mut">{t('Dashboard, dial pad, minutes remaining and talked time')}</div></div><Link className="btn" href="/call-center/dashboard">{t('Open')}</Link></div>
                     <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Setup & Minutes')}</div><div className="sm mut">{t('Request call minutes from the admin and see your balance')}</div></div><Link className="btn" href="/call-center/setup">{t('Open')}</Link></div>
                     <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Calling Team')}</div><div className="sm mut">{t('The one calling staff seat for your shop')}</div></div><Link className="btn" href="/call-center/team">{t('Open')}</Link></div>
@@ -3176,7 +3176,7 @@ function PackagesSettings({ data, onGoLanding }) {
                     <div style={{ flex: 1 }}>
                         <div className="b">{t('Active packages sync directly with your public Landing Page')}</div>
                         <div className="sm mut">
-                            {t('Sellers buy points with these packs. One point is spent when an order enters. Hide a pack by setting it Off — it stops appearing to buyers and landing visitors without breaking active sellers.')}
+                            {t('Sellers buy points with these packs. One point is spent when an order enters. Hide a pack by setting it Off. It stops appearing to buyers and landing visitors without breaking active sellers.')}
                         </div>
                     </div>
                     {onGoLanding && (

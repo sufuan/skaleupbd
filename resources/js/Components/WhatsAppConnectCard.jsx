@@ -120,7 +120,7 @@ export default function WhatsAppConnectCard({ whatsappDirect }) {
 
             <div className="rule-card" style={{ marginTop: 10 }}>
                 <div className="sm">
-                    <strong>গুরুত্বপূর্ণ (Dedicated Number):</strong> এই নম্বরটি শুধু WhatsApp Cloud API-এর জন্য ব্যবহৃত হবে — ফোনের সাধারণ WhatsApp অ্যাপে ব্যবহার করা যাবে না। Meta সরাসরি আপনার WABA কার্ড থেকে টেমপ্লেট চার্জ কাটবে।
+                    <strong>গুরুত্বপূর্ণ (Dedicated Number):</strong> এই নম্বরটি শুধু WhatsApp Cloud API-এর জন্য ব্যবহৃত হবে। ফোনের সাধারণ WhatsApp অ্যাপে ব্যবহার করা যাবে না। Meta সরাসরি আপনার WABA কার্ড থেকে টেমপ্লেট চার্জ কাটবে।
                 </div>
                 <div className="sm mut" style={{ marginTop: 4 }}>
                     This number must be dedicated to the Cloud API (not used in the WhatsApp phone app). Meta bills template charges directly to your WABA payment method.

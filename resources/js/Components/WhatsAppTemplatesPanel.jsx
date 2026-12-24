@@ -150,7 +150,7 @@ export default function WhatsAppTemplatesPanel({ whatsappDirect }) {
 
             <div className="rule-card" style={{ marginTop: 10 }}>
                 <div className="sm">
-                    নতুন টেমপ্লেট Meta WhatsApp Manager-এ তৈরি করে অনুমোদন নিতে হয়, তারপর এখানে <strong>Sync Templates</strong> চাপুন। শুধু <strong>APPROVED</strong> এবং <strong>UTILITY</strong> টেমপ্লেট অর্ডার আপডেটে ব্যবহার করা যাবে — <strong>MARKETING</strong> টেমপ্লেট এআই বা অর্ডার রিপ্লাইয়ে ব্লক করা থাকে।
+                    নতুন টেমপ্লেট Meta WhatsApp Manager-এ তৈরি করে অনুমোদন নিতে হয়, তারপর এখানে <strong>Sync Templates</strong> চাপুন। শুধু <strong>APPROVED</strong> এবং <strong>UTILITY</strong> টেমপ্লেট অর্ডার আপডেটে ব্যবহার করা যাবে, <strong>MARKETING</strong> টেমপ্লেট এআই বা অর্ডার রিপ্লাইয়ে ব্লক করা থাকে।
                 </div>
                 <div className="sm mut" style={{ marginTop: 4 }}>
                     Create templates in Meta WhatsApp Manager and click Sync Templates here. Only APPROVED non-MARKETING templates can be mapped; Meta bills template messages directly to your WABA.

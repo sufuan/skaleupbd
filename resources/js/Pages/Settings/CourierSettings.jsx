@@ -479,7 +479,7 @@ export default function CourierSettings({ couriers }) {
                                         )}
                                     </span>
                                     <span className="text-[12px] text-[var(--mut)]">
-                                        {' — '}
+                                        {': '}
                                         {r.scope === 'product'
                                             ? (products.find((p) => p.id === r.product_id)?.name || r.product_id)
                                             : r.scope === 'category'

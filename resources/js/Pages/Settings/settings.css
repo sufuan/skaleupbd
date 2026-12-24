@@ -1409,4 +1409,6 @@ html.dark .setx-col {
   .setx-group { padding: 15px; }
   .setx-courier-grid { grid-template-columns: 1fr; }
   .setx-kbd { display: none; }
+  .setx-tabs { width: 100%; padding: 3px; gap: 2px; }
+  .setx-tab { padding: 6px 8px; font-size: 11.5px; }
 }
