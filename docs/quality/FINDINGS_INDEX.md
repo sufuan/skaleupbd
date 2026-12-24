@@ -2,7 +2,7 @@
 
 | ID | শিরোনাম | ধরন | গুরুত্ব | নিশ্চিততা | সময় (Effort) | ঝুঁকি (Risk) | স্ট্যাটাস |
 |---|---|---|---|---|---|---|---|
-| Q0-001 | JS unit test ফেইল: `orderHelpers.test.mjs:100` (`null !== 100`) | test-gap | P2 | VERIFIED | S | LOW | FIXED (Step 0.4d) |
+| Q0-001 | JS unit test ফেইল: `orderHelpers.test.mjs:100` (`null !== 100`) | test-gap | P2 | VERIFIED | S | LOW | FIXED (`03d3f74`) |
 | Q0-002 | `public/.htaccess` রিপোতে নেই (cPanel/Apache ডিপ্লয়মেন্ট ঝুঁকি) | maintainability | P2 | VERIFIED | S | LOW | Open |
 | Q0-003 | `app.blade.php:27`-এ বাংলা ওয়েবফন্ট নেই (শুধু Figtree) | accessibility | P1 | VERIFIED | S | LOW | Open |
 | Q0-004 | `Settings/Index.jsx` (3,834 লাইন) ও `SettingsController.php` (2,440 লাইন) অতিরিক্ত বড় | maintainability | P2 | VERIFIED | L | MEDIUM | Open |
@@ -53,5 +53,6 @@
 | Q9-001 | PHPUnit FAIL: `AiPhase3PipelineTest::test_per_conversation_cache_lock_prevents_concurrent_runs` (60.52s, `1 !== 0`) | bug | P1 | VERIFIED | M | MEDIUM | FIXED (`34d0fc0`) |
 | Q9-002 | PHPUnit FAIL: `Part2DeepScanFullCycleTest` — `/settings`-এ **১৭৩টি DB কোয়েরি** (সীমা `< 150`) | performance | P1 | VERIFIED | M | LOW | FIXED (`8319561`) |
 | Q9-003 | PHPUnit FAIL (২টি স্টেল Ads টেস্ট): `AdsAutoConnectTest:190` ও `AdsModuleTest:154` | test-gap | P2 | VERIFIED | S | LOW | FIXED (`1e2d07f`) |
+| Q6-NEW-001 | সেলার HTML রেসপন্সে Ziggy `@routes` স্ক্রিপ্ট ও `lang/*.json` ট্রান্সলেশনে `zernio` স্ট্রিং লিক (Inertia পেজ-প্রপস পরিষ্কার থাকলেও) | security / content | P2 | VERIFIED | S | LOW | Open (Step 0.5-এ ধরা পড়েছে) |
 
 *(মোট নথিভুক্ত ফাইন্ডিং: ৫১টি — **P0: 1**, **P1: 19**, **P2: 26**, **P3: 5**; **VERIFIED: 50**, **SUSPECTED: 1**)*
