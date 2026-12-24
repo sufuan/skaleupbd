@@ -48,38 +48,41 @@ export default function SmsOtpPanel({ ms }) {
 
     return (
         <div>
-            {/* Live SMS Overview Strip */}
-            <div className="setx-quick-strip" style={{ marginBottom: 16 }}>
-                <div className="setx-quick-tile is-static">
+            {/* Brand-Accented Live SMS Overview Strip */}
+            <div className="setx-quick-strip" style={{ marginBottom: 18 }}>
+                <div className="setx-quick-tile q-teal is-static">
                     <span className="setx-quick-tile-top">
                         <b>{t('SMS Balance')}</b>
-                        <Wallet size={15} color="var(--sn-acc, #411550)" aria-hidden="true" />
+                        <span className="setx-quick-badge"><Wallet size={14} aria-hidden="true" /></span>
                     </span>
                     <span className="setx-quick-val">
                         ৳{toLocaleDigits(Number(ms?.balance ?? 0).toLocaleString('en-IN'))}
                     </span>
                 </div>
-                <div className="setx-quick-tile is-static">
+                <div className="setx-quick-tile q-wa is-static">
                     <span className="setx-quick-tile-top">
                         <b>{t('SMS Provider')}</b>
-                        {isConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <MessageSquareText size={15} color="var(--mut2)" aria-hidden="true" />}
+                        <span className="setx-quick-badge">
+                            {isConnected ? <CheckCircle2 size={14} aria-hidden="true" /> : <MessageSquareText size={14} aria-hidden="true" />}
+                        </span>
                     </span>
                     <span className={`setx-quick-state ${isConnected ? 'is-ok' : ''}`}>
                         {form.data.provider === 'amarsms' ? 'Amar SMS' : 'Nishchit'} · {form.data.mode === 'live' ? t('Live') : t('Demo')}
                     </span>
                 </div>
-                <div className="setx-quick-tile is-static">
+                <div className="setx-quick-tile q-amber is-static">
                     <span className="setx-quick-tile-top">
                         <b>{t('Rate per SMS')}</b>
+                        <span className="setx-quick-badge">৳</span>
                     </span>
                     <span className="setx-quick-val">
                         ৳{toLocaleDigits(String(ms?.rate ?? 1.5))}
                     </span>
                 </div>
-                <Link href="/marketing/sms" className="setx-quick-tile" style={{ textDecoration: 'none' }}>
+                <Link href="/marketing/sms" className="setx-quick-tile q-px" style={{ textDecoration: 'none' }}>
                     <span className="setx-quick-tile-top">
                         <b>{t('SMS Campaigns')}</b>
-                        <ArrowUpRight size={15} color="var(--sn-acc, #411550)" aria-hidden="true" />
+                        <span className="setx-quick-badge"><ArrowUpRight size={14} aria-hidden="true" /></span>
                     </span>
                     <span className="setx-quick-state">{t('Open Marketing SMS')}</span>
                 </Link>

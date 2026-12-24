@@ -503,38 +503,50 @@ export default function AdsSettingsPanel({ adsConnections, pixel }) {
 
     return (
         <div>
-            {/* Quick overview strip for non-technical sellers */}
+            {/* Brand-Coded Ad & Pixel Overview Dock */}
             <div className="setx-quick-strip" role="navigation" aria-label={t('Ad connections overview')}>
-                <button type="button" className="setx-quick-tile" onClick={() => jump('settings-ads-meta-card')}>
+                <button type="button" className="setx-quick-tile q-fb" onClick={() => jump('settings-ads-meta-card')}>
                     <span className="setx-quick-tile-top">
-                        <b>Meta Ads</b>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span className="setx-quick-badge">M</span>
+                            <b>Meta Ads</b>
+                        </span>
                         {metaOn ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <CircleDashed size={15} color="var(--mut2)" aria-hidden="true" />}
                     </span>
                     <span className={`setx-quick-state ${metaOn ? 'is-ok' : ''}`}>
                         {metaOn ? (adsConnections?.meta?.name || t('Connected')) : t('Not connected')}
                     </span>
                 </button>
-                <button type="button" className="setx-quick-tile" onClick={() => jump('settings-ads-tiktok-card')}>
+                <button type="button" className="setx-quick-tile q-tt" onClick={() => jump('settings-ads-tiktok-card')}>
                     <span className="setx-quick-tile-top">
-                        <b>TikTok Ads</b>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span className="setx-quick-badge">T</span>
+                            <b>TikTok Ads</b>
+                        </span>
                         {tiktokOn ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <CircleDashed size={15} color="var(--mut2)" aria-hidden="true" />}
                     </span>
                     <span className={`setx-quick-state ${tiktokOn ? 'is-ok' : ''}`}>
                         {tiktokOn ? (adsConnections?.tiktok?.name || t('Connected')) : t('Not connected')}
                     </span>
                 </button>
-                <button type="button" className="setx-quick-tile" onClick={() => jump('settings-ads-google-card')}>
+                <button type="button" className="setx-quick-tile q-gg" onClick={() => jump('settings-ads-google-card')}>
                     <span className="setx-quick-tile-top">
-                        <b>Google Ads</b>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span className="setx-quick-badge">G</span>
+                            <b>Google Ads</b>
+                        </span>
                         {googleOn ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <CircleDashed size={15} color="var(--mut2)" aria-hidden="true" />}
                     </span>
                     <span className={`setx-quick-state ${googleOn ? 'is-ok' : ''}`}>
                         {googleOn ? (adsConnections?.google?.name || t('Connected')) : t('Not connected')}
                     </span>
                 </button>
-                <button type="button" className="setx-quick-tile" onClick={() => jump('settings-ads-pixels-section')}>
+                <button type="button" className="setx-quick-tile q-px" onClick={() => jump('settings-ads-pixels-section')}>
                     <span className="setx-quick-tile-top">
-                        <b>{t('Pixels & CAPI')}</b>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span className="setx-quick-badge">P</span>
+                            <b>{t('Pixels & CAPI')}</b>
+                        </span>
                         {pixelCount > 0 ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <CircleDashed size={15} color="var(--mut2)" aria-hidden="true" />}
                     </span>
                     <span className={`setx-quick-state ${pixelCount > 0 ? 'is-ok' : ''}`}>

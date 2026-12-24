@@ -242,19 +242,25 @@ function ReadinessRing({ pct }) {
     const circ = 2 * Math.PI * r;
     const offset = circ - (Math.min(100, Math.max(0, pct)) / 100) * circ;
     return (
-        <svg width="62" height="62" viewBox="0 0 62 62" aria-hidden="true">
-            <circle cx="31" cy="31" r={r} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="5.5" />
+        <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">
+            <defs>
+                <linearGradient id="setxRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#c084fc" />
+                    <stop offset="100%" stopColor="#34d399" />
+                </linearGradient>
+            </defs>
+            <circle cx="32" cy="32" r={r} fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="6" />
             <circle
-                cx="31"
-                cy="31"
+                cx="32"
+                cy="32"
                 r={r}
                 fill="none"
-                stroke="#ffffff"
-                strokeWidth="5.5"
+                stroke="url(#setxRingGrad)"
+                strokeWidth="6"
                 strokeLinecap="round"
                 strokeDasharray={circ}
                 strokeDashoffset={offset}
-                transform="rotate(-90 31 31)"
+                transform="rotate(-90 32 32)"
             />
         </svg>
     );
@@ -264,8 +270,23 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
     const readiness = useMemo(() => computeSetupReadiness(home), [home]);
     const ig = m2?.integrations || {};
     const [q, setQ] = useState('');
+    const searchInputRef = useRef(null);
     const searchIndex = useMemo(() => buildSettingsSearchIndex({ mode: scopeMode }), [scopeMode]);
     const results = useMemo(() => searchSettingsIndex(searchIndex, q), [searchIndex, q]);
+
+    useEffect(() => {
+        const onKey = (e) => {
+            if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+                const tag = String(document.activeElement?.tagName || '').toLowerCase();
+                if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+                    e.preventDefault();
+                    searchInputRef.current?.focus();
+                }
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, []);
 
     const couriersActive = Number(ig.couriers_active ?? 0);
     const messagingCount = Number(Boolean(ig.facebook)) + Number(Boolean(ig.whatsapp)) + Number(Boolean(ig.tiktok)) + Number(Boolean(ig.instagram));
@@ -278,9 +299,19 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
     const aiMode = ai?.autonomy?.facebook || 'draft';
     const aiModeLabel = { auto: 'Auto reply on', full_auto: 'Full auto on', draft: 'Draft only', off: 'AI off' }[aiMode] || 'Draft only';
 
+    const quickHints = [
+        ['Courier', 'api', 'courier'],
+        ['WhatsApp', 'api', 'channels'],
+        ['Meta Ads', 'api', 'ads'],
+        ['bKash', 'gateway', null],
+        ['SMS & OTP', 'api', 'sms'],
+        ['AI Reply', 'ai', 'ailvl'],
+    ];
+
     const connectTiles = [
         {
             key: 'courier',
+            tone: 't-courier',
             label: 'Courier',
             Icon: Truck,
             ok: couriersActive > 0,
@@ -291,6 +322,7 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         },
         {
             key: 'channels',
+            tone: 't-messaging',
             label: 'Messaging',
             Icon: MessageSquare,
             ok: messagingCount > 0,
@@ -301,6 +333,7 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         },
         {
             key: 'website',
+            tone: 't-website',
             label: 'Website',
             Icon: Globe,
             ok: websiteOn,
@@ -311,6 +344,7 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         },
         {
             key: 'ads',
+            tone: 't-ads',
             label: 'Ads & Pixel',
             Icon: Megaphone,
             ok: adsCount > 0 || pixelCount > 0,
@@ -323,6 +357,7 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         },
         {
             key: 'sms',
+            tone: 't-sms',
             label: 'SMS and OTP',
             Icon: MessageSquareText,
             ok: smsOn,
@@ -338,16 +373,21 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
     const controlCards = [
         {
             id: 'gateway',
+            tone: 'c-pink',
+            wide: true,
             label: 'Payment Gateway',
-            desc: 'Your bKash, Nagad, Rocket & SSLCommerz advance numbers.',
+            desc: 'Your bKash, Nagad, Rocket & SSLCommerz advance numbers customers pay to.',
             status: gatewayOn ? t('Connected') : t('Not configured'),
             ok: gatewayOn,
+            chips: ['bKash', 'Nagad', 'Rocket', 'SSL'],
             Icon: CreditCard,
             gid: 'gateway',
             tid: null,
         },
         {
             id: 'pbx',
+            tone: 'c-indigo',
+            wide: false,
             label: 'PBX & Auto Call',
             desc: 'Dialer, call minutes, auto confirmation calls & calling seat.',
             status: hasCallPack ? t('Included in plan') : t('Upgrade to enable'),
@@ -358,9 +398,11 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         },
         {
             id: 'business',
+            tone: 'c-emerald',
+            wide: false,
             label: 'Business Profile',
             desc: 'Shop identity, invoice prefix, default Dhaka & outside delivery fees.',
-            status: m2?.business?.name ? `${m2.business.name} · ${m2.business.invoice_slug || 'OB'}` : t('Incomplete'),
+            status: m2?.business?.name ? `${m2.business.invoice_slug || 'OB'} · ${t('Active')}` : t('Incomplete'),
             ok: Boolean(m2?.business?.name),
             Icon: Building2,
             gid: 'business',
@@ -368,16 +410,21 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         },
         {
             id: 'ai',
+            tone: 'c-violet',
+            wide: true,
             label: 'AI & Auto Reply',
-            desc: 'Reply automation, rule brain, negotiation floor & shop knowledge.',
+            desc: 'Control automated replies, rule brain, negotiation floor & shop knowledge across every inbox channel.',
             status: t(aiModeLabel),
             ok: aiMode === 'auto' || aiMode === 'full_auto',
+            chips: [t('Training'), t('Rule Brain'), t('Negotiation')],
             Icon: Bot,
             gid: 'ai',
             tid: 'training',
         },
         {
             id: 'templates',
+            tone: 'c-amber',
+            wide: false,
             label: 'Templates',
             desc: 'Invoice paper sizes, packing stickers, labels & order messages.',
             status: (m2?.templates?.invoice_template || 'A4').toUpperCase(),
@@ -388,6 +435,8 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         },
         ...(staffRoles?.can_manage ? [{
             id: 'staff',
+            tone: 'c-sky',
+            wide: false,
             label: 'Staff & Roles',
             desc: 'Team logins, custom roles and page-level access permissions.',
             status: t('Manage team'),
@@ -398,6 +447,8 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         }] : []),
         {
             id: 'merchant',
+            tone: 'c-emerald',
+            wide: false,
             label: 'Merchant Profile',
             desc: 'Trade licence, TIN and bank payout account details.',
             status: m2?.merchant?.bank_account_name ? t('Saved') : t('Optional'),
@@ -408,6 +459,8 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         },
         {
             id: 'security',
+            tone: 'c-slate',
+            wide: false,
             label: 'Security & Records',
             desc: 'Login devices, deletion history, archive & shop switches.',
             status: t('Manage'),
@@ -420,66 +473,92 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
 
     return (
         <>
+            {/* Command Spotlight Search Launcher */}
             <div className="setx-search">
-                <div className="setx-search-wrap">
-                    <Search size={17} className="setx-search-ic" aria-hidden="true" />
-                    <input
-                        className="inp"
-                        placeholder={t('Search any setting — courier, whatsapp, meta ads, pixel, bkash, sms, invoice...')}
-                        value={q}
-                        onChange={(e) => setQ(e.target.value)}
-                    />
-                    {q && (
-                        <button type="button" className="setx-search-clear" aria-label={t('Clear search')} onClick={() => setQ('')}>
-                            <X size={15} aria-hidden="true" />
-                        </button>
-                    )}
+                <div className="setx-search-shell">
+                    <div className="setx-search-wrap">
+                        <Search size={18} className="setx-search-ic" aria-hidden="true" />
+                        <input
+                            ref={searchInputRef}
+                            className="inp"
+                            placeholder={t('Jump to any setting — courier, whatsapp, meta ads, pixel, bkash, sms, invoice...')}
+                            value={q}
+                            onChange={(e) => setQ(e.target.value)}
+                        />
+                        {q ? (
+                            <button type="button" className="setx-search-clear" aria-label={t('Clear search')} onClick={() => setQ('')}>
+                                <X size={15} aria-hidden="true" />
+                            </button>
+                        ) : (
+                            <span className="setx-kbd" aria-hidden="true">/</span>
+                        )}
+                    </div>
+                    <div className="setx-search-hints">
+                        <span className="setx-search-hint-lbl">{t('Quick jump')}:</span>
+                        {quickHints.map(([lbl, gid, tid]) => (
+                            <button key={lbl} type="button" className="setx-hint-chip" onClick={() => onGo(gid, tid)}>
+                                {t(lbl)}
+                            </button>
+                        ))}
+                    </div>
                 </div>
                 {results.length > 0 && (
                     <div className="setx-results">
-                        {results.map((item) => (
-                            <button
-                                key={`${item.gid}-${item.tid}-${item.label}`}
-                                type="button"
-                                className="setx-result"
-                                onClick={() => { setQ(''); onGo(item.gid, item.tid, item.targetId || null); }}
-                            >
-                                <b>{t(item.label)}</b>
-                                <span>{t(item.groupLabel)}</span>
-                            </button>
-                        ))}
+                        {results.map((item) => {
+                            const Icon = NAV_ICONS[item.tid || item.gid] || SettingsIcon;
+                            return (
+                                <button
+                                    key={`${item.gid}-${item.tid}-${item.label}`}
+                                    type="button"
+                                    className="setx-result"
+                                    onClick={() => { setQ(''); onGo(item.gid, item.tid, item.targetId || null); }}
+                                >
+                                    <span className="setx-result-ic"><Icon size={15} aria-hidden="true" /></span>
+                                    <b>{t(item.label)}</b>
+                                    <span className="setx-result-meta">
+                                        <span>{t(item.groupLabel)}</span>
+                                        <ArrowUpRight size={13} aria-hidden="true" />
+                                    </span>
+                                </button>
+                            );
+                        })}
                     </div>
                 )}
             </div>
 
+            {/* Aurora Mesh Studio Hero */}
             <div className="setx-hero-card">
                 <div className="setx-hero-main">
                     <div className="setx-hero-eyebrow">
-                        <LayoutGrid size={13} aria-hidden="true" />
+                        <span className="setx-pulse-dot" aria-hidden="true" />
                         <span>{t('Dynamic Control Center')}</span>
                     </div>
                     <h2>
                         {readiness.pct === 100
-                            ? t('Your shop setup is complete')
+                            ? t('Your shop studio is live & ready')
                             : `${toLocaleDigits(readiness.done)} ${t('of')} ${toLocaleDigits(readiness.total)} ${t('setup steps done')}`}
                     </h2>
                     <p>
                         {readiness.nextStep
                             ? `${t('Recommended next')}: ${t(readiness.nextStep.label)}`
-                            : t('All core connections, delivery rules, payment numbers and AI controls are ready.')}
+                            : t('Couriers, messaging channels, ad pixels, payment numbers and AI controls are unified in one command center.')}
                     </p>
                     <div className="setx-hero-stats">
-                        <button type="button" className="setx-hero-chip is-btn" onClick={() => onGo('api', 'courier')}>
-                            <Plug size={13} aria-hidden="true" />
+                        <button type="button" className="setx-hero-chip" onClick={() => onGo('api', 'courier')}>
+                            <Plug size={14} aria-hidden="true" />
                             <span>{t('Connect Accounts')}</span>
                         </button>
-                        <button type="button" className="setx-hero-chip is-btn" onClick={() => onGo('gateway', null)}>
-                            <CreditCard size={13} aria-hidden="true" />
+                        <button type="button" className="setx-hero-chip" onClick={() => onGo('gateway', null)}>
+                            <CreditCard size={14} aria-hidden="true" />
                             <span>{t('Payment Gateway')}</span>
                         </button>
-                        <button type="button" className="setx-hero-chip is-btn" onClick={() => onGo('pbx', null)}>
-                            <PhoneCall size={13} aria-hidden="true" />
+                        <button type="button" className="setx-hero-chip" onClick={() => onGo('pbx', null)}>
+                            <PhoneCall size={14} aria-hidden="true" />
                             <span>{t('PBX & Auto Call')}</span>
+                        </button>
+                        <button type="button" className="setx-hero-chip" onClick={() => onGo('ai', 'training')}>
+                            <Bot size={14} aria-hidden="true" />
+                            <span>{t('AI & Auto Reply')}</span>
                         </button>
                     </div>
                 </div>
@@ -488,7 +567,7 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
                         <ReadinessRing pct={readiness.pct} />
                         <div>
                             <div className="setx-ring-pct">{toLocaleDigits(readiness.pct)}%</div>
-                            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.82)' }}>{t('Configured')}</div>
+                            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.78)', marginTop: 2 }}>{t('Configured')}</div>
                         </div>
                     </div>
                     {readiness.nextStep && SETUP_TARGETS[readiness.nextStep.label] && (
@@ -500,54 +579,76 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
                 </div>
             </div>
 
-            {/* Live Connect Accounts Hub — 5 Unified Tabs Directly Controllable from Dashboard */}
-            <div className="card setx-card" style={{ marginBottom: 16 }}>
-                <div className="setx-check-head" style={{ marginBottom: 12 }}>
+            {/* Brand-Tinted 5-Tile Connect Accounts Bento Dock */}
+            <div style={{ marginBottom: 20 }}>
+                <div className="setx-bento-section-head">
                     <div>
-                        <h3 style={{ margin: 0 }}>{t('Connect Accounts')}</h3>
+                        <h3>{t('Connect Accounts')}</h3>
                         <div className="sm mut">{t('One place for couriers, messaging, website, ad accounts, pixels and SMS')}</div>
                     </div>
-                    <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => onGo('api', 'courier')}>
+                    <button type="button" className="btn" onClick={() => onGo('api', 'courier')}>
                         <span>{t('Open All Connections')}</span>
                         <ArrowUpRight size={14} aria-hidden="true" />
                     </button>
                 </div>
                 <div className="setx-connect-grid">
-                    {connectTiles.map(({ key, label, Icon, ok, status, sub, gid, tid }) => (
+                    {connectTiles.map(({ key, tone, label, Icon, ok, status, sub, gid, tid }) => (
                         <button
                             key={key}
                             type="button"
-                            className={`setx-connect-tile ${ok ? 'is-live' : ''}`}
+                            className={`setx-connect-tile ${tone} ${ok ? 'is-live' : ''}`}
                             onClick={() => onGo(gid, tid)}
                         >
                             <div className="setx-connect-tile-head">
-                                <span className="setx-group-ic" style={{ marginBottom: 0 }}>
-                                    <Icon size={16} aria-hidden="true" />
+                                <span className="setx-medallion">
+                                    <Icon size={18} aria-hidden="true" />
                                 </span>
                                 <span className={`setx-status-dot ${ok ? 'is-ok' : ''}`}>{status}</span>
                             </div>
-                            <div className="setx-connect-tile-title">{t(label)}</div>
+                            <div className="setx-connect-tile-title">
+                                <span>{t(label)}</span>
+                                <ArrowUpRight size={14} className="setx-connect-tile-arrow" aria-hidden="true" />
+                            </div>
                             <div className="setx-connect-tile-sub">{sub}</div>
                         </button>
                     ))}
                 </div>
             </div>
 
-            {/* All-in-One Control Center Grid */}
-            <div className="setx-grid" style={{ marginTop: 0, marginBottom: 16 }}>
-                {controlCards.map(({ id, label, desc, status, ok, Icon, gid, tid }) => (
-                    <button key={id} type="button" className="setx-group" onClick={() => onGo(gid, tid)}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8, marginBottom: 10 }}>
-                            <div className="setx-group-ic" style={{ marginBottom: 0 }}><Icon size={17} aria-hidden="true" /></div>
-                            <span className={`setx-status-dot ${ok ? 'is-ok' : ''}`}>{status}</span>
-                        </div>
-                        <h3>{t(label)}</h3>
-                        <p>{t(desc)}</p>
-                    </button>
-                ))}
+            {/* Asymmetric Bento Control Matrix */}
+            <div style={{ marginBottom: 20 }}>
+                <div className="setx-bento-section-head">
+                    <div>
+                        <h3>{t('Shop Controls & Automation')}</h3>
+                        <div className="sm mut">{t('Direct access to payments, call center, AI automation, templates and team')}</div>
+                    </div>
+                </div>
+                <div className="setx-grid" style={{ marginTop: 0 }}>
+                    {controlCards.map(({ id, tone, wide, label, desc, status, ok, chips, Icon, gid, tid }) => (
+                        <button key={id} type="button" className={`setx-group ${tone} ${wide ? 'is-wide' : ''}`} onClick={() => onGo(gid, tid)}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8, marginBottom: 12 }}>
+                                <div className="setx-group-ic" style={{ marginBottom: 0 }}><Icon size={19} aria-hidden="true" /></div>
+                                <span className={`setx-status-dot ${ok ? 'is-ok' : ''}`}>{status}</span>
+                            </div>
+                            <h3>{t(label)}</h3>
+                            <p>{t(desc)}</p>
+                            <div className="setx-group-foot">
+                                {chips ? (
+                                    <span className="setx-brand-dots">
+                                        {chips.map((c) => <span key={c} className="setx-brand-dot">{c}</span>)}
+                                    </span>
+                                ) : <span />}
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                    <span>{t('Open')}</span>
+                                    <ArrowUpRight size={14} aria-hidden="true" />
+                                </span>
+                            </div>
+                        </button>
+                    ))}
+                </div>
             </div>
 
-            {/* Guided Setup Checklist */}
+            {/* Interactive Setup Checklist */}
             <div className="card setx-card">
                 <div className="setx-check-head">
                     <h3>{t('Your shop setup')}</h3>
@@ -555,9 +656,12 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
                         {toLocaleDigits(readiness.done)} {t('of')} {toLocaleDigits(readiness.total)} {t('done')}
                     </span>
                 </div>
-                <div style={{ marginTop: 10 }}>
+                <div className="setx-progress-bar" aria-hidden="true">
+                    <div className="setx-progress-fill" style={{ width: `${readiness.pct}%` }} />
+                </div>
+                <div className="setx-check-grid">
                     {readiness.checks.map((c) => (
-                        <div className="setx-check" key={c.label}>
+                        <div className={`setx-check ${c.done ? 'is-done' : ''}`} key={c.label}>
                             {c.done
                                 ? <CheckCircle2 size={18} color="#16A34A" aria-hidden="true" />
                                 : <Circle size={17} color="#D97706" aria-hidden="true" />}
@@ -1094,50 +1198,62 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
 
     return (
         <>
-            {/* Quick 4-Channel Status Overview Strip */}
+            {/* Brand-Coded 4-Channel Status Dock */}
             <div className="setx-quick-strip" role="navigation" aria-label={t('Messaging channels overview')}>
-                <button type="button" className="setx-quick-tile" onClick={() => scrollToEl(fbOauthOn ? 'seller-messenger-connect-card' : 'seller-manual-facebook-wrap')}>
+                <button type="button" className="setx-quick-tile q-fb" onClick={() => scrollToEl(fbOauthOn ? 'seller-messenger-connect-card' : 'seller-manual-facebook-wrap')}>
                     <span className="setx-quick-tile-top">
-                        <b>Facebook Messenger</b>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span className="setx-quick-badge">M</span>
+                            <b>Facebook Messenger</b>
+                        </span>
                         {fbConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <Circle size={14} color="var(--mut2)" aria-hidden="true" />}
                     </span>
                     <span className={`setx-quick-state ${fbConnected ? 'is-ok' : ''}`}>
                         {fbConnected ? t('Connected') : t('1-click setup')}
                     </span>
                 </button>
-                <button type="button" className="setx-quick-tile" onClick={() => scrollToEl('seller-whatsapp-wrap')}>
+                <button type="button" className="setx-quick-tile q-wa" onClick={() => scrollToEl('seller-whatsapp-wrap')}>
                     <span className="setx-quick-tile-top">
-                        <b>WhatsApp Direct</b>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span className="setx-quick-badge">W</span>
+                            <b>WhatsApp Direct</b>
+                        </span>
                         {waConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <Circle size={14} color="var(--mut2)" aria-hidden="true" />}
                     </span>
                     <span className={`setx-quick-state ${waConnected ? 'is-ok' : ''}`}>
                         {waConnected ? t('Connected') : t('Guided setup')}
                     </span>
                 </button>
-                <button type="button" className="setx-quick-tile" onClick={() => scrollToEl('seller-tiktok-wrap')}>
+                <button type="button" className="setx-quick-tile q-tt" onClick={() => scrollToEl('seller-tiktok-wrap')}>
                     <span className="setx-quick-tile-top">
-                        <b>TikTok</b>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span className="setx-quick-badge">T</span>
+                            <b>TikTok</b>
+                        </span>
                         {ttConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <Circle size={14} color="var(--mut2)" aria-hidden="true" />}
                     </span>
                     <span className={`setx-quick-state ${ttConnected ? 'is-ok' : ''}`}>
                         {ttConnected ? t('Connected') : t('Optional')}
                     </span>
                 </button>
-                <button type="button" className="setx-quick-tile" onClick={() => scrollToEl('seller-instagram-wrap')}>
+                <button type="button" className="setx-quick-tile q-ig" onClick={() => scrollToEl('seller-instagram-wrap')}>
                     <span className="setx-quick-tile-top">
-                        <b>Instagram</b>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span className="setx-quick-badge">I</span>
+                            <b>Instagram</b>
+                        </span>
                         <Circle size={14} color="var(--mut2)" aria-hidden="true" />
                     </span>
                     <span className="setx-quick-state">{t('Coming soon')}</span>
                 </button>
             </div>
 
-            {/* Easy Non-Technical Setup Banner (shown when main channels aren't connected yet) */}
+            {/* Easy Non-Technical 3-Step Visual Setup Banner */}
             {(!fbConnected || !waConnected) && (
                 <div className="setx-easy-banner" role="region" aria-label={t('Quick setup guide')}>
                     <div className="setx-easy-banner-head">
                         <div>
-                            <div className="b">{t('Easy Messaging Setup — No Coding Needed')}</div>
+                            <div className="b" style={{ fontSize: 15 }}>{t('Easy Messaging Setup — No Coding Needed')}</div>
                             <div className="sm mut">
                                 {t('Connect your Facebook Page in one click or follow our step-by-step WhatsApp guide. All customer messages arrive directly in your Inbox.')}
                             </div>
@@ -1146,6 +1262,11 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
                             <Link href="/help/facebook-setup" className="btn">{t('Facebook Guide')}</Link>
                             <Link href="/help/whatsapp-setup" className="btn">{t('WhatsApp Guide')}</Link>
                         </div>
+                    </div>
+                    <div className="setx-easy-steps">
+                        <div className="setx-easy-step"><span className="setx-step-num">1</span><span>{t('Pick your channel below')}</span></div>
+                        <div className="setx-easy-step"><span className="setx-step-num">2</span><span>{t('Authorize in one click or guided check')}</span></div>
+                        <div className="setx-easy-step"><span className="setx-step-num">3</span><span>{t('Messages & AI replies start instantly')}</span></div>
                     </div>
                 </div>
             )}
@@ -3053,7 +3174,7 @@ export default function SettingsIndex({
                                     className="setx-col-item"
                                     onClick={() => { setColQ(''); go(item.gid, item.tid, item.targetId || null); if (closeDrawerOnPick) setMobileDrawerOpen(false); }}
                                 >
-                                    <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                                    <span className="setx-col-ic"><Icon size={15} aria-hidden="true" /></span>
                                     <span style={{ flex: 1, minWidth: 0 }}>
                                         <span style={{ display: 'block' }}>{t(item.label)}</span>
                                         <span className="setx-col-sub">{t(item.groupLabel)}</span>
@@ -3081,11 +3202,12 @@ export default function SettingsIndex({
                                 className={`setx-col-item ${isActive ? 'act' : ''}`}
                                 onClick={() => { go(gid, tid); if (closeDrawerOnPick) setMobileDrawerOpen(false); }}
                             >
-                                <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                                <span className="setx-col-ic"><Icon size={15} aria-hidden="true" /></span>
                                 <span style={{ flex: 1, minWidth: 0 }}>
                                     <span style={{ display: 'block' }}>{t(label)}</span>
                                     {sub && <span className="setx-col-sub">{t(sub)}</span>}
                                 </span>
+                                {id === 'api' && <span className="setx-col-badge">{toLocaleDigits(5)}</span>}
                                 <ChevronRight className="setx-chev" size={17} aria-hidden="true" />
                             </button>
                         );
@@ -3095,12 +3217,21 @@ export default function SettingsIndex({
 
             <div className="setx-col-foot">
                 <Link className="setx-col-item" href="/support" onClick={() => closeDrawerOnPick && setMobileDrawerOpen(false)}>
-                    <LifeBuoy size={16} aria-hidden="true" />
+                    <span className="setx-col-ic"><LifeBuoy size={15} aria-hidden="true" /></span>
                     <span>{t('Help & Support')}</span>
                 </Link>
             </div>
         </>
     );
+
+    const igState = m2?.integrations || {};
+    const tabLiveMap = {
+        courier: Number(igState.couriers_active ?? 0) > 0,
+        channels: Boolean(igState.facebook || igState.whatsapp || igState.tiktok || igState.instagram),
+        website: Boolean((igState.woo && igState.woo.status === 'active') || igState.api_key),
+        ads: Boolean(igState.ads_meta || igState.ads_tiktok || igState.ads_google || Number(igState.pixel_count ?? 0) > 0),
+        sms: Boolean(igState.sms_has_key),
+    };
 
     const visibleTabs = g.tabs.length > 0
         ? (scope.mode === 'platform_admin' && group === 'api'
@@ -3174,6 +3305,7 @@ export default function SettingsIndex({
                 {mobileDrawerOpen && (
                     <div className="setx-m-drawer-backdrop" onClick={() => setMobileDrawerOpen(false)}>
                         <div className="setx-m-drawer" role="dialog" aria-modal="true" aria-label={t('Settings menu')} onClick={(e) => e.stopPropagation()}>
+                            <div className="setx-m-grab" aria-hidden="true" />
                             <div className="setx-m-drawer-head">
                                 <strong>{scope.mode === 'platform_admin' ? t('Admin Settings') : t('Settings')}</strong>
                                 <button type="button" className="setx-m-drawer-close" aria-label={t('Close')} onClick={() => setMobileDrawerOpen(false)}>
@@ -3187,36 +3319,56 @@ export default function SettingsIndex({
                     </div>
                 )}
 
-                {/* Desktop Sticky Sub-Sidebar (>=1025px) */}
+                {/* Desktop Sticky Studio Sub-Sidebar (>=1025px) */}
                 <aside className="setx-col" aria-label={t('Settings sections')}>
-                    <h2>{scope.mode === 'platform_admin' ? t('Admin Settings') : t('Settings')}</h2>
+                    <div className="setx-col-brand">
+                        <span className="setx-col-brand-mark" aria-hidden="true">
+                            <Sparkles size={15} />
+                        </span>
+                        <div>
+                            <h2>{scope.mode === 'platform_admin' ? t('Admin Settings') : t('Settings')}</h2>
+                            <small>{scope.mode === 'platform_admin' ? t('Platform Studio') : t('Shop Studio')}</small>
+                        </div>
+                    </div>
                     {renderNavList(false)}
                 </aside>
 
                 <div className="setx-body">
                     <div className="setx-head">
-                        <h1>{scope.mode === 'platform_admin' && group === 'home' ? t('Platform Control Studio') : t(g.label)}</h1>
-                        {GROUP_SUB[group] && (
-                            <p>{scope.mode === 'platform_admin' && group === 'home'
-                                ? t('Manage site name, logo, dynamic landing page, packages, manual payment numbers, SMS/OTP and platform services.')
-                                : t(GROUP_SUB[group])}</p>
-                        )}
+                        <div>
+                            <div className="setx-head-eyebrow">
+                                <ActiveNavIcon size={12} aria-hidden="true" />
+                                <span>{scope.mode === 'platform_admin' ? t('Admin Studio') : t('Settings Studio')}</span>
+                            </div>
+                            <h1>{scope.mode === 'platform_admin' && group === 'home' ? t('Platform Control Studio') : t(g.label)}</h1>
+                            {GROUP_SUB[group] && (
+                                <p>{scope.mode === 'platform_admin' && group === 'home'
+                                    ? t('Manage site name, logo, dynamic landing page, packages, manual payment numbers, SMS/OTP and platform services.')
+                                    : t(GROUP_SUB[group])}</p>
+                            )}
+                        </div>
                     </div>
 
                     {visibleTabs.length > 1 && (
                         <div className="setx-tabs" role="tablist">
-                            {visibleTabs.map(([id, label]) => (
-                                <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={tab === id}
-                                    key={id}
-                                    className={`setx-tab ${tab === id ? 'act' : ''}`}
-                                    onClick={() => setTab(id)}
-                                >
-                                    {t(label)}
-                                </button>
-                            ))}
+                            {visibleTabs.map(([id, label]) => {
+                                const TabIcon = NAV_ICONS[id] || null;
+                                const isLive = Boolean(tabLiveMap[id]);
+                                return (
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={tab === id}
+                                        key={id}
+                                        className={`setx-tab ${tab === id ? 'act' : ''}`}
+                                        onClick={() => setTab(id)}
+                                    >
+                                        {TabIcon && <TabIcon size={15} aria-hidden="true" />}
+                                        <span>{t(label)}</span>
+                                        {isLive && <span className="setx-tab-dot" aria-hidden="true" />}
+                                    </button>
+                                );
+                            })}
                         </div>
                     )}
 
