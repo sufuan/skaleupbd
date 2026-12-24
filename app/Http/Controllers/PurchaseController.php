@@ -62,8 +62,8 @@ class PurchaseController extends Controller
 
     private function supplierOptions(int $biz): array
     {
-        return Supplier::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'phone'])
-            ->map(fn (Supplier $s) => ['id' => $s->id, 'name' => $s->name, 'phone' => $s->phone])->all();
+        return Supplier::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'phone', 'address'])
+            ->map(fn (Supplier $s) => ['id' => $s->id, 'name' => $s->name, 'phone' => $s->phone, 'address' => $s->address])->all();
     }
 
     // ---------- Purchase Dashboard ----------

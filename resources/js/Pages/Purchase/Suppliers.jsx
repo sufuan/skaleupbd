@@ -109,10 +109,11 @@ export default function Suppliers({
     ];
 
     return (
-        <AppLayout>
+        <AppLayout title={t('Suppliers')}>
             <Head title={t('Suppliers')} />
-            <div className="dlv-page pur-page">
+            <div className="pur-sh-page">
                 <PageHead title={t('Suppliers')} subtitle={t('Manage vendor ledgers, payment terms, overdue balances, and reorder triggers')}>
+                    <Link href="/purchases/create" className="sn-btn">{t('New Purchase')}</Link>
                     <button type="button" className="sn-btn sn-btn-pri" onClick={() => setFormFor(null)}>
                         <Plus size={14} aria-hidden="true" />
                         <span>{t('Add Supplier')}</span>

@@ -1,11 +1,11 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
-import { Plus, Receipt, Search, Zap } from 'lucide-react';
+import { Plus, Printer, Receipt, Search, Zap } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { confirmDialog } from '@/lib/confirm';
-import { EmptyState, Tabs } from '@/Components/UI/DesignSystem';
-import { PageHead, PayModal, dhakaToday, fmt, fmtDate } from './shared';
+import { EmptyState } from '@/Components/UI/DesignSystem';
+import { PageHead, PayModal, PaymentStatusPill, dhakaToday, fmt, fmtDate } from './shared';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 
@@ -23,9 +23,9 @@ export default function Index({
     const go = (patch) => router.get('/purchases', { tab, q: q || undefined, ...patch }, { preserveState: true, replace: true });
 
     const TABS = [
-        { key: 'all', label: t('All'), count: counts.all || 0 },
-        { key: 'receive', label: t('To receive'), count: counts.receive || 0 },
-        { key: 'pay', label: `${t('To pay')} (${fmt(counts.payDue || 0)})`, count: counts.pay || 0 },
+        { key: 'all', label: t('All Bills'), count: counts.all || 0 },
+        { key: 'receive', label: t('To Receive'), count: counts.receive || 0 },
+        { key: 'pay', label: `${t('Unpaid / Due')} (${fmt(counts.payDue || 0)})`, count: counts.pay || 0 },
         { key: 'quick', label: t('Quick Stock'), count: counts.quick || 0 },
     ];
 
@@ -36,14 +36,14 @@ export default function Index({
     };
 
     return (
-        <AppLayout>
+        <AppLayout title={t('Purchase List')}>
             <Head title={t('Purchase List')} />
-            <div className="dlv-page pur-page">
+            <div className="pur-sh-page">
                 <PageHead
-                    title={t('Purchase List')}
-                    subtitle={t('Track purchase bills, partial deliveries, supplier dues, and quick stock additions')}
+                    title={t('Purchases')}
+                    subtitle={t('Track supplier bills, payment status, stock receipts, and printable purchase invoices')}
                 >
-                    <ModuleSettingsShortcut href="/settings?group=calls" label="Voucher Settings" className="sn-btn" />
+                    <ModuleSettingsShortcut href="/settings?group=templates" label="Voucher Template" className="sn-btn" />
                     <Link href="/purchases/quick" className="sn-btn">
                         <Zap size={14} aria-hidden="true" />
                         <span>{t('Quick Stock')}</span>
@@ -54,19 +54,33 @@ export default function Index({
                     </Link>
                 </PageHead>
 
-                <Tabs
-                    items={TABS}
-                    active={tab}
-                    onChange={(k) => go({ tab: k, page: undefined })}
-                />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="pur-sh-tabs" role="tablist" aria-label={t('Purchase views')}>
+                        {TABS.map((item) => (
+                            <button
+                                key={item.key}
+                                type="button"
+                                role="tab"
+                                aria-selected={tab === item.key}
+                                className={`pur-sh-tab ${tab === item.key ? 'is-act' : ''}`}
+                                onClick={() => go({ tab: item.key, page: undefined })}
+                            >
+                                <span>{item.label}</span>
+                                <span className="pur-sh-tab-cnt sn-num">{toLocaleDigits(item.count)}</span>
+                            </button>
+                        ))}
+                    </div>
 
-                <div className="ord-toolbar">
-                    <form className="flex flex-wrap items-center gap-2 flex-1" onSubmit={(e) => { e.preventDefault(); go({ q: search || undefined, page: undefined }); }}>
-                        <div className="ord-search-wrap">
-                            <Search size={15} className="ord-search-ic" aria-hidden="true" />
+                    <form
+                        className="flex items-center gap-2"
+                        style={{ minWidth: 260, flex: '0 1 360px' }}
+                        onSubmit={(e) => { e.preventDefault(); go({ q: search || undefined, page: undefined }); }}
+                    >
+                        <div className="pur-sh-search-box">
+                            <Search size={14} className="pur-sh-search-ic" aria-hidden="true" />
                             <input
-                                className="sn-input ord-search-inp"
-                                placeholder={t('Search supplier, product or SKU')}
+                                className="pur-sh-search-inp"
+                                placeholder={t('Search supplier, product, or SKU...')}
                                 aria-label={t('Search purchases')}
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
@@ -78,22 +92,22 @@ export default function Index({
 
                 {tab === 'receive' ? (
                     lineRows.length === 0 ? (
-                        <div className="sn-card p-6">
+                        <div className="pur-sh-card p-8">
                             <EmptyState icon={Receipt} title={t('Nothing waiting to be received.')} description={t('All ordered stock lines have been received into inventory.')} />
                         </div>
                     ) : (
                         <>
-                            <div className="ord-desk-wrap sn-card p-0 overflow-hidden">
+                            <div className="ord-desk-wrap pur-sh-card">
                                 <div className="sn-table-wrap">
                                     <table className="sn-table">
                                         <thead>
                                             <tr>
-                                                <th>{t('Ordered on')}</th>
+                                                <th>{t('Ordered On')}</th>
                                                 <th>{t('Supplier')}</th>
-                                                <th>{t('Items')}</th>
+                                                <th>{t('Item')}</th>
                                                 <th>{t('Ordered')}</th>
                                                 <th>{t('Received')}</th>
-                                                <th>{t('Damaged / missing')}</th>
+                                                <th>{t('Damaged')}</th>
                                                 <th>{t('Left')}</th>
                                                 <th>{t('Status')}</th>
                                                 <th>{t('Actions')}</th>
@@ -103,18 +117,18 @@ export default function Index({
                                             {lineRows.map((r) => (
                                                 <tr key={r.item_id}>
                                                     <td>
-                                                        <div className="font-medium">{fmtDate(r.ordered_on)}</div>
-                                                        <div className="text-xs" style={{ color: 'var(--mut)' }}>
+                                                        <div className="font-medium text-xs">{fmtDate(r.ordered_on)}</div>
+                                                        <div className="text-[11px]" style={{ color: 'var(--mut)' }}>
                                                             {t('Waiting')} {toLocaleDigits(r.waiting_days)} {r.waiting_days === 1 ? t('day') : t('days')}
                                                         </div>
                                                     </td>
-                                                    <td className="font-bold">{r.quick ? t('Quick Stock Increase') : r.supplier}</td>
-                                                    <td className="font-medium">{r.product}</td>
+                                                    <td className="font-semibold text-[13px]">{r.quick ? t('Quick Stock Increase') : r.supplier}</td>
+                                                    <td className="text-[13px]">{r.product}</td>
                                                     <td className="sn-num">{toLocaleDigits(r.ordered)}</td>
                                                     <td className="sn-num">{toLocaleDigits(r.received)}</td>
-                                                    <td className="sn-num" style={{ color: r.damaged > 0 ? 'var(--bad)' : 'var(--mut)' }}>{toLocaleDigits(r.damaged)}</td>
-                                                    <td className="sn-num font-extrabold" style={{ color: 'var(--sn-acc)' }}>{toLocaleDigits(r.left)}</td>
-                                                    <td><span className="sn-badge warn">{t(r.status)}</span></td>
+                                                    <td className="sn-num" style={{ color: r.damaged > 0 ? '#be123c' : 'var(--mut)' }}>{toLocaleDigits(r.damaged)}</td>
+                                                    <td className="sn-num font-bold" style={{ color: '#411550' }}>{toLocaleDigits(r.left)}</td>
+                                                    <td><span className="pur-sh-pill is-partial">{t(r.status)}</span></td>
                                                     <td>
                                                         <Link href={`/purchases/${r.purchase_id}/receive`} className="sn-btn sm pri">{t('Receive')}</Link>
                                                     </td>
@@ -127,22 +141,16 @@ export default function Index({
 
                             <div className="ord-mobile-list">
                                 {lineRows.map((r) => (
-                                    <div key={r.item_id} className="ord-mcard is-st-pending">
-                                        <div className="ord-mcard-head">
+                                    <div key={r.item_id} className="pur-sh-card p-3.5 space-y-2.5">
+                                        <div className="flex items-start justify-between gap-2">
                                             <div>
-                                                <div className="font-bold text-sm">{r.product}</div>
+                                                <div className="font-semibold text-sm">{r.product}</div>
                                                 <div className="text-xs" style={{ color: 'var(--mut)' }}>{r.quick ? t('Quick Stock Increase') : r.supplier}</div>
                                             </div>
-                                            <span className="sn-badge warn">{t(r.status)}</span>
+                                            <span className="pur-sh-pill is-partial">{t(r.status)}</span>
                                         </div>
-                                        <div className="ord-mcard-body">
-                                            <div className="ord-mcard-grid">
-                                                <div><div className="text-[11px]" style={{ color: 'var(--mut)' }}>{t('Ordered')}</div><b className="sn-num">{toLocaleDigits(r.ordered)}</b></div>
-                                                <div><div className="text-[11px]" style={{ color: 'var(--mut)' }}>{t('Left')}</div><b className="sn-num" style={{ color: 'var(--sn-acc)' }}>{toLocaleDigits(r.left)}</b></div>
-                                            </div>
-                                        </div>
-                                        <div className="ord-mcard-foot">
-                                            <span className="text-xs" style={{ color: 'var(--mut)' }}>{fmtDate(r.ordered_on)}</span>
+                                        <div className="flex items-center justify-between text-xs pt-2 border-t" style={{ borderColor: 'var(--line)' }}>
+                                            <span className="sn-num">{t('Left')}: <b>{toLocaleDigits(r.left)}</b> / {toLocaleDigits(r.ordered)}</span>
                                             <Link href={`/purchases/${r.purchase_id}/receive`} className="sn-btn sm pri">{t('Receive')}</Link>
                                         </div>
                                     </div>
@@ -151,7 +159,7 @@ export default function Index({
                         </>
                     )
                 ) : rows.length === 0 ? (
-                    <div className="sn-card p-6">
+                    <div className="pur-sh-card p-8">
                         <EmptyState
                             icon={Receipt}
                             title={t('No purchases found.')}
@@ -161,7 +169,7 @@ export default function Index({
                     </div>
                 ) : (
                     <>
-                        <div className="ord-desk-wrap sn-card p-0 overflow-hidden">
+                        <div className="ord-desk-wrap pur-sh-card">
                             <div className="sn-table-wrap">
                                 <table className="sn-table">
                                     <thead>
@@ -169,94 +177,100 @@ export default function Index({
                                             <th>{t('Date')}</th>
                                             <th>{t('Supplier')}</th>
                                             <th>{t('Items')}</th>
-                                            <th>{t('Amount')}</th>
-                                            <th>{t('Due')}</th>
-                                            <th>{t('Status')}</th>
+                                            <th>{t('Bill Total')}</th>
+                                            <th>{t('Payment')}</th>
+                                            <th>{t('Stock Status')}</th>
                                             <th>{t('Actions')}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {rows.map((r) => (
-                                            <tr key={r.id} className={r.due > 0 ? 'inv-row-low' : ''}>
-                                                <td className="text-xs">{fmtDate(r.date)}</td>
-                                                <td>
-                                                    {r.kind === 'quick' ? (
-                                                        <>
-                                                            <div className="font-bold">{t('Quick Stock Increase')}</div>
-                                                            <div className="text-xs" style={{ color: 'var(--mut)' }}>{t('No supplier bill')}</div>
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <div className="font-bold">{r.supplier?.name}</div>
-                                                            {r.supplier?.phone && <div className="sn-num text-xs" style={{ color: 'var(--mut)' }}>{r.supplier.phone}</div>}
-                                                        </>
-                                                    )}
-                                                </td>
-                                                <td className="text-xs max-w-[260px]">{r.items}</td>
-                                                <td className="sn-num font-bold">{fmt(r.amount)}</td>
-                                                <td>
-                                                    {r.kind === 'quick' || r.due <= 0 ? (
-                                                        <span className="sn-badge ok">{t('Paid')}</span>
-                                                    ) : (
-                                                        <span className="sn-num font-extrabold" style={{ color: 'var(--bad)' }}>{fmt(r.due)}</span>
-                                                    )}
-                                                </td>
-                                                <td>
-                                                    <span className={`sn-badge ${r.status === 'Received' ? 'ok' : 'warn'}`}>{t(r.status)}</span>
-                                                </td>
-                                                <td>
-                                                    <div className="flex flex-wrap gap-1.5">
-                                                        <Link href={`/purchases/${r.id}`} className="sn-btn sm">{t('View')}</Link>
-                                                        {r.can_receive && <Link href={`/purchases/${r.id}/receive`} className="sn-btn sm pri">{t('Receive')}</Link>}
-                                                        {r.can_pay && <button type="button" className="sn-btn sm" onClick={() => setPayFor(r)}>{t('Pay')}</button>}
-                                                        {r.can_delete && <button type="button" className="sn-btn sm is-danger" onClick={() => del(r)}>{t('Delete')}</button>}
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ))}
+                                        {rows.map((r) => {
+                                            const total = Number(r.amount) || 0;
+                                            const due = r.kind === 'quick' ? 0 : Math.max(0, Number(r.due) || 0);
+                                            const paid = Math.max(0, total - due);
+                                            return (
+                                                <tr key={r.id}>
+                                                    <td className="text-xs sn-num">{fmtDate(r.date)}</td>
+                                                    <td>
+                                                        {r.kind === 'quick' ? (
+                                                            <>
+                                                                <div className="font-semibold text-[13px]">{t('Quick Stock Increase')}</div>
+                                                                <div className="text-[11px]" style={{ color: 'var(--mut)' }}>{t('No supplier bill')}</div>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <div className="font-semibold text-[13px]">{r.supplier?.name}</div>
+                                                                {r.supplier?.phone && <div className="sn-num text-[11px]" style={{ color: 'var(--mut)' }}>{r.supplier.phone}</div>}
+                                                            </>
+                                                        )}
+                                                    </td>
+                                                    <td className="text-xs max-w-[260px]" style={{ color: 'var(--mut)' }}>{r.items}</td>
+                                                    <td className="sn-num font-bold text-[13px]">{fmt(total)}</td>
+                                                    <td>
+                                                        <div className="space-y-1">
+                                                            <PaymentStatusPill total={total} paid={paid} due={due} />
+                                                            {due > 0 && (
+                                                                <div className="text-[11px] sn-num font-semibold" style={{ color: '#be123c' }}>
+                                                                    {t('Due')}: {fmt(due)}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                    <td>
+                                                        <span className={`pur-sh-pill ${r.status === 'Received' ? 'is-full' : 'is-partial'}`}>
+                                                            {t(r.status)}
+                                                        </span>
+                                                    </td>
+                                                    <td>
+                                                        <div className="flex flex-wrap items-center gap-1.5">
+                                                            <Link href={`/purchases/${r.id}`} className="sn-btn sm">{t('View')}</Link>
+                                                            <Link href={`/purchases/${r.id}/voucher`} className="sn-btn sm" title={t('Purchase Invoice')}>
+                                                                <Printer size={12} aria-hidden="true" />
+                                                            </Link>
+                                                            {r.can_receive && <Link href={`/purchases/${r.id}/receive`} className="sn-btn sm pri">{t('Receive')}</Link>}
+                                                            {r.can_pay && <button type="button" className="sn-btn sm" onClick={() => setPayFor(r)}>{t('Pay')}</button>}
+                                                            {r.can_delete && <button type="button" className="sn-btn sm is-danger" onClick={() => del(r)}>{t('Delete')}</button>}
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
                             </div>
                         </div>
 
                         <div className="ord-mobile-list">
-                            {rows.map((r) => (
-                                <div key={r.id} className={`ord-mcard ${r.due > 0 ? 'is-st-pending' : 'is-st-delivered'}`}>
-                                    <div className="ord-mcard-head">
-                                        <div>
-                                            <div className="font-bold text-sm">
-                                                {r.kind === 'quick' ? t('Quick Stock Increase') : r.supplier?.name}
-                                            </div>
-                                            <div className="text-xs" style={{ color: 'var(--mut)' }}>{fmtDate(r.date)}</div>
-                                        </div>
-                                        <span className={`sn-badge ${r.status === 'Received' ? 'ok' : 'warn'}`}>{t(r.status)}</span>
-                                    </div>
-                                    <div className="ord-mcard-body">
-                                        <div className="text-xs">{r.items}</div>
-                                        <div className="ord-mcard-grid">
+                            {rows.map((r) => {
+                                const total = Number(r.amount) || 0;
+                                const due = r.kind === 'quick' ? 0 : Math.max(0, Number(r.due) || 0);
+                                const paid = Math.max(0, total - due);
+                                return (
+                                    <div key={r.id} className="pur-sh-card p-3.5 space-y-2.5">
+                                        <div className="flex items-start justify-between gap-2">
                                             <div>
-                                                <div className="text-[11px]" style={{ color: 'var(--mut)' }}>{t('Amount')}</div>
-                                                <b className="sn-num">{fmt(r.amount)}</b>
+                                                <div className="font-semibold text-sm">
+                                                    {r.kind === 'quick' ? t('Quick Stock Increase') : r.supplier?.name}
+                                                </div>
+                                                <div className="text-xs" style={{ color: 'var(--mut)' }}>{fmtDate(r.date)}</div>
                                             </div>
-                                            <div>
-                                                <div className="text-[11px]" style={{ color: 'var(--mut)' }}>{t('Due')}</div>
-                                                {r.kind === 'quick' || r.due <= 0 ? (
-                                                    <b className="text-xs" style={{ color: 'var(--ok)' }}>{t('Paid')}</b>
-                                                ) : (
-                                                    <b className="sn-num" style={{ color: 'var(--bad)' }}>{fmt(r.due)}</b>
-                                                )}
+                                            <PaymentStatusPill total={total} paid={paid} due={due} />
+                                        </div>
+                                        <div className="text-xs" style={{ color: 'var(--mut)' }}>{r.items}</div>
+                                        <div className="flex items-center justify-between text-xs pt-2 border-t" style={{ borderColor: 'var(--line)' }}>
+                                            <div className="sn-num">
+                                                <b>{fmt(total)}</b>
+                                                {due > 0 && <span style={{ color: '#be123c' }}> · {t('Due')}: {fmt(due)}</span>}
+                                            </div>
+                                            <div className="flex gap-1.5">
+                                                <Link href={`/purchases/${r.id}/voucher`} className="sn-btn sm"><Printer size={12} /></Link>
+                                                <Link href={`/purchases/${r.id}`} className="sn-btn sm">{t('View')}</Link>
+                                                {r.can_pay && <button type="button" className="sn-btn sm pri" onClick={() => setPayFor(r)}>{t('Pay')}</button>}
                                             </div>
                                         </div>
                                     </div>
-                                    <div className="ord-mcard-foot">
-                                        <Link href={`/purchases/${r.id}`} className="sn-btn sm">{t('View')}</Link>
-                                        <div className="flex gap-1.5">
-                                            {r.can_receive && <Link href={`/purchases/${r.id}/receive`} className="sn-btn sm pri">{t('Receive')}</Link>}
-                                            {r.can_pay && <button type="button" className="sn-btn sm" onClick={() => setPayFor(r)}>{t('Pay')}</button>}
-                                        </div>
-                                    </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </>
                 )}

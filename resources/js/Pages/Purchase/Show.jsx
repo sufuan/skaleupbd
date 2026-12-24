@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { AlertTriangle, CreditCard, PackageCheck, Printer } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { calcPurchaseMoneyStrip } from '@/Pages/Inventory/inventoryHelpers';
-import { PageHead, PayModal, dhakaToday, fmt, fmtDate } from './shared';
+import { PageHead, PayModal, PaymentStatusPill, dhakaToday, fmt, fmtDate } from './shared';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 
@@ -16,19 +16,23 @@ export default function Show({ purchase = { items: [], payments: [], attachments
     const strip = calcPurchaseMoneyStrip(purchase);
 
     return (
-        <AppLayout>
+        <AppLayout title={`${t('Purchase')} #${purchase.id}`}>
             <Head title={`${t('Purchase')} #${purchase.id}`} />
-            <div className="dlv-page pur-page">
-                <PageHead title={`${t('Purchase')} #${toLocaleDigits(purchase.id)}`} subtitle={purchase.kind === 'quick' ? t('Quick Stock Increase') : purchase.supplier?.name || ''}>
-                    <Link href="/purchases" className="sn-btn">{t('Purchase List')}</Link>
+            <div className="pur-sh-page">
+                <PageHead
+                    title={`${t('Purchase')} #${toLocaleDigits(purchase.id)}`}
+                    subtitle={purchase.kind === 'quick' ? t('Quick Stock Increase') : purchase.supplier?.name || ''}
+                    crumb={{ label: 'Purchases', href: '/purchases' }}
+                >
+                    <PaymentStatusPill total={strip.purchased} paid={strip.paid} due={strip.due} />
                     <Link href={`/purchases/${purchase.id}/voucher`} className="sn-btn">
                         <Printer size={14} aria-hidden="true" />
-                        <span>{t('Print Voucher')}</span>
+                        <span>{t('Purchase Invoice / PDF')}</span>
                     </Link>
                     {purchase.due > 0 && (
                         <button type="button" className="sn-btn sn-btn-pri" onClick={() => setPaying(true)}>
                             <CreditCard size={14} aria-hidden="true" />
-                            <span>{t('Pay')}</span>
+                            <span>{t('Pay Due')}</span>
                         </button>
                     )}
                 </PageHead>

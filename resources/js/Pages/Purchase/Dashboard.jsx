@@ -1,12 +1,23 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { AlertTriangle, Plus } from 'lucide-react';
+import {
+    AlertTriangle,
+    ArrowUpRight,
+    Building2,
+    CheckCircle2,
+    Clock,
+    Package,
+    Plus,
+    Receipt,
+    TrendingUp,
+    Wallet,
+} from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
-import { EmptyState, StatCard } from '@/Components/UI/DesignSystem';
+import { EmptyState } from '@/Components/UI/DesignSystem';
 import { PageHead, fmt, fmtDate } from './shared';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 
-const PERIODS = [['today', 'Today'], ['yesterday', 'Yest.'], ['30d', '30D'], ['month', 'Month']];
+const PERIODS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['30d', '30 Days'], ['month', 'This Month']];
 
 export default function Dashboard({
     rightNow = {},
@@ -24,14 +35,21 @@ export default function Dashboard({
     const maxMonth = Math.max(1, ...months.map((m) => Number(m.amount) || 0));
 
     return (
-        <AppLayout>
+        <AppLayout title={t('Purchase Dashboard')}>
             <Head title={t('Purchase Dashboard')} />
-            <div className="dlv-page pur-page">
+            <div className="pur-sh-page">
                 <PageHead
                     title={t('Purchase Dashboard')}
-                    subtitle={t('Track purchase costs, supplier dues, overdue bills, and incoming stock')}
+                    subtitle={t('Monitor supplier dues, incoming stock value, and monthly purchase spend')}
                 >
-                    <Link href="/suppliers" className="sn-btn">{t('Suppliers')}</Link>
+                    <Link href="/suppliers" className="sn-btn">
+                        <Building2 size={14} aria-hidden="true" />
+                        <span>{t('Suppliers')}</span>
+                    </Link>
+                    <Link href="/purchases" className="sn-btn">
+                        <Receipt size={14} aria-hidden="true" />
+                        <span>{t('All Purchases')}</span>
+                    </Link>
                     <Link href="/purchases/create" className="sn-btn sn-btn-pri">
                         <Plus size={14} aria-hidden="true" />
                         <span>{t('New Purchase')}</span>
@@ -41,7 +59,7 @@ export default function Dashboard({
                 {rightNow.overdue > 0 && (
                     <div className="dlv-alert is-bad">
                         <div className="flex items-center gap-2 flex-wrap">
-                            <AlertTriangle size={16} aria-hidden="true" />
+                            <AlertTriangle size={15} aria-hidden="true" />
                             <span>
                                 <b>{fmt(rightNow.overdue)}</b> {t('overdue across')}{' '}
                                 <b>{toLocaleDigits(rightNow.overdueSuppliers)}</b> {t('suppliers')}
@@ -51,193 +69,237 @@ export default function Dashboard({
                     </div>
                 )}
 
-                <div>
-                    <div className="inv-label mb-2">{t('Right now')}</div>
-                    <div className="dlv-kpi-grid">
-                        <Link href="/suppliers" className="no-underline" style={{ color: 'inherit' }}>
-                            <StatCard label={t('Owed to suppliers')} value={fmt(rightNow.owed || 0)} tone={rightNow.owed > 0 ? 'warn' : 'ok'} />
-                        </Link>
-                        <Link href="/suppliers" className="no-underline" style={{ color: 'inherit' }}>
-                            <StatCard
-                                label={t('Overdue')}
-                                value={fmt(rightNow.overdue || 0)}
-                                sub={`${toLocaleDigits(rightNow.overdueSuppliers || 0)} ${t('suppliers')}`}
-                                tone={rightNow.overdue > 0 ? 'bad' : 'ok'}
-                            />
-                        </Link>
-                        <Link href="/purchases?tab=receive" className="no-underline" style={{ color: 'inherit' }}>
-                            <StatCard
-                                label={t('Goods not received')}
-                                value={toLocaleDigits(rightNow.goodsNotReceived || 0)}
-                                sub={`${fmt(rightNow.goodsNotReceivedValue || 0)} ${t('of purchases')}`}
-                                tone={rightNow.goodsNotReceived > 0 ? 'plum' : 'ok'}
-                            />
-                        </Link>
-                        <Link href="/suppliers?tab=reorder" className="no-underline" style={{ color: 'inherit' }}>
-                            <StatCard label={t('Low stock on items you buy')} value={toLocaleDigits(rightNow.lowStock || 0)} tone={rightNow.lowStock > 0 ? 'warn' : 'ok'} />
-                        </Link>
-                    </div>
+                {/* Live Snapshot KPI Grid */}
+                <div className="pur-sh-kpi-grid">
+                    <Link href="/suppliers" className="pur-sh-kpi">
+                        <div className="pur-sh-kpi-top">
+                            <span className="pur-sh-kpi-lbl">{t('Owed to Suppliers')}</span>
+                            <span className="pur-sh-kpi-ic"><Wallet size={14} aria-hidden="true" /></span>
+                        </div>
+                        <div className="pur-sh-kpi-val sn-num" style={{ color: rightNow.owed > 0 ? '#b45309' : 'var(--ink)' }}>
+                            {fmt(rightNow.owed || 0)}
+                        </div>
+                        <div className="pur-sh-kpi-sub flex items-center gap-1">
+                            <span>{t('View supplier ledger')}</span>
+                            <ArrowUpRight size={11} />
+                        </div>
+                    </Link>
+
+                    <Link href="/suppliers" className="pur-sh-kpi">
+                        <div className="pur-sh-kpi-top">
+                            <span className="pur-sh-kpi-lbl">{t('Overdue Balance')}</span>
+                            <span className="pur-sh-kpi-ic"><Clock size={14} aria-hidden="true" /></span>
+                        </div>
+                        <div className="pur-sh-kpi-val sn-num" style={{ color: rightNow.overdue > 0 ? '#be123c' : '#15803d' }}>
+                            {fmt(rightNow.overdue || 0)}
+                        </div>
+                        <div className="pur-sh-kpi-sub sn-num">
+                            {toLocaleDigits(rightNow.overdueSuppliers || 0)} {t('suppliers overdue')}
+                        </div>
+                    </Link>
+
+                    <Link href="/purchases?tab=receive" className="pur-sh-kpi">
+                        <div className="pur-sh-kpi-top">
+                            <span className="pur-sh-kpi-lbl">{t('Awaiting Receipt')}</span>
+                            <span className="pur-sh-kpi-ic"><Package size={14} aria-hidden="true" /></span>
+                        </div>
+                        <div className="pur-sh-kpi-val sn-num">{toLocaleDigits(rightNow.goodsNotReceived || 0)}</div>
+                        <div className="pur-sh-kpi-sub sn-num">
+                            {fmt(rightNow.goodsNotReceivedValue || 0)} {t('in pending stock')}
+                        </div>
+                    </Link>
+
+                    <Link href="/suppliers?tab=reorder" className="pur-sh-kpi">
+                        <div className="pur-sh-kpi-top">
+                            <span className="pur-sh-kpi-lbl">{t('Low Stock Reorder')}</span>
+                            <span className="pur-sh-kpi-ic"><TrendingUp size={14} aria-hidden="true" /></span>
+                        </div>
+                        <div className="pur-sh-kpi-val sn-num">{toLocaleDigits(rightNow.lowStock || 0)}</div>
+                        <div className="pur-sh-kpi-sub">{t('Items below alert level')}</div>
+                    </Link>
                 </div>
 
-                <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                {/* Period Filter + Spend Summary */}
+                <div className="pur-sh-card">
+                    <div className="pur-sh-card-head">
+                        <div className="pur-sh-filter-pills" role="tablist" aria-label={t('Date range')}>
                             {PERIODS.map(([k, l]) => (
                                 <button
                                     key={k}
                                     type="button"
-                                    className={`sn-btn sm ${periodKey === k ? 'pri' : ''}`}
+                                    className={`pur-sh-filter-pill ${periodKey === k ? 'is-act' : ''}`}
                                     onClick={() => go({ period: k })}
                                 >
                                     {t(l)}
                                 </button>
                             ))}
                         </div>
-                        <select className="sn-select sm:w-56" value={supplierFilter || ''} onChange={(e) => go({ supplier: e.target.value || undefined })}>
+                        <select
+                            className="sn-select"
+                            style={{ width: 220, height: 34, fontSize: 12.5 }}
+                            value={supplierFilter || ''}
+                            onChange={(e) => go({ supplier: e.target.value || undefined })}
+                        >
                             <option value="">{t('All suppliers')}</option>
                             {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                         </select>
                     </div>
 
-                    <div className="dlv-kpi-grid cols-3">
-                        <StatCard
-                            label={t('Purchased')}
-                            value={fmt(period.purchased || 0)}
-                            sub={`${toLocaleDigits(period.purchasesCount || 0)} ${t('purchases')}`}
-                            tone="plum"
-                        />
-                        <StatCard label={t('Paid')} value={fmt(period.paid || 0)} tone="ok" />
-                        <StatCard label={t('Received value')} value={fmt(period.receivedValue || 0)} tone="plum" />
-                    </div>
-                </div>
-
-                <div className="grid gap-4 lg:grid-cols-2">
-                    <div className="sn-card p-4 space-y-2.5">
-                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>{t('Top suppliers')}</h3>
-                        {topSuppliers.length === 0 ? (
-                            <div className="text-sm" style={{ color: 'var(--mut)' }}>{t('No supplier purchases in this period.')}</div>
-                        ) : (
-                            topSuppliers.map((s, i) => (
-                                <div key={s.id} className="flex items-center justify-between border-t pt-2.5 text-sm" style={{ borderColor: 'var(--line)' }}>
-                                    <span className="font-semibold">{toLocaleDigits(i + 1)}. {s.name}</span>
-                                    <b className="sn-num">{fmt(s.amount)}</b>
-                                </div>
-                            ))
-                        )}
-                    </div>
-
-                    <div className="sn-card p-4 space-y-2.5">
-                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>{t('Most bought products')}</h3>
-                        {mostBought.length === 0 ? (
-                            <div className="text-sm" style={{ color: 'var(--mut)' }}>{t('No purchases in this period.')}</div>
-                        ) : (
-                            mostBought.map((p) => (
-                                <div key={p.sku + p.name} className="flex items-center justify-between gap-2 border-t pt-2.5 text-sm" style={{ borderColor: 'var(--line)' }}>
-                                    <div className="min-w-0">
-                                        <div className="font-semibold truncate">{p.name}</div>
-                                        <div className="inv-mono text-xs" style={{ color: 'var(--mut)' }}>
-                                            {t('SKU')} {p.sku} · {toLocaleDigits(p.qty)} {t('pcs')}
-                                        </div>
-                                    </div>
-                                    <b className="sn-num">{fmt(p.amount)}</b>
-                                </div>
-                            ))
-                        )}
-                    </div>
-                </div>
-
-                <div className="sn-card p-4">
-                    <div className="font-bold text-sm mb-4">{t('Purchases, last 6 months')}</div>
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 items-end" style={{ height: 150 }}>
-                        {months.map((m) => (
-                            <div key={m.label} className="flex flex-col items-center gap-1.5 h-full justify-end">
-                                <span className="sn-num text-[11px] font-bold">{fmt(m.amount)}</span>
-                                <div
-                                    className="w-full max-w-[44px] rounded-t-md"
-                                    style={{
-                                        height: `${Math.max(4, ((Number(m.amount) || 0) / maxMonth) * 90)}%`,
-                                        background: 'var(--sn-acc)',
-                                    }}
-                                />
-                                <span className="text-xs font-semibold" style={{ color: 'var(--mut)' }}>{m.label}</span>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-
-                <div className="sn-card p-4 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                        <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>{t('Recent purchases')}</h3>
-                        <Link href="/purchases" className="text-xs font-bold" style={{ color: 'var(--sn-acc)' }}>{t('View all')}</Link>
-                    </div>
-                    {recent.length === 0 ? (
-                        <div className="text-sm" style={{ color: 'var(--mut)' }}>{t('No purchases yet.')}</div>
-                    ) : (
-                        recent.map((r) => (
-                            <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-sm" style={{ borderColor: 'var(--line)' }}>
-                                <div className="min-w-0 flex-1">
-                                    <div className="font-semibold truncate">{r.title}</div>
-                                    <div className="text-xs" style={{ color: 'var(--mut)' }}>{fmtDate(r.date)}</div>
-                                </div>
-                                <b className="sn-num">{fmt(r.amount)}</b>
-                                <span className={`sn-badge ${r.status === 'Received' ? 'ok' : 'warn'}`}>{t(r.status)}</span>
-                            </div>
-                        ))
-                    )}
-                </div>
-
-                <div className="space-y-3">
-                    <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 800 }}>{t('Overdue supplier payments')}</h3>
-                    {overdueRows.length === 0 ? (
-                        <div className="sn-card p-6">
-                            <EmptyState title={t('No overdue supplier payments.')} description={t('All supplier bills are current.')} />
+                    <div className="pur-sh-card-body grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div className="pur-sh-ledger">
+                            <span className="pur-sh-kpi-lbl">{t('Total Purchased')}</span>
+                            <div className="text-xl font-bold sn-num" style={{ color: 'var(--ink)' }}>{fmt(period.purchased || 0)}</div>
+                            <span className="text-xs sn-num" style={{ color: 'var(--mut)' }}>{toLocaleDigits(period.purchasesCount || 0)} {t('bills')}</span>
                         </div>
-                    ) : (
-                        <>
-                            <div className="ord-desk-wrap sn-card p-0 overflow-hidden">
-                                <div className="sn-table-wrap">
-                                    <table className="sn-table">
-                                        <thead>
-                                            <tr>
-                                                <th>{t('Supplier')}</th>
-                                                <th>{t('Overdue')}</th>
-                                                <th>{t('Bills')}</th>
-                                                <th>{t('Oldest due date')}</th>
-                                                <th>{t('Action')}</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {overdueRows.map((r) => (
-                                                <tr key={r.supplier_id} className="inv-row-out">
-                                                    <td className="font-bold">{r.name}</td>
-                                                    <td className="sn-num font-extrabold" style={{ color: 'var(--bad)' }}>{fmt(r.overdue)}</td>
-                                                    <td className="sn-num">{toLocaleDigits(r.bills)}</td>
-                                                    <td className="text-xs">{fmtDate(r.oldest_due_date)}</td>
-                                                    <td><Link href="/suppliers" className="sn-btn sm pri">{t('Open Supplier Ledger')}</Link></td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
+                        <div className="pur-sh-ledger">
+                            <span className="pur-sh-kpi-lbl flex items-center gap-1">
+                                <CheckCircle2 size={12} style={{ color: '#15803d' }} />
+                                <span>{t('Paid to Suppliers')}</span>
+                            </span>
+                            <div className="text-xl font-bold sn-num" style={{ color: '#15803d' }}>{fmt(period.paid || 0)}</div>
+                            <span className="text-xs" style={{ color: 'var(--mut)' }}>{t('Settled in period')}</span>
+                        </div>
+                        <div className="pur-sh-ledger">
+                            <span className="pur-sh-kpi-lbl">{t('Stock Received Value')}</span>
+                            <div className="text-xl font-bold sn-num" style={{ color: '#411550' }}>{fmt(period.receivedValue || 0)}</div>
+                            <span className="text-xs" style={{ color: 'var(--mut)' }}>{t('Added to inventory')}</span>
+                        </div>
+                    </div>
+                </div>
 
-                            <div className="ord-mobile-list">
-                                {overdueRows.map((r) => (
-                                    <div key={r.supplier_id} className="ord-mcard is-st-returned">
-                                        <div className="ord-mcard-head">
-                                            <div className="font-bold text-sm">{r.name}</div>
-                                            <b className="sn-num text-sm" style={{ color: 'var(--bad)' }}>{fmt(r.overdue)}</b>
+                {/* Top Suppliers & Most Bought */}
+                <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="pur-sh-card">
+                        <div className="pur-sh-card-head">
+                            <span className="pur-sh-card-title">{t('Top Suppliers')}</span>
+                            <Link href="/suppliers" className="text-xs font-semibold" style={{ color: '#411550' }}>{t('View all')}</Link>
+                        </div>
+                        <div className="pur-sh-card-body space-y-2.5">
+                            {topSuppliers.length === 0 ? (
+                                <div className="text-sm" style={{ color: 'var(--mut)' }}>{t('No supplier purchases in this period.')}</div>
+                            ) : (
+                                topSuppliers.map((s, i) => (
+                                    <div key={s.id} className="flex items-center justify-between border-b last:border-b-0 pb-2.5 last:pb-0 text-sm" style={{ borderColor: 'var(--line)' }}>
+                                        <span className="font-semibold">{toLocaleDigits(i + 1)}. {s.name}</span>
+                                        <b className="sn-num">{fmt(s.amount)}</b>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="pur-sh-card">
+                        <div className="pur-sh-card-head">
+                            <span className="pur-sh-card-title">{t('Most Bought Products')}</span>
+                        </div>
+                        <div className="pur-sh-card-body space-y-2.5">
+                            {mostBought.length === 0 ? (
+                                <div className="text-sm" style={{ color: 'var(--mut)' }}>{t('No purchases in this period.')}</div>
+                            ) : (
+                                mostBought.map((p) => (
+                                    <div key={p.sku + p.name} className="flex items-center justify-between gap-2 border-b last:border-b-0 pb-2.5 last:pb-0 text-sm" style={{ borderColor: 'var(--line)' }}>
+                                        <div className="min-w-0">
+                                            <div className="font-semibold truncate">{p.name}</div>
+                                            <div className="inv-mono text-[11px]" style={{ color: 'var(--mut)' }}>
+                                                {p.sku} · {toLocaleDigits(p.qty)} {t('pcs')}
+                                            </div>
                                         </div>
-                                        <div className="ord-mcard-foot">
-                                            <span className="text-xs" style={{ color: 'var(--mut)' }}>
-                                                {toLocaleDigits(r.bills)} {t('bills')} · {fmtDate(r.oldest_due_date)}
-                                            </span>
-                                            <Link href="/suppliers" className="sn-btn sm pri">{t('Pay')}</Link>
-                                        </div>
+                                        <b className="sn-num">{fmt(p.amount)}</b>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                {/* 6-Month Bar Chart & Recent Purchases */}
+                <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="pur-sh-card">
+                        <div className="pur-sh-card-head">
+                            <span className="pur-sh-card-title">{t('Purchases (Last 6 Months)')}</span>
+                        </div>
+                        <div className="pur-sh-card-body">
+                            <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 items-end" style={{ height: 155 }}>
+                                {months.map((m) => (
+                                    <div key={m.label} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                                        <span className="sn-num text-[11px] font-bold">{fmt(m.amount)}</span>
+                                        <div
+                                            className="w-full max-w-[38px] rounded-t-md"
+                                            style={{
+                                                height: `${Math.max(6, ((Number(m.amount) || 0) / maxMonth) * 86)}%`,
+                                                background: '#411550',
+                                            }}
+                                        />
+                                        <span className="text-[11px] font-semibold" style={{ color: 'var(--mut)' }}>{m.label}</span>
                                     </div>
                                 ))}
                             </div>
-                        </>
+                        </div>
+                    </div>
+
+                    <div className="pur-sh-card">
+                        <div className="pur-sh-card-head">
+                            <span className="pur-sh-card-title">{t('Recent Purchases')}</span>
+                            <Link href="/purchases" className="text-xs font-semibold" style={{ color: '#411550' }}>{t('View all')}</Link>
+                        </div>
+                        <div className="pur-sh-card-body space-y-2.5">
+                            {recent.length === 0 ? (
+                                <div className="text-sm" style={{ color: 'var(--mut)' }}>{t('No purchases yet.')}</div>
+                            ) : (
+                                recent.map((r) => (
+                                    <Link
+                                        key={r.id}
+                                        href={`/purchases/${r.id}`}
+                                        className="flex flex-wrap items-center justify-between gap-2 border-b last:border-b-0 pb-2.5 last:pb-0 text-sm no-underline"
+                                        style={{ borderColor: 'var(--line)', color: 'inherit' }}
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <div className="font-semibold truncate">{r.title}</div>
+                                            <div className="text-[11px]" style={{ color: 'var(--mut)' }}>{fmtDate(r.date)}</div>
+                                        </div>
+                                        <b className="sn-num">{fmt(r.amount)}</b>
+                                        <span className={`pur-sh-pill ${r.status === 'Received' ? 'is-full' : 'is-partial'}`}>{t(r.status)}</span>
+                                    </Link>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                {/* Overdue Supplier Payments */}
+                <div className="pur-sh-card">
+                    <div className="pur-sh-card-head">
+                        <span className="pur-sh-card-title">{t('Overdue Supplier Payments')}</span>
+                    </div>
+                    {overdueRows.length === 0 ? (
+                        <div className="p-6">
+                            <EmptyState title={t('No overdue supplier payments.')} description={t('All supplier bills are within payment terms.')} />
+                        </div>
+                    ) : (
+                        <div className="sn-table-wrap">
+                            <table className="sn-table">
+                                <thead>
+                                    <tr>
+                                        <th>{t('Supplier')}</th>
+                                        <th>{t('Overdue')}</th>
+                                        <th>{t('Bills')}</th>
+                                        <th>{t('Oldest Due Date')}</th>
+                                        <th>{t('Action')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {overdueRows.map((r) => (
+                                        <tr key={r.supplier_id}>
+                                            <td className="font-semibold">{r.name}</td>
+                                            <td className="sn-num font-bold" style={{ color: '#be123c' }}>{fmt(r.overdue)}</td>
+                                            <td className="sn-num">{toLocaleDigits(r.bills)}</td>
+                                            <td className="text-xs">{fmtDate(r.oldest_due_date)}</td>
+                                            <td><Link href="/suppliers" className="sn-btn sm pri">{t('Open Ledger')}</Link></td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
                     )}
                 </div>
             </div>
