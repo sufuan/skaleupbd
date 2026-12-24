@@ -167,4 +167,37 @@ class Module1OrdersTest extends TestCase
             ->get('/orders/dashboard?status=Processing')
             ->assertRedirect(route('orders.index', ['status' => 'Processing']));
     }
+
+    // ---------------------------------------------------------------- M1.3 UserError + structured logging
+
+    public function test_q3_004_user_error_helper_hides_raw_details_masks_phones_and_redacts_secrets(): void
+    {
+        $logged = [];
+        \Illuminate\Support\Facades\Log::shouldReceive('error')
+            ->once()
+            ->withArgs(function (string $message, array $context) use (&$logged) {
+                $logged = ['message' => $message, 'context' => $context];
+
+                return true;
+            });
+
+        $raw = new \RuntimeException('SQLSTATE[42S02] Base table /var/www/app/orders not found for 01712345678');
+        $out = \App\Support\UserError::report($raw, 'orders.test', null, [
+            'order_id' => 42,
+            'customer_phone' => '01712345678',
+            'api_token' => 'EAAG-SUPER-SECRET',
+        ]);
+
+        // Seller-facing string is friendly Bangla with reference code and zero internal leak.
+        $this->assertMatchesRegularExpression('/\(রেফারেন্স: ERR-[A-F0-9]{6}\)$/', $out);
+        $this->assertStringNotContainsString('SQLSTATE', $out);
+        $this->assertStringNotContainsString('/var/www', $out);
+        $this->assertStringNotContainsString('01712345678', $out);
+
+        // Server log masks phones and redacts secrets.
+        $this->assertStringNotContainsString('01712345678', $logged['context']['message']);
+        $this->assertStringContainsString('*******5678', $logged['context']['message']);
+        $this->assertSame('*******5678', $logged['context']['meta']['customer_phone']);
+        $this->assertSame('[REDACTED]', $logged['context']['meta']['api_token']);
+    }
 }

@@ -12,6 +12,7 @@ use App\Models\StockLedger;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 /** The order book's core operations: intake, approve, lifecycle moves, stock. */
@@ -337,13 +338,21 @@ class OrderService
                 // The thank-you flow sends an SMS through the seller's
                 // gateway (external HTTP) — queued, never synchronous.
                 \App\Jobs\OrderCreatedAutomationJob::dispatch($fresh->id);
-            } catch (\Throwable) {
-                // Marketing must never break order intake.
+            } catch (\Throwable $e) {
+                Log::warning('order.create.automation_dispatch_failed', [
+                    'business_id' => $businessId,
+                    'order_id' => $fresh->id,
+                    'exception' => $e::class,
+                ]);
             }
             try {
                 app(\App\Services\StageService::class)->noteOrderCreated($fresh);
-            } catch (\Throwable) {
-                // Sales Growth staging must never break order intake.
+            } catch (\Throwable $e) {
+                Log::warning('order.create.stage_note_failed', [
+                    'business_id' => $businessId,
+                    'order_id' => $fresh->id,
+                    'exception' => $e::class,
+                ]);
             }
             try {
                 // Auto-approve: when the intake snapshot is already final
@@ -352,8 +361,12 @@ class OrderService
                 // is still pending, RefreshFraudCheckJob evaluates again
                 // once it lands. Never breaks intake.
                 app(\App\Services\AutoApproveService::class)->evaluate($fresh);
-            } catch (\Throwable) {
-                // Auto-approve must never break order intake.
+            } catch (\Throwable $e) {
+                Log::warning('order.create.auto_approve_failed', [
+                    'business_id' => $businessId,
+                    'order_id' => $fresh->id,
+                    'exception' => $e::class,
+                ]);
             }
             // Keep the returned model truthful if auto-approve just moved it.
             $fresh->refresh();
@@ -1127,8 +1140,13 @@ class OrderService
                 } elseif ($to === 'Delivered') {
                     $auto->onDelivered($order);
                 }
-            } catch (\Throwable) {
-                // Marketing must never break the lifecycle.
+            } catch (\Throwable $e) {
+                Log::warning('order.status.automation_failed', [
+                    'business_id' => $order->business_id,
+                    'order_id' => $order->id,
+                    'to_status' => $to,
+                    'exception' => $e::class,
+                ]);
             }
 
             // Cash in hand follows the status in the same transaction:
@@ -1174,8 +1192,12 @@ class OrderService
             foreach ($productIds->unique() as $productId) {
                 \App\Jobs\Integrations\PushWooStockJob::dispatchDebounced((int) $order->business_id, (int) $productId);
             }
-        } catch (\Throwable) {
-            // The integration layer must never break the order lifecycle.
+        } catch (\Throwable $e) {
+            Log::warning('order.woo_stock_push_failed', [
+                'business_id' => $order->business_id,
+                'order_id' => $order->id,
+                'exception' => $e::class,
+            ]);
         }
     }
 

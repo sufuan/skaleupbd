@@ -1682,8 +1682,28 @@ class OrderController extends Controller
         }
         try {
             $txn = app(\App\Services\FinanceService::class)->refundOrderAdvance($order, $request->user());
-        } catch (\DomainException | \RuntimeException $e) {
+        } catch (\DomainException $e) {
             return back()->with('error', $e->getMessage());
+        } catch (\RuntimeException $e) {
+            // Month-lock message from FinanceService is explicitly user-facing;
+            // any unexpected runtime failure is masked via UserError (Q3-004).
+            if (str_contains($e->getMessage(), 'month is already closed')) {
+                return back()->with('error', $e->getMessage());
+            }
+
+            return back()->with('error', \App\Support\UserError::report(
+                $e,
+                'orders.refundAdvance',
+                'অগ্রিম টাকা ফেরত সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
+                ['order_id' => $order->id, 'business_id' => $order->business_id]
+            ));
+        } catch (\Throwable $e) {
+            return back()->with('error', \App\Support\UserError::report(
+                $e,
+                'orders.refundAdvance',
+                'অগ্রিম টাকা ফেরত সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
+                ['order_id' => $order->id, 'business_id' => $order->business_id]
+            ));
         }
         if ($txn->wasRecentlyCreated) {
             $order->logActivity('action', 'Advance refunded: ৳'.number_format((float) $txn->amount)." by {$request->user()->name}", $request->user());
