@@ -25,6 +25,13 @@ class ProcessAiReplyJob implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public int $tries = 3;
+
+    /** @var array<int, int> */
+    public array $backoff = [15, 60, 180];
+
+    public int $timeout = 60;
+
     public int $uniqueFor = 180;
 
     public function __construct(public int $conversationId) {}
@@ -50,5 +57,13 @@ class ProcessAiReplyJob implements ShouldBeUnique, ShouldQueue
         if ($reply) {
             $graph->dispatch($reply);
         }
+    }
+
+    public function failed(\Throwable $e): void
+    {
+        \Illuminate\Support\Facades\Log::error('ProcessAiReplyJob failed permanently', [
+            'conversation_id' => $this->conversationId,
+            'error' => $e->getMessage(),
+        ]);
     }
 }

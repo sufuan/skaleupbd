@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import {
     Bot,
     CheckCheck,
@@ -330,6 +330,7 @@ export default function Comments({ comments = [], counts = {}, posts = [], shop_
 
     return (
         <AppLayout title={t('Comments')}>
+            <Head title={t('Comments')} />
             <div className="msg-pg">
                 <PageHeader
                     title={t('Comments')}

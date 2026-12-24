@@ -54,6 +54,13 @@ class HandleInertiaRequests extends Middleware
         $translations = file_exists($langPath)
             ? (json_decode(file_get_contents($langPath), true) ?: [])
             : [];
+        if (! ($request->user()?->isPlatformAdmin())) {
+            $translations = array_filter(
+                $translations,
+                fn ($v, $k) => stripos((string) $k, 'zernio') === false && stripos((string) $v, 'zernio') === false,
+                ARRAY_FILTER_USE_BOTH
+            );
+        }
 
         $viewState = $request->user() ? \App\Support\ShopContext::viewState($request) : null;
         $contextBiz = $request->user() ? \App\Support\ShopContext::id($request) : 0;

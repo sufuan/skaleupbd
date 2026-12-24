@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import {
     Activity,
     AlertCircle,
@@ -195,6 +195,7 @@ export default function AiActivity({
 
     return (
         <AppLayout title={t('AI Activity')}>
+            <Head title={t('AI Activity')} />
             <div className="msg-pg">
                 <PageHeader
                     title={t('AI Activity')}

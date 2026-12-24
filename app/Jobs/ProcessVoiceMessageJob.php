@@ -25,6 +25,13 @@ class ProcessVoiceMessageJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public int $tries = 3;
+
+    /** @var array<int, int> */
+    public array $backoff = [15, 60, 180];
+
+    public int $timeout = 60;
+
     public function __construct(public int $messageId)
     {
     }
@@ -138,5 +145,13 @@ class ProcessVoiceMessageJob implements ShouldQueue
         Storage::disk('public')->put($rel, $bytes);
 
         return $rel;
+    }
+
+    public function failed(\Throwable $e): void
+    {
+        \Illuminate\Support\Facades\Log::error('ProcessVoiceMessageJob failed permanently', [
+            'message_id' => $this->messageId,
+            'error' => $e->getMessage(),
+        ]);
     }
 }
