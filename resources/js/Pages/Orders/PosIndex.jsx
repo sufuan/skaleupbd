@@ -5,9 +5,12 @@ import {
     Banknote,
     ChevronLeft,
     ChevronRight,
+    MessageSquareText,
     Printer,
     Receipt,
     Search,
+    Send,
+    Settings,
     ShoppingCart,
     Store,
     X,
@@ -28,6 +31,7 @@ export default function PosIndex({
     pagination = {},
     products = [],
     paymentMethods = DEFAULT_METHODS,
+    dueSmsTemplate = '',
 }) {
     const [search, setSearch] = useState(filters.search || '');
     const [from, setFrom] = useState(filters.from || '');
@@ -41,9 +45,55 @@ export default function PosIndex({
     const [dueAmount, setDueAmount] = useState('');
     const [dueRef, setDueRef] = useState('');
     const [dueBusy, setDueBusy] = useState(false);
+    const [smsOf, setSmsOf] = useState(null);
+    const [smsMessage, setSmsMessage] = useState('');
+    const [smsBusy, setSmsBusy] = useState(false);
+    const [bulkSmsOpen, setBulkSmsOpen] = useState(false);
+    const [bulkSmsBusy, setBulkSmsBusy] = useState(false);
     const [invQuery, setInvQuery] = useState('');
     const [invBusy, setInvBusy] = useState(false);
     const [notice, setNotice] = useState('');
+
+    const openSmsModal = (row) => {
+        setSmsOf(row);
+        setSmsMessage(dueSmsTemplate || '');
+    };
+
+    const submitSingleDueSms = (e) => {
+        e.preventDefault();
+        if (!smsOf?.id || smsBusy) return;
+        setSmsBusy(true);
+        router.post(
+            `/pos/orders/${smsOf.id}/due-sms`,
+            { ...(smsMessage.trim() ? { message: smsMessage.trim() } : {}) },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setNotice(`${t('Due reminder SMS processed')} (${smsOf.invoice})`);
+                    setSmsOf(null);
+                },
+                onFinish: () => setSmsBusy(false),
+            },
+        );
+    };
+
+    const submitBulkDueSms = (e) => {
+        e.preventDefault();
+        if (bulkSmsBusy) return;
+        setBulkSmsBusy(true);
+        router.post(
+            '/pos/orders/due-sms/bulk',
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setNotice(t('Bulk due reminder SMS processed'));
+                    setBulkSmsOpen(false);
+                },
+                onFinish: () => setBulkSmsBusy(false),
+            },
+        );
+    };
 
     const openDueModal = (row) => {
         setDueOf(row);
@@ -145,8 +195,11 @@ export default function PosIndex({
                 if (rowMethod !== paymentFilter.toLowerCase() && !hasSplitMethod) return false;
             }
             if (statusFilter) {
+                const rowPayStatus = r.payment_status || (Number(r.due) <= 0.005 ? 'full_paid' : (Number(r.paid) > 0.005 ? 'partially_paid' : 'unpaid'));
                 if (statusFilter === 'due') {
                     if (!(Number(r.due) > 0)) return false;
+                } else if (['full_paid', 'partially_paid', 'unpaid'].includes(statusFilter)) {
+                    if (rowPayStatus !== statusFilter) return false;
                 } else if (String(r.status || 'Delivered').toLowerCase() !== statusFilter.toLowerCase()) {
                     return false;
                 }
@@ -189,6 +242,19 @@ export default function PosIndex({
         );
     };
 
+    const renderPayStatusPill = (r) => {
+        const ps = r.payment_status || (Number(r.due) <= 0.005 ? 'full_paid' : (Number(r.paid) > 0.005 ? 'partially_paid' : 'unpaid'));
+        if (ps === 'unpaid') {
+            return <span className="pos-pay-status-pill is-unpaid">{t('Unpaid')}</span>;
+        }
+        if (ps === 'partially_paid') {
+            return <span className="pos-pay-status-pill is-partial">{t('Partially Paid')}</span>;
+        }
+        return <span className="pos-pay-status-pill is-full">{t('Full Paid')}</span>;
+    };
+
+    const dueOrdersCount = Number(summary.due_orders_count ?? safeRows.filter((r) => Number(r.due) > 0).length);
+
     return (
         <AppLayout title={t('POS Orders')}>
             <Head title={t('POS Orders')} />
@@ -198,6 +264,17 @@ export default function PosIndex({
                     subtitle={t('Walk-in counter receipts, daily cash & bKash summary, dues, and instant return/exchange')}
                     action={
                         <>
+                            {dueOrdersCount > 0 && (
+                                <button
+                                    type="button"
+                                    className="sn-btn"
+                                    onClick={() => setBulkSmsOpen(true)}
+                                    data-testid="pos-bulk-due-sms-btn"
+                                >
+                                    <Send size={14} strokeWidth={2} aria-hidden="true" />
+                                    <span>{t('Send Due SMS')} ({fmtInt(dueOrdersCount)})</span>
+                                </button>
+                            )}
                             <Link href="/orders" className="sn-btn">
                                 {t('Order List')}
                             </Link>
@@ -242,7 +319,9 @@ export default function PosIndex({
                             {fmt(summary.total_due ?? 0)}
                         </div>
                         <div className="ord-kpi-sub sn-num">
-                            {t('Refunds')}: {fmt(summary.refunds_today ?? 0)}
+                            {dueOrdersCount > 0
+                                ? `${fmtInt(summary.partially_paid_count ?? 0)} ${t('Partial')} · ${fmtInt(summary.unpaid_count ?? 0)} ${t('Unpaid')}`
+                                : `${t('Refunds')}: ${fmt(summary.refunds_today ?? 0)}`}
                         </div>
                     </div>
                     <div className="ord-kpi">
@@ -313,8 +392,11 @@ export default function PosIndex({
                             }}
                         >
                             <option value="">{t('All Statuses')}</option>
+                            <option value="full_paid">{t('Full Paid')}</option>
+                            <option value="partially_paid">{t('Partially Paid')}</option>
+                            <option value="unpaid">{t('Unpaid')}</option>
+                            <option value="due">{t('Has Due (Partial + Unpaid)')}</option>
                             <option value="Delivered">{t('Delivered')}</option>
-                            <option value="due">{t('Has Due')}</option>
                             <option value="Returned">{t('Returned')}</option>
                             <option value="Exchanged">{t('Exchanged')}</option>
                         </select>
@@ -447,27 +529,37 @@ export default function PosIndex({
                                                     <td style={{ textAlign: 'right' }}>
                                                         <div className="pos-ord-amt-col">
                                                             <strong className="sn-num">{fmt(r.total)}</strong>
-                                                            {rowDue > 0 ? (
+                                                            {renderPayStatusPill(r)}
+                                                            {rowDue > 0 && (
                                                                 <span className="pos-ord-due-lbl sn-num">
                                                                     {t('Due')}: {fmt(rowDue)}
                                                                 </span>
-                                                            ) : (
-                                                                <span className="ord-sub sn-num">{t('Paid')}</span>
                                                             )}
                                                         </div>
                                                     </td>
                                                     <td style={{ whiteSpace: 'nowrap' }}>
                                                         <div className="ord-acts" style={{ flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
                                                             {rowDue > 0 && (
-                                                                <button
-                                                                    type="button"
-                                                                    className="ord-act-btn"
-                                                                    title={t('Collect Due')}
-                                                                    onClick={() => openDueModal(r)}
-                                                                    data-testid={`pos-ord-pay-${r.id}`}
-                                                                >
-                                                                    <Banknote size={13} aria-hidden="true" />
-                                                                </button>
+                                                                <>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="ord-act-btn"
+                                                                        title={t('Collect Due')}
+                                                                        onClick={() => openDueModal(r)}
+                                                                        data-testid={`pos-ord-pay-${r.id}`}
+                                                                    >
+                                                                        <Banknote size={13} aria-hidden="true" />
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="ord-act-btn"
+                                                                        title={t('Send Due Reminder SMS')}
+                                                                        onClick={() => openSmsModal(r)}
+                                                                        data-testid={`pos-ord-sms-${r.id}`}
+                                                                    >
+                                                                        <MessageSquareText size={13} aria-hidden="true" />
+                                                                    </button>
+                                                                </>
                                                             )}
                                                             <button
                                                                 type="button"
@@ -516,6 +608,7 @@ export default function PosIndex({
                                                 </div>
                                                 <div className="ord-amt">
                                                     <span className="ord-amt-total sn-num">{fmt(r.total)}</span>
+                                                    {renderPayStatusPill(r)}
                                                     {rowDue > 0 && (
                                                         <span className="pos-ord-due-lbl sn-num">
                                                             {t('Due')}: {fmt(rowDue)}
@@ -544,14 +637,24 @@ export default function PosIndex({
                                                 </span>
                                                 <div className="ord-acts">
                                                     {rowDue > 0 && (
-                                                        <button
-                                                            type="button"
-                                                            className="ord-act-btn"
-                                                            onClick={() => openDueModal(r)}
-                                                        >
-                                                            <Banknote size={13} aria-hidden="true" />
-                                                            <span>{t('Collect Due')}</span>
-                                                        </button>
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                className="ord-act-btn"
+                                                                onClick={() => openDueModal(r)}
+                                                            >
+                                                                <Banknote size={13} aria-hidden="true" />
+                                                                <span>{t('Collect Due')}</span>
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="ord-act-btn"
+                                                                onClick={() => openSmsModal(r)}
+                                                            >
+                                                                <MessageSquareText size={13} aria-hidden="true" />
+                                                                <span>{t('SMS')}</span>
+                                                            </button>
+                                                        </>
                                                     )}
                                                     <button
                                                         type="button"
@@ -685,6 +788,108 @@ export default function PosIndex({
                             </button>
                             <button type="submit" className="sn-btn sn-btn-pri" disabled={dueBusy || !(Number(dueAmount) > 0)}>
                                 {dueBusy ? t('Saving…') : t('Record Payment')}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {smsOf && (
+                <div className="overlay" onClick={() => setSmsOf(null)}>
+                    <form
+                        className="modal sn-modal"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={`${t('Send Due Reminder SMS')} ${smsOf.invoice}`}
+                        onSubmit={submitSingleDueSms}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="sn-modal-head">
+                            <div>
+                                <h3 className="sn-modal-title">{t('Send Due Reminder SMS')}</h3>
+                                <div className="ord-sub sn-mono">
+                                    {smsOf.invoice} · {smsOf.customer} ({toLocaleDigits(smsOf.phone || t('No phone'))}) · {t('Due')}: {fmt(smsOf.due)}
+                                </div>
+                            </div>
+                            <button type="button" className="sn-icon-btn" onClick={() => setSmsOf(null)} aria-label={t('Close')}>
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <div style={{ display: 'grid', gap: 10, padding: '12px 0' }}>
+                            <label style={{ display: 'grid', gap: 4 }}>
+                                <span className="ord-sub">{t('SMS Message (placeholders: {name}, {invoice}, {due}, {shop}, {phone})')}</span>
+                                <textarea
+                                    rows="4"
+                                    className="sn-input"
+                                    style={{ height: 'auto', padding: '8px 10px' }}
+                                    value={smsMessage}
+                                    onChange={(e) => setSmsMessage(e.target.value)}
+                                />
+                            </label>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                                <span className="ord-sub">{t('Uses your saved POS Due Reminder template by default.')}</span>
+                                <Link href="/settings?group=business" className="ord-inv-link" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                    <Settings size={12} aria-hidden="true" />
+                                    <span>{t('Edit Default Template')}</span>
+                                </Link>
+                            </div>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                            <button type="button" className="sn-btn" onClick={() => setSmsOf(null)}>
+                                {t('Cancel')}
+                            </button>
+                            <button type="submit" className="sn-btn sn-btn-pri" disabled={smsBusy || !smsOf.phone}>
+                                <Send size={13} aria-hidden="true" />
+                                <span>{smsBusy ? t('Sending…') : t('Send SMS')}</span>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {bulkSmsOpen && (
+                <div className="overlay" onClick={() => setBulkSmsOpen(false)}>
+                    <form
+                        className="modal sn-modal"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={t('Send Due Reminder SMS to All Due Customers')}
+                        onSubmit={submitBulkDueSms}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="sn-modal-head">
+                            <div>
+                                <h3 className="sn-modal-title">{t('Send Due SMS to All Due Customers')}</h3>
+                                <div className="ord-sub">
+                                    {fmtInt(dueOrdersCount)} {t('due POS orders')} ({t('Total due')}: {fmt(summary.total_due ?? 0)})
+                                </div>
+                            </div>
+                            <button type="button" className="sn-icon-btn" onClick={() => setBulkSmsOpen(false)} aria-label={t('Close')}>
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <div style={{ display: 'grid', gap: 10, padding: '12px 0' }}>
+                            <div className="ord-sub" style={{ lineHeight: 1.5 }}>
+                                {t('Customers who already received a due reminder SMS within the last 24 hours or have no mobile number are automatically skipped.')}
+                            </div>
+                            <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--track-bg)', border: '1px solid var(--line)', fontSize: 12.5, lineHeight: 1.5 }}>
+                                <div className="ord-sub" style={{ fontWeight: 700, marginBottom: 4 }}>{t('Active Template')}</div>
+                                <div>{dueSmsTemplate}</div>
+                            </div>
+                            <div style={{ textAlign: 'right', fontSize: 12 }}>
+                                <Link href="/settings?group=business" className="ord-inv-link" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                    <Settings size={12} aria-hidden="true" />
+                                    <span>{t('Customize Template in Settings')}</span>
+                                </Link>
+                            </div>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                            <button type="button" className="sn-btn" onClick={() => setBulkSmsOpen(false)}>
+                                {t('Cancel')}
+                            </button>
+                            <button type="submit" className="sn-btn sn-btn-pri" disabled={bulkSmsBusy}>
+                                <Send size={13} aria-hidden="true" />
+                                <span>{bulkSmsBusy ? t('Sending…') : `${t('Send Now')} (${fmtInt(dueOrdersCount)})`}</span>
                             </button>
                         </div>
                     </form>
