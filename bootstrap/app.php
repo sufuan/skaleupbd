@@ -37,7 +37,11 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\TokenGate::class,
             \App\Http\Middleware\SellerApprovalGate::class,
             \App\Http\Middleware\StoreSetupGate::class,
-            \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
+            // Note: AddLinkHeadersForPreloadedAssets is intentionally omitted.
+            // Pages with many Vite/Lucide ES chunks emit an 8KB+ single Link
+            // response header that exceeds LiteSpeed/cPanel's 8KB header limit
+            // and triggers a raw web-server HTTP 500. @vite() already renders
+            // preload/stylesheet tags directly in HTML <head>.
         ]);
 
         $middleware->alias([

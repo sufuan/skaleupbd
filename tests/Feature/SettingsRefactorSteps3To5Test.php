@@ -288,4 +288,13 @@ class SettingsRefactorSteps3To5Test extends TestCase
         $this->assertFalse($seller1->fresh()->hasTotpEnabled());
         $this->assertFalse($totp->requiredFor($seller1->fresh()));
     }
+
+    public function test_settings_response_omits_oversized_link_preload_header(): void
+    {
+        [, $seller] = $this->makeShop('Header Guard Shop');
+
+        $res = $this->actingAs($seller)->get('/settings')->assertOk();
+        $linkHeader = (string) $res->headers->get('Link', '');
+        $this->assertLessThan(2048, strlen($linkHeader));
+    }
 }
