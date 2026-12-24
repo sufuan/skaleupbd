@@ -275,6 +275,11 @@ class PurchaseController extends Controller
         return Inertia::render('Purchase/Create', [
             'products' => $this->productOptions($biz),
             'suppliers' => $this->supplierOptions($biz),
+            'accounts' => \App\Models\FinanceAccount::where('business_id', $biz)
+                ->orderBy('id')
+                ->get(['id', 'name', 'type'])
+                ->map(fn ($a) => ['id' => $a->id, 'name' => $a->name, 'type' => $a->type])
+                ->all(),
             'today' => $this->today(),
         ]);
     }
@@ -287,6 +292,10 @@ class PurchaseController extends Controller
             'date' => 'required|date',
             'note' => 'nullable|string|max:2000',
             'tags' => 'nullable|string|max:255',
+            'payment_mode' => 'nullable|string|in:full_paid,partially_paid,unpaid',
+            'paid_amount' => 'nullable|numeric|min:0',
+            'account_id' => 'nullable|integer',
+            'payment_note' => 'nullable|string|max:300',
             'items' => 'required|array|min:1',
             'items.*.product_id' => 'required|integer',
             'items.*.qty' => 'required|integer|min:1',
@@ -304,6 +313,30 @@ class PurchaseController extends Controller
             'note' => $data['note'] ?? null, 'tags' => $data['tags'] ?? null,
         ], $data['items'], $request->user());
 
+        // Optional immediate payment for Full Paid / Partially Paid modes
+        $mode = (string) ($data['payment_mode'] ?? 'unpaid');
+        $payNow = match ($mode) {
+            'full_paid' => (float) $purchase->total,
+            'partially_paid' => min((float) $purchase->total, max(0.0, (float) ($data['paid_amount'] ?? 0))),
+            default => 0.0,
+        };
+        if ($payNow > 0.005) {
+            $account = ! empty($data['account_id'])
+                ? \App\Models\FinanceAccount::where('business_id', $biz)->find($data['account_id'])
+                : \App\Models\FinanceAccount::where('business_id', $biz)->orderBy('id')->first();
+            if ($account) {
+                $this->svc->payPurchase(
+                    $biz,
+                    $purchase,
+                    $payNow,
+                    $account->id,
+                    $data['date'],
+                    $data['payment_note'] ?? ($mode === 'full_paid' ? 'Full payment on purchase' : 'Partial payment on purchase'),
+                    $request->user()
+                );
+            }
+        }
+
         foreach ($request->file('attachments', []) as $file) {
             $path = $file->store('purchase-attachments', 'public');
             PurchaseAttachment::create([
@@ -313,7 +346,7 @@ class PurchaseController extends Controller
             ]);
         }
 
-        return redirect()->route('purchases.index', ['tab' => 'receive'])
+        return redirect()->route('purchases.show', $purchase->id)
             ->with('success', __('Purchase created.'));
     }
 
@@ -392,16 +425,33 @@ class PurchaseController extends Controller
         $biz = $this->biz($request);
         abort_unless($purchase->business_id === $biz, 404);
         $purchase->load(['supplier', 'items.product', 'payments']);
+        $accountNames = \App\Models\FinanceAccount::where('business_id', $biz)->pluck('name', 'id');
         $settings = app(\App\Services\SettingsService::class);
+        $total = (float) $purchase->total;
+        $paid = (float) $purchase->paidAmount();
+        $due = (float) $purchase->due();
+        $payStatus = $due <= 0.005 ? 'full_paid' : ($paid > 0.005 ? 'partially_paid' : 'unpaid');
 
         return Inertia::render('Purchase/Voucher', [
             'purchase' => [
-                'id' => $purchase->id, 'date' => $purchase->date->toDateString(),
+                'id' => $purchase->id,
+                'date' => $purchase->date->toDateString(),
+                'note' => $purchase->note,
                 'supplier' => $purchase->supplier ? ['name' => $purchase->supplier->name, 'phone' => $purchase->supplier->phone, 'address' => $purchase->supplier->address] : null,
-                'total' => (float) $purchase->total, 'paid' => $purchase->paidAmount(), 'due' => $purchase->due(),
+                'total' => $total,
+                'paid' => $paid,
+                'due' => $due,
+                'payment_status' => $payStatus,
                 'items' => $purchase->items->map(fn (PurchaseItem $i) => [
                     'product' => $i->product?->name ?? '', 'sku' => $i->product?->sku ?? '',
                     'ordered' => $i->qty_ordered, 'received' => $i->qty_received, 'unit_cost' => (float) $i->unit_cost, 'line_total' => $i->lineTotal(),
+                ])->all(),
+                'payments' => $purchase->payments->map(fn ($p) => [
+                    'id' => $p->id,
+                    'date' => $p->date ? $p->date->toDateString() : ($p->created_at?->toDateString() ?? ''),
+                    'amount' => (float) $p->amount,
+                    'account' => $accountNames[$p->account_id] ?? 'Cash',
+                    'note' => $p->note ?? '',
                 ])->all(),
             ],
             'shop' => [
@@ -411,6 +461,8 @@ class PurchaseController extends Controller
             ],
             'template' => (string) $settings->bizGet($biz, "invoice.{$biz}.purchase_voucher_template", 'invoice.purchase_voucher_template', 'a4'),
             'templateOptions' => [
+                'showSku' => (bool) $settings->bizGet($biz, "invoice.{$biz}.show_sku", 'invoice.show_sku', true),
+                'showPhone' => (bool) $settings->bizGet($biz, "invoice.{$biz}.show_phone", 'invoice.show_phone', true),
                 'footerNote' => (string) $settings->bizGet($biz, "invoice.{$biz}.voucher_footer_note", 'invoice.voucher_footer_note', ''),
             ],
         ]);

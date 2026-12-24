@@ -256,4 +256,60 @@ class Module6InventoryTest extends TestCase
             $this->get($url)->assertOk();
         }
     }
+
+    public function test_purchase_three_payment_modes_full_partial_unpaid_and_voucher(): void
+    {
+        [$bizA, $sellerA, $cashAcc] = $this->seedShop('Purchase 3Mode Shop', 'pur3@test.local');
+        $product = Product::where('business_id', $bizA->id)->firstOrFail();
+        $this->actingAs($sellerA);
+
+        $this->post('/suppliers', [
+            'name' => 'Bengal Fabrics Wholesale',
+            'phone' => '01819223344',
+            'address' => 'Islampur, Dhaka',
+        ])->assertRedirect();
+        $supplier = Supplier::where('business_id', $bizA->id)->latest('id')->firstOrFail();
+
+        // 1. Full Paid Purchase (2 x 500 = 1000 -> paid 1000, due 0)
+        $this->post('/purchases', [
+            'supplier_id' => $supplier->id,
+            'date' => now()->toDateString(),
+            'payment_mode' => 'full_paid',
+            'account_id' => $cashAcc->id,
+            'items' => [['product_id' => $product->id, 'qty' => 2, 'unit_cost' => 500]],
+        ])->assertRedirect();
+        $fullPur = Purchase::where('business_id', $bizA->id)->latest('id')->firstOrFail();
+        $this->assertEqualsWithDelta(1000.0, (float) $fullPur->total, 0.01);
+        $this->assertEqualsWithDelta(1000.0, (float) $fullPur->paidAmount(), 0.01);
+        $this->assertEqualsWithDelta(0.0, (float) $fullPur->due(), 0.01);
+        $this->get("/purchases/{$fullPur->id}/voucher")->assertOk()->assertSee('full_paid');
+
+        // 2. Partially Paid Purchase (4 x 500 = 2000 -> paid 750, due 1250)
+        $this->post('/purchases', [
+            'supplier_id' => $supplier->id,
+            'date' => now()->toDateString(),
+            'payment_mode' => 'partially_paid',
+            'paid_amount' => 750,
+            'account_id' => $cashAcc->id,
+            'items' => [['product_id' => $product->id, 'qty' => 4, 'unit_cost' => 500]],
+        ])->assertRedirect();
+        $partPur = Purchase::where('business_id', $bizA->id)->latest('id')->firstOrFail();
+        $this->assertEqualsWithDelta(2000.0, (float) $partPur->total, 0.01);
+        $this->assertEqualsWithDelta(750.0, (float) $partPur->paidAmount(), 0.01);
+        $this->assertEqualsWithDelta(1250.0, (float) $partPur->due(), 0.01);
+        $this->get("/purchases/{$partPur->id}/voucher")->assertOk()->assertSee('partially_paid');
+
+        // 3. Unpaid Purchase (3 x 500 = 1500 -> paid 0, due 1500)
+        $this->post('/purchases', [
+            'supplier_id' => $supplier->id,
+            'date' => now()->toDateString(),
+            'payment_mode' => 'unpaid',
+            'items' => [['product_id' => $product->id, 'qty' => 3, 'unit_cost' => 500]],
+        ])->assertRedirect();
+        $unpPur = Purchase::where('business_id', $bizA->id)->latest('id')->firstOrFail();
+        $this->assertEqualsWithDelta(1500.0, (float) $unpPur->total, 0.01);
+        $this->assertEqualsWithDelta(0.0, (float) $unpPur->paidAmount(), 0.01);
+        $this->assertEqualsWithDelta(1500.0, (float) $unpPur->due(), 0.01);
+        $this->get("/purchases/{$unpPur->id}/voucher")->assertOk()->assertSee('unpaid');
+    }
 }
