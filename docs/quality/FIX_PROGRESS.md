@@ -9,7 +9,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] Create `docs/quality/FIX_PROGRESS.md` and `docs/quality/FIX_LOG.md`
 
 ## Step 0: Safety Net and Baseline
-- [x] 0.1 Ask owner in ONE message for server/env confirmation & decisions (a)-(f) *(asked in Step 0 report; awaiting owner replies before Step 1)*
+- [x] 0.1 Owner decisions confirmed (2026-12-24): per-shop invoice numbering, hide task/support, Bangla Call Center inactive page, keep FEST10/RETURN50, `#411550` brand, patch/minor Composer only, simulation guard & `SERVER_DRIFT.md` + `Q6-NEW-001` approved, remove Orders Dashboard, run module-by-module starting with Module 1 (Orders)
 - [x] 0.2 Baseline: tag `qa-baseline` / `qa-step-0-before`, run full PHPUnit, `npm run build`, JS tests, `ai:eval --validate`, write `docs/quality/BASELINE.md`
 - [x] 0.3 Server Drift (read-only on simulation): inspect `git status`, `git stash list`, diffs of `public/dev-autofill.js`, `PhoneHost.jsx`, `AppLayout.jsx`, write `docs/quality/SERVER_DRIFT.md`
 - [x] 0.4a Fix `Q9-001` (`AiPhase3PipelineTest` concurrent cache lock)
@@ -18,6 +18,15 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] 0.4d Fix `Q0-001` (`orderHelpers.test.mjs:100`)
 - [x] 0.5 Wave 0 characterization tests (order entry points, stock/points/invoices/refunds, concurrency-style, tenancy/permissions, zero-zernio)
 - [x] Step 0 Gate: write `docs/quality/GATE_STEP_0.md`, tag `qa-step-0-done`, push, stop & report
+
+## Module 1: Orders (Active — Local Only)
+- [x] M1.0 Save approved module plan & tag `qa-module-1-before`
+- [ ] M1.1 `Q3-001` Per-shop atomic invoice numbering (`OrderService::nextInvoice`) + concurrency/isolation tests
+- [ ] M1.2 Remove `Orders Dashboard` (`/orders/dashboard`) from Orders sidebar menu & redirect safely + update tests
+- [ ] M1.3 `Q3-004` Friendly Bangla error helper (`UserError`) + Orders controller `Q4-006`/`Q3-004` + `Q2-005` structured logging in `OrderService` swallowed catches
+- [ ] M1.4 Order List table (`Orders/Index.jsx` + `OrderController::index` + `design-system.css`) audit, bug fixes & visual QA at 1440px/390px in 3 contexts (zero design breakage)
+- [ ] M1.5 `Q3-005` Write `docs/quality/AUTOPICK_CLAIM_DESIGN.md` (DEFERRED)
+- [ ] M1.6 Module 1 Local Gate: full PHPUnit, Wave 0, JS tests, `npm run build`, `ai:eval --validate`, Playwright screenshots, `docs/quality/GATE_MODULE_1.md`, tag `qa-module-1-done`
 
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
