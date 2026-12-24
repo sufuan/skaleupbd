@@ -1,0 +1,102 @@
+# Scalenow Bd QA Fix Program — Progress Checklist
+
+Repo: `sufuan/skaleupbd`, branch `ui-redesign`.
+Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.md`, and `FIX_LOG.md`, and continue from the first unchecked item in the named step.
+
+## Setup
+- [x] Pull `origin ui-redesign` and verify clean tree + no auto-deploy CI/hooks
+- [x] Save verbatim prompt to `docs/quality/FIX_PROMPT.md`
+- [x] Create `docs/quality/FIX_PROGRESS.md` and `docs/quality/FIX_LOG.md`
+
+## Step 0: Safety Net and Baseline
+- [ ] 0.1 Ask owner in ONE message for server/env confirmation & decisions (a)-(f)
+- [ ] 0.2 Baseline: tag `qa-baseline` / `qa-step-0-before`, run full PHPUnit, `npm run build`, JS tests, `ai:eval --validate`, write `docs/quality/BASELINE.md`
+- [ ] 0.3 Server Drift (read-only on simulation): inspect `git status`, `git stash list`, diffs of `public/dev-autofill.js`, `PhoneHost.jsx`, `AppLayout.jsx`, write `docs/quality/SERVER_DRIFT.md`
+- [ ] 0.4a Fix `Q9-001` (`AiPhase3PipelineTest` concurrent cache lock)
+- [ ] 0.4b Fix `Q9-002` (`/settings` 173 DB queries N+1)
+- [ ] 0.4c Fix `Q9-003` (`AdsAutoConnectTest:190` and `AdsModuleTest:154`)
+- [ ] 0.4d Fix `Q0-001` (`orderHelpers.test.mjs:100`)
+- [ ] 0.5 Wave 0 characterization tests (order entry points, stock/points/invoices/refunds, concurrency-style, tenancy/permissions, zero-zernio)
+- [ ] Step 0 Gate: write `docs/quality/GATE_STEP_0.md`, tag `qa-step-0-done`, push, stop & report
+
+## Step 1: Security P0 and P1
+- [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
+- [ ] 1.2 `Q4-002` Throttle middleware on 16 unthrottled API/webhook routes
+- [ ] 1.3 `Q4-005` Configurable HTTP Security Headers middleware (CSP Report-Only on app routes)
+- [ ] 1.4 Verify & fail-close dev backdoors (`dev-login`, `public/dev-autofill.js`, etc.)
+- [ ] 1.5 `Q4-006` Targeted mass-assignment controller audit & fixes
+- [ ] 1.6 `Q4-008` Verify `{!! !!}` in `home.blade.php` / `page.blade.php` + `Q4-009` remove `dangerouslySetInnerHTML`
+- [ ] 1.7 `Q4-007` AmarSMS callback scoping, throttle & documentation
+- [ ] 1.8 `Q4-010` Production-safe session defaults + `docs/quality/OWNER_ENV_CHECKLIST.md`
+- [ ] Step 1 Gate: `GATE_STEP_1.md`, tag `qa-step-1-done`
+
+## Step 2: Dependency Advisories
+- [ ] 2.1 `Q4-003` Composer advisories reachability audit & safe patch/minor updates
+- [ ] 2.2 `Q4-004` `axios` advisory update
+- [ ] 2.3 Full regression + Playwright smoke + `docs/quality/DEPENDENCY_UPDATE_NOTES.md`
+- [ ] Step 2 Gate: `GATE_STEP_2.md`, tag `qa-step-2-done`
+
+## Step 3: Live Bugs and Runtime Performance
+- [ ] 3.1 `Q7-002` PhoneHost / `phone.js` entitlement flag & stop 403 polling loop
+- [ ] 3.2 `Q8-003` Fix `phone.js` timer leak + unit test
+- [ ] 3.3 `Q8-002` Inbox & WooConnectSection polling intervals + tab visibility pause
+- [ ] 3.4 `Q7-003` Fix Admin View-as-Seller flow & StoreSetupGate context
+- [ ] 3.5 `Q2-007` Add `withoutOverlapping(N)` with short expiry to 7 scheduled commands
+- [ ] 3.6 `Q2-006` Jobs `$tries`, `$backoff`, `failed()` handlers (idempotency-safe)
+- [ ] 3.7 `Q2-005` Structured logging in 58 swallowed catch blocks
+- [ ] Step 3 Gate: `GATE_STEP_3.md`, tag `qa-step-3-done`
+
+## Step 4: Money and Data Correctness
+- [ ] 4.1 `Q3-001` Atomic invoice numbering per decision 0.1(a) + concurrency test
+- [ ] 4.2 `Q2-008` Replace direct `env()` calls outside `config/` with `config()`
+- [ ] 4.3 `Q3-002` & `Q3-003` Finance double query & SQL unsettled payouts
+- [ ] 4.4 `Q3-005` Write `docs/quality/AUTOPICK_CLAIM_DESIGN.md` (DEFERRED)
+- [ ] 4.5 Re-run Step 0.5 characterization tests
+- [ ] Step 4 Gate: `GATE_STEP_4.md`, tag `qa-step-4-done`
+
+## Step 5: Settings, Messaging and Menu Cleanup
+- [ ] 5.1 `Q2-004` Verify & badge stored-only admin forms
+- [ ] 5.2 `Q1-003` Deduplicate Settings search catalog
+- [ ] 5.3 `Q6-003` Bangla search keywords (`টাকা`, etc.) & single Facebook Page card
+- [ ] 5.4 `Q1-006` Hide task/support placeholder menus per decision 0.1(b)
+- [ ] 5.5 `Q1-005` Document coupon locations
+- [ ] 5.6 Log follow-ups
+- [ ] Step 5 Gate: `GATE_STEP_5.md`, tag `qa-step-5-done`
+
+## Step 6: UX for Non-Technical Sellers
+- [ ] 6.1 `Q6-001` Produce `docs/quality/UX_WORDING_PROPOSAL.md` (stop for approval) then apply
+- [ ] 6.2 `Q3-004` Friendly Bangla exception helper & replace 46 raw `$e->getMessage()` leaks
+- [ ] 6.3 Friendly Bangla Call Center inactive page per decision 0.1(c)
+- [ ] 6.4 `Q0-003` Add Hind Siliguri Bangla font & check line-height clipping
+- [ ] 6.5 `Q8-005` & `Q0-002` Page `<Head>` titles, favicon 404 fix, commit verified `public/.htaccess`
+- [ ] 6.6 `Q5-003` & `Q5-004` Mobile overlap in `/storefront/wizard` and dashboard chart labels
+- [ ] 6.7 Audit & fix empty/loading/error states on 10 key pages
+- [ ] Step 6 Gate: `GATE_STEP_6.md`, tag `qa-step-6-done`
+
+## Step 7: Design Consistency
+- [ ] 7A Produce `docs/quality/DESIGN_STANDARD.md` & screenshots (stop for approval)
+- [ ] 7B Shared primitives & Tailwind tokens + unit tests + admin-only preview
+- [ ] 7C Migration in 10 waves with before/after screenshots at 1440 & 390
+- [ ] Step 7 Gate: `GATE_STEP_7.md`, tag `qa-step-7-done`
+
+## Step 8: Performance
+- [ ] 8.1 `Q8-001` Lazy-load PhoneHost/JsSIP & audit shared chunk sizes
+- [ ] 8.2 `Q8-005` Diagnose & fix ~333 asset requests on `/` and `/pricing`
+- [ ] 8.3 Lighthouse before/after on 10 key pages
+- [ ] 8.4 Polling budget calculation for 100 sellers
+- [ ] Step 8 Gate: `GATE_STEP_8.md`, tag `qa-step-8-done`
+
+## Step 9: Safe Cleanup
+- [ ] 9.1 `Q1-004` Delete 7 unused Breeze components
+- [ ] 9.2 `Q1-002` Consolidate storefront `xsrf()`/`call()` helper
+- [ ] 9.3 `Q6-002` Verify/clean `SkaleUp` references safely
+- [ ] 9.4 Ranked list of duplicates (`Q1-001`) & big files (`Q0-004`)
+- [ ] 9.5 Write `docs/quality/NEXT_PROGRAM.md`
+- [ ] Step 9 Gate: `GATE_STEP_9.md`, tag `qa-step-9-done`
+
+## Step 10: Final Regression and Readiness
+- [ ] 10.1 Full PHPUnit, JS tests, build, `ai:eval`, characterization suite
+- [ ] 10.2 Full audit re-crawl (4 roles, 25 scenarios, axe, Lighthouse, mobile 390/360, headers, zernio, dev 404, messaging regression)
+- [ ] 10.3 Update `FINDINGS_INDEX.md` and `PRODUCTION_READINESS_CHECKLIST.md`
+- [ ] 10.4 Write `docs/quality/PRODUCTION_STEPS_FOR_OWNER.md`
+- [ ] 10.5 Cleanup simulation test rows & restore settings; tag `qa-step-10-done`
