@@ -7,6 +7,8 @@ import TikTokChannelCard from '../../Components/TikTokChannelCard';
 import ZernioSettingsCard from './ZernioSettingsCard';
 import { buildSettingsSearchIndex, searchSettingsIndex } from './settingsSearch';
 import PixelSettings from './PixelSettings';
+import AdsSettingsPanel from './AdsSettingsPanel';
+import SmsOtpPanel from './SmsOtpPanel';
 import PaymentGatewayForm from './PaymentGatewayForm';
 import StaffRoles from './StaffRoles';
 import {
@@ -33,9 +35,11 @@ import {
     validatePackInput,
 } from '@/lib/step14Modules';
 import {
+    ArrowUpRight,
     Bot,
     Building2,
     CheckCircle2,
+    ChevronDown,
     ChevronLeft,
     ChevronRight,
     Circle,
@@ -44,14 +48,16 @@ import {
     Globe,
     Headphones,
     KeyRound,
-    Languages,
     Layers,
+    LayoutGrid,
     LayoutTemplate,
     LifeBuoy,
+    Megaphone,
     MessageSquare,
-    Moon,
+    MessageSquareText,
     Palette,
     PhoneCall,
+    Plug,
     Search,
     Settings as SettingsIcon,
     ShieldAlert,
@@ -59,20 +65,21 @@ import {
     Sliders,
     Sparkles,
     Store,
-    Sun,
     Truck,
-    User,
     Users,
+    X,
 } from 'lucide-react';
 import './settings.css';
 
 const GROUP_SUB = {
-    home: 'Everything about your shop, in one organized studio. Nothing is more than two clicks away.',
-    business: "Your shop's identity, invoice prefix and payout accounts.",
-    api: 'Connect couriers, messages, your website, pixels and apps.',
-    calls: 'Order sources, print/SMS templates and call setup.',
+    home: 'Your complete shop control center — monitor every connection, payment number, AI rule and tool from one screen.',
+    api: 'Connect your couriers, messaging channels, website, ad accounts, pixels and SMS gateway in one place.',
+    gateway: 'Your bKash, Nagad, Rocket and online payment accounts.',
+    pbx: 'PBX call setup, calling minutes, auto-call and calling team.',
+    business: "Your shop's identity, invoice prefix, delivery charges and payout details.",
+    calls: 'Print templates, message texts and order sources.',
     ai: 'How the AI answers, negotiates and learns for your shop.',
-    security: 'Login devices, deletion history and advanced shop switches.',
+    security: 'Login devices, deletion history and shop switches.',
     staff: 'Who can log in and which pages each role can open.',
     features: 'Show or hide modules from your shop sidebar.',
     packages: 'Create and edit point packs, call center availability, onboarding fee and verification.',
@@ -84,30 +91,36 @@ const GROUP_SUB = {
 
 const GROUPS = [
     { id: 'home', label: 'Settings Dashboard', tabs: [] },
+    { id: 'api', label: 'Connect Accounts', tabs: [['courier', 'Courier'], ['channels', 'Messaging'], ['website', 'Website'], ['ads', 'Ads'], ['sms', 'SMS and OTP']] },
+    { id: 'gateway', label: 'Payment Gateway', tabs: [] },
+    { id: 'pbx', label: 'PBX & Auto Call', tabs: [] },
     { id: 'business', label: 'Business Settings', tabs: [['profile', 'Business Profile'], ['merchant', 'Merchant Profile']] },
-    { id: 'api', label: 'API Connection', tabs: [['courier', 'Courier Integration'], ['channels', 'Messaging Channels'], ['app', 'App Integration'], ['website', 'Website Integration'], ['gateway', 'Payment Gateway']] },
-    { id: 'calls', label: 'Calls & Orders', tabs: [['sources', 'Order Sources'], ['templates', 'Templates'], ['pbx', 'PBX & Auto Call']] },
+    { id: 'calls', label: 'Templates & Sources', tabs: [['templates', 'Templates'], ['sources', 'Order Sources']] },
     { id: 'ai', label: 'AI & Auto Reply', tabs: [['training', 'AI Training'], ['brain', 'Rule Brain'], ['ailvl', 'AI Reply'], ['negotiation', 'Price & Negotiation'], ['knowledge', 'Knowledge']] },
     { id: 'security', label: 'Security & Records', tabs: [['devices', 'Device Approvals'], ['records', 'Deletion Logs & History'], ['advanced', 'Advanced Settings']] },
 ];
 
 const NAV_ICONS = {
-    home: SettingsIcon,
+    home: LayoutGrid,
+    api: Plug,
+    courier: Truck,
+    channels: MessageSquare,
+    website: Globe,
+    ads: Megaphone,
+    sms: MessageSquareText,
+    gateway: CreditCard,
+    pbx: PhoneCall,
     merchant: Store,
+    profile: Building2,
     staff: Users,
     devices: ShieldCheck,
-    profile: Building2,
     features: Layers,
-    courier: Truck,
-    website: Globe,
-    channels: MessageSquare,
     app: KeyRound,
     templates: FileText,
     sources: Sliders,
     deletion: ShieldAlert,
     advanced: SettingsIcon,
-    gateway: CreditCard,
-    pbx: PhoneCall,
+    security: ShieldCheck,
     ai: Bot,
     packages: Sparkles,
     platform_branding: Palette,
@@ -247,17 +260,163 @@ function ReadinessRing({ pct }) {
     );
 }
 
-function Home({ home, onSetup, onGo, onToggleLocale, onToggleTheme, currentLocale, currentTheme, scopeMode = 'seller' }) {
+function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scopeMode = 'seller' }) {
     const readiness = useMemo(() => computeSetupReadiness(home), [home]);
-    const cards = home?.cards || [];
+    const ig = m2?.integrations || {};
     const [q, setQ] = useState('');
     const searchIndex = useMemo(() => buildSettingsSearchIndex({ mode: scopeMode }), [scopeMode]);
     const results = useMemo(() => searchSettingsIndex(searchIndex, q), [searchIndex, q]);
 
-    const summaryFor = (id) => {
-        const c = cards.find((x) => (x.label || '').toLowerCase().startsWith(id === 'api' ? 'api' : id));
-        return c ? (typeof c.value === 'string' ? c.value : '') : '';
-    };
+    const couriersActive = Number(ig.couriers_active ?? 0);
+    const messagingCount = Number(Boolean(ig.facebook)) + Number(Boolean(ig.whatsapp)) + Number(Boolean(ig.tiktok)) + Number(Boolean(ig.instagram));
+    const websiteOn = Boolean(ig.woo && ig.woo.status === 'active') || Boolean(ig.api_key);
+    const adsCount = Number(Boolean(ig.ads_meta)) + Number(Boolean(ig.ads_tiktok)) + Number(Boolean(ig.ads_google));
+    const pixelCount = Number(ig.pixel_count ?? 0);
+    const smsOn = Boolean(ig.sms_has_key);
+    const gatewayOn = Boolean(ig.gateway);
+    const hasCallPack = Boolean(callCenterAccess?.has_pack);
+    const aiMode = ai?.autonomy?.facebook || 'draft';
+    const aiModeLabel = { auto: 'Auto reply on', full_auto: 'Full auto on', draft: 'Draft only', off: 'AI off' }[aiMode] || 'Draft only';
+
+    const connectTiles = [
+        {
+            key: 'courier',
+            label: 'Courier',
+            Icon: Truck,
+            ok: couriersActive > 0,
+            status: couriersActive > 0 ? `${toLocaleDigits(couriersActive)} ${t('active')}` : t('Not connected'),
+            sub: 'Pathao · Steadfast · RedX · CarryBee',
+            gid: 'api',
+            tid: 'courier',
+        },
+        {
+            key: 'channels',
+            label: 'Messaging',
+            Icon: MessageSquare,
+            ok: messagingCount > 0,
+            status: messagingCount > 0 ? `${toLocaleDigits(messagingCount)} ${t('connected')}` : t('Not connected'),
+            sub: 'Messenger · WhatsApp · TikTok',
+            gid: 'api',
+            tid: 'channels',
+        },
+        {
+            key: 'website',
+            label: 'Website',
+            Icon: Globe,
+            ok: websiteOn,
+            status: ig.woo?.status === 'active' ? t('WooCommerce live') : ig.api_key ? t('API key active') : t('Not connected'),
+            sub: 'WooCommerce · External API',
+            gid: 'api',
+            tid: 'website',
+        },
+        {
+            key: 'ads',
+            label: 'Ads & Pixel',
+            Icon: Megaphone,
+            ok: adsCount > 0 || pixelCount > 0,
+            status: adsCount > 0 || pixelCount > 0
+                ? `${toLocaleDigits(adsCount)} ${t('ads')} · ${toLocaleDigits(pixelCount)} ${t('pixels')}`
+                : t('Not connected'),
+            sub: 'Meta · TikTok · Google · CAPI',
+            gid: 'api',
+            tid: 'ads',
+        },
+        {
+            key: 'sms',
+            label: 'SMS and OTP',
+            Icon: MessageSquareText,
+            ok: smsOn,
+            status: smsOn
+                ? `${ig.sms_mode === 'live' ? t('Live') : t('Demo')} · ৳${toLocaleDigits(Number(ig.sms_balance ?? 0).toLocaleString('en-IN'))}`
+                : `${t('Demo')} · ৳${toLocaleDigits(Number(ig.sms_balance ?? 0).toLocaleString('en-IN'))}`,
+            sub: 'Nishchit · Amar SMS · Balance',
+            gid: 'api',
+            tid: 'sms',
+        },
+    ];
+
+    const controlCards = [
+        {
+            id: 'gateway',
+            label: 'Payment Gateway',
+            desc: 'Your bKash, Nagad, Rocket & SSLCommerz advance numbers.',
+            status: gatewayOn ? t('Connected') : t('Not configured'),
+            ok: gatewayOn,
+            Icon: CreditCard,
+            gid: 'gateway',
+            tid: null,
+        },
+        {
+            id: 'pbx',
+            label: 'PBX & Auto Call',
+            desc: 'Dialer, call minutes, auto confirmation calls & calling seat.',
+            status: hasCallPack ? t('Included in plan') : t('Upgrade to enable'),
+            ok: hasCallPack,
+            Icon: PhoneCall,
+            gid: 'pbx',
+            tid: null,
+        },
+        {
+            id: 'business',
+            label: 'Business Profile',
+            desc: 'Shop identity, invoice prefix, default Dhaka & outside delivery fees.',
+            status: m2?.business?.name ? `${m2.business.name} · ${m2.business.invoice_slug || 'OB'}` : t('Incomplete'),
+            ok: Boolean(m2?.business?.name),
+            Icon: Building2,
+            gid: 'business',
+            tid: 'profile',
+        },
+        {
+            id: 'ai',
+            label: 'AI & Auto Reply',
+            desc: 'Reply automation, rule brain, negotiation floor & shop knowledge.',
+            status: t(aiModeLabel),
+            ok: aiMode === 'auto' || aiMode === 'full_auto',
+            Icon: Bot,
+            gid: 'ai',
+            tid: 'training',
+        },
+        {
+            id: 'templates',
+            label: 'Templates',
+            desc: 'Invoice paper sizes, packing stickers, labels & order messages.',
+            status: (m2?.templates?.invoice_template || 'A4').toUpperCase(),
+            ok: true,
+            Icon: FileText,
+            gid: 'calls',
+            tid: 'templates',
+        },
+        ...(staffRoles?.can_manage ? [{
+            id: 'staff',
+            label: 'Staff & Roles',
+            desc: 'Team logins, custom roles and page-level access permissions.',
+            status: t('Manage team'),
+            ok: true,
+            Icon: Users,
+            gid: 'staff',
+            tid: null,
+        }] : []),
+        {
+            id: 'merchant',
+            label: 'Merchant Profile',
+            desc: 'Trade licence, TIN and bank payout account details.',
+            status: m2?.merchant?.bank_account_name ? t('Saved') : t('Optional'),
+            ok: Boolean(m2?.merchant?.bank_account_name),
+            Icon: Store,
+            gid: 'business',
+            tid: 'merchant',
+        },
+        {
+            id: 'security',
+            label: 'Security & Records',
+            desc: 'Login devices, deletion history, archive & shop switches.',
+            status: t('Manage'),
+            ok: true,
+            Icon: ShieldCheck,
+            gid: 'security',
+            tid: 'advanced',
+        },
+    ];
 
     return (
         <>
@@ -266,10 +425,15 @@ function Home({ home, onSetup, onGo, onToggleLocale, onToggleTheme, currentLocal
                     <Search size={17} className="setx-search-ic" aria-hidden="true" />
                     <input
                         className="inp"
-                        placeholder={t('Search settings — try: courier, whatsapp, bank, device, pixel...')}
+                        placeholder={t('Search any setting — courier, whatsapp, meta ads, pixel, bkash, sms, invoice...')}
                         value={q}
                         onChange={(e) => setQ(e.target.value)}
                     />
+                    {q && (
+                        <button type="button" className="setx-search-clear" aria-label={t('Clear search')} onClick={() => setQ('')}>
+                            <X size={15} aria-hidden="true" />
+                        </button>
+                    )}
                 </div>
                 {results.length > 0 && (
                     <div className="setx-results">
@@ -291,8 +455,8 @@ function Home({ home, onSetup, onGo, onToggleLocale, onToggleTheme, currentLocal
             <div className="setx-hero-card">
                 <div className="setx-hero-main">
                     <div className="setx-hero-eyebrow">
-                        <SettingsIcon size={13} aria-hidden="true" />
-                        <span>{t('Shop Readiness')}</span>
+                        <LayoutGrid size={13} aria-hidden="true" />
+                        <span>{t('Dynamic Control Center')}</span>
                     </div>
                     <h2>
                         {readiness.pct === 100
@@ -302,21 +466,21 @@ function Home({ home, onSetup, onGo, onToggleLocale, onToggleTheme, currentLocal
                     <p>
                         {readiness.nextStep
                             ? `${t('Recommended next')}: ${t(readiness.nextStep.label)}`
-                            : t('Couriers, channels, sources and AI settings are ready for daily orders.')}
+                            : t('All core connections, delivery rules, payment numbers and AI controls are ready.')}
                     </p>
-                    <div className="setx-pref-bar">
-                        <button type="button" className="setx-hero-chip" style={{ border: 'none', cursor: 'pointer' }} onClick={onToggleLocale}>
-                            <Languages size={13} aria-hidden="true" />
-                            <span>{currentLocale === 'bn' ? 'বাংলা → English' : 'English → বাংলা'}</span>
+                    <div className="setx-hero-stats">
+                        <button type="button" className="setx-hero-chip is-btn" onClick={() => onGo('api', 'courier')}>
+                            <Plug size={13} aria-hidden="true" />
+                            <span>{t('Connect Accounts')}</span>
                         </button>
-                        <button type="button" className="setx-hero-chip" style={{ border: 'none', cursor: 'pointer' }} onClick={onToggleTheme}>
-                            {currentTheme === 'dark' ? <Sun size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
-                            <span>{currentTheme === 'dark' ? t('Light Mode') : t('Dark Mode')}</span>
+                        <button type="button" className="setx-hero-chip is-btn" onClick={() => onGo('gateway', null)}>
+                            <CreditCard size={13} aria-hidden="true" />
+                            <span>{t('Payment Gateway')}</span>
                         </button>
-                        <Link href="/account" className="setx-hero-chip" style={{ textDecoration: 'none' }}>
-                            <User size={13} aria-hidden="true" />
-                            <span>{t('Profile & Account')}</span>
-                        </Link>
+                        <button type="button" className="setx-hero-chip is-btn" onClick={() => onGo('pbx', null)}>
+                            <PhoneCall size={13} aria-hidden="true" />
+                            <span>{t('PBX & Auto Call')}</span>
+                        </button>
                     </div>
                 </div>
                 <div className="setx-hero-actions">
@@ -336,6 +500,54 @@ function Home({ home, onSetup, onGo, onToggleLocale, onToggleTheme, currentLocal
                 </div>
             </div>
 
+            {/* Live Connect Accounts Hub — 5 Unified Tabs Directly Controllable from Dashboard */}
+            <div className="card setx-card" style={{ marginBottom: 16 }}>
+                <div className="setx-check-head" style={{ marginBottom: 12 }}>
+                    <div>
+                        <h3 style={{ margin: 0 }}>{t('Connect Accounts')}</h3>
+                        <div className="sm mut">{t('One place for couriers, messaging, website, ad accounts, pixels and SMS')}</div>
+                    </div>
+                    <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => onGo('api', 'courier')}>
+                        <span>{t('Open All Connections')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </button>
+                </div>
+                <div className="setx-connect-grid">
+                    {connectTiles.map(({ key, label, Icon, ok, status, sub, gid, tid }) => (
+                        <button
+                            key={key}
+                            type="button"
+                            className={`setx-connect-tile ${ok ? 'is-live' : ''}`}
+                            onClick={() => onGo(gid, tid)}
+                        >
+                            <div className="setx-connect-tile-head">
+                                <span className="setx-group-ic" style={{ marginBottom: 0 }}>
+                                    <Icon size={16} aria-hidden="true" />
+                                </span>
+                                <span className={`setx-status-dot ${ok ? 'is-ok' : ''}`}>{status}</span>
+                            </div>
+                            <div className="setx-connect-tile-title">{t(label)}</div>
+                            <div className="setx-connect-tile-sub">{sub}</div>
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            {/* All-in-One Control Center Grid */}
+            <div className="setx-grid" style={{ marginTop: 0, marginBottom: 16 }}>
+                {controlCards.map(({ id, label, desc, status, ok, Icon, gid, tid }) => (
+                    <button key={id} type="button" className="setx-group" onClick={() => onGo(gid, tid)}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8, marginBottom: 10 }}>
+                            <div className="setx-group-ic" style={{ marginBottom: 0 }}><Icon size={17} aria-hidden="true" /></div>
+                            <span className={`setx-status-dot ${ok ? 'is-ok' : ''}`}>{status}</span>
+                        </div>
+                        <h3>{t(label)}</h3>
+                        <p>{t(desc)}</p>
+                    </button>
+                ))}
+            </div>
+
+            {/* Guided Setup Checklist */}
             <div className="card setx-card">
                 <div className="setx-check-head">
                     <h3>{t('Your shop setup')}</h3>
@@ -359,48 +571,30 @@ function Home({ home, onSetup, onGo, onToggleLocale, onToggleTheme, currentLocal
                     ))}
                 </div>
             </div>
-
-            <div className="setx-grid">
-                {GROUP_CARDS.map(([id, label, desc, inside, Icon]) => {
-                    const sum = summaryFor(id);
-                    return (
-                        <button key={id} type="button" className="setx-group" onClick={() => onGo(id)}>
-                            <div className="setx-group-ic"><Icon size={17} aria-hidden="true" /></div>
-                            <h3>{t(label)}</h3>
-                            <p>{t(desc)}</p>
-                            {sum && <div className="setx-summary">{t(sum)}</div>}
-                            <div className="setx-inside">{t('Inside')}: {t(inside)}</div>
-                        </button>
-                    );
-                })}
-            </div>
         </>
     );
 }
 
 const SETTINGS_PAGES = [
-    ['Account', [
-        ['merchant', 'Merchant Profile', 'business', 'merchant', 'Trade licence & bank payout details'],
-        ['staff', 'User & Role', 'staff', null, 'Team logins and permission ticks'],
-        ['devices', 'Device Approvals', 'security', 'devices', 'Approve or revoke login devices'],
+    ['Overview', [
+        ['home', 'Settings Dashboard', 'home', null, 'Dynamic control center & instant search'],
     ]],
-    ['Business', [
+    ['Connections', [
+        ['api', 'Connect Accounts', 'api', 'courier', 'Courier, Messaging, Website, Ads & SMS'],
+        ['gateway', 'Payment Gateway', 'gateway', null, 'Your bKash, Nagad & payment numbers'],
+        ['pbx', 'PBX & Auto Call', 'pbx', null, 'Call setup, minutes & calling team'],
+    ]],
+    ['Shop & Automation', [
         ['profile', 'Business Profile', 'business', 'profile', 'Shop identity, prefix & delivery fees'],
-        ['features', 'Features & Menu', 'features', null, 'Show or hide modules in sidebar'],
-        ['courier', 'Courier Integration', 'api', 'courier', 'Pathao, Steadfast, Carrybee & rules'],
-        ['website', 'Website Integration', 'api', 'website', 'WooCommerce, API & Pixel/CAPI'],
-        ['channels', 'Messaging Channels', 'api', 'channels', 'Facebook Page & WhatsApp Inbox'],
-        ['app', 'App Integration', 'api', 'app', 'Connected apps & API keys overview'],
-        ['templates', 'Templates', 'calls', 'templates', 'Invoice size, slip & Marketing SMS'],
-        ['sources', 'Order Sources', 'calls', 'sources', 'Where orders come from'],
-        ['deletion', 'Deletion Logs', 'security', 'records', 'Restore deleted orders & audit log'],
-        ['advanced', 'Advanced Settings', 'security', 'advanced', 'Order toggles, archive & stock rules'],
-    ]],
-    ['Scalenow Bd', [
-        ['home', 'Settings Dashboard', 'home', null, 'Setup progress & quick search'],
-        ['gateway', 'Payment Gateway', 'api', 'gateway', 'Your bKash, Nagad & payment numbers'],
-        ['pbx', 'PBX & Auto Call', 'calls', 'pbx', 'Call setup, agents & voice minutes'],
+        ['merchant', 'Merchant Profile', 'business', 'merchant', 'Trade licence & bank payout details'],
         ['ai', 'AI & Auto Reply', 'ai', 'training', 'Rules, reply mode & bargaining'],
+        ['templates', 'Templates', 'calls', 'templates', 'Invoice sizes, labels & message texts'],
+        ['sources', 'Order Sources', 'calls', 'sources', 'Where orders come from'],
+    ]],
+    ['Team & Control', [
+        ['staff', 'Staff & Roles', 'staff', null, 'Team logins and permission ticks'],
+        ['features', 'Features & Menu', 'features', null, 'Show or hide modules in sidebar'],
+        ['advanced', 'Security & Records', 'security', 'advanced', 'Devices, deletion logs & switches'],
     ]],
 ];
 
@@ -415,7 +609,7 @@ const PLATFORM_SETTINGS_PAGES = [
     ]],
     ['Platform Infrastructure', [
         ['channels', 'Meta App Webhook & Channels', 'api', 'channels', 'Global webhook & app credentials'],
-        ['gateway', 'Platform Payment Gateway', 'api', 'gateway', 'Accounts shown on seller Billing'],
+        ['gateway', 'Platform Payment Gateway', 'gateway', null, 'Accounts shown on seller Billing'],
         ['advanced', 'Global 2FA Security', 'security', 'advanced', 'Platform-wide two-factor login'],
     ]],
 ];
@@ -542,7 +736,64 @@ function AutoApproveForm({ data }) {
     );
 }
 
-function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatform, channelsReadOnly, zernio = null, highlightTarget = null, paymentGateway, platformPaymentGateway, integration, woo = null, pixel = null, hasShop = true, m2 = null, onGo = null }) {
+function PaymentGatewayPanel({ paymentGateway, platformPaymentGateway }) {
+    return (
+        <>
+            {paymentGateway && (
+                <PaymentGatewayForm
+                    title={t('Payment Gateway - your shop')}
+                    subtitle={t('Your own merchant accounts. Your customers pay YOU here - for example the advance-payment numbers shown on your storefront. Only your shop sees these.')}
+                    data={paymentGateway}
+                    action="/settings/payment-gateway"
+                    saveLabel={t('Save - your shop')}
+                />
+            )}
+            {platformPaymentGateway && (
+                <div style={{ marginTop: paymentGateway ? 12 : 0 }}>
+                    <PaymentGatewayForm
+                        title={t('Payment Gateway - platform (Scalenow Bd)')}
+                        subtitle={t("The platform's own merchant accounts. Sellers pay US for points packs with these numbers - they appear on every seller's Billing page. Sellers never see or change these.")}
+                        data={platformPaymentGateway}
+                        action="/settings/payment-gateway/platform"
+                        saveLabel={t('Save - platform')}
+                    />
+                </div>
+            )}
+        </>
+    );
+}
+
+function PbxAutoCallPanel() {
+    const { callCenterAccess } = usePage().props;
+    const hasCallCenterPack = Boolean(callCenterAccess?.has_pack);
+    const canManageCallCenter = Boolean(callCenterAccess?.can_manage);
+
+    return (
+        <div className="card setx-card">
+            <h3>{t('PBX & Auto Call')}</h3>
+            <div className="card-sub">{t('Call setup, agents, minutes and auto-call live in the Call Center module')}</div>
+            {!hasCallCenterPack ? (
+                <div className="sm" role="status" style={{ padding: '14px 16px', borderRadius: 12, border: '1px solid var(--line)', background: 'var(--track-bg)' }}>
+                    <div className="b" style={{ marginBottom: 4 }}>{t('Call Center is not included in your current package')}</div>
+                    <div className="mut" style={{ marginBottom: 12 }}>{t('Upgrade to a package with PBX Call Center enabled to access the dialer, call minutes, and calling team.')}</div>
+                    <Link className="btn pri" href="/billing">{t('View Packages & Upgrade')}</Link>
+                </div>
+            ) : !canManageCallCenter ? (
+                <div className="sm mut" role="status">
+                    {t('Only the shop owner can open Call Center setup and team settings.')}
+                </div>
+            ) : (
+                <>
+                    <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Center')}</div><div className="sm mut">{t('Dashboard, dial pad, minutes remaining and talked time')}</div></div><Link className="btn" href="/call-center/dashboard">{t('Open')}</Link></div>
+                    <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Setup & Minutes')}</div><div className="sm mut">{t('Request call minutes from the admin and see your balance')}</div></div><Link className="btn" href="/call-center/setup">{t('Open')}</Link></div>
+                    <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Calling Team')}</div><div className="sm mut">{t('The one calling staff seat for your shop')}</div></div><Link className="btn" href="/call-center/team">{t('Open')}</Link></div>
+                </>
+            )}
+        </div>
+    );
+}
+
+function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatform, channelsReadOnly, zernio = null, highlightTarget = null, paymentGateway, platformPaymentGateway, integration, woo = null, pixel = null, adsConnections = null, hasShop = true, m2 = null, onGo = null }) {
     if (tab === 'channels') {
         return (
             <>
@@ -553,69 +804,15 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatfor
         );
     }
     if (tab === 'gateway') {
-        return (
-            <>
-                {paymentGateway && (
-                    <PaymentGatewayForm
-                        title={t('Payment Gateway - your shop')}
-                        subtitle={t('Your own merchant accounts. Your customers pay YOU here - for example the advance-payment numbers shown on your storefront. Only your shop sees these.')}
-                        data={paymentGateway}
-                        action="/settings/payment-gateway"
-                        saveLabel={t('Save - your shop')}
-                    />
-                )}
-                {platformPaymentGateway && (
-                    <div style={{ marginTop: paymentGateway ? 12 : 0 }}>
-                        <PaymentGatewayForm
-                            title={t('Payment Gateway - platform (Scalenow Bd)')}
-                            subtitle={t("The platform's own merchant accounts. Sellers pay US for points packs with these numbers - they appear on every seller's Billing page. Sellers never see or change these.")}
-                            data={platformPaymentGateway}
-                            action="/settings/payment-gateway/platform"
-                            saveLabel={t('Save - platform')}
-                        />
-                    </div>
-                )}
-            </>
-        );
+        return <PaymentGatewayPanel paymentGateway={paymentGateway} platformPaymentGateway={platformPaymentGateway} />;
     }
-    if (tab === 'app') {
+    if (tab === 'ads') {
         if (!hasShop) return <ShopScopeNotice />;
-        const ig = m2?.integrations || {};
-        const card = (name, desc, on, status, action) => (
-            <div className="conn-row" key={name}>
-                <div className="conn-ic"><b>{name[0]}</b></div>
-                <div style={{ flex: 1 }}><div className="b">{name}</div><div className="sm mut">{t(desc)}</div></div>
-                <span className={`pill ${on ? 'green' : 'amber'}`}>{t(status)}</span>
-                {action}
-            </div>
-        );
-        const tabBtn = (gid, tid, label) => <button type="button" className="btn" onClick={() => onGo && onGo(gid, tid)}>{t(label)}</button>;
-        return (
-            <div className="card setx-card">
-                <h3>{t('App Integration')}</h3>
-                <div className="card-sub">{t("Every connected app for this shop - connect, disconnect and settings live on each app's own tab")}</div>
-                {card('WooCommerce', ig.woo ? `${t('Connected store')}: ${ig.woo.site_url}` : 'Orders from your WooCommerce store arrive here automatically',
-                    !!ig.woo && ig.woo.status === 'active', ig.woo ? (ig.woo.status === 'active' ? 'Connected' : ig.woo.status) : 'Not connected',
-                    <Link className="btn" href="/storefront/connect">{t(ig.woo ? 'Manage / Disconnect' : 'Connect')}</Link>)}
-                {card('Couriers (Pathao, Steadfast, Paperfly, Carrybee)', `${ig.couriers_active ?? 0} of ${ig.couriers_total ?? 0} courier connections are active`,
-                    (ig.couriers_active ?? 0) > 0, (ig.couriers_active ?? 0) > 0 ? 'Connected' : 'Not connected',
-                    tabBtn('api', 'courier', 'Manage'))}
-                {card('Facebook Messenger', 'Customers who message your Page appear in your Inbox', !!ig.facebook,
-                    ig.facebook ? 'Connected' : 'Not connected', tabBtn('api', 'channels', ig.facebook ? 'Manage / Disconnect' : 'Connect'))}
-                {card('WhatsApp', 'Customers who message your WhatsApp number appear in your Inbox', !!ig.whatsapp,
-                    ig.whatsapp ? 'Connected' : 'Not connected', tabBtn('api', 'channels', ig.whatsapp ? 'Manage / Disconnect' : 'Connect'))}
-                {card('Instagram', 'Instagram messages in your Inbox', !!ig.instagram,
-                    ig.instagram ? 'Connected' : 'Not connected', tabBtn('api', 'channels', 'Manage'))}
-                {card('SMS Provider', ig.sms_has_key ? `Your own SMS account (${ig.sms_mode === 'live' ? 'Live' : 'Demo'} mode)` : 'Connect your own SMS provider account for campaign and order SMS',
-                    !!ig.sms_has_key, ig.sms_has_key ? 'Connected' : 'Not connected', tabBtn('calls', 'templates', ig.sms_has_key ? 'Manage' : 'Connect'))}
-                {card('Payment Gateway', 'Your bKash / Nagad / Rocket merchant numbers customers pay advances to', !!ig.gateway,
-                    ig.gateway ? 'Connected' : 'Not connected', tabBtn('api', 'gateway', ig.gateway ? 'Manage' : 'Connect'))}
-                {card('External API', integration?.api_key ? `A key is active (sk_••••${integration.api_key.last4}) for outside apps and AI systems` : 'API key for your own website, plugin or AI system to send orders',
-                    !!integration?.api_key, integration?.api_key ? 'Key active' : 'No key',
-                    <Link className="btn" href="/storefront/connect">{t(integration?.api_key ? 'Manage / Revoke' : 'Create key')}</Link>)}
-                <Field label="API endpoint" value={integration?.endpoint || ''} />
-            </div>
-        );
+        return <AdsSettingsPanel adsConnections={adsConnections} pixel={pixel} />;
+    }
+    if (tab === 'sms') {
+        if (!hasShop) return <ShopScopeNotice />;
+        return <SmsOtpPanel ms={m2?.marketing_sms} />;
     }
     if (tab === 'website') {
         if (!hasShop) return <ShopScopeNotice />;
@@ -630,7 +827,7 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatfor
             <>
                 <div className="card setx-card">
                     <h3>{t('Website Integration')}</h3>
-                    <div className="card-sub">{t('Orders will come in from your own website / WooCommerce')}</div>
+                    <div className="card-sub">{t('Connect your WooCommerce store in one click or send orders from a custom website using an API key.')}</div>
                     {woo ? (
                         <>
                             <ConnRow
@@ -652,7 +849,7 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatfor
                                 pillCls="amber"
                             />
                             <div className="sm" style={{ margin: '8px 0 14px' }}>
-                                <Link href="/storefront/connect">{t('Connect WooCommerce')}</Link>
+                                <Link className="btn pri" href="/storefront/connect">{t('Connect WooCommerce')}</Link>
                             </div>
                         </>
                     )}
@@ -666,8 +863,14 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, channelsPlatfor
                         status={integration?.api_key ? (integration.api_key.last_used_at ? t('In use') : t('Key active')) : t('No key')}
                         pillCls={integration?.api_key ? 'green' : 'amber'}
                     />
+                    <div className="setx-inline-callout">
+                        <span>{t('Looking for Meta Pixel, TikTok Pixel or Google Analytics 4?')}</span>
+                        <button type="button" className="btn" onClick={() => onGo && onGo('api', 'ads')}>
+                            <span>{t('Open Ads & Pixels')}</span>
+                            <ArrowUpRight size={14} aria-hidden="true" />
+                        </button>
+                    </div>
                 </div>
-                <PixelSettings pixel={pixel} />
             </>
         );
     }
@@ -871,17 +1074,129 @@ function SellerChannelCard({ channel, title, intro, conn, fields, readOnly }) {
 
 function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) {
     const { whatsappDirect } = usePage().props;
+    const fbOauthOn = Boolean(data?.messenger_oauth?.enabled || data?.messenger_oauth?.connection);
+    const fbConnected = Boolean(
+        (data?.messenger_oauth?.connection?.is_connected && !data?.messenger_oauth?.connection?.is_expired)
+        || (data?.facebook && data?.facebook?.status !== 'error' && data?.facebook?.status !== 'expired'),
+    );
+    const waConnected = Boolean(
+        (whatsappDirect?.enabled && whatsappDirect?.account?.status === 'connected')
+        || (!whatsappDirect?.enabled && data?.whatsapp && data?.whatsapp?.status !== 'error'),
+    );
+    const ttConnected = Boolean(data?.tiktok?.connection?.is_connected && !data?.tiktok?.connection?.is_expired);
+    const hasManualFb = Boolean(data?.facebook);
+    const [showManualFb, setShowManualFb] = useState(!fbOauthOn || hasManualFb);
+
+    const scrollToEl = (id) => {
+        const el = document.getElementById(id);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
     return (
         <>
+            {/* Quick 4-Channel Status Overview Strip */}
+            <div className="setx-quick-strip" role="navigation" aria-label={t('Messaging channels overview')}>
+                <button type="button" className="setx-quick-tile" onClick={() => scrollToEl(fbOauthOn ? 'seller-messenger-connect-card' : 'seller-manual-facebook-wrap')}>
+                    <span className="setx-quick-tile-top">
+                        <b>Facebook Messenger</b>
+                        {fbConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <Circle size={14} color="var(--mut2)" aria-hidden="true" />}
+                    </span>
+                    <span className={`setx-quick-state ${fbConnected ? 'is-ok' : ''}`}>
+                        {fbConnected ? t('Connected') : t('1-click setup')}
+                    </span>
+                </button>
+                <button type="button" className="setx-quick-tile" onClick={() => scrollToEl('seller-whatsapp-wrap')}>
+                    <span className="setx-quick-tile-top">
+                        <b>WhatsApp Direct</b>
+                        {waConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <Circle size={14} color="var(--mut2)" aria-hidden="true" />}
+                    </span>
+                    <span className={`setx-quick-state ${waConnected ? 'is-ok' : ''}`}>
+                        {waConnected ? t('Connected') : t('Guided setup')}
+                    </span>
+                </button>
+                <button type="button" className="setx-quick-tile" onClick={() => scrollToEl('seller-tiktok-wrap')}>
+                    <span className="setx-quick-tile-top">
+                        <b>TikTok</b>
+                        {ttConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <Circle size={14} color="var(--mut2)" aria-hidden="true" />}
+                    </span>
+                    <span className={`setx-quick-state ${ttConnected ? 'is-ok' : ''}`}>
+                        {ttConnected ? t('Connected') : t('Optional')}
+                    </span>
+                </button>
+                <button type="button" className="setx-quick-tile" onClick={() => scrollToEl('seller-instagram-wrap')}>
+                    <span className="setx-quick-tile-top">
+                        <b>Instagram</b>
+                        <Circle size={14} color="var(--mut2)" aria-hidden="true" />
+                    </span>
+                    <span className="setx-quick-state">{t('Coming soon')}</span>
+                </button>
+            </div>
+
+            {/* Easy Non-Technical Setup Banner (shown when main channels aren't connected yet) */}
+            {(!fbConnected || !waConnected) && (
+                <div className="setx-easy-banner" role="region" aria-label={t('Quick setup guide')}>
+                    <div className="setx-easy-banner-head">
+                        <div>
+                            <div className="b">{t('Easy Messaging Setup — No Coding Needed')}</div>
+                            <div className="sm mut">
+                                {t('Connect your Facebook Page in one click or follow our step-by-step WhatsApp guide. All customer messages arrive directly in your Inbox.')}
+                            </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <Link href="/help/facebook-setup" className="btn">{t('Facebook Guide')}</Link>
+                            <Link href="/help/whatsapp-setup" className="btn">{t('WhatsApp Guide')}</Link>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             <ZernioMessengerCard
                 messengerOauth={data?.messenger_oauth}
                 readOnly={readOnly}
                 highlighted={highlightTarget === 'seller-messenger-connect-card'}
             />
-            <WhatsAppConnectCard whatsappDirect={whatsappDirect} />
-            <WhatsAppTemplatesPanel whatsappDirect={whatsappDirect} />
-            <TikTokChannelCard tiktok={data?.tiktok} readOnly={readOnly} />
-            <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
+
+            <div id="seller-whatsapp-wrap" style={{ scrollMarginTop: 88 }}>
+                <WhatsAppConnectCard whatsappDirect={whatsappDirect} />
+                <WhatsAppTemplatesPanel whatsappDirect={whatsappDirect} />
+            </div>
+
+            <div id="seller-tiktok-wrap" style={{ scrollMarginTop: 88 }}>
+                <TikTokChannelCard tiktok={data?.tiktok} readOnly={readOnly} />
+            </div>
+
+            <div id="seller-manual-facebook-wrap" style={{ marginTop: 14, scrollMarginTop: 88 }}>
+                {fbOauthOn && !hasManualFb ? (
+                    <div className="setx-disclosure">
+                        <button
+                            type="button"
+                            className="setx-disclosure-btn"
+                            aria-expanded={showManualFb}
+                            onClick={() => setShowManualFb((v) => !v)}
+                        >
+                            <span>
+                                <b>{t('Advanced: Connect Facebook Page Manually (Own Meta App)')}</b>
+                                <span className="sm mut" style={{ display: 'block' }}>
+                                    {t('Only needed if you prefer pasting your own Meta Page Access Token instead of the 1-click button above.')}
+                                </span>
+                            </span>
+                            <ChevronDown
+                                size={17}
+                                aria-hidden="true"
+                                style={{ transform: showManualFb ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease', flexShrink: 0 }}
+                            />
+                        </button>
+                        {showManualFb && (
+                            <div style={{ marginTop: 12 }}>
+                                <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
+                            </div>
+                        )}
+                    </div>
+                ) : (
+                    <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
+                )}
+            </div>
+
             {!whatsappDirect?.enabled && (
                 <SellerChannelCard
                     channel="whatsapp"
@@ -897,7 +1212,8 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
                     ]}
                 />
             )}
-            <div className="card setx-card">
+
+            <div id="seller-instagram-wrap" className="card setx-card" style={{ marginTop: 12, scrollMarginTop: 88 }}>
                 <h3>{t('Instagram')}</h3>
                 <div className="card-sub">{t('Instagram connection is not available yet.')}</div>
             </div>
@@ -905,36 +1221,25 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
     );
 }
 
-function Calls({ tab, m2 }) {
-    const { callCenterAccess } = usePage().props;
-    const hasCallCenterPack = Boolean(callCenterAccess?.has_pack);
-    const canManageCallCenter = Boolean(callCenterAccess?.can_manage);
-
-    if (tab === 'templates') return (<><TemplatesForm m2={m2} /><MarketingSmsForm ms={m2?.marketing_sms} /></>);
-    if (tab === 'pbx') {
+function Calls({ tab, m2, onGo }) {
+    if (tab === 'templates') {
         return (
-            <div className="card setx-card">
-                <h3>{t('PBX & Auto Call')}</h3>
-                <div className="card-sub">{t('Call setup, agents, minutes and auto-call live in the Call Center module')}</div>
-                {!hasCallCenterPack ? (
-                    <div className="sm" role="status" style={{ padding: '12px 14px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--track-bg)' }}>
-                        <div className="b" style={{ marginBottom: 4 }}>{t('Call Center is not included in your current package')}</div>
-                        <div className="mut" style={{ marginBottom: 10 }}>{t('Upgrade to a package with PBX Call Center enabled to access the dialer, call minutes, and calling team.')}</div>
-                        <Link className="btn pri" href="/billing">{t('View Packages & Upgrade')}</Link>
+            <>
+                <TemplatesForm m2={m2} />
+                <div className="card setx-card" style={{ marginTop: 14 }}>
+                    <div className="setx-inline-callout" style={{ marginTop: 0 }}>
+                        <span>{t('SMS Gateway, Prepaid Balance and Test SMS now live under Connect Accounts → SMS and OTP.')}</span>
+                        <button type="button" className="btn" onClick={() => onGo && onGo('api', 'sms')}>
+                            <span>{t('Open SMS & OTP')}</span>
+                            <ArrowUpRight size={14} aria-hidden="true" />
+                        </button>
                     </div>
-                ) : !canManageCallCenter ? (
-                    <div className="sm mut" role="status">
-                        {t('Only the shop owner can open Call Center setup and team settings.')}
-                    </div>
-                ) : (
-                    <>
-                        <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Center')}</div><div className="sm mut">{t('Dashboard, dial pad, minutes remaining and talked time')}</div></div><Link className="btn" href="/call-center/dashboard">{t('Open')}</Link></div>
-                        <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Setup & Minutes')}</div><div className="sm mut">{t('Request call minutes from the admin and see your balance')}</div></div><Link className="btn" href="/call-center/setup">{t('Open')}</Link></div>
-                        <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Calling Team')}</div><div className="sm mut">{t('The one calling staff seat for your shop')}</div></div><Link className="btn" href="/call-center/team">{t('Open')}</Link></div>
-                    </>
-                )}
-            </div>
+                </div>
+            </>
         );
+    }
+    if (tab === 'pbx') {
+        return <PbxAutoCallPanel />;
     }
     return <SourcesForm m2={m2} />;
 }
@@ -2584,6 +2889,7 @@ export default function SettingsIndex({
     ai,
     isPlatform = false,
     hasShop = true,
+    callCenterAccess = null,
     packagesData = null,
     channels = null,
     myChannels = null,
@@ -2594,6 +2900,7 @@ export default function SettingsIndex({
     integration = null,
     woo = null,
     pixel = null,
+    adsConnections = null,
     staffRoles = null,
     platformDynamic = null,
     aiAnalytics = null,
@@ -2601,8 +2908,6 @@ export default function SettingsIndex({
 }) {
     const pageProps = usePage().props;
     const viewing = !!pageProps.viewAs;
-    const currentLocale = pageProps.locale || 'en';
-    const [currentTheme, setCurrentTheme] = useState(() => (typeof document !== 'undefined' ? (document.documentElement.dataset.theme || 'light') : 'light'));
 
     const scope = resolveSettingsScope({ isPlatform, viewing, hasShop });
 
@@ -2619,21 +2924,31 @@ export default function SettingsIndex({
         ] : []),
     ]), [staffRoles?.can_manage, hasShop, scope.canEditPlatform]);
 
-    // A group this user does not have (seller + packages/platform_*,
-    // staff without can_manage, a stale link) rendered the Settings
-    // Dashboard heading over a blank body: g fell back to home but no
-    // panel matched the id. Unknown/ineligible always means home.
-    const validGroup = (id) => (groups.some((x) => x.id === id) ? id : 'home');
-    const [group, setGroup] = useState(() => validGroup(initial));
-    const g = groups.find((x) => x.id === group) || groups[0];
-    const [tab, setTab] = useState(g.tabs[0]?.[0]);
+    const normalizeRoute = (rawGid, rawTid) => {
+        if (rawGid === 'api' && rawTid === 'gateway') return ['gateway', null];
+        if (rawGid === 'api' && rawTid === 'app') return ['home', null];
+        if (rawGid === 'calls' && rawTid === 'pbx') return ['pbx', null];
+        return [rawGid, rawTid];
+    };
 
-    const pick = (rawId) => {
-        const id = validGroup(rawId);
+    const validGroup = (id) => (groups.some((x) => x.id === id) ? id : 'home');
+    const [initG, initT] = normalizeRoute(initial, initialTab);
+    const [group, setGroup] = useState(() => validGroup(initG));
+    const g = groups.find((x) => x.id === group) || groups[0];
+    const [tab, setTab] = useState(() => {
+        if (initT && g.tabs.some(([id]) => id === initT)) return initT;
+        return g.tabs[0]?.[0];
+    });
+
+    const pick = (rawId, rawTid = null) => {
+        const [normG, normT] = normalizeRoute(rawId, rawTid);
+        const id = validGroup(normG);
         setGroup(id);
         const ng = groups.find((x) => x.id === id);
-        if (scope.mode === 'platform_admin' && id === 'api') {
-            setTab('gateway');
+        if (normT && ng?.tabs?.some(([tid]) => tid === normT)) {
+            setTab(normT);
+        } else if (scope.mode === 'platform_admin' && id === 'api') {
+            setTab('channels');
         } else if (scope.mode === 'platform_admin' && id === 'ai') {
             setTab('ailvl');
         } else if (scope.mode === 'platform_admin' && id === 'security') {
@@ -2644,13 +2959,9 @@ export default function SettingsIndex({
     };
 
     useEffect(() => {
-        pick(initial);
-        // ?group=api&tab=website opens that tab directly (Ads Pixel
-        // settings), but only a tab the opened group actually has.
-        const ng = groups.find((x) => x.id === validGroup(initial));
-        if (initialTab && ng?.tabs?.some(([id]) => id === initialTab)) setTab(initialTab);
+        pick(initial, initialTab);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [initial, scope.mode]);
+    }, [initial, initialTab, scope.mode]);
 
     useEffect(() => {
         document.body.classList.add('setx-rail');
@@ -2658,18 +2969,19 @@ export default function SettingsIndex({
     }, []);
 
     const [colQ, setColQ] = useState('');
-    const [mView, setMView] = useState('list');
+    const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [highlightTarget, setHighlightTarget] = useState(null);
-    const pageId = (group === 'staff' || group === 'features' || group === 'home' || group.startsWith('platform_') || group === 'packages')
+    const pageId = (group === 'staff' || group === 'features' || group === 'home' || group === 'gateway' || group === 'pbx' || group === 'api' || group.startsWith('platform_') || group === 'packages')
         ? group
         : (tab || group);
 
-    const go = (rawGid, tid, targetId = null) => {
-        const gid = validGroup(rawGid);
+    const go = (rawGid, tid = null, targetId = null) => {
+        const [normG, normT] = normalizeRoute(rawGid, tid);
+        const gid = validGroup(normG);
         setGroup(gid);
         const ng = groups.find((x) => x.id === gid);
-        setTab(tid || ng?.tabs[0]?.[0]);
-        setMView('content');
+        setTab((normT && ng?.tabs?.some(([id]) => id === normT)) ? normT : ng?.tabs[0]?.[0]);
+        setMobileDrawerOpen(false);
         if (targetId) {
             setHighlightTarget(targetId);
             setTimeout(() => {
@@ -2690,105 +3002,198 @@ export default function SettingsIndex({
     const railSearchIndex = useMemo(() => buildSettingsSearchIndex({ mode: scope.mode }), [scope.mode]);
     const railSearchHits = useMemo(() => searchSettingsIndex(railSearchIndex, colQ), [railSearchIndex, colQ]);
 
-    const toggleLocale = () => {
-        const next = currentLocale === 'bn' ? 'en' : 'bn';
-        router.post(`/locale/${next}`, {}, { preserveScroll: true });
-    };
+    const navSections = useMemo(() => {
+        if (scope.mode === 'platform_admin') return PLATFORM_SETTINGS_PAGES;
+        return SETTINGS_PAGES.map(([sec, items]) => [
+            sec,
+            items.filter(([id]) => (id === 'staff' ? Boolean(staffRoles?.can_manage && hasShop) : true)),
+        ]).filter(([, items]) => items.length > 0);
+    }, [scope.mode, staffRoles?.can_manage, hasShop]);
 
-    const toggleTheme = () => {
-        const next = currentTheme === 'dark' ? 'light' : 'dark';
-        document.documentElement.dataset.theme = next;
-        try { localStorage.setItem('skaleup_theme', next); } catch { /* ignore */ }
-        setCurrentTheme(next);
-    };
-
-    const navSections = scope.mode === 'platform_admin' ? PLATFORM_SETTINGS_PAGES : SETTINGS_PAGES;
+    const flatNavItems = useMemo(() => navSections.flatMap(([, items]) => items), [navSections]);
+    const activeNavItem = flatNavItems.find(([id, , gid, tid]) => (
+        id === pageId
+        || (id === 'api' && group === 'api')
+        || (id === 'ai' && group === 'ai')
+        || (id === 'packages' && group === 'packages')
+        || (gid === group && (!tid || tid === tab))
+    )) || flatNavItems[0];
+    const ActiveNavIcon = NAV_ICONS[activeNavItem?.[0] || group] || SettingsIcon;
     const activeDyn = platformDynamic || DEFAULT_PLATFORM_DYNAMIC;
+
+    const renderNavList = (closeDrawerOnPick = false) => (
+        <>
+            <div className="setx-col-search">
+                <Search size={14} className="setx-col-search-ic" aria-hidden="true" />
+                <input
+                    className="inp"
+                    placeholder={t('Search settings')}
+                    value={colQ}
+                    onChange={(e) => setColQ(e.target.value)}
+                />
+                {colQ && (
+                    <button type="button" className="setx-search-clear" aria-label={t('Clear search')} onClick={() => setColQ('')}>
+                        <X size={14} aria-hidden="true" />
+                    </button>
+                )}
+            </div>
+
+            {colQ.trim() ? (
+                <div>
+                    <div className="setx-col-sec">{t('Search Results')}</div>
+                    {railSearchHits.length === 0 ? (
+                        <div className="sm mut" style={{ padding: '8px 10px' }}>{t('No matching settings')}</div>
+                    ) : (
+                        railSearchHits.map((item) => {
+                            const Icon = NAV_ICONS[item.tid || item.gid] || SettingsIcon;
+                            return (
+                                <button
+                                    key={`${item.gid}-${item.tid || 'main'}-${item.label}`}
+                                    type="button"
+                                    className="setx-col-item"
+                                    onClick={() => { setColQ(''); go(item.gid, item.tid, item.targetId || null); if (closeDrawerOnPick) setMobileDrawerOpen(false); }}
+                                >
+                                    <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                                    <span style={{ flex: 1, minWidth: 0 }}>
+                                        <span style={{ display: 'block' }}>{t(item.label)}</span>
+                                        <span className="setx-col-sub">{t(item.groupLabel)}</span>
+                                    </span>
+                                    <ChevronRight className="setx-chev" size={17} aria-hidden="true" />
+                                </button>
+                            );
+                        })
+                    )}
+                </div>
+            ) : navSections.map(([sec, items]) => (
+                <div key={sec}>
+                    <div className="setx-col-sec">{t(sec)}</div>
+                    {items.map(([id, label, gid, tid, sub]) => {
+                        const Icon = NAV_ICONS[id] || SettingsIcon;
+                        const isActive = pageId === id
+                            || (id === 'api' && group === 'api')
+                            || (id === 'ai' && group === 'ai')
+                            || (id === 'packages' && group === 'packages')
+                            || (id === 'advanced' && group === 'security');
+                        return (
+                            <button
+                                key={id}
+                                type="button"
+                                className={`setx-col-item ${isActive ? 'act' : ''}`}
+                                onClick={() => { go(gid, tid); if (closeDrawerOnPick) setMobileDrawerOpen(false); }}
+                            >
+                                <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                                <span style={{ flex: 1, minWidth: 0 }}>
+                                    <span style={{ display: 'block' }}>{t(label)}</span>
+                                    {sub && <span className="setx-col-sub">{t(sub)}</span>}
+                                </span>
+                                <ChevronRight className="setx-chev" size={17} aria-hidden="true" />
+                            </button>
+                        );
+                    })}
+                </div>
+            ))}
+
+            <div className="setx-col-foot">
+                <Link className="setx-col-item" href="/support" onClick={() => closeDrawerOnPick && setMobileDrawerOpen(false)}>
+                    <LifeBuoy size={16} aria-hidden="true" />
+                    <span>{t('Help & Support')}</span>
+                </Link>
+            </div>
+        </>
+    );
+
+    const visibleTabs = g.tabs.length > 0
+        ? (scope.mode === 'platform_admin' && group === 'api'
+            ? g.tabs.filter(([id]) => id === 'channels')
+            : scope.mode === 'platform_admin' && group === 'ai'
+                ? g.tabs.filter(([id]) => id === 'ailvl')
+                : scope.mode === 'platform_admin' && group === 'security'
+                    ? g.tabs.filter(([id]) => id === 'advanced')
+                    : g.tabs)
+        : [];
 
     return (
         <AppLayout>
             <Head title={t(g.label)} />
-            <div className={`setx-wrap setx-m-${mView}`}>
-                <div className="setx-col">
-                    <h2>{scope.mode === 'platform_admin' ? t('Admin Settings') : t('Settings')}</h2>
-                    <input className="inp" placeholder={t('Search settings')} value={colQ} onChange={(e) => setColQ(e.target.value)} />
-
-                    {colQ.trim() ? (
-                        <div>
-                            <div className="setx-col-sec">{t('Search Results')}</div>
-                            {railSearchHits.length === 0 ? (
-                                <div className="sm mut" style={{ padding: '8px 10px' }}>{t('No matching settings')}</div>
-                            ) : (
-                                railSearchHits.map((item) => {
-                                    const Icon = NAV_ICONS[item.tid || item.gid] || SettingsIcon;
-                                    return (
-                                        <button
-                                            key={`${item.gid}-${item.tid || 'main'}-${item.label}`}
-                                            type="button"
-                                            className="setx-col-item"
-                                            onClick={() => { setColQ(''); go(item.gid, item.tid, item.targetId || null); }}
-                                        >
-                                            <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
-                                            <span style={{ flex: 1, minWidth: 0 }}>
-                                                <span style={{ display: 'block' }}>{t(item.label)}</span>
-                                                <span className="setx-col-sub">{t(item.groupLabel)}</span>
-                                            </span>
-                                            <ChevronRight className="setx-chev" size={17} aria-hidden="true" />
-                                        </button>
-                                    );
-                                })
-                            )}
-                        </div>
-                    ) : navSections.map(([sec, items]) => {
-                        const vis = items;
-                        if (!vis.length) return null;
-                        return (
-                            <div key={sec}>
-                                <div className="setx-col-sec">{t(sec)}</div>
-                                {vis.map(([id, label, gid, tid, sub]) => {
-                                    const Icon = NAV_ICONS[id] || SettingsIcon;
-                                    const isActive = pageId === id || (id === 'ai' && group === 'ai') || (id === 'packages' && group === 'packages');
-                                    return (
-                                        <button key={id} type="button" className={`setx-col-item ${isActive ? 'act' : ''}`} onClick={() => go(gid, tid)}>
-                                            <Icon size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
-                                            <span style={{ flex: 1, minWidth: 0 }}>
-                                                <span style={{ display: 'block' }}>{t(label)}</span>
-                                                {sub && <span className="setx-col-sub">{t(sub)}</span>}
-                                            </span>
-                                            <ChevronRight className="setx-chev" size={17} aria-hidden="true" />
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        );
-                    })}
-
-                    <div className="setx-col-foot">
-                        <button type="button" className="setx-col-item" onClick={toggleLocale}>
-                            <Languages size={16} aria-hidden="true" />
-                            <span>{currentLocale === 'bn' ? 'English' : 'বাংলা'}</span>
+            <div className="setx-wrap">
+                {/* Mobile / Tablet Sticky Quick Navigator (<=1024px) — replaces awkward double sidebar */}
+                <div className="setx-m-nav" role="navigation" aria-label={t('Settings navigation')}>
+                    <div className="setx-m-bar">
+                        <button
+                            type="button"
+                            className="setx-m-trigger"
+                            aria-expanded={mobileDrawerOpen}
+                            onClick={() => setMobileDrawerOpen((v) => !v)}
+                        >
+                            <span className="setx-m-trigger-ic">
+                                <ActiveNavIcon size={16} aria-hidden="true" />
+                            </span>
+                            <span className="setx-m-trigger-text">
+                                <small>{scope.mode === 'platform_admin' ? t('Admin Settings') : t('Settings')}</small>
+                                <strong>{t(activeNavItem?.[1] || g.label)}</strong>
+                            </span>
+                            <span className="setx-m-trigger-pill">
+                                <span>{t('All')}</span>
+                                <ChevronDown size={15} aria-hidden="true" style={{ transform: mobileDrawerOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease' }} />
+                            </span>
                         </button>
-                        <button type="button" className="setx-col-item" onClick={toggleTheme}>
-                            {currentTheme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
-                            <span>{currentTheme === 'dark' ? t('Light Mode') : t('Dark Mode')}</span>
+                        <button
+                            type="button"
+                            className="setx-m-search-btn"
+                            aria-label={t('Search settings')}
+                            onClick={() => setMobileDrawerOpen(true)}
+                        >
+                            <Search size={17} aria-hidden="true" />
                         </button>
-                        <Link className="setx-col-item" href="/account">
-                            <User size={16} aria-hidden="true" />
-                            <span>{t('Profile & Account')}</span>
-                        </Link>
-                        <Link className="setx-col-item" href="/support">
-                            <LifeBuoy size={16} aria-hidden="true" />
-                            <span>{t('Help & Support')}</span>
-                        </Link>
+                    </div>
+
+                    <div className="setx-m-pills">
+                        {flatNavItems.map(([id, label, gid, tid]) => {
+                            const Icon = NAV_ICONS[id] || SettingsIcon;
+                            const isActive = pageId === id
+                                || (id === 'api' && group === 'api')
+                                || (id === 'ai' && group === 'ai')
+                                || (id === 'packages' && group === 'packages')
+                                || (id === 'advanced' && group === 'security');
+                            return (
+                                <button
+                                    key={id}
+                                    type="button"
+                                    className={`setx-m-pill ${isActive ? 'act' : ''}`}
+                                    onClick={() => go(gid, tid)}
+                                >
+                                    <Icon size={14} aria-hidden="true" />
+                                    <span>{t(label)}</span>
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
 
-                <div className="setx-body">
-                    <button type="button" className="setx-back" onClick={() => { setMView('list'); window.scrollTo(0, 0); }}>
-                        <ChevronLeft size={18} aria-hidden="true" />
-                        <span>{t('Settings')}</span>
-                    </button>
+                {/* Mobile Slide-Over Drawer Modal */}
+                {mobileDrawerOpen && (
+                    <div className="setx-m-drawer-backdrop" onClick={() => setMobileDrawerOpen(false)}>
+                        <div className="setx-m-drawer" role="dialog" aria-modal="true" aria-label={t('Settings menu')} onClick={(e) => e.stopPropagation()}>
+                            <div className="setx-m-drawer-head">
+                                <strong>{scope.mode === 'platform_admin' ? t('Admin Settings') : t('Settings')}</strong>
+                                <button type="button" className="setx-m-drawer-close" aria-label={t('Close')} onClick={() => setMobileDrawerOpen(false)}>
+                                    <X size={18} aria-hidden="true" />
+                                </button>
+                            </div>
+                            <div className="setx-m-drawer-body">
+                                {renderNavList(true)}
+                            </div>
+                        </div>
+                    </div>
+                )}
 
+                {/* Desktop Sticky Sub-Sidebar (>=1025px) */}
+                <aside className="setx-col" aria-label={t('Settings sections')}>
+                    <h2>{scope.mode === 'platform_admin' ? t('Admin Settings') : t('Settings')}</h2>
+                    {renderNavList(false)}
+                </aside>
+
+                <div className="setx-body">
                     <div className="setx-head">
                         <h1>{scope.mode === 'platform_admin' && group === 'home' ? t('Platform Control Studio') : t(g.label)}</h1>
                         {GROUP_SUB[group] && (
@@ -2798,24 +3203,24 @@ export default function SettingsIndex({
                         )}
                     </div>
 
-                    {g.tabs.length > 0 && (
-                        <div className="setx-tabs">
-                            {(scope.mode === 'platform_admin' && group === 'api'
-                                ? g.tabs.filter(([id]) => id === 'gateway' || id === 'channels')
-                                : scope.mode === 'platform_admin' && group === 'ai'
-                                    ? g.tabs.filter(([id]) => id === 'ailvl')
-                                    : scope.mode === 'platform_admin' && group === 'security'
-                                        ? g.tabs.filter(([id]) => id === 'advanced')
-                                        : g.tabs
-                            ).map(([id, label]) => (
-                                <button type="button" key={id} className={`setx-tab ${tab === id ? 'act' : ''}`} onClick={() => setTab(id)}>
+                    {visibleTabs.length > 1 && (
+                        <div className="setx-tabs" role="tablist">
+                            {visibleTabs.map(([id, label]) => (
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={tab === id}
+                                    key={id}
+                                    className={`setx-tab ${tab === id ? 'act' : ''}`}
+                                    onClick={() => setTab(id)}
+                                >
                                     {t(label)}
                                 </button>
                             ))}
                         </div>
                     )}
 
-                    <div style={{ height: g.tabs.length ? 0 : 18 }} />
+                    <div style={{ height: visibleTabs.length > 1 ? 0 : 18 }} />
 
                     {group === 'home' && (
                         scope.mode === 'platform_admin' ? (
@@ -2832,12 +3237,12 @@ export default function SettingsIndex({
                                     <div style={{ marginTop: 22 }}>
                                         <Home
                                             home={home}
+                                            m2={m2}
+                                            callCenterAccess={callCenterAccess}
+                                            ai={ai}
+                                            staffRoles={staffRoles}
                                             scopeMode={scope.mode}
                                             onGo={go}
-                                            onToggleLocale={toggleLocale}
-                                            onToggleTheme={toggleTheme}
-                                            currentLocale={currentLocale}
-                                            currentTheme={currentTheme}
                                             onSetup={(label) => {
                                                 const [gid, tid] = SETUP_TARGETS[label] || [];
                                                 if (gid) go(gid, tid);
@@ -2849,12 +3254,12 @@ export default function SettingsIndex({
                         ) : hasShop ? (
                             <Home
                                 home={home}
+                                m2={m2}
+                                callCenterAccess={callCenterAccess}
+                                ai={ai}
+                                staffRoles={staffRoles}
                                 scopeMode={scope.mode}
                                 onGo={go}
-                                onToggleLocale={toggleLocale}
-                                onToggleTheme={toggleTheme}
-                                currentLocale={currentLocale}
-                                currentTheme={currentTheme}
                                 onSetup={(label) => {
                                     const [gid, tid] = SETUP_TARGETS[label] || [];
                                     if (gid) go(gid, tid);
@@ -2862,6 +3267,15 @@ export default function SettingsIndex({
                             />
                         ) : <ShopScopeNotice />
                     )}
+
+                    {group === 'gateway' && (
+                        <PaymentGatewayPanel
+                            paymentGateway={paymentGateway}
+                            platformPaymentGateway={platformPaymentGateway}
+                        />
+                    )}
+
+                    {group === 'pbx' && (hasShop || scope.mode === 'platform_admin' ? <PbxAutoCallPanel /> : <ShopScopeNotice />)}
 
                     {group === 'business' && (hasShop ? <Business tab={tab} m2={m2} /> : <ShopScopeNotice />)}
                     {group === 'api' && (
@@ -2880,12 +3294,13 @@ export default function SettingsIndex({
                             integration={integration}
                             woo={woo}
                             pixel={pixel}
+                            adsConnections={adsConnections}
                             hasShop={hasShop}
                             m2={m2}
                             onGo={go}
                         />
                     )}
-                    {group === 'calls' && (hasShop ? <Calls tab={tab} m2={m2} /> : <ShopScopeNotice />)}
+                    {group === 'calls' && (hasShop ? <Calls tab={tab} m2={m2} onGo={go} /> : <ShopScopeNotice />)}
                     {group === 'ai' && <Ai tab={tab} ai={ai} hasShop={hasShop} />}
                     {group === 'security' && <Security tab={tab} totpEnabled={totpEnabled} totpEnrolled={totpEnrolled} devices={devices} m2={m2} hasShop={hasShop} isPlatform={isPlatform} viewing={viewing} autoApprove={autoApprove} orderArchive={orderArchive} />}
                     {group === 'packages' && scope.canEditPlatform && (

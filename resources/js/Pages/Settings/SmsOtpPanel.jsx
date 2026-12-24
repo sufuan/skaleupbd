@@ -1,0 +1,236 @@
+import { useEffect, useState } from 'react';
+import { Link, useForm, usePage } from '@inertiajs/react';
+import { t } from '@/lib/i18n';
+import { toLocaleDigits } from '@/lib/money';
+import { ArrowUpRight, CheckCircle2, MessageSquareText, PlugZap, Send, Wallet } from 'lucide-react';
+
+export default function SmsOtpPanel({ ms }) {
+    const isPlatform = Boolean(usePage().props?.isPlatform);
+    const blank = {
+        rate: ms?.rate ?? 1.5,
+        cap_day: ms?.cap_day ?? 1,
+        cap_week: ms?.cap_week ?? 3,
+        add_balance: '',
+        provider: ms?.provider ?? 'nishchit',
+        mode: ms?.mode ?? 'demo',
+        sender_id: ms?.sender_id ?? '',
+        api_key: '',
+        webhook_secret: '',
+    };
+    const form = useForm(blank);
+    useEffect(() => {
+        form.setData(blank);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ms?.rate, ms?.cap_day, ms?.cap_week, ms?.provider, ms?.mode, ms?.sender_id, ms?.balance]);
+
+    const [check, setCheck] = useState(null);
+    const runCheck = async () => {
+        setCheck({ busy: true });
+        const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        try {
+            const res = await fetch('/settings/sms-check', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': token,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({ key: form.data.api_key || '' }),
+            });
+            setCheck(await res.json());
+        } catch {
+            setCheck({ ok: false, error: t('Check failed - try again') });
+        }
+    };
+
+    const test = useForm({ phone: '', message: 'Scalenow Bd test SMS' });
+    const isConnected = check && !check.busy ? Boolean(check.ok) : Boolean(ms?.has_key);
+
+    return (
+        <div>
+            {/* Live SMS Overview Strip */}
+            <div className="setx-quick-strip" style={{ marginBottom: 16 }}>
+                <div className="setx-quick-tile is-static">
+                    <span className="setx-quick-tile-top">
+                        <b>{t('SMS Balance')}</b>
+                        <Wallet size={15} color="var(--sn-acc, #411550)" aria-hidden="true" />
+                    </span>
+                    <span className="setx-quick-val">
+                        ৳{toLocaleDigits(Number(ms?.balance ?? 0).toLocaleString('en-IN'))}
+                    </span>
+                </div>
+                <div className="setx-quick-tile is-static">
+                    <span className="setx-quick-tile-top">
+                        <b>{t('SMS Provider')}</b>
+                        {isConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <MessageSquareText size={15} color="var(--mut2)" aria-hidden="true" />}
+                    </span>
+                    <span className={`setx-quick-state ${isConnected ? 'is-ok' : ''}`}>
+                        {form.data.provider === 'amarsms' ? 'Amar SMS' : 'Nishchit'} · {form.data.mode === 'live' ? t('Live') : t('Demo')}
+                    </span>
+                </div>
+                <div className="setx-quick-tile is-static">
+                    <span className="setx-quick-tile-top">
+                        <b>{t('Rate per SMS')}</b>
+                    </span>
+                    <span className="setx-quick-val">
+                        ৳{toLocaleDigits(String(ms?.rate ?? 1.5))}
+                    </span>
+                </div>
+                <Link href="/marketing/sms" className="setx-quick-tile" style={{ textDecoration: 'none' }}>
+                    <span className="setx-quick-tile-top">
+                        <b>{t('SMS Campaigns')}</b>
+                        <ArrowUpRight size={15} color="var(--sn-acc, #411550)" aria-hidden="true" />
+                    </span>
+                    <span className="setx-quick-state">{t('Open Marketing SMS')}</span>
+                </Link>
+            </div>
+
+            <form
+                id="settings-sms-gateway-card"
+                className="card setx-card"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    form.post('/settings/marketing-sms', {
+                        preserveScroll: true,
+                        onSuccess: () => form.reset('api_key', 'webhook_secret', 'add_balance'),
+                    });
+                }}
+            >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                    <div>
+                        <h3 style={{ margin: 0 }}>{t('SMS & OTP Gateway')}</h3>
+                        <div className="card-sub" style={{ marginBottom: 0 }}>
+                            {t('Connect your SMS provider for order notifications, OTP verification, and marketing SMS. Messaging channels (Messenger, WhatsApp) stay separate.')}
+                        </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        {check && !check.busy ? (
+                            check.ok ? <span className="pill green">{t('Connected')}</span> : <span className="pill red">{t('Not connected')}</span>
+                        ) : ms?.has_key ? (
+                            <span className="pill green">{t('Connected')}</span>
+                        ) : null}
+                        <button type="button" className="btn" disabled={check?.busy} onClick={runCheck}>
+                            <PlugZap size={14} aria-hidden="true" />
+                            <span>{check?.busy ? t('Checking...') : t('Check connection')}</span>
+                        </button>
+                    </div>
+                </div>
+
+                {check && !check.busy && (
+                    <div
+                        className="sm"
+                        style={{
+                            marginTop: 12,
+                            padding: '9px 12px',
+                            borderRadius: 9,
+                            background: check.ok ? 'rgba(22, 163, 74, 0.08)' : 'rgba(220, 38, 38, 0.08)',
+                            color: check.ok ? '#15803D' : '#B91C1C',
+                            fontWeight: 600,
+                        }}
+                    >
+                        {check.ok
+                            ? `${t('Provider balance')}: ৳${toLocaleDigits(Number(check.balance ?? 0).toLocaleString('en-IN'))}`
+                            : check.error}
+                    </div>
+                )}
+
+                <div className="setx-form2" style={{ marginTop: 16 }}>
+                    <div className="frow">
+                        <label className="fl">{t('SMS provider')}</label>
+                        <select className="inp" value={form.data.provider} onChange={(e) => form.setData('provider', e.target.value)}>
+                            <option value="nishchit">Nishchit</option>
+                            <option value="amarsms">Amar SMS</option>
+                        </select>
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('Mode')}</label>
+                        <select className="inp" value={form.data.mode} onChange={(e) => form.setData('mode', e.target.value)}>
+                            <option value="demo">{t('Demo - logged only, no real SMS sent')}</option>
+                            <option value="live">{t('Live - real SMS via your provider')}</option>
+                        </select>
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('Sender ID (masking name)')}</label>
+                        <input className="inp" value={form.data.sender_id} onChange={(e) => form.setData('sender_id', e.target.value)} placeholder="SCALENOW" />
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('API key')}</label>
+                        <input
+                            className="inp"
+                            type="password"
+                            autoComplete="new-password"
+                            value={form.data.api_key}
+                            onChange={(e) => form.setData('api_key', e.target.value)}
+                            placeholder={ms?.has_key ? t('Saved - leave blank to keep it') : t('Paste provider API key')}
+                        />
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('Webhook secret')}</label>
+                        <input
+                            className="inp"
+                            type="password"
+                            autoComplete="new-password"
+                            value={form.data.webhook_secret}
+                            onChange={(e) => form.setData('webhook_secret', e.target.value)}
+                            placeholder={ms?.has_webhook_secret ? t('Saved - leave blank to keep it') : t('Optional delivery webhook secret')}
+                        />
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('Rate per SMS part (৳)')}</label>
+                        <input className="inp" type="number" min="0" step="any" value={form.data.rate} onChange={(e) => form.setData('rate', e.target.value)} />
+                    </div>
+                    {isPlatform && (
+                        <div className="frow">
+                            <label className="fl">{t('Add Prepaid Balance (৳)')}</label>
+                            <input className="inp" type="number" min="0" step="any" value={form.data.add_balance} onChange={(e) => form.setData('add_balance', e.target.value)} placeholder="0" />
+                        </div>
+                    )}
+                    <div className="frow">
+                        <label className="fl">{t('Marketing SMS frequency cap')}</label>
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <input className="inp" type="number" min="0" style={{ maxWidth: 86 }} value={form.data.cap_day} onChange={(e) => form.setData('cap_day', e.target.value)} />
+                            <span className="sm mut">{t('per day')}</span>
+                            <input className="inp" type="number" min="0" style={{ maxWidth: 86 }} value={form.data.cap_week} onChange={(e) => form.setData('cap_week', e.target.value)} />
+                            <span className="sm mut">{t('per week')}</span>
+                        </div>
+                        <div className="sm mut mt8">{t('Order updates (thank-you, courier, delivered) are never capped.')}</div>
+                    </div>
+                </div>
+
+                <div className="flex mt16">
+                    <span className="spacer" />
+                    <button className="btn pri" disabled={form.processing}>{t('Save Changes')}</button>
+                </div>
+            </form>
+
+            <form
+                className="card setx-card"
+                style={{ marginTop: 16 }}
+                onSubmit={(e) => { e.preventDefault(); test.post('/settings/sms-test', { preserveScroll: true }); }}
+            >
+                <h3>{t('Send test SMS')}</h3>
+                <div className="card-sub">
+                    {t('Verify your SMS setup right away — Demo mode logs only, Live mode sends a real SMS via your connected provider.')}
+                </div>
+                <div className="setx-form2">
+                    <div className="frow">
+                        <label className="fl">{t('Phone number')}</label>
+                        <input className="inp" value={test.data.phone} onChange={(e) => test.setData('phone', e.target.value)} placeholder="01XXXXXXXXX" />
+                        {test.errors.phone && <div className="sm" style={{ color: 'var(--bad)', marginTop: 6 }}>{test.errors.phone}</div>}
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('Message')}</label>
+                        <input className="inp" value={test.data.message} onChange={(e) => test.setData('message', e.target.value)} />
+                    </div>
+                </div>
+                <div className="flex mt16">
+                    <span className="spacer" />
+                    <button className="btn pri" disabled={test.processing}>
+                        <Send size={14} aria-hidden="true" />
+                        <span>{t('Send test SMS')}</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    );
+}

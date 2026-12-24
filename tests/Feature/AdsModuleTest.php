@@ -55,7 +55,7 @@ class AdsModuleTest extends TestCase {
         $bn = json_decode(file_get_contents(__DIR__.'/../../lang/bn.json'), true);
         $this->assertArrayHasKey('How to get your Meta advertising access token', $bn);
         $this->assertArrayHasKey('How to get your Pixel ID, Conversions API token and Test Event Code', $bn);
-        $this->assertStringContainsString('MetaTokenHelp', file_get_contents(__DIR__.'/../../resources/js/Pages/Ads/Meta.jsx'));
+        $this->assertStringContainsString('MetaTokenHelp', file_get_contents(__DIR__.'/../../resources/js/Pages/Settings/AdsSettingsPanel.jsx'));
         $this->assertStringContainsString('MetaPixelHelp', file_get_contents(__DIR__.'/../../resources/js/Pages/Settings/PixelSettings.jsx'));
     }
     public function test_record_spend_lands_in_expenses_and_drives_profit(): void {
@@ -154,8 +154,8 @@ class AdsModuleTest extends TestCase {
     public function test_tiktok_page_has_numbered_instructions_and_video(): void
     {
         $help = file_get_contents(resource_path('js/Pages/Ads/ConnectHelp.jsx'));
-        $page = file_get_contents(resource_path('js/Pages/Ads/Platform.jsx'));
-        $this->assertStringContainsString("activePlatform === 'tiktok' && <TikTokAdsHelp", $page);
+        $page = file_get_contents(resource_path('js/Pages/Settings/AdsSettingsPanel.jsx'));
+        $this->assertStringContainsString('!isGoogle && <TikTokAdsHelp', $page);
         foreach (['https://ads.tiktok.com/business/en/how-it-works',
             'https://ads.tiktok.com/resources/help/article/create-tiktok-business-center',
             'https://business-api.tiktok.com/portal/docs/marketing-api-authorization/v1.3',

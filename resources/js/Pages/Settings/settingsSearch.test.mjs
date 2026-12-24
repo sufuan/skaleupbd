@@ -65,3 +65,27 @@ test('Phase 5: seller searches Policies & Post Mapping; admin-only Force Legacy 
     assert.equal(searchSettingsIndex(sellerIndex, 'force legacy').length, 0);
     assert.ok(searchSettingsIndex(adminIndex, 'force legacy').some((h) => h.gid === 'platform_ai'));
 });
+
+test('Settings Refactor Step 1 & 2: seller searches Ads, Pixel, SMS/OTP, Payment Gateway, and PBX in EN/BN/Banglish', () => {
+    const sellerIndex = buildSettingsSearchIndex({ mode: 'seller' });
+
+    for (const q of ['meta ad', 'tiktok ad', 'google ad', 'pixel', 'পিক্সেল', 'অ্যাড']) {
+        const hit = searchSettingsIndex(sellerIndex, q).find((h) => h.gid === 'api' && h.tid === 'ads');
+        assert.ok(hit, `Expected seller search for "${q}" to route to Connect Accounts -> Ads`);
+    }
+
+    for (const q of ['sms', 'otp', 'nishchit', 'amarsms', 'এসএমএস', 'ওটিপি']) {
+        const hit = searchSettingsIndex(sellerIndex, q).find((h) => h.gid === 'api' && h.tid === 'sms');
+        assert.ok(hit, `Expected seller search for "${q}" to route to Connect Accounts -> SMS and OTP`);
+    }
+
+    for (const q of ['bkash', 'payment gateway', 'বিকাশ', 'পেমেন্ট']) {
+        const hit = searchSettingsIndex(sellerIndex, q).find((h) => h.gid === 'gateway');
+        assert.ok(hit, `Expected seller search for "${q}" to route to Payment Gateway`);
+    }
+
+    for (const q of ['pbx', 'call center', 'কল সেন্টার']) {
+        const hit = searchSettingsIndex(sellerIndex, q).find((h) => h.gid === 'pbx');
+        assert.ok(hit, `Expected seller search for "${q}" to route to PBX & Auto Call`);
+    }
+});

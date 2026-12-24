@@ -129,6 +129,16 @@ class SettingsController extends Controller
             // connection row at all.
             'woo' => $wooSummary,
             'pixel' => $biz > 0 ? app(\App\Services\PixelService::class)->view($biz) : null,
+            'adsConnections' => $biz > 0 ? (function () use ($biz) {
+                $adsSvc = app(\App\Services\MetaAdsService::class);
+                $metaSummary = $adsSvc->summary($biz, 30, 'meta');
+
+                return [
+                    'meta' => $metaSummary['meta'] ?? ['connected' => false],
+                    'tiktok' => $adsSvc->platformConfig($biz, 'tiktok'),
+                    'google' => $adsSvc->platformConfig($biz, 'google'),
+                ];
+            })() : null,
             // An unknown group used to leave the page with the
             // Settings Dashboard heading and a BLANK body (the JSX
             // heading falls back to the first group, no panel
@@ -137,7 +147,7 @@ class SettingsController extends Controller
             // normalised again in the JSX, which knows its groups.
             'group' => match ($g = $request->query('group', 'home')) {
                 'courier' => 'api',
-                'home', 'business', 'api', 'calls', 'ai', 'security', 'features', 'staff',
+                'home', 'business', 'api', 'gateway', 'pbx', 'calls', 'ai', 'security', 'features', 'staff',
                 'packages', 'platform_branding', 'platform_landing', 'platform_services', 'platform_ai' => $g,
                 default => 'home',
             },
@@ -389,10 +399,16 @@ class SettingsController extends Controller
                     'couriers_active' => \App\Models\CourierMethod::where('business_id', $biz)->where('is_active', true)->count(),
                     'couriers_total' => \App\Models\CourierMethod::where('business_id', $biz)->count(),
                     'facebook' => $fbOn, 'whatsapp' => $waOn, 'instagram' => $igOn,
+                    'tiktok' => $biz > 0 && \App\Models\ChannelConnection::where('business_id', $biz)->where('channel', 'tiktok')->where('status', '!=', 'disconnected')->exists(),
                     'sms_has_key' => (bool) $this->settings->get('marketing.' . $biz . '.sms_api_key_enc'),
                     'sms_mode' => (string) $this->settings->get('marketing.' . $biz . '.sms_mode', 'demo'),
+                    'sms_balance' => (float) $this->settings->get('marketing.' . $biz . '.sms_balance', 0),
                     'gateway' => $gatewayOn,
                     'api_key' => $apiKey !== null,
+                    'ads_meta' => $biz > 0 && (bool) (app(\App\Services\MetaAdsService::class)->summary($biz, 30, 'meta')['meta']['connected'] ?? false),
+                    'ads_tiktok' => $biz > 0 && (bool) (app(\App\Services\MetaAdsService::class)->platformConfig($biz, 'tiktok')['connected'] ?? false),
+                    'ads_google' => $biz > 0 && (bool) (app(\App\Services\MetaAdsService::class)->platformConfig($biz, 'google')['connected'] ?? false),
+                    'pixel_count' => $biz > 0 ? collect(app(\App\Services\PixelService::class)->view($biz))->filter(fn ($p) => is_array($p) && ! empty($p['id']))->count() : 0,
                 ],
                 'inventory' => [
                     'branch_stock_enabled' => (bool) $this->settings->bizGet($biz, "inventory.{$biz}.branch_stock_enabled", 'inventory.branch_stock_enabled', false),

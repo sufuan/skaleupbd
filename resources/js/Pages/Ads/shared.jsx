@@ -2,7 +2,7 @@ import { Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
-import { CheckCircle2, CircleDashed, Coins, Layers, SlidersHorizontal, TrendingUp, Wallet } from 'lucide-react';
+import { CheckCircle2, CircleDashed, Coins, Layers, Settings, SlidersHorizontal, TrendingUp, Wallet } from 'lucide-react';
 import './ads.css';
 
 export const tk = (v) =>
@@ -24,9 +24,9 @@ export function Days({ base, days }) {
 
 export function ConnectChips({ ads }) {
     const items = [
-        { key: 'meta', label: 'Meta', on: Boolean(ads?.meta?.connected), href: '/ads/meta' },
-        { key: 'tiktok', label: 'TikTok', on: Boolean(ads?.tiktok?.connected), href: '/ads/tiktok' },
-        { key: 'google', label: 'Google', on: Boolean(ads?.google?.connected), href: '/ads/google' },
+        { key: 'meta', label: 'Meta', on: Boolean(ads?.meta?.connected), href: '/settings?group=api&tab=ads' },
+        { key: 'tiktok', label: 'TikTok', on: Boolean(ads?.tiktok?.connected), href: '/settings?group=api&tab=ads' },
+        { key: 'google', label: 'Google', on: Boolean(ads?.google?.connected), href: '/settings?group=api&tab=ads' },
     ];
     return (
         <div className="adsx-connect">
@@ -43,6 +43,10 @@ export function ConnectChips({ ads }) {
                     </span>
                 </Link>
             ))}
+            <Link href="/settings?group=api&tab=ads" className="adsx-chip">
+                <Settings size={14} strokeWidth={2} aria-hidden="true" />
+                <span>{t('Ad & Pixel Settings')}</span>
+            </Link>
         </div>
     );
 }
@@ -53,6 +57,7 @@ const ADS_NAV_ITEMS = [
     { href: '/ads/record-spend', label: 'Add spend manually', shortLabel: 'Spend', Icon: Coins },
     { href: '/ads/ad-profit', label: 'Ad Profit', shortLabel: 'Profit', Icon: TrendingUp },
     { href: '/finance/income-expense', label: 'All Expenses', shortLabel: 'Finance', Icon: Wallet },
+    { href: '/settings?group=api&tab=ads', label: 'Ad Settings', shortLabel: 'Settings', Icon: Settings },
 ];
 
 export function Shortcuts() {
