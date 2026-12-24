@@ -35,6 +35,25 @@ export function shouldShowFirstTimeCreateStorefront({
     return sfMenu?.hasStore === false;
 }
 
+/**
+ * Selects evenly spaced non-overlapping X-axis date ticks (always keeping
+ * first and last date) so 30-day bar charts never clip on 390px mobile (Q5-004).
+ */
+export function pickChartDateTicks(items = [], maxTicks = 5) {
+    const list = Array.isArray(items) ? items : [];
+    const n = list.length;
+    if (n === 0) return [];
+    const cap = Math.max(2, Number(maxTicks) || 5);
+    if (n <= cap) return list.map((d) => d?.date || '').filter(Boolean);
+    const out = [];
+    for (let k = 0; k < cap; k++) {
+        const idx = k === cap - 1 ? n - 1 : Math.round((k * (n - 1)) / (cap - 1));
+        const label = list[idx]?.date || '';
+        if (label && out[out.length - 1] !== label) out.push(label);
+    }
+    return out;
+}
+
 export function computeSellerHeroMetrics({ my = {}, ov = {}, billing = null, courierSuccess = null, prod = {} } = {}) {
     const orders = Number(my?.kpis?.orders?.value ?? ov?.received ?? 0);
     const revenue = Number(my?.kpis?.revenue?.value ?? ov?.revenue ?? 0);

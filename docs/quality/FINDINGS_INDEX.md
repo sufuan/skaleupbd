@@ -38,7 +38,7 @@
 | Q5-001 | **৩৮১টি ভিন্ন `<button>` className স্ট্রিং** (একাধিক ডিজাইন সিস্টেম একসাথে) | inconsistency | P1 | VERIFIED | L | MEDIUM | Open |
 | Q5-002 | JS-এ **১২৬টি unique hex** (৫৫টি ১ বার ব্যবহৃত), CSS-এ **৪৬২টি**, **৮৪৬টি inline color style** | inconsistency | P2 | VERIFIED | L | LOW | Open |
 | Q5-003 | **লাইভ মোবাইল (390px) UI ওভারল্যাপ:** `/storefront/wizard` iframe-এ `৩ Theme` ও কার্ডের সাথে Mobile প্রিভিউ ধাক্কা খায় | UX | P1 | VERIFIED | S | LOW | Open |
-| Q5-004 | **লাইভ মোবাইল (390px) ক্লিপ:** `/dashboard` চার্টের তারিখ (`Nov 25`–`Dec 23`) `11px` বক্সে কেটে যায় | UX | P2 | VERIFIED | S | LOW | Open |
+| Q5-004 | **লাইভ মোবাইল (390px) ক্লিপ:** `/dashboard` চার্টের তারিখ (`Nov 25`–`Dec 23`) `11px` বক্সে কেটে যায় | UX | P2 | VERIFIED | S | LOW | FIXED (Module 2) |
 | Q6-001 | সেলার UI/JS-এ প্রচুর টেকনিক্যাল jargon (`token` 297x, `window` 163x, `API` 137x, `webhook` 68x, `WABA` 32x, `PBX` 45x) | content | P2 | VERIFIED | M | LOW | Open |
 | Q6-002 | `resources/js`-এ ৩টি ফাইলে `SkaleUp` নাম (কোড ইভেন্ট/localStorage কী — UI লিক নয়, তবে পরিষ্কার করা ভালো) | content | P3 | VERIFIED | S | LOW | Open |
 | Q6-003 | **লাইভ UX:** Settings সার্চে `"টাকা"` লিখলে **০ ফলাফল**; Messaging ট্যাবে একই Facebook Page-এর ২টি কার্ড দেখায় | UX | P2 | VERIFIED | S | LOW | Open |

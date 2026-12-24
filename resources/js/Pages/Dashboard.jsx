@@ -7,6 +7,7 @@ import {
     buildSellerSetupChecklist,
     computeSellerHeroMetrics,
     hasModulePermission,
+    pickChartDateTicks,
     reconcileHourlySeries,
     reconcileSourcesSum,
     shouldShowFirstTimeCreateStorefront,
@@ -1018,10 +1019,10 @@ function MorningCommandDesk({
                                 </div>
                             ))}
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--mut2)', marginTop: 5 }}>
-                            {slice.map((d, i) => (
-                                <span key={d.date} style={{ flex: 1, textAlign: 'center', overflow: 'hidden' }}>
-                                    {i % Math.max(1, Math.ceil(slice.length / 8)) === 0 ? toLocaleDigits(d.date) : ''}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 10.5, color: 'var(--mut2)', marginTop: 6 }}>
+                            {pickChartDateTicks(slice, 5).map((label) => (
+                                <span key={label} style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                    {toLocaleDigits(label)}
                                 </span>
                             ))}
                         </div>
