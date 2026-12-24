@@ -38,50 +38,82 @@ class SettingsController extends Controller
 
         // Settings Home is computed from the shop's REAL state — the
         // checklist and cards must never show hardcoded prototype copy.
-        $profileFilled = trim($this->settings->shopName($biz)) !== ''
-            && trim($this->settings->shopContact($biz, 'mobile')) !== ''
-            && trim($this->settings->shopContact($biz, 'address')) !== '';
-        $courierOn = \App\Models\CourierMethod::where('business_id', $biz)->where('is_active', true)->exists();
-        // ধাপ ৫: "connected" for a shop means ITS OWN connection row.
-        // The legacy global config still counts for the platform
-        // context and for the one shop the old routing pointed at
-        // (channels.business_id), so the home checks do not change
-        // for the connection that predates per-seller rows.
+        // Batch/reuse per-shop collections to prevent N+1 queries (Q9-002).
+        $shopName = $this->settings->shopName($biz);
+        $shopMobile = $this->settings->shopContact($biz, 'mobile');
+        $shopAddress = $this->settings->shopContact($biz, 'address');
+        $profileFilled = trim($shopName) !== ''
+            && trim($shopMobile) !== ''
+            && trim($shopAddress) !== '';
+
+        $courierMethods = $biz > 0
+            ? \App\Models\CourierMethod::where('business_id', $biz)->with('pickupStores')->orderBy('name')->get()
+            : collect();
+        $courierOn = $courierMethods->contains(fn ($m) => (bool) $m->is_active);
+
         $legacyBiz = (int) $this->settings->get('channels.business_id', 0);
-        $ownRow = fn (string $ch) => $biz > 0 && \App\Models\ChannelConnection::where('business_id', $biz)
-            ->where('channel', $ch)->where('status', '!=', 'disconnected')->whereNotNull('token_enc')->exists();
+        $activeChannelConns = $biz > 0
+            ? \App\Models\ChannelConnection::where('business_id', $biz)
+                ->where('status', '!=', 'disconnected')
+                ->get(['channel', 'status', 'token_enc'])
+            : collect();
+        $ownRow = fn (string $ch) => $activeChannelConns->contains(
+            fn ($c) => $c->channel === $ch && $c->token_enc !== null
+        );
         $legacyOn = fn (string $ch) => ! empty(((array) $this->settings->get("channels.{$ch}", []))['token_enc'])
             && ($biz <= 0 || $biz === $legacyBiz);
-        $waDirectOn = $biz > 0
-            && \App\Services\Ai\SchemaGuard::hasTable('whatsapp_accounts')
-            && \App\Models\WhatsAppAccount::where('business_id', $biz)->where('status', 'connected')->exists();
-        $fbZernioOn = $biz > 0
-            && \App\Models\ChannelConnection::where('business_id', $biz)
-                ->where('channel', \App\Services\ZernioService::CHANNEL)
-                ->where('status', '!=', 'disconnected')
-                ->exists();
+        $waAccLatest = ($biz > 0 && \App\Services\Ai\SchemaGuard::hasTable('whatsapp_accounts'))
+            ? \App\Models\WhatsAppAccount::forBusiness($biz)->latest('id')->first()
+            : null;
+        $waDirectOn = $waAccLatest !== null && $waAccLatest->status === 'connected';
+        $fbZernioOn = $activeChannelConns->contains(
+            fn ($c) => $c->channel === \App\Services\ZernioService::CHANNEL
+        );
+        $tiktokOn = $activeChannelConns->contains(fn ($c) => $c->channel === 'tiktok');
         $fbOn = $ownRow('facebook') || $legacyOn('facebook') || $fbZernioOn;
         $waOn = $ownRow('whatsapp') || $legacyOn('whatsapp') || $waDirectOn;
         $igOn = ! empty(((array) $this->settings->get('channels.instagram', []))['token_enc']);
-        $apiKey = \App\Models\ApiKey::where('business_id', $biz)->latest('id')->first();
-        // The shop's WooCommerce CONNECTION (Round 2 follow-up 23b):
-        // a row here means the store is connected and its webhooks
-        // arrive, whether or not the shop also holds an External API
-        // key. The Website Integration tab and the home count read
-        // this row too — keyed to the API key alone, the tab called a
-        // fully connected Woo shop "Not connected". The paused state
-        // mirrors WooConnectController's own derivation.
+        $apiKey = $biz > 0 ? \App\Models\ApiKey::where('business_id', $biz)->latest('id')->first() : null;
         $wooConn = $biz > 0 ? \App\Models\IntegrationConnection::forBusiness($biz)->where('platform', 'woo')->first() : null;
         $wooSummary = $wooConn ? [
             'status' => app(\App\Services\Integrations\IntegrationHost::class)->effectiveStatus($wooConn->status, $biz),
             'site_url' => $wooConn->site_url,
             'last_event_at' => $wooConn->last_event_at ? DhakaTime::fmt($wooConn->last_event_at, 'd M Y, h:i A') : null,
         ] : null;
-        $gw = app(\App\Services\PaymentGatewayService::class)->view($biz);
-        $gatewayOn = ($gw['bkash_enabled'] && $gw['bkash_number'] !== '') || ($gw['nagad_enabled'] && $gw['nagad_number'] !== '')
-            || ($gw['rocket_enabled'] && $gw['rocket_number'] !== '') || $gw['ssl_enabled'] || $gw['shurjo_enabled'];
+        $gw = $biz > 0 ? app(\App\Services\PaymentGatewayService::class)->view($biz, false) : null;
+        $gatewayOn = $gw !== null && (($gw['bkash_enabled'] && $gw['bkash_number'] !== '') || ($gw['nagad_enabled'] && $gw['nagad_number'] !== '')
+            || ($gw['rocket_enabled'] && $gw['rocket_number'] !== '') || $gw['ssl_enabled'] || $gw['shurjo_enabled']);
         $connCount = (int) $courierOn + (int) $fbOn + (int) $waOn + (int) $igOn + (int) ($apiKey !== null || $wooConn !== null) + (int) $gatewayOn;
-        $visibleSources = OrderSource::where('business_id', $biz)->where('is_visible', true)->count();
+
+        $orderSources = $biz > 0
+            ? OrderSource::where('business_id', $biz)->orderBy('sort')->get(['id', 'code', 'label', 'is_visible'])
+            : collect();
+        $visibleSources = $orderSources->where('is_visible', true)->count();
+        $sourceOrderCounts = $biz > 0 && $orderSources->isNotEmpty()
+            ? \App\Models\Order::where('business_id', $biz)
+                ->selectRaw('source, COUNT(*) as cnt')
+                ->groupBy('source')
+                ->pluck('cnt', 'source')
+            : collect();
+
+        $shopProducts = $biz > 0
+            ? \App\Models\Product::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'sku'])
+            : collect();
+        $msgTemplates = $biz > 0
+            ? MessageTemplate::where('business_id', $biz)->whereIn('key', ['reminder', 'advance'])->pluck('body', 'key')
+            : collect();
+        $pixelView = $biz > 0 ? app(\App\Services\PixelService::class)->view($biz) : null;
+        $adsConnectionsPayload = $biz > 0 ? (function () use ($biz) {
+            $adsSvc = app(\App\Services\MetaAdsService::class);
+            $metaSummary = $adsSvc->summary($biz, 30, 'meta');
+
+            return [
+                'meta' => $metaSummary['meta'] ?? ['connected' => false],
+                'tiktok' => $adsSvc->platformConfig($biz, 'tiktok'),
+                'google' => $adsSvc->platformConfig($biz, 'google'),
+            ];
+        })() : null;
+
         $autonomy = app(\App\Services\RuleBrainService::class)->autonomy($biz > 0 ? $biz : null);
         $aiModeLabel = ['auto' => 'Auto reply on', 'draft' => 'Draft only', 'off' => 'Auto reply off'][$autonomy['facebook'] ?? 'draft'] ?? 'Draft only';
         $totpOn = $this->totp->enabled();
@@ -128,17 +160,8 @@ class SettingsController extends Controller
             // Integration tab (23b): null when the shop has no Woo
             // connection row at all.
             'woo' => $wooSummary,
-            'pixel' => $biz > 0 ? app(\App\Services\PixelService::class)->view($biz) : null,
-            'adsConnections' => $biz > 0 ? (function () use ($biz) {
-                $adsSvc = app(\App\Services\MetaAdsService::class);
-                $metaSummary = $adsSvc->summary($biz, 30, 'meta');
-
-                return [
-                    'meta' => $metaSummary['meta'] ?? ['connected' => false],
-                    'tiktok' => $adsSvc->platformConfig($biz, 'tiktok'),
-                    'google' => $adsSvc->platformConfig($biz, 'google'),
-                ];
-            })() : null,
+            'pixel' => $pixelView,
+            'adsConnections' => $adsConnectionsPayload,
             // An unknown group used to leave the page with the
             // Settings Dashboard heading and a BLANK body (the JSX
             // heading falls back to the first group, no panel
@@ -151,14 +174,12 @@ class SettingsController extends Controller
                 'packages', 'platform_branding', 'platform_landing', 'platform_services', 'platform_ai', 'platform_features' => $g,
                 default => 'home',
             },
-            'sharedMetaApp' => $biz > 0 ? (function () use ($biz) {
+            'sharedMetaApp' => $biz > 0 ? (function () use ($biz, $waAccLatest) {
                 $appId = trim((string) $this->settings->get("channels.{$biz}.meta_app_id", ''));
                 $secretEnc = (string) $this->settings->get("channels.{$biz}.meta_app_secret_enc", '');
                 $secretPlain = $secretEnc !== '' ? (string) (\App\Services\MetaGraphService::decrypt($secretEnc) ?? '') : '';
                 if ($appId === '' || $secretPlain === '') {
-                    $waAcc = \App\Services\Ai\SchemaGuard::hasTable('whatsapp_accounts')
-                        ? \App\Models\WhatsAppAccount::forBusiness($biz)->latest('id')->first()
-                        : null;
+                    $waAcc = $waAccLatest;
                     if ($appId === '' && $waAcc && ! empty($waAcc->app_id)) {
                         $appId = (string) $waAcc->app_id;
                     }
@@ -188,7 +209,7 @@ class SettingsController extends Controller
             // honours a tab the opened group actually has.
             'initialTab' => is_string($request->query('tab')) ? $request->query('tab') : null,
             'couriers' => [
-                'methods' => \App\Models\CourierMethod::where('business_id', $biz)->with('pickupStores')->orderBy('name')->get()
+                'methods' => $courierMethods
                     // Owner rule 2026-12-10: no view-as redaction -
                     // the admin inside a shop gets the shop owner's
                     // own view (masked secrets, visible plain values),
@@ -196,7 +217,7 @@ class SettingsController extends Controller
                     ->map(fn ($m) => \App\Http\Controllers\CourierSettingsController::methodView($m, false))->all(),
                 'rules' => \App\Models\CourierAssignmentRule::where('business_id', $biz)->with('method')->orderBy('priority')->get()
                     ->map(fn ($r) => ['id' => $r->id, 'scope' => $r->scope, 'product_id' => $r->product_id, 'category' => $r->category, 'district' => $r->district, 'area' => $r->area, 'method_id' => $r->courier_method_id, 'method_label' => $r->method?->label(), 'priority' => $r->priority])->all(),
-                'products' => \App\Models\Product::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'sku'])->all(),
+                'products' => $shopProducts->all(),
             ],
             'autoApprove' => [
                 'enabled' => (bool) $this->settings->bizGet($biz, "orders.{$biz}.auto_approve_enabled", 'orders.auto_approve_enabled', true),
@@ -223,8 +244,8 @@ class SettingsController extends Controller
             'ai' => [
                 'rules' => \App\Models\AiRule::where('business_id', $biz)->orderBy('id')->get()
                     ->map(fn ($r) => ['id' => $r->id, 'name' => $r->name, 'trigger_type' => $r->trigger_type, 'match_text' => $r->match_text, 'action' => $r->action, 'reply_template' => $r->reply_template, 'channel' => $r->channel, 'active' => (bool) $r->active])->all(),
-                'autonomy' => (function () use ($biz) {
-                    $base = app(\App\Services\RuleBrainService::class)->autonomy($biz > 0 ? $biz : null);
+                'autonomy' => (function () use ($biz, $autonomy) {
+                    $base = $autonomy;
                     if ($biz > 0 && \App\Services\Ai\SchemaGuard::hasTable('seller_settings') && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'channel_modes_json')) {
                         $ssRow = \App\Models\SellerSetting::where('business_id', $biz)->first(['ai_mode', 'channel_modes_json']);
                         if ($ssRow) {
@@ -262,7 +283,7 @@ class SettingsController extends Controller
                 'policies' => $biz > 0 ? $this->policiesPayload($biz) : [],
                 'post_mappings' => $biz > 0 ? $this->postMappingsPayload($biz) : [],
                 'products' => $biz > 0
-                    ? \App\Models\Product::where('business_id', $biz)->orderBy('name')->limit(200)->get(['id', 'name', 'sku'])->map(fn ($p) => ['id' => (int) $p->id, 'name' => (string) $p->name, 'sku' => (string) ($p->sku ?? '')])->all()
+                    ? $shopProducts->take(200)->map(fn ($p) => ['id' => (int) $p->id, 'name' => (string) $p->name, 'sku' => (string) ($p->sku ?? '')])->values()->all()
                     : [],
                 'proposals' => \App\Models\AiRuleProposal::where('business_id', $biz)
                     ->when(
@@ -311,7 +332,7 @@ class SettingsController extends Controller
             // must show the shop's real numbers, because a save posts
             // the fields back verbatim - blanked numbers would wipe
             // the shop's saved ones.
-            'paymentGateway' => $biz ? app(\App\Services\PaymentGatewayService::class)->view($biz, false) : null,
+            'paymentGateway' => $gw,
             // The platform scope is a platform surface: it never
             // renders inside a viewed shop (ধাপ ৩).
             'platformPaymentGateway' => ($request->user()?->is_platform_admin && ! $viewing)
@@ -347,35 +368,44 @@ class SettingsController extends Controller
             // knows to show the platform Meta form instead.
             'myChannels' => app(\App\Services\ChannelConnectionService::class)->viewFor($biz, $viewing),
             'channelsPlatform' => $isPlatform && ! $viewing,
-            'packagesData' => ($request->user()?->is_platform_admin && ! $viewing) ? [
-                'packs' => \App\Models\PointPack::orderBy('sort')->orderBy('id')->get()->map(fn ($p) => [
-                    'id' => $p->id, 'name' => $p->name, 'price_bdt' => (float) $p->price_bdt, 'credits' => (int) $p->credits,
-                    'validity_type' => $p->validity_type, 'validity_days' => $p->effectiveValidityDays(),
-                    'rate' => round($p->rate(), 2), 'active' => (bool) $p->is_active,
-                    'features' => array_values($p->features ?? []), 'feature_labels' => $p->featureLabels(),
-                    'custom_features' => (string) ($p->custom_features ?? ''),
-                    'custom_feature_lines' => $p->customFeatureLines(),
-                    // Seller wallets only - the admin's own shop is not a seller.
-                    'sellers' => \App\Models\BusinessWallet::whereIn('business_id', \App\Services\PlatformHomeService::sellerIds())->where('pack_id', $p->id)->count(),
-                ])->all(),
-                'pricing' => [
-                    'points_per_order' => app(\App\Services\TokenService::class)->pointsPerOrder(),
-                    'onboarding_fee_bdt' => (float) app(\App\Services\SettingsService::class)->get('pricing.onboarding_fee_bdt', 1000),
-                    'onboarding_fee_enabled' => (bool) app(\App\Services\SettingsService::class)->get('pricing.onboarding_fee_enabled', true),
-                    'low_balance_threshold' => app(\App\Services\TokenService::class)->lowThreshold(),
-                    'payment_instructions' => app(\App\Services\TokenService::class)->paymentInstructions(),
-                    'enforcement_enabled' => app(\App\Services\TokenService::class)->enforcementOn(),
-                ],
-                'registration' => [
-                    'verify_enabled' => app(\App\Services\RegistrationVerificationService::class)->enabled(),
-                    'verify_channel' => app(\App\Services\RegistrationVerificationService::class)->channel(),
-                ],
-            ] : null,
+            'packagesData' => ($request->user()?->is_platform_admin && ! $viewing) ? (function () {
+                $sellerIds = \App\Services\PlatformHomeService::sellerIds();
+                $packSellerCounts = \App\Models\BusinessWallet::whereIn('business_id', $sellerIds)
+                    ->whereNotNull('pack_id')
+                    ->selectRaw('pack_id, COUNT(*) as cnt')
+                    ->groupBy('pack_id')
+                    ->pluck('cnt', 'pack_id');
+
+                return [
+                    'packs' => \App\Models\PointPack::orderBy('sort')->orderBy('id')->get()->map(fn ($p) => [
+                        'id' => $p->id, 'name' => $p->name, 'price_bdt' => (float) $p->price_bdt, 'credits' => (int) $p->credits,
+                        'validity_type' => $p->validity_type, 'validity_days' => $p->effectiveValidityDays(),
+                        'rate' => round($p->rate(), 2), 'active' => (bool) $p->is_active,
+                        'features' => array_values($p->features ?? []), 'feature_labels' => $p->featureLabels(),
+                        'custom_features' => (string) ($p->custom_features ?? ''),
+                        'custom_feature_lines' => $p->customFeatureLines(),
+                        // Seller wallets only - the admin's own shop is not a seller.
+                        'sellers' => (int) ($packSellerCounts[$p->id] ?? 0),
+                    ])->all(),
+                    'pricing' => [
+                        'points_per_order' => app(\App\Services\TokenService::class)->pointsPerOrder(),
+                        'onboarding_fee_bdt' => (float) app(\App\Services\SettingsService::class)->get('pricing.onboarding_fee_bdt', 1000),
+                        'onboarding_fee_enabled' => (bool) app(\App\Services\SettingsService::class)->get('pricing.onboarding_fee_enabled', true),
+                        'low_balance_threshold' => app(\App\Services\TokenService::class)->lowThreshold(),
+                        'payment_instructions' => app(\App\Services\TokenService::class)->paymentInstructions(),
+                        'enforcement_enabled' => app(\App\Services\TokenService::class)->enforcementOn(),
+                    ],
+                    'registration' => [
+                        'verify_enabled' => app(\App\Services\RegistrationVerificationService::class)->enabled(),
+                        'verify_channel' => app(\App\Services\RegistrationVerificationService::class)->channel(),
+                    ],
+                ];
+            })() : null,
             'm2' => [
                 'business' => [
-                    'name' => $this->settings->shopName($biz),
-                    'mobile' => $this->settings->shopContact($biz, 'mobile'),
-                    'address' => $this->settings->shopContact($biz, 'address'),
+                    'name' => $shopName,
+                    'mobile' => $shopMobile,
+                    'address' => $shopAddress,
                     'invoice_slug' => (string) $this->settings->bizGet($biz, "business.{$biz}.invoice_slug", 'business.invoice_slug', 'OB'),
                     'default_delivery_cost' => (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', 60),
                     // The chat summary's outside-Dhaka charge (brain
@@ -404,17 +434,16 @@ class SettingsController extends Controller
                     'bank_branch' => (string) $this->settings->get("business.{$biz}.merchant_bank_branch", ''),
                     'account_number' => (string) $this->settings->get("business.{$biz}.merchant_account_number", ''),
                 ],
-                'sources' => OrderSource::where('business_id', $biz)->orderBy('sort')
-                    ->get(['id', 'code', 'label', 'is_visible'])
+                'sources' => $orderSources
                     ->map(fn ($s) => [
                         'id' => $s->id, 'code' => $s->code, 'label' => $s->label,
                         'is_visible' => (bool) $s->is_visible,
                         'is_system' => in_array($s->code, self::SYSTEM_SOURCE_CODES, true),
-                        'order_count' => \App\Models\Order::where('business_id', $biz)->where('source', $s->code)->count(),
+                        'order_count' => (int) ($sourceOrderCounts[$s->code] ?? 0),
                     ])->all(),
                 'templates' => [
-                    'reminder' => MessageTemplate::where('business_id', $biz)->where('key', 'reminder')->value('body') ?? '',
-                    'advance' => MessageTemplate::where('business_id', $biz)->where('key', 'advance')->value('body') ?? '',
+                    'reminder' => (string) ($msgTemplates['reminder'] ?? ''),
+                    'advance' => (string) ($msgTemplates['advance'] ?? ''),
                     'invoice_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.template", 'invoice.template', 'a4'),
                     'slip_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.slip_template", 'invoice.slip_template', 'a4'),
                     'shipping_label_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.shipping_label_template", 'invoice.shipping_label_template', 'label'),
@@ -440,19 +469,19 @@ class SettingsController extends Controller
                 // connection the linked settings tab edits.
                 'integrations' => [
                     'woo' => $wooSummary,
-                    'couriers_active' => \App\Models\CourierMethod::where('business_id', $biz)->where('is_active', true)->count(),
-                    'couriers_total' => \App\Models\CourierMethod::where('business_id', $biz)->count(),
+                    'couriers_active' => $courierMethods->where('is_active', true)->count(),
+                    'couriers_total' => $courierMethods->count(),
                     'facebook' => $fbOn, 'whatsapp' => $waOn, 'instagram' => $igOn,
-                    'tiktok' => $biz > 0 && \App\Models\ChannelConnection::where('business_id', $biz)->where('channel', 'tiktok')->where('status', '!=', 'disconnected')->exists(),
+                    'tiktok' => $tiktokOn,
                     'sms_has_key' => (bool) $this->settings->get('marketing.' . $biz . '.sms_api_key_enc'),
                     'sms_mode' => (string) $this->settings->get('marketing.' . $biz . '.sms_mode', 'demo'),
                     'sms_balance' => (float) $this->settings->get('marketing.' . $biz . '.sms_balance', 0),
                     'gateway' => $gatewayOn,
                     'api_key' => $apiKey !== null,
-                    'ads_meta' => $biz > 0 && (bool) (app(\App\Services\MetaAdsService::class)->summary($biz, 30, 'meta')['meta']['connected'] ?? false),
-                    'ads_tiktok' => $biz > 0 && (bool) (app(\App\Services\MetaAdsService::class)->platformConfig($biz, 'tiktok')['connected'] ?? false),
-                    'ads_google' => $biz > 0 && (bool) (app(\App\Services\MetaAdsService::class)->platformConfig($biz, 'google')['connected'] ?? false),
-                    'pixel_count' => $biz > 0 ? collect(app(\App\Services\PixelService::class)->view($biz))->filter(fn ($p) => is_array($p) && ! empty($p['id']))->count() : 0,
+                    'ads_meta' => (bool) ($adsConnectionsPayload['meta']['connected'] ?? false),
+                    'ads_tiktok' => (bool) ($adsConnectionsPayload['tiktok']['connected'] ?? false),
+                    'ads_google' => (bool) ($adsConnectionsPayload['google']['connected'] ?? false),
+                    'pixel_count' => $pixelView ? collect($pixelView)->filter(fn ($p) => is_array($p) && ! empty($p['id']))->count() : 0,
                 ],
                 'inventory' => [
                     'branch_stock_enabled' => (bool) $this->settings->bizGet($biz, "inventory.{$biz}.branch_stock_enabled", 'inventory.branch_stock_enabled', false),
