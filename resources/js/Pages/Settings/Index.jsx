@@ -461,10 +461,12 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
             id: 'security',
             tone: 'c-slate',
             wide: false,
+            full: Boolean(staffRoles?.can_manage),
             label: 'Security & Records',
-            desc: 'Login devices, deletion history, archive & shop switches.',
+            desc: 'Login devices, deletion history, order archive & shop switches.',
             status: t('Manage'),
             ok: true,
+            chips: [t('Devices'), t('Deletion Logs'), t('Archive')],
             Icon: ShieldCheck,
             gid: 'security',
             tid: 'advanced',
@@ -624,8 +626,8 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
                     </div>
                 </div>
                 <div className="setx-grid" style={{ marginTop: 0 }}>
-                    {controlCards.map(({ id, tone, wide, label, desc, status, ok, chips, Icon, gid, tid }) => (
-                        <button key={id} type="button" className={`setx-group ${tone} ${wide ? 'is-wide' : ''}`} onClick={() => onGo(gid, tid)}>
+                    {controlCards.map(({ id, tone, wide, full, label, desc, status, ok, chips, Icon, gid, tid }) => (
+                        <button key={id} type="button" className={`setx-group ${tone} ${full ? 'is-full' : wide ? 'is-wide' : ''}`} onClick={() => onGo(gid, tid)}>
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8, marginBottom: 12 }}>
                                 <div className="setx-group-ic" style={{ marginBottom: 0 }}><Icon size={19} aria-hidden="true" /></div>
                                 <span className={`setx-status-dot ${ok ? 'is-ok' : ''}`}>{status}</span>
@@ -3376,33 +3378,14 @@ export default function SettingsIndex({
 
                     {group === 'home' && (
                         scope.mode === 'platform_admin' ? (
-                            <>
-                                <PlatformControlOverview
-                                    platformDynamic={activeDyn}
-                                    packagesData={packagesData}
-                                    paymentGateway={platformPaymentGateway}
-                                    channels={channels}
-                                    totpEnabled={totpEnabled}
-                                    onGo={go}
-                                />
-                                {hasShop && (
-                                    <div style={{ marginTop: 22 }}>
-                                        <Home
-                                            home={home}
-                                            m2={m2}
-                                            callCenterAccess={callCenterAccess}
-                                            ai={ai}
-                                            staffRoles={staffRoles}
-                                            scopeMode={scope.mode}
-                                            onGo={go}
-                                            onSetup={(label) => {
-                                                const [gid, tid] = SETUP_TARGETS[label] || [];
-                                                if (gid) go(gid, tid);
-                                            }}
-                                        />
-                                    </div>
-                                )}
-                            </>
+                            <PlatformControlOverview
+                                platformDynamic={activeDyn}
+                                packagesData={packagesData}
+                                paymentGateway={platformPaymentGateway}
+                                channels={channels}
+                                totpEnabled={totpEnabled}
+                                onGo={go}
+                            />
                         ) : hasShop ? (
                             <Home
                                 home={home}
