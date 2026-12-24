@@ -26,7 +26,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] M1.3 `Q3-004` Friendly Bangla error helper (`UserError`) + Orders controller `Q4-006`/`Q3-004` + `Q2-005` structured logging in `OrderService` swallowed catches
 - [x] M1.4 Order List table (`Orders/Index.jsx` + `OrderController::index` + `design-system.css`) audit, bug fixes & visual QA at 1440px/390px in 3 contexts (zero design breakage)
 - [x] M1.5 `Q3-005` Write `docs/quality/AUTOPICK_CLAIM_DESIGN.md` (DEFERRED)
-- [ ] M1.6 Module 1 Local Gate: full PHPUnit, Wave 0, JS tests, `npm run build`, `ai:eval --validate`, Playwright screenshots, `docs/quality/GATE_MODULE_1.md`, tag `qa-module-1-done`
+- [x] M1.6 Module 1 Local Gate: full PHPUnit, Wave 0, JS tests, `npm run build`, `ai:eval --validate`, Playwright screenshots, `docs/quality/GATE_MODULE_1.md`, tag `qa-module-1-done`
 
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
