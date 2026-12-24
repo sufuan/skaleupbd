@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowLeft,
@@ -8,6 +8,8 @@ import {
     Bell,
     Bot,
     CheckCircle2,
+    ChevronDown,
+    ChevronUp,
     Clock,
     Inbox as InboxIcon,
     MessageSquare,
@@ -742,7 +744,7 @@ export default function Inbox({
         };
 
         const runPoll = async () => {
-            if (pollingRef.current || sendingRef.current) return;
+            if (document.hidden || pollingRef.current || sendingRef.current) return;
             pollingRef.current = true;
             try {
                 const params = new URLSearchParams({
@@ -812,7 +814,7 @@ export default function Inbox({
         };
 
         runPoll();
-        const id = setInterval(runPoll, 3500);
+        const id = setInterval(runPoll, 6000);
         const onWake = () => { if (!document.hidden) runPoll(); };
         window.addEventListener('online', runPoll);
         document.addEventListener('visibilitychange', onWake);
@@ -869,8 +871,21 @@ export default function Inbox({
         { key: 'order_taken', label: t('Order Taken'), count: filterCounts.order_taken },
     ];
 
+    const [prodBarCompact, setProdBarCompact] = useState(false);
+
+    // Auto-grow composer textarea so full "Insert product info" / "Saved replies" text is always readable
+    useEffect(() => {
+        const el = composerRef.current;
+        if (!el) return;
+        el.style.height = 'auto';
+        const nextH = Math.min(170, Math.max(38, el.scrollHeight));
+        el.style.height = `${nextH}px`;
+        el.style.overflowY = el.scrollHeight > 170 ? 'auto' : 'hidden';
+    }, [reply.data.body, selected?.id]);
+
     return (
         <AppLayout title={t('Inbox')}>
+            <Head title={t('Messages Inbox')} />
             <div className="msg-pg">
                 <PageHeader
                     title={t('Inbox')}
@@ -1299,47 +1314,56 @@ export default function Inbox({
                                     </div>
 
                                     {/* Live Inventory Product Card & Manual Product Picker */}
-                                    <div className={`msg-prod-bar ${productOut ? 'is-out' : ''}`.trim()} style={{ position: 'relative' }}>
+                                    <div className={`msg-prod-bar ${productOut ? 'is-out' : ''} ${prodBarCompact ? 'is-compact' : ''}`.trim()} style={{ position: 'relative' }}>
                                         {selected.product ? (
                                             <>
                                                 <div className="msg-prod-info">
-                                                    <ProductThumb
-                                                        src={selected.product.image}
-                                                        alt={selected.product.name}
-                                                        size={40}
-                                                        statusTone={productOut ? 'bad' : Number(selected.product.available ?? selected.product.stock) <= 5 ? 'warn' : null}
-                                                    />
-                                                    <div className="min-w-0">
+                                                    {!prodBarCompact && (
+                                                        <ProductThumb
+                                                            src={selected.product.image}
+                                                            alt={selected.product.name}
+                                                            size={30}
+                                                            statusTone={productOut ? 'bad' : Number(selected.product.available ?? selected.product.stock) <= 5 ? 'warn' : null}
+                                                        />
+                                                    )}
+                                                    <div className="min-w-0 flex-1">
                                                         <div className="flex flex-wrap items-center gap-1.5">
-                                                            <strong className="truncate text-[13px] text-[var(--ink)]">{selected.product.name}</strong>
-                                                            {selected.product.sku && (
-                                                                <span className="sn-mono text-[11px] text-[var(--mut)]">{selected.product.sku}</span>
+                                                            <strong className="truncate text-[12.5px] text-[var(--ink)]">{selected.product.name}</strong>
+                                                            {!prodBarCompact && selected.product.sku && (
+                                                                <span className="sn-mono text-[10.5px] text-[var(--mut)]">{selected.product.sku}</span>
+                                                            )}
+                                                            {prodBarCompact && (
+                                                                <span className="text-[11.5px] font-bold text-[var(--ink)] sn-num">
+                                                                    · <Money value={selected.product.price} />
+                                                                </span>
                                                             )}
                                                         </div>
-                                                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px]">
-                                                            <span className="font-bold text-[var(--ink)]">
-                                                                {t('Live price')}: <Money value={selected.product.price} />
-                                                            </span>
-                                                            <span
-                                                                className={`font-bold sn-num ${
-                                                                    productOut
-                                                                        ? 'text-[var(--bad)]'
-                                                                        : Number(selected.product.available ?? selected.product.stock) <= 5
-                                                                            ? 'text-[var(--warn)]'
-                                                                            : 'text-[var(--ok)]'
-                                                                }`}
-                                                            >
-                                                                {productOut
-                                                                    ? t('Stock: 0 (Order blocked)')
-                                                                    : `${t('Live stock')}: ${selected.product.available ?? selected.product.stock}`}
-                                                            </span>
-                                                            <span className="text-[var(--mut)]">
-                                                                · {t('Delivery')}: <Money value={deliveryCharge} />
-                                                            </span>
-                                                        </div>
+                                                        {!prodBarCompact && (
+                                                            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] leading-tight mt-0.5">
+                                                                <span className="font-bold text-[var(--ink)]">
+                                                                    {t('Live price')}: <Money value={selected.product.price} />
+                                                                </span>
+                                                                <span
+                                                                    className={`font-bold sn-num ${
+                                                                        productOut
+                                                                            ? 'text-[var(--bad)]'
+                                                                            : Number(selected.product.available ?? selected.product.stock) <= 5
+                                                                                ? 'text-[var(--warn)]'
+                                                                                : 'text-[var(--ok)]'
+                                                                    }`}
+                                                                >
+                                                                    {productOut
+                                                                        ? t('Stock: 0 (Order blocked)')
+                                                                        : `${t('Live stock')}: ${selected.product.available ?? selected.product.stock}`}
+                                                                </span>
+                                                                <span className="text-[var(--mut)]">
+                                                                    · {t('Delivery')}: <Money value={deliveryCharge} />
+                                                                </span>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 </div>
-                                                <div className="msg-prod-actions flex items-center gap-1.5">
+                                                <div className="msg-prod-actions flex items-center gap-1">
                                                     <Button
                                                         variant="ghost"
                                                         size="sm"
@@ -1354,9 +1378,18 @@ export default function Inbox({
                                                         loading={sendProductBusy}
                                                         onClick={sendProductNow}
                                                     >
-                                                        <Package size={13} aria-hidden="true" />
+                                                        <Package size={12} aria-hidden="true" />
                                                         <span>{t('Send Product')}</span>
                                                     </Button>
+                                                    <button
+                                                        type="button"
+                                                        className="icon-btn !h-7 !w-7"
+                                                        onClick={() => setProdBarCompact((v) => !v)}
+                                                        title={prodBarCompact ? t('Expand product details') : t('Compact product bar for more chat space')}
+                                                        aria-label={prodBarCompact ? t('Expand product details') : t('Compact product bar')}
+                                                    >
+                                                        {prodBarCompact ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                                                    </button>
                                                 </div>
                                             </>
                                         ) : (
@@ -1615,7 +1648,7 @@ export default function Inbox({
                                                         sendReply(e);
                                                     }
                                                 }}
-                                                className="sn-input flex-1 min-w-0 !min-h-[38px] resize-none"
+                                                className="sn-input flex-1 min-w-0 !min-h-[38px] !max-h-[170px] !py-2 leading-snug resize-none"
                                             />
                                             <Button
                                                 type="submit"
