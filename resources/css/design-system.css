@@ -10083,6 +10083,135 @@ tr.inv-row-low td:first-child {
   color: #ffffff;
 }
 
+/* 3-Option POS Payment Status Segmented Control (Full Paid | Partially Paid | Unpaid) */
+.pos-pay-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  padding: 4px;
+  margin: 6px 0 8px;
+  border-radius: 10px;
+  background: var(--track-bg);
+  border: 1px solid var(--line);
+}
+
+.pos-pay-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 33px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--mut);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.pos-pay-mode-btn:hover {
+  color: var(--ink);
+  background: var(--card);
+}
+
+.pos-pay-mode-btn.is-full.is-act {
+  background: #411550;
+  border-color: #411550;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(65, 21, 80, 0.25);
+}
+
+.pos-pay-mode-btn.is-partial.is-act {
+  background: #b45309;
+  border-color: #b45309;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(180, 83, 9, 0.25);
+}
+
+.pos-pay-mode-btn.is-unpaid.is-act {
+  background: #be123c;
+  border-color: #be123c;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(190, 18, 60, 0.25);
+}
+
+.pos-unpaid-box {
+  margin-top: 6px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(190, 18, 60, 0.24);
+  background: rgba(190, 18, 60, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+[data-theme="dark"] .pos-unpaid-box {
+  background: rgba(244, 63, 94, 0.1);
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+.pos-unpaid-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.pos-unpaid-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--mut);
+}
+
+/* POS Orders Payment Status Pills */
+.pos-pay-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.pos-pay-status-pill.is-full {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+  border: 1px solid rgba(22, 163, 74, 0.24);
+}
+
+.pos-pay-status-pill.is-partial {
+  background: rgba(217, 119, 6, 0.13);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.26);
+}
+
+.pos-pay-status-pill.is-unpaid {
+  background: rgba(190, 18, 60, 0.11);
+  color: #be123c;
+  border: 1px solid rgba(190, 18, 60, 0.24);
+}
+
+[data-theme="dark"] .pos-pay-status-pill.is-full {
+  color: #4ade80;
+}
+
+[data-theme="dark"] .pos-pay-status-pill.is-partial {
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .pos-pay-status-pill.is-unpaid {
+  color: #fb7185;
+}
+
 .pos-ref-row {
   margin-top: 6px;
 }

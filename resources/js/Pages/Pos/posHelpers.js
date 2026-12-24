@@ -385,6 +385,83 @@ export function calcReturnExchangeTotals({ returnItems = [], exchangeItems = [] 
     };
 }
 
+export function classifyPosPaymentStatus(grandTotal = 0, paid = 0) {
+    const cleanTotal = Math.max(0, Number(grandTotal) || 0);
+    const cleanPaid = Math.max(0, Number(paid) || 0);
+    if (cleanTotal <= 0 || cleanPaid >= cleanTotal - 0.005) return 'full_paid';
+    if (cleanPaid > 0.005) return 'partially_paid';
+    return 'unpaid';
+}
+
+export function computePosPaymentState({
+    paymentMode = 'full_paid',
+    grandTotal = 0,
+    splitMode = false,
+    splitLines = [],
+    selectedMethod = 'Cash',
+    singleRef = '',
+    isCashMethod = false,
+    cashInfo = { hasInput: false, received: 0 },
+    partialPaidInput = '',
+} = {}) {
+    const cleanTotal = Math.max(0, Number(grandTotal) || 0);
+    if (paymentMode === 'unpaid') {
+        return {
+            ...calcSplitPaymentSummary({
+                grandTotal: cleanTotal,
+                payments: [],
+                allowPartial: true,
+            }),
+            paymentMode: 'unpaid',
+            primaryMethod: 'Due',
+            activeLines: [],
+        };
+    }
+
+    if (paymentMode === 'partially_paid') {
+        if (splitMode) {
+            return {
+                ...calcSplitPaymentSummary({
+                    grandTotal: cleanTotal,
+                    payments: splitLines,
+                    allowPartial: true,
+                }),
+                paymentMode: 'partially_paid',
+            };
+        }
+        const paidNow = partialPaidInput === '' ? 0 : Math.max(0, Number(partialPaidInput) || 0);
+        return {
+            ...calcSplitPaymentSummary({
+                grandTotal: cleanTotal,
+                payments: [{ method: selectedMethod, amount: paidNow, reference: singleRef }],
+                allowPartial: true,
+            }),
+            paymentMode: 'partially_paid',
+        };
+    }
+
+    if (splitMode) {
+        return {
+            ...calcSplitPaymentSummary({
+                grandTotal: cleanTotal,
+                payments: splitLines,
+                allowPartial: false,
+            }),
+            paymentMode: 'full_paid',
+        };
+    }
+
+    const paidFull = isCashMethod && cashInfo?.hasInput ? cashInfo.received : cleanTotal;
+    return {
+        ...calcSplitPaymentSummary({
+            grandTotal: cleanTotal,
+            payments: [{ method: selectedMethod, amount: paidFull, reference: singleRef }],
+            allowPartial: false,
+        }),
+        paymentMode: 'full_paid',
+    };
+}
+
 export function createHeldBillRecord({
     cart,
     discount,
@@ -395,8 +472,10 @@ export function createHeldBillRecord({
     splitMode = false,
     payments = null,
     allowPartial = false,
+    paymentMode = null,
 }) {
     const totals = calcPosTotals(cart, discount);
+    const resolvedMode = paymentMode || (allowPartial ? 'partially_paid' : 'full_paid');
     return {
         id: `hold-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         createdAt: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
@@ -408,7 +487,8 @@ export function createHeldBillRecord({
         customer_phone: customerPhone || '',
         splitMode: Boolean(splitMode),
         payments: Array.isArray(payments) ? payments : null,
-        allowPartial: Boolean(allowPartial),
+        allowPartial: resolvedMode !== 'full_paid',
+        paymentMode: resolvedMode,
         itemCount: totals.itemCount,
         total: totals.total,
     };

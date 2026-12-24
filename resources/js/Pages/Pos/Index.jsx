@@ -42,6 +42,7 @@ import {
     calcPosTotals,
     calcSplitPaymentSummary,
     canCompletePosSale,
+    computePosPaymentState,
     createHeldBillRecord,
     filterPosProducts,
     getProductSummaryStock,
@@ -175,11 +176,12 @@ export default function Index({
         }
     });
 
-    // Payment state (single, split, partial due)
+    // Payment state: 3 explicit modes (full_paid | partially_paid | unpaid) + optional split
     const [cashReceived, setCashReceived] = useState('');
     const [singleRef, setSingleRef] = useState('');
     const [splitMode, setSplitMode] = useState(false);
-    const [allowPartial, setAllowPartial] = useState(false);
+    const [paymentMode, setPaymentMode] = useState('full_paid');
+    const allowPartial = paymentMode !== 'full_paid';
     const [partialPaidInput, setPartialPaidInput] = useState('');
     const [splitLines, setSplitLines] = useState(() => [
         { id: 'sp-1', method: 'Cash', amount: '', reference: '' },
@@ -397,30 +399,22 @@ export default function Index({
         [totals.total, cashReceived],
     );
 
-    // Unified payment summary covering Single, Partial Due, and Split Payment
-    const paymentSummary = useMemo(() => {
-        if (splitMode) {
-            return calcSplitPaymentSummary({
+    // Unified payment summary covering Full Paid, Partially Paid, Unpaid, and Split Payment
+    const paymentSummary = useMemo(
+        () =>
+            computePosPaymentState({
+                paymentMode,
                 grandTotal: totals.total,
-                payments: splitLines,
-                allowPartial,
-            });
-        }
-        if (allowPartial) {
-            const paidNow = partialPaidInput === '' ? 0 : Math.max(0, Number(partialPaidInput) || 0);
-            return calcSplitPaymentSummary({
-                grandTotal: totals.total,
-                payments: [{ method: selectedMethod, amount: paidNow, reference: singleRef }],
-                allowPartial: true,
-            });
-        }
-        const paidFull = isCashMethod && cashInfo.hasInput ? cashInfo.received : totals.total;
-        return calcSplitPaymentSummary({
-            grandTotal: totals.total,
-            payments: [{ method: selectedMethod, amount: paidFull, reference: singleRef }],
-            allowPartial: false,
-        });
-    }, [splitMode, splitLines, allowPartial, partialPaidInput, selectedMethod, singleRef, isCashMethod, cashInfo, totals.total]);
+                splitMode,
+                splitLines,
+                selectedMethod,
+                singleRef,
+                isCashMethod,
+                cashInfo,
+                partialPaidInput,
+            }),
+        [paymentMode, totals.total, splitMode, splitLines, selectedMethod, singleRef, isCashMethod, cashInfo, partialPaidInput],
+    );
 
     const submitGuard = useMemo(
         () =>
@@ -450,17 +444,19 @@ export default function Index({
         });
     };
 
-    const togglePartialMode = () => {
-        setAllowPartial((prev) => {
-            const next = !prev;
-            if (next && !splitMode && partialPaidInput === '' && totals.total > 0) {
+    const selectPaymentMode = (nextMode) => {
+        setPaymentMode(nextMode);
+        if (nextMode === 'full_paid') {
+            setPartialPaidInput('');
+        } else if (nextMode === 'partially_paid') {
+            if (!splitMode && partialPaidInput === '' && totals.total > 0) {
                 setPartialPaidInput(String(Math.floor(totals.total / 2)));
             }
-            if (!next) {
-                setPartialPaidInput('');
-            }
-            return next;
-        });
+        } else if (nextMode === 'unpaid') {
+            setSplitMode(false);
+            setPartialPaidInput('0');
+            setCashReceived('');
+        }
     };
 
     const updateSplitLine = (id, patch) => {
@@ -536,7 +532,7 @@ export default function Index({
                 setCashReceived('');
                 setSingleRef('');
                 setSplitMode(false);
-                setAllowPartial(false);
+                setPaymentMode('full_paid');
                 setPartialPaidInput('');
                 setSelectedCustomer(null);
                 setCustHistoryOpen(false);
@@ -563,13 +559,14 @@ export default function Index({
             splitMode,
             payments: splitMode ? splitLines : null,
             allowPartial,
+            paymentMode,
         });
         setHeldList((prev) => [entry, ...prev].slice(0, 15));
         setCart([]);
         setCashReceived('');
         setSingleRef('');
         setSplitMode(false);
-        setAllowPartial(false);
+        setPaymentMode('full_paid');
         setPartialPaidInput('');
         setSelectedCustomer(null);
         form.setData({
@@ -588,7 +585,7 @@ export default function Index({
         if (Array.isArray(held.payments) && held.payments.length > 0) {
             setSplitLines(held.payments);
         }
-        setAllowPartial(Boolean(held.allowPartial));
+        setPaymentMode(held.paymentMode || (held.allowPartial ? 'partially_paid' : 'full_paid'));
         const matchedCust = held.customer_phone
             ? mergedCustomers.find((c) => c.phone === held.customer_phone) || null
             : null;
@@ -1284,35 +1281,82 @@ export default function Index({
                                 />
                             </div>
 
-                            {/* Payment Header + Split & Partial Due Toggles */}
+                            {/* 3-Option Payment Status Selector (Full Paid | Partially Paid | Unpaid) */}
                             <div>
                                 <div className="pos-pay-head">
-                                    <span className="pos-pay-lbl" style={{ marginBottom: 0 }}>{t('Payment by')}</span>
-                                    <div className="pos-pay-toggles">
-                                        <button
-                                            type="button"
-                                            aria-pressed={splitMode}
-                                            className={`pos-mode-chip ${splitMode ? 'is-on' : ''}`}
-                                            onClick={toggleSplitMode}
-                                            data-testid="pos-split-toggle"
-                                        >
-                                            <Split size={12} aria-hidden="true" />
-                                            <span>{t('Split')}</span>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            aria-pressed={allowPartial}
-                                            className={`pos-mode-chip ${allowPartial ? 'is-due-on' : ''}`}
-                                            onClick={togglePartialMode}
-                                            data-testid="pos-partial-toggle"
-                                        >
-                                            <Wallet size={12} aria-hidden="true" />
-                                            <span>{t('Partial / Due')}</span>
-                                        </button>
-                                    </div>
+                                    <span className="pos-pay-lbl" style={{ marginBottom: 0 }}>{t('Payment Status')}</span>
+                                    {paymentMode !== 'unpaid' && (
+                                        <div className="pos-pay-toggles">
+                                            <button
+                                                type="button"
+                                                aria-pressed={splitMode}
+                                                className={`pos-mode-chip ${splitMode ? 'is-on' : ''}`}
+                                                onClick={toggleSplitMode}
+                                                data-testid="pos-split-toggle"
+                                            >
+                                                <Split size={12} aria-hidden="true" />
+                                                <span>{t('Split')}</span>
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
 
-                                {!splitMode ? (
+                                <div className="pos-pay-modes" role="radiogroup" aria-label={t('Payment Status')} data-testid="pos-payment-modes">
+                                    <button
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={paymentMode === 'full_paid'}
+                                        className={`pos-pay-mode-btn is-full ${paymentMode === 'full_paid' ? 'is-act' : ''}`}
+                                        onClick={() => selectPaymentMode('full_paid')}
+                                        data-testid="pos-mode-full"
+                                    >
+                                        <CheckCircle2 size={13} strokeWidth={2.2} aria-hidden="true" />
+                                        <span>{t('Full Paid')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={paymentMode === 'partially_paid'}
+                                        className={`pos-pay-mode-btn is-partial ${paymentMode === 'partially_paid' ? 'is-act' : ''}`}
+                                        onClick={() => selectPaymentMode('partially_paid')}
+                                        data-testid="pos-mode-partial"
+                                    >
+                                        <Wallet size={13} strokeWidth={2.2} aria-hidden="true" />
+                                        <span>{t('Partially Paid')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={paymentMode === 'unpaid'}
+                                        className={`pos-pay-mode-btn is-unpaid ${paymentMode === 'unpaid' ? 'is-act' : ''}`}
+                                        onClick={() => selectPaymentMode('unpaid')}
+                                        data-testid="pos-mode-unpaid"
+                                    >
+                                        <AlertCircle size={13} strokeWidth={2.2} aria-hidden="true" />
+                                        <span>{t('Unpaid')}</span>
+                                    </button>
+                                </div>
+
+                                {paymentMode === 'unpaid' ? (
+                                    <div className="pos-unpaid-box" data-testid="pos-unpaid-box">
+                                        <div className="pos-unpaid-row">
+                                            <span>{t('Paid now')}</span>
+                                            <strong className="sn-num">{tk(0)}</strong>
+                                        </div>
+                                        <div className="pos-change-readout is-due" data-testid="pos-due-readout">
+                                            <span>{t('Total due balance')}</span>
+                                            <strong className="sn-num">{tk(paymentSummary.remainingDue)}</strong>
+                                        </div>
+                                        {prevDue > 0 && paymentSummary.remainingDue > 0 && (
+                                            <div className="pos-total-due-note sn-num">
+                                                {t('New total customer due')}: <strong>{tk(projectedTotalDue)}</strong>
+                                            </div>
+                                        )}
+                                        <div className="pos-unpaid-hint">
+                                            {t('Customer name and mobile number are required for unpaid sales so you can track dues and send reminder SMS.')}
+                                        </div>
+                                    </div>
+                                ) : !splitMode ? (
                                     <>
                                         <div className="pos-pay-grid" role="group" aria-label={t('Payment by')}>
                                             {safeMethods.map((m) => (
@@ -1340,8 +1384,8 @@ export default function Index({
                                             </div>
                                         )}
 
-                                        {/* Partial Payment Box (Single Method) */}
-                                        {allowPartial && totals.total > 0 && (
+                                        {/* Partially Paid Box (Single Method) */}
+                                        {paymentMode === 'partially_paid' && totals.total > 0 && (
                                             <div className="pos-partial-box" data-testid="pos-partial-box">
                                                 <div className="pos-cash-top">
                                                     <label htmlFor="pos-partial-in" className="pos-cash-lbl">
@@ -1361,23 +1405,23 @@ export default function Index({
                                                     <button
                                                         type="button"
                                                         className="pos-quick-note"
-                                                        onClick={() => setPartialPaidInput('0')}
+                                                        onClick={() => setPartialPaidInput(String(Math.floor(totals.total * 0.25)))}
                                                     >
-                                                        {t('Full Due (৳0)')}
+                                                        25%
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="pos-quick-note"
-                                                        onClick={() => setPartialPaidInput(String(Math.floor(totals.total / 2)))}
+                                                        onClick={() => setPartialPaidInput(String(Math.floor(totals.total * 0.5)))}
                                                     >
-                                                        {t('Half')}
+                                                        50%
                                                     </button>
                                                     <button
                                                         type="button"
                                                         className="pos-quick-note"
-                                                        onClick={() => setPartialPaidInput(String(totals.total))}
+                                                        onClick={() => setPartialPaidInput(String(Math.floor(totals.total * 0.75)))}
                                                     >
-                                                        {t('Full')}
+                                                        75%
                                                     </button>
                                                 </div>
                                                 <div className="pos-change-readout is-due" data-testid="pos-due-readout">
@@ -1392,8 +1436,8 @@ export default function Index({
                                             </div>
                                         )}
 
-                                        {/* Cash Received & Instant Change Calculator (when full payment) */}
-                                        {!allowPartial && isCashMethod && totals.total > 0 && (
+                                        {/* Cash Received & Instant Change Calculator (when full paid) */}
+                                        {paymentMode === 'full_paid' && isCashMethod && totals.total > 0 && (
                                             <div className="pos-cash-box">
                                                 <div className="pos-cash-top">
                                                     <label htmlFor="pos-cash-in" className="pos-cash-lbl">
