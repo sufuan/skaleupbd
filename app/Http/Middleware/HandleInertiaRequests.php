@@ -17,6 +17,22 @@ class HandleInertiaRequests extends Middleware
     protected $rootView = 'app';
 
     /**
+     * The HTML shell names the hashed JS/CSS chunks of the current
+     * build. If a browser (or LiteSpeed) caches the shell across a
+     * deploy, it keeps loading the previous build: hard refresh
+     * still showed the old dashboard and the simulation toolbar
+     * chunk 404ed on its stale hash. Hashed assets themselves stay
+     * cacheable; only the shell/Inertia response is no-store.
+     */
+    public function handle(Request $request, \Closure $next)
+    {
+        $response = parent::handle($request, $next);
+        $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate');
+
+        return $response;
+    }
+
+    /**
      * Determine the current asset version.
      */
     public function version(Request $request): ?string

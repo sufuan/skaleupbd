@@ -671,9 +671,12 @@ body {
 /* ---------- Cards, Surfaces, Headers ---------- */
 .content {
   padding: 20px 24px 40px;
-  max-width: 1460px;
+  /* Full width: the old 1460px cap centred the page and left a
+     wide blank strip on the right of large screens, with the
+     scrollbar floating left of it. */
+  max-width: none;
   width: 100%;
-  margin: 0 auto;
+  margin: 0;
 }
 
 .page-h {

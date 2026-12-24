@@ -65,7 +65,7 @@ button.tb-ava{border:none;cursor:pointer;font-family:inherit;padding:0}
 .user-menu-item{display:flex;width:100%;padding:9px 12px;border-radius:9px;font-size:13.5px;font-weight:600;color:var(--ink);text-align:left;background:none;border:none;cursor:pointer;font-family:inherit;text-decoration:none}
 .user-menu-item:hover{background:#faf7fc}
 .user-menu-item.danger{color:#b3261e}
-.content{padding:22px 26px 40px;max-width:1460px;width:100%;margin:0 auto}
+.content{padding:22px 26px 40px;max-width:none;width:100%;margin:0}
 .page-h{font-size:24px;font-weight:800;margin:0 0 4px}
 .page-sub{color:var(--mut);font-size:13.5px;margin-bottom:18px}
 

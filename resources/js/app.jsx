@@ -85,30 +85,65 @@ createInertiaApp({
                 render();
             } else if (!simLoading) {
                 simLoading = true;
-                import('./simulation/SimulationToolbar')
-                    .then(({ default: C }) => {
-                        simComponent = C;
-                        simLoading = false;
-                        render();
-                    })
-                    .catch(() => {
-                        simLoading = false;
-                        // After a fresh deploy, an already-open tab may hold a
-                        // stale chunk hash for SimulationToolbar; reload once so
-                        // the purple simulation bar always loads cleanly.
-                        try {
-                            const key = 'sim_toolbar_reloaded';
-                            if (!sessionStorage.getItem(key)) {
-                                sessionStorage.setItem(key, '1');
-                                window.location.reload();
+                // Retry the chunk a few times: after a deploy an open
+                // tab (or a browser holding a cached HTML shell) can
+                // point at a stale chunk hash that 404s once and then
+                // resolves. The old loader reloaded only once per
+                // session and then gave up forever, which left the
+                // bar missing on exactly the screen that had been
+                // open across the deploy.
+                const load = (attempt) => {
+                    import('./simulation/SimulationToolbar')
+                        .then(({ default: C }) => {
+                            simComponent = C;
+                            simLoading = false;
+                            try { sessionStorage.removeItem('sim_toolbar_reloaded'); } catch {}
+                            render();
+                        })
+                        .catch(() => {
+                            if (attempt < 3) {
+                                setTimeout(() => load(attempt + 1), 800 * attempt);
+                                return;
                             }
-                        } catch {}
-                    });
+                            simLoading = false;
+                            // Last resort: never fail silently. Show a
+                            // plain purple bar with a reload button so
+                            // the simulation state is always visible.
+                            if (!document.getElementById('simulation-toolbar-host')) {
+                                const host = document.createElement('div');
+                                host.id = 'simulation-toolbar-host';
+                                host.setAttribute('data-simulation-bar', 'fallback');
+                                host.style.cssText = 'position:fixed;z-index:9999;right:86px;bottom:10px;background:#411550;color:#fff;border-radius:10px;padding:8px 10px;font:12px/1.3 system-ui,sans-serif;box-shadow:0 8px 24px rgba(28,8,35,.35)';
+                                host.innerHTML = '<strong style="color:#fde68a">SIMULATION</strong> toolbar failed to load <button type="button" style="background:rgba(255,255,255,.14);color:#fff;border:none;border-radius:6px;padding:3px 7px;cursor:pointer;font-weight:600">Reload</button>';
+                                host.querySelector('button').addEventListener('click', () => window.location.reload());
+                                document.body.appendChild(host);
+                                simHost = host;
+                            }
+                            // One reload per minute at most, so a stale
+                            // shell self-heals without a reload loop.
+                            try {
+                                const key = 'sim_toolbar_reloaded';
+                                const last = Number(sessionStorage.getItem(key) || 0);
+                                if (Date.now() - last > 60000) {
+                                    sessionStorage.setItem(key, String(Date.now()));
+                                    window.location.reload();
+                                }
+                            } catch {}
+                        });
+                };
+                load(1);
             }
         };
         syncSimulation(props.initialPage?.props);
         router.on('navigate', (event) => syncSimulation(event.detail.page.props));
         router.on('success', (event) => syncSimulation(event.detail.page.props));
+        // Belt and braces: if the host node was removed by another
+        // script or a navigation event was missed (login routes
+        // differ), re-sync when the tab regains focus.
+        window.addEventListener('focus', () => syncSimulation(latestProps));
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) syncSimulation(latestProps);
+        });
     },
     progress: {
         color: '#411550',
