@@ -20,11 +20,11 @@
 | Q2-006 | ২১টি Job-এর মধ্যে ৫টিতে `$tries` নেই, ১৬টিতে `$backoff` নেই, ১৬টিতে `failed()` নেই | performance | P1 | VERIFIED | M | MEDIUM | Open |
 | Q2-007 | ৭টি Scheduled কমান্ডে `withoutOverlapping()` নেই (`ai:process-pending` প্রতি মিনিটে) | performance | P1 | VERIFIED | S | LOW | Open |
 | Q2-008 | `env('GEMINI_API_KEY')` সরাসরি `PlatformDynamicSettings.php:254-255`-এ | bug | P2 | VERIFIED | S | LOW | Open |
-| Q3-001 | `OrderService::nextInvoice()`-এ গ্লোবাল `business.invoice_seq` (শপ-আইসোলেশন ও রেস-কন্ডিশন ঝুঁকি) | bug | P1 | VERIFIED | S | HIGH | FIXED (Module 1) |
+| Q3-001 | `OrderService::nextInvoice()`-এ গ্লোবাল `business.invoice_seq` (শপ-আইসোলেশন ও রেস-কন্ডিশন ঝুঁকি) | bug | P1 | VERIFIED | S | HIGH | FIXED (`55547b6`) |
 | Q3-002 | `FinanceController.php:86`-এ `!$canSee` হলেও ব্যালেন্সসহ `accountsPayload($biz)` ডাবল কল | performance | P2 | VERIFIED | S | LOW | Open |
 | Q3-003 | `FinanceController.php:121-125`-এ সব Delivered অর্ডার মেমোরিতে এনে filter/sum | performance | P2 | VERIFIED | S | LOW | Open |
 | Q3-004 | ৪৬টি জায়গায় কাঁচা `$e->getMessage()` সরাসরি error flash/JSON-এ পাঠানো হয় | security | P2 | VERIFIED | M | LOW | Open |
-| Q3-005 | Auto Pick-এ claim lock নেই (`orders` টেবিলে `picked_by`/`picked_at` নেই) | bug | P2 | VERIFIED | M | MEDIUM | Open |
+| Q3-005 | Auto Pick-এ claim lock নেই (`orders` টেবিলে `picked_by`/`picked_at` নেই) | bug | P2 | VERIFIED | M | MEDIUM | DEFERRED (`docs/quality/AUTOPICK_CLAIM_DESIGN.md`) |
 | Q4-001 | `InventoryController::storeRemoteImage()` (`:940-946`)-এ **SSRF ঝুঁকি** (`SafeHttp`/`IpGuard` নেই) | security | **P0** | VERIFIED | S | LOW | Open |
 | Q4-002 | **১৬টি API/Webhook রাউটে `throttle:` নেই** (৬ কুরিয়ার, ২ WooCommerce, `sms/nishchit`, ৭ storefront webhook) | security | P1 | VERIFIED | S | LOW | Open |
 | Q4-003 | `composer audit`: **৮৫টি advisory (১৭ HIGH, ৫৬ MEDIUM, ১২ LOW)** (`laravel/framework`, `guzzle`, `symfony`, `pki-framework`) | security | P1 | VERIFIED | M | HIGH | Open |
