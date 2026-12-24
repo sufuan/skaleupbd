@@ -11,16 +11,13 @@ class SettingsService
     private const CACHE_PREFIX = 'settings.';
 
     /**
-     * Money keys that must never be served from cache (money audit 3):
-     * a call balance written inside a transaction was forgotten from
-     * cache immediately, another request then re-cached the OLD
-     * (still uncommitted) value with rememberForever, and the stale
-     * balance stuck forever after commit. Balances are read straight
-     * from the database every time.
+     * Money and atomic sequence keys that must never be served from cache
+     * (money audit 3 + Q3-001): a balance or per-shop invoice counter written
+     * inside a transaction must always be read straight from the database.
      */
     private function isBalanceKey(string $key): bool
     {
-        return (bool) preg_match('/^autocall\.(\d+\.)?balance$/', $key);
+        return (bool) preg_match('/^(autocall\.(\d+\.)?balance|business\.(\d+\.)?invoice_seq)$/', $key);
     }
 
     public function get(string $key, mixed $default = null): mixed

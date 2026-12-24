@@ -7,8 +7,10 @@ use App\Models\Customer;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\Setting;
 use App\Models\StockLedger;
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -34,15 +36,74 @@ class OrderService
 
     public function nextInvoice(int $businessId, ?string $prefix = null): string
     {
-        $slug = $prefix !== null && trim($prefix) !== '' ? trim($prefix) : (string) $this->settings->bizGet($businessId, "business.{$businessId}.invoice_slug", 'business.invoice_slug', 'OB');
-        $n = (int) $this->settings->get('business.invoice_seq', 281);
-        do {
-            $n++;
-            $invoice = $slug.$n;
-        } while (Order::where('business_id', $businessId)->where('invoice_no', $invoice)->exists());
-        $this->settings->set('business.invoice_seq', $n);
+        $defaultSlug = (string) $this->settings->bizGet(
+            $businessId,
+            "business.{$businessId}.invoice_slug",
+            'business.invoice_slug',
+            'OB'
+        );
+        $slug = ($prefix !== null && trim($prefix) !== '') ? trim($prefix) : $defaultSlug;
+        $seqKey = "business.{$businessId}.invoice_seq";
 
-        return $invoice;
+        return DB::transaction(function () use ($businessId, $slug, $defaultSlug, $seqKey) {
+            $row = Setting::where('key', $seqKey)->lockForUpdate()->first();
+
+            if (! $row) {
+                $seed = $this->seedInvoiceSequence($businessId, $slug, $defaultSlug);
+                DB::table('settings')->insertOrIgnore([
+                    'key' => $seqKey,
+                    'value' => (string) $seed,
+                    'type' => 'number',
+                    'group' => 'business',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                $row = Setting::where('key', $seqKey)->lockForUpdate()->first();
+            }
+
+            $n = max(0, (int) $row->decodedValue());
+            do {
+                $n++;
+                $invoice = $slug.$n;
+            } while (Order::where('business_id', $businessId)->where('invoice_no', $invoice)->exists());
+
+            $row->value = (string) $n;
+            $row->type = 'number';
+            $row->save();
+
+            Cache::forget('settings.'.$seqKey);
+            DB::afterCommit(fn () => Cache::forget('settings.'.$seqKey));
+
+            return $invoice;
+        });
+    }
+
+    /**
+     * One-time seed when a shop moves from the legacy global counter to its
+     * own per-shop counter: continue seamlessly after the shop's highest
+     * existing numeric invoice (zero duplicates, zero gaps); new shops start at 0.
+     */
+    private function seedInvoiceSequence(int $businessId, string $slug, string $defaultSlug): int
+    {
+        $prefixes = array_values(array_unique(array_filter([$slug, $defaultSlug])));
+        $max = 0;
+
+        foreach ($prefixes as $p) {
+            $pattern = '/^'.preg_quote($p, '/').'(\d+)$/';
+            $existing = Order::where('business_id', $businessId)
+                ->where('invoice_no', 'like', $p.'%')
+                ->pluck('invoice_no');
+            foreach ($existing as $inv) {
+                if (preg_match($pattern, (string) $inv, $m)) {
+                    $num = (int) $m[1];
+                    if ($num > $max) {
+                        $max = $num;
+                    }
+                }
+            }
+        }
+
+        return $max;
     }
 
     /** Find-or-create the customer for a phone inside the business (normalized). */

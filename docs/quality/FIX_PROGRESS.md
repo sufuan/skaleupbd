@@ -21,7 +21,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 
 ## Module 1: Orders (Active — Local Only)
 - [x] M1.0 Save approved module plan & tag `qa-module-1-before`
-- [ ] M1.1 `Q3-001` Per-shop atomic invoice numbering (`OrderService::nextInvoice`) + concurrency/isolation tests
+- [x] M1.1 `Q3-001` Per-shop atomic invoice numbering (`OrderService::nextInvoice`) + concurrency/isolation tests
 - [ ] M1.2 Remove `Orders Dashboard` (`/orders/dashboard`) from Orders sidebar menu & redirect safely + update tests
 - [ ] M1.3 `Q3-004` Friendly Bangla error helper (`UserError`) + Orders controller `Q4-006`/`Q3-004` + `Q2-005` structured logging in `OrderService` swallowed catches
 - [ ] M1.4 Order List table (`Orders/Index.jsx` + `OrderController::index` + `design-system.css`) audit, bug fixes & visual QA at 1440px/390px in 3 contexts (zero design breakage)
