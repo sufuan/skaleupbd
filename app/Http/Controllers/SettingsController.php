@@ -419,6 +419,17 @@ class SettingsController extends Controller
                     'slip_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.slip_template", 'invoice.slip_template', 'a4'),
                     'shipping_label_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.shipping_label_template", 'invoice.shipping_label_template', 'label'),
                     'purchase_voucher_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.purchase_voucher_template", 'invoice.purchase_voucher_template', 'a4'),
+                    'invoice_show_sku' => (bool) $this->settings->bizGet($biz, "invoice.{$biz}.show_sku", 'invoice.show_sku', true),
+                    'invoice_show_logo' => (bool) $this->settings->bizGet($biz, "invoice.{$biz}.show_logo", 'invoice.show_logo', true),
+                    'invoice_show_phone' => (bool) $this->settings->bizGet($biz, "invoice.{$biz}.show_phone", 'invoice.show_phone', true),
+                    'invoice_show_barcode' => (bool) $this->settings->bizGet($biz, "invoice.{$biz}.show_barcode", 'invoice.show_barcode', true),
+                    'invoice_header_note' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.header_note", 'invoice.header_note', ''),
+                    'invoice_footer_note' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.footer_note", 'invoice.footer_note', ''),
+                    'label_show_items' => (bool) $this->settings->bizGet($biz, "invoice.{$biz}.label_show_items", 'invoice.label_show_items', true),
+                    'label_show_cod' => (bool) $this->settings->bizGet($biz, "invoice.{$biz}.label_show_cod", 'invoice.label_show_cod', true),
+                    'label_show_phone' => (bool) $this->settings->bizGet($biz, "invoice.{$biz}.label_show_phone", 'invoice.label_show_phone', true),
+                    'label_footer_note' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.label_footer_note", 'invoice.label_footer_note', ''),
+                    'voucher_footer_note' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.voucher_footer_note", 'invoice.voucher_footer_note', ''),
                 ],
                 'advanced' => [
                     'invoice_show_sku' => (bool) $this->settings->bizGet($biz, "invoice.{$biz}.show_sku", 'invoice.show_sku', true),
@@ -870,6 +881,17 @@ class SettingsController extends Controller
             'slip_template' => ['required', 'string', 'in:a4,a5,label,t80'],
             'shipping_label_template' => ['nullable', 'string', 'in:a4,a5,label,t80'],
             'purchase_voucher_template' => ['nullable', 'string', 'in:a4,a5,t80'],
+            'invoice_show_sku' => ['sometimes', 'boolean'],
+            'invoice_show_logo' => ['sometimes', 'boolean'],
+            'invoice_show_phone' => ['sometimes', 'boolean'],
+            'invoice_show_barcode' => ['sometimes', 'boolean'],
+            'invoice_header_note' => ['nullable', 'string', 'max:200'],
+            'invoice_footer_note' => ['nullable', 'string', 'max:300'],
+            'label_show_items' => ['sometimes', 'boolean'],
+            'label_show_cod' => ['sometimes', 'boolean'],
+            'label_show_phone' => ['sometimes', 'boolean'],
+            'label_footer_note' => ['nullable', 'string', 'max:200'],
+            'voucher_footer_note' => ['nullable', 'string', 'max:300'],
         ]);
         $biz = $this->shopBiz($request);
         foreach (['reminder' => 'Order Reminder SMS', 'advance' => 'Advance Payment SMS'] as $key => $name) {
@@ -888,6 +910,31 @@ class SettingsController extends Controller
         }
         if (! empty($data['purchase_voucher_template'])) {
             $this->setLoggedBiz($request, $biz, "invoice.{$biz}.purchase_voucher_template", 'invoice.purchase_voucher_template', $data['purchase_voucher_template']);
+        }
+
+        foreach ([
+            'invoice_show_sku' => 'show_sku',
+            'invoice_show_logo' => 'show_logo',
+            'invoice_show_phone' => 'show_phone',
+            'invoice_show_barcode' => 'show_barcode',
+            'label_show_items' => 'label_show_items',
+            'label_show_cod' => 'label_show_cod',
+            'label_show_phone' => 'label_show_phone',
+        ] as $input => $suffix) {
+            if (array_key_exists($input, $data)) {
+                $this->setLoggedBiz($request, $biz, "invoice.{$biz}.{$suffix}", "invoice.{$suffix}", (bool) $data[$input]);
+            }
+        }
+
+        foreach ([
+            'invoice_header_note' => 'header_note',
+            'invoice_footer_note' => 'footer_note',
+            'label_footer_note' => 'label_footer_note',
+            'voucher_footer_note' => 'voucher_footer_note',
+        ] as $input => $suffix) {
+            if (array_key_exists($input, $data)) {
+                $this->setLoggedBiz($request, $biz, "invoice.{$biz}.{$suffix}", "invoice.{$suffix}", trim((string) ($data[$input] ?? '')));
+            }
         }
 
         return back()->with('success', __('Templates saved'));

@@ -628,6 +628,12 @@ class DeliveryController extends Controller
                 return ['t80' => '80mm', 'thermal' => '80mm', 'label' => 'label100'][$t] ?? $t;
             })(),
             'doc' => $request->query('doc') === 'shipping-label' ? 'shipping-label' : 'sticker',
+            'templateOptions' => [
+                'showItems' => (bool) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.label_show_items", 'invoice.label_show_items', true),
+                'showCod' => (bool) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.label_show_cod", 'invoice.label_show_cod', true),
+                'showPhone' => (bool) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.label_show_phone", 'invoice.label_show_phone', true),
+                'footerNote' => (string) $settings->bizGet($order->business_id, "invoice.{$order->business_id}.label_footer_note", 'invoice.label_footer_note', ''),
+            ],
         ]);
     }
 }

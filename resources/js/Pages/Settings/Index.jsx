@@ -10,6 +10,8 @@ import PixelSettings from './PixelSettings';
 import AdsSettingsPanel from './AdsSettingsPanel';
 import SmsOtpPanel from './SmsOtpPanel';
 import AdminSellerMenusPanel from './AdminSellerMenusPanel';
+import AiSettingsWorkspace from './AiSettingsWorkspace';
+import TemplatesStudio from './TemplatesStudio';
 import SmartSecretInput from '@/Components/SmartSecretInput';
 import PaymentGatewayForm from './PaymentGatewayForm';
 import StaffRoles from './StaffRoles';
@@ -1637,10 +1639,10 @@ function Calls({ tab, m2, onGo }) {
     if (tab === 'templates') {
         return (
             <>
-                <TemplatesForm m2={m2} />
+                <TemplatesStudio m2={m2} />
                 <div className="card setx-card" style={{ marginTop: 14 }}>
                     <div className="setx-inline-callout" style={{ marginTop: 0 }}>
-                        <span>{t('SMS Gateway, Prepaid Balance and Test SMS now live under Connect Accounts → SMS and OTP.')}</span>
+                        <span>{t('SMS Gateway, Prepaid Balance and Test SMS live under Connect Accounts > SMS and OTP.')}</span>
                         <button type="button" className="btn" onClick={() => onGo && onGo('api', 'sms')}>
                             <span>{t('Open SMS & OTP')}</span>
                             <ArrowUpRight size={14} aria-hidden="true" />
@@ -3811,7 +3813,7 @@ export default function SettingsIndex({
                         />
                     )}
                     {group === 'calls' && (hasShop ? <Calls tab={tab} m2={m2} onGo={go} /> : <ShopScopeNotice />)}
-                    {group === 'ai' && <Ai tab={tab} ai={ai} hasShop={hasShop} />}
+                    {group === 'ai' && <AiSettingsWorkspace tab={tab} ai={ai} hasShop={hasShop} onTab={setTab} />}
                     {group === 'packages' && scope.canEditPlatform && (
                         <PackagesSettings data={packagesData} onGoLanding={() => go('home', 'landing')} />
                     )}

@@ -1,4 +1,5 @@
 import AppLayout from '@/Layouts/AppLayout';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { Head, Link, router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 import { t } from '@/lib/i18n';
@@ -114,6 +115,7 @@ export default function Dashboard({ ads }) {
                     </div>
                     <div className="adsx-sp">
                         <Days base="/ads" days={ads?.days || 30} />
+                        <ModuleSettingsShortcut href="/settings?group=api&tab=ads" label="Ads & Pixel Settings" className="btn" />
                         <button type="button" className="btn" onClick={() => setShowOptions((v) => !v)}>
                             <SlidersHorizontal size={15} strokeWidth={2} aria-hidden="true" />
                             <span>{t('Options')}</span>

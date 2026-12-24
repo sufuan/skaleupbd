@@ -14,7 +14,11 @@ const SLIP_SIZES = [
     { key: 'a4', label: 'A4', pageCss: 'A4 portrait; margin: 12mm;' },
 ];
 
-export default function PackingSlip({ order = {}, shop = {}, template = 'label', doc = 'sticker' }) {
+export default function PackingSlip({ order = {}, shop = {}, template = 'label', doc = 'sticker', templateOptions = {} }) {
+    const showItems = templateOptions?.showItems !== false;
+    const showCod = templateOptions?.showCod !== false;
+    const showPhone = templateOptions?.showPhone !== false;
+    const footerNote = String(templateOptions?.footerNote || '').trim();
     const initialSize = template === 'a4' ? 'a4' : template === 'a5' ? 'a5' : template === '80mm' ? '80mm' : 'label100';
     const [size, setSize] = useState(initialSize);
     const activePaper = SLIP_SIZES.find((p) => p.key === size) || SLIP_SIZES[0];
@@ -81,7 +85,7 @@ export default function PackingSlip({ order = {}, shop = {}, template = 'label',
                         <div style={{ fontSize: 15, fontWeight: 800, color: '#411550' }}>
                             {shop.name || 'Scalenow Bd'}
                         </div>
-                        {shop.mobile && (
+                        {showPhone && shop.mobile && (
                             <div className="sn-mono" style={{ fontSize: 11, color: '#4B4453' }}>
                                 {toLocaleDigits(shop.mobile)}
                             </div>
@@ -159,48 +163,54 @@ export default function PackingSlip({ order = {}, shop = {}, template = 'label',
                 </section>
 
                 {/* COD Amount Highlight */}
-                <div
-                    style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '9px 12px',
-                        background: codAmount > 0 ? '#181020' : '#ECFDF5',
-                        color: codAmount > 0 ? '#fff' : '#065F46',
-                        borderRadius: 6,
-                        marginBottom: 10,
-                    }}
-                >
-                    <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                        {codAmount > 0 ? t('Cash on Delivery (COD)') : t('Prepaid — Do Not Collect')}
-                    </span>
-                    <strong className="sn-num" style={{ fontSize: 17, fontWeight: 800 }}>
-                        {fmt(codAmount)}
-                    </strong>
-                </div>
+                {showCod && (
+                    <div
+                        style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '9px 12px',
+                            background: codAmount > 0 ? '#181020' : '#ECFDF5',
+                            color: codAmount > 0 ? '#fff' : '#065F46',
+                            borderRadius: 6,
+                            marginBottom: 10,
+                        }}
+                    >
+                        <span style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                            {codAmount > 0 ? t('Cash on Delivery (COD)') : t('Prepaid: Do Not Collect')}
+                        </span>
+                        <strong className="sn-num" style={{ fontSize: 17, fontWeight: 800 }}>
+                            {fmt(codAmount)}
+                        </strong>
+                    </div>
+                )}
 
                 {/* Packing Items Checklist */}
-                <div style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#6F6878', marginBottom: 4 }}>
-                    {t('Items to Pack')} ({fmtInt(items.reduce((s, i) => s + (Number(i.qty) || 1), 0))})
-                </div>
-                <table className="ordp-tbl">
-                    <thead>
-                        <tr>
-                            <th>{t('Item')}</th>
-                            <th style={{ textAlign: 'right', width: 44 }}>{t('Qty')}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {items.map((it, idx) => (
-                            <tr key={idx}>
-                                <td style={{ fontWeight: 600 }}>{it.name}</td>
-                                <td style={{ textAlign: 'right', fontWeight: 800 }} className="sn-num">
-                                    ×{fmtInt(it.qty || 1)}
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
+                {showItems && (
+                    <>
+                        <div style={{ fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#6F6878', marginBottom: 4 }}>
+                            {t('Items to Pack')} ({fmtInt(items.reduce((s, i) => s + (Number(i.qty) || 1), 0))})
+                        </div>
+                        <table className="ordp-tbl">
+                            <thead>
+                                <tr>
+                                    <th>{t('Item')}</th>
+                                    <th style={{ textAlign: 'right', width: 44 }}>{t('Qty')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {items.map((it, idx) => (
+                                    <tr key={idx}>
+                                        <td style={{ fontWeight: 600 }}>{it.name}</td>
+                                        <td style={{ textAlign: 'right', fontWeight: 800 }} className="sn-num">
+                                            ×{fmtInt(it.qty || 1)}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </>
+                )}
 
                 {order.delivery_note && (
                     <div style={{ marginTop: 10, padding: '7px 9px', border: '1px dashed #6F6878', borderRadius: 5, fontSize: 11.5, color: '#181020' }}>
@@ -208,9 +218,12 @@ export default function PackingSlip({ order = {}, shop = {}, template = 'label',
                     </div>
                 )}
 
-                {shop.address && (
+                {(shop.address || footerNote) && (
                     <footer style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid #E5E1EA', fontSize: 10, color: '#6F6878' }}>
-                        <strong>{t('Return Address')}:</strong> {shop.name} — {shop.address}
+                        {shop.address && (
+                            <div><strong>{t('Return Address')}:</strong> {shop.name}, {shop.address}</div>
+                        )}
+                        {footerNote && <div style={{ marginTop: 3 }}>{footerNote}</div>}
                     </footer>
                 )}
             </article>

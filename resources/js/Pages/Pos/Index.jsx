@@ -29,6 +29,7 @@ import {
     X,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import BarcodeModal from '@/Components/Inventory/BarcodeModal';
 import PosReturnExchangeModal from '@/Components/Pos/PosReturnExchangeModal';
 import { confirmDialog } from '@/lib/confirm';
@@ -696,6 +697,8 @@ export default function Index({
                             <Receipt size={14} aria-hidden="true" />
                             <span>{t('POS Orders')}</span>
                         </Link>
+
+                        <ModuleSettingsShortcut href="/settings?group=calls" label="Receipt Settings" className="sn-btn sn-btn-sm" />
 
                         <div className="pos-today-stat" title={t("Today's counter sales")}>
                             <span className="pos-today-lbl">{t("Today's counter sales")}</span>

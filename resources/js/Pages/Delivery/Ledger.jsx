@@ -139,7 +139,7 @@ export default function Ledger({
                                 title={t('No couriers configured yet')}
                                 description={t('Connect a courier and mark delivered parcels to see settlement totals here.')}
                                 action={(
-                                    <Link href="/settings?group=courier" className="sn-btn sn-btn-pri sn-btn-sm">
+                                    <Link href="/settings?group=api&tab=courier" className="sn-btn sn-btn-pri sn-btn-sm">
                                         {t('Open Courier Settings')}
                                     </Link>
                                 )}

@@ -15,8 +15,10 @@ export default function Voucher({
     purchase = { id: '', date: '', supplier: {}, items: [], total: 0, paid: 0, due: 0 },
     shop = {},
     template = 'a4',
+    templateOptions = {},
 }) {
     const [size, setSize] = useState(SIZES.some(([k]) => k === template) ? template : 'a4');
+    const footerNote = String(templateOptions?.footerNote || '').trim();
 
     return (
         <div className="invoice-page">
@@ -104,6 +106,11 @@ export default function Voucher({
                     <div className="kv"><span>{t('Paid')}</span><b className="sn-num">{tk(purchase.paid)}</b></div>
                     <div className="kv"><span>{t('Due')}</span><b className="sn-num">{tk(purchase.due)}</b></div>
                 </div>
+                {footerNote && (
+                    <div style={{ marginTop: 16, paddingTop: 10, borderTop: '1px solid #e5e7eb', fontSize: 11.5, color: '#4b5563', textAlign: 'center' }}>
+                        {footerNote}
+                    </div>
+                )}
             </div>
         </div>
     );

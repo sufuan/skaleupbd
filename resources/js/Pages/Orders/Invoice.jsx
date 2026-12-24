@@ -15,7 +15,12 @@ const PAPER_SIZES = [
     { key: '58mm', label: 'Thermal 58mm', pageCss: '58mm auto; margin: 2mm;' },
 ];
 
-export default function Invoice({ order = {}, business = {}, template = 'a4', showSku = true }) {
+export default function Invoice({ order = {}, business = {}, template = 'a4', showSku = true, templateOptions = {} }) {
+    const showLogo = templateOptions?.showLogo !== false;
+    const showPhone = templateOptions?.showPhone !== false;
+    const showBarcode = templateOptions?.showBarcode !== false;
+    const headerNote = String(templateOptions?.headerNote || '').trim();
+    const footerNote = String(templateOptions?.footerNote || '').trim();
     const querySize = typeof window !== 'undefined'
         ? new URLSearchParams((window.__PREVIEW_URL__ || window.location.search || '').split('?')[1] || '').get('size')
         : null;
@@ -96,6 +101,13 @@ export default function Invoice({ order = {}, business = {}, template = 'a4', sh
                     }}
                 >
                     <div>
+                        {showLogo && business.logo && (
+                            <img
+                                src={business.logo}
+                                alt={business.name || 'Shop Logo'}
+                                style={{ maxHeight: isThermal ? 28 : 40, maxWidth: 140, objectFit: 'contain', marginBottom: 6, display: 'block' }}
+                            />
+                        )}
                         <div style={{ fontSize: isThermal ? 15 : 20, fontWeight: 800, color: '#411550', letterSpacing: '-0.02em' }}>
                             {business.name || 'Scalenow Bd'}
                         </div>
@@ -104,9 +116,14 @@ export default function Invoice({ order = {}, business = {}, template = 'a4', sh
                                 {business.address}
                             </div>
                         )}
-                        {business.mobile && (
+                        {showPhone && business.mobile && (
                             <div className="sn-mono" style={{ fontSize: isThermal ? 10.5 : 12, color: '#4B4453', marginTop: 2 }}>
                                 {t('Phone')}: {toLocaleDigits(business.mobile)}
+                            </div>
+                        )}
+                        {headerNote && (
+                            <div style={{ fontSize: isThermal ? 10 : 11, fontWeight: 600, color: '#411550', marginTop: 4 }}>
+                                {headerNote}
                             </div>
                         )}
                     </div>
@@ -289,7 +306,7 @@ export default function Invoice({ order = {}, business = {}, template = 'a4', sh
                     </div>
                 )}
 
-                {order.invoice && (
+                {showBarcode && order.invoice && (
                     <div
                         style={{
                             marginTop: 16,
@@ -316,7 +333,11 @@ export default function Invoice({ order = {}, business = {}, template = 'a4', sh
                         color: '#6F6878',
                     }}
                 >
-                    {t('Thank you for shopping with')} <strong>{business.name || 'Scalenow Bd'}</strong>.
+                    {footerNote || (
+                        <>
+                            {t('Thank you for shopping with')} <strong>{business.name || 'Scalenow Bd'}</strong>.
+                        </>
+                    )}
                 </footer>
             </article>
         </div>

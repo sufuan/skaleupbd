@@ -410,6 +410,9 @@ class PurchaseController extends Controller
                 'address' => $settings->shopContact($biz, 'address'),
             ],
             'template' => (string) $settings->bizGet($biz, "invoice.{$biz}.purchase_voucher_template", 'invoice.purchase_voucher_template', 'a4'),
+            'templateOptions' => [
+                'footerNote' => (string) $settings->bizGet($biz, "invoice.{$biz}.voucher_footer_note", 'invoice.voucher_footer_note', ''),
+            ],
         ]);
     }
 

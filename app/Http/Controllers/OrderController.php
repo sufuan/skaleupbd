@@ -1772,9 +1772,9 @@ class OrderController extends Controller
                 ->filter(fn ($l) => $l['amount'] > 0)->values()->all()
             : [];
         // Settings stores t80/t58/thermal; the print screen's paper keys
-        // are 80mm/58mm, so a thermal shop silently printed A4.
+        // are 80mm/58mm/label, so map them accurately.
         $template = (string) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.template", 'invoice.template', 'a4');
-        $template = ['t80' => '80mm', 'thermal' => '80mm', 't58' => '58mm'][$template] ?? $template;
+        $template = ['t80' => '80mm', 'thermal' => 'label', 't58' => '58mm'][$template] ?? $template;
 
         return Inertia::render('Orders/Invoice', [
             'order' => [...$this->row($order),
@@ -1785,9 +1785,17 @@ class OrderController extends Controller
                 'name' => $this->settings->shopName($order->business_id),
                 'mobile' => $this->settings->shopContact($order->business_id, 'mobile'),
                 'address' => $this->settings->shopContact($order->business_id, 'address'),
+                'logo' => (string) $this->settings->bizGet($order->business_id, "business.{$order->business_id}.logo", 'business.logo', ''),
             ],
             'template' => $template,
             'showSku' => (bool) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.show_sku", 'invoice.show_sku', true),
+            'templateOptions' => [
+                'showLogo' => (bool) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.show_logo", 'invoice.show_logo', true),
+                'showPhone' => (bool) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.show_phone", 'invoice.show_phone', true),
+                'showBarcode' => (bool) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.show_barcode", 'invoice.show_barcode', true),
+                'headerNote' => (string) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.header_note", 'invoice.header_note', ''),
+                'footerNote' => (string) $this->settings->bizGet($order->business_id, "invoice.{$order->business_id}.footer_note", 'invoice.footer_note', ''),
+            ],
         ]);
     }
 }

@@ -1,4 +1,5 @@
 import { Link } from '@inertiajs/react';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import CallCenterShell, { useCallCenter } from '@/Components/CallCenter/CallCenterShell';
 import { Badge, Card, EmptyState, Icon, PageHeader, StatCard } from '@/Components/CallCenter/Primitives';
 import { ago, d } from '@/Components/CallCenter/helpers';
@@ -25,6 +26,7 @@ function DashboardBody({ stats = {}, hours = [], callbacksPreview = [] }) {
                 subtitle={t('Today at a glance — calls, confirmations, callbacks, and minutes balance')}
                 action={(
                     <div className="cc2-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <ModuleSettingsShortcut href="/settings?group=pbx" label="PBX Settings" className="cc2-btn out" />
                         <Link href="/call-center/orders" className="cc2-btn out">
                             <Icon name="list" size={15} />
                             <span>{t('Order Calls')}</span>

@@ -19,6 +19,7 @@ import {
     XOctagon,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { confirmDialog } from '@/lib/confirm';
 import { EmptyState, PageHeader, StatCard, Tabs } from '@/Components/UI/DesignSystem';
 import { CopyButton, fmt, fmtInt } from '@/Pages/Orders/ui';
@@ -567,6 +568,7 @@ export default function Products({
                                     <span>{t('Import / Export')}</span>
                                 </button>
                             )}
+                            <ModuleSettingsShortcut href="/settings?group=business" label="Inventory Settings" className="sn-btn" />
                             {canEdit && (
                                 <Link href="/inventory/products/create" className="sn-btn sn-btn-pri">
                                     <Plus size={14} aria-hidden="true" />

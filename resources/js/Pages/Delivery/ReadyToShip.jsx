@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
 import AppLayout from '@/Layouts/AppLayout';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import SendCourierModal from '@/Components/SendCourierModal';
 import { Button, Card, EmptyState, PageHeader, StatCard } from '@/Components/UI/DesignSystem';
 import { CopyButton, StatusPill, fmt, fmtInt } from '@/Pages/Orders/ui';
@@ -86,14 +87,17 @@ export default function ReadyToShip({
                     title={t('Ready to Ship')}
                     subtitle={t('Approved orders being packed — print the invoice, pack the parcel, then send it to a connected courier')}
                     action={(
-                        <Button
-                            variant="primary"
-                            disabled={picked.length === 0}
-                            onClick={() => setBulkOpen(true)}
-                        >
-                            <Send size={14} aria-hidden="true" />
-                            <span>{t('Send Selected')} ({toLocaleDigits(picked.length)})</span>
-                        </Button>
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <ModuleSettingsShortcut href="/settings?group=api&tab=courier" label="Courier Settings" className="sn-btn" />
+                            <Button
+                                variant="primary"
+                                disabled={picked.length === 0}
+                                onClick={() => setBulkOpen(true)}
+                            >
+                                <Send size={14} aria-hidden="true" />
+                                <span>{t('Send Selected')} ({toLocaleDigits(picked.length)})</span>
+                            </Button>
+                        </div>
                     )}
                 />
 

@@ -20,6 +20,7 @@ import {
     Scale,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { t } from '@/lib/i18n';
 import EntrySheet, { FinActions, fmtMoney, fmtSigned } from './EntrySheet';
 import { reconcileCodBridge, sumAccountBalances } from '@/lib/step12Modules';
@@ -226,7 +227,10 @@ export default function FinanceDashboard({
                             {t('Real earnings from delivered orders, cash across accounts, courier COD waiting, and expenses.')}
                         </p>
                     </div>
-                    {setupDone && <FinActions onOpen={(k) => setSheet(k)} />}
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <ModuleSettingsShortcut href="/settings?group=gateway" label="Finance Settings" className="sn-btn" />
+                        {setupDone && <FinActions onOpen={(k) => setSheet(k)} />}
+                    </div>
                 </header>
 
                 {!setupDone ? (

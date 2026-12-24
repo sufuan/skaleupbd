@@ -910,7 +910,7 @@ export default function Parcels({
                                 title={t('No connected courier data yet')}
                                 description={t('Connect a courier and ship parcels to compare success and return rates per courier.')}
                                 action={(
-                                    <Link href="/settings?group=courier" className="sn-btn sn-btn-pri sn-btn-sm">
+                                    <Link href="/settings?group=api&tab=courier" className="sn-btn sn-btn-pri sn-btn-sm">
                                         {t('Connect Courier')}
                                     </Link>
                                 )}
@@ -1079,7 +1079,7 @@ export default function Parcels({
                         title={t('Connected Couriers')}
                         subtitle={t('Courier API connections & permissions are managed centrally in Settings. Only active, verified connections appear below.')}
                         action={(
-                            <Link href="/settings?group=courier" className="sn-btn sn-btn-pri sn-btn-sm">
+                            <Link href="/settings?group=api&tab=courier" className="sn-btn sn-btn-pri sn-btn-sm">
                                 <Settings size={14} aria-hidden="true" />
                                 <span>{t('Configure Couriers')}</span>
                             </Link>
@@ -1091,7 +1091,7 @@ export default function Parcels({
                                 title={t('No courier connected yet')}
                                 description={t('Connect Pathao, Steadfast, Paperfly, or Carrybee in Settings → Courier.')}
                                 action={(
-                                    <Link href="/settings?group=courier" className="sn-btn sn-btn-pri sn-btn-sm">
+                                    <Link href="/settings?group=api&tab=courier" className="sn-btn sn-btn-pri sn-btn-sm">
                                         {t('Open Courier Settings')}
                                     </Link>
                                 )}

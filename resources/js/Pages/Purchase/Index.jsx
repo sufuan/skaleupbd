@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 import { Plus, Receipt, Search, Zap } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { confirmDialog } from '@/lib/confirm';
 import { EmptyState, Tabs } from '@/Components/UI/DesignSystem';
 import { PageHead, PayModal, dhakaToday, fmt, fmtDate } from './shared';
@@ -42,6 +43,7 @@ export default function Index({
                     title={t('Purchase List')}
                     subtitle={t('Track purchase bills, partial deliveries, supplier dues, and quick stock additions')}
                 >
+                    <ModuleSettingsShortcut href="/settings?group=calls" label="Voucher Settings" className="sn-btn" />
                     <Link href="/purchases/quick" className="sn-btn">
                         <Zap size={14} aria-hidden="true" />
                         <span>{t('Quick Stock')}</span>

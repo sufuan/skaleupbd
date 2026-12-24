@@ -25,6 +25,7 @@ import {
 import AppLayout from '@/Layouts/AppLayout';
 import { EmptyState, PageHeader } from '@/Components/UI/DesignSystem';
 import CallPanel from '@/Components/CallPanel';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import SendCourierModal from '@/Components/SendCourierModal';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
@@ -574,6 +575,7 @@ export default function Index({
                                 <Download size={14} strokeWidth={2} aria-hidden="true" />
                                 <span>{t('Export')}</span>
                             </a>
+                            <ModuleSettingsShortcut href="/settings?group=business" label="Order Settings" className="sn-btn" />
                             <Link href="/orders/create" className="sn-btn sn-btn-pri">
                                 <Plus size={15} strokeWidth={2.2} aria-hidden="true" />
                                 <span>{t('New Order')}</span>
