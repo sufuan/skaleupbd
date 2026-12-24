@@ -46,13 +46,13 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] M4.5 Full Module 4 POS CRUD, payment modes, due collection, return/exchange, and SMS reminder tests (3 contexts)
 - [x] M4.6 Module 4 Local Gate: full PHPUnit, JS tests, `npm run build`, `ai:eval --validate`, `docs/quality/GATE_MODULE_4.md`, tag `qa-module-4-done`
 
-## Module 5: Delivery (Active — Local Gate Green; Deploying to Simulation)
+## Module 5: Delivery (Done — Local Gate Green + Simulation Deployed & Verified)
 - [x] M5.0 Record Module 5 checklist & tag `qa-module-5-before`
 - [x] M5.1 Consolidate Delivery sidebar to 3 items (Ready to Ship, Courier Management, Courier Ledger); move Scan to Update & Courier Invoice Upload inside Courier Management; add `<Head>` titles on all Delivery pages (`Q8-005`)
 - [x] M5.2 Harden 6 courier webhooks with `throttle:120,1` (`Q4-002`), `RefreshFraudCheckJob` retries/backoff/failed (`Q2-006`), `courier:sync-statuses` `withoutOverlapping(10)` (`Q2-007`), and structured logging in Delivery catch blocks (`Q2-005`)
 - [x] M5.3 Full Module 5 Delivery end-to-end CRUD + notification badge + webhook throttle + 3-context test suite (`tests/Feature/Module5DeliveryTest.php`)
 - [x] M5.4 Module 5 Local Gate: full PHPUnit, JS tests, `npm run build`, `ai:eval --validate`, `docs/quality/GATE_MODULE_5.md`, tag `qa-module-5-done`, push
-- [ ] M5.5 Deploy Module 5 to simulation (`simulation.scalenowbd.com`) and run full live Delivery CRUD verification
+- [x] M5.5 Deploy Module 5 to simulation (`simulation.scalenowbd.com`) and run full live Delivery CRUD verification
 
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
