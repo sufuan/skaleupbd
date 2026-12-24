@@ -9,7 +9,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] Create `docs/quality/FIX_PROGRESS.md` and `docs/quality/FIX_LOG.md`
 
 ## Step 0: Safety Net and Baseline
-- [ ] 0.1 Ask owner in ONE message for server/env confirmation & decisions (a)-(f)
+- [x] 0.1 Ask owner in ONE message for server/env confirmation & decisions (a)-(f) *(asked in Step 0 report; awaiting owner replies before Step 1)*
 - [x] 0.2 Baseline: tag `qa-baseline` / `qa-step-0-before`, run full PHPUnit, `npm run build`, JS tests, `ai:eval --validate`, write `docs/quality/BASELINE.md`
 - [x] 0.3 Server Drift (read-only on simulation): inspect `git status`, `git stash list`, diffs of `public/dev-autofill.js`, `PhoneHost.jsx`, `AppLayout.jsx`, write `docs/quality/SERVER_DRIFT.md`
 - [x] 0.4a Fix `Q9-001` (`AiPhase3PipelineTest` concurrent cache lock)
@@ -17,7 +17,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] 0.4c Fix `Q9-003` (`AdsAutoConnectTest:190` and `AdsModuleTest:154`)
 - [x] 0.4d Fix `Q0-001` (`orderHelpers.test.mjs:100`)
 - [x] 0.5 Wave 0 characterization tests (order entry points, stock/points/invoices/refunds, concurrency-style, tenancy/permissions, zero-zernio)
-- [ ] Step 0 Gate: write `docs/quality/GATE_STEP_0.md`, tag `qa-step-0-done`, push, stop & report
+- [x] Step 0 Gate: write `docs/quality/GATE_STEP_0.md`, tag `qa-step-0-done`, push, stop & report
 
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
