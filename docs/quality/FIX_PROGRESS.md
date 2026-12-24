@@ -31,7 +31,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 ## Module 2: Dashboard, Platform Admin/Sellers, Notifications & Shell (Active — Local Only)
 - [x] M2.0 Record Module 2 checklist & tag `qa-module-2-before`
 - [x] M2.1 Run full Module 1 (Orders) end-to-end CRUD + notification badge test
-- [ ] M2.2 Fix `Q7-003` Admin View-as-Seller & `Create Storefront` lock (`AppLayout`, `Dashboard`, `storefrontOnboarding`, `step15Modules`, `ViewAsController`, `Sellers`)
+- [x] M2.2 Fix `Q7-003` Admin View-as-Seller & `Create Storefront` lock (`AppLayout`, `Dashboard`, `storefrontOnboarding`, `step15Modules`, `ViewAsController`, `Sellers`)
 - [ ] M2.3 Harden notification badges across modules (`OrderService`, `AppNotification`, `HandleInertiaRequests`, `NotificationController`, `SidebarCountsService`, `AppLayout`)
 - [ ] M2.4 Fix `Q5-004` Dashboard mobile (`390px`) chart date label clipping (`Dashboard.jsx`)
 - [ ] M2.5 Full verification tests: Dashboard, Translation (EN/BN), Quick Search, Login/Logout, Platform Admin & Sellers CRUD

@@ -51,10 +51,17 @@ export const STOREFRONT_CASES = [
 
 /**
  * Determines whether the seller dashboard must be locked to "Create Storefront" only.
- * Applies ONLY to shop/seller context (never platform admin) when storeSetup.complete === false.
+ * Applies ONLY to regular shop sellers (never platform admins and never view-as-seller)
+ * when storeSetup.complete === false.
  */
-export function isFirstTimeSellerLocked({ shellContext = 'shop', storeSetup = null, sfMenu = null } = {}) {
-    if (shellContext === 'platform') return false;
+export function isFirstTimeSellerLocked({
+    shellContext = 'shop',
+    storeSetup = null,
+    sfMenu = null,
+    isPlatformAdmin = false,
+    viewAs = null,
+} = {}) {
+    if (shellContext === 'platform' || isPlatformAdmin || Boolean(viewAs)) return false;
     if (storeSetup && storeSetup.complete === false) return true;
     if (sfMenu && sfMenu.hasStore === false && storeSetup?.complete !== true) return true;
     return false;

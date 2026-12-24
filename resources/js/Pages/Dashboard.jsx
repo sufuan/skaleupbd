@@ -1696,6 +1696,8 @@ export default function Dashboard({
     const noStoreYet = shouldShowFirstTimeCreateStorefront({
         sfMenu: pageProps.sfMenu,
         storeSetup: pageProps.storeSetup,
+        isPlatformAdmin: Boolean(authUser.is_platform_admin),
+        viewAs: pageProps.viewAs,
     });
 
     const [view, setView] = useState('My Dashboard');

@@ -19,7 +19,15 @@ export function hasModulePermission(permissions, moduleKey, isOwnerOrAdmin = fal
     return permissions.includes(moduleKey);
 }
 
-export function shouldShowFirstTimeCreateStorefront({ sfMenu, storeSetup }) {
+export function shouldShowFirstTimeCreateStorefront({
+    sfMenu,
+    storeSetup,
+    isPlatformAdmin = false,
+    viewAs = null,
+} = {}) {
+    // Platform admins (including inside view-as-seller) are never blocked
+    // behind the first-time Create Storefront screen (Q7-003).
+    if (isPlatformAdmin || Boolean(viewAs)) return false;
     // The server's storeSetup is the truth when present (Woo/API shops
     // have no hosted store but are NOT first-time); sfMenu is only a
     // fallback when storeSetup is missing entirely.

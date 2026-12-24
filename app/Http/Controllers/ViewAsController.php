@@ -20,14 +20,10 @@ use Illuminate\Http\Request;
  */
 class ViewAsController extends Controller
 {
-    public function __construct()
-    {
-        abort_unless((bool) (auth()->user()?->is_platform_admin), 403);
-    }
-
     public function enter(Request $request, Business $business): RedirectResponse
     {
         $admin = $request->user();
+        abort_unless((bool) ($admin?->is_platform_admin), 403);
 
         $current = ShopContext::rawSessionView($request);
         if ($current && $current['business_id'] !== $business->id) {
@@ -42,6 +38,7 @@ class ViewAsController extends Controller
             ShopContext::SESSION_STARTED => now()->timestamp,
             ShopContext::SESSION_ADMIN => (int) $admin->id,
         ]);
+        $request->session()->save();
         // The resolver caches per request; this response redirects, but
         // keep the current request consistent anyway.
         $request->attributes->remove('shop_context.view');
@@ -58,6 +55,7 @@ class ViewAsController extends Controller
     public function exit(Request $request): RedirectResponse
     {
         $admin = $request->user();
+        abort_unless((bool) ($admin?->is_platform_admin), 403);
         $current = ShopContext::rawSessionView($request);
         if ($current) {
             $state = ShopContext::viewState($request);
@@ -67,6 +65,7 @@ class ViewAsController extends Controller
             ]);
         }
         ShopContext::clear($request);
+        $request->session()->save();
 
         return redirect('/admin/sellers')
             ->with('success', __('Shop view closed.'));

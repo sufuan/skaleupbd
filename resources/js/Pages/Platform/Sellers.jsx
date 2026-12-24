@@ -246,7 +246,7 @@ export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, ap
                                                             <button
                                                                 type="button"
                                                                 className="btn-ghost"
-                                                                onClick={() => router.post(`/admin/sellers/${s.id}/view`)}
+                                                                onClick={() => router.post(`/admin/sellers/${s.id}/view`, {}, { preserveState: false })}
                                                             >
                                                                 <Eye size={13} aria-hidden="true" style={{ marginRight: 4, verticalAlign: '-2px' }} />
                                                                 {t('View shop')}
@@ -299,7 +299,7 @@ export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, ap
                                                     <button
                                                         type="button"
                                                         className="sn-btn sn-btn-sm pri"
-                                                        onClick={() => router.post(`/admin/sellers/${s.id}/view`)}
+                                                        onClick={() => router.post(`/admin/sellers/${s.id}/view`, {}, { preserveState: false })}
                                                     >
                                                         {t('View shop')}
                                                     </button>

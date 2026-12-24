@@ -44,7 +44,7 @@
 | Q6-003 | **লাইভ UX:** Settings সার্চে `"টাকা"` লিখলে **০ ফলাফল**; Messaging ট্যাবে একই Facebook Page-এর ২টি কার্ড দেখায় | UX | P2 | VERIFIED | S | LOW | Open |
 | Q7-001 | **৭৪৭টি JS URL ও ১০১টি মেনু লিংকে ০টি স্থায়ী 404, ০টি 405, ০টি `href="#"`** (+ লাইভ পাবলিক/অ্যাডমিন সব `200`) | bug | P3 | VERIFIED | S | LOW | Pass |
 | Q7-002 | **লাইভ 403 লুপ:** প্রতি ২ সেকেন্ডে সব সেলার পেজে `/call-center/incoming/pending` (7x/10s) ও `phone-config` **403** দেয়; `/call-center/dashboard` ও `setup` **403** | performance | **P1** | VERIFIED | S | LOW | Open |
-| Q7-003 | **লাইভ View-as বাগ:** `/admin/sellers`-এর `View shop` বাটনে View-as চালু হয় না; টুলবার দিয়ে ঢুকলে `/dashboard` ও সাইডবার `Create Storefront`-এ আটকে যায় | bug | **P1** | VERIFIED | M | MEDIUM | Open |
+| Q7-003 | **লাইভ View-as বাগ:** `/admin/sellers`-এর `View shop` বাটনে View-as চালু হয় না; টুলবার দিয়ে ঢুকলে `/dashboard` ও সাইডবার `Create Storefront`-এ আটকে যায় | bug | **P1** | VERIFIED | M | MEDIUM | FIXED (Module 2) |
 | Q8-001 | বড় JS বান্ডেল: `app.js` 400.22 kB, `AppLayout.js` 359.10 kB (সব পেজে লোড হয়), `Landing.js` 238.56 kB | performance | P1 | VERIFIED | M | MEDIUM | Open |
 | Q8-002 | `Inbox.jsx:815` প্রতি ৩.৫ সেকেন্ডে ও `WooConnectSection.jsx:99` প্রতি ৮ সেকেন্ডে পোল করে (cPanel লোড ঝুঁকি) | performance | P1 | VERIFIED | S | LOW | Open |
 | Q8-003 | `resources/js/lib/phone.js`-এ ৪টি `setInterval` বনাম ৩টি `clearInterval` (সম্ভাব্য টাইমার লিক) | bug | P2 | VERIFIED | S | LOW | Open |

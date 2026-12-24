@@ -497,6 +497,8 @@ export default function AppLayout({ children }) {
         shellContext,
         storeSetup: props.storeSetup,
         sfMenu: props.sfMenu,
+        isPlatformAdmin: isPlatform,
+        viewAs,
     });
 
     const navGroups = firstTimeLocked
@@ -879,7 +881,7 @@ export default function AppLayout({ children }) {
                             <button
                                 type="button"
                                 className="btn-exit"
-                                onClick={() => router.post('/admin/view-as/exit')}
+                                onClick={() => router.post('/admin/view-as/exit', {}, { preserveState: false })}
                             >
                                 <LogOut size={13} strokeWidth={2.2} aria-hidden="true" />
                                 <span>{t('Exit view')}</span>

@@ -463,7 +463,7 @@ export default function SellerDetail({
                         <button
                             type="button"
                             className="btn pri"
-                            onClick={() => router.post(`/admin/sellers/${seller.id}/view`)}
+                            onClick={() => router.post(`/admin/sellers/${seller.id}/view`, {}, { preserveState: false })}
                         >
                             <Eye size={15} aria-hidden="true" />
                             <span>{t('View shop')}</span>
