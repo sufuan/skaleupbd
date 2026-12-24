@@ -35,7 +35,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] M2.3 Harden notification badges across modules (`OrderService`, `AppNotification`, `HandleInertiaRequests`, `NotificationController`, `SidebarCountsService`, `AppLayout`)
 - [x] M2.4 Fix `Q5-004` Dashboard mobile (`390px`) chart date label clipping (`Dashboard.jsx`)
 - [x] M2.5 Full verification tests: Dashboard, Translation (EN/BN), Quick Search, Login/Logout, Platform Admin & Sellers CRUD
-- [ ] M2.6 Module 2 Local Gate: full PHPUnit, JS tests, `npm run build`, `ai:eval --validate`, `docs/quality/GATE_MODULE_2.md`, tag `qa-module-2-done`
+- [x] M2.6 Module 2 Local Gate: full PHPUnit, JS tests, `npm run build`, `ai:eval --validate`, `docs/quality/GATE_MODULE_2.md`, tag `qa-module-2-done`
 
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
