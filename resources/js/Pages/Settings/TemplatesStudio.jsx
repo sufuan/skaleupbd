@@ -34,6 +34,7 @@ const PAPER_CATALOG = {
 
 const DEFAULT_REMINDER = 'Dear {name}, your order {invoice} (total ৳{amount}) from {shop} is confirmed and being prepared for delivery.';
 const DEFAULT_ADVANCE = 'Dear {name}, please send ৳{advance} advance to confirm your order {invoice} with {shop}.';
+const DEFAULT_POS_DUE = 'প্রিয় {name}, {shop}-এ আপনার ইনভয়েস {invoice}-এ ৳{due} বাকি রয়েছে। অনুগ্রহ করে পরিশোধ করুন। যোগাযোগ: {phone}';
 
 function smsStats(text) {
     const str = String(text || '');
@@ -334,6 +335,7 @@ export default function TemplatesStudio({ m2 }) {
     const buildInitial = () => ({
         reminder: tpl.reminder || '',
         advance: tpl.advance || '',
+        pos_due_reminder: tpl.pos_due_reminder || '',
         invoice_template: tpl.invoice_template || 'a4',
         slip_template: tpl.slip_template || 'a4',
         shipping_label_template: tpl.shipping_label_template || 'label',
@@ -374,6 +376,7 @@ export default function TemplatesStudio({ m2 }) {
 
     const remStats = smsStats(form.data.reminder || DEFAULT_REMINDER);
     const advStats = smsStats(form.data.advance || DEFAULT_ADVANCE);
+    const posDueStats = smsStats(form.data.pos_due_reminder || DEFAULT_POS_DUE);
 
     return (
         <form
@@ -743,6 +746,60 @@ export default function TemplatesStudio({ m2 }) {
                         <div className="setx-sms-bubble mt12">
                             <div className="sm mut" style={{ fontWeight: 700, marginBottom: 4 }}>{t('Customer Phone Preview')}</div>
                             {previewSmsTemplate(form.data.advance || DEFAULT_ADVANCE, { shop: shop.name })}
+                        </div>
+                    </div>
+
+                    <div className="rule-card" style={{ margin: 0, gridColumn: '1 / -1' }} data-testid="pos-due-sms-template-card">
+                        <div className="setx-ai-card-head" style={{ marginBottom: 8 }}>
+                            <div>
+                                <div className="b">{t('POS Due Reminder SMS')}</div>
+                                <div className="sm mut">{t('Sent from POS Orders to remind partially paid or unpaid counter customers about their remaining due.')}</div>
+                            </div>
+                            <button
+                                type="button"
+                                className="btn"
+                                onClick={() => form.setData('pos_due_reminder', DEFAULT_POS_DUE)}
+                            >
+                                <RotateCcw size={13} />
+                                <span>{t('Reset')}</span>
+                            </button>
+                        </div>
+
+                        <div className="flex" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                            {['{name}', '{invoice}', '{due}', '{paid}', '{total}', '{shop}', '{phone}'].map((tok) => (
+                                <button
+                                    key={tok}
+                                    type="button"
+                                    className="setx-ai-chip"
+                                    onClick={() => insertVar('pos_due_reminder', tok)}
+                                >
+                                    {tok}
+                                </button>
+                            ))}
+                        </div>
+
+                        <textarea
+                            className="inp"
+                            rows="3"
+                            value={form.data.pos_due_reminder}
+                            placeholder={DEFAULT_POS_DUE}
+                            onChange={(e) => form.setData('pos_due_reminder', e.target.value)}
+                        />
+                        <div className="sm mut mt4">
+                            {toLocaleDigits(posDueStats.chars)} {t('chars')} · {toLocaleDigits(posDueStats.segments)} {t('SMS segment')} ({posDueStats.encoding})
+                        </div>
+
+                        <div className="setx-sms-bubble mt12">
+                            <div className="sm mut" style={{ fontWeight: 700, marginBottom: 4 }}>{t('Customer Phone Preview')}</div>
+                            {previewSmsTemplate(form.data.pos_due_reminder || DEFAULT_POS_DUE, {
+                                name: 'Rahim Ahmed',
+                                invoice: 'OB325',
+                                due: '950',
+                                paid: '500',
+                                total: '1,450',
+                                shop: shop.name || 'Scalenow Bd',
+                                phone: shop.mobile || '01712-345678',
+                            })}
                         </div>
                     </div>
                 </div>

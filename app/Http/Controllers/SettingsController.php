@@ -100,7 +100,7 @@ class SettingsController extends Controller
             ? \App\Models\Product::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'sku'])
             : collect();
         $msgTemplates = $biz > 0
-            ? MessageTemplate::where('business_id', $biz)->whereIn('key', ['reminder', 'advance'])->pluck('body', 'key')
+            ? MessageTemplate::where('business_id', $biz)->whereIn('key', ['reminder', 'advance', 'pos_due_reminder'])->pluck('body', 'key')
             : collect();
         $pixelView = $biz > 0 ? app(\App\Services\PixelService::class)->view($biz) : null;
         $adsConnectionsPayload = $biz > 0 ? (function () use ($biz) {
@@ -444,6 +444,7 @@ class SettingsController extends Controller
                 'templates' => [
                     'reminder' => (string) ($msgTemplates['reminder'] ?? ''),
                     'advance' => (string) ($msgTemplates['advance'] ?? ''),
+                    'pos_due_reminder' => (string) ($msgTemplates['pos_due_reminder'] ?? ''),
                     'invoice_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.template", 'invoice.template', 'a4'),
                     'slip_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.slip_template", 'invoice.slip_template', 'a4'),
                     'shipping_label_template' => (string) $this->settings->bizGet($biz, "invoice.{$biz}.shipping_label_template", 'invoice.shipping_label_template', 'label'),
@@ -906,6 +907,7 @@ class SettingsController extends Controller
             // save impossible until both SMS texts were written.
             'reminder' => ['nullable', 'string', 'max:1000'],
             'advance' => ['nullable', 'string', 'max:1000'],
+            'pos_due_reminder' => ['nullable', 'string', 'max:1000'],
             'invoice_template' => ['required', 'string', 'in:a4,a5,thermal,t80,t58'],
             'slip_template' => ['required', 'string', 'in:a4,a5,label,t80'],
             'shipping_label_template' => ['nullable', 'string', 'in:a4,a5,label,t80'],
@@ -923,7 +925,11 @@ class SettingsController extends Controller
             'voucher_footer_note' => ['nullable', 'string', 'max:300'],
         ]);
         $biz = $this->shopBiz($request);
-        foreach (['reminder' => 'Order Reminder SMS', 'advance' => 'Advance Payment SMS'] as $key => $name) {
+        foreach ([
+            'reminder' => 'Order Reminder SMS',
+            'advance' => 'Advance Payment SMS',
+            'pos_due_reminder' => 'POS Due Reminder SMS',
+        ] as $key => $name) {
             $body = trim((string) ($data[$key] ?? ''));
             if ($body === '') {
                 // Cleared = back to the built-in default body.

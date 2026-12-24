@@ -94,10 +94,14 @@ export function previewSmsTemplate(template = '', sample = {}) {
         name: sample.name || 'Customer Name',
         invoice: sample.invoice || 'INV-26041',
         amount: sample.amount || '1,450',
+        total: sample.total || sample.amount || '1,450',
         advance: sample.advance || '200',
+        paid: sample.paid || '500',
+        due: sample.due || '950',
+        phone: sample.phone || '01712-345678',
         shop: sample.shop || 'Your Shop',
     };
-    return String(template || '').replace(/\{(name|invoice|amount|advance|shop)\}/g, (_, k) => vars[k]);
+    return String(template || '').replace(/\{(name|invoice|amount|total|advance|paid|due|phone|shop)\}/g, (_, k) => vars[k]);
 }
 
 export function filterSettingsCatalog(items = [], query = '') {

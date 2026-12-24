@@ -38,6 +38,7 @@ class AutomationService
         'back_in_stock' => 'তুমি যে {product} চেয়েছিলে, আবার stock-এ এসেছে! ফুরোনোর আগে order করো।',
         'winback' => 'অনেকদিন দেখা নেই! শুধু তোমার জন্য 10% ছাড় - code: FEST10',
         'post_return' => 'আগের পণ্যটা পছন্দ হয়নি বলে দুঃখিত। আমাদের নতুন collection দেখো, পছন্দ হবেই।',
+        'pos_due_reminder' => 'প্রিয় {name}, {shop}-এ আপনার ইনভয়েস {invoice}-এ ৳{due} বাকি রয়েছে। অনুগ্রহ করে পরিশোধ করুন। যোগাযোগ: {phone}',
     ];
 
     /** message_templates key per flow (shipped flow reads the 'shipping' template). */
