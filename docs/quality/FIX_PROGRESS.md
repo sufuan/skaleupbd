@@ -54,6 +54,14 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] M5.4 Module 5 Local Gate: full PHPUnit, JS tests, `npm run build`, `ai:eval --validate`, `docs/quality/GATE_MODULE_5.md`, tag `qa-module-5-done`, push
 - [x] M5.5 Deploy Module 5 to simulation (`simulation.scalenowbd.com`) and run full live Delivery CRUD verification
 
+## Module 6: Inventory & Supplier Purchase (Active — Local + Auto Simulation Deploy & Live CRUD)
+- [x] M6.0 Record Module 6 checklist & tag `qa-module-6-before`
+- [ ] M6.1 Fix P0 SSRF in `InventoryController::storeRemoteImage` (`Q4-001`/`Q8-004`), remove `dangerouslySetInnerHTML` (`Q4-009`), add `<Head>` titles on all Inventory pages (`Q8-005`)
+- [ ] M6.2 Add 3 explicit payment modes (`Full Paid`, `Partially Paid`, `Unpaid`) to Supplier Purchase (`Purchase/Create.jsx`, `PurchaseController::store`) + 1-click "Buy from Supplier" shortcut on Inventory pages
+- [ ] M6.3 Upgrade Purchase Voucher (`Purchase/Voucher.jsx` + `PurchaseController::voucher`) with payment status badge, supplier info, paid/due breakdown, payment history, signature lines & PDF/Print + sync `TemplatesStudio.jsx` preview
+- [ ] M6.4 Full Module 6 Inventory + Supplier Purchase 3-mode CRUD, SSRF block, and 3-context test suite (`tests/Feature/Module6InventoryPurchaseTest.php`)
+- [ ] M6.5 Local Gate Module 6, tag `qa-module-6-done`, push, deploy to simulation, and run full live Inventory + Purchase CRUD verification
+
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
 - [ ] 1.2 `Q4-002` Throttle middleware on 16 unthrottled API/webhook routes
