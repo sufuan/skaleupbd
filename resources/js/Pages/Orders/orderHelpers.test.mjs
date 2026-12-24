@@ -95,9 +95,18 @@ test('evaluateSuccessRate clamps delivered <= orders and classifies risk tiers',
     const bad = evaluateSuccessRate({ rate: 30, delivered: 3, orders: 10 });
     assert.equal(bad.tier, 'bad');
 
-    const malformed = evaluateSuccessRate({ rate: null, delivered: 14, orders: 6 });
-    assert.equal(malformed.delivered, 6);
-    assert.equal(malformed.pct, 100);
+    // Note 16: null rate never fabricates a percentage or High risk; delivered still clamps <= orders.
+    const unchecked = evaluateSuccessRate({ rate: null, delivered: 14, orders: 6 });
+    assert.equal(unchecked.delivered, 6);
+    assert.equal(unchecked.pct, null);
+    assert.equal(unchecked.hasData, false);
+    assert.equal(unchecked.tier, 'none');
+
+    // Numeric rate > 100 clamps to 100 and delivered clamps to orders.
+    const clamped = evaluateSuccessRate({ rate: 140, delivered: 14, orders: 6 });
+    assert.equal(clamped.delivered, 6);
+    assert.equal(clamped.pct, 100);
+    assert.equal(clamped.tier, 'good');
 
     const fresh = evaluateSuccessRate({ rate: null, delivered: 0, orders: 0 });
     assert.equal(fresh.hasData, false);
