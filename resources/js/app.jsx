@@ -49,29 +49,66 @@ createInertiaApp({
         // (logout). Production never shares the prop, so the chunk is
         // still never downloaded there.
         let simRoot = null;
+        let simHost = null;
         let simComponent = null;
+        let simLoading = false;
+        let latestProps = props.initialPage?.props;
         const syncSimulation = (pageProps) => {
+            latestProps = pageProps;
             const simulation = pageProps?.simulation;
             if (!simulation?.enabled) {
-                simRoot?.unmount();
-                simRoot = null;
+                if (simRoot) {
+                    simRoot.unmount();
+                    simRoot = null;
+                }
+                if (simHost) {
+                    simHost.remove();
+                    simHost = null;
+                }
                 return;
             }
             const render = () => {
+                const cur = latestProps;
+                if (!cur?.simulation?.enabled || !simComponent) return;
                 if (!simRoot) {
-                    const host = document.createElement('div');
-                    host.id = 'simulation-toolbar-host';
-                    document.body.appendChild(host);
-                    simRoot = createRoot(host);
+                    const existing = document.getElementById('simulation-toolbar-host');
+                    if (existing) existing.remove();
+                    simHost = document.createElement('div');
+                    simHost.id = 'simulation-toolbar-host';
+                    document.body.appendChild(simHost);
+                    simRoot = createRoot(simHost);
                 }
                 const SimulationToolbar = simComponent;
-                simRoot.render(<SimulationToolbar simulation={simulation} viewAs={pageProps.viewAs} />);
+                simRoot.render(<SimulationToolbar simulation={cur.simulation} viewAs={cur.viewAs} />);
             };
-            if (simComponent) render();
-            else import('./simulation/SimulationToolbar').then(({ default: C }) => { simComponent = C; render(); });
+            if (simComponent) {
+                render();
+            } else if (!simLoading) {
+                simLoading = true;
+                import('./simulation/SimulationToolbar')
+                    .then(({ default: C }) => {
+                        simComponent = C;
+                        simLoading = false;
+                        render();
+                    })
+                    .catch(() => {
+                        simLoading = false;
+                        // After a fresh deploy, an already-open tab may hold a
+                        // stale chunk hash for SimulationToolbar; reload once so
+                        // the purple simulation bar always loads cleanly.
+                        try {
+                            const key = 'sim_toolbar_reloaded';
+                            if (!sessionStorage.getItem(key)) {
+                                sessionStorage.setItem(key, '1');
+                                window.location.reload();
+                            }
+                        } catch {}
+                    });
+            }
         };
         syncSimulation(props.initialPage?.props);
         router.on('navigate', (event) => syncSimulation(event.detail.page.props));
+        router.on('success', (event) => syncSimulation(event.detail.page.props));
     },
     progress: {
         color: '#411550',
