@@ -10,6 +10,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Completes an order's fraud snapshot with the courier-network figures.
@@ -22,6 +23,13 @@ use Illuminate\Queue\SerializesModels;
 class RefreshFraudCheckJob implements ShouldQueue, ShouldBeUnique
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
+
+    public int $tries = 3;
+
+    /** @var array<int, int> */
+    public array $backoff = [15, 60, 180];
+
+    public int $timeout = 30;
 
     public int $uniqueFor = 180;
 
@@ -45,8 +53,20 @@ class RefreshFraudCheckJob implements ShouldQueue, ShouldBeUnique
             // The snapshot is final now: give auto-approve its chance to
             // move a trusted customer's order straight to Ready to Ship.
             app(\App\Services\AutoApproveService::class)->evaluate($order);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
             // Auto-approve must never fail the snapshot refresh.
+            Log::warning('RefreshFraudCheckJob auto-approve skipped', [
+                'order_id' => $this->orderId,
+                'error' => $e->getMessage(),
+            ]);
         }
+    }
+
+    public function failed(\Throwable $e): void
+    {
+        Log::error('RefreshFraudCheckJob failed permanently', [
+            'order_id' => $this->orderId,
+            'error' => $e->getMessage(),
+        ]);
     }
 }

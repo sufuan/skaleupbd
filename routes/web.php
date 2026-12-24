@@ -851,12 +851,12 @@ Route::post('/api/webhooks/zernio', [\App\Http\Controllers\ZernioWebhookControll
 // Direct WhatsApp Cloud API per-seller webhooks (CSRF-excluded via api/webhooks/*, signed with per-account app secret).
 Route::get('/api/webhooks/whatsapp/{webhookKey}', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify'])->middleware('throttle:600,1')->name('api.webhooks.whatsapp.verify');
 Route::post('/api/webhooks/whatsapp/{webhookKey}', [\App\Http\Controllers\WhatsAppWebhookController::class, 'receive'])->middleware('throttle:600,1')->name('api.webhooks.whatsapp');
-Route::post('/api/webhooks/steadfast/dm/{method}', [WebhookController::class, 'steadfast'])->name('api.webhooks.steadfast');
-Route::post('/api/webhooks/pathao/dm/{method}', [WebhookController::class, 'pathao'])->name('api.webhooks.pathao');
-Route::post('/api/webhooks/carrybee/dm/{method}', [WebhookController::class, 'carrybee'])->name('api.webhooks.carrybee');
-Route::post('/api/webhooks/paperfly/dm/{method}', [WebhookController::class, 'paperfly'])->name('api.webhooks.paperfly');
-Route::post('/api/webhooks/redx/dm/{method}', [WebhookController::class, 'redx'])->name('api.webhooks.redx');
-Route::post('/api/webhooks/ecourier/dm/{method}', [WebhookController::class, 'ecourier'])->name('api.webhooks.ecourier');
+Route::post('/api/webhooks/steadfast/dm/{method}', [WebhookController::class, 'steadfast'])->middleware('throttle:120,1')->name('api.webhooks.steadfast');
+Route::post('/api/webhooks/pathao/dm/{method}', [WebhookController::class, 'pathao'])->middleware('throttle:120,1')->name('api.webhooks.pathao');
+Route::post('/api/webhooks/carrybee/dm/{method}', [WebhookController::class, 'carrybee'])->middleware('throttle:120,1')->name('api.webhooks.carrybee');
+Route::post('/api/webhooks/paperfly/dm/{method}', [WebhookController::class, 'paperfly'])->middleware('throttle:120,1')->name('api.webhooks.paperfly');
+Route::post('/api/webhooks/redx/dm/{method}', [WebhookController::class, 'redx'])->middleware('throttle:120,1')->name('api.webhooks.redx');
+Route::post('/api/webhooks/ecourier/dm/{method}', [WebhookController::class, 'ecourier'])->middleware('throttle:120,1')->name('api.webhooks.ecourier');
 Route::post('/api/webhooks/sms/amarsms', [\App\Http\Controllers\SmsWebhookController::class, 'amarsms'])->middleware('throttle:60,1')->name('api.webhooks.sms.amarsms');
 Route::post('/api/webhooks/sms/nishchit', [\App\Http\Controllers\SmsWebhookController::class, 'nishchit'])->name('api.webhooks.sms.nishchit');
 // Call Center engine: the VPS bridge talks to exactly these three

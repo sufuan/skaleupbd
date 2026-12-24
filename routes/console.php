@@ -27,7 +27,7 @@ Schedule::command('pbx:maintain')->everyMinute()->withoutOverlapping();
 // sync webhook secrets in a courier panel - this sweep pulls each
 // in-flight parcel's live status from the courier's own API and
 // applies it automatically (owner order 2026-12-10).
-Schedule::command('courier:sync-statuses')->everyFifteenMinutes()->withoutOverlapping();
+Schedule::command('courier:sync-statuses')->everyFifteenMinutes()->withoutOverlapping(10);
 // Meta Ads refresh themselves (owner 2026-12-20): every connected shop
 // whose data is older than 15 minutes syncs in the background, so the
 // Ads pages are already current when opened and nobody presses Sync.

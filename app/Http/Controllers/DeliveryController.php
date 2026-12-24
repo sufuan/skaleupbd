@@ -415,8 +415,13 @@ class DeliveryController extends Controller
         // got "no courier booking" and the rates never refreshed.
         try {
             app(\App\Services\SuccessRateService::class)->refreshOrderSnapshot($order, fresh: true);
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
             // A courier being down must not block the status check.
+            \Illuminate\Support\Facades\Log::warning('Delivery forceCheck fraud refresh skipped', [
+                'order_id' => $order->id,
+                'business_id' => $order->business_id,
+                'error' => $e->getMessage(),
+            ]);
         }
         if (! $order->courier_method_id || ! $order->tracking_id) {
             return back()->with('success', __('Courier success rates refreshed'));
