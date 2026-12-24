@@ -157,4 +157,9 @@
 | ১৪ | **Work Inbox** | ১০টি | সমস্যাভিত্তিক টাস্ক কন্ট্রোল (`workinbox:run` প্রতি ৫ মিনিটে) | `WorkInboxService.php` (1,191 লাইন) বড় |
 | ১৫ | **Reports** | ১০টি | P&L, Order, Courier, Product, Employee, Call, Customer, Limits এক্সপোর্ট | ঠিক আছে |
 | ১৬ | **Billing, Points ও Platform Admin** | ৭ + ৭১টি | পয়েন্ট প্যাক/ক্লেইম, অ্যাডমিন ড্যাশবোর্ড, সেলার অ্যাপ্রুভ, ভিউ-অ্যাজ, অডিট লগ | `TokenService` নিরাপদ (`lockForUpdate`) |
-| ১৭ | **Public Pages, Auth ও Placeholder** | — | ল্যান্ডিং, প্রাইসিং, প্রাইভেসি পলিসি, লগইন/OTP/TOTP, Help গাইড | `task` ও `support` এখনো `Module/Placeholder.jsx` (`Q1-006`); `/dev-login/{role}` fail-closed |
+### ৩. লাইভ সিমুলেশন যাচাইয়ের গুরুত্বপূর্ণ ফলাফল (`simulation.scalenowbd.com`)
+- **ড্যাশবোর্ড:** মোবাইলে চার্টের তারিখ (`Nov 25`–`Dec 23`) কেটে যায় (`Q5-004`), এবং View-as মোডে Demo Shop-এ `"Create Storefront"` গেট আটকে থাকে (`Q7-003`)।
+- **কল সেন্টার:** সব সেলার পেজে `/call-center/incoming/pending` ও `phone-config` প্রতি ২ সেকেন্ডে **403 Forbidden** দেয় (`Q7-002`), আর `/call-center/dashboard` ও `setup` সেলারের জন্য **403** দিয়েছে।
+- **স্টোরফ্রন্ট উইজার্ড:** `390px` মোবাইলে `/storefront/wizard` iframe-এর ধাপ ও প্রিভিউ ওভারল্যাপ করে (`Q5-003`)।
+- **সেটিংস:** `"টাকা"` সার্চে ০ ফলাফল ও Messaging-এ ২টি ডুপ্লিকেট Facebook কার্ড (`Q6-003`); তবে WhatsApp Templates দৃশ্যমান, Zernio সেলার থেকে লুকানো, এবং `/admin/settings/zernio/status` **200 OK**।
+- **অ্যাডমিন ও পাবলিক পেজ:** সব পরীক্ষিত পেজ `200 OK`, `0` ভাঙা ছবি, `0` `SkaleUp` ব্র্যান্ড লিক, কিন্তু লাইভে কোনো HTTP Security Header নেই (`Q4-005`)।

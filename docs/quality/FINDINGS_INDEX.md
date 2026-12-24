@@ -37,16 +37,21 @@
 | Q4-010 | `config/session.php`-এ `encrypt=false` ও `secure=env(...)` (প্রোডাকশনে `.env` চেক আবশ্যক) | security | P2 | VERIFIED | S | LOW | Open |
 | Q5-001 | **৩৮১টি ভিন্ন `<button>` className স্ট্রিং** (একাধিক ডিজাইন সিস্টেম একসাথে) | inconsistency | P1 | VERIFIED | L | MEDIUM | Open |
 | Q5-002 | JS-এ **১২৬টি unique hex** (৫৫টি ১ বার ব্যবহৃত), CSS-এ **৪৬২টি**, **৮৪৬টি inline color style** | inconsistency | P2 | VERIFIED | L | LOW | Open |
+| Q5-003 | **লাইভ মোবাইল (390px) UI ওভারল্যাপ:** `/storefront/wizard` iframe-এ `৩ Theme` ও কার্ডের সাথে Mobile প্রিভিউ ধাক্কা খায় | UX | P1 | VERIFIED | S | LOW | Open |
+| Q5-004 | **লাইভ মোবাইল (390px) ক্লিপ:** `/dashboard` চার্টের তারিখ (`Nov 25`–`Dec 23`) `11px` বক্সে কেটে যায় | UX | P2 | VERIFIED | S | LOW | Open |
 | Q6-001 | সেলার UI/JS-এ প্রচুর টেকনিক্যাল jargon (`token` 297x, `window` 163x, `API` 137x, `webhook` 68x, `WABA` 32x, `PBX` 45x) | content | P2 | VERIFIED | M | LOW | Open |
 | Q6-002 | `resources/js`-এ ৩টি ফাইলে `SkaleUp` নাম (কোড ইভেন্ট/localStorage কী — UI লিক নয়, তবে পরিষ্কার করা ভালো) | content | P3 | VERIFIED | S | LOW | Open |
-| Q7-001 | **৭৪৭টি JS URL ও ১০১টি মেনু লিংকে ০টি স্থায়ী 404, ০টি 405, ০টি `href="#"`** | bug | P3 | VERIFIED | S | LOW | Pass |
-| Q7-002 | `PhoneHost.jsx` / `phone.js:282,309` প্রতি ২ সেকেন্ডে `/call-center/incoming/pending` পোল করে (প্যাক ছাড়াও!) | performance | **P1** | VERIFIED | S | LOW | Open |
+| Q6-003 | **লাইভ UX:** Settings সার্চে `"টাকা"` লিখলে **০ ফলাফল**; Messaging ট্যাবে একই Facebook Page-এর ২টি কার্ড দেখায় | UX | P2 | VERIFIED | S | LOW | Open |
+| Q7-001 | **৭৪৭টি JS URL ও ১০১টি মেনু লিংকে ০টি স্থায়ী 404, ০টি 405, ০টি `href="#"`** (+ লাইভ পাবলিক/অ্যাডমিন সব `200`) | bug | P3 | VERIFIED | S | LOW | Pass |
+| Q7-002 | **লাইভ 403 লুপ:** প্রতি ২ সেকেন্ডে সব সেলার পেজে `/call-center/incoming/pending` (7x/10s) ও `phone-config` **403** দেয়; `/call-center/dashboard` ও `setup` **403** | performance | **P1** | VERIFIED | S | LOW | Open |
+| Q7-003 | **লাইভ View-as বাগ:** `/admin/sellers`-এর `View shop` বাটনে View-as চালু হয় না; টুলবার দিয়ে ঢুকলে `/dashboard` ও সাইডবার `Create Storefront`-এ আটকে যায় | bug | **P1** | VERIFIED | M | MEDIUM | Open |
 | Q8-001 | বড় JS বান্ডেল: `app.js` 400.22 kB, `AppLayout.js` 359.10 kB (সব পেজে লোড হয়), `Landing.js` 238.56 kB | performance | P1 | VERIFIED | M | MEDIUM | Open |
 | Q8-002 | `Inbox.jsx:815` প্রতি ৩.৫ সেকেন্ডে ও `WooConnectSection.jsx:99` প্রতি ৮ সেকেন্ডে পোল করে (cPanel লোড ঝুঁকি) | performance | P1 | VERIFIED | S | LOW | Open |
 | Q8-003 | `resources/js/lib/phone.js`-এ ৪টি `setInterval` বনাম ৩টি `clearInterval` (সম্ভাব্য টাইমার লিক) | bug | P2 | VERIFIED | S | LOW | Open |
 | Q8-004 | `storeRemoteImage` সহ ৬টি `Http::get/post($url)` কলের মধ্যে `InventoryController:943` আনগার্ডেড | security | P1 | VERIFIED | S | LOW | Open |
+| Q8-005 | **লাইভ পারফরম্যান্স/SEO:** `/` ও `/pricing`-এ ~৩৩৩–৩৪০টি অ্যাসেট রিকোয়েস্ট; `/inventory/*`, `/messages/*`, `/delivery/*`-এ পেজ-টাইটেল নেই; 403 পেজে `favicon.ico` 404 | performance | P2 | VERIFIED | S | LOW | Open |
 | Q9-001 | PHPUnit FAIL: `AiPhase3PipelineTest::test_per_conversation_cache_lock_prevents_concurrent_runs` (60.52s, `1 !== 0`) | bug | P1 | VERIFIED | M | MEDIUM | Open |
 | Q9-002 | PHPUnit FAIL: `Part2DeepScanFullCycleTest` — `/settings`-এ **১৭৩টি DB কোয়েরি** (সীমা `< 150`) | performance | P1 | VERIFIED | M | LOW | Open |
 | Q9-003 | PHPUnit FAIL (২টি স্টেল Ads টেস্ট): `AdsAutoConnectTest:190` ও `AdsModuleTest:154` | test-gap | P2 | VERIFIED | S | LOW | Open |
 
-*(মোট নথিভুক্ত ফাইন্ডিং: ৪৬টি — **P0: 1**, **P1: 17**, **P2: 23**, **P3: 5**; **VERIFIED: 45**, **SUSPECTED: 1**)*
+*(মোট নথিভুক্ত ফাইন্ডিং: ৫১টি — **P0: 1**, **P1: 19**, **P2: 26**, **P3: 5**; **VERIFIED: 50**, **SUSPECTED: 1**)*

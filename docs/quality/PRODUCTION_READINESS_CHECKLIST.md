@@ -7,7 +7,9 @@
 | **Dependency Vulnerabilities (`composer audit`)** | 🔴 RED | `Q4-003` | ১৭টি HIGH advisory (`laravel/framework`, `guzzle`, `symfony`, `pki-framework`) |
 | **HTTP Security Headers (CSP/HSTS/X-Frame)** | 🔴 RED | `Q4-005` | মিডলওয়্যার যোগ করা জরুরি |
 | **Invoice Sequence Isolation** | 🟡 YELLOW | `Q3-001` | গ্লোবাল `business.invoice_seq` পার-বিজনেস করা উচিত |
-| **Call Center Polling লোড (cPanel)** | 🔴 RED | `Q7-002` | প্যাক ছাড়াও প্রতি ২ সেকেন্ডে পোল (১০০ সেলার = ৩,০০০ req/min) |
+| **Call Center Polling লোড (cPanel)** | 🔴 RED | `Q7-002` | লাইভ প্রমাণিত: সব সেলার পেজে প্রতি ২s-এ **403** লুপ (৭ বার/১০s) + কনসোল এরর |
+| **View-as-Seller ফ্লো** | 🔴 RED | `Q7-003` | লাইভ প্রমাণিত: `/admin/sellers`-এর `View shop` কাজ করে না + টুলবার ভিউতে `/dashboard` আটকে যায় |
+| **মোবাইল UI (`390px`)** | 🟡 YELLOW | `Q5-003`, `Q5-004` | সব ৭ পেজে ০px ওভারফ্লো, কিন্তু `/storefront/wizard`-এ ওভারল্যাপ ও ড্যাশবোর্ড চার্টে তারিখ কাটে |
 | **Inbox & Woo Polling লোড** | 🟡 YELLOW | `Q8-002` | `Inbox` 3.5s, `Woo` 8s — ৮–১৫ সেকেন্ডে বাড়ানো উচিত |
 | **JS Bundle Size (`AppLayout.js` 359 kB)** | 🟡 YELLOW | `Q8-001` | `PhoneHost`/`JsSIP` lazy-load করলে অনেক দ্রুত হবে |
 | **Stored-only Admin Forms** | 🟡 YELLOW | `Q2-004` | `ai_limits`, `sms_otp`, `courier_platform`, `call_center_pricing` |
