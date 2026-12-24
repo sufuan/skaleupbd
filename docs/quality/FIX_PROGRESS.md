@@ -28,6 +28,15 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] M1.5 `Q3-005` Write `docs/quality/AUTOPICK_CLAIM_DESIGN.md` (DEFERRED)
 - [x] M1.6 Module 1 Local Gate: full PHPUnit, Wave 0, JS tests, `npm run build`, `ai:eval --validate`, Playwright screenshots, `docs/quality/GATE_MODULE_1.md`, tag `qa-module-1-done`
 
+## Module 2: Dashboard, Platform Admin/Sellers, Notifications & Shell (Active — Local Only)
+- [x] M2.0 Record Module 2 checklist & tag `qa-module-2-before`
+- [ ] M2.1 Run full Module 1 (Orders) end-to-end CRUD + notification badge test
+- [ ] M2.2 Fix `Q7-003` Admin View-as-Seller & `Create Storefront` lock (`AppLayout`, `Dashboard`, `storefrontOnboarding`, `step15Modules`, `ViewAsController`, `Sellers`)
+- [ ] M2.3 Harden notification badges across modules (`OrderService`, `AppNotification`, `HandleInertiaRequests`, `NotificationController`, `SidebarCountsService`, `AppLayout`)
+- [ ] M2.4 Fix `Q5-004` Dashboard mobile (`390px`) chart date label clipping (`Dashboard.jsx`)
+- [ ] M2.5 Full verification tests: Dashboard, Translation (EN/BN), Quick Search, Login/Logout, Platform Admin & Sellers CRUD
+- [ ] M2.6 Module 2 Local Gate: full PHPUnit, JS tests, `npm run build`, `ai:eval --validate`, `docs/quality/GATE_MODULE_2.md`, tag `qa-module-2-done`
+
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches
 - [ ] 1.2 `Q4-002` Throttle middleware on 16 unthrottled API/webhook routes
