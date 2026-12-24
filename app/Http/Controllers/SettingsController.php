@@ -116,6 +116,10 @@ class SettingsController extends Controller
             // values would be a phantom business 0 (or worse, another
             // shop's legacy globals).
             'hasShop' => $biz > 0,
+            'callCenterAccess' => [
+                'has_pack' => $isPlatform || ($biz > 0 && app(\App\Services\PlanFeatureService::class)->businessHas($biz, 'call_center')),
+                'can_manage' => $isPlatform || ($request->user() !== null && \App\Support\RouteRegistry::isOwnerLevel($request->user())),
+            ],
             'integration' => [
                 'endpoint' => url('/api/external/v1/orders'),
                 'api_key' => $apiKey ? ['last4' => (string) $apiKey->last4, 'label' => (string) $apiKey->label, 'last_used_at' => DhakaTime::fmt($apiKey->last_used_at, 'd M Y, h:i A')] : null,

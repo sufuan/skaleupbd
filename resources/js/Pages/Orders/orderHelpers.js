@@ -131,23 +131,42 @@ export function formatWaUrl(phone) {
 
 /**
  * Normalizes customer fraud/success stats and returns tier + verdict key.
+ * Never fabricates a red "High risk" / 0% score when courier data is missing
+ * (verdict === 'not_checked' or rate === null) or sample is too small ('low_sample').
  */
 export function evaluateSuccessRate(fraud) {
     if (!fraud) {
-        return { hasData: false, pct: null, delivered: 0, orders: 0, tier: 'none', verdictKey: 'New customer' };
+        return { hasData: false, pct: null, delivered: 0, orders: 0, tier: 'none', verdictKey: 'Not checked' };
     }
     const orders = Math.max(0, Number(fraud.orders) || 0);
     const rawDelivered = Math.max(0, Number(fraud.delivered) || 0);
     const delivered = orders > 0 ? Math.min(rawDelivered, orders) : 0;
-    if (orders === 0 && (fraud.rate === null || fraud.rate === undefined)) {
-        return { hasData: false, pct: null, delivered: 0, orders: 0, tier: 'none', verdictKey: 'New customer' };
+    const verdict = String(fraud.verdict || '').toLowerCase();
+    const hasRate = fraud.rate !== null && fraud.rate !== undefined && Number.isFinite(Number(fraud.rate));
+
+    // Deliberate blocklist / risky override stays High risk regardless of sample size
+    if (verdict === 'risky' && !hasRate) {
+        return { hasData: true, pct: 0, delivered, orders, tier: 'bad', verdictKey: 'High risk' };
     }
-    const rawPct = fraud.rate !== null && fraud.rate !== undefined
-        ? Number(fraud.rate)
-        : (orders > 0 ? (delivered / orders) * 100 : 0);
-    const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
-    const tier = pct >= 80 ? 'good' : pct >= 50 ? 'mid' : 'bad';
-    const verdictKey = pct >= 80 ? 'Reliable' : pct >= 50 ? 'Medium risk' : 'High risk';
+
+    // No courier data / no completed delivery outcomes yet -> Not checked (never red High risk!)
+    if (verdict === 'not_checked' || !hasRate) {
+        return {
+            hasData: false,
+            pct: null,
+            delivered,
+            orders,
+            tier: 'none',
+            verdictKey: orders === 0 ? 'New customer' : 'Not checked',
+        };
+    }
+
+    const pct = Math.max(0, Math.min(100, Math.round(Number(fraud.rate))));
+    if (verdict === 'low_sample') {
+        return { hasData: true, pct, delivered, orders, tier: 'mid', verdictKey: 'Low sample' };
+    }
+    const tier = verdict === 'risky' ? 'bad' : pct >= 80 ? 'good' : pct >= 50 ? 'mid' : 'bad';
+    const verdictKey = verdict === 'risky' ? 'High risk' : pct >= 80 ? 'Reliable' : pct >= 50 ? 'Medium risk' : 'High risk';
     return { hasData: true, pct, delivered, orders, tier, verdictKey };
 }
 

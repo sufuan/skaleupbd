@@ -906,15 +906,33 @@ function SellerChannelsForm({ data, readOnly = false, highlightTarget = null }) 
 }
 
 function Calls({ tab, m2 }) {
+    const { callCenterAccess } = usePage().props;
+    const hasCallCenterPack = Boolean(callCenterAccess?.has_pack);
+    const canManageCallCenter = Boolean(callCenterAccess?.can_manage);
+
     if (tab === 'templates') return (<><TemplatesForm m2={m2} /><MarketingSmsForm ms={m2?.marketing_sms} /></>);
     if (tab === 'pbx') {
         return (
             <div className="card setx-card">
                 <h3>{t('PBX & Auto Call')}</h3>
                 <div className="card-sub">{t('Call setup, agents, minutes and auto-call live in the Call Center module')}</div>
-                <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Center')}</div><div className="sm mut">{t('Dashboard, dial pad, minutes remaining and talked time')}</div></div><Link className="btn" href="/call-center/dashboard">{t('Open')}</Link></div>
-                <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Setup & Minutes')}</div><div className="sm mut">{t('Request call minutes from the admin and see your balance')}</div></div><Link className="btn" href="/call-center/setup">{t('Open')}</Link></div>
-                <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Calling Team')}</div><div className="sm mut">{t('The one calling staff seat for your shop')}</div></div><Link className="btn" href="/call-center/team">{t('Open')}</Link></div>
+                {!hasCallCenterPack ? (
+                    <div className="sm" role="status" style={{ padding: '12px 14px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--track-bg)' }}>
+                        <div className="b" style={{ marginBottom: 4 }}>{t('Call Center is not included in your current package')}</div>
+                        <div className="mut" style={{ marginBottom: 10 }}>{t('Upgrade to a package with PBX Call Center enabled to access the dialer, call minutes, and calling team.')}</div>
+                        <Link className="btn pri" href="/billing">{t('View Packages & Upgrade')}</Link>
+                    </div>
+                ) : !canManageCallCenter ? (
+                    <div className="sm mut" role="status">
+                        {t('Only the shop owner can open Call Center setup and team settings.')}
+                    </div>
+                ) : (
+                    <>
+                        <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Center')}</div><div className="sm mut">{t('Dashboard, dial pad, minutes remaining and talked time')}</div></div><Link className="btn" href="/call-center/dashboard">{t('Open')}</Link></div>
+                        <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Call Setup & Minutes')}</div><div className="sm mut">{t('Request call minutes from the admin and see your balance')}</div></div><Link className="btn" href="/call-center/setup">{t('Open')}</Link></div>
+                        <div className="conn-row"><div style={{ flex: 1 }}><div className="b">{t('Calling Team')}</div><div className="sm mut">{t('The one calling staff seat for your shop')}</div></div><Link className="btn" href="/call-center/team">{t('Open')}</Link></div>
+                    </>
+                )}
             </div>
         );
     }

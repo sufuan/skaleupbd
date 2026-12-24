@@ -65,8 +65,11 @@ const QUICK_SHIPPING_NOTES = [
     'Fragile item — handle with care.',
 ];
 
-function rateToneClass(rate, total) {
-    if (!total || rate === null || rate === undefined) return 'is-none';
+function rateToneClass(rate, total, verdict = null) {
+    const v = String(verdict || '').toLowerCase();
+    if (v === 'risky') return 'is-bad';
+    if (v === 'not_checked' || rate === null || rate === undefined || !Number.isFinite(Number(rate))) return 'is-none';
+    if (v === 'low_sample') return 'is-warn';
     const n = Number(rate);
     if (n >= 75) return 'is-good';
     if (n >= 50) return 'is-warn';
@@ -264,18 +267,19 @@ export default function Show({
             const d = map[cfg.key] || {};
             const total = Number(d.total ?? 0);
             const success = Number(d.success ?? 0);
-            const cancelled = Number(d.cancelled ?? Math.max(0, total - success));
-            const rate =
-                d.rate !== undefined && d.rate !== null
-                    ? Number(d.rate)
-                    : total > 0
-                    ? Math.round((success / total) * 100)
-                    : 0;
+            const cancelled = Number(d.cancelled ?? 0);
+            const hasRate = d.rate !== undefined && d.rate !== null && Number.isFinite(Number(d.rate));
+            const completed = success + cancelled;
+            const rate = hasRate
+                ? Number(d.rate)
+                : completed > 0
+                ? Math.round((success / completed) * 100)
+                : null;
             return { ...cfg, total, success, cancelled, rate };
         });
     }, [customer]);
 
-    // Overall stats aggregated or taken from customer / order.fraud
+    // Overall stats aggregated or taken from customer / order.fraud (never fabricate red 0% when Not checked!)
     const overallStats = useMemo(() => {
         const sumTotal = normalizedCourierCards.reduce((s, c) => s + c.total, 0);
         const sumSuccess = normalizedCourierCards.reduce((s, c) => s + c.success, 0);
@@ -285,19 +289,19 @@ export default function Show({
         const cancelled = Number(
             customer?.cancelled !== undefined
                 ? customer.cancelled
-                : sumTotal > 0
-                ? sumCancelled
-                : Math.max(0, total - success),
+                : order.fraud?.returned !== undefined
+                ? order.fraud.returned
+                : sumCancelled,
         );
-        const rate =
+        const verdict = String(customer?.verdict || order.fraud?.verdict || '').toLowerCase();
+        const rawRate =
             customer?.rate !== undefined && customer?.rate !== null
                 ? Number(customer.rate)
                 : order.fraud?.rate !== undefined && order.fraud?.rate !== null
                 ? Number(order.fraud.rate)
-                : total > 0
-                ? Math.round((success / total) * 100)
-                : 0;
-        return { total, success, cancelled, rate };
+                : null;
+        const rate = verdict === 'not_checked' ? null : (rawRate !== null && Number.isFinite(rawRate) ? rawRate : null);
+        return { total, success, cancelled, rate, verdict };
     }, [customer, order.fraud, normalizedCourierCards]);
 
     // Our Record status count pills
@@ -682,7 +686,7 @@ export default function Show({
                                 >
                                     {/* Card 1: Overall */}
                                     {(() => {
-                                        const tone = rateToneClass(overallStats.rate, overallStats.total);
+                                        const tone = rateToneClass(overallStats.rate, overallStats.total, overallStats.verdict);
                                         return (
                                             <div className="osh-c-card" data-testid="courier-card-overall">
                                                 <div className="osh-c-head is-overall">
@@ -706,7 +710,7 @@ export default function Show({
                                                     <div className="osh-c-row">
                                                         <span className="osh-c-lbl">{t('Success Rate')}</span>
                                                         <span className={`osh-c-val sn-num ${tone}`}>
-                                                            {overallStats.total > 0 ? `${fmtInt(overallStats.rate)}%` : '—'}
+                                                            {overallStats.rate !== null ? `${fmtInt(overallStats.rate)}%` : t('Not checked')}
                                                         </span>
                                                     </div>
                                                     <div className="osh-c-row">
@@ -724,7 +728,7 @@ export default function Show({
                                                     <div className="osh-c-bar" aria-hidden="true">
                                                         <div
                                                             className={`osh-c-bar-fill ${tone}`}
-                                                            style={{ width: `${Math.min(100, Math.max(0, overallStats.rate))}%` }}
+                                                            style={{ width: `${overallStats.rate !== null ? Math.min(100, Math.max(0, overallStats.rate)) : 0}%` }}
                                                         />
                                                     </div>
                                                 </div>
@@ -757,7 +761,7 @@ export default function Show({
                                                     <div className="osh-c-row">
                                                         <span className="osh-c-lbl">{t('Success Rate')}</span>
                                                         <span className={`osh-c-val sn-num ${tone}`}>
-                                                            {c.total > 0 ? `${fmtInt(c.rate)}%` : '0%'}
+                                                            {c.rate !== null ? `${fmtInt(c.rate)}%` : t('Not checked')}
                                                         </span>
                                                     </div>
                                                     <div className="osh-c-row">
@@ -775,7 +779,7 @@ export default function Show({
                                                     <div className="osh-c-bar" aria-hidden="true">
                                                         <div
                                                             className={`osh-c-bar-fill ${tone}`}
-                                                            style={{ width: `${c.total > 0 ? Math.min(100, Math.max(0, c.rate)) : 0}%` }}
+                                                            style={{ width: `${c.rate !== null ? Math.min(100, Math.max(0, c.rate)) : 0}%` }}
                                                         />
                                                     </div>
                                                 </div>

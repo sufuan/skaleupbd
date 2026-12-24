@@ -93,8 +93,12 @@ export function SuccessCell({ fraud, compact = false }) {
             <div className={`ord-sr is-new ${compact ? 'is-compact' : ''}`}>
                 <SuccessRing rate={null} size={compact ? 34 : 38} />
                 <div className="ord-sr-meta">
-                    <span className="ord-sr-verdict">{t('New customer')}</span>
-                    <span className="ord-sr-sub">{t('No history')}</span>
+                    <span className="ord-sr-verdict">{t(info.verdictKey || 'Not checked')}</span>
+                    <span className="ord-sr-sub">
+                        {info.orders > 0
+                            ? `${toLocaleDigits(`${info.delivered}/${info.orders}`)} ${t('del.')}`
+                            : t('No history')}
+                    </span>
                 </div>
             </div>
         );

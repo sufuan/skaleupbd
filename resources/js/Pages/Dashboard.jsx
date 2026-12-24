@@ -1701,21 +1701,46 @@ export default function Dashboard({
     const [view, setView] = useState('My Dashboard');
     const [refreshing, setRefreshing] = useState(false);
     const [clock, setClock] = useState('--:--:--');
+    const [dhakaHour, setDhakaHour] = useState(() => {
+        const h = Number(new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Asia/Dhaka',
+            hour: '2-digit',
+            hour12: false,
+        }).format(new Date()));
+        return Number.isFinite(h) ? (h % 24) : 12;
+    });
 
     useEffect(() => {
-        const updateClock = () => setClock(
-            new Intl.DateTimeFormat('en-US', {
+        const updateClock = () => {
+            const now = new Date();
+            setClock(
+                new Intl.DateTimeFormat('en-US', {
+                    timeZone: 'Asia/Dhaka',
+                    hour: 'numeric',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hour12: true,
+                }).format(now),
+            );
+            const h = Number(new Intl.DateTimeFormat('en-GB', {
                 timeZone: 'Asia/Dhaka',
-                hour: 'numeric',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: true,
-            }).format(new Date()),
-        );
+                hour: '2-digit',
+                hour12: false,
+            }).format(now));
+            if (Number.isFinite(h)) setDhakaHour(h % 24);
+        };
         updateClock();
         const id = setInterval(updateClock, 1000);
         return () => clearInterval(id);
     }, []);
+
+    const greetingTitle = dhakaHour >= 5 && dhakaHour < 12
+        ? t('Good morning')
+        : dhakaHour >= 12 && dhakaHour < 17
+            ? t('Good afternoon')
+            : dhakaHour >= 17 && dhakaHour < 20
+                ? t('Good evening')
+                : t('Good night');
 
     const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
     const safeFrom = my?.from || todayIso;
@@ -1878,7 +1903,7 @@ export default function Dashboard({
                                 <span aria-hidden="true">·</span>
                                 <span className="sdx-mono">{t('DHAKA')} {clock}</span>
                             </div>
-                            <h1 className="sdx-title">{t('Morning Command Desk')}</h1>
+                            <h1 className="sdx-title">{greetingTitle}</h1>
                         </div>
 
                         <div className="sdx-controls">
