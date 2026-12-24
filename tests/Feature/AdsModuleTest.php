@@ -156,8 +156,8 @@ class AdsModuleTest extends TestCase {
         $help = file_get_contents(resource_path('js/Pages/Ads/ConnectHelp.jsx'));
         $page = file_get_contents(resource_path('js/Pages/Settings/AdsSettingsPanel.jsx'));
         $this->assertStringContainsString('!isGoogle && <TikTokAdsHelp', $page);
-        foreach (['https://ads.tiktok.com/business/en/how-it-works',
-            'https://ads.tiktok.com/resources/help/article/create-tiktok-business-center',
+        foreach (['https://ads.tiktok.com/',
+            'https://business.tiktok.com/',
             'https://business-api.tiktok.com/portal/docs/marketing-api-authorization/v1.3',
             'https://www.youtube.com/watch?v=pR34FCQmFkU',
             'there is no token button inside Ads Manager'] as $needle) {

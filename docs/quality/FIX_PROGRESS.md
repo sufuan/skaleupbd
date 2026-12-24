@@ -14,7 +14,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] 0.3 Server Drift (read-only on simulation): inspect `git status`, `git stash list`, diffs of `public/dev-autofill.js`, `PhoneHost.jsx`, `AppLayout.jsx`, write `docs/quality/SERVER_DRIFT.md`
 - [x] 0.4a Fix `Q9-001` (`AiPhase3PipelineTest` concurrent cache lock)
 - [x] 0.4b Fix `Q9-002` (`/settings` 173 DB queries N+1)
-- [ ] 0.4c Fix `Q9-003` (`AdsAutoConnectTest:190` and `AdsModuleTest:154`)
+- [x] 0.4c Fix `Q9-003` (`AdsAutoConnectTest:190` and `AdsModuleTest:154`)
 - [ ] 0.4d Fix `Q0-001` (`orderHelpers.test.mjs:100`)
 - [ ] 0.5 Wave 0 characterization tests (order entry points, stock/points/invoices/refunds, concurrency-style, tenancy/permissions, zero-zernio)
 - [ ] Step 0 Gate: write `docs/quality/GATE_STEP_0.md`, tag `qa-step-0-done`, push, stop & report

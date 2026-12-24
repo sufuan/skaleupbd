@@ -187,13 +187,15 @@ class AdsAutoConnectTest extends TestCase {
         $this->assertSame(1, $d['untagged']['orders']);
         $this->assertSame(2, $d['attributed_orders']);
     }
-    public function test_pixel_deep_link_opens_the_website_tab(): void {
-        $p = $this->props('/settings?group=api&tab=website');
+    public function test_pixel_deep_link_opens_the_ads_tab(): void {
+        // Note 44 (Settings Refactor Step 2): Meta Pixel & all Ad connections
+        // live under Connect Accounts -> Ads (?group=api&tab=ads).
+        $p = $this->props('/settings?group=api&tab=ads');
         $this->assertSame('api', $p['group']);
-        $this->assertSame('website', $p['initialTab']);
+        $this->assertSame('ads', $p['initialTab']);
         foreach (['Meta.jsx', 'Platform.jsx'] as $f) {
             $src = file_get_contents(__DIR__ . '/../../resources/js/Pages/Ads/' . $f);
-            $this->assertStringContainsString('/settings?group=api&tab=website', $src);
+            $this->assertStringContainsString('/settings?group=api&tab=ads', $src);
             $this->assertStringNotContainsString('href="/settings?group=api"', $src);
         }
     }
