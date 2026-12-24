@@ -111,6 +111,9 @@ export default function Dashboard({
                                 <SlidersHorizontal size={14} aria-hidden="true" />
                                 <span>{t('Stock Reconciliation')}</span>
                             </button>
+                            <Link href="/purchases/create" className="sn-btn">
+                                {t('Buy from Supplier')}
+                            </Link>
                             <Link href="/inventory/products/create" className="sn-btn sn-btn-pri">
                                 {t('Add Product')}
                             </Link>

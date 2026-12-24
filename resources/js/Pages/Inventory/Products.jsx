@@ -571,6 +571,11 @@ export default function Products({
                             )}
                             <ModuleSettingsShortcut href="/settings?group=business" label="Inventory Settings" className="sn-btn" />
                             {canEdit && (
+                                <Link href="/purchases/create" className="sn-btn">
+                                    <span>{t('Buy from Supplier')}</span>
+                                </Link>
+                            )}
+                            {canEdit && (
                                 <Link href="/inventory/products/create" className="sn-btn sn-btn-pri">
                                     <Plus size={14} aria-hidden="true" />
                                     <span>{t('Add Product')}</span>
