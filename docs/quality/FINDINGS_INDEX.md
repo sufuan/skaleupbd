@@ -50,7 +50,7 @@
 | Q8-003 | `resources/js/lib/phone.js`-এ ৪টি `setInterval` বনাম ৩টি `clearInterval` (সম্ভাব্য টাইমার লিক) | bug | P2 | VERIFIED | S | LOW | Open |
 | Q8-004 | `storeRemoteImage` সহ ৬টি `Http::get/post($url)` কলের মধ্যে `InventoryController:943` আনগার্ডেড | security | P1 | VERIFIED | S | LOW | Open |
 | Q8-005 | **লাইভ পারফরম্যান্স/SEO:** `/` ও `/pricing`-এ ~৩৩৩–৩৪০টি অ্যাসেট রিকোয়েস্ট; `/inventory/*`, `/messages/*`, `/delivery/*`-এ পেজ-টাইটেল নেই; 403 পেজে `favicon.ico` 404 | performance | P2 | VERIFIED | S | LOW | Open |
-| Q9-001 | PHPUnit FAIL: `AiPhase3PipelineTest::test_per_conversation_cache_lock_prevents_concurrent_runs` (60.52s, `1 !== 0`) | bug | P1 | VERIFIED | M | MEDIUM | Open |
+| Q9-001 | PHPUnit FAIL: `AiPhase3PipelineTest::test_per_conversation_cache_lock_prevents_concurrent_runs` (60.52s, `1 !== 0`) | bug | P1 | VERIFIED | M | MEDIUM | FIXED (Step 0.4a) |
 | Q9-002 | PHPUnit FAIL: `Part2DeepScanFullCycleTest` — `/settings`-এ **১৭৩টি DB কোয়েরি** (সীমা `< 150`) | performance | P1 | VERIFIED | M | LOW | Open |
 | Q9-003 | PHPUnit FAIL (২টি স্টেল Ads টেস্ট): `AdsAutoConnectTest:190` ও `AdsModuleTest:154` | test-gap | P2 | VERIFIED | S | LOW | Open |
 

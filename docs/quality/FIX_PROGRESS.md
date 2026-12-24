@@ -12,7 +12,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [ ] 0.1 Ask owner in ONE message for server/env confirmation & decisions (a)-(f)
 - [x] 0.2 Baseline: tag `qa-baseline` / `qa-step-0-before`, run full PHPUnit, `npm run build`, JS tests, `ai:eval --validate`, write `docs/quality/BASELINE.md`
 - [x] 0.3 Server Drift (read-only on simulation): inspect `git status`, `git stash list`, diffs of `public/dev-autofill.js`, `PhoneHost.jsx`, `AppLayout.jsx`, write `docs/quality/SERVER_DRIFT.md`
-- [ ] 0.4a Fix `Q9-001` (`AiPhase3PipelineTest` concurrent cache lock)
+- [x] 0.4a Fix `Q9-001` (`AiPhase3PipelineTest` concurrent cache lock)
 - [ ] 0.4b Fix `Q9-002` (`/settings` 173 DB queries N+1)
 - [ ] 0.4c Fix `Q9-003` (`AdsAutoConnectTest:190` and `AdsModuleTest:154`)
 - [ ] 0.4d Fix `Q0-001` (`orderHelpers.test.mjs:100`)

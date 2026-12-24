@@ -312,6 +312,19 @@ class AiPhase3PipelineTest extends TestCase
         } finally {
             $lock->release();
         }
+
+        // On an async (non-sync) queue, lock contention still re-queues cleanly without running concurrently.
+        Queue::fake();
+        $lock2 = Cache::lock('ai-pipeline-conv-'.$conv->id, 60);
+        $this->assertTrue($lock2->acquire());
+        try {
+            $run2 = app(AiPipelineOrchestrator::class)->runForConversation($conv->id);
+            $this->assertNull($run2);
+            $this->assertSame(0, AiRun::where('conversation_id', $conv->id)->count());
+            Queue::assertPushed(RunAiPipelineJob::class);
+        } finally {
+            $lock2->release();
+        }
     }
 
     public function test_skip_reasons_are_recorded_in_ai_runs(): void

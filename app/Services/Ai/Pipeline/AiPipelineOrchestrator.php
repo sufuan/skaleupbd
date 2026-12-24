@@ -114,11 +114,15 @@ class AiPipelineOrchestrator
             if (! $lock->acquire()) {
                 // Another worker is currently finishing a turn on this conversation:
                 // re-queue once (deduplicated by ShouldBeUniqueUntilProcessing) so
-                // newly arrived messages are NEVER dropped!
-                try {
-                    RunAiPipelineJob::dispatch($conversationId, $triggerMessageId)
-                        ->delay(now()->addSeconds(3));
-                } catch (\Throwable) {
+                // newly arrived messages are NEVER dropped. Never self-dispatch on
+                // SyncQueue, which executes immediately in-stack and spins until
+                // the lock expires (Q9-001).
+                if (! (app('queue')->connection() instanceof \Illuminate\Queue\SyncQueue)) {
+                    try {
+                        RunAiPipelineJob::dispatch($conversationId, $triggerMessageId)
+                            ->delay(now()->addSeconds(3));
+                    } catch (\Throwable) {
+                    }
                 }
 
                 return null;
