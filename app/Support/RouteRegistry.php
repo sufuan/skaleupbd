@@ -344,6 +344,8 @@ class RouteRegistry
         'pos.lookup' => ['shop', 'orders', 'view'],
         'pos.orders.payments' => ['shop', 'orders', 'edit'],
         'pos.orders.return' => ['shop', 'orders', 'edit'],
+        'pos.orders.dueSms' => ['shop', 'orders', 'edit'],
+        'pos.orders.dueSmsBulk' => ['shop', 'orders', 'edit'],
         'orders.index' => ['shop', 'orders', 'view'],
         'orders.pos' => ['shop', 'orders', 'view'],
         'orders.create' => ['shop', 'orders', 'edit'],

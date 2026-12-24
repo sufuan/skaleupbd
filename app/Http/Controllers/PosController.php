@@ -4,12 +4,17 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\InsufficientTokensException;
 use App\Models\Customer;
+use App\Models\MessageTemplate;
 use App\Models\Order;
 use App\Models\PosPayment;
 use App\Models\Product;
 use App\Models\ProductCategory;
+use App\Models\SmsLog;
+use App\Services\AutomationService;
 use App\Services\PhoneNormalizer;
 use App\Services\PosService;
+use App\Services\SettingsService;
+use App\Services\SmsService;
 use App\Support\DhakaTime;
 use App\Support\ShopContext;
 use Illuminate\Http\JsonResponse;
@@ -337,6 +342,185 @@ class PosController extends Controller
         return $request->wantsJson()
             ? response()->json(['sale' => PosService::saleArray($order)])
             : back()->with('success', __('Due payment taken'));
+    }
+
+    /** Send a single POS due reminder SMS using the shop's editable pos_due_reminder template. */
+    public function sendDueSms(Request $request, Order $order): RedirectResponse|JsonResponse
+    {
+        $this->ownPos($request, $order);
+        $data = $request->validate([
+            'message' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $due = PosService::due($order);
+        if ($due <= 0 || in_array($order->status, ['Returned', 'Cancelled'], true)) {
+            return $this->failMsg($request, __('This POS order has no remaining due balance.'));
+        }
+        if (! PhoneNormalizer::isValid((string) $order->customer_phone)) {
+            return $this->failMsg($request, __('No valid customer mobile number is saved on this order.'));
+        }
+
+        $biz = (int) $order->business_id;
+        $body = $this->renderDueSmsBody($biz, $order, $data['message'] ?? null);
+        $log = app(SmsService::class)->send($biz, $order->customer_phone, $body, [
+            'type' => 'automation',
+            'key' => 'pos_due_reminder',
+            'label' => 'POS Due Reminder SMS',
+            'ref' => $order->invoice_no,
+        ], $order->customer_id);
+
+        if ($log->status === 'sent') {
+            $order->logActivity('sms', "POS Due Reminder SMS sent - \"{$body}\"", $request->user());
+
+            return $request->wantsJson()
+                ? response()->json(['ok' => true, 'invoice' => $order->invoice_no, 'status' => 'sent'])
+                : back()->with('success', __('Due reminder SMS sent for :invoice', ['invoice' => $order->invoice_no]));
+        }
+
+        $reason = match ($log->status) {
+            'skipped_dnd' => __('Customer is on the do-not-send list.'),
+            'skipped_cap' => __('SMS frequency limit reached for this customer.'),
+            default => $log->error ?: __('SMS could not be sent.'),
+        };
+        $order->logActivity('sms', "POS Due Reminder SMS not sent - {$reason}", $request->user());
+
+        return $this->failMsg($request, $reason);
+    }
+
+    /** Bulk POS due reminder SMS for standing due orders (with 24-hour duplicate protection). */
+    public function sendBulkDueSms(Request $request): RedirectResponse|JsonResponse
+    {
+        $biz = (int) ShopContext::id($request);
+        $data = $request->validate([
+            'ids' => ['sometimes', 'array', 'max:100'],
+            'ids.*' => ['integer'],
+            'message' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $query = Order::where('business_id', $biz)
+            ->where('source', 'POS')
+            ->where('status', 'Delivered')
+            ->whereRaw('grand_total > advance')
+            ->orderByDesc('id');
+
+        if (! empty($data['ids'])) {
+            $query->whereIn('id', $data['ids']);
+        }
+
+        $orders = $query->limit(100)->get();
+        if ($orders->isEmpty()) {
+            return $this->failMsg($request, __('No due POS orders found to remind.'));
+        }
+
+        $recentRefs = SmsLog::where('business_id', $biz)
+            ->where('source_key', 'pos_due_reminder')
+            ->where('status', 'sent')
+            ->where('created_at', '>=', now()->subHours(24))
+            ->pluck('ref')
+            ->filter()
+            ->all();
+        $recentLookup = array_flip($recentRefs);
+
+        $sms = app(SmsService::class);
+        $sent = 0;
+        $skippedRecent = 0;
+        $skippedPhone = 0;
+        $failed = 0;
+
+        foreach ($orders as $order) {
+            if (PosService::due($order) <= 0) {
+                continue;
+            }
+            if (isset($recentLookup[$order->invoice_no])) {
+                $skippedRecent++;
+                continue;
+            }
+            if (! PhoneNormalizer::isValid((string) $order->customer_phone)) {
+                $skippedPhone++;
+                continue;
+            }
+
+            $body = $this->renderDueSmsBody($biz, $order, $data['message'] ?? null);
+            $log = $sms->send($biz, $order->customer_phone, $body, [
+                'type' => 'automation',
+                'key' => 'pos_due_reminder',
+                'label' => 'POS Due Reminder SMS',
+                'ref' => $order->invoice_no,
+            ], $order->customer_id);
+
+            if ($log->status === 'sent') {
+                $sent++;
+                $recentLookup[$order->invoice_no] = true;
+                $order->logActivity('sms', "POS Due Reminder SMS sent (bulk) - \"{$body}\"", $request->user());
+            } else {
+                $failed++;
+            }
+        }
+
+        $summary = [
+            'sent' => $sent,
+            'skipped_recent' => $skippedRecent,
+            'skipped_phone' => $skippedPhone,
+            'failed' => $failed,
+        ];
+
+        if ($request->wantsJson()) {
+            return response()->json(['ok' => $sent > 0, ...$summary]);
+        }
+
+        if ($sent === 0) {
+            $msg = $skippedRecent > 0
+                ? __('All due customers were already reminded within the last 24 hours.')
+                : __('No due reminder SMS could be sent. Check customer phone numbers and SMS balance.');
+
+            return back()->with('error', $msg);
+        }
+
+        $parts = [__(':count due reminder SMS sent', ['count' => $sent])];
+        if ($skippedRecent > 0) {
+            $parts[] = __(':count already reminded in 24h', ['count' => $skippedRecent]);
+        }
+        if ($skippedPhone > 0) {
+            $parts[] = __(':count missing phone', ['count' => $skippedPhone]);
+        }
+        if ($failed > 0) {
+            $parts[] = __(':count failed', ['count' => $failed]);
+        }
+
+        return back()->with('success', implode(' · ', $parts));
+    }
+
+    private function renderDueSmsBody(int $biz, Order $order, ?string $customMessage = null): string
+    {
+        $template = trim((string) ($customMessage ?? ''));
+        if ($template === '') {
+            $saved = MessageTemplate::where('business_id', $biz)->where('key', 'pos_due_reminder')->value('body');
+            $template = trim((string) $saved) !== ''
+                ? (string) $saved
+                : AutomationService::DEFAULT_BODIES['pos_due_reminder'];
+        }
+        $settings = app(SettingsService::class);
+        $contact = $settings->shopContact($biz, 'mobile');
+        $due = PosService::due($order);
+
+        return strtr($template, [
+            '{name}' => $order->customer_name ?: 'Customer',
+            '{invoice}' => $order->invoice_no,
+            '{due}' => number_format($due, 0),
+            '{paid}' => number_format((float) $order->advance, 0),
+            '{total}' => number_format((float) $order->grand_total, 0),
+            '{amount}' => number_format($due, 0),
+            '{shop}' => $settings->shopName($biz) ?: 'Scalenow Bd',
+            '{phone}' => $contact,
+            '{number}' => $contact,
+        ]);
+    }
+
+    private function failMsg(Request $request, string $message): RedirectResponse|JsonResponse
+    {
+        return $request->wantsJson()
+            ? response()->json(['ok' => false, 'message' => $message], 422)
+            : back()->with('error', $message);
     }
 
     public function returnSale(Request $request, Order $order): RedirectResponse|JsonResponse

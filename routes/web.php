@@ -219,6 +219,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/pos', [\App\Http\Controllers\PosController::class, 'store'])->name('pos.store');
     Route::get('/pos/customer', [\App\Http\Controllers\PosController::class, 'customer'])->name('pos.customer');
     Route::get('/pos/lookup', [\App\Http\Controllers\PosController::class, 'lookup'])->name('pos.lookup');
+    Route::post('/pos/orders/due-sms/bulk', [\App\Http\Controllers\PosController::class, 'sendBulkDueSms'])->name('pos.orders.dueSmsBulk');
+    Route::post('/pos/orders/{order}/due-sms', [\App\Http\Controllers\PosController::class, 'sendDueSms'])->name('pos.orders.dueSms');
     Route::post('/pos/orders/{order}/payments', [\App\Http\Controllers\PosController::class, 'collectDue'])->name('pos.orders.payments');
     Route::post('/pos/orders/{order}/return', [\App\Http\Controllers\PosController::class, 'returnSale'])->name('pos.orders.return');
     Route::get('/orders/autocall', [OrderToolsController::class, 'autocall'])->name('orders.autocall');

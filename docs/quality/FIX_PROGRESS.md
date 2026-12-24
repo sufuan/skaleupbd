@@ -40,7 +40,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 ## Module 4: POS (Active — Local Only; Module 3 Call Center deferred per owner)
 - [x] M4.0 Record Module 4 checklist & tag `qa-module-4-before`
 - [x] M4.1 Add editable `pos_due_reminder` default Bangla SMS template in Settings -> Templates, BusinessProvisioner & AutomationService
-- [ ] M4.2 Add single (`POST /pos/orders/{order}/due-sms`) & bulk (`POST /pos/orders/due-sms/bulk`) POS Due Reminder SMS endpoints with 24h duplicate guard, tenancy, and `UserError` hardening
+- [x] M4.2 Add single (`POST /pos/orders/{order}/due-sms`) & bulk (`POST /pos/orders/due-sms/bulk`) POS Due Reminder SMS endpoints with 24h duplicate guard, tenancy, and `UserError` hardening
 - [ ] M4.3 Upgrade POS Counter (`/pos`) to 3 explicit payment options (Full Paid, Partially Paid, Unpaid) with refined shadcn `#411550` UI & JS unit tests
 - [ ] M4.4 Upgrade POS Orders (`/orders/pos`) with Full Paid / Partially Paid / Unpaid badges, per-row Send Due SMS button, and bulk Send SMS to All Due modal
 - [ ] M4.5 Full Module 4 POS CRUD, payment modes, due collection, return/exchange, and SMS reminder tests (3 contexts)

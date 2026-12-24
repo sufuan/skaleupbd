@@ -366,6 +366,12 @@ class OrderController extends Controller
             if ($statusFilter === 'due') {
                 // A cancelled/returned sale owes nothing at the counter.
                 $q->where('status', 'Delivered')->whereRaw('grand_total > advance');
+            } elseif ($statusFilter === 'full_paid') {
+                $q->where('status', 'Delivered')->whereRaw('advance >= grand_total');
+            } elseif ($statusFilter === 'partially_paid') {
+                $q->where('status', 'Delivered')->whereRaw('advance > 0 AND grand_total > advance');
+            } elseif ($statusFilter === 'unpaid') {
+                $q->where('status', 'Delivered')->whereRaw('advance <= 0 AND grand_total > 0');
             } elseif ($statusFilter === 'Exchanged') {
                 $q->whereIn('id', \App\Models\PosReturn::where('type', 'exchange')->select('order_id'));
             } elseif ($statusFilter !== '') {
@@ -431,6 +437,12 @@ class OrderController extends Controller
         $summary['nagad_sales'] = round((float) ($byMethod['Nagad'] ?? 0), 2);
         $summary['total_due'] = round((float) (clone $base)->where('status', 'Delivered')
             ->whereRaw('grand_total > advance')->sum(\Illuminate\Support\Facades\DB::raw('grand_total - advance')), 2);
+        $summary['due_orders_count'] = (clone $base)->where('status', 'Delivered')
+            ->whereRaw('grand_total > advance')->count();
+        $summary['partially_paid_count'] = (clone $base)->where('status', 'Delivered')
+            ->whereRaw('advance > 0 AND grand_total > advance')->count();
+        $summary['unpaid_count'] = (clone $base)->where('status', 'Delivered')
+            ->whereRaw('advance <= 0 AND grand_total > 0')->count();
         $summary['refunds_today'] = round($refundsToday, 2);
 
         $page = $filtered()->with('items')->latest()->paginate($perPage)->withQueryString();
@@ -444,31 +456,34 @@ class OrderController extends Controller
             : [];
 
         return Inertia::render('Orders/PosIndex', [
-            'rows' => collect($page->items())->map(fn ($o) => [
-                'id' => $o->id,
-                'invoice' => $o->invoice,
-                'when' => DhakaTime::fmt($o->created_at, 'd M Y, h:i A'),
-                'customer' => $o->customer_name,
-                'phone' => $o->customer_phone,
-                'items' => $o->items->filter(fn ($i) => (int) $i->qty > 0)->map(fn ($i) => $i->name . ' x' . (int) $i->qty)->implode(', '),
-                'total' => (float) $o->grand_total,
-                'paid' => (float) $o->advance,
-                'due' => \App\Services\PosService::due($o),
-                'payment_method' => $o->payment_method,
-                // Split lines + who took the sale: the badge and the
-                // staff search the redesign already draws.
-                // Grouped by method: a due collected later in cash is
-                // still one cash sale, not a "Split" badge.
-                'payments' => ($posPayments[$o->id] ?? collect())->groupBy('method')
-                    ->map(fn ($lines, $m) => ['method' => $m, 'amount' => round((float) $lines->sum('amount'), 2),
-                        'reference' => $lines->pluck('reference')->filter()->implode(', ') ?: null])
-                    ->values()->all(),
-                // The row's Return & Exchange button opens the modal on
-                // these lines; without them it invented a fake line.
-                'items_detail' => \App\Services\PosService::saleArray($o)['items_detail'],
-                'staff_name' => $o->taken_by,
-                'status' => in_array($o->id, $exchangedIds, true) ? 'Exchanged' : $o->status,
-            ]),
+            'rows' => collect($page->items())->map(function ($o) use ($posPayments, $exchangedIds) {
+                $due = \App\Services\PosService::due($o);
+                $paid = (float) $o->advance;
+                $payStatus = $due <= 0.005 ? 'full_paid' : ($paid > 0.005 ? 'partially_paid' : 'unpaid');
+
+                return [
+                    'id' => $o->id,
+                    'invoice' => $o->invoice,
+                    'when' => DhakaTime::fmt($o->created_at, 'd M Y, h:i A'),
+                    'customer' => $o->customer_name,
+                    'phone' => $o->customer_phone,
+                    'items' => $o->items->filter(fn ($i) => (int) $i->qty > 0)->map(fn ($i) => $i->name . ' x' . (int) $i->qty)->implode(', '),
+                    'total' => (float) $o->grand_total,
+                    'paid' => $paid,
+                    'due' => $due,
+                    'payment_status' => $payStatus,
+                    'payment_method' => $o->payment_method,
+                    'payments' => ($posPayments[$o->id] ?? collect())->groupBy('method')
+                        ->map(fn ($lines, $m) => ['method' => $m, 'amount' => round((float) $lines->sum('amount'), 2),
+                            'reference' => $lines->pluck('reference')->filter()->implode(', ') ?: null])
+                        ->values()->all(),
+                    'items_detail' => \App\Services\PosService::saleArray($o)['items_detail'],
+                    'staff_name' => $o->taken_by,
+                    'status' => in_array($o->id, $exchangedIds, true) ? 'Exchanged' : $o->status,
+                ];
+            }),
+            'dueSmsTemplate' => (string) (MessageTemplate::where('business_id', $biz)->where('key', 'pos_due_reminder')->value('body')
+                ?: \App\Services\AutomationService::DEFAULT_BODIES['pos_due_reminder']),
             'summary' => $summary,
             // Exchange/return and due collection on this page need the
             // shop's real catalogue and the real till methods.
