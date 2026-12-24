@@ -10,10 +10,11 @@ class NotificationController extends Controller
 {
     public function markRead(Request $request, AppNotification $notification): RedirectResponse
     {
+        $viewAsBiz = \App\Support\ShopContext::viewingAs($request);
         // Only a notification the signed-in user is allowed to see can
         // be marked. Anything else is a silent no-op, so another shop's
         // rows are never mutated and their ids never confirmed.
-        if (AppNotification::visibleTo($request->user())->whereKey($notification->id)->exists()) {
+        if (AppNotification::visibleTo($request->user(), $viewAsBiz)->whereKey($notification->id)->exists()) {
             $notification->forceFill(['read_at' => now()])->save();
         }
 
@@ -22,7 +23,8 @@ class NotificationController extends Controller
 
     public function markAllRead(Request $request): RedirectResponse
     {
-        AppNotification::visibleTo($request->user())
+        $viewAsBiz = \App\Support\ShopContext::viewingAs($request);
+        AppNotification::visibleTo($request->user(), $viewAsBiz)
             ->whereNull('read_at')
             ->update(['read_at' => now()]);
 

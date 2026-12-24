@@ -428,6 +428,13 @@ export default function AppLayout({ children }) {
     });
     const [toast, setToast] = useState(null);
     const [liveCounts, setLiveCounts] = useState(null);
+    useEffect(() => {
+        if (!props.sidebarCounts) return;
+        setLiveCounts({
+            ...props.sidebarCounts,
+            notifications_unread: props.notifications?.unread ?? props.sidebarCounts.notifications_unread ?? 0,
+        });
+    }, [props.sidebarCounts, props.notifications?.unread]);
     const counts = {
         orders_list: liveCounts?.orders_list ?? props.sidebarCounts?.orders_list ?? 0,
         delivery_ready: liveCounts?.delivery_ready ?? props.sidebarCounts?.delivery_ready ?? 0,
@@ -633,6 +640,9 @@ export default function AppLayout({ children }) {
     // Badge clearing watermark POST
     const seenPosted = useRef({});
     useEffect(() => {
+        seenPosted.current = {};
+    }, [current]);
+    useEffect(() => {
         const kids = [];
         navGroups.forEach((g) => g.items.forEach((it) => (it.children || []).forEach((c) => {
             if (c && typeof c === 'object' && c.href) kids.push(c);
@@ -643,7 +653,11 @@ export default function AppLayout({ children }) {
         if (!match?.badgeKey || !WATERMARKED_KEYS.includes(match.badgeKey)) return;
         const key = match.badgeKey;
         const value = Number(counts[key] ?? 0);
-        if (value <= 0 || seenPosted.current[key] === value) return;
+        if (value <= 0) {
+            seenPosted.current[key] = 0;
+            return;
+        }
+        if (seenPosted.current[key] === value) return;
         seenPosted.current[key] = value;
         (async () => {
             try {

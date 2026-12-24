@@ -509,9 +509,13 @@ class StorefrontPublicController extends Controller
         }
 
         if (! $isDuplicate) {
-            AppNotification::create(['business_id' => $order->business_id, 'kind' => 'order', 'title' => "New order {$order->invoice_no}",
-                'body' => "{$order->customer_name} · ৳".number_format((float) $order->grand_total)." · Storefront",
-                'link' => "/orders/{$order->id}"]);
+            AppNotification::firstOrCreate(
+                ['business_id' => $order->business_id, 'kind' => 'order', 'link' => "/orders/{$order->id}"],
+                [
+                    'title' => "New order {$order->invoice_no}",
+                    'body' => "{$order->customer_name} · ৳".number_format((float) $order->grand_total).' · Storefront',
+                ]
+            );
             if ($pageId) {
                 $this->svc->bumpDailyStat($pageId, 'orders');
             }

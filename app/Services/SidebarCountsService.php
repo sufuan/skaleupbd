@@ -96,7 +96,12 @@ class SidebarCountsService
                 ? $this->afterWatermark(Order::where('business_id', $biz)->where('status', 'Processing'), $seen['delivery_ready'] ?? null, 'updated_at')->count()
                 : 0,
             'notifications_unread' => $user && Schema::hasTable('app_notifications') && Schema::hasColumn('app_notifications', 'business_id')
-                ? AppNotification::visibleTo($user)->whereNull('read_at')->count()
+                ? AppNotification::visibleTo(
+                    $user,
+                    ($user->is_platform_admin && $bizOverride && ! \App\Support\ShopContext::isAdminShop((int) $bizOverride))
+                        ? (int) $bizOverride
+                        : null
+                )->whereNull('read_at')->count()
                 : 0,
             // ONE shared definition (Inbox Phase 1): count of distinct
             // conversations that have unread customer messages (unread_count > 0).

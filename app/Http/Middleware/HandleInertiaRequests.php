@@ -55,11 +55,15 @@ class HandleInertiaRequests extends Middleware
             ? (json_decode(file_get_contents($langPath), true) ?: [])
             : [];
 
+        $viewState = $request->user() ? \App\Support\ShopContext::viewState($request) : null;
+        $contextBiz = $request->user() ? \App\Support\ShopContext::id($request) : 0;
+        $viewAsBizId = $viewState['business_id'] ?? null;
+
         $notifications = ['items' => [], 'unread' => 0];
         if ($request->user() && Schema::hasTable('app_notifications') && Schema::hasColumn('app_notifications', 'business_id')) {
             // Tenant-scoped (G3): a user only ever receives their own
-            // shop's notifications (platform rows for platform admins).
-            $items = AppNotification::visibleTo($request->user())->latest()->limit(8)->get();
+            // shop's notifications (viewed shop in view-as, platform rows for platform admins).
+            $items = AppNotification::visibleTo($request->user(), $viewAsBizId)->latest()->limit(8)->get();
             $notifications = [
                 'items' => $items->map(fn ($n) => [
                     'id' => $n->id,
@@ -70,18 +74,9 @@ class HandleInertiaRequests extends Middleware
                     'read' => $n->read_at !== null,
                     'time' => $n->created_at?->diffForHumans(),
                 ])->all(),
-                'unread' => AppNotification::visibleTo($request->user())->whereNull('read_at')->count(),
+                'unread' => AppNotification::visibleTo($request->user(), $viewAsBizId)->whereNull('read_at')->count(),
             ];
         }
-
-        // ধাপ ৩: the shell's context. 'platform' = a platform admin
-        // acting as the platform (NOT viewing a shop); 'shop' =
-        // everyone else, including an admin inside view-as-seller.
-        // The workspace business resolves through ShopContext: the
-        // viewed shop in view mode, the user's own shop otherwise -
-        // the banner (viewAs prop below) is what marks the difference.
-        $viewState = $request->user() ? \App\Support\ShopContext::viewState($request) : null;
-        $contextBiz = $request->user() ? \App\Support\ShopContext::id($request) : 0;
 
         return [
             ...parent::share($request),

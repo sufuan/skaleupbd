@@ -328,6 +328,23 @@ class OrderService
             $order->logActivity('system', $verdictText, $actor);
 
             $fresh = $order->fresh(['items']);
+            if ($fresh->source !== 'POS' && ! $fresh->is_history) {
+                try {
+                    \App\Models\AppNotification::firstOrCreate(
+                        ['business_id' => $businessId, 'kind' => 'order', 'link' => "/orders/{$fresh->id}"],
+                        [
+                            'title' => "New order {$fresh->invoice_no}",
+                            'body' => "{$fresh->customer_name} · ৳".number_format((float) $fresh->grand_total),
+                        ]
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('order.create.notification_failed', [
+                        'business_id' => $businessId,
+                        'order_id' => $fresh->id,
+                        'exception' => $e::class,
+                    ]);
+                }
+            }
             app(\App\Services\FinanceService::class)->syncOrderAdvance($fresh, $actor);
             if ($check['network_pending'] ?? false) {
                 // Queued on the database connection inside this transaction,

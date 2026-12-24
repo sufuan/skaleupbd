@@ -912,8 +912,10 @@ class OrderController extends Controller
             $order->logHistory('Pending', 'Processing', $request->user(), 'Created as approved');
         }
 
-        AppNotification::create(['business_id' => $order->business_id, 'kind' => 'order', 'title' => "New order {$order->invoice_no}",
-            'body' => "{$order->customer_name} · ৳".number_format((float) $order->grand_total), 'link' => "/orders/{$order->id}"]);
+        AppNotification::firstOrCreate(
+            ['business_id' => $order->business_id, 'kind' => 'order', 'link' => "/orders/{$order->id}"],
+            ['title' => "New order {$order->invoice_no}", 'body' => "{$order->customer_name} · ৳".number_format((float) $order->grand_total)]
+        );
 
         return redirect()->route('orders.show', $order)->with('success', __('Order :invoice created', ['invoice' => $order->invoice_no]));
     }

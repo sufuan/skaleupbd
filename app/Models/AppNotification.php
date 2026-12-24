@@ -24,12 +24,17 @@ class AppNotification extends Model
      * The one tenancy rule for the notification stream, used by the
      * shared props, the sidebar counts and the mark-read endpoints:
      * a shop user sees only their own shop's rows; a platform admin
-     * sees only platform rows (business_id NULL), never a shop's rows;
+     * inside view-as-seller sees the viewed shop's rows; a platform admin
+     * outside view-as sees only platform rows (business_id NULL);
      * anyone else (no shop, not a platform admin) sees nothing.
      */
-    public function scopeVisibleTo(Builder $query, ?User $user): Builder
+    public function scopeVisibleTo(Builder $query, ?User $user, ?int $viewAsBusinessId = null): Builder
     {
         if ($user?->is_platform_admin) {
+            if ($viewAsBusinessId !== null && $viewAsBusinessId > 0) {
+                return $query->where('business_id', $viewAsBusinessId);
+            }
+
             return $query->whereNull('business_id');
         }
 
