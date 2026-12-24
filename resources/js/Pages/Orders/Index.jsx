@@ -58,6 +58,14 @@ const ALL_STATUS_OPTIONS = [
     'Lost',
 ];
 
+const BULK_STATUS_OPTIONS = [
+    'Processing',
+    'Shipped',
+    'Delivered',
+    'Returned',
+    'Cancelled',
+];
+
 function autoCallInfo(val) {
     const raw = String(val || '').trim();
     const s = raw.toLowerCase();
@@ -616,7 +624,13 @@ export default function Index({
                                 type="search"
                                 className="sn-input ord-search-inp"
                                 value={search}
-                                onChange={(e) => setSearch(e.target.value)}
+                                onChange={(e) => {
+                                    const next = e.target.value;
+                                    setSearch(next);
+                                    if (next === '' && String(filters.search || '').trim() !== '') {
+                                        navigate({ search: '', page: 1 });
+                                    }
+                                }}
                                 placeholder={t('Search invoice, phone, customer, address, tracking ID...')}
                                 aria-label={t('Search orders')}
                             />
@@ -678,7 +692,7 @@ export default function Index({
                                 </button>
                             );
                         })}
-                        {pbx && pbx.configured === false && (
+                        {pbx && pbx.has_pack !== false && pbx.configured === false && (
                             <Link
                                 href="/call-center/setup"
                                 className="ord-pbx-chip"
@@ -705,7 +719,7 @@ export default function Index({
                             onChange={(e) => setBulkStatus(e.target.value)}
                         >
                             <option value="">{t('Change status to...')}</option>
-                            {ALL_STATUS_OPTIONS.map((st) => (
+                            {BULK_STATUS_OPTIONS.map((st) => (
                                 <option key={st} value={st}>
                                     {t(st)}
                                 </option>

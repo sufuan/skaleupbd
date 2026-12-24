@@ -226,9 +226,13 @@ class OrderController extends Controller
         // home. Visibility only - no money/report query reads this.
         $hasArchive = \Illuminate\Support\Facades\Schema::hasColumn('orders', 'archived_at');
         $live = $hasArchive ? (clone $base)->whereNull('archived_at') : clone $base;
-        $counts = ['All' => (clone $live)->count()];
+        $statusCounts = (clone $live)
+            ->selectRaw('status, count(*) as c')
+            ->groupBy('status')
+            ->pluck('c', 'status');
+        $counts = ['All' => (int) $statusCounts->sum()];
         foreach (array_merge(Order::STATUSES, Order::EXTRA_STATUSES) as $s) {
-            $counts[$s] = (clone $live)->where('status', $s)->count();
+            $counts[$s] = (int) ($statusCounts[$s] ?? 0);
         }
         $counts['Archived'] = $hasArchive ? (clone $base)->whereNotNull('archived_at')->count() : 0;
 
@@ -301,7 +305,11 @@ class OrderController extends Controller
             'rows' => $rows,
             'courierMethods' => \App\Models\CourierMethod::optionsFor($biz),
             'unconnectedCouriers' => \App\Models\CourierMethod::unconnectedImplemented($biz),
-            'pbx' => ['configured' => CallCenterController::pbxConfigured($this->settings, $biz)],
+            'pbx' => [
+                'configured' => CallCenterController::pbxConfigured($this->settings, $biz),
+                'has_pack' => $request->user()->isPlatformAdmin()
+                    || app(\App\Services\PlanFeatureService::class)->businessHas($biz, 'call_center'),
+            ],
             'counts' => $counts,
             'filters' => ['status' => $status, 'search' => $search, 'per_page' => $perPage,
                 'call' => (string) $request->query('call', ''),

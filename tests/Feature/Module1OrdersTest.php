@@ -163,8 +163,11 @@ class Module1OrdersTest extends TestCase
             ->assertRedirect(route('orders.index', ['status' => 'Pending']));
         $this->actingAs($admin)->get('/orders/dashboard')
             ->assertRedirect(route('orders.index'));
-        $this->actingAs($admin)->withSession(['view_as_business_id' => $shop->id])
-            ->get('/orders/dashboard?status=Processing')
+        $this->actingAs($admin)->withSession([
+            \App\Support\ShopContext::SESSION_BUSINESS => $shop->id,
+            \App\Support\ShopContext::SESSION_ADMIN => $admin->id,
+            \App\Support\ShopContext::SESSION_STARTED => now()->timestamp,
+        ])->get('/orders/dashboard?status=Processing')
             ->assertRedirect(route('orders.index', ['status' => 'Processing']));
     }
 
@@ -199,5 +202,45 @@ class Module1OrdersTest extends TestCase
         $this->assertStringContainsString('*******5678', $logged['context']['message']);
         $this->assertSame('*******5678', $logged['context']['meta']['customer_phone']);
         $this->assertSame('[REDACTED]', $logged['context']['meta']['api_token']);
+    }
+
+    // ---------------------------------------------------------------- M1.4 Order List table counts & PBX pack gate
+
+    public function test_order_list_grouped_counts_and_pbx_pack_flag_across_three_contexts(): void
+    {
+        [$shopNoPack, $sellerNoPack] = $this->makeShop('No Pack Shop', 'NP', []);
+        [$shopWithPack, $sellerWithPack] = $this->makeShop('With Pack Shop', 'WP', ['call_center']);
+        $admin = User::factory()->platformAdmin()->create();
+
+        // Seed orders in shopNoPack across statuses + archived + POS (excluded from Order List)
+        Order::create(['business_id' => $shopNoPack->id, 'invoice_no' => 'NP1', 'customer_name' => 'A', 'customer_phone' => '01710000001', 'status' => 'Pending', 'source' => 'FB', 'subtotal' => 500, 'grand_total' => 500]);
+        Order::create(['business_id' => $shopNoPack->id, 'invoice_no' => 'NP2', 'customer_name' => 'B', 'customer_phone' => '01710000002', 'status' => 'Processing', 'source' => 'WEB', 'subtotal' => 600, 'grand_total' => 600]);
+        Order::create(['business_id' => $shopNoPack->id, 'invoice_no' => 'NP3', 'customer_name' => 'C', 'customer_phone' => '01710000003', 'status' => 'Delivered', 'source' => 'FB', 'subtotal' => 700, 'grand_total' => 700, 'archived_at' => now()]);
+        Order::create(['business_id' => $shopNoPack->id, 'invoice_no' => 'NP4', 'customer_name' => 'D', 'customer_phone' => '01710000004', 'status' => 'Delivered', 'source' => 'POS', 'subtotal' => 800, 'grand_total' => 800]);
+        // Cross-tenant order in another shop must never leak into shopNoPack counts
+        Order::create(['business_id' => $shopWithPack->id, 'invoice_no' => 'WP1', 'customer_name' => 'E', 'customer_phone' => '01710000005', 'status' => 'Pending', 'source' => 'FB', 'subtotal' => 900, 'grand_total' => 900]);
+
+        $resNoPack = $this->actingAs($sellerNoPack)->get('/orders')->assertOk();
+        $propsNoPack = $resNoPack->viewData('page')['props'];
+        $this->assertSame(2, $propsNoPack['counts']['All']);
+        $this->assertSame(1, $propsNoPack['counts']['Pending']);
+        $this->assertSame(1, $propsNoPack['counts']['Processing']);
+        $this->assertSame(0, $propsNoPack['counts']['Delivered']);
+        $this->assertSame(1, $propsNoPack['counts']['Archived']);
+        $this->assertFalse($propsNoPack['pbx']['has_pack'], 'Seller without Call Center pack must not see Connect PBX 403 link');
+
+        $resWithPack = $this->actingAs($sellerWithPack)->get('/orders')->assertOk();
+        $this->assertTrue($resWithPack->viewData('page')['props']['pbx']['has_pack']);
+
+        $resAdmin = $this->actingAs($admin)->get('/orders')->assertOk();
+        $this->assertTrue($resAdmin->viewData('page')['props']['pbx']['has_pack']);
+
+        $resViewAs = $this->actingAs($admin)->withSession([
+            \App\Support\ShopContext::SESSION_BUSINESS => $shopNoPack->id,
+            \App\Support\ShopContext::SESSION_ADMIN => $admin->id,
+            \App\Support\ShopContext::SESSION_STARTED => now()->timestamp,
+        ])->get('/orders')->assertOk();
+        $this->assertTrue($resViewAs->viewData('page')['props']['pbx']['has_pack']);
+        $this->assertSame(2, $resViewAs->viewData('page')['props']['counts']['All']);
     }
 }

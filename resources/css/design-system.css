@@ -3679,7 +3679,9 @@ table.ord-list-tbl thead th:last-child {
   position: sticky;
   right: 0;
   z-index: 3;
+  min-width: 118px;
   border-left: 1px solid var(--line);
+  box-shadow: -6px 0 10px -8px rgba(15, 23, 42, 0.14);
   text-align: right;
 }
 table.ord-tbl tbody td,
@@ -3703,7 +3705,9 @@ table.ord-list-tbl tbody td:last-child {
   position: sticky;
   right: 0;
   z-index: 1;
+  min-width: 118px;
   border-left: 1px solid var(--line);
+  box-shadow: -6px 0 10px -8px rgba(15, 23, 42, 0.14);
   text-align: right;
   white-space: nowrap;
 }
@@ -3965,7 +3969,7 @@ table.ord-list-tbl tbody tr:last-child td {
   justify-content: flex-end;
   gap: 3px;
   flex-wrap: wrap;
-  max-width: 116px;
+  max-width: 132px;
   margin-left: auto;
 }
 .ord-act-btn {
