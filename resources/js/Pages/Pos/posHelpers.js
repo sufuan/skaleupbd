@@ -211,8 +211,31 @@ export function normalizePosCategories(products = [], explicitCategories = []) {
     });
 }
 
+function buildProductSearchHaystack(p) {
+    const parts = [
+        p.name,
+        p.sku,
+        p.barcode,
+        p.category_name,
+        p.category,
+        p.brand,
+        p.aliases,
+        Array.isArray(p.tags) ? p.tags.join(' ') : p.tags,
+        p.short_description,
+    ];
+    const variants = Array.isArray(p.variants) ? p.variants : [];
+    for (const v of variants) {
+        parts.push(v.name, v.sku, v.barcode);
+    }
+    return parts
+        .filter((x) => x !== null && x !== undefined && String(x).trim() !== '')
+        .join(' ')
+        .toLowerCase();
+}
+
 export function filterPosProducts(products = [], { query = '', tab = 'all', category = 'all' } = {}) {
     const q = String(query || '').trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
     const cat = category === null || category === undefined || category === '' ? 'all' : String(category);
 
     return products.filter((p) => {
@@ -227,20 +250,121 @@ export function filterPosProducts(products = [], { query = '', tab = 'all', cate
         if (tab === 'low_stock' && !stock.low) return false;
         if (tab === 'out_of_stock' && stock.inStock) return false;
         if (tab === 'variants' && !stock.hasVariants) return false;
-        if (!q) return true;
+        if (tokens.length === 0) return true;
 
-        if ((p.name || '').toLowerCase().includes(q)) return true;
-        if (String(p.sku ?? '').toLowerCase().includes(q)) return true;
-        if (String(p.barcode ?? '').toLowerCase().includes(q)) return true;
-        if (String(p.category_name || p.category || '').toLowerCase().includes(q)) return true;
-        const variants = Array.isArray(p.variants) ? p.variants : [];
-        return variants.some(
-            (v) =>
-                (v.name || '').toLowerCase().includes(q) ||
-                String(v.sku ?? '').toLowerCase().includes(q) ||
-                String(v.barcode ?? '').toLowerCase().includes(q),
-        );
+        const haystack = buildProductSearchHaystack(p);
+        return tokens.every((tok) => haystack.includes(tok));
     });
+}
+
+/**
+ * Smart product suggestions for POS sellers with or without a barcode scanner.
+ * - Empty query: suggests top in-stock (featured first) products for 1-click add.
+ * - Non-empty query: ranks across barcode, SKU, name, tags/aliases, brand, category, variants & description.
+ */
+export function suggestPosProducts(products = [], rawQuery = '', limit = 6) {
+    const list = Array.isArray(products) ? products : [];
+    if (list.length === 0) return [];
+
+    const q = String(rawQuery || '').trim().toLowerCase();
+    if (!q) {
+        return list
+            .map((p) => {
+                const stock = getProductSummaryStock(p);
+                return { product: p, variant: null, stock, score: (stock.inStock ? 50 : 0) + (p.featured ? 20 : 0) + Math.min(stock.qty, 20) };
+            })
+            .filter((item) => item.stock.inStock)
+            .sort((a, b) => b.score - a.score || String(a.product.name || '').localeCompare(String(b.product.name || '')))
+            .slice(0, limit)
+            .map(({ product, variant, stock }) => ({
+                product,
+                variant,
+                inStock: stock.inStock,
+                stockQty: stock.qty,
+                stockKnown: stock.known,
+                matchTag: product.category || product.sku || '',
+            }));
+    }
+
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const scored = [];
+
+    for (const p of list) {
+        const haystack = buildProductSearchHaystack(p);
+        if (!tokens.every((tok) => haystack.includes(tok))) continue;
+
+        const stock = getProductSummaryStock(p);
+        const nameL = String(p.name || '').toLowerCase();
+        const skuL = String(p.sku || '').toLowerCase();
+        const bcL = String(p.barcode || '').toLowerCase();
+        const aliasesL = String(p.aliases || (Array.isArray(p.tags) ? p.tags.join(', ') : p.tags) || '').toLowerCase();
+        const catL = String(p.category_name || p.category || '').toLowerCase();
+        const brandL = String(p.brand || '').toLowerCase();
+        const variants = Array.isArray(p.variants) ? p.variants : [];
+
+        let score = 40;
+        let matchedVariant = null;
+        let matchTag = '';
+
+        const exactVariant = variants.find(
+            (v) =>
+                String(v.barcode || '').toLowerCase() === q ||
+                String(v.sku || '').toLowerCase() === q,
+        );
+        if (bcL === q || skuL === q) {
+            score = 130;
+            matchTag = bcL === q ? 'Barcode' : 'SKU';
+        } else if (exactVariant) {
+            score = 125;
+            matchedVariant = exactVariant;
+            matchTag = exactVariant.sku || exactVariant.name || 'Variant';
+        } else if (nameL === q) {
+            score = 115;
+            matchTag = p.sku || p.category || '';
+        } else if (nameL.startsWith(q)) {
+            score = 100;
+            matchTag = p.sku || p.category || '';
+        } else if (skuL.includes(q) || bcL.includes(q)) {
+            score = 92;
+            matchTag = p.sku || p.barcode || '';
+        } else if (nameL.includes(q)) {
+            score = 85;
+            matchTag = p.category || p.sku || '';
+        } else if (aliasesL.includes(q) || tokens.some((tok) => aliasesL.includes(tok))) {
+            score = 78;
+            matchTag = p.aliases ? String(p.aliases).split(',')[0].trim() : 'Tag';
+        } else if (catL.includes(q) || brandL.includes(q)) {
+            score = 68;
+            matchTag = p.category || p.brand || '';
+        } else {
+            const partialVar = variants.find(
+                (v) =>
+                    String(v.name || '').toLowerCase().includes(q) ||
+                    String(v.sku || '').toLowerCase().includes(q),
+            );
+            if (partialVar) {
+                score = 72;
+                matchedVariant = partialVar;
+                matchTag = partialVar.name || partialVar.sku || '';
+            }
+        }
+
+        if (stock.inStock) score += 15;
+        if (p.featured) score += 3;
+
+        scored.push({
+            product: p,
+            variant: matchedVariant,
+            inStock: stock.inStock,
+            stockQty: stock.qty,
+            stockKnown: stock.known,
+            matchTag: matchTag || p.category || p.sku || '',
+            score,
+        });
+    }
+
+    scored.sort((a, b) => b.score - a.score || String(a.product.name || '').localeCompare(String(b.product.name || '')));
+    return scored.slice(0, limit);
 }
 
 export function normalizeBdPhone(raw = '') {

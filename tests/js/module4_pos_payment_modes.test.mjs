@@ -4,6 +4,8 @@ import {
     canCompletePosSale,
     classifyPosPaymentStatus,
     computePosPaymentState,
+    filterPosProducts,
+    suggestPosProducts,
 } from '../../resources/js/Pages/Pos/posHelpers.js';
 
 test('POS payment modes: Full Paid requires full amount and computes change', () => {
@@ -72,4 +74,68 @@ test('classifyPosPaymentStatus accurately labels full_paid, partially_paid, and 
     assert.equal(classifyPosPaymentStatus(1000, 1000), 'full_paid');
     assert.equal(classifyPosPaymentStatus(1000, 400), 'partially_paid');
     assert.equal(classifyPosPaymentStatus(1000, 0), 'unpaid');
+});
+
+test('POS search & suggestions match by name, SKU, barcode, tag/alias, category, brand, and multi-word queries', () => {
+    const sample = [
+        {
+            id: 1,
+            name: 'Premium Cotton Panjabi - Navy',
+            sku: 'PNJ-NVY-01',
+            barcode: '',
+            category: 'Panjabi',
+            brand: 'Deshi Loom',
+            aliases: 'eid panjabi, পাঞ্জাবি, cotton kurta',
+            short_description: 'Breathable 100% cotton festive wear',
+            featured: true,
+            price: 1450,
+            available: 12,
+            variants: [{ id: 11, name: 'L / 42', sku: 'PNJ-NVY-L', price: 1450, available: 6 }],
+        },
+        {
+            id: 2,
+            name: 'Genuine Leather Wallet',
+            sku: 'WLT-BRN-02',
+            barcode: '8901234567890',
+            category: 'Accessories',
+            brand: 'Apex Craft',
+            aliases: 'moneybag, মানিব্যাগ, gift wallet',
+            short_description: 'Slim bifold men wallet',
+            featured: false,
+            price: 650,
+            available: 20,
+            variants: [],
+        },
+        {
+            id: 3,
+            name: 'Out Of Stock Saree',
+            sku: 'SR-00',
+            barcode: '',
+            category: 'Saree',
+            aliases: 'jamdani',
+            price: 3500,
+            available: 0,
+            variants: [],
+        },
+    ];
+
+    // Empty query suggests in-stock products (featured first), excludes out-of-stock
+    const defaults = suggestPosProducts(sample, '', 5);
+    assert.equal(defaults.length, 2);
+    assert.equal(defaults[0].product.id, 1);
+
+    // Search by Bangla tag/alias without barcode
+    assert.equal(filterPosProducts(sample, { query: 'মানিব্যাগ' }).length, 1);
+    assert.equal(suggestPosProducts(sample, 'eid পাঞ্জাবি')[0].product.id, 1);
+
+    // Search by SKU & multi-word name + variant
+    assert.equal(suggestPosProducts(sample, 'PNJ-NVY-L')[0].variant.id, 11);
+    assert.equal(filterPosProducts(sample, { query: 'cotton navy 42' }).length, 1);
+
+    // Search by brand or short description
+    assert.equal(filterPosProducts(sample, { query: 'Deshi Loom' }).length, 1);
+    assert.equal(filterPosProducts(sample, { query: 'bifold' }).length, 1);
+
+    // Search by exact barcode
+    assert.equal(suggestPosProducts(sample, '8901234567890')[0].product.id, 2);
 });

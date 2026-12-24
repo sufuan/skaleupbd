@@ -51,6 +51,7 @@ import {
     resolveScanCode,
     resolveStockState,
     setCartLineQty,
+    suggestPosProducts,
 } from './posHelpers';
 
 const num = (n) => toLocaleDigits(Number(n || 0).toLocaleString('en-IN'));
@@ -168,6 +169,8 @@ export default function Index({
 
     const [scan, setScan] = useState('');
     const [scanMsg, setScanMsg] = useState(null);
+    const [scanOpen, setScanOpen] = useState(false);
+    const [scanHighlight, setScanHighlight] = useState(0);
     const [soundOn, setSoundOn] = useState(() => {
         try {
             return localStorage.getItem('sn_pos_sound') !== '0';
@@ -197,6 +200,7 @@ export default function Index({
     const [mobilePane, setMobilePane] = useState('catalog');
 
     const scanRef = useRef(null);
+    const scanWrapRef = useRef(null);
     const queryRef = useRef(null);
     const audioRef = useRef(null);
     const msgTimer = useRef(null);
@@ -350,6 +354,30 @@ export default function Index({
         [products, query, stockTab, categoryFilter],
     );
 
+    const scanSuggestions = useMemo(
+        () => suggestPosProducts(products, scan, 6),
+        [products, scan],
+    );
+
+    const quickSuggestions = useMemo(
+        () => suggestPosProducts(products, '', 4),
+        [products],
+    );
+
+    useEffect(() => {
+        setScanHighlight(0);
+    }, [scan]);
+
+    useEffect(() => {
+        const onDocClick = (e) => {
+            if (scanWrapRef.current && !scanWrapRef.current.contains(e.target)) {
+                setScanOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, []);
+
     const handleAddProduct = useCallback((product, variant = null) => {
         const res = addCartLine(cart, product, variant);
         if (res.status === 'choose_variant') {
@@ -372,15 +400,23 @@ export default function Index({
     const resolveScan = useCallback((raw) => {
         const clean = String(raw || '').trim();
         if (!clean) return false;
-        const hit = resolveScanCode(products, clean);
-        if (!hit) {
-            beep('failed');
-            flash('error', `${t('No product found for code')}: ${clean}`);
+        const exactHit = resolveScanCode(products, clean);
+        if (exactHit) {
+            handleAddProduct(exactHit.product, exactHit.variant);
+            setScanOpen(false);
             return true;
         }
-        handleAddProduct(hit.product, hit.variant);
+        const candidates = suggestPosProducts(products, clean, 6);
+        const picked = candidates[scanHighlight] || candidates[0];
+        if (picked) {
+            handleAddProduct(picked.product, picked.variant);
+            setScanOpen(false);
+            return true;
+        }
+        beep('failed');
+        flash('error', `${t('No product found for')}: ${clean}`);
         return true;
-    }, [products, handleAddProduct, beep, flash]);
+    }, [products, scanHighlight, handleAddProduct, beep, flash]);
 
     const setQty = useCallback((key, qty) => {
         setCart((c) => setCartLineQty(c, key, qty));
@@ -666,7 +702,7 @@ export default function Index({
                     <div className="pos-head-left">
                         <h1 className="page-h">{t('POS - Counter Sale')}</h1>
                         <p className="page-sub" style={{ marginBottom: 0 }}>
-                            {t('Same inventory as online orders — scan barcode or tap items to bill in seconds.')}
+                            {t('Same inventory as online orders - scan barcode or search products to bill in seconds.')}
                         </p>
                     </div>
 
@@ -791,8 +827,8 @@ export default function Index({
                 <div className={`pos-workspace ${mobilePane === 'bill' ? 'is-mobile-bill' : 'is-mobile-catalog'}`}>
                     {/* Left Pane: Barcode + Search + Categories + Stock Tabs + Dense Catalog + Recent */}
                     <section className="pos-catalog-pane" aria-label={t('Product catalog')}>
-                        {/* Always-Ready Barcode Scanner Box */}
-                        <div className="pos-scan-box">
+                        {/* Unified Barcode Scanner + Instant Product Search & Suggestions */}
+                        <div className="pos-scan-box" ref={scanWrapRef}>
                             <div className="pos-scan-row">
                                 <span className="pos-scan-ic" aria-hidden="true">
                                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -809,16 +845,38 @@ export default function Index({
                                 <input
                                     ref={scanRef}
                                     type="text"
-                                    className="pos-scan-inp sn-mono"
-                                    placeholder={t('Scan barcode here...')}
-                                    aria-label={t('Scan barcode here...')}
+                                    className="pos-scan-inp"
+                                    placeholder={t('Scan barcode or type product name, SKU, tag...')}
+                                    aria-label={t('Scan barcode or type product name, SKU, tag...')}
+                                    aria-expanded={scanOpen && scanSuggestions.length > 0}
+                                    aria-autocomplete="list"
                                     value={scan}
-                                    onChange={(e) => setScan(e.target.value)}
+                                    onFocus={() => setScanOpen(true)}
+                                    onChange={(e) => {
+                                        setScan(e.target.value);
+                                        setScanOpen(true);
+                                    }}
                                     onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
+                                        if (e.key === 'ArrowDown' && scanSuggestions.length > 0) {
                                             e.preventDefault();
-                                            resolveScan(scan);
-                                            setScan('');
+                                            setScanOpen(true);
+                                            setScanHighlight((prev) => (prev + 1) % scanSuggestions.length);
+                                        } else if (e.key === 'ArrowUp' && scanSuggestions.length > 0) {
+                                            e.preventDefault();
+                                            setScanOpen(true);
+                                            setScanHighlight((prev) => (prev - 1 + scanSuggestions.length) % scanSuggestions.length);
+                                        } else if (e.key === 'Escape') {
+                                            setScanOpen(false);
+                                        } else if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            if (scan.trim()) {
+                                                resolveScan(scan);
+                                                setScan('');
+                                            } else if (scanOpen && scanSuggestions[scanHighlight]) {
+                                                const item = scanSuggestions[scanHighlight];
+                                                handleAddProduct(item.product, item.variant);
+                                                setScanOpen(false);
+                                            }
                                         }
                                     }}
                                 />
@@ -827,21 +885,107 @@ export default function Index({
                                         type="button"
                                         className="sn-icon-btn"
                                         aria-label={t('Clear')}
-                                        onClick={() => { setScan(''); scanRef.current?.focus(); }}
+                                        onClick={() => { setScan(''); setScanOpen(true); scanRef.current?.focus(); }}
                                     >
                                         <X size={15} />
                                     </button>
                                 )}
                                 <kbd className="pos-kbd">F2</kbd>
                             </div>
+
+                            {scanOpen && scanSuggestions.length > 0 && (
+                                <div className="pos-suggest-pop" role="listbox" data-testid="pos-scan-suggestions">
+                                    <div className="pos-suggest-head">
+                                        <span>
+                                            {scan.trim()
+                                                ? `${t('Matching products')} (${num(scanSuggestions.length)})`
+                                                : t('Suggested products (click or press Enter to add)')}
+                                        </span>
+                                        <span className="pos-suggest-hint">{t('Up/Down · Enter')}</span>
+                                    </div>
+                                    {scanSuggestions.map((item, idx) => {
+                                        const isActive = idx === scanHighlight;
+                                        const p = item.product;
+                                        const v = item.variant;
+                                        const price = v ? v.price : p.price;
+                                        const title = v ? `${p.name} - ${v.name}` : p.name;
+                                        return (
+                                            <button
+                                                key={`${p.id}-${v?.id || 'base'}`}
+                                                type="button"
+                                                role="option"
+                                                aria-selected={isActive}
+                                                disabled={!item.inStock}
+                                                className={`pos-suggest-item ${isActive ? 'is-active' : ''} ${!item.inStock ? 'is-out' : ''}`}
+                                                onMouseEnter={() => setScanHighlight(idx)}
+                                                onMouseDown={(e) => {
+                                                    e.preventDefault();
+                                                    handleAddProduct(p, v);
+                                                    setScan('');
+                                                    setScanOpen(false);
+                                                }}
+                                            >
+                                                <div className="pos-suggest-thumb">
+                                                    {p.image ? (
+                                                        <img src={p.image} alt="" referrerPolicy="no-referrer" />
+                                                    ) : (
+                                                        <span>{(p.name || '?').trim().slice(0, 2).toUpperCase()}</span>
+                                                    )}
+                                                </div>
+                                                <div className="pos-suggest-main">
+                                                    <div className="pos-suggest-name">{title}</div>
+                                                    <div className="pos-suggest-meta">
+                                                        {p.sku && <span className="sn-mono">{p.sku}</span>}
+                                                        {item.matchTag && item.matchTag !== p.sku && (
+                                                            <span className="pos-suggest-tag">{item.matchTag}</span>
+                                                        )}
+                                                        <span className={`pos-suggest-stock sn-num ${item.inStock ? '' : 'is-bad'}`}>
+                                                            {!item.inStock
+                                                                ? t('Out of stock')
+                                                                : item.stockKnown
+                                                                    ? `${t('Stock')}: ${num(item.stockQty)}`
+                                                                    : t('In stock')}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <div className="pos-suggest-right">
+                                                    <strong className="sn-num">{tk(price)}</strong>
+                                                    <span className="pos-suggest-add">
+                                                        <Plus size={12} aria-hidden="true" /> {t('Add')}
+                                                    </span>
+                                                </div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
+
                             <div
                                 className={`pos-scan-status ${scanMsg ? `is-${scanMsg.kind}` : ''}`}
                                 aria-live="polite"
                             >
                                 {scanMsg
                                     ? scanMsg.text
-                                    : t('Scanner ready - scan a product barcode, or type the code and press Enter.')}
+                                    : t('No barcode? Just type product name, SKU, tag or category to pick from instant suggestions.')}
                             </div>
+
+                            {quickSuggestions.length > 0 && !scan.trim() && (
+                                <div className="pos-quick-suggest" aria-label={t('Quick suggestions')}>
+                                    <span className="pos-quick-suggest-lbl">{t('Quick add')}:</span>
+                                    {quickSuggestions.map((item) => (
+                                        <button
+                                            key={item.product.id}
+                                            type="button"
+                                            className="pos-suggest-chip"
+                                            onClick={() => handleAddProduct(item.product, item.variant)}
+                                        >
+                                            <Plus size={12} aria-hidden="true" />
+                                            <span>{item.product.name}</span>
+                                            <span className="pos-suggest-chip-price sn-num">{tk(item.product.price)}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
 
                         {/* Search + Category Filter + Stock Tabs */}
@@ -852,8 +996,8 @@ export default function Index({
                                     ref={queryRef}
                                     type="search"
                                     className="sn-input pos-search-inp"
-                                    placeholder={t('Search product by name, SKU, or barcode...')}
-                                    aria-label={t('Search product by name or code...')}
+                                    placeholder={t('Filter catalog by name, SKU, tag, brand, category, or barcode...')}
+                                    aria-label={t('Search product by name, SKU, tag, or code...')}
                                     value={query}
                                     onChange={(e) => setQuery(e.target.value)}
                                     onKeyDown={(e) => {
@@ -863,6 +1007,12 @@ export default function Index({
                                             if (hit) {
                                                 handleAddProduct(hit.product, hit.variant);
                                                 setQuery('');
+                                            } else if (shown.length > 0) {
+                                                const top = suggestPosProducts(shown, query, 1)[0];
+                                                if (top && top.inStock) {
+                                                    handleAddProduct(top.product, top.variant);
+                                                    setQuery('');
+                                                }
                                             }
                                         }
                                     }}

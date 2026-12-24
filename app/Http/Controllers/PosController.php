@@ -8,6 +8,7 @@ use App\Models\MessageTemplate;
 use App\Models\Order;
 use App\Models\PosPayment;
 use App\Models\Product;
+use App\Models\ProductBrand;
 use App\Models\ProductCategory;
 use App\Models\SmsLog;
 use App\Services\AutomationService;
@@ -50,6 +51,9 @@ class PosController extends Controller
     public static function catalogueFor(int $biz): array
     {
         $categoryNames = ProductCategory::where('business_id', $biz)->pluck('name', 'id');
+        $brandNames = Schema::hasTable('product_brands')
+            ? ProductBrand::where('business_id', $biz)->pluck('name', 'id')
+            : collect();
         // Stock management switched off in Settings: OrderService sells
         // without a shelf check, so the tile must not sit disabled at 0.
         // The screen reads `true` as "in stock, quantity unknown".
@@ -68,6 +72,10 @@ class PosController extends Controller
                 'barcode' => $p->barcode,
                 'category_id' => $p->category_id ? (int) $p->category_id : null,
                 'category' => $p->category_id ? ($categoryNames[$p->category_id] ?? null) : null,
+                'brand' => $p->brand_id ? ($brandNames[$p->brand_id] ?? null) : null,
+                'aliases' => $p->aliases,
+                'short_description' => $p->short_description ? mb_substr(strip_tags((string) $p->short_description), 0, 140) : null,
+                'featured' => (bool) $p->featured,
                 'price' => $p->effectivePrice(),
                 'image' => $p->imageUrl(),
                 'available' => $stockOff ? true : $p->available(),
