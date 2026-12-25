@@ -105,10 +105,11 @@ class PosService
         return $lines;
     }
 
-    public function recordPayments(Order $order, array $lines, ?User $actor, string $kind = 'payment', ?int $returnId = null): void
+    public function recordPayments(Order $order, array $lines, ?User $actor, string $kind = 'payment', ?int $returnId = null, bool $isDue = false): array
     {
+        $created = [];
         foreach ($lines as $l) {
-            PosPayment::create([
+            $pp = PosPayment::create([
                 'business_id' => $order->business_id,
                 'order_id' => $order->id,
                 'pos_return_id' => $returnId,
@@ -119,7 +120,11 @@ class PosService
                 'note' => $l['note'] ?? null,
                 'user_id' => $actor?->id,
             ]);
+            $created[] = $pp;
+            $this->finance->postPosPayment($pp, $order, $actor, $isDue);
         }
+
+        return $created;
     }
 
     /** What the order's payment_method column should say for these lines. */
@@ -191,7 +196,7 @@ class PosService
             if (! $lines) {
                 throw ValidationException::withMessages(['payments' => __('Enter the amount collected.')]);
             }
-            $this->recordPayments($order, $lines, $actor);
+            $this->recordPayments($order, $lines, $actor, 'payment', null, true);
             $order->advance = round((float) $order->advance + array_sum(array_column($lines, 'amount')), 2);
             $order->payment_method = self::methodLabel(
                 PosPayment::where('order_id', $order->id)->where('kind', 'payment')->get()
@@ -199,7 +204,8 @@ class PosService
                 (float) $order->advance
             );
             $order->save();
-            $this->finance->syncOrderAdvance($order, $actor);
+            // Step 2.1 (P0-5): Due collection posts NEW incremental entries dated today via recordPayments();
+            // NEVER call syncOrderAdvance() which would void & move earlier sale-day entries.
             $order->logActivity('payment', 'POS due collected: '.collect($lines)
                 ->map(fn ($l) => $l['method'].' ৳'.number_format($l['amount'], 2))->implode(', ')
                 .' - due now ৳'.number_format(self::due($order), 2), $actor);
@@ -250,38 +256,54 @@ class PosService
             // handed back is worth its share of what was charged.
             $value = $subtotal > 0 ? round(min($grand, $gross * $grand / $subtotal), 2) : 0.0;
 
+            $closedMonth = $this->finance->monthLocked(
+                (int) $order->business_id,
+                \App\Support\DhakaTime::date($order->delivered_at ?? $order->created_at)
+            );
+
             // The modal's "Restock to inventory" tick: a defective unit
             // is refunded but never goes back on the shelf.
             $this->orders->restockReturnedLines($order, array_values(array_filter($lines, fn ($l) => $l['restock'])), $actor);
-            foreach ($lines as $l) {
-                $l['item']->qty = (int) $l['item']->qty - $l['qty'];
-                $l['item']->save();
-            }
-            $order->subtotal = round(max(0.0, $subtotal - $gross), 2);
-            $order->grand_total = round(max(0.0, $grand - $value), 2);
-            $order->discount = round(max(0.0, (float) $order->subtotal - (float) $order->grand_total), 2);
 
-            $refundable = round(max(0.0, (float) $order->advance - (float) $order->grand_total), 2);
             $credit = 0.0;
             $exchange = null;
-            if ($exchangeItems) {
-                [, , $exchangeTotal] = $this->priceCart((int) $order->business_id, $exchangeItems, $exchangeDiscount);
-                $credit = round(min($refundable, $exchangeTotal), 2);
-                if ($settleMethod !== null) {
-                    // The counter modal settles on the spot ("Collect
-                    // balance via ...") but its own arithmetic ignores
-                    // the sale's discount share and any due, so the
-                    // balance taken is the SERVER's: exchange total
-                    // minus the credit actually carried in.
-                    $extra = round($exchangeTotal - $credit, 2);
-                    $payments = $extra > 0 ? [['method' => $settleMethod, 'amount' => $extra]] : [];
+            if ($closedMonth) {
+                // Step 2.1 (P0-5): Never retroactively mutate closed-month order totals/items;
+                // post an open-period adjustment on pos_returns + pos_refund dated today instead.
+                $refundable = round(min($value, (float) $order->advance), 2);
+                if ($exchangeItems) {
+                    [, , $exchangeTotal] = $this->priceCart((int) $order->business_id, $exchangeItems, $exchangeDiscount);
+                    $credit = round(min($refundable, $exchangeTotal), 2);
+                    if ($settleMethod !== null) {
+                        $extra = round($exchangeTotal - $credit, 2);
+                        $payments = $extra > 0 ? [['method' => $settleMethod, 'amount' => $extra]] : [];
+                    }
                 }
-            }
-            $refund = round($refundable - $credit, 2);
-            $order->advance = round((float) $order->advance - $refundable, 2);
-            $order->save();
+                $refund = round($refundable - $credit, 2);
+            } else {
+                foreach ($lines as $l) {
+                    $l['item']->qty = (int) $l['item']->qty - $l['qty'];
+                    $l['item']->save();
+                }
+                $order->subtotal = round(max(0.0, $subtotal - $gross), 2);
+                $order->grand_total = round(max(0.0, $grand - $value), 2);
+                $order->discount = round(max(0.0, (float) $order->subtotal - (float) $order->grand_total), 2);
 
-            $return = PosReturn::create([
+                $refundable = round(max(0.0, (float) $order->advance - (float) $order->grand_total), 2);
+                if ($exchangeItems) {
+                    [, , $exchangeTotal] = $this->priceCart((int) $order->business_id, $exchangeItems, $exchangeDiscount);
+                    $credit = round(min($refundable, $exchangeTotal), 2);
+                    if ($settleMethod !== null) {
+                        $extra = round($exchangeTotal - $credit, 2);
+                        $payments = $extra > 0 ? [['method' => $settleMethod, 'amount' => $extra]] : [];
+                    }
+                }
+                $refund = round($refundable - $credit, 2);
+                $order->advance = round((float) $order->advance - $refundable, 2);
+                $order->save();
+            }
+
+            $returnAttrs = [
                 'business_id' => $order->business_id,
                 'order_id' => $order->id,
                 'type' => $exchangeItems ? 'exchange' : 'return',
@@ -290,9 +312,15 @@ class PosService
                 'credit_amount' => $credit,
                 'reason' => $reason,
                 'user_id' => $actor->id,
-            ]);
+            ];
+            if (\Illuminate\Support\Facades\Schema::hasColumn('pos_returns', 'closed_month_adjustment')) {
+                $returnAttrs['closed_month_adjustment'] = $closedMonth;
+            }
+            $return = PosReturn::create($returnAttrs);
+
+            $hasItemCostCols = \Illuminate\Support\Facades\Schema::hasColumn('pos_return_items', 'unit_cost');
             foreach ($lines as $l) {
-                $return->items()->create([
+                $itemAttrs = [
                     'order_item_id' => $l['item']->id,
                     'product_id' => $l['item']->product_id,
                     'variant_id' => $l['item']->variant_id,
@@ -300,17 +328,18 @@ class PosService
                     'variant_name' => $l['item']->variant_name,
                     'qty' => $l['qty'],
                     'unit_price' => $l['item']->price,
-                ]);
+                ];
+                if ($hasItemCostCols) {
+                    $itemAttrs['unit_cost'] = $this->finance->itemUnitCost($l['item']);
+                    $itemAttrs['restocked'] = (bool) $l['restock'];
+                }
+                $return->items()->create($itemAttrs);
             }
             if ($refund > 0) {
                 $this->recordPayments($order, [['method' => $refundMethod, 'amount' => $refund, 'reference' => null]], $actor, 'refund', $return->id);
             }
-            $this->finance->syncOrderAdvance($order, $actor);
 
-            // Everything came back: the sale itself is Returned.
-            // changeStatus restocks only what the ledger still shows
-            // out (nothing, above) and writes the history row.
-            if ((int) $order->items()->sum('qty') === 0) {
+            if (! $closedMonth && (int) $order->items()->sum('qty') === 0) {
                 $this->orders->changeStatus($order, 'Returned', $actor, $reason ?: 'POS counter return');
             }
 

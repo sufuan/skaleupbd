@@ -250,9 +250,14 @@ class Order extends Model
         return $this->hasMany(CourierBookingLog::class);
     }
 
-    /** COD the courier must collect for this order. */
+    /** COD the courier must collect for this order (ignores already-refunded advance on reopened orders). */
     public function codAmount(): float
     {
-        return max(0, (float) $this->grand_total - (float) $this->advance);
+        $adv = (float) $this->advance;
+        if ($adv > 0 && $this->id && app(\App\Services\FinanceService::class)->advanceRefunded($this)) {
+            $adv = 0.0;
+        }
+
+        return max(0, (float) $this->grand_total - $adv);
     }
 }

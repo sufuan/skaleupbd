@@ -32,6 +32,14 @@ class SettlementService
 {
     public function committedCharge(Order $order): float
     {
+        if (\Illuminate\Support\Facades\Schema::hasTable('order_finance_snapshots')) {
+            $snap = $order->relationLoaded('financeSnapshot')
+                ? $order->financeSnapshot
+                : \App\Models\OrderFinanceSnapshot::where('order_id', $order->id)->first();
+            if ($snap) {
+                return (float) $snap->committed_courier_charge;
+            }
+        }
         if ($order->courierMethod) {
             return $order->courierMethod->chargeFor($order->effectiveDistrict());
         }
@@ -168,7 +176,9 @@ class SettlementService
         // too: without this group the collected total cannot be reconciled
         // against delivered sales. The customer paid the seller directly, so
         // the money is already settled and no courier holds any of it.
-        $manualDelivered = Order::where('business_id', $businessId)->where('status', 'Delivered')->where('is_history', false)->whereNull('courier_method_id')->get();
+        // Exclude POS counter sales: POS credit dues belong to POS Customer Dues, never Courier Ledger.
+        $manualDelivered = Order::where('business_id', $businessId)->where('status', 'Delivered')
+            ->where('is_history', false)->where('source', '!=', 'POS')->whereNull('courier_method_id')->get();
         if ($manualDelivered->isNotEmpty()) {
             $collected = round($manualDelivered->sum(fn (Order $o) => $o->codAmount()), 2);
             $row = ['method' => null, 'manual' => true, 'collected' => $collected, 'settled' => $collected,
@@ -331,6 +341,7 @@ class SettlementService
                         'status_label' => $source === 'manual' ? 'Manual entry' : 'Statement upload', 'paid_at' => now(),
                     ]);
                     $allocatedTotal = 0.0;
+                    $newlyPaidTotal = 0.0;
                     foreach ($group as $m) {
                         // Re-judge at commit time (the preview may be
                         // stale, or this confirm may be a repeat): cap
@@ -345,6 +356,7 @@ class SettlementService
                         if ($give > 0) {
                             CourierSettlementAllocation::create(['settlement_id' => $settlement->id, 'order_id' => $order->id, 'amount' => $give]);
                             $allocatedTotal = round($allocatedTotal + $give, 2);
+                            $newlyPaidTotal = round($newlyPaidTotal + (float) $m['paid_amount'], 2);
                         }
                         if ($method && $m['paid_amount'] < $m['expected'] - 0.01) {
                             $this->raiseDifferenceEvent($method, 'Statement paid ৳' . number_format($m['paid_amount']) . ' for ' . $m['invoice'] . ' but ৳' . number_format($m['expected']) . ' was expected - short by ৳' . number_format($m['expected'] - $m['paid_amount']) . '.');
@@ -352,21 +364,25 @@ class SettlementService
                             $this->raiseDifferenceEvent($method, 'Statement paid ৳' . number_format($m['paid_amount']) . ' for ' . $m['invoice'] . ' but only ৳' . number_format($m['expected']) . ' was still owed - the excess was not allocated.');
                         }
                     }
-                    // The payout is real money in: record it as a
-                    // CourierPayment (like the one-line entry does)
-                    // and mirror it into Finance, instead of leaving
-                    // statement settlements invisible to the ledger.
-                    $payment = CourierPayment::create([
-                        'business_id' => $businessId, 'courier_method_id' => $methodId,
-                        'amount' => $paidTotal, 'date' => now()->toDateString(),
-                        'reference' => $reference, 'deposit_account' => $depositAccount,
-                        'status' => abs($allocatedTotal - $paidTotal) < 0.01 ? 'allocated' : 'difference',
-                        'settlement_id' => $settlement->id,
-                    ]);
-                    if ($method) {
-                        $payment->setRelation('method', $method);
+                    // Step 2.2 (P0-6): ONLY post to Finance for newly allocated unsettled parcels ($allocatedTotal > 0).
+                    // Records actual arrived cash ($newlyPaidTotal) for newly settled parcels, while already-settled
+                    // duplicate parcels contribute 0 (never double-posting!).
+                    if ($allocatedTotal > 0) {
+                        $settlement->update(['amount' => $newlyPaidTotal]);
+                        $payment = CourierPayment::create([
+                            'business_id' => $businessId, 'courier_method_id' => $methodId,
+                            'amount' => $newlyPaidTotal, 'date' => \App\Support\DhakaTime::today(),
+                            'reference' => $reference, 'deposit_account' => $depositAccount,
+                            'status' => abs($allocatedTotal - $newlyPaidTotal) < 0.01 ? 'allocated' : 'difference',
+                            'settlement_id' => $settlement->id,
+                        ]);
+                        if ($method) {
+                            $payment->setRelation('method', $method);
+                        }
+                        app(FinanceService::class)->syncCourierPayment($payment);
+                    } else {
+                        $settlement->update(['amount' => 0, 'status_label' => 'Already settled (duplicate ignored)']);
                     }
-                    app(FinanceService::class)->syncCourierPayment($payment);
                 }
             });
         }
@@ -384,70 +400,96 @@ class SettlementService
         $created = 0;
         $allocated = 0;
         foreach ($driver->getPayments($method) as $p) {
-            if (CourierSettlement::where('courier_method_id', $method->id)->where('payment_id', $p['payment_id'])->exists()) {
-                continue;
-            }
-            $settlement = CourierSettlement::create([
-                'business_id' => $method->business_id, 'courier_method_id' => $method->id,
-                'payment_id' => $p['payment_id'], 'amount' => $p['amount'] ?? 0, 'method' => $p['method'] ?? null,
-                'due_bills' => $p['due_bills'] ?? null, 'paid_bills' => $p['paid_bills'] ?? null,
-                'charges' => $p['charges'] ?? null, 'total' => $p['total'] ?? null,
-                'status_label' => $p['status_label'] ?? null, 'source' => 'api',
-                'paid_at' => $p['paid_at'] ?? null, 'ready_at' => $p['ready_at'] ?? null,
-            ]);
-            $created++;
-            $seenOrders = [];
-            $allocatedTotal = 0.0;
-            foreach ($driver->getPaymentConsignments($method, $p['payment_id']) as $c) {
-                // No amount from the courier means NO allocation: the
-                // expected net is our estimate, and booking it as
-                // settled fabricated a payout that may never arrive.
-                if (! isset($c['amount']) || ! is_numeric($c['amount']) || (float) $c['amount'] < 0) {
-                    continue;
-                }
-                $order = Order::where('business_id', $method->business_id)->where('invoice_no', $c['invoice'])->with('courierMethod')->first();
-                if (! $order || isset($seenOrders[$order->id])) {
-                    continue; // unknown parcel, or the same parcel twice in one payout
-                }
-                $seenOrders[$order->id] = true;
-                if ($order->status !== 'Delivered' || (int) $order->courier_method_id !== (int) $method->id) {
-                    continue;
-                }
-                $amount = min(round((float) $c['amount'], 2), $this->allocatable($order));
-                if ($amount <= 0) {
-                    continue;
-                }
-                CourierSettlementAllocation::create([
-                    'settlement_id' => $settlement->id, 'order_id' => $order->id,
-                    'amount' => $amount,
-                ]);
-                $allocated++;
-                $allocatedTotal = round($allocatedTotal + $amount, 2);
-                if ($amount < $this->expectedNet($order) - 0.01) {
-                    $this->raiseDifferenceEvent($method, 'Payout ' . $p['payment_id'] . ' paid ৳' . number_format($amount) . ' for ' . $order->invoice . ' but ৳' . number_format($this->expectedNet($order)) . ' was expected.');
-                }
-            }
-            // An API payout is received money, not only allocations:
-            // until now the parcels read settled and Finance showed
-            // nothing at all. Only a payout the courier says it PAID
-            // posts, and only what it settled on this shop's parcels -
-            // the payout's headline amount can also carry parcels
-            // already recorded by hand, and posting that whole figure
-            // would count the same money twice.
             $label = mb_strtolower((string) ($p['status_label'] ?? ''));
             $paid = ! empty($p['paid_at']) || (str_contains($label, 'paid') && ! str_contains($label, 'unpaid'));
-            if ($paid && $allocatedTotal > 0) {
-                $payment = CourierPayment::create([
+
+            $res = DB::transaction(function () use ($method, $driver, $p, $paid) {
+                $existing = CourierSettlement::where('courier_method_id', $method->id)
+                    ->where('payment_id', $p['payment_id'])
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($existing) {
+                    // Step 2.2 (P0-6): Handle Unpaid -> Paid transition without skipping forever!
+                    $hasPayment = CourierPayment::where('settlement_id', $existing->id)->exists();
+                    if ($paid && ! $hasPayment) {
+                        $allocatedTotal = round((float) CourierSettlementAllocation::where('settlement_id', $existing->id)->sum('amount'), 2);
+                        $existing->update([
+                            'status_label' => $p['status_label'] ?? $existing->status_label,
+                            'paid_at' => $p['paid_at'] ?? $existing->paid_at ?? now(),
+                        ]);
+                        if ($allocatedTotal > 0) {
+                            $payment = CourierPayment::create([
+                                'business_id' => $method->business_id, 'courier_method_id' => $method->id,
+                                'amount' => $allocatedTotal,
+                                'date' => ! empty($p['paid_at']) ? \App\Support\DhakaTime::date($p['paid_at']) : \App\Support\DhakaTime::today(),
+                                'reference' => 'API payout ' . $p['payment_id'],
+                                'deposit_account' => $p['method'] ?? null,
+                                'status' => 'allocated', 'settlement_id' => $existing->id,
+                            ]);
+                            $payment->setRelation('method', $method);
+                            app(FinanceService::class)->syncCourierPayment($payment);
+                        }
+                    }
+
+                    return ['created' => 0, 'allocated' => 0];
+                }
+
+                $settlement = CourierSettlement::create([
                     'business_id' => $method->business_id, 'courier_method_id' => $method->id,
-                    'amount' => $allocatedTotal,
-                    'date' => ! empty($p['paid_at']) ? \Carbon\Carbon::parse($p['paid_at'])->toDateString() : now('Asia/Dhaka')->toDateString(),
-                    'reference' => 'API payout ' . $p['payment_id'],
-                    'deposit_account' => $p['method'] ?? null,
-                    'status' => 'allocated', 'settlement_id' => $settlement->id,
+                    'payment_id' => $p['payment_id'], 'amount' => $p['amount'] ?? 0, 'method' => $p['method'] ?? null,
+                    'due_bills' => $p['due_bills'] ?? null, 'paid_bills' => $p['paid_bills'] ?? null,
+                    'charges' => $p['charges'] ?? null, 'total' => $p['total'] ?? null,
+                    'status_label' => $p['status_label'] ?? null, 'source' => 'api',
+                    'paid_at' => $p['paid_at'] ?? null, 'ready_at' => $p['ready_at'] ?? null,
                 ]);
-                $payment->setRelation('method', $method);
-                app(FinanceService::class)->syncCourierPayment($payment);
-            }
+                $seenOrders = [];
+                $allocatedTotal = 0.0;
+                $allocCount = 0;
+                foreach ($driver->getPaymentConsignments($method, $p['payment_id']) as $c) {
+                    if (! isset($c['amount']) || ! is_numeric($c['amount']) || (float) $c['amount'] < 0) {
+                        continue;
+                    }
+                    $order = Order::where('business_id', $method->business_id)->where('invoice_no', $c['invoice'])->with('courierMethod')->lockForUpdate()->first();
+                    if (! $order || isset($seenOrders[$order->id])) {
+                        continue;
+                    }
+                    $seenOrders[$order->id] = true;
+                    if ($order->status !== 'Delivered' || (int) $order->courier_method_id !== (int) $method->id) {
+                        continue;
+                    }
+                    $amount = min(round((float) $c['amount'], 2), $this->allocatable($order));
+                    if ($amount <= 0) {
+                        continue;
+                    }
+                    CourierSettlementAllocation::create([
+                        'settlement_id' => $settlement->id, 'order_id' => $order->id,
+                        'amount' => $amount,
+                    ]);
+                    $allocCount++;
+                    $allocatedTotal = round($allocatedTotal + $amount, 2);
+                    if ($amount < $this->expectedNet($order) - 0.01) {
+                        $this->raiseDifferenceEvent($method, 'Payout ' . $p['payment_id'] . ' paid ৳' . number_format($amount) . ' for ' . $order->invoice . ' but ৳' . number_format($this->expectedNet($order)) . ' was expected.');
+                    }
+                }
+                if ($paid && $allocatedTotal > 0) {
+                    $payment = CourierPayment::create([
+                        'business_id' => $method->business_id, 'courier_method_id' => $method->id,
+                        'amount' => $allocatedTotal,
+                        'date' => ! empty($p['paid_at']) ? \App\Support\DhakaTime::date($p['paid_at']) : \App\Support\DhakaTime::today(),
+                        'reference' => 'API payout ' . $p['payment_id'],
+                        'deposit_account' => $p['method'] ?? null,
+                        'status' => 'allocated', 'settlement_id' => $settlement->id,
+                    ]);
+                    $payment->setRelation('method', $method);
+                    app(FinanceService::class)->syncCourierPayment($payment);
+                }
+
+                return ['created' => 1, 'allocated' => $allocCount];
+            });
+
+            $created += $res['created'];
+            $allocated += $res['allocated'];
         }
 
         return ['payments' => $created, 'parcels' => $allocated];

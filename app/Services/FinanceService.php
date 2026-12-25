@@ -2,11 +2,15 @@
 
 namespace App\Services;
 
+use App\Models\ComboComponent;
 use App\Models\FinanceAccount;
+use App\Models\FinanceAdSpendSnapshot;
 use App\Models\FinanceCategory;
 use App\Models\FinanceSyncFailure;
 use App\Models\FinanceTransaction;
 use App\Models\Order;
+use App\Models\OrderFinanceSnapshot;
+use App\Models\PosPayment;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\WarrantyClaim;
@@ -314,34 +318,192 @@ class FinanceService
     }
 
     /**
-     * What one sold unit really cost. The order-time snapshot wins when
-     * there is one; a 0 snapshot only means the seller had not entered a
-     * cost yet (or the stock arrived later), and pricing the sale at
-     * free made every such order pure profit. The product's own cost -
-     * the weighted average Purchase keeps current - is the real figure
-     * then. P&L, the Product Report and the in-transit estimate all read
-     * this, so they can never price the same parcel differently.
+     * Step 2.4 (P0-8): What one sold unit really cost.
+     * Priority: (1) order_items.cost snapshot > 0, (2) variant.cost > 0,
+     * (3) product.cost > 0, (4) sum of combo component costs if combo product.
      */
     public function itemUnitCost(\App\Models\OrderItem $item): float
     {
         if ((float) $item->cost > 0) {
             return (float) $item->cost;
         }
+        if ($item->variant_id) {
+            $variant = $item->relationLoaded('variant') ? $item->variant : \App\Models\ProductVariant::find($item->variant_id);
+            if ($variant && (float) $variant->cost > 0) {
+                return (float) $variant->cost;
+            }
+        }
+        $product = $item->relationLoaded('product') ? $item->product : ($item->product_id ? Product::find($item->product_id) : null);
+        if ($product && (float) $product->cost > 0 && $product->type !== 'combo') {
+            return (float) $product->cost;
+        }
+        if ($product && $product->type === 'combo' && Schema::hasTable('combo_components')) {
+            $components = ComboComponent::where('combo_product_id', $product->id)->with('componentProduct')->get();
+            $sum = '0.00';
+            foreach ($components as $comp) {
+                $cCost = DecimalMoney::normalize($comp->componentProduct?->cost ?? 0, 2);
+                $sum = DecimalMoney::add($sum, DecimalMoney::mul($cCost, (string) max(1, (int) ($comp->qty ?? 1)), 2), 2);
+            }
+            if (DecimalMoney::compare($sum, '0', 2) > 0) {
+                return (float) $sum;
+            }
+        }
 
-        return max(0.0, (float) ($item->product?->cost ?? 0));
+        return max(0.0, (float) ($product?->cost ?? 0));
     }
 
     /**
-     * Period money figures. The period is ONE Asia/Dhaka calendar range:
-     * $from/$to are its edges, and callers may hand them over in any
-     * timezone (Finance passes Dhaka Carbons, Reports passes the same
-     * instants converted to UTC). The bound each data type needs is
-     * derived HERE, never by the caller: stored timestamps
-     * (orders.updated_at) compare against the UTC instant bounds of the
-     * Dhaka range, while finance txn_date values already store Dhaka
-     * calendar dates and compare as dates. Passing raw caller bounds to
-     * both mixed the conventions — each surface got one half right and
-     * one half wrong, in opposite directions (Hunt Z2-1).
+     * Step 2.2 (P0-6): Persist immutable per-order courier charge snapshot in `order_finance_snapshots`.
+     * Hand-delivered orders (`courier_method_id IS NULL`) record 0.00 courier charge.
+     */
+    public function recordOrderCourierSnapshot(
+        Order $order,
+        string $source = 'delivery',
+        ?float $overrideCharge = null,
+        ?float $overrideReturn = null,
+    ): ?OrderFinanceSnapshot {
+        if (! Schema::hasTable('order_finance_snapshots')) {
+            return null;
+        }
+        if ($order->is_history || $order->source === 'POS') {
+            return null;
+        }
+        $existing = OrderFinanceSnapshot::where('order_id', $order->id)->first();
+        if ($existing && $source !== 'settlement') {
+            // Never overwrite an existing snapshot from a closed month
+            $snapDate = DhakaTime::date($existing->snapshot_at ?? $existing->created_at);
+            if ($this->monthLocked((int) $order->business_id, $snapDate)) {
+                return $existing;
+            }
+        }
+
+        $settlements = app(SettlementService::class);
+        $charge = $order->courier_method_id
+            ? ($overrideCharge !== null ? DecimalMoney::normalize($overrideCharge, 2) : DecimalMoney::normalize($settlements->committedCharge($order), 2))
+            : '0.00';
+        $returnCharge = $order->courier_method_id
+            ? ($overrideReturn !== null ? DecimalMoney::normalize($overrideReturn, 2) : $charge)
+            : '0.00';
+        $courierName = $order->courierMethod?->name;
+
+        return OrderFinanceSnapshot::updateOrCreate(
+            ['order_id' => $order->id],
+            [
+                'business_id' => $order->business_id,
+                'courier_method_id' => $order->courier_method_id,
+                'courier' => $courierName,
+                'committed_courier_charge' => $charge,
+                'committed_return_charge' => $returnCharge,
+                'snapshot_at' => now(),
+                'source' => $source,
+            ]
+        );
+    }
+
+    /**
+     * Step 2.1 (P0-5 / Decision 5): Resolve active FinanceAccount for a POS payment method.
+     * Priority: per-method configured default -> active account of matching type -> active Cash ->
+     * any active account -> auto-create default Cash account only if shop has none (never blocks POS).
+     *
+     * @return array{account: FinanceAccount, needs_setup: bool}
+     */
+    public function resolvePosAccount(int $businessId, string $method): array
+    {
+        $bucket = match (strtolower(trim($method))) {
+            'cash' => 'cash',
+            'bkash', 'nagad', 'rocket', 'mobile' => 'mobile',
+            'bank', 'card' => 'bank',
+            default => 'cash',
+        };
+
+        $configuredId = $this->posDefaultAccountId($businessId, $method);
+        if ($configuredId) {
+            $acc = FinanceAccount::where('business_id', $businessId)->where('id', $configuredId)->where('active', true)->first();
+            if ($acc) {
+                return ['account' => $acc, 'needs_setup' => false];
+            }
+        }
+
+        $byType = FinanceAccount::where('business_id', $businessId)->where('type', $bucket)->where('active', true)
+            ->orderBy('sort')->orderBy('id')->first();
+        if ($byType) {
+            return ['account' => $byType, 'needs_setup' => false];
+        }
+
+        // Fallback to Cash (or any active account) + flag needs_setup
+        $cash = FinanceAccount::where('business_id', $businessId)->where('type', 'cash')->where('active', true)
+            ->orderBy('sort')->orderBy('id')->first()
+            ?? FinanceAccount::where('business_id', $businessId)->where('active', true)->orderBy('sort')->orderBy('id')->first();
+
+        if ($cash) {
+            return ['account' => $cash, 'needs_setup' => $bucket !== 'cash'];
+        }
+
+        // Shop has zero finance accounts: create default Cash account so POS sale is NEVER blocked
+        $created = FinanceAccount::create([
+            'business_id' => $businessId,
+            'name' => 'Shop Cash Drawer',
+            'type' => 'cash',
+            'opening_balance' => '0.00',
+            'active' => true,
+            'sort' => 0,
+        ]);
+
+        return ['account' => $created, 'needs_setup' => true];
+    }
+
+    /**
+     * Step 2.1 (P0-5): Post one POS payment/due/refund leg idempotently to its method-matched account.
+     * Never voids earlier sale-day entries. Never blocks POS (logs to finance_sync_failures on error).
+     */
+    public function postPosPayment(PosPayment $payment, Order $order, ?User $actor = null, bool $isDue = false): ?FinanceTransaction
+    {
+        if (strtolower(trim((string) $payment->method)) === strtolower(PosService::CREDIT_METHOD)) {
+            return null;
+        }
+        $amount = DecimalMoney::normalize($payment->amount, 2);
+        if (DecimalMoney::compare($amount, '0', 2) <= 0) {
+            return null;
+        }
+
+        $isRefund = $payment->kind === 'refund';
+        $key = ($isRefund ? 'pos-refund-' : 'pos-pay-').$payment->id;
+
+        try {
+            $existing = FinanceTransaction::where('business_id', $order->business_id)
+                ->where('idempotency_key', $key)->first();
+            if ($existing) {
+                return $existing;
+            }
+
+            $resolved = $this->resolvePosAccount((int) $order->business_id, (string) $payment->method);
+            $account = $resolved['account'];
+
+            return $this->post((int) $order->business_id, [
+                'account_id' => $account->id,
+                'direction' => $isRefund ? 'out' : 'in',
+                'type' => $isRefund ? 'pos_refund' : ($isDue ? 'pos_due' : 'pos_sale'),
+                'amount' => $amount,
+                'source' => 'pos',
+                'ref_type' => 'order',
+                'ref_id' => $order->id,
+                'note' => $isRefund
+                    ? __('POS return refund - :invoice (:method)', ['invoice' => $order->invoice_no, 'method' => $payment->method])
+                    : ($isDue
+                        ? __('POS due collected - :invoice (:method)', ['invoice' => $order->invoice_no, 'method' => $payment->method])
+                        : __('POS sale - :invoice (:method)', ['invoice' => $order->invoice_no, 'method' => $payment->method])),
+                'idempotency_key' => $key,
+                'txn_date' => DhakaTime::today(),
+            ], $actor);
+        } catch (\Throwable $e) {
+            $this->recordSyncFailure((int) $order->business_id, $isRefund ? 'pos_refund' : 'pos_sale', 'pos_payment', (int) $payment->id, $e);
+
+            return null;
+        }
+    }
+
+    /**
+     * Period money figures (Delivery Date basis for P&L).
      */
     public function figures(int $businessId, Carbon $from, Carbon $to): array
     {
@@ -353,73 +515,208 @@ class FinanceService
 
         $delivered = Order::where('business_id', $businessId)->where('status', 'Delivered')
             ->where('is_history', false)
-            ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$utcFrom, $utcTo])->with('items.product')->get();
-        $revenue = round($delivered->sum(fn (Order $o) => (float) $o->grand_total), 2);
-        $productCost = round($delivered->sum(fn (Order $o) => $o->items->sum(fn ($i) => $this->itemUnitCost($i) * (int) $i->qty)), 2);
-        $courierCharges = round($delivered->sum(fn (Order $o) => $settlements->committedCharge($o)), 2);
+            ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$utcFrom, $utcTo])
+            ->with(['items.product', 'items.variant', 'courierMethod'])->get();
 
         $returned = Order::where('business_id', $businessId)->where('status', 'Returned')
             ->where('is_history', false)
-            ->whereRaw('COALESCE(returned_at, updated_at) BETWEEN ? AND ?', [$utcFrom, $utcTo])->get();
-        $rtoLoss = round($returned->sum(fn (Order $o) => $settlements->committedCharge($o)), 2);
+            ->whereRaw('COALESCE(returned_at, updated_at) BETWEEN ? AND ?', [$utcFrom, $utcTo])
+            ->with('courierMethod')->get();
 
-        $manualCourier = round((float) $this->liveTxns($businessId)->where('type', 'expense')
-            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
-            ->whereHas('category', fn ($q) => $q->whereIn('name', ['Courier', 'কুরিয়ার']))
-            ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
-        $manualRto = round((float) $this->liveTxns($businessId)->where('type', 'expense')
-            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
-            ->whereHas('category', fn ($q) => $q->whereIn('name', ['Return ক্ষতি', 'Return Loss']))
-            ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
+        $allOrderIds = $delivered->pluck('id')->merge($returned->pluck('id'))->unique()->all();
+        $snapshots = (Schema::hasTable('order_finance_snapshots') && $allOrderIds !== [])
+            ? OrderFinanceSnapshot::where('business_id', $businessId)->whereIn('order_id', $allOrderIds)->get()->keyBy('order_id')
+            : collect();
 
-        // Prevent double-counting Courier / Return ক্ষতি expenses in P&L:
-        // order-derived courierCharges & rtoLoss already charge delivery and
-        // RTO costs, so manual entries under those two categories never stack
-        // on top — max() honours whichever is higher without counting twice.
-        $courierCharges = max($courierCharges, $manualCourier);
-        $rtoLoss = max($rtoLoss, $manualRto);
+        $revenueExact = DecimalMoney::sum($delivered->pluck('grand_total'), 2);
+        // Deduct closed-month POS return adjustments posted into this open period
+        if (Schema::hasTable('pos_returns') && Schema::hasColumn('pos_returns', 'closed_month_adjustment')) {
+            $closedAdjRev = DB::table('pos_returns')
+                ->where('business_id', $businessId)
+                ->where('closed_month_adjustment', true)
+                ->whereBetween('created_at', [$utcFrom, $utcTo])
+                ->sum('returned_value');
+            $revenueExact = DecimalMoney::sub($revenueExact, $closedAdjRev, 2);
+        }
+        $revenue = (float) $revenueExact;
 
-        $expense = round((float) $this->liveTxns($businessId)->where('type', 'expense')
-            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
-            ->whereDoesntHave('category', fn ($q) => $q->whereIn('name', ['Courier', 'কুরিয়ার', 'Return ক্ষতি', 'Return Loss']))
-            ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
-        // Synced Meta ad spend, only when this seller turned it on in
-        // Ads Options (owner 2026-12-21). Derived, never ledger rows,
-        // so re-sync cannot double-count and off removes it cleanly.
-        // Same guard as Courier above: hand-recorded Meta spend for the
-        // window is already inside $expense, so only the part of the
-        // synced bill above it is added - the same Meta bill is never
-        // counted twice, whichever figure is higher stands.
-        $syncedMeta = (new MetaAdsService(app(SettingsService::class), $this))
-            ->syncedSpendBetween($businessId, $fromDate, $toDate);
-        $metaAdSpend = 0.0;
-        if ($syncedMeta > 0) {
-            $manualMeta = round((float) $this->liveTxns($businessId)->where('type', 'expense')
-                ->where('ref_type', 'ad_spend:meta')
-                ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
-            $metaAdSpend = round(max(0.0, $syncedMeta - $manualMeta), 2);
-            $expense = round($expense + $metaAdSpend, 2);
+        $productCostExact = '0.00';
+        foreach ($delivered as $o) {
+            foreach ($o->items as $i) {
+                $lineCost = DecimalMoney::mul((string) $this->itemUnitCost($i), (string) ((int) $i->qty), 2);
+                $productCostExact = DecimalMoney::add($productCostExact, $lineCost, 2);
+            }
+        }
+        $productCost = (float) $productCostExact;
+
+        // Courier delivery charge: ONLY for courier-booked orders (0 for hand-delivery!).
+        // Reads immutable snapshot first; falls back to current rate-card and counts estimated orders.
+        $courierChargesExact = '0.00';
+        $estimatedCourierOrders = 0;
+        foreach ($delivered as $o) {
+            if (! $o->courier_method_id) {
+                continue; // Hand delivery & POS carry ZERO courier cost
+            }
+            $snap = $snapshots->get($o->id);
+            if ($snap) {
+                $courierChargesExact = DecimalMoney::add($courierChargesExact, $snap->committed_courier_charge, 2);
+            } else {
+                $estimatedCourierOrders++;
+                $courierChargesExact = DecimalMoney::add($courierChargesExact, (string) $settlements->committedCharge($o), 2);
+            }
         }
 
-        $otherIncome = round((float) $this->liveTxns($businessId)->where('type', 'income')
-            ->whereDoesntHave('category', fn ($q) => $q->whereIn('name', ['বিক্রি', 'Sales', 'Sale']))
+        $rtoLossExact = '0.00';
+        foreach ($returned as $o) {
+            if (! $o->courier_method_id) {
+                continue;
+            }
+            $snap = $snapshots->get($o->id);
+            if ($snap) {
+                $rtoLossExact = DecimalMoney::add($rtoLossExact, $snap->committed_return_charge ?? $snap->committed_courier_charge, 2);
+            } else {
+                $estimatedCourierOrders++;
+                $rtoLossExact = DecimalMoney::add($rtoLossExact, (string) $settlements->committedCharge($o), 2);
+            }
+        }
+
+        $hasSysKey = Schema::hasColumn('finance_categories', 'system_key');
+        $manualCourier = DecimalMoney::normalize($this->liveTxns($businessId)->where('type', 'expense')
+            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
+            ->whereHas('category', fn ($q) => $q->whereIn('name', ['Courier', 'কুরিয়ার'])
+                ->when($hasSysKey, fn ($sq) => $sq->orWhere('system_key', 'courier')))
+            ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
+        $manualRto = DecimalMoney::normalize($this->liveTxns($businessId)->where('type', 'expense')
+            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
+            ->whereHas('category', fn ($q) => $q->whereIn('name', ['Return ক্ষতি', 'Return Loss'])
+                ->when($hasSysKey, fn ($sq) => $sq->orWhere('system_key', 'return_loss')))
             ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
 
-        $profit = round($revenue + $otherIncome - $productCost - $courierCharges - $rtoLoss - $expense, 2);
+        $courierCharges = (float) (DecimalMoney::compare($courierChargesExact, $manualCourier, 2) >= 0 ? $courierChargesExact : $manualCourier);
+        $rtoLoss = (float) (DecimalMoney::compare($rtoLossExact, $manualRto, 2) >= 0 ? $rtoLossExact : $manualRto);
 
-        // The redesign Finance dashboard reads sales / expenses /
-        // returnLoss / margin / deliveredOrders. Same single-truth
-        // numbers under the design's names - without them every one of
-        // those cards silently showed 0 while profit was real.
+        $expenseExact = DecimalMoney::normalize($this->liveTxns($businessId)->where('type', 'expense')
+            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
+            ->whereDoesntHave('category', fn ($q) => $q->whereIn('name', ['Courier', 'কুরিয়ার', 'Return ক্ষতি', 'Return Loss'])
+                ->when($hasSysKey, fn ($sq) => $sq->orWhereIn('system_key', ['courier', 'return_loss'])))
+            ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
+
+        // Step 2.6: Synced Meta ad spend using locked daily snapshots + anti-double-count
+        $syncedMeta = (new MetaAdsService(app(SettingsService::class), $this))
+            ->syncedSpendBetween($businessId, $fromDate, $toDate);
+        $metaAdSpendExact = '0.00';
+        if ($syncedMeta > 0) {
+            $manualMeta = DecimalMoney::normalize($this->liveTxns($businessId)->where('type', 'expense')
+                ->where(function ($q) use ($hasSysKey) {
+                    $q->where('ref_type', 'ad_spend:meta')
+                        ->orWhereHas('category', fn ($cq) => $cq->where('name', 'Ad')
+                            ->when($hasSysKey, fn ($sq) => $sq->orWhere('system_key', 'ads')));
+                })
+                ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
+            $diffMeta = DecimalMoney::sub((string) $syncedMeta, $manualMeta, 2);
+            if (DecimalMoney::compare($diffMeta, '0', 2) > 0) {
+                $metaAdSpendExact = $diffMeta;
+                $expenseExact = DecimalMoney::add($expenseExact, $metaAdSpendExact, 2);
+            }
+        }
+        $metaAdSpend = (float) $metaAdSpendExact;
+
+        // Step 2.7 (Decision 4): SMS consumption cost (capture - refund) from activation date only
+        $smsCostExact = '0.00';
+        $smsFrom = $this->setting($businessId, 'sms_pnl_from');
+        if ($smsFrom && Schema::hasTable('sms_wallet_ledger')) {
+            $effFrom = max($fromDate, (string) $smsFrom);
+            if ($effFrom <= $toDate) {
+                [$smsUtcFrom, $smsUtcTo] = DhakaTime::rangeBoundsUtc($effFrom, $toDate);
+                $capPaisa = (int) DB::table('sms_wallet_ledger')
+                    ->where('business_id', $businessId)->where('type', 'capture')
+                    ->whereBetween('created_at', [$smsUtcFrom, $smsUtcTo])->sum('amount_paisa');
+                $refPaisa = (int) DB::table('sms_wallet_ledger')
+                    ->where('business_id', $businessId)->where('type', 'refund')
+                    ->whereBetween('created_at', [$smsUtcFrom, $smsUtcTo])->sum('amount_paisa');
+                $netPaisa = max(0, $capPaisa - $refPaisa);
+                if ($netPaisa > 0) {
+                    $smsCostExact = DecimalMoney::fromPaisa($netPaisa);
+                    $expenseExact = DecimalMoney::add($expenseExact, $smsCostExact, 2);
+                }
+            }
+        }
+        $smsCost = (float) $smsCostExact;
+
+        // Step 2.7 & 2.1: Inventory Damage / Wastage (from activation date) + Non-restocked POS returns loss
+        $damageLossExact = '0.00';
+        $dmgFrom = $this->setting($businessId, 'damage_pnl_from');
+        if ($dmgFrom && Schema::hasTable('stock_ledger')) {
+            $effFrom = max($fromDate, (string) $dmgFrom);
+            if ($effFrom <= $toDate) {
+                [$dmgUtcFrom, $dmgUtcTo] = DhakaTime::rangeBoundsUtc($effFrom, $toDate);
+                $stockDmg = DB::table('stock_ledger')
+                    ->where('business_id', $businessId)->where('type', 'damage')
+                    ->whereBetween('created_at', [$dmgUtcFrom, $dmgUtcTo])
+                    ->selectRaw('SUM(ABS(value_impact)) as v')->value('v');
+                $damageLossExact = DecimalMoney::add($damageLossExact, $stockDmg ?? 0, 2);
+            }
+        }
+        if (Schema::hasTable('pos_return_items') && Schema::hasColumn('pos_return_items', 'restocked')) {
+            $posDmg = DB::table('pos_return_items as pri')
+                ->join('pos_returns as pr', 'pr.id', '=', 'pri.pos_return_id')
+                ->where('pr.business_id', $businessId)
+                ->where('pri.restocked', false)
+                ->whereBetween('pr.created_at', [$utcFrom, $utcTo])
+                ->selectRaw('SUM(pri.qty * pri.unit_cost) as v')->value('v');
+            $damageLossExact = DecimalMoney::add($damageLossExact, $posDmg ?? 0, 2);
+        }
+        if (DecimalMoney::compare($damageLossExact, '0', 2) > 0) {
+            $expenseExact = DecimalMoney::add($expenseExact, $damageLossExact, 2);
+        }
+        $damageLoss = (float) $damageLossExact;
+
+        // Step 2.7 (Decision 4): Platform Points & Call Center bills (OPT-IN, default OFF)
+        $platformBillsExact = '0.00';
+        $includePlatform = (bool) $this->setting($businessId, 'include_platform_bills', false);
+        if ($includePlatform) {
+            $platFrom = (string) ($this->setting($businessId, 'platform_bills_from') ?: $fromDate);
+            $effFrom = max($fromDate, $platFrom);
+            if ($effFrom <= $toDate && Schema::hasTable('seller_payments')) {
+                [$pUtcFrom, $pUtcTo] = DhakaTime::rangeBoundsUtc($effFrom, $toDate);
+                $platPaid = DB::table('seller_payments')
+                    ->where('business_id', $businessId)
+                    ->whereBetween('created_at', [$pUtcFrom, $pUtcTo])
+                    ->sum('amount_bdt');
+                $platformBillsExact = DecimalMoney::add($platformBillsExact, $platPaid ?? 0, 2);
+            }
+            if (DecimalMoney::compare($platformBillsExact, '0', 2) > 0) {
+                $expenseExact = DecimalMoney::add($expenseExact, $platformBillsExact, 2);
+            }
+        }
+        $platformBills = (float) $platformBillsExact;
+
+        $expense = (float) $expenseExact;
+
+        $otherIncomeExact = DecimalMoney::normalize($this->liveTxns($businessId)->where('type', 'income')
+            ->whereDoesntHave('category', fn ($q) => $q->whereIn('name', ['বিক্রি', 'Sales', 'Sale'])
+                ->when($hasSysKey, fn ($sq) => $sq->orWhere('system_key', 'sales')))
+            ->whereDate('txn_date', '>=', $fromDate)->whereDate('txn_date', '<=', $toDate)->sum('amount'), 2);
+        $otherIncome = (float) $otherIncomeExact;
+
+        $profitExact = DecimalMoney::sub(
+            DecimalMoney::add($revenueExact, $otherIncomeExact, 2),
+            DecimalMoney::sum([$productCostExact, (string) $courierCharges, (string) $rtoLoss, $expenseExact], 2),
+            2
+        );
+        $profit = (float) $profitExact;
+
         return compact('revenue', 'productCost', 'courierCharges', 'rtoLoss', 'expense', 'otherIncome', 'profit') + [
             'sales' => $revenue,
             'expenses' => $expense,
             'returnLoss' => $rtoLoss,
             'deliveredOrders' => $delivered->count(),
             'margin' => $revenue > 0 ? (int) round($profit / $revenue * 100) : 0,
-            // The synced Meta part inside expense, so the P&L Ad cost
-            // line can carry it instead of Other expenses.
             'metaAdSpend' => $metaAdSpend,
+            'smsCost' => $smsCost,
+            'damageLoss' => $damageLoss,
+            'platformBills' => $platformBills,
+            'estimatedCourierOrders' => $estimatedCourierOrders,
         ];
     }
 
@@ -463,6 +760,9 @@ class FinanceService
     /** Order advance → money into the chosen finance account (idempotent per order). */
     public function syncOrderAdvance(Order $order, ?User $actor = null): void
     {
+        if ($order->source === 'POS') {
+            return; // POS posts each payment leg individually to its method-matched account via postPosPayment()
+        }
         try {
             $businessId = $order->business_id;
             $key = 'advance-order-' . $order->id;
@@ -586,11 +886,19 @@ class FinanceService
     public function refundWarrantyClaim(WarrantyClaim $claim, ?User $actor = null): FinanceTransaction
     {
         $key = 'warranty-refund:claim:' . $claim->id;
-        $existing = FinanceTransaction::where('business_id', $claim->business_id)->where('idempotency_key', $key)->first();
+        $existing = FinanceTransaction::where('business_id', $claim->business_id)
+            ->where(fn ($q) => $q->where('idempotency_key', $key)->orWhere('idempotency_key', 'like', $key . '-v%'))
+            ->whereNull('voided_at')->whereNull('reversal_of')->first();
         if ($existing) {
             return $existing;
         }
-        $amount = 0.0;
+        $familyCount = FinanceTransaction::where('business_id', $claim->business_id)
+            ->where(fn ($q) => $q->where('idempotency_key', $key)->orWhere('idempotency_key', 'like', $key . '-v%'))
+            ->count();
+        $postKey = $familyCount === 0 ? $key : $key . '-v' . ($familyCount + 1);
+
+        $amount = '0.00';
+        $qty = max(1, (int) ($claim->qty ?? 1));
         $order = null;
         if ($claim->order_id) {
             $order = Order::where('business_id', $claim->business_id)->find($claim->order_id);
@@ -599,22 +907,33 @@ class FinanceService
             $order = Order::where('business_id', $claim->business_id)->where('invoice_no', $claim->invoice_no)->first();
         }
         if ($order && $claim->product_id) {
-            $item = $order->items()->where('product_id', $claim->product_id)->first();
+            $item = $order->items()->where('product_id', $claim->product_id)
+                ->when(! empty($claim->variant_id), fn ($q) => $q->where('variant_id', $claim->variant_id))
+                ->first() ?? $order->items()->where('product_id', $claim->product_id)->first();
             if ($item) {
-                $amount = (float) $item->price;
+                $grossLine = DecimalMoney::mul((string) $item->price, (string) $qty, 2);
+                $subtotal = DecimalMoney::normalize($order->subtotal, 2);
+                $discount = DecimalMoney::normalize($order->discount, 2);
+                // Pro-rata order discount share so we refund what customer actually paid
+                if (DecimalMoney::compare($subtotal, '0', 2) > 0 && DecimalMoney::compare($discount, '0', 2) > 0) {
+                    $discountShare = DecimalMoney::div(DecimalMoney::mul($grossLine, $discount, 4), $subtotal, 2);
+                    $amount = DecimalMoney::sub($grossLine, $discountShare, 2);
+                } else {
+                    $amount = $grossLine;
+                }
             }
         }
-        if ($amount <= 0 && $claim->product_id) {
+        if (DecimalMoney::compare($amount, '0', 2) <= 0 && $claim->product_id) {
             $product = Product::where('business_id', $claim->business_id)->find($claim->product_id);
             if ($product) {
-                $amount = (float) $product->price;
+                $amount = DecimalMoney::mul((string) $product->price, (string) $qty, 2);
             }
         }
-        if ($amount <= 0) {
+        if (DecimalMoney::compare($amount, '0', 2) <= 0) {
             throw new \DomainException(__('No refundable amount could be worked out for this claim.'));
         }
         $account = FinanceAccount::where('business_id', $claim->business_id)->where('active', true)
-            ->orderByRaw("CASE type WHEN 'mobile' THEN 0 WHEN 'cash' THEN 1 ELSE 2 END")->first();
+            ->orderByRaw("CASE type WHEN 'cash' THEN 0 WHEN 'mobile' THEN 1 ELSE 2 END")->first();
         if (! $account) {
             throw new \DomainException(__('No finance account is set up to refund from.'));
         }
@@ -623,8 +942,21 @@ class FinanceService
             'account_id' => $account->id, 'direction' => 'out', 'type' => 'expense',
             'amount' => $amount, 'source' => 'warranty', 'ref_type' => 'warranty_claim', 'ref_id' => $claim->id,
             'note' => __('Warranty refund - claim :claim', ['claim' => $claim->claim_no]),
-            'idempotency_key' => $key, 'txn_date' => now('Asia/Dhaka')->toDateString(),
+            'idempotency_key' => $postKey, 'txn_date' => DhakaTime::today(),
         ], $actor);
+    }
+
+    /** Step 2.8: Void warranty refund expense when a refunded claim is reopened or changed. */
+    public function voidWarrantyRefund(WarrantyClaim $claim, ?User $actor = null): void
+    {
+        $key = 'warranty-refund:claim:' . $claim->id;
+        $live = FinanceTransaction::where('business_id', $claim->business_id)
+            ->where(fn ($q) => $q->where('idempotency_key', $key)->orWhere('idempotency_key', 'like', $key . '-v%'))
+            ->whereNull('voided_at')->whereNull('reversal_of')
+            ->get();
+        foreach ($live as $txn) {
+            $this->void($txn, $actor, allowSystem: true);
+        }
     }
 
     /**

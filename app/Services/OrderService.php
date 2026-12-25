@@ -345,7 +345,14 @@ class OrderService
                     ]);
                 }
             }
-            app(\App\Services\FinanceService::class)->syncOrderAdvance($fresh, $actor);
+            $finSvc = app(\App\Services\FinanceService::class);
+            $finSvc->syncOrderAdvance($fresh, $actor);
+            if ($fresh->status === 'Delivered') {
+                $finSvc->syncOrderDeliveryMoney($fresh, $actor);
+                $finSvc->recordOrderCourierSnapshot($fresh, 'delivery');
+            } elseif ($fresh->status === 'Shipped') {
+                $finSvc->recordOrderCourierSnapshot($fresh, 'booking');
+            }
             if ($check['network_pending'] ?? false) {
                 // Queued on the database connection inside this transaction,
                 // so the job becomes visible exactly when the order commits.
@@ -1183,7 +1190,15 @@ class OrderService
             // the spot, and one that comes back hands the cash back.
             // Courier parcels and POS dues post nothing here (see
             // FinanceService::syncOrderDeliveryMoney).
-            app(\App\Services\FinanceService::class)->syncOrderDeliveryMoney($order, $actor);
+            $finSvc = app(\App\Services\FinanceService::class);
+            $finSvc->syncOrderDeliveryMoney($order, $actor);
+            if (in_array($to, ['Shipped', 'Delivered', 'Returned'], true)) {
+                $finSvc->recordOrderCourierSnapshot($order, match ($to) {
+                    'Shipped' => 'booking',
+                    'Delivered' => 'delivery',
+                    default => 'return',
+                });
+            }
 
             try {
                 $loyalty = app(\App\Services\CustomerLoyaltyService::class);
