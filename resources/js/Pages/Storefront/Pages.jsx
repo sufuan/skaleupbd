@@ -376,91 +376,105 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                 ) : (
                     <>
                         {/* Desktop Unified Pages Table */}
-                        <div className="sn-card sf-table-card sf-desktop-only">
-                            <div className="sf-table-wrap">
-                                <table className="sf-table">
+                        <div className="sn-card sf-table-card hidden md:block">
+                            <div className="overflow-x-auto">
+                                <table className="w-full border-collapse text-left">
                                     <thead>
-                                        <tr>
-                                            <th>{t('Page & Public URL')}</th>
-                                            <th>{t('Theme')}</th>
-                                            <th>{t('Status')}</th>
-                                            <th className="num">{t('Views')}</th>
-                                            <th className="num">{t('Orders')}</th>
-                                            <th>{t('Updated')}</th>
-                                            <th className="act">{t('Actions')}</th>
+                                        <tr className="border-b border-[var(--line)] bg-[var(--track-bg)]/50 text-[11px] font-semibold uppercase tracking-wide text-[var(--mut)]">
+                                            <th className="px-3.5 py-2.5">{t('Page & Public URL')}</th>
+                                            <th className="px-3 py-2.5">{t('Theme')}</th>
+                                            <th className="px-3 py-2.5">{t('Status')}</th>
+                                            <th className="px-3 py-2.5 text-right">{t('Stats')}</th>
+                                            <th className="px-3 py-2.5">{t('Updated')}</th>
+                                            <th className="px-3.5 py-2.5 text-right">{t('Actions')}</th>
                                         </tr>
                                     </thead>
-                                    <tbody>
+                                    <tbody className="divide-y divide-[var(--line)] text-[13px]">
                                         {list.map((p) => {
                                             const badge = statusBadge(p.status);
                                             const isPaused = String(p.status || '').toLowerCase() === 'paused';
                                             return (
-                                                <tr key={p.id}>
-                                                    <td>
-                                                        <div className="sf-cell-main">
-                                                            {p.isRoot && <HomeIcon size={14} className="text-[#411550]" aria-hidden="true" />}
-                                                            <strong>{p.name}</strong>
+                                                <tr key={p.id} className="hover:bg-[var(--track-bg)]/35 transition-colors">
+                                                    <td className="px-3.5 py-3 max-w-[270px]">
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            {p.isRoot && <HomeIcon size={13} className="text-[#411550] shrink-0" aria-hidden="true" />}
+                                                            <strong className="font-semibold text-[var(--ink)]">{p.name}</strong>
                                                             {p.isRoot && <span className="sf-badge sf-badge-pri">{t('Home Store')}</span>}
                                                             {p.hasUnpublishedChanges && (
                                                                 <span className="sf-badge sf-badge-warn">{t('Unpublished changes')}</span>
                                                             )}
                                                         </div>
-                                                        <div className="sf-cell-sub flex items-center gap-1.5" dir="ltr">
-                                                            <Link2 size={11} aria-hidden="true" />
-                                                            <span>{p.url || `/${p.slug || ''}`}</span>
+                                                        <div
+                                                            className="mt-0.5 flex items-center gap-1 text-[11.5px] text-[var(--mut)]"
+                                                            dir="ltr"
+                                                            title={p.url || `/${p.slug || ''}`}
+                                                        >
+                                                            <Link2 size={11} className="shrink-0" aria-hidden="true" />
+                                                            <span className="truncate">{p.url || `/${p.slug || ''}`}</span>
                                                         </div>
                                                     </td>
-                                                    <td style={{ textTransform: 'capitalize' }}>{p.template || 'noksha'}</td>
-                                                    <td>
+                                                    <td className="px-3 py-3 capitalize text-[12.5px] text-[var(--ink)] whitespace-nowrap">
+                                                        {p.template || 'noksha'}
+                                                    </td>
+                                                    <td className="px-3 py-3 whitespace-nowrap">
                                                         <span className={`sf-badge ${badge.cls}`}>{badge.label}</span>
                                                     </td>
-                                                    <td className="num">{toLocaleDigits(Number(p.views || 0).toLocaleString('en-IN'))}</td>
-                                                    <td className="num">{toLocaleDigits(Number(p.orders || 0).toLocaleString('en-IN'))}</td>
-                                                    <td className="sf-muted sf-sm">{p.updated || p.publishedAt || '-'}</td>
-                                                    <td className="act">
-                                                        <div className="sf-row-actions">
-                                                            <Link href={`/storefront/pages/${p.id}/edit`} className="sn-btn sn-btn-primary sn-btn-xs">
-                                                                <Paintbrush size={13} strokeWidth={2} aria-hidden="true" />
-                                                                <span>{t('Edit Design')}</span>
+                                                    <td className="px-3 py-3 text-right whitespace-nowrap text-[12px] text-[var(--mut)]">
+                                                        <div><strong className="text-[var(--ink)]">{toLocaleDigits(Number(p.views || 0).toLocaleString('en-IN'))}</strong> {t('views')}</div>
+                                                        <div><strong className="text-[var(--ink)]">{toLocaleDigits(Number(p.orders || 0).toLocaleString('en-IN'))}</strong> {t('orders')}</div>
+                                                    </td>
+                                                    <td className="px-3 py-3 text-[12px] text-[var(--mut)] whitespace-nowrap">
+                                                        {p.updated || p.publishedAt || '-'}
+                                                    </td>
+                                                    <td className="px-3.5 py-3 whitespace-nowrap">
+                                                        <div className="flex items-center justify-end gap-1">
+                                                            <Link href={`/storefront/pages/${p.id}/edit`} className="sn-btn sn-btn-primary sn-btn-xs !px-2.5">
+                                                                <Paintbrush size={12} strokeWidth={2} aria-hidden="true" />
+                                                                <span>{t('Edit')}</span>
                                                             </Link>
                                                             <button
                                                                 type="button"
-                                                                className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
                                                                 onClick={() => openEditMeta(p)}
                                                                 title={t('Rename / Edit URL')}
+                                                                aria-label={t('Rename / Edit URL')}
                                                             >
                                                                 <Pencil size={13} strokeWidth={2} aria-hidden="true" />
                                                             </button>
                                                             <button
                                                                 type="button"
-                                                                className="sn-btn sn-btn-preview sn-btn-xs"
+                                                                className="sn-btn sn-btn-preview sn-btn-xs !px-1.5"
                                                                 onClick={() => setPreviewPage(p)}
                                                                 title={t('Preview')}
+                                                                aria-label={t('Preview')}
                                                             >
                                                                 <Eye size={13} strokeWidth={2} aria-hidden="true" />
                                                             </button>
                                                             <button
                                                                 type="button"
-                                                                className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
                                                                 onClick={() => copyUrl(p)}
                                                                 title={t('Copy link')}
+                                                                aria-label={t('Copy link')}
                                                             >
                                                                 {copiedId === p.id ? <Check size={13} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={13} strokeWidth={2} aria-hidden="true" />}
                                                             </button>
                                                             <button
                                                                 type="button"
-                                                                className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
                                                                 onClick={() => duplicatePage(p)}
                                                                 title={t('Duplicate')}
+                                                                aria-label={t('Duplicate')}
                                                             >
                                                                 <CopyPlus size={13} strokeWidth={2} aria-hidden="true" />
                                                             </button>
                                                             {['live', 'published', 'paused'].includes(String(p.status || '').toLowerCase()) && (
                                                                 <button
                                                                     type="button"
-                                                                    className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                    className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
                                                                     onClick={() => togglePause(p)}
                                                                     title={isPaused ? t('Resume') : t('Pause')}
+                                                                    aria-label={isPaused ? t('Resume') : t('Pause')}
                                                                 >
                                                                     {isPaused ? <Play size={13} strokeWidth={2} aria-hidden="true" /> : <Pause size={13} strokeWidth={2} aria-hidden="true" />}
                                                                 </button>
@@ -468,10 +482,11 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                                                             {!p.isRoot && (
                                                                 <button
                                                                     type="button"
-                                                                    className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                    className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
                                                                     style={{ color: '#dc2626' }}
                                                                     onClick={() => setDeleteTarget(p)}
                                                                     title={t('Delete')}
+                                                                    aria-label={t('Delete')}
                                                                 >
                                                                     <Trash2 size={13} strokeWidth={2} aria-hidden="true" />
                                                                 </button>
@@ -487,7 +502,7 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                         </div>
 
                         {/* Mobile Card List */}
-                        <div className="sf-mobile-only flex flex-col gap-3">
+                        <div className="flex flex-col gap-3 md:hidden">
                             {list.map((p) => {
                                 const badge = statusBadge(p.status);
                                 return (

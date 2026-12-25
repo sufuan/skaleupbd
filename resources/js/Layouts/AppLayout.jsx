@@ -940,7 +940,7 @@ export default function AppLayout({ children }) {
                             </Link>
                         )}
                         <LanguageSwitcher />
-                        <button type="button" className="ask-btn" onClick={() => setAskOpen(true)}>
+                        <button type="button" className="ask-btn" aria-label={t('Ask Scalenow Bd')} title={t('Ask Scalenow Bd')} onClick={() => setAskOpen(true)}>
                             <HelpCircle size={15} strokeWidth={1.85} aria-hidden="true" />
                             <span>{t('Ask Scalenow Bd')}</span>
                         </button>

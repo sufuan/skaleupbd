@@ -812,17 +812,28 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      overflow-x: auto;
-      scrollbar-width: none;
+      gap: 8px;
+      width: 100%;
+      min-width: 0;
     }
-    .emb-step-row::-webkit-scrollbar { display: none; }
     .emb-steps-list {
       display: flex;
       align-items: center;
       gap: 4px;
-      flex: 1;
+      flex: 1 1 auto;
       min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-block: 2px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .emb-steps-list::-webkit-scrollbar { display: none; }
+    .emb-step-row > .btn {
+      flex-shrink: 0;
+      white-space: nowrap;
+      position: relative;
+      z-index: 2;
+      background: #fff;
     }
     .emb-step-btn {
       display: inline-flex;
