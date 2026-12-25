@@ -545,7 +545,13 @@ function MorningCommandDesk({
                                 </span>
                                 <span className="sdx-hero-cell-v sdx-num">{fmtNum(hero.balance)}</span>
                                 <span className="sdx-hero-cell-s">
-                                    {hero.blocked ? t('Top up needed') : billing?.cycle_end ? toLocaleDigits(billing.cycle_end) : t('Active pack')}
+                                    {hero.blocked
+                                        ? t('Top up needed')
+                                        : billing?.cycle_end
+                                          ? toLocaleDigits(billing.cycle_end)
+                                          : billing?.wallet_expires_at
+                                            ? toLocaleDigits(billing.wallet_expires_at)
+                                            : t('Active pack')}
                                 </span>
                             </Link>
                         ) : (
@@ -641,7 +647,9 @@ function MorningCommandDesk({
                                 <div>
                                     <h3>{t('Points & Package')}</h3>
                                     <p className="sdx-card-sub">
-                                        {t('1 point per unique order · never refunded')}
+                                        {(billing?.points_per_order ?? 1) === 1
+                                            ? t('1 point per unique order · never refunded')
+                                            : `${toLocaleDigits(billing.points_per_order)} ${t('points per unique order · never refunded')}`}
                                     </p>
                                 </div>
                                 <Link href="/billing" className="sdx-link-inline">
@@ -667,6 +675,14 @@ function MorningCommandDesk({
                                         <div style={{ fontSize: 12, color: 'var(--mut)' }}>{t('Pack resets')}</div>
                                         <div className="sdx-num" style={{ fontSize: 14, fontWeight: 600 }}>
                                             {toLocaleDigits(billing.cycle_end)}
+                                        </div>
+                                    </div>
+                                )}
+                                {billing?.wallet_expires_at && (
+                                    <div>
+                                        <div style={{ fontSize: 12, color: 'var(--mut)' }}>{t('Wallet expires')}</div>
+                                        <div className="sdx-num" style={{ fontSize: 14, fontWeight: 600 }}>
+                                            {toLocaleDigits(billing.wallet_expires_at)}
                                         </div>
                                     </div>
                                 )}
@@ -1892,7 +1908,7 @@ export default function Dashboard({
                                 <AlertTriangle size={15} style={{ display: 'inline', verticalAlign: -2, marginRight: 6 }} aria-hidden="true" />
                                 <strong>{t('Points are running low')}</strong>: {fmtNum(billing.balance)} {t('points left')}
                                 {billing.cycle_end ? ` · ${t('pack resets')} ${toLocaleDigits(billing.cycle_end)}` : ''}
-                                {billing.wallet_expires_at ? ` · ${t('wallet ends')} ${toLocaleDigits(fmtDay(String(billing.wallet_expires_at).slice(0, 10)))}` : ''}
+                                {billing.wallet_expires_at ? ` · ${t('wallet ends')} ${toLocaleDigits(billing.wallet_expires_at)}` : ''}
                             </span>
                             <Link href="/billing" className="sdx-points-alert-link">{t('Top up')}</Link>
                         </div>

@@ -95,8 +95,8 @@ export function RegisterStudio({
     setStep(1);
     setErrors({});
     const matchedPack =
-      PACKAGES.find((p) => p.id === initialPackId) ?? PACKAGES[2];
-    setEstimatedOrders(Math.min(4500, matchedPack.points));
+      PACKAGES.find((p) => p.id === initialPackId) ?? PACKAGES[2] ?? PACKAGES[0];
+    setEstimatedOrders(Math.min(4500, matchedPack?.points ?? 1500));
     setForm((prev) => ({
       ...prev,
       packId: initialPackId || prev.packId,
@@ -123,7 +123,7 @@ export function RegisterStudio({
   if (!open) return null;
 
   const selectedPack =
-    PACKAGES.find((p) => p.id === form.packId) ?? PACKAGES[2];
+    PACKAGES.find((p) => p.id === form.packId) ?? PACKAGES[2] ?? PACKAGES[0];
   const firstTotal = computeFirstPaymentTotal(
     selectedPack.priceBdt,
     ONBOARDING_FEE_BDT,
@@ -749,14 +749,16 @@ export function RegisterStudio({
                       {formatBdt(selectedPack.priceBdt, locale)}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#4E3A59]">
-                      {locale === 'bn' ? 'প্রথমবার এককালীন Onboarding Fee' : 'One-time Onboarding Fee'}
-                    </span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      {formatBdt(ONBOARDING_FEE_BDT, locale)}
-                    </span>
-                  </div>
+                  {ONBOARDING_FEE_BDT > 0 && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#4E3A59]">
+                        {locale === 'bn' ? 'প্রথমবার এককালীন Onboarding Fee' : 'One-time Onboarding Fee'}
+                      </span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        {formatBdt(ONBOARDING_FEE_BDT, locale)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between border-t border-[#EFE8F4] pt-2.5 text-[15px] font-bold text-[#1C0823]">
                     <span>{locale === 'bn' ? 'Approve-এর পর মোট পরিশোধ' : 'Total due after approval'}</span>
                     <span className="font-mono text-[#0B6E4B] tabular-nums">

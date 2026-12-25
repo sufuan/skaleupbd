@@ -226,6 +226,16 @@ class PlatformController extends Controller
                 $business->id, (int) $data['package_id'], $data['amount'] ?? null,
                 $data['method'], $data['note'] ?? null, $request->user()?->id,
             );
+            // Supersede any open registration/pack claim so a later claim approval can never double-credit.
+            \App\Models\SellerPaymentClaim::where('business_id', $business->id)
+                ->where('kind', \App\Models\SellerPaymentClaim::KIND_PACK)
+                ->whereIn('status', [\App\Models\SellerPaymentClaim::PENDING_PAYMENT, \App\Models\SellerPaymentClaim::PENDING_REVIEW])
+                ->update([
+                    'status' => \App\Models\SellerPaymentClaim::APPROVED,
+                    'decided_by' => $request->user()?->id,
+                    'decided_at' => now(),
+                    'admin_note' => 'Settled via admin direct pack purchase',
+                ]);
         } catch (\DomainException $e) {
             return back()->with('error', $e->getMessage());
         }

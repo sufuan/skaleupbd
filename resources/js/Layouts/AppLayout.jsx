@@ -868,7 +868,7 @@ export default function AppLayout({ children }) {
                             <div className="sb-plan">
                                 <div className="pl">{t('Your Plan')}</div>
                                 <div className="pv">{toLocaleDigits(Number(props.pointsBalance).toLocaleString('en-IN'))} {t('points')}</div>
-                                <div className="ps">{t('Points left for orders and calls')}</div>
+                                <div className="ps">{t('Points left for new orders')}</div>
                                 <Link href="/billing">{t('Top up')}</Link>
                             </div>
                             <Link

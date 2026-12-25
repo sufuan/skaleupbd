@@ -515,18 +515,18 @@ export function PackagesSection({
           <div className="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-[13.5px] leading-relaxed text-[#4E3A59]">
             {(locale === 'bn'
               ? [
-                  'প্রতিটি নতুন order system-এ ঢুকলেই ১ point কাটে। Order cancel বা return হলেও point ফেরত হয় না।',
+                  `প্রতিটি নতুন order system-এ ঢুকলেই ${formatNumber(POINTS_PER_ORDER, 'bn')} point কাটে। Order cancel বা return হলেও point ফেরত হয় না।`,
                   'Monthly pack-এর point ৩০ দিন পর reset হয়, বাকি থাকলে জমে না। Yearly wallet-এর point ১২ মাস থাকে।',
                   'Point শেষ হলে dashboard দেখা যায় ও কিছু মুছে যায় না, শুধু top-up না করা পর্যন্ত নতুন order থেমে থাকে। নিজের WooCommerce order কখনো আটকানো হয় না।',
-                  `প্রথমবার এককালীন ${formatBdt(ONBOARDING_FEE_BDT, 'bn')} onboarding fee আছে।`,
+                  ...(ONBOARDING_FEE_BDT > 0 ? [`প্রথমবার এককালীন ${formatBdt(ONBOARDING_FEE_BDT, 'bn')} onboarding fee আছে।`] : []),
                   'Free trial নাই। তবে প্রথম কেনাকাটা কাজে না লাগলে ৭ দিনের মধ্যে refund করা যায়।',
                   'Call Center Growth ও Enterprise pack-এ আছে; call-এর minute ও নিজের নম্বর আলাদা নিতে হয়।',
                 ]
               : [
-                  '1 point is deducted when a new order enters the system. Points are not refunded on cancellation or return.',
+                  `${POINTS_PER_ORDER} ${POINTS_PER_ORDER === 1 ? 'point is' : 'points are'} deducted when a new order enters the system. Points are not refunded on cancellation or return.`,
                   'Monthly pack points reset after 30 days and do not roll over. Yearly wallet points remain valid for 12 months.',
                   'If points reach zero, nothing is deleted and your dashboard stays visible; processing pauses until top-up. Your WooCommerce store orders are never blocked.',
-                  `A one-time onboarding fee of ${formatBdt(ONBOARDING_FEE_BDT, 'en')} applies on your first setup.`,
+                  ...(ONBOARDING_FEE_BDT > 0 ? [`A one-time onboarding fee of ${formatBdt(ONBOARDING_FEE_BDT, 'en')} applies on your first setup.`] : []),
                   'There is no free trial, but your first purchase can be refunded within 7 days if it does not fit your shop.',
                   'Call Center is included in Growth and Enterprise packs; call minutes and your own number are obtained separately.',
                 ]

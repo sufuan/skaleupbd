@@ -80,6 +80,7 @@ class DashboardController extends Controller
 
                 return [
                     'balance' => $tokens->balance($biz),
+                    'points_per_order' => $tokens->pointsPerOrder(),
                     'blocked' => $tokens->blocked($biz),
                     'low' => $tokens->isLow($biz),
                     'ending_soon' => (bool) $endingSoon,

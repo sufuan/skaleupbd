@@ -33,8 +33,8 @@ export function StartStepsSection({
 }: StartStepsSectionProps) {
   const [activeStep, setActiveStep] = useState(1);
   const currentPack =
-    PACKAGES.find((p) => p.id === selectedPackId) ?? PACKAGES[2];
-  const firstTotal = computeFirstPaymentTotal(currentPack.priceBdt, ONBOARDING_FEE_BDT);
+    PACKAGES.find((p) => p.id === selectedPackId) ?? PACKAGES[2] ?? PACKAGES[0];
+  const firstTotal = computeFirstPaymentTotal(currentPack?.priceBdt ?? 0, ONBOARDING_FEE_BDT);
 
   return (
     <section

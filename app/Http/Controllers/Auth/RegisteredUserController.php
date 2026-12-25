@@ -46,6 +46,8 @@ class RegisteredUserController extends Controller
             'id' => $p->id, 'name' => $p->name, 'price_bdt' => (float) $p->price_bdt,
             'credits' => (int) $p->credits, 'validity_type' => $p->validity_type,
             'validity_days' => $p->effectiveValidityDays(),
+            'feature_labels' => $p->featureLabels(),
+            'custom_features' => $p->customFeatureLines(),
         ];
         $branding = app(\App\Services\PlatformDynamicSettings::class)->section('branding');
 

@@ -15,6 +15,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
+use App\Support\CsvSafe;
 use App\Support\DhakaTime;
 
 class HrmController extends Controller
@@ -231,13 +232,14 @@ class HrmController extends Controller
         $rows = $this->att->monthSummary($biz, $month);
 
         return response()->streamDownload(function () use ($rows) {
+            echo "\xEF\xBB\xBF";
             $out = fopen('php://output', 'w');
             fputcsv($out, ['Name', 'Present', 'Late', 'Leave', 'Absent', 'Work hours']);
             foreach ($rows as $r) {
-                fputcsv($out, [$r['user']->name, $r['present'], $r['late'], $r['leave'], $r['absent'], round($r['work_minutes'] / 60, 1)]);
+                fputcsv($out, [CsvSafe::cell($r['user']->name), $r['present'], $r['late'], $r['leave'], $r['absent'], round($r['work_minutes'] / 60, 1)]);
             }
             fclose($out);
-        }, 'attendance-'.$month.'.csv', ['Content-Type' => 'text/csv']);
+        }, 'attendance-'.$month.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function checkIn(Request $request): RedirectResponse

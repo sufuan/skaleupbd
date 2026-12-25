@@ -681,8 +681,8 @@ class FinanceService
                 [$pUtcFrom, $pUtcTo] = DhakaTime::rangeBoundsUtc($effFrom, $toDate);
                 $platPaid = DB::table('seller_payments')
                     ->where('business_id', $businessId)
-                    ->whereBetween('created_at', [$pUtcFrom, $pUtcTo])
-                    ->sum('amount_bdt');
+                    ->whereBetween('paid_at', [$pUtcFrom, $pUtcTo])
+                    ->sum('amount');
                 $platformBillsExact = DecimalMoney::add($platformBillsExact, $platPaid ?? 0, 2);
             }
             if (DecimalMoney::compare($platformBillsExact, '0', 2) > 0) {

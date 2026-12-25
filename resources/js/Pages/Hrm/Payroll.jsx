@@ -1,561 +1,649 @@
-import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
+import { Link, router, useForm } from '@inertiajs/react';
 import {
-    AlertTriangle,
-    Banknote,
-    Calculator,
+    Ban,
     CheckCircle2,
-    Edit3,
     FileText,
-    Lock,
+    Info,
+    Pencil,
+    Play,
     Printer,
     Wallet,
-    X,
 } from 'lucide-react';
-import { confirmDialog } from '@/lib/confirm';
-import AppLayout from '@/Layouts/AppLayout';
-import { StaffAvatar, fmt } from './parts';
+import { Alert, AlertDescription, AlertTitle } from '@/Components/shadcn/alert';
+import { Badge } from '@/Components/shadcn/badge';
+import { Button } from '@/Components/shadcn/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/Components/shadcn/card';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/Components/shadcn/dialog';
+import { Input } from '@/Components/shadcn/input';
+import { Label } from '@/Components/shadcn/label';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/Components/shadcn/table';
 import { t } from '@/lib/i18n';
-import { computePayrollNet, evaluatePayrollMonth, formatMonthLabel } from '@/lib/step10Modules';
+import { tk, toLocaleDigits } from '@/lib/money';
+import HrmShell from './HrmShell';
+import { HrmStatusBadge, StaffAvatar } from './parts';
 
-function PayslipModal({ item, month, status, shopName, locale, onClose }) {
-    if (!item) return null;
-    const printNow = () => {
-        if (typeof window !== 'undefined' && typeof window.print === 'function') {
-            window.print();
-        }
+const fmtNum = (n) => toLocaleDigits(Number(n || 0).toLocaleString('en-IN'));
+
+export default function Payroll({
+    month = '',
+    payroll_enabled = false,
+    business = null,
+    workspace = null,
+    run = null,
+    runs = [],
+    accounts = [],
+    can_manage = false,
+}) {
+    const safeRuns = Array.isArray(runs) ? runs : [];
+    const safeAccounts = Array.isArray(accounts) ? accounts : [];
+    const shopName = business?.name || workspace?.name || 'Scalenow Bd';
+
+    const [editItem, setEditItem] = useState(null);
+    const [payDialogOpen, setPayDialogOpen] = useState(false);
+    const [voidDialogOpen, setVoidDialogOpen] = useState(false);
+    const [payslipItem, setPayslipItem] = useState(null);
+
+    const itemForm = useForm({
+        advance_cut: '0',
+        other_adjust: '0',
+    });
+
+    const payForm = useForm({
+        account_id: safeAccounts[0]?.id ? String(safeAccounts[0].id) : '',
+    });
+
+    const selectMonth = (nextMonth) => {
+        router.get('/hrm/payroll', { month: nextMonth }, { preserveScroll: true });
     };
-    return (
-        <div className="hrm-modal-overlay" role="presentation" onClick={onClose}>
-            <div
-                className="hrm-payslip-modal"
-                role="dialog"
-                aria-modal="true"
-                aria-label={t('Payslip - :name', { name: item.name })}
-                onClick={(e) => e.stopPropagation()}
-            >
-                <div className="hrm-payslip-actions no-print">
-                    <button type="button" className="sn-btn sn-btn-primary sn-btn-sm" onClick={printNow}>
-                        <Printer size={14} strokeWidth={2} /> {t('Print Payslip')}
-                    </button>
-                    <button type="button" className="sn-btn sn-btn-sm" onClick={onClose} aria-label={t('Close')}>
-                        <X size={15} />
-                    </button>
-                </div>
 
-                <div className="hrm-payslip-sheet">
-                    <div className="hrm-payslip-header">
-                        <div>
-                            <div className="hrm-payslip-shop">{shopName || 'Scalenow Bd Shop'}</div>
-                            <div className="hrm-payslip-doc">{t('Salary Payslip')} · {formatMonthLabel(month, locale)}</div>
-                        </div>
-                        <span className={`hrm-chip ${status === 'paid' ? 'green' : 'amber'}`}>
-                            {status === 'paid' ? t('Paid') : t('Draft')}
-                        </span>
-                    </div>
+    const generatePayroll = () => {
+        router.post('/hrm/payroll/build', { month }, { preserveScroll: true });
+    };
 
-                    <div className="hrm-payslip-emp">
-                        <StaffAvatar name={item.name} size={40} />
-                        <div>
-                            <div className="hrm-payslip-name">{item.name}</div>
-                            <div className="hrm-payslip-meta">
-                                {item.department ? `${item.department} · ` : ''}
-                                {t('Working days: :wd days · Absent: :ad days', {
-                                    wd: item.working_days,
-                                    ad: item.absent_days,
-                                })}
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="hrm-payslip-lines">
-                        <div>
-                            <span>{t('Basic salary')}</span>
-                            <b className="sn-mono">{fmt(item.basic)}</b>
-                        </div>
-                        <div className="deduct">
-                            <span>{t('Absence cut')} ({item.absent_days} {t('days')})</span>
-                            <b className="sn-mono">− {fmt(item.absent_cut)}</b>
-                        </div>
-                        <div className="deduct">
-                            <span>{t('Advance cut')}</span>
-                            <b className="sn-mono">− {fmt(item.advance_cut)}</b>
-                        </div>
-                        <div>
-                            <span>{t('Other additions/cuts')}</span>
-                            <b className="sn-mono">
-                                {Number(item.other_adjust) >= 0 ? '+ ' : '− '}
-                                {fmt(Math.abs(item.other_adjust || 0))}
-                            </b>
-                        </div>
-                        <div className="total">
-                            <span>{t('Net salary')}</span>
-                            <b className="sn-mono">{fmt(item.net)}</b>
-                        </div>
-                    </div>
-
-                    <div className="hrm-payslip-signs">
-                        <div>
-                            <div className="hrm-sign-line" />
-                            <span>{t('Employer signature')}</span>
-                        </div>
-                        <div>
-                            <div className="hrm-sign-line" />
-                            <span>{t('Employee signature')}</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    );
-}
-
-function ItemRow({ item, runStatus, canManage, onOpenSlip, onLocalUpdate }) {
-    const [editing, setEditing] = useState(false);
-    const form = useForm({
-        advance_cut: item.advance_cut ?? 0,
-        other_adjust: item.other_adjust ?? 0,
-    });
-    const editable = runStatus === 'draft' && canManage;
-
-    const previewNet = computePayrollNet({
-        basic: item.basic,
-        absent_cut: item.absent_cut,
-        advance_cut: form.data.advance_cut,
-        other_adjust: form.data.other_adjust,
-    });
+    const openEditModal = (item) => {
+        itemForm.setData({
+            advance_cut: String(item.advance_cut ?? 0),
+            other_adjust: String(item.other_adjust ?? 0),
+        });
+        itemForm.clearErrors();
+        setEditItem(item);
+    };
 
     const saveItem = (e) => {
         e.preventDefault();
-        form.patch(`/hrm/payroll/items/${item.id}`, {
+        if (!editItem) return;
+        itemForm.patch(`/hrm/payroll/items/${editItem.id}`, {
             preserveScroll: true,
-            onSuccess: () => {
-                onLocalUpdate?.(item.id, Number(form.data.advance_cut) || 0, Number(form.data.other_adjust) || 0);
-                setEditing(false);
-            },
+            onSuccess: () => setEditItem(null),
         });
     };
 
-    return (
-        <>
-            <tr>
-                <td>
-                    <div className="hrm-person-cell">
-                        <StaffAvatar name={item.name} size={32} />
-                        <div>
-                            <div className="hrm-person-name">{item.name}</div>
-                            {item.department && <div className="hrm-person-sub">{item.department}</div>}
-                        </div>
-                    </div>
-                </td>
-                <td className="num sn-mono">{fmt(item.basic)}</td>
-                <td className="num sn-mono">{item.absent_days} {t('days')}</td>
-                <td className="num sn-mono" style={{ color: Number(item.absent_cut) > 0 ? 'var(--bad)' : undefined }}>
-                    − {fmt(item.absent_cut)}
-                </td>
-                <td className="num sn-mono">{fmt(item.advance_cut)}</td>
-                <td className="num sn-mono">
-                    {Number(item.other_adjust) >= 0 ? '+ ' : '− '}
-                    {fmt(Math.abs(item.other_adjust || 0))}
-                </td>
-                <td className="num sn-mono" style={{ fontWeight: 700 }}>{fmt(item.net)}</td>
-                <td>
-                    <div className="hrm-row-actions">
-                        {editable && (
-                            <button type="button" className="sn-btn sn-btn-sm" onClick={() => setEditing(!editing)}>
-                                <Edit3 size={13} /> {editing ? t('Close') : t('Adjust')}
-                            </button>
-                        )}
-                        <button type="button" className="sn-btn sn-btn-sm" onClick={() => onOpenSlip(item)}>
-                            <FileText size={13} /> {t('Payslip')}
-                        </button>
-                    </div>
-                </td>
-            </tr>
-            {editable && editing && (
-                <tr className="hrm-edit-subrow">
-                    <td colSpan={8}>
-                        <form className="hrm-payroll-edit" onSubmit={saveItem}>
-                            <div className="hrm-fld">
-                                <label>{t(':name - Advance cut (৳)', { name: item.name })}</label>
-                                <input
-                                    className="sn-input"
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    value={form.data.advance_cut}
-                                    onChange={(e) => form.setData('advance_cut', e.target.value)}
-                                />
-                            </div>
-                            <div className="hrm-fld">
-                                <label>{t('Other additions/cuts (৳)')}</label>
-                                <input
-                                    className="sn-input"
-                                    type="number"
-                                    step="any"
-                                    value={form.data.other_adjust}
-                                    onChange={(e) => form.setData('other_adjust', e.target.value)}
-                                />
-                            </div>
-                            <div className="hrm-net-preview">
-                                <span>{t('New net payable')}</span>
-                                <b className="sn-mono">{fmt(previewNet)}</b>
-                            </div>
-                            <button className="sn-btn sn-btn-primary sn-btn-sm" type="submit" disabled={form.processing}>
-                                {t('Change the account')}
-                            </button>
-                        </form>
-                    </td>
-                </tr>
-            )}
-        </>
-    );
-}
-
-export default function Payroll({ month = '', run = null, runs = [], accounts = [], can_manage = false }) {
-    const page = usePage();
-    const locale = page.props?.locale || 'en';
-    const shopName = page.props?.workspace?.name || page.props?.business?.name || '';
-
-    const [m, setM] = useState(month);
-    const [activeRun, setActiveRun] = useState(run);
-    const [slipItem, setSlipItem] = useState(null);
-
-    useEffect(() => {
-        if (month) setM(month);
-    }, [month]);
-
-    useEffect(() => {
-        setActiveRun(run);
-    }, [run]);
-
-    const build = useForm({ month: m });
-    const pay = useForm({ account_id: accounts[0]?.id || '' });
-
-    const monthPolicy = useMemo(() => evaluatePayrollMonth(m), [m]);
-    const canPaySelectedMonth = monthPolicy.payable;
-    const activeRunMonth = activeRun?.month || month;
-    const visibleRun = activeRun && activeRunMonth === m ? activeRun : null;
-
-    const handleLocalUpdate = (itemId, adv, adj) => {
-        setActiveRun((prev) => {
-            if (!prev) return prev;
-            const nextItems = prev.items.map((it) => {
-                if (it.id !== itemId) return it;
-                const net = computePayrollNet({
-                    basic: it.basic,
-                    absent_cut: it.absent_cut,
-                    advance_cut: adv,
-                    other_adjust: adj,
-                });
-                return { ...it, advance_cut: adv, other_adjust: adj, net };
-            });
-            const nextTotal = nextItems.reduce((sum, it) => sum + (Number(it.net) || 0), 0);
-            return { ...prev, items: nextItems, total: nextTotal };
-        });
-    };
-
-    const doPay = async (e) => {
+    const confirmPay = (e) => {
         e.preventDefault();
-        if (!canPaySelectedMonth || !activeRun) return;
-        if (
-            await confirmDialog(
-                t('A total of :total will become an expense entry in Finance. Salary paid?', {
-                    total: fmt(activeRun.total),
-                }),
-            )
-        ) {
-            pay.post(`/hrm/payroll/${activeRun.id}/pay`, {
-                preserveScroll: true,
-                onSuccess: () => {
-                    setActiveRun((prev) => (prev ? { ...prev, status: 'paid' } : prev));
-                },
-            });
-        }
+        if (!run) return;
+        payForm.post(`/hrm/payroll/${run.id}/pay`, {
+            preserveScroll: true,
+            onSuccess: () => setPayDialogOpen(false),
+        });
     };
 
-    const totalBasic = useMemo(
-        () => (visibleRun?.items || []).reduce((s, i) => s + (Number(i.basic) || 0), 0),
-        [visibleRun],
+    const confirmVoid = () => {
+        if (!run) return;
+        router.post(
+            `/hrm/payroll/${run.id}/void`,
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: () => setVoidDialogOpen(false),
+            },
+        );
+    };
+
+    const previewNet = editItem
+        ? Math.round(
+              (Number(editItem.basic) -
+                  Number(editItem.absent_cut) -
+                  Number(itemForm.data.advance_cut || 0) +
+                  Number(itemForm.data.other_adjust || 0)) *
+                  100,
+          ) / 100
+        : 0;
+
+    const totalBasic = (run?.items || []).reduce((sum, i) => sum + Number(i.basic || 0), 0);
+    const totalDeductions = (run?.items || []).reduce(
+        (sum, i) => sum + Number(i.absent_cut || 0) + Number(i.advance_cut || 0),
+        0,
     );
-    const totalDeductions = useMemo(
-        () =>
-            (visibleRun?.items || []).reduce(
-                (s, i) => s + (Number(i.absent_cut) || 0) + (Number(i.advance_cut) || 0),
-                0,
-            ),
-        [visibleRun],
-    );
+
+    if (!payroll_enabled) {
+        return (
+            <HrmShell
+                title="Payroll"
+                subtitle="Generate monthly salary sheets, review deductions, and record paid salaries in Finance."
+                active="payroll"
+            >
+                <Alert variant="info">
+                    <Info className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+                    <div className="space-y-3">
+                        <div>
+                            <AlertTitle>{t('Payroll is currently turned off')}</AlertTitle>
+                            <AlertDescription className="mt-1">
+                                {t('Enable Payroll & Salary Sheet inside HR Settings to generate salary runs and payslips for your team.')}
+                            </AlertDescription>
+                        </div>
+                        <Button asChild size="sm">
+                            <Link href="/hrm/settings">{t('Open HR Settings')}</Link>
+                        </Button>
+                    </div>
+                </Alert>
+            </HrmShell>
+        );
+    }
 
     return (
-        <AppLayout title={t('Payroll')}>
-            <Head title={t('Payroll')} />
-            <div className="sn-page hrm-page">
-                <div className="sn-page-head">
-                    <div>
-                        <h1 className="sn-page-title">{t('Payroll - salary accounts')}</h1>
-                        <p className="sn-page-sub">
-                            {t('Pick a month and the account is made on its own by looking at absences in Attendance. When the salary is paid, the total amount becomes one entry in Finance.')}
-                        </p>
-                    </div>
-                </div>
-
-                {!can_manage && (
-                    <div className="hrm-policy-banner warn">
-                        <Lock size={16} strokeWidth={2} />
-                        <div>
-                            <b>{t('Owner / HR Manager access required')}</b>
-                            <div>{t('Only the shop owner or authorized HR manager can calculate, edit, or pay monthly salaries.')}</div>
-                        </div>
-                    </div>
-                )}
-
-                <div className="sn-card hrm-section-card">
-                    <form
-                        className="hrm-payroll-bar"
-                        onSubmit={(e) => {
-                            e.preventDefault();
-                            build.setData('month', m);
-                            router.post('/hrm/payroll/build', { month: m }, { preserveScroll: true });
-                        }}
-                    >
-                        <div className="hrm-fld">
-                            <label>{t('Month')}</label>
-                            <input
-                                className="sn-input"
-                                type="month"
-                                value={m}
-                                onChange={(e) => setM(e.target.value)}
-                                required
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            className="sn-btn"
-                            onClick={() => router.get('/hrm/payroll', { month: m })}
-                        >
-                            {t('View')}
-                        </button>
-                        {can_manage && (
-                            <button
-                                className="sn-btn sn-btn-primary"
-                                type="submit"
-                                disabled={!canPaySelectedMonth}
-                                title={!canPaySelectedMonth ? t('Current or future months cannot be finalized yet') : undefined}
-                            >
-                                <Calculator size={15} strokeWidth={2} />
-                                {activeRun && activeRun.status === 'draft' ? t('Calculate again') : t('Make the account')}
-                            </button>
-                        )}
-                    </form>
-
-                    {!canPaySelectedMonth && (
-                        <div className="hrm-policy-banner red" role="alert">
-                            <AlertTriangle size={16} strokeWidth={2} />
-                            <div>
-                                <b>
-                                    {monthPolicy.relation === 'current'
-                                        ? t('Current month cannot be paid yet')
-                                        : t('Future month cannot be paid')}
-                                </b>
-                                <div>
-                                    {t('Salary is only finalized and paid after a month finishes, so all attendance absences and advances are complete. Select a completed past month to pay.')}
-                                </div>
-                            </div>
-                        </div>
+        <HrmShell
+            title="Payroll"
+            subtitle="Generate monthly salary sheets, review deductions, print payslips, and record paid salaries in Finance."
+            active="payroll"
+            actions={
+                <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                        type="month"
+                        value={month}
+                        onChange={(e) => selectMonth(e.target.value)}
+                        className="w-40 h-9"
+                        aria-label={t('Payroll month')}
+                    />
+                    {can_manage && (!run || run.status === 'draft' || run.status === 'void') && (
+                        <Button type="button" size="sm" onClick={generatePayroll}>
+                            <Play className="h-3.5 w-3.5" />
+                            <span>{run && run.status === 'draft' ? t('Rebuild Draft') : t('Generate Payroll')}</span>
+                        </Button>
                     )}
+                </div>
+            }
+        >
+            {/* Hero Summary Bar when run exists */}
+            {run ? (
+                <section className="fin-hero-plum text-white rounded-2xl p-5 sm:p-6 shadow-md space-y-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                                <span className="text-xs font-semibold uppercase tracking-wider text-white/80">
+                                    {t('PAYROLL RUN')}
+                                </span>
+                                <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-semibold uppercase text-white">
+                                    {t(run.status)}
+                                </span>
+                            </div>
+                            <h2 className="text-xl font-bold text-white tabular-nums">
+                                {toLocaleDigits(run.month)}
+                            </h2>
+                        </div>
 
-                    <p className="hrm-note">
-                        {t("The absence account is made over the whole month's working days - so the account comes out right when it is made at the end of the month.")}
-                    </p>
-
-                    {runs.length > 0 && (
-                        <div className="hrm-runs-strip">
-                            {runs.map((r) => (
-                                <button
-                                    key={r.month}
+                        {can_manage && run.status === 'draft' && (
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button
                                     type="button"
-                                    className={`hrm-run-pill${r.month === m ? ' act' : ''}`}
-                                    onClick={() => {
-                                        setM(r.month);
-                                        router.get('/hrm/payroll', { month: r.month });
-                                    }}
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => setPayDialogOpen(true)}
                                 >
-                                    <span className="sn-mono">{formatMonthLabel(r.month, locale)}</span>
-                                    <b className="sn-mono">{fmt(r.total)}</b>
-                                    <span className={`hrm-dot ${r.status === 'paid' ? 'green' : 'amber'}`} />
-                                    <span>{r.status === 'paid' ? t('Paid') : t('Draft')}</span>
-                                </button>
-                            ))}
-                        </div>
-                    )}
-                </div>
-
-                {!visibleRun && (
-                    <div className="sn-card hrm-empty-card">
-                        <Banknote size={28} strokeWidth={1.6} />
-                        <h4>
-                            {canPaySelectedMonth
-                                ? t('No payroll calculated for this month')
-                                : t('Payroll cannot be created for :month yet', { month: formatMonthLabel(m, locale) })}
-                        </h4>
-                        <p>
-                            {canPaySelectedMonth
-                                ? t('The account for this month has not been made yet. Pick a month above and press "Make the account". Only the staff whose monthly salary is set in Settings → Staff & Roles come into this account.')
-                                : t('Salary is only finalized and paid after a month finishes, so all attendance absences and advances are complete. Select a completed past month to pay.')}
-                        </p>
+                                    <CheckCircle2 className="h-4 w-4" />
+                                    <span>{t('Mark as Paid')}</span>
+                                </Button>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="destructive"
+                                    onClick={() => setVoidDialogOpen(true)}
+                                >
+                                    <Ban className="h-4 w-4" />
+                                    <span>{t('Void Run')}</span>
+                                </Button>
+                            </div>
+                        )}
                     </div>
-                )}
 
-                {visibleRun && (
-                    <>
-                        <div className="hrm-kpi-grid three">
-                            <div className="sn-card hrm-kpi">
-                                <div className="hrm-kpi-top">
-                                    <span className="hrm-kpi-lbl">{t('Total basic salary')}</span>
-                                    <span className="hrm-kpi-ic violet"><Wallet size={16} /></span>
-                                </div>
-                                <div className="hrm-kpi-val sn-mono">{fmt(totalBasic)}</div>
-                                <div className="hrm-kpi-sub">{t(':count staff in this payroll', { count: visibleRun.items.length })}</div>
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                        <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-white/80">
+                                {t('Staff Included')}
                             </div>
-                            <div className="sn-card hrm-kpi">
-                                <div className="hrm-kpi-top">
-                                    <span className="hrm-kpi-lbl">{t('Total deductions')}</span>
-                                    <span className="hrm-kpi-ic red"><AlertTriangle size={16} /></span>
-                                </div>
-                                <div className="hrm-kpi-val red sn-mono">− {fmt(totalDeductions)}</div>
-                                <div className="hrm-kpi-sub">{t('Absences + salary advances')}</div>
-                            </div>
-                            <div className="sn-card hrm-kpi">
-                                <div className="hrm-kpi-top">
-                                    <span className="hrm-kpi-lbl">{t('Net payable')}</span>
-                                    <span className="hrm-kpi-ic green"><Banknote size={16} /></span>
-                                </div>
-                                <div className="hrm-kpi-val green sn-mono">{fmt(visibleRun.total)}</div>
-                                <div className="hrm-kpi-sub">
-                                    {visibleRun.status === 'paid' ? t('Salary paid & logged in Finance') : t('Draft - not paid yet')}
-                                </div>
+                            <div className="mt-1 text-2xl font-extrabold tabular-nums text-white">
+                                {fmtNum((run.items || []).length)}
                             </div>
                         </div>
-
-                        <div className="sn-card hrm-section-card" style={{ padding: 0, overflow: 'hidden' }}>
-                            <div className="hrm-payroll-head">
-                                <div>
-                                    <h4>{t(':month - Total :total', { month: formatMonthLabel(activeRunMonth, locale), total: fmt(visibleRun.total) })}</h4>
-                                    <p>{t('Click Payslip on any staff row to preview or print their monthly slip.')}</p>
-                                </div>
-                                {visibleRun.status === 'paid' ? (
-                                    <span className="hrm-chip green">
-                                        <CheckCircle2 size={13} strokeWidth={2.2} /> {t('Salary paid')}
-                                    </span>
-                                ) : (
-                                    <span className="hrm-chip amber">{t('Draft - not paid yet')}</span>
-                                )}
+                        <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-white/80">
+                                {t('Total Basic')}
                             </div>
-
-                            <div className="hrm-tbl-desktop">
-                                <table className="sn-table hrm-table">
-                                    <thead>
-                                        <tr>
-                                            <th>{t('Name')}</th>
-                                            <th className="num">{t('Basic salary')}</th>
-                                            <th className="num">{t('Absent')}</th>
-                                            <th className="num">{t('Absence cut')}</th>
-                                            <th className="num">{t('Advance cut')}</th>
-                                            <th className="num">{t('Other')}</th>
-                                            <th className="num">{t('Net')}</th>
-                                            <th>{t('Actions')}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {visibleRun.items.map((i) => (
-                                            <ItemRow
-                                                key={i.id}
-                                                item={i}
-                                                runStatus={visibleRun.status}
-                                                canManage={can_manage}
-                                                onOpenSlip={setSlipItem}
-                                                onLocalUpdate={handleLocalUpdate}
-                                            />
-                                        ))}
-                                        {visibleRun.items.length === 0 && (
-                                            <tr>
-                                                <td colSpan={8} className="hrm-empty-cell">
-                                                    {t('No one has a monthly salary set - go to Settings → Staff & Roles and set the salaries.')}
-                                                </td>
-                                            </tr>
-                                        )}
-                                    </tbody>
-                                </table>
+                            <div className="mt-1 text-2xl font-extrabold tabular-nums text-white">
+                                {tk(totalBasic)}
                             </div>
+                        </div>
+                        <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-white/80">
+                                {t('Deductions')}
+                            </div>
+                            <div className="mt-1 text-2xl font-extrabold tabular-nums text-white">
+                                {tk(totalDeductions)}
+                            </div>
+                        </div>
+                        <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-white/80">
+                                {t('Total Net Payable')}
+                            </div>
+                            <div className="mt-1 text-2xl font-extrabold tabular-nums text-white">
+                                {tk(run.total)}
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            ) : (
+                <Alert variant="info">
+                    <Wallet className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between w-full">
+                        <div>
+                            <AlertTitle>
+                                {t('No payroll generated for')} {toLocaleDigits(month)}
+                            </AlertTitle>
+                            <AlertDescription className="mt-1">
+                                {t('Click Generate Payroll to calculate salaries from staff basic pay and attendance records.')}
+                            </AlertDescription>
+                        </div>
+                        {can_manage && (
+                            <Button type="button" size="sm" onClick={generatePayroll} className="shrink-0">
+                                <Play className="h-3.5 w-3.5" />
+                                <span>{t('Generate Payroll')}</span>
+                            </Button>
+                        )}
+                    </div>
+                </Alert>
+            )}
 
-                            <div className="hrm-mob-list" style={{ padding: 14 }}>
-                                {visibleRun.items.map((i) => (
-                                    <div key={i.id} className="hrm-mob-card">
-                                        <div className="hrm-mob-top">
-                                            <div className="hrm-person-cell">
-                                                <StaffAvatar name={i.name} size={34} />
-                                                <div>
-                                                    <div className="hrm-person-name">{i.name}</div>
-                                                    <div className="hrm-person-sub">{i.department || ''}</div>
+            {/* Salary Sheet Table & Mobile Cards */}
+            {run && (
+                <Card>
+                    <CardHeader>
+                        <div className="flex items-center justify-between gap-2">
+                            <div>
+                                <CardTitle>{t('Salary Sheet')}</CardTitle>
+                                <CardDescription className="mt-1">
+                                    {run.status === 'draft'
+                                        ? t('Adjust advances or bonuses before marking the month as paid.')
+                                        : run.status === 'paid'
+                                            ? t('Paid salaries have been recorded as an expense in Finance.')
+                                            : t('This payroll run was voided and is archived.')}
+                                </CardDescription>
+                            </div>
+                            <HrmStatusBadge statusKey={run.status} />
+                        </div>
+                    </CardHeader>
+
+                    <CardContent>
+                        <div className="hidden md:block rounded-xl border border-border overflow-hidden">
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead>{t('Staff Member')}</TableHead>
+                                        <TableHead className="text-right">{t('Basic')}</TableHead>
+                                        <TableHead className="text-right">{t('Absent Cut')}</TableHead>
+                                        <TableHead className="text-right">{t('Advance Cut')}</TableHead>
+                                        <TableHead className="text-right">{t('Adjustment')}</TableHead>
+                                        <TableHead className="text-right">{t('Net Pay')}</TableHead>
+                                        <TableHead className="text-right">{t('Actions')}</TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {(run.items || []).map((item) => (
+                                        <TableRow key={item.id}>
+                                            <TableCell>
+                                                <div className="flex items-center gap-2.5">
+                                                    <StaffAvatar name={item.name} />
+                                                    <div>
+                                                        <div className="font-semibold text-foreground">{item.name}</div>
+                                                        <div className="text-xs text-muted-foreground">
+                                                            {item.department || t('No department')}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </TableCell>
+                                            <TableCell className="text-right tabular-nums">{tk(item.basic)}</TableCell>
+                                            <TableCell className="text-right tabular-nums text-xs">
+                                                <div className="text-destructive font-medium">{tk(item.absent_cut)}</div>
+                                                <div className="text-muted-foreground">
+                                                    {fmtNum(item.absent_days)} / {fmtNum(item.working_days)} {t('d')}
+                                                </div>
+                                            </TableCell>
+                                            <TableCell className="text-right tabular-nums">{tk(item.advance_cut)}</TableCell>
+                                            <TableCell className="text-right tabular-nums">{tk(item.other_adjust)}</TableCell>
+                                            <TableCell className="text-right tabular-nums font-bold text-primary">
+                                                {tk(item.net)}
+                                            </TableCell>
+                                            <TableCell className="text-right">
+                                                <div className="inline-flex items-center gap-1">
+                                                    {can_manage && run.status === 'draft' && (
+                                                        <Button
+                                                            type="button"
+                                                            size="sm"
+                                                            variant="outline"
+                                                            onClick={() => openEditModal(item)}
+                                                        >
+                                                            <Pencil className="h-3.5 w-3.5" />
+                                                            <span>{t('Adjust')}</span>
+                                                        </Button>
+                                                    )}
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant="ghost"
+                                                        onClick={() => setPayslipItem(item)}
+                                                    >
+                                                        <FileText className="h-3.5 w-3.5" />
+                                                        <span>{t('Payslip')}</span>
+                                                    </Button>
+                                                </div>
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </div>
+
+                        <div className="md:hidden space-y-2.5">
+                            {(run.items || []).map((item) => (
+                                <div key={item.id} className="rounded-xl border border-border bg-card p-3.5 space-y-3">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                            <StaffAvatar name={item.name} />
+                                            <div className="min-w-0">
+                                                <div className="font-semibold text-sm text-foreground truncate">{item.name}</div>
+                                                <div className="text-xs text-muted-foreground truncate">
+                                                    {item.department || t('No department')}
                                                 </div>
                                             </div>
-                                            <b className="sn-mono" style={{ fontSize: 15 }}>{fmt(i.net)}</b>
                                         </div>
-                                        <div className="hrm-mob-grid">
-                                            <div><span>{t('Basic salary')}</span><b className="sn-mono">{fmt(i.basic)}</b></div>
-                                            <div><span>{t('Absent')}</span><b className="sn-mono">{i.absent_days} {t('days')} (−{fmt(i.absent_cut)})</b></div>
-                                            <div><span>{t('Advance cut')}</span><b className="sn-mono">−{fmt(i.advance_cut)}</b></div>
-                                            <div><span>{t('Other')}</span><b className="sn-mono">{Number(i.other_adjust) >= 0 ? '+' : '−'}{fmt(Math.abs(i.other_adjust || 0))}</b></div>
-                                        </div>
-                                        <div className="hrm-mob-foot">
-                                            <button type="button" className="sn-btn sn-btn-sm" onClick={() => setSlipItem(i)}>
-                                                <Printer size={13} /> {t('Payslip')}
-                                            </button>
+                                        <div className="text-right">
+                                            <div className="text-[11px] text-muted-foreground">{t('Net Pay')}</div>
+                                            <div className="font-bold text-primary tabular-nums">{tk(item.net)}</div>
                                         </div>
                                     </div>
-                                ))}
+
+                                    <div className="grid grid-cols-3 gap-2 border-t border-border pt-2 text-xs">
+                                        <div>
+                                            <div className="text-[10px] text-muted-foreground">{t('Basic')}</div>
+                                            <div className="font-semibold tabular-nums">{tk(item.basic)}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] text-muted-foreground">{t('Absent')}</div>
+                                            <div className="font-semibold tabular-nums text-destructive">{tk(item.absent_cut)}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-[10px] text-muted-foreground">{t('Advance')}</div>
+                                            <div className="font-semibold tabular-nums">{tk(item.advance_cut)}</div>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-2 pt-1">
+                                        {can_manage && run.status === 'draft' && (
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                className="flex-1"
+                                                onClick={() => openEditModal(item)}
+                                            >
+                                                <Pencil className="h-3.5 w-3.5" />
+                                                <span>{t('Adjust')}</span>
+                                            </Button>
+                                        )}
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="secondary"
+                                            className="flex-1"
+                                            onClick={() => setPayslipItem(item)}
+                                        >
+                                            <FileText className="h-3.5 w-3.5" />
+                                            <span>{t('Payslip')}</span>
+                                        </Button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </CardContent>
+                </Card>
+            )}
+
+            {/* Past Runs Switcher */}
+            {safeRuns.length > 0 && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle>{t('Recent Payroll Months')}</CardTitle>
+                    </CardHeader>
+                    <CardContent className="flex flex-wrap gap-2">
+                        {safeRuns.map((r) => (
+                            <Button
+                                key={r.month}
+                                type="button"
+                                size="sm"
+                                variant={r.month === month ? 'default' : 'outline'}
+                                onClick={() => selectMonth(r.month)}
+                                className="gap-2"
+                            >
+                                <span className="tabular-nums font-semibold">{toLocaleDigits(r.month)}</span>
+                                <span className="tabular-nums opacity-85">{tk(r.total)}</span>
+                                <HrmStatusBadge statusKey={r.status} />
+                            </Button>
+                        ))}
+                    </CardContent>
+                </Card>
+            )}
+
+            {/* Adjust Item Dialog */}
+            <Dialog open={!!editItem} onOpenChange={(open) => !open && setEditItem(null)}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {t('Adjust Salary')}: {editItem?.name}
+                        </DialogTitle>
+                        <DialogDescription>
+                            {t('Update advance deduction or bonus/adjustment. Net pay cannot be below 0.')}
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    {editItem && (
+                        <form onSubmit={saveItem} className="space-y-4">
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="pay-adv">{t('Advance Deduction (BDT)')}</Label>
+                                    <Input
+                                        id="pay-adv"
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={itemForm.data.advance_cut}
+                                        onChange={(e) => itemForm.setData('advance_cut', e.target.value)}
+                                    />
+                                </div>
+                                <div className="space-y-1.5">
+                                    <Label htmlFor="pay-adj">{t('Bonus / Other Adjust (BDT)')}</Label>
+                                    <Input
+                                        id="pay-adj"
+                                        type="number"
+                                        step="0.01"
+                                        value={itemForm.data.other_adjust}
+                                        onChange={(e) => itemForm.setData('other_adjust', e.target.value)}
+                                    />
+                                </div>
                             </div>
 
-                            {visibleRun.status === 'draft' && can_manage && visibleRun.items.length > 0 && (
-                                <form className="hrm-pay-footer" onSubmit={doPay}>
-                                    <div className="hrm-fld hrm-fld-grow">
-                                        <label>{t('From which Account will the salary go')}</label>
-                                        <select
-                                            className="sn-input"
-                                            value={pay.data.account_id}
-                                            onChange={(e) => pay.setData('account_id', e.target.value)}
-                                            required
-                                            disabled={!canPaySelectedMonth}
-                                        >
-                                            {accounts.map((a) => (
-                                                <option key={a.id} value={a.id}>{a.name}</option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                    <button
-                                        className="sn-btn sn-btn-primary"
-                                        type="submit"
-                                        disabled={pay.processing || !canPaySelectedMonth}
-                                    >
-                                        <Banknote size={15} strokeWidth={2} />
-                                        {canPaySelectedMonth ? t('Salary is paid') : t('Month not finished yet')}
-                                    </button>
-                                </form>
+                            <div className="rounded-xl border border-border bg-muted/40 p-3 flex items-center justify-between text-sm">
+                                <span className="text-muted-foreground">{t('Updated Net Pay')}</span>
+                                <span className={`font-bold tabular-nums ${previewNet < 0 ? 'text-destructive' : 'text-primary'}`}>
+                                    {tk(previewNet)}
+                                </span>
+                            </div>
+
+                            {Object.keys(itemForm.errors).length > 0 && (
+                                <Alert variant="destructive">
+                                    <AlertDescription>{Object.values(itemForm.errors)[0]}</AlertDescription>
+                                </Alert>
+                            )}
+
+                            <DialogFooter>
+                                <Button type="button" variant="outline" onClick={() => setEditItem(null)}>
+                                    {t('Cancel')}
+                                </Button>
+                                <Button type="submit" disabled={itemForm.processing || previewNet < 0}>
+                                    {itemForm.processing ? t('Saving...') : t('Save Adjustment')}
+                                </Button>
+                            </DialogFooter>
+                        </form>
+                    )}
+                </DialogContent>
+            </Dialog>
+
+            {/* Mark Run as Paid Dialog */}
+            <Dialog open={payDialogOpen} onOpenChange={setPayDialogOpen}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>{t('Confirm Salary Payment')}</DialogTitle>
+                        <DialogDescription>
+                            {t('Select which cash or bank account is paying total net salaries of')} {run ? tk(run.total) : ''}.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <form onSubmit={confirmPay} className="space-y-4">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="pay-account">{t('Payment Account')}</Label>
+                            <select
+                                id="pay-account"
+                                value={payForm.data.account_id}
+                                onChange={(e) => payForm.setData('account_id', e.target.value)}
+                                className="flex h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                required
+                            >
+                                <option value="">{t('Choose an account')}</option>
+                                {safeAccounts.map((acc) => (
+                                    <option key={acc.id} value={acc.id}>
+                                        {acc.name}
+                                    </option>
+                                ))}
+                            </select>
+                            {safeAccounts.length === 0 && (
+                                <p className="text-xs text-destructive">
+                                    {t('Create an active account in Finance > Accounts first.')}
+                                </p>
                             )}
                         </div>
-                    </>
-                )}
-            </div>
 
-            <PayslipModal
-                item={slipItem}
-                month={activeRunMonth}
-                status={visibleRun?.status}
-                shopName={shopName}
-                locale={locale}
-                onClose={() => setSlipItem(null)}
-            />
-        </AppLayout>
+                        <DialogFooter>
+                            <Button type="button" variant="outline" onClick={() => setPayDialogOpen(false)}>
+                                {t('Cancel')}
+                            </Button>
+                            <Button type="submit" disabled={payForm.processing || !payForm.data.account_id}>
+                                {payForm.processing ? t('Processing...') : t('Confirm & Post to Finance')}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Void Run Confirmation Dialog */}
+            <Dialog open={voidDialogOpen} onOpenChange={setVoidDialogOpen}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle>{t('Void this payroll run?')}</DialogTitle>
+                        <DialogDescription>
+                            {t('Voiding marks this draft run invalid so you can regenerate a clean payroll run for this month.')}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={() => setVoidDialogOpen(false)}>
+                            {t('Cancel')}
+                        </Button>
+                        <Button type="button" variant="destructive" onClick={confirmVoid}>
+                            {t('Void Payroll Run')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Printable Payslip Dialog */}
+            <Dialog open={!!payslipItem} onOpenChange={(open) => !open && setPayslipItem(null)}>
+                <DialogContent className="sm:max-w-md print:shadow-none print:border-0">
+                    <DialogHeader>
+                        <div className="text-xs font-bold uppercase tracking-wider text-primary">{shopName}</div>
+                        <DialogTitle>{t('Monthly Payslip')}</DialogTitle>
+                        <DialogDescription>
+                            {t('Month')}: {toLocaleDigits(run?.month || month)}
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    {payslipItem && (
+                        <div className="space-y-4 text-sm">
+                            <div className="rounded-xl border border-border bg-muted/40 p-3.5 flex items-center justify-between gap-2">
+                                <div>
+                                    <div className="font-bold text-foreground">{payslipItem.name}</div>
+                                    <div className="text-xs text-muted-foreground">
+                                        {payslipItem.department || t('General')}
+                                    </div>
+                                </div>
+                                <HrmStatusBadge statusKey={run?.status || 'draft'} />
+                            </div>
+
+                            <div className="rounded-xl border border-border p-3.5 space-y-2">
+                                <div className="flex justify-between">
+                                    <span className="text-muted-foreground">{t('Basic Salary')}</span>
+                                    <span className="font-semibold tabular-nums">{tk(payslipItem.basic)}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-muted-foreground">
+                                        {t('Absent Deduction')} ({fmtNum(payslipItem.absent_days)}/{fmtNum(payslipItem.working_days)})
+                                    </span>
+                                    <span className="font-semibold tabular-nums text-destructive">
+                                        - {tk(payslipItem.absent_cut)}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-muted-foreground">{t('Advance Deduction')}</span>
+                                    <span className="font-semibold tabular-nums text-destructive">
+                                        - {tk(payslipItem.advance_cut)}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-muted-foreground">{t('Other Adjustment')}</span>
+                                    <span className="font-semibold tabular-nums">{tk(payslipItem.other_adjust)}</span>
+                                </div>
+                                <div className="flex justify-between border-t border-border pt-2 font-bold text-base">
+                                    <span>{t('Net Pay')}</span>
+                                    <span className="tabular-nums text-primary">{tk(payslipItem.net)}</span>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    <DialogFooter className="print:hidden">
+                        <Button type="button" variant="outline" onClick={() => setPayslipItem(null)}>
+                            {t('Close')}
+                        </Button>
+                        <Button type="button" onClick={() => window.print()}>
+                            <Printer className="h-4 w-4" />
+                            <span>{t('Print Payslip')}</span>
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        </HrmShell>
     );
 }

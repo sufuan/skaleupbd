@@ -96,21 +96,42 @@ class BillingController extends Controller
             $preselected = $found?->id;
         }
 
+        $bizRow = Business::find($biz);
+        $activePackRow = $wallet->pack_id ? PointPack::find($wallet->pack_id) : null;
+        $hasCallCenter = app(\App\Services\PlanFeatureService::class)->businessHas($biz, 'call_center');
+        $smsPaisa = 0;
+        try {
+            $smsPaisa = app(\App\Services\Sms\SmsWalletService::class)->availablePaisa($biz);
+        } catch (\Throwable) {
+            $smsPaisa = 0;
+        }
+        $callBalanceTaka = 0.0;
+        $callMinutes = 0;
+        try {
+            $callBalanceTaka = round((float) app(\App\Services\Pbx\PbxSettings::class)->balance($biz), 2);
+            $callMinutes = app(\App\Services\CallCenter\CallBalanceService::class)->minutes($biz);
+        } catch (\Throwable) {
+            $callBalanceTaka = 0.0;
+            $callMinutes = 0;
+        }
+
         return Inertia::render('Billing/Index', [
             'balance' => (int) $wallet->balance,
             'pointsPerOrder' => $this->tokens->pointsPerOrder(),
             'threshold' => $this->tokens->lowThreshold(),
             'blocked' => $this->tokens->blocked($biz),
             'low' => $this->tokens->isLow($biz),
-            // A shop still waiting for platform approval is blocked by
+            // A shop still waiting for platform approval (or rejected) is blocked by
             // its status, not by points - the page must say so instead
             // of blaming a finished balance it never had.
-            'pendingApproval' => Business::find($biz)?->status === 'pending',
+            'pendingApproval' => $bizRow?->status === 'pending',
+            'rejectedApproval' => $bizRow?->status === 'rejected',
             'pack' => $wallet->pack_id ? [
                 'id' => (int) $wallet->pack_id, // the design's Current tag compares pack.id
                 'name' => $wallet->packName(),
                 'feature_labels' => collect(app(\App\Services\PlanFeatureService::class)->featuresForBusiness($biz))
                     ->map(fn ($f) => \App\Models\PointPack::FEATURE_CATALOG[$f] ?? $f)->all(),
+                'custom_features' => $activePackRow ? $activePackRow->customFeatureLines() : [],
                 'validity_type' => $wallet->pack_snapshot['validity_type'] ?? null,
                 'validity_days' => $wallet->pack_snapshot['validity_days'] ?? null,
                 'cycle_start' => DhakaTime::fmt($wallet->cycle_start, 'd M Y'),
@@ -123,7 +144,14 @@ class BillingController extends Controller
                     'credits' => (int) $p->credits, 'validity_type' => $p->validity_type,
                     'validity_days' => $p->effectiveValidityDays(),
                     'rate' => round($p->rate(), 2), 'feature_labels' => $p->featureLabels(),
+                    'custom_features' => $p->customFeatureLines(),
                 ])->all(),
+            'balancesOverview' => [
+                'sms_bdt' => round($smsPaisa / 100, 2),
+                'call_center_enabled' => $hasCallCenter,
+                'call_balance_bdt' => $callBalanceTaka,
+                'call_minutes' => $callMinutes,
+            ],
             'onboardingFee' => $this->tokens->onboardingFee(),
             'firstPurchase' => $wallet->first_purchase_at !== null,
             'paymentInstructions' => $this->tokens->paymentInstructions(),
@@ -225,12 +253,12 @@ class BillingController extends Controller
             // method keys are bkash/nagad/rocket - 'in:bKash,Nagad'
             // refused every manual claim once platform numbers were
             // set, and Rocket always.
-            'method' => ['required', 'string', \Illuminate\Validation\Rule::in(['bKash', 'Nagad', 'Rocket', 'bkash', 'nagad', 'rocket'])],
+            'method' => ['required', 'string', \Illuminate\Validation\Rule::in(['bKash', 'Nagad', 'Rocket', 'Bank', 'bkash', 'nagad', 'rocket', 'bank'])],
             'sender_number' => ['required', 'string', 'max:30'],
             'trx_id' => ['required', 'string', 'max:60'],
         ]);
         try {
-            $method = ['bkash' => 'bKash', 'nagad' => 'Nagad', 'rocket' => 'Rocket'][strtolower($data['method'])] ?? $data['method'];
+            $method = ['bkash' => 'bKash', 'nagad' => 'Nagad', 'rocket' => 'Rocket', 'bank' => 'Bank'][strtolower($data['method'])] ?? $data['method'];
             $this->claims->submitPayment($claim, $method, $data['sender_number'], $data['trx_id']);
             $this->auditViewAs($request, $biz, 'billing.claim_submitted', $claim->id);
         } catch (\DomainException $e) {
