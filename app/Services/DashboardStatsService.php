@@ -529,10 +529,11 @@ class DashboardStatsService
     {
         [$fromUtc, $toUtc] = $this->rangeBounds($fromStr, $toStr);
 
-        // The Reports module's precedent: processed orders by processed_by,
-        // windowed on updated_at.
+        // Aligned with ReportsController::employeeData(): attribute processed
+        // orders to when they were approved (COALESCE approved_at, created_at),
+        // not updated_at (so courier webhooks never re-credit old orders today).
         $byAgent = $this->base($biz)->whereNotNull('processed_by')
-            ->whereBetween('updated_at', [$fromUtc, $toUtc])->get()
+            ->whereRaw('COALESCE(approved_at, created_at) BETWEEN ? AND ?', [$fromUtc, $toUtc])->get()
             ->groupBy('processed_by');
         $names = User::whereIn('id', $byAgent->keys())->pluck('name', 'id');
         $agents = $byAgent->map(function ($orders, $uid) use ($names) {

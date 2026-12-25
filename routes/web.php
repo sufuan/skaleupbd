@@ -494,6 +494,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/reports/employee', [\App\Http\Controllers\ReportsController::class, 'employee'])->name('reports.employee');
     Route::get('/reports/call', [\App\Http\Controllers\ReportsController::class, 'call'])->name('reports.call');
     Route::get('/reports/customer', [\App\Http\Controllers\ReportsController::class, 'customer'])->name('reports.customer');
+    Route::get('/reports/financial-position', [\App\Http\Controllers\ReportsController::class, 'financialPosition'])->name('reports.financialPosition');
+    Route::get('/reports/aging', [\App\Http\Controllers\ReportsController::class, 'aging'])->name('reports.aging');
+    Route::get('/reports/valuation', [\App\Http\Controllers\ReportsController::class, 'valuation'])->name('reports.valuation');
     Route::get('/reports/limits', [\App\Http\Controllers\ReportsController::class, 'limits'])->name('reports.limits');
     Route::get('/reports/{key}/export', [\App\Http\Controllers\ReportsController::class, 'export'])->name('reports.export');
 

@@ -1,156 +1,231 @@
 import React, { useMemo } from 'react';
 import { Head, Link } from '@inertiajs/react';
-import { Users, UserPlus, Repeat, Wallet, ArrowRight } from 'lucide-react';
+import { Users, UserPlus, Repeat, Wallet, ArrowUpRight } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
-import { RepHead, ReportBarChart, fmt, fmtNum } from './parts';
+import { Button } from '@/Components/shadcn/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/Components/shadcn/card';
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableFooter,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@/Components/shadcn/table';
+import {
+    ReportsShell,
+    ReportBarChart,
+    MoneyText,
+    useMoneyPrecision,
+    fmt,
+    fmtNum,
+    fmtPct,
+} from './parts';
 
-export default function CustomerReport({ preset = 'month', kpis = {}, rows = [] }) {
+export default function CustomerReport({
+    preset = 'month',
+    from = '',
+    to = '',
+    dateBasis = 'created',
+    moneyPrecision = 'whole',
+    kpis = {},
+    rows = [],
+}) {
+    const [precision, setPrecision] = useMoneyPrecision(moneyPrecision);
+
     const chartItems = useMemo(
         () =>
-            rows.map((r, i) => ({
+            rows.slice(0, 12).map((r, i) => ({
                 key: `${r.name}-${i}`,
                 label: r.name,
                 value: Number(r.spent || 0),
-                displayValue: fmt(r.spent),
+                displayValue: fmt(r.spent, precision),
                 secondary: `${fmtNum(r.orders)} ${t('orders')}`,
                 tone: 'brand',
             })),
-        [rows],
+        [rows, precision],
     );
 
     const topSpentSum = useMemo(() => rows.reduce((s, r) => s + Number(r.spent || 0), 0), [rows]);
     const topOrdersSum = useMemo(() => rows.reduce((s, r) => s + Number(r.orders || 0), 0), [rows]);
+    const topDeliveredSum = useMemo(
+        () => rows.reduce((s, r) => s + Number(r.delivered_orders ?? r.orders ?? 0), 0),
+        [rows],
+    );
 
     return (
         <AppLayout title={t('Customer report')}>
             <Head title={t('Customer report')} />
 
-            <div className="fin-page">
-                <RepHead
-                    title="Customer report"
-                    sub="Active buyers, first-time vs repeat customers, average order value, and top spenders."
-                    preset={preset}
-                    base="/reports/customer"
-                    exportKey="customer"
-                />
+            <ReportsShell
+                title="Customer report"
+                sub="Active buyers, first-time vs repeat customers, average delivered order value, and top spenders."
+                preset={preset}
+                from={from}
+                to={to}
+                base="/reports/customer"
+                exportKey="customer"
+                dateBasis={dateBasis}
+                allowBasisToggle
+                precision={precision}
+                onPrecisionChange={setPrecision}
+            >
+                {/* 4 Hero KPIs */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <Card>
+                        <CardContent className="p-5 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>{t('Total customers')}</span>
+                                <Users className="h-4 w-4 text-primary" />
+                            </div>
+                            <div className="text-2xl font-bold fin-num">{fmtNum(kpis.total)}</div>
+                            <div className="text-[11px] text-muted-foreground">{t('Unique buyers in period')}</div>
+                        </CardContent>
+                    </Card>
 
-                <section className="fin-kpi-grid">
-                    <div className="card fin-kpi-card">
-                        <div className="fin-kpi-top">
-                            <span className="fin-kpi-label">{t('Total customers')}</span>
-                            <Users size={17} strokeWidth={2} />
-                        </div>
-                        <div className="fin-kpi-val">{fmtNum(kpis.total)}</div>
-                        <div className="fin-kpi-meta">{t('Unique buyers in period')}</div>
-                    </div>
+                    <Card>
+                        <CardContent className="p-5 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>{t('New customers')}</span>
+                                <UserPlus className="h-4 w-4 text-primary" />
+                            </div>
+                            <div className="text-2xl font-bold fin-num">{fmtNum(kpis.new)}</div>
+                            <div className="text-[11px] text-muted-foreground">{t('First-time orders')}</div>
+                        </CardContent>
+                    </Card>
 
-                    <div className="card fin-kpi-card">
-                        <div className="fin-kpi-top">
-                            <span className="fin-kpi-label">{t('New customers')}</span>
-                            <UserPlus size={17} strokeWidth={2} />
-                        </div>
-                        <div className="fin-kpi-val">{fmtNum(kpis.new)}</div>
-                        <div className="fin-kpi-meta">{t('First-time orders')}</div>
-                    </div>
+                    <Card className="border-emerald-500/30">
+                        <CardContent className="p-5 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>{t('Repeat buyers')}</span>
+                                <Repeat className="h-4 w-4 text-emerald-600" />
+                            </div>
+                            <div className="text-2xl font-bold fin-num fin-ok-text">{fmtPct(kpis.repeat_pct ?? 0)}</div>
+                            <div className="text-[11px] text-muted-foreground">{t('Customers who came back')}</div>
+                        </CardContent>
+                    </Card>
 
-                    <div className="card fin-kpi-card tone-ok">
-                        <div className="fin-kpi-top">
-                            <span className="fin-kpi-label">{t('Repeat buyers')}</span>
-                            <Repeat size={17} strokeWidth={2} />
-                        </div>
-                        <div className="fin-kpi-val pos">{kpis.repeat_pct ?? 0}%</div>
-                        <div className="fin-kpi-meta">{t('Customers who came back')}</div>
-                    </div>
-
-                    <div className="card fin-kpi-card">
-                        <div className="fin-kpi-top">
-                            <span className="fin-kpi-label">{t('Average order value')}</span>
-                            <Wallet size={17} strokeWidth={2} />
-                        </div>
-                        <div className="fin-kpi-val">{fmt(kpis.avg_value)}</div>
-                        <div className="fin-kpi-meta">{t('Per active customer')}</div>
-                    </div>
-                </section>
+                    <Card>
+                        <CardContent className="p-5 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>{t('Average order value')}</span>
+                                <Wallet className="h-4 w-4 text-primary" />
+                            </div>
+                            <div className="text-2xl font-bold">
+                                <MoneyText value={kpis.avg_value || 0} mode={precision} />
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">{t('Per delivered order')}</div>
+                        </CardContent>
+                    </Card>
+                </div>
 
                 <ReportBarChart
                     title={t('Top customers by spend')}
-                    subtitle={t('Matches the top customers table below 100%')}
+                    subtitle={t('Delivered spend matching the top customers table below')}
                     items={chartItems}
                 />
 
-                <section className="card fin-card">
-                    <div className="fin-card-head">
+                <Card>
+                    <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                         <div>
-                            <h3>{t('Top customers')}</h3>
-                            <p className="muted">{t('Your highest-value repeat buyers this period')}</p>
+                            <CardTitle>{t('Top customers')}</CardTitle>
+                            <CardDescription>{t('Your highest-value buyers in this period (ranked by delivered spend)')}</CardDescription>
                         </div>
-                        <Link href="/customers" className="fin-link-sm no-print">
-                            <span>{t('All customers')}</span>
-                            <ArrowRight size={13} />
-                        </Link>
-                    </div>
+                        <Button variant="outline" size="sm" asChild className="shrink-0">
+                            <Link href="/customers">
+                                <span>{t('All customers')}</span>
+                                <ArrowUpRight className="h-3.5 w-3.5" />
+                            </Link>
+                        </Button>
+                    </CardHeader>
 
-                    {rows.length === 0 ? (
-                        <div className="fin-empty">
-                            <h4>{t('No customer purchases in this period')}</h4>
-                            <p className="muted">{t('Top customers appear here once orders are completed.')}</p>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="fin-table-wrap">
-                                <table className="table">
-                                    <thead>
-                                        <tr>
-                                            <th>{t('Customer')}</th>
-                                            <th className="num">{t('Orders')}</th>
-                                            <th className="num">{t('Total spent')}</th>
-                                            <th className="num">{t('Avg / order')}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {rows.map((r, i) => (
-                                            <tr key={`${r.name}-${i}`}>
-                                                <td><strong>{r.name}</strong></td>
-                                                <td className="num">{fmtNum(r.orders)}</td>
-                                                <td className="num fin-amt">{fmt(r.spent)}</td>
-                                                <td className="num muted">
-                                                    {r.orders > 0 ? fmt(Number(r.spent || 0) / Number(r.orders)) : '৳0'}
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                    <tfoot>
-                                        <tr>
-                                            <th>{t('Top customers subtotal')}</th>
-                                            <th className="num">{fmtNum(topOrdersSum)}</th>
-                                            <th className="num">{fmt(topSpentSum)}</th>
-                                            <th className="num">
-                                                {topOrdersSum > 0 ? fmt(topSpentSum / topOrdersSum) : '৳0'}
-                                            </th>
-                                        </tr>
-                                    </tfoot>
-                                </table>
+                    <CardContent className="p-0 sm:p-6 sm:pt-0">
+                        {rows.length === 0 ? (
+                            <div className="py-12 px-4 text-center space-y-1.5">
+                                <p className="text-sm font-semibold">{t('No customer purchases in this period')}</p>
+                                <p className="text-xs text-muted-foreground">{t('Top customers appear here once orders are completed.')}</p>
                             </div>
+                        ) : (
+                            <>
+                                <div className="hidden md:block">
+                                    <Table>
+                                        <TableHeader>
+                                            <TableRow>
+                                                <TableHead>{t('Customer')}</TableHead>
+                                                <TableHead className="text-right">{t('Orders')}</TableHead>
+                                                <TableHead className="text-right">{t('Delivered')}</TableHead>
+                                                <TableHead className="text-right">{t('Total spent')}</TableHead>
+                                                <TableHead className="text-right">{t('Avg / delivered order')}</TableHead>
+                                            </TableRow>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {rows.map((r, i) => {
+                                                const delCount = Number(r.delivered_orders ?? r.orders ?? 0);
+                                                return (
+                                                    <TableRow key={`${r.name}-${i}`}>
+                                                        <TableCell>
+                                                            <div className="font-semibold">{r.name}</div>
+                                                            {r.phone && <div className="text-[11px] text-muted-foreground fin-num">{r.phone}</div>}
+                                                        </TableCell>
+                                                        <TableCell className="text-right fin-num">{fmtNum(r.orders)}</TableCell>
+                                                        <TableCell className="text-right fin-num">{fmtNum(delCount)}</TableCell>
+                                                        <TableCell className="text-right font-semibold">
+                                                            <MoneyText value={r.spent} mode={precision} />
+                                                        </TableCell>
+                                                        <TableCell className="text-right text-muted-foreground">
+                                                            <MoneyText value={delCount > 0 ? Number(r.spent || 0) / delCount : 0} mode={precision} />
+                                                        </TableCell>
+                                                    </TableRow>
+                                                );
+                                            })}
+                                        </TableBody>
+                                        <TableFooter>
+                                            <TableRow>
+                                                <TableCell className="font-bold">{t('Top customers subtotal')}</TableCell>
+                                                <TableCell className="text-right font-bold fin-num">{fmtNum(topOrdersSum)}</TableCell>
+                                                <TableCell className="text-right font-bold fin-num">{fmtNum(topDeliveredSum)}</TableCell>
+                                                <TableCell className="text-right font-bold">
+                                                    <MoneyText value={topSpentSum} mode={precision} />
+                                                </TableCell>
+                                                <TableCell className="text-right font-bold">
+                                                    <MoneyText value={topDeliveredSum > 0 ? topSpentSum / topDeliveredSum : 0} mode={precision} />
+                                                </TableCell>
+                                            </TableRow>
+                                        </TableFooter>
+                                    </Table>
+                                </div>
 
-                            <div className="fin-mobile-cards">
-                                {rows.map((r, i) => (
-                                    <div key={`${r.name}-${i}`} className="fin-m-card">
-                                        <div className="fin-m-top">
-                                            <strong>{r.name}</strong>
-                                            <strong className="fin-amt">{fmt(r.spent)}</strong>
-                                        </div>
-                                        <div className="fin-m-sub">
-                                            <span>{fmtNum(r.orders)} {t('orders')}</span>
-                                            <span>{t('Avg')}: {r.orders > 0 ? fmt(Number(r.spent || 0) / Number(r.orders)) : '৳0'}</span>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        </>
-                    )}
-                </section>
-            </div>
+                                <div className="md:hidden divide-y divide-border px-4">
+                                    {rows.map((r, i) => {
+                                        const delCount = Number(r.delivered_orders ?? r.orders ?? 0);
+                                        return (
+                                            <div key={`${r.name}-${i}`} className="py-3 space-y-1">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div>
+                                                        <div className="font-semibold text-sm">{r.name}</div>
+                                                        {r.phone && <div className="text-[11px] text-muted-foreground fin-num">{r.phone}</div>}
+                                                    </div>
+                                                    <span className="font-bold text-sm">
+                                                        <MoneyText value={r.spent} mode={precision} />
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                                    <span className="fin-num">{fmtNum(r.orders)} {t('orders')} ({fmtNum(delCount)} {t('del.')})</span>
+                                                    <span>
+                                                        {t('Avg')}: <MoneyText value={delCount > 0 ? Number(r.spent || 0) / delCount : 0} mode={precision} />
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </>
+                        )}
+                    </CardContent>
+                </Card>
+            </ReportsShell>
         </AppLayout>
     );
 }

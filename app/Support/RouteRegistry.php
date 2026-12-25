@@ -610,6 +610,9 @@ class RouteRegistry
         'reports.employee' => ['shop', 'reports', 'view'],
         'reports.call' => ['shop', 'reports', 'view', ['callCenterPack']],
         'reports.customer' => ['shop', 'reports', 'view'],
+        'reports.financialPosition' => ['shop', 'reports', 'view'],
+        'reports.aging' => ['shop', 'reports', 'view'],
+        'reports.valuation' => ['shop', 'reports', 'view'],
         'reports.limits' => ['shop', 'reports', 'view'],
         'reports.export' => ['shop', 'reports', 'export'],
 
@@ -1006,6 +1009,9 @@ class RouteRegistry
             ]],
             ['label' => 'Reports', 'icon' => 'report', 'href' => '/reports', 'key' => 'reports', 'children' => [
                 ['label' => 'Profit & Loss', 'href' => '/reports'],
+                ['label' => 'Financial Position', 'href' => '/reports/financial-position'],
+                ['label' => 'Receivables & Payables', 'href' => '/reports/aging'],
+                ['label' => 'Inventory Valuation', 'href' => '/reports/valuation'],
                 ['label' => 'Order Report', 'href' => '/reports/order'],
                 ['label' => 'Courier Report', 'href' => '/reports/courier'],
                 ['label' => 'Product Report', 'href' => '/reports/product'],

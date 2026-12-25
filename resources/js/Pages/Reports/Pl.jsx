@@ -8,20 +8,60 @@ import {
     ArrowUpRight,
     Info,
     Clock,
+    Layers,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import { cn } from '@/lib/cn';
 import { t } from '@/lib/i18n';
-import { RepHead, ReportBarChart, fmt, fmtSigned } from './parts';
-import { reconcilePlRows, resolvePlTraceLink } from '@/lib/step12Modules';
+import { resolvePlTraceLink } from '@/lib/step12Modules';
+import { Button } from '@/Components/shadcn/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/Components/shadcn/card';
+import { Badge } from '@/Components/shadcn/badge';
+import { Alert, AlertDescription } from '@/Components/shadcn/alert';
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@/Components/shadcn/table';
+import {
+    ReportsShell,
+    ReportBarChart,
+    DeltaBadge,
+    MoneyText,
+    useMoneyPrecision,
+    fmt,
+    fmtSigned,
+    fmtPct,
+} from './parts';
 
-export default function Pl({ preset = 'month', kpis = {}, rows = [], estimate_enabled = false, estimate }) {
-    const rec = useMemo(() => reconcilePlRows(rows), [rows]);
-    const profit = Number(kpis?.profit ?? rec.reportedNet ?? 0);
+export default function Pl({
+    preset = 'month',
+    from = '',
+    to = '',
+    dateBasis = 'delivered',
+    moneyPrecision = 'whole',
+    kpis = {},
+    rows = [],
+    tiers = [],
+    monthly_trend = [],
+    estimate_enabled = false,
+    estimate = null,
+}) {
+    const [precision, setPrecision] = useMoneyPrecision(moneyPrecision);
+    const profit = Number(kpis?.profit ?? 0);
     const isLoss = profit < 0;
 
     const toggleEstimate = () => {
         router.post('/reports/pl/estimate', { enabled: !estimate_enabled }, { preserveScroll: true });
     };
+
+    const visibleTiers = useMemo(
+        () => tiers.filter((r) => r.kind === 'subtotal' || r.kind === 'total' || Math.abs(Number(r.amount || 0)) > 0.001 || ['revenue', 'cogs', 'courier', 'ads'].includes(r.key)),
+        [tiers],
+    );
 
     const chartItems = useMemo(
         () =>
@@ -29,214 +69,273 @@ export default function Pl({ preset = 'month', kpis = {}, rows = [], estimate_en
                 key: `${r.label}-${i}`,
                 label: t(r.label),
                 value: Number(r.amount || 0),
-                displayValue: r.total ? fmtSigned(r.amount) : (Number(r.amount) < 0 ? fmtSigned(r.amount) : fmt(r.amount)),
+                displayValue: r.total ? fmtSigned(r.amount, precision) : (Number(r.amount) < 0 ? fmtSigned(r.amount, precision) : fmt(r.amount, precision)),
                 tone: r.total ? (Number(r.amount) < 0 ? 'bad' : 'ok') : (Number(r.amount) < 0 ? 'bad' : 'ok'),
                 highlight: Boolean(r.total),
             })),
-        [rows],
+        [rows, precision],
+    );
+
+    const maxTrend = useMemo(
+        () => Math.max(1, ...monthly_trend.map((m) => Math.max(Math.abs(Number(m.revenue || 0)), Math.abs(Number(m.profit || 0))))),
+        [monthly_trend],
     );
 
     return (
         <AppLayout title={t('Profit & Loss')}>
             <Head title={t('Profit & Loss')} />
 
-            <div className="fin-page">
-                <RepHead
-                    title="Profit & Loss"
-                    sub="Real profit from delivered orders only — product cost, courier fees, return loss, ad spend, salary, and expenses."
-                    preset={preset}
-                    base="/reports"
-                    exportKey="pl"
-                />
-
+            <ReportsShell
+                title="Profit & Loss"
+                sub="Multi-tier profit statement tied 100% to Finance: delivered sales, COGS, courier/RTO, and category-wise operating expenses."
+                preset={preset}
+                from={from}
+                to={to}
+                base="/reports"
+                exportKey="pl"
+                dateBasis={dateBasis}
+                precision={precision}
+                onPrecisionChange={setPrecision}
+            >
                 {/* 4 Hero KPIs */}
-                <section className="fin-kpi-grid" aria-label={t('Profit and loss summary')}>
-                    <Link href="/reports/order" className="card fin-kpi-card">
-                        <div className="fin-kpi-top">
-                            <span className="fin-kpi-label">{t('Delivered sales')}</span>
-                            <PackageCheck size={17} strokeWidth={2} />
-                        </div>
-                        <div className="fin-kpi-val">{fmt(kpis.sales)}</div>
-                        <div className="fin-kpi-meta">{t('Delivered orders only — never pending')}</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <Link href="/reports/order">
+                        <Card className="h-full transition-shadow hover:shadow-md">
+                            <CardContent className="p-5 space-y-1.5">
+                                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                    <span>{t('Delivered sales')}</span>
+                                    <PackageCheck className="h-4 w-4 text-primary" />
+                                </div>
+                                <div className="text-2xl font-bold">
+                                    <MoneyText value={kpis.sales || 0} mode={precision} />
+                                </div>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-[11px] text-muted-foreground">{kpis.delivered_orders ?? 0} {t('delivered orders')}</span>
+                                    <DeltaBadge pct={kpis.sales_delta_pct} />
+                                </div>
+                            </CardContent>
+                        </Card>
                     </Link>
 
-                    <div className={`card fin-kpi-card ${isLoss ? 'tone-bad' : 'tone-ok'}`}>
-                        <div className="fin-kpi-top">
-                            <span className="fin-kpi-label">{isLoss ? t('Net loss') : t('Net profit')}</span>
-                            {isLoss ? <TrendingDown size={17} strokeWidth={2} /> : <TrendingUp size={17} strokeWidth={2} />}
-                        </div>
-                        <div className={`fin-kpi-val ${isLoss ? 'neg' : 'pos'}`}>
-                            {fmtSigned(profit)}
-                        </div>
-                        <div className="fin-kpi-meta">
-                            {isLoss ? t('Costs exceeded delivered revenue') : t('Exact sum of P&L lines below')}
-                        </div>
-                    </div>
+                    <Card className={cn(isLoss ? 'border-destructive/30 bg-destructive/5' : 'border-emerald-500/30')}>
+                        <CardContent className="p-5 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>{isLoss ? t('Net loss') : t('Net profit')}</span>
+                                {isLoss ? <TrendingDown className="h-4 w-4 text-destructive" /> : <TrendingUp className="h-4 w-4 fin-ok-text" />}
+                            </div>
+                            <div className={cn('text-2xl font-bold', isLoss ? 'text-destructive' : 'fin-ok-text')}>
+                                <MoneyText value={profit} mode={precision} signed />
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-[11px] text-muted-foreground">{t('Matches Finance Dashboard')}</span>
+                                <DeltaBadge pct={kpis.profit_delta_pct} />
+                            </div>
+                        </CardContent>
+                    </Card>
 
-                    <div className="card fin-kpi-card">
-                        <div className="fin-kpi-top">
-                            <span className="fin-kpi-label">{t('Net profit margin')}</span>
-                            <Percent size={17} strokeWidth={2} />
-                        </div>
-                        <div className={`fin-kpi-val ${Number(kpis.margin) < 0 ? 'neg' : ''}`}>
-                            {kpis.margin ?? 0}%
-                        </div>
-                        <div className="fin-kpi-meta">{t('Net profit divided by delivered sales')}</div>
-                    </div>
+                    <Card>
+                        <CardContent className="p-5 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>{t('Gross profit & margin')}</span>
+                                <Percent className="h-4 w-4 text-primary" />
+                            </div>
+                            <div className="text-2xl font-bold">
+                                <MoneyText value={kpis.gross_profit || 0} mode={precision} />
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                                {t('Net margin')}: <strong className={Number(kpis.margin) < 0 ? 'text-destructive' : 'text-foreground'}>{fmtPct(kpis.margin ?? 0)}</strong>
+                            </div>
+                        </CardContent>
+                    </Card>
 
-                    <div className="card fin-kpi-card">
-                        <div className="fin-kpi-top">
-                            <span className="fin-kpi-label">{t('Avg profit / order')}</span>
-                        </div>
-                        <div className={`fin-kpi-val ${Number(kpis.avg_profit) < 0 ? 'neg' : 'pos'}`}>
-                            {fmtSigned(kpis.avg_profit)}
-                        </div>
-                        <div className="fin-kpi-meta">{t('Per delivered order')}</div>
-                    </div>
-                </section>
-
-                {/* Honest Accounting Rules Note */}
-                <div className="fin-rule-note">
-                    <Info size={15} strokeWidth={2} aria-hidden="true" />
-                    <span>
-                        {t('Revenue counts Delivered orders only. Scalenow points are never mixed into money. Opening cash before Scalenow is excluded from operating profit.')}
-                    </span>
+                    <Card>
+                        <CardContent className="p-5 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                <span>{t('Avg profit / order')}</span>
+                                <Layers className="h-4 w-4 text-primary" />
+                            </div>
+                            <div className={cn('text-2xl font-bold', Number(kpis.avg_profit) < 0 ? 'text-destructive' : 'fin-ok-text')}>
+                                <MoneyText value={kpis.avg_profit || 0} mode={precision} signed />
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                                {t('Contribution')}: <MoneyText value={kpis.contribution_margin || 0} mode={precision} />
+                            </div>
+                        </CardContent>
+                    </Card>
                 </div>
 
-                {/* Chart matching P&L rows 1:1 */}
-                {rows.length > 0 && (
+                <Alert variant="info">
+                    <Info className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                    <AlertDescription>
+                        {t('Revenue counts Delivered orders only (Delivery Date basis). Supplier stock purchases, opening cash, and internal transfers are excluded from operating expenses.')}
+                        {Number(kpis.estimated_courier_orders || 0) > 0 && ` ${t('Includes estimated courier rates on :count older orders without snapshots.', { count: kpis.estimated_courier_orders })}`}
+                    </AlertDescription>
+                </Alert>
+
+                {/* Multi-Tier Statement */}
+                <Card>
+                    <CardHeader>
+                        <CardTitle>{t('Multi-tier Profit & Loss statement')}</CardTitle>
+                        <CardDescription>{t('Revenue -> Product Cost -> Gross Profit -> Courier/RTO -> Contribution Margin -> Operating Expenses -> Net Profit')}</CardDescription>
+                    </CardHeader>
+                    <CardContent>
+                        <div className="hidden sm:block">
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead>{t('Line item')}</TableHead>
+                                        <TableHead className="text-right">{t('Amount')}</TableHead>
+                                        <TableHead className="text-right no-print">{t('Source')}</TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {visibleTiers.map((r) => {
+                                        const amt = Number(r.amount || 0);
+                                        const isSub = r.kind === 'subtotal';
+                                        const isTot = r.kind === 'total';
+                                        const trace = resolvePlTraceLink(r.label);
+                                        return (
+                                            <TableRow
+                                                key={r.key}
+                                                className={cn(
+                                                    isSub && 'bg-muted/50 font-semibold',
+                                                    isTot && 'bg-secondary font-bold border-t-2 border-primary/30',
+                                                )}
+                                            >
+                                                <TableCell className={cn(r.kind === 'opex' && 'pl-7 text-muted-foreground')}>
+                                                    {isTot || isSub ? <strong>{t(r.label)}</strong> : t(r.label)}
+                                                </TableCell>
+                                                <TableCell className={cn(
+                                                    'text-right font-semibold',
+                                                    amt < 0 ? 'text-destructive' : (isTot || isSub || r.kind === 'in') ? 'fin-ok-text' : 'text-foreground',
+                                                )}>
+                                                    <MoneyText value={amt} mode={precision} signed={isTot || isSub || amt < 0} />
+                                                </TableCell>
+                                                <TableCell className="text-right no-print">
+                                                    {isTot || isSub ? (
+                                                        <Badge variant={isTot ? 'default' : 'secondary'}>
+                                                            {isTot ? t('Reconciled total') : t('Subtotal')}
+                                                        </Badge>
+                                                    ) : (
+                                                        <Link href={trace.href} className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1">
+                                                            <span>{t(trace.label)}</span>
+                                                            <ArrowUpRight className="h-3 w-3" />
+                                                        </Link>
+                                                    )}
+                                                </TableCell>
+                                            </TableRow>
+                                        );
+                                    })}
+                                </TableBody>
+                            </Table>
+                        </div>
+
+                        {/* Mobile Cards */}
+                        <div className="sm:hidden space-y-2">
+                            {visibleTiers.map((r) => {
+                                const amt = Number(r.amount || 0);
+                                const isTot = r.kind === 'total';
+                                const isSub = r.kind === 'subtotal';
+                                return (
+                                    <div
+                                        key={r.key}
+                                        className={cn(
+                                            'rounded-xl border border-border p-3 flex items-center justify-between gap-2 text-xs',
+                                            isSub && 'bg-muted/60 font-semibold',
+                                            isTot && 'bg-secondary border-primary/30 font-bold text-sm',
+                                        )}
+                                    >
+                                        <span>{t(r.label)}</span>
+                                        <span className={cn('font-bold', amt < 0 ? 'text-destructive' : 'fin-ok-text')}>
+                                            <MoneyText value={amt} mode={precision} signed={isTot || isSub || amt < 0} />
+                                        </span>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </CardContent>
+                </Card>
+
+                {/* Chart + 6-Month Trend */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <ReportBarChart
                         title={t('Where every taka went')}
-                        subtitle={t('Bars match the Profit & Loss statement below line-for-line')}
+                        subtitle={t('Matches the P&L statement above line-for-line')}
                         items={chartItems}
                     />
-                )}
 
-                {/* Traceable P&L Statement */}
-                <section className="card fin-card">
-                    <div className="fin-card-head">
-                        <div>
-                            <h3>{t('Full statement')}</h3>
-                            <p className="muted">{t('Click any line to inspect its source ledger or report')}</p>
-                        </div>
-                    </div>
-
-                    {rows.length === 0 ? (
-                        <div className="fin-empty">
-                            <h4>{t('No delivered sales or expenses in this period')}</h4>
-                            <p className="muted">{t('Once orders are delivered or expenses are recorded, your real Profit & Loss appears here.')}</p>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="fin-table-wrap">
-                                <table className="table rep-pl-table">
-                                    <thead>
-                                        <tr>
-                                            <th>{t('Line item')}</th>
-                                            <th className="num">{t('Amount')}</th>
-                                            <th className="num no-print">{t('Source')}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {rows.map((r, i) => {
-                                            const amt = Number(r.amount || 0);
-                                            const trace = resolvePlTraceLink(r.label);
-                                            return (
-                                                <tr key={`${r.label}-${i}`} className={r.total ? `rep-pl-total ${amt < 0 ? 'loss' : 'profit'}` : ''}>
-                                                    <td>
-                                                        {r.total ? <strong>{t(r.label)}</strong> : t(r.label)}
-                                                    </td>
-                                                    <td className={`num fin-amt ${amt < 0 ? 'neg' : r.total ? 'pos' : ''}`}>
-                                                        {r.total ? fmtSigned(amt) : (amt < 0 ? fmtSigned(amt) : fmt(amt))}
-                                                    </td>
-                                                    <td className="num no-print">
-                                                        {!r.total ? (
-                                                            <Link href={trace.href} className="fin-link-sm">
-                                                                <span>{t(trace.label)}</span>
-                                                                <ArrowUpRight size={13} />
-                                                            </Link>
-                                                        ) : (
-                                                            <span className="muted">{t('Reconciled total')}</span>
-                                                        )}
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
-
-                            <div className="fin-mobile-cards">
-                                {rows.map((r, i) => {
-                                    const amt = Number(r.amount || 0);
-                                    const trace = resolvePlTraceLink(r.label);
-                                    return (
-                                        <div key={`${r.label}-${i}`} className={`fin-m-card ${r.total ? 'rep-m-total' : ''}`}>
-                                            <div className="fin-m-top">
-                                                <strong>{t(r.label)}</strong>
-                                                <span className={`fin-amt ${amt < 0 ? 'neg' : r.total ? 'pos' : ''}`}>
-                                                    {r.total ? fmtSigned(amt) : (amt < 0 ? fmtSigned(amt) : fmt(amt))}
-                                                </span>
-                                            </div>
-                                            {!r.total && (
-                                                <div className="fin-m-sub">
-                                                    <Link href={trace.href} className="fin-link-sm">
-                                                        <span>{t(trace.label)}</span>
-                                                        <ArrowUpRight size={12} />
-                                                    </Link>
+                    {monthly_trend.length > 0 && (
+                        <Card>
+                            <CardHeader className="pb-3">
+                                <CardTitle>{t('6-month revenue vs profit trend')}</CardTitle>
+                                <CardDescription>{t('Delivered revenue and net profit by Dhaka calendar month')}</CardDescription>
+                            </CardHeader>
+                            <CardContent>
+                                <div className="grid grid-cols-6 gap-2 items-end h-44 pt-3">
+                                    {monthly_trend.map((m) => {
+                                        const revPct = m.revenue > 0 ? Math.max(6, Math.round((m.revenue / maxTrend) * 100)) : 0;
+                                        const profPct = Math.abs(m.profit) > 0 ? Math.max(6, Math.round((Math.abs(m.profit) / maxTrend) * 100)) : 0;
+                                        return (
+                                            <div key={m.month} className="flex flex-col items-center gap-1.5 h-full">
+                                                <div className="flex items-end justify-center gap-1 w-full flex-1 border-b border-border pb-1">
+                                                    {revPct > 0 ? (
+                                                        <div className="w-3 sm:w-4 rounded-t bg-primary" style={{ height: `${revPct}%` }} title={`${m.label} ${t('Sales')}: ${m.revenue}`} />
+                                                    ) : <div className="w-3 sm:w-4" />}
+                                                    {profPct > 0 ? (
+                                                        <div className={cn('w-3 sm:w-4 rounded-t', m.profit < 0 ? 'bg-destructive' : 'bg-emerald-600')} style={{ height: `${profPct}%` }} title={`${m.label} ${t('Net profit')}: ${m.profit}`} />
+                                                    ) : <div className="w-3 sm:w-4" />}
                                                 </div>
-                                            )}
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        </>
+                                                <div className="text-[10px] font-medium text-muted-foreground whitespace-nowrap">{m.label.split(' ')[0]}</div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                <div className="flex items-center justify-center gap-4 text-[11px] text-muted-foreground pt-3">
+                                    <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-primary" /> {t('Delivered sales')}</span>
+                                    <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-600" /> {t('Net profit')}</span>
+                                    <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-destructive" /> {t('Net loss')}</span>
+                                </div>
+                            </CardContent>
+                        </Card>
                     )}
-                </section>
+                </div>
 
-                {/* Separate In-Transit Estimate (never mixed into real profit) */}
-                <section className="card fin-card no-print">
-                    <div className="fin-card-head">
+                {/* In-Transit Estimate */}
+                <Card className="no-print">
+                    <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
                         <div>
-                            <h3>{t('In-transit estimate (separate from real profit)')}</h3>
-                            <p className="muted">
-                                {t('Optional forecast for orders still on the road with couriers — never added to your real net profit above.')}
-                            </p>
+                            <CardTitle>{t('In-transit estimate (separate from real profit)')}</CardTitle>
+                            <CardDescription>
+                                {t('Optional forecast for orders still on the road with couriers. Never mixed into real net profit.')}
+                            </CardDescription>
                         </div>
-                        <button
-                            type="button"
+                        <Button
+                            size="sm"
+                            variant={estimate_enabled ? 'default' : 'outline'}
                             role="switch"
                             aria-checked={Boolean(estimate_enabled)}
-                            className={`btn sm ${estimate_enabled ? 'primary' : 'ghost'}`}
                             onClick={toggleEstimate}
                         >
-                            <span>{estimate_enabled ? t('Showing estimate') : t('Show estimate')}</span>
-                        </button>
-                    </div>
-
+                            {estimate_enabled ? t('Showing estimate') : t('Show estimate')}
+                        </Button>
+                    </CardHeader>
                     {estimate_enabled && estimate && (
-                        <div className="rep-estimate-box">
-                            <Clock size={18} strokeWidth={2} aria-hidden="true" />
-                            <div>
-                                <strong>
-                                    {estimate.pending_orders} {t('orders on the road')} · {t('Expected extra profit')}: {fmtSigned(estimate.expected_profit)}
-                                </strong>
-                                <p className="muted">
-                                    {t('Based on your recent delivery success rate of')} {estimate.delivery_rate}%. {t('Becomes real profit only after courier confirms delivery.')}
-                                </p>
-                            </div>
-                        </div>
+                        <CardContent>
+                            <Alert variant="info">
+                                <Clock className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                                <AlertDescription>
+                                    <strong>
+                                        {estimate.pending_orders} {t('orders on the road')} · {t('Expected extra profit')}: <MoneyText value={estimate.expected_profit} mode={precision} signed />
+                                    </strong>
+                                    <div className="mt-0.5">
+                                        {t('Based on your recent delivery success rate of')} {estimate.delivery_rate}%. {t('Becomes real profit only after courier confirms delivery.')}
+                                    </div>
+                                </AlertDescription>
+                            </Alert>
+                        </CardContent>
                     )}
-                </section>
-
-                {/* Drill-down footer links */}
-                <div className="rep-footer-links no-print">
-                    <Link href="/reports/order" className="btn ghost sm">{t('Order report')}</Link>
-                    <Link href="/reports/product" className="btn ghost sm">{t('Product profitability')}</Link>
-                    <Link href="/finance/income-expense" className="btn ghost sm">{t('All expenses')}</Link>
-                    <Link href="/finance" className="btn ghost sm">{t('Finance dashboard')}</Link>
-                </div>
-            </div>
+                </Card>
+            </ReportsShell>
         </AppLayout>
     );
 }

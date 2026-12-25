@@ -185,10 +185,16 @@ class CustomersController extends Controller
         $bizId = (int) $customer->business_id;
         $phoneVariants = PhoneNormalizer::variants($customer->phone);
 
-        // 1. All orders for this customer (eager-loaded items + courierMethod for full financials)
+        // 1. All non-history orders for this customer (eager-loaded items + product/variant + courierMethod for accurate financials)
         $allOrders = Order::where('business_id', $bizId)
             ->where('customer_id', $customer->id)
-            ->with(['items:id,order_id,product_id,name,sku,qty,price,cost,variant_name', 'courierMethod'])
+            ->where('is_history', false)
+            ->with([
+                'items:id,order_id,product_id,variant_id,name,sku,qty,price,cost,variant_name',
+                'items.product',
+                'items.variant',
+                'courierMethod',
+            ])
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->get();
@@ -305,8 +311,15 @@ class CustomersController extends Controller
                 $pendingCod += max(0.0, $grand - $adv);
             }
 
-            // Product / service breakdown
+            // Product / service breakdown (skip zero-qty returned lines, apply pro-rata discount, use FinanceService::itemUnitCost)
+            $finSvc = app(\App\Services\FinanceService::class);
+            $orderGoods = $o->items->sum(fn ($it) => (float) $it->price * max(0, (int) $it->qty));
+            $orderDisc = min(max(0.0, (float) $o->discount), $orderGoods);
             foreach ($o->items as $it) {
+                $qty = (int) $it->qty;
+                if ($qty <= 0) {
+                    continue;
+                }
                 $pKey = $it->product_id ? 'p:'.$it->product_id : 'n:'.mb_strtolower(trim((string) $it->name));
                 if (! isset($productMap[$pKey])) {
                     $productMap[$pKey] = [
@@ -321,9 +334,9 @@ class CustomersController extends Controller
                         'last_bought' => DhakaTime::fmt($o->created_at, 'd M Y'),
                     ];
                 }
-                $qty = max(1, (int) $it->qty);
-                $lineTotal = (float) $it->price * $qty;
-                $lineCost = (float) ($it->cost ?? 0) * $qty;
+                $lineGross = (float) $it->price * $qty;
+                $lineTotal = $lineGross - ($orderGoods > 0 ? ($orderDisc * $lineGross / $orderGoods) : 0.0);
+                $lineCost = $finSvc->itemUnitCost($it) * $qty;
                 if ($st !== 'Cancelled') {
                     $productMap[$pKey]['orders']++;
                     $productMap[$pKey]['qty_ordered'] += $qty;
