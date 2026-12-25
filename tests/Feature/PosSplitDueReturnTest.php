@@ -284,6 +284,7 @@ class PosSplitDueReturnTest extends TestCase
     public function test_finance_sees_collected_money_once_through_split_due_and_refund(): void
     {
         FinanceAccount::create(['business_id' => 1, 'name' => 'Cash', 'type' => 'cash', 'active' => true]);
+        FinanceAccount::create(['business_id' => 1, 'name' => 'bKash', 'type' => 'mobile', 'active' => true]);
         $p = $this->product(price: 500);
         $sale = $this->sale([
             'items' => [['product_id' => $p->id, 'qty' => 2]],
@@ -293,18 +294,25 @@ class PosSplitDueReturnTest extends TestCase
         $live = fn () => FinanceTransaction::where('business_id', 1)
             ->whereNull('voided_at')->whereNull('reversal_of')
             ->where('ref_type', 'order')->where('ref_id', $sale['id'])->get();
-        $this->assertCount(1, $live(), 'split lines are detail, not two incomes');
-        $this->assertSame(500.0, (float) $live()->first()->amount);
+        $net = fn () => round(
+            (float) $live()->where('direction', 'in')->sum('amount')
+            - (float) $live()->where('direction', 'out')->sum('amount'),
+            2
+        );
+        // Decision 5 (P0-5): split legs post 1 entry per leg into their matching accounts (Cash 300 + bKash 200 = 500).
+        $this->assertCount(2, $live(), 'each split leg posts once into its matching account');
+        $this->assertSame(500.0, $net());
 
         $this->actingAs($this->seller)->postJson("/pos/orders/{$sale['id']}/payments", [
             'method' => 'Cash', 'amount' => 500,
         ])->assertOk();
-        $this->assertSame(1000.0, (float) $live()->sum('amount'));
+        $this->assertCount(3, $live(), 'due collection appends a new entry without voiding earlier legs');
+        $this->assertSame(1000.0, $net());
 
         $this->actingAs($this->seller)->postJson("/pos/orders/{$sale['id']}/return", [
             'items' => [['order_item_id' => $sale['items'][0]['order_item_id'], 'qty' => 1]],
         ])->assertCreated();
-        $this->assertSame(500.0, (float) $live()->sum('amount'), 'refund comes off collected income');
+        $this->assertSame(500.0, $net(), 'refund comes off collected income via an outbound refund leg');
     }
     public function test_variant_return_restocks_the_variant_and_failed_exchange_rolls_back(): void
     {

@@ -225,10 +225,10 @@ class FinanceCrudTest extends TestCase {
   app(FinanceService::class)->syncCourierPayment($cp); app(FinanceService::class)->syncCourierPayment($cp->fresh());
   $this->assertSame(1,FinanceTransaction::where('source','courier')->count());
   $this->assertEquals(16450,$this->bal($bank));
-  // POS sale through the real route: money in Finance once, delivered revenue
+  // POS sale through the real route: money in Finance once (source=pos per Decision 5), delivered revenue
   $prod=Product::create(['business_id'=>$b->id,'name'=>'Counter Shirt','sku'=>'CS-1','price'=>500,'cost'=>300,'stock_qty'=>10,'is_active'=>true]);
   $this->actingAs($u)->post('/pos',['items'=>[['product_id'=>$prod->id,'qty'=>2]],'payment_method'=>'Cash'])->assertRedirect();
-  $this->assertSame(1,FinanceTransaction::where('source','order')->where('amount',1000)->count());
+  $this->assertSame(1,FinanceTransaction::where('source','pos')->where('amount',1000)->count());
   $this->assertEquals(1000,$this->props($u,'/finance')['figures']['sales']);
   // order advance idempotent + refund is not an expense
   $o=$this->order($b->id,['advance'=>200,'status'=>'Cancelled']);

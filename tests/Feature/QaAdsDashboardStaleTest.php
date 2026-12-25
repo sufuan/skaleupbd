@@ -229,7 +229,7 @@ class QaAdsDashboardStaleTest extends TestCase {
   $this->assertSame(1,$p['ov']['delivered']);
   $this->assertEquals(1060,$p['ov']['revenue'],'1000 + 60 delivery, grand_total');
   $this->assertEquals(1060,$p['my']['kpis']['revenue']['value']);
-  $this->assertEquals(300,$p['my']['kpis']['profit']['value'],'1060 - 700 cost - 60 delivery');
+  $this->assertEquals(360,$p['my']['kpis']['profit']['value'],'1060 - 700 cost (hand-delivered = 0 courier cost)');
   $this->assertEquals(1060,$p['my']['revenue_all_time']);
   $this->assertNotEmpty($p['act']['feed']);
   $this->assertStringContainsString('Delivered',collect($p['act']['feed'])->pluck('text')->implode(' | '),

@@ -78,13 +78,14 @@ class PurchaseSuppliersCrudTest extends TestCase {
   $this->actingAs($u)->post("/purchases/{$pur->id}/pay",['amount'=>'1500','account_id'=>$a->id,'date'=>'2026-12-20','note'=>''])->assertSessionHas('success');
   $this->assertSame(1,DB::table('finance_transactions')->count());
   $show=$this->props($u,"/purchases/{$pur->id}")['purchase'];
-  $this->assertEquals(2500,$show['due']); $this->assertSame('Cash',$show['payments'][0]['account']);
+  // Step 2.3 (P0-7): 1 damaged unit (400) reduces supplier payable from 4000 to 3600; 3600 - 1500 paid = 2100 due.
+  $this->assertEquals(2100,$show['due']); $this->assertSame('Cash',$show['payments'][0]['account']);
   $this->assertCount(2,$show['attachments']);
   // cannot delete received/paid
   $this->actingAs($u)->delete("/purchases/{$pur->id}")->assertSessionHas('error');
   foreach(['/purchase','/purchase?period=today','/purchase?period=30d','/purchases','/purchases?tab=receive','/purchases?tab=pay','/purchases?tab=quick','/purchases/create','/purchases/quick','/suppliers','/suppliers?tab=reorder','/suppliers?tab=report'] as $url)
    $this->actingAs($u)->get($url)->assertOk();
-  $this->assertEquals(2500,$this->props($u,'/purchase')['rightNow']['owed']);
+  $this->assertEquals(2100,$this->props($u,'/purchase')['rightNow']['owed']);
  }
 
  public function test_quick_stock_zero_cost_keeps_cost_and_delete_unreceived(): void {

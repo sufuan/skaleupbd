@@ -110,18 +110,19 @@ class ReportsCrudTest extends TestCase {
   $fin->post($b->id,['account_id'=>$cash->id,'direction'=>'out','type'=>'expense','amount'=>777,'category_id'=>$cat('Ad'),'txn_date'=>'2026-11-20'],$u);
 
   $pl=$this->props($u,'/reports');
-  // sales 3380 + other 500 - cost 1700 - courier 180 - RTO 60 - expenses 1300 = 640
-  $this->assertEquals(3380,$pl['kpis']['sales']); $this->assertEquals(640,$pl['kpis']['profit']);
-  $this->assertSame(19,$pl['kpis']['margin']); $this->assertEquals(320,$pl['kpis']['avg_profit']);
+  // Step 2.2: all orders here are hand-delivered (courier_method_id = null), so courier & RTO cost = 0.
+  // sales 3380 + other 500 - cost 1700 - courier 0 - RTO 0 - expenses 1300 = 880
+  $this->assertEquals(3380,$pl['kpis']['sales']); $this->assertEquals(880,$pl['kpis']['profit']);
+  $this->assertSame(26,$pl['kpis']['margin']); $this->assertEquals(440,$pl['kpis']['avg_profit']);
   $lines=collect($pl['rows'])->filter(fn($r)=>!($r['total']??false));
-  $this->assertEquals(640,$lines->sum('amount')); // statement reconciles to the taka
+  $this->assertEquals(880,$lines->sum('amount')); // statement reconciles to the taka
   $this->assertEquals(-1000,$lines->firstWhere('label',__('Ad cost'))['amount']);
   $this->assertEquals(-300,$lines->firstWhere('label',__('Other expenses (rent, packaging, SMS)'))['amount']);
   $this->assertEquals(-1700,$lines->firstWhere('label',__('Product cost'))['amount']);
-  $this->assertEquals(-60,$lines->firstWhere('label',__('Return loss'))['amount']);
+  $this->assertNull($lines->firstWhere('label',__('Return loss')));
   // same numbers on Finance (one figures() truth)
   $f=$this->props($u,'/finance?period=month')['figures'];
-  $this->assertEquals(3380,$f['sales']); $this->assertEquals(1700,$f['productCost']); $this->assertEquals(640,$f['profit']);
+  $this->assertEquals(3380,$f['sales']); $this->assertEquals(1700,$f['productCost']); $this->assertEquals(880,$f['profit']);
 
   $pr=$this->props($u,'/reports/product');
   $p=$this->row($pr['rows'],'product','Panjabi'); $s=$this->row($pr['rows'],'product','Shirt');
@@ -140,7 +141,7 @@ class ReportsCrudTest extends TestCase {
   $e=$this->props($u,'/reports')['estimate'];
   $this->assertSame(66.7,(float)$e['delivery_rate']); $this->assertSame(2,$e['pending_orders']);
   $this->assertEquals(633.33,$e['expected_profit']);
-  $this->assertEquals(640,$this->props($u,'/reports')['kpis']['profit']); // estimate never mixed in
+  $this->assertEquals(880,$this->props($u,'/reports')['kpis']['profit']); // estimate never mixed in
   $this->actingAs($u)->post('/reports/pl/estimate',['enabled'=>'junk'])->assertSessionHasErrors('enabled');
   $this->actingAs($u)->post('/reports/pl/estimate',['enabled'=>false])->assertSessionHas('success');
   $this->assertNull($this->props($u,'/reports')['estimate']);

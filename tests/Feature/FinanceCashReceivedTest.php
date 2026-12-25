@@ -89,9 +89,10 @@ class FinanceCashReceivedTest extends TestCase {
   $acc=collect($this->props($u,'/finance/accounts')['accounts'])->firstWhere('id',$cash->id);
   $this->assertEquals(1960,$acc['balance']); $this->assertEquals(1960,$acc['today_in']);
   // P&L / dashboard: revenue once, the COD row is never other income.
+  // Step 2.2: hand-delivered orders carry 0 courier cost (profit = 1960 - 1200 = 760).
   $f=$this->props($u,'/finance?period=month')['figures'];
   $this->assertEquals(1960,$f['sales']); $this->assertEquals(0,$f['otherIncome']);
-  $this->assertEquals(1960-1200-60,$f['profit']);
+  $this->assertEquals(1960-1200,$f['profit']);
   $this->assertEquals($f['profit'],$this->props($u,'/reports')['kpis']['profit']);
   $this->assertEquals(1960,$this->props($u,'/dashboard')['my']['kpis']['revenue']['value']);
   // Income & Expense does not re-count the sale.

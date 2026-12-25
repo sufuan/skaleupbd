@@ -295,13 +295,14 @@ class CrudMoneyCycle20261221Test extends TestCase
         $f = $fin['figures'];
         $this->assertEquals(5040, $f['sales'], 'delivered only: returned/cancelled/shipped are not revenue');
         $this->assertEquals(3000, $f['productCost']);
-        $this->assertEquals(120, $f['courierCharges']);
+        // Step 2.2: courierCharges = 60 (courier-booked parcel only; hand-delivered carries 0 courier cost), matching bridge.charges!
+        $this->assertEquals(60, $f['courierCharges']);
         $this->assertEquals(60, $f['returnLoss']);
         $this->assertEquals(400, $f['expenses'], 'recorded ads 200 + packaging 200; supplier 5,000 and synced Meta 600 are not here');
         $this->assertEquals(300, $f['otherIncome']);
-        $this->assertEquals(1760, $f['profit']);
+        $this->assertEquals(1820, $f['profit']);
         $this->assertSame(4, $f['deliveredOrders']);
-        $this->assertSame(35, $f['margin']);
+        $this->assertSame(36, $f['margin']);
         $this->assertEquals(19680, $fin['totalCash']);
         $this->assertEquals(19680, app(FinanceService::class)->accountBalance($cash->fresh()));
         $this->assertEquals(1350, $fin['dues']);
@@ -316,15 +317,15 @@ class CrudMoneyCycle20261221Test extends TestCase
         // P&L: same truth, statement foots to the taka.
         $pl = $this->props($u, '/reports');
         $this->assertEquals(5040, $pl['kpis']['sales']);
-        $this->assertEquals(1760, $pl['kpis']['profit']);
-        $this->assertEquals(440, $pl['kpis']['avg_profit']);
-        $this->assertSame(35, $pl['kpis']['margin']);
+        $this->assertEquals(1820, $pl['kpis']['profit']);
+        $this->assertEquals(455, $pl['kpis']['avg_profit']);
+        $this->assertSame(36, $pl['kpis']['margin']);
         $lines = collect($pl['rows'])->filter(fn ($r) => ! ($r['total'] ?? false));
-        $this->assertEquals(1760, $lines->sum('amount'));
+        $this->assertEquals(1820, $lines->sum('amount'));
         $this->assertEquals(-200, $lines->firstWhere('label', __('Ad cost'))['amount'], 'recorded ads only');
         $this->assertEquals(-200, $lines->firstWhere('label', __('Other expenses (rent, packaging, SMS)'))['amount']);
         $this->assertEquals(-3000, $lines->firstWhere('label', __('Product cost'))['amount']);
-        $this->assertEquals(-120, $lines->firstWhere('label', __('Delivery cost'))['amount']);
+        $this->assertEquals(-60, $lines->firstWhere('label', __('Delivery cost'))['amount']);
         $this->assertEquals(-60, $lines->firstWhere('label', __('Return loss'))['amount']);
 
         // In-transit estimate costs the courier rate (120), not the 150 charged.
@@ -333,7 +334,7 @@ class CrudMoneyCycle20261221Test extends TestCase
         $this->assertEquals(80.0, (float) $est['delivery_rate']);
         $this->assertSame(1, $est['pending_orders']);
         $this->assertEquals(344, $est['expected_profit'], '(1,150-600-120) x 80%');
-        $this->assertEquals(1760, $this->props($u, '/reports')['kpis']['profit'], 'estimate never mixed into net');
+        $this->assertEquals(1820, $this->props($u, '/reports')['kpis']['profit'], 'estimate never mixed into net');
 
         // Dashboard: gross definition, reconciled to P&L in plain arithmetic.
         $dash = $this->props($u, '/dashboard?basis=created');
@@ -344,19 +345,19 @@ class CrudMoneyCycle20261221Test extends TestCase
         $this->assertSame(1, $ov['cancelled']);
         $this->assertSame(1, $ov['shipped']);
         $this->assertEquals(5040, $ov['revenue']);
-        $this->assertEquals(1920, $ov['profit'], 'gross: revenue - COGS - delivery');
-        $this->assertEquals(120, $ov['courier_cost']);
+        $this->assertEquals(1980, $ov['profit'], 'gross: revenue - COGS - courier cost (hand-delivered = 0)');
+        $this->assertEquals(60, $ov['courier_cost']);
         $this->assertEquals(200, $ov['ad_spend'], 'dashboard ad spend is the ledger (recorded) figure');
         $this->assertEquals(1150, $ov['pending_cod'], 'shipped COD 1,150 + still-with-courier 0');
         $this->assertEquals($f['profit'], $ov['profit'] + $f['otherIncome'] - $f['returnLoss'] - $f['expenses']);
         $this->assertSame(7, $dash['my']['kpis']['orders']['value']);
         $this->assertEquals(5040, $dash['my']['kpis']['revenue']['value']);
-        $this->assertEquals(1920, $dash['my']['kpis']['profit']['value']);
+        $this->assertEquals(1980, $dash['my']['kpis']['profit']['value']);
         $this->assertEquals(5040, $dash['my']['revenue_all_time']);
         $this->assertSame(93, $dash['billing']['balance']);
         $dec = $this->actingAs($u)->getJson('/dashboard/earnings')->assertOk()->json('months.11');
         $this->assertEquals(5040, $dec['revenue']);
-        $this->assertEquals(1920, $dec['profit'], 'earnings uses the courier rate too, not the customer charge');
+        $this->assertEquals(1980, $dec['profit'], 'earnings uses the courier rate too, not the customer charge');
 
         // Order / product / courier reports agree with the same orders.
         $ord = $this->props($u, '/reports/order');
@@ -384,21 +385,22 @@ class CrudMoneyCycle20261221Test extends TestCase
         $this->assertSame(1, $sf['returned']);
 
         // Ads overall + platform separation, adjusted profit exact.
+        // Step 2.2: hand-delivered TikTok order has 0 courier cost -> delivery = 60, profit = 380, TikTok profit = 310.
         $ads = $this->props($u, '/ads')['ads'];
         $this->assertSame(2, $ads['orders']);
         $this->assertEquals(3040, $ads['revenue']);
         $this->assertEquals(1800, $ads['cogs']);
-        $this->assertEquals(120, $ads['delivery']);
+        $this->assertEquals(60, $ads['delivery']);
         $this->assertEquals(600, $ads['meta_spend'], '$5 x 120');
         $this->assertEquals(200, $ads['recorded_spend']);
         $this->assertEquals(800, $ads['spend']);
-        $this->assertEquals(320, $ads['profit']);
+        $this->assertEquals(380, $ads['profit']);
         $this->assertEquals(3.8, $ads['roas']);
         $this->assertSame(1000, $ads['impressions']);
         $this->assertSame(50, $ads['clicks']);
         // Economic profit after synced ads, named plainly (owner decision
         // pending on whether Finance should ever carry synced spend).
-        $this->assertEquals(1160, $f['profit'] - $ads['meta_spend']);
+        $this->assertEquals(1220, $f['profit'] - $ads['meta_spend']);
 
         $meta = $this->props($u, '/ads/meta')['ads'];
         $this->assertSame(1, $meta['orders']);
@@ -410,7 +412,7 @@ class CrudMoneyCycle20261221Test extends TestCase
         $this->assertSame(1, $tt['orders'], "Meta's order never prints on TikTok");
         $this->assertEquals(1060, $tt['revenue']);
         $this->assertEquals(150, $tt['spend'], "Meta's synced bill never lands on TikTok");
-        $this->assertEquals(250, $tt['profit']);
+        $this->assertEquals(310, $tt['profit']);
         $g = $this->props($u, '/ads/google')['ads'];
         $this->assertSame(0, $g['orders']);
         $this->assertEquals(50, $g['spend']);
@@ -420,13 +422,13 @@ class CrudMoneyCycle20261221Test extends TestCase
         $this->assertEquals($ads['spend'], $meta['spend'] + $tt['spend'] + $g['spend']);
         $this->assertEquals($ads['profit'], $meta['profit'] + $tt['profit'] + $g['profit']);
 
-        // Ad Profit by day: one day, same 800 / 320 as the dashboard card.
+        // Ad Profit by day: one day, same 800 / 380 as the dashboard card.
         $day = $this->props($u, '/ads/ad-profit')['data']['rows'];
         $this->assertCount(1, $day);
         $this->assertSame(self::DAY, $day[0]['date']);
         $this->assertEquals(3040, $day[0]['revenue']);
         $this->assertEquals(800, $day[0]['spend']);
-        $this->assertEquals(320, $day[0]['profit']);
+        $this->assertEquals(380, $day[0]['profit']);
 
         // Nothing else moved: stock, points, order count, supplier due.
         $this->assertSame(7, Order::where('business_id', $b->id)->count());

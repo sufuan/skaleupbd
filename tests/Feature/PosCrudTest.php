@@ -98,8 +98,8 @@ class PosCrudTest extends TestCase {
   $this->assertEquals(1800,(float)PosPayment::where('order_id',$o->id)->sum('amount'));
   $this->assertSame(18,(int)$this->shirt->fresh()->stock_qty); $this->assertSame(0,(int)$this->shirt->fresh()->reserved_qty);
   $this->assertSame(49,$this->bal(),'exactly one point');
-  $this->assertSame(1,FinanceTransaction::where('type','advance')->where('ref_id',$o->id)->count());
-  $this->assertEquals(1800,(float)FinanceTransaction::where('type','advance')->where('ref_id',$o->id)->value('amount'));
+  $this->assertSame(1,FinanceTransaction::where('source','pos')->where('ref_id',$o->id)->count());
+  $this->assertEquals(1800,(float)FinanceTransaction::where('source','pos')->where('ref_id',$o->id)->value('amount'));
   // discount past the bill clamps, a free sale is not labelled Due
   $this->sell($this->owner,['discount'=>99999,'payments'=>[]])->assertSessionHas('success');
   $this->assertEquals(0,(float)$this->last()->grand_total); $this->assertNotSame('Due',$this->last()->payment_method);
@@ -165,9 +165,10 @@ class PosCrudTest extends TestCase {
   $this->actingAs($this->owner)->post("/pos/orders/{$o->id}/payments",['method'=>'Cash','amount'=>350])->assertSessionHas('success');
   $this->assertEquals(1000,(float)$o->fresh()->advance);
   $this->actingAs($this->owner)->post("/pos/orders/{$o->id}/payments",['method'=>'Cash','amount'=>10])->assertSessionHas('error');
-  $live=FinanceTransaction::where('type','advance')->where('ref_id',$o->id)->whereNull('voided_at')->whereNull('reversal_of');
-  $this->assertSame(1,(clone $live)->count(),'finance reposts, never doubles');
-  $this->assertEquals(1000,(float)$live->value('amount'));
+  // Step 2.1 (Decision 5): initial Cash 400 + bKash due 250 + Cash due 350 = 3 live POS legs summing to 1000, zero voids.
+  $live=FinanceTransaction::where('source','pos')->where('ref_id',$o->id)->whereNull('voided_at')->whereNull('reversal_of');
+  $this->assertSame(3,(clone $live)->count(),'each POS payment leg posts once without voiding earlier legs');
+  $this->assertEquals(1000,(float)$live->sum('amount'));
  }
 
  public function test_design_return_defective_note_and_due_first(): void {
