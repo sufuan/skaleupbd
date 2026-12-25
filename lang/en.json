@@ -5551,5 +5551,7 @@
   "Follow-up deleted.": "Follow-up deleted.",
   "Select Staff": "Select Staff",
   "Assignee": "Assignee",
-  "Notes": "Notes"
+  "Notes": "Notes",
+  "Completed Today": "Completed Today",
+  "Low Priority": "Low"
 }

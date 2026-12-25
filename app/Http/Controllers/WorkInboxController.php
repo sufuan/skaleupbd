@@ -182,9 +182,12 @@ class WorkInboxController extends Controller
         // The old count also required assignee_mode='pool', so a task
         // queued for a role (user still null) showed in the Pool filter
         // while this counter read 0.
+        $unassignedCount = (clone $open)->whereNull('assignee_user_id')->count();
         $kpis = [
             'open_total' => (clone $open)->count(),
-            'unassigned' => (clone $open)->whereNull('assignee_user_id')->count(),
+            'critical' => (clone $open)->where('priority', 'critical')->count(),
+            'unassigned' => $unassignedCount,
+            'pool' => $unassignedCount,
             'overdue' => (clone $open)->whereNotNull('due_at')->where('due_at', '<', now())->count(),
             'done_today' => WorkTask::where('business_id', $biz)->where('status', 'done')
                 ->whereBetween('done_at', DhakaTime::dayBoundsUtc(DhakaTime::today()))->count(),

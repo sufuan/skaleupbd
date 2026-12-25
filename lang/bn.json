@@ -6203,5 +6203,7 @@
   "Follow-up deleted.": "ফলো-আপ মুছে ফেলা হয়েছে।",
   "Select Staff": "কর্মী নির্বাচন করুন",
   "Assignee": "দায়িত্বপ্রাপ্ত",
-  "Notes": "নোট"
+  "Notes": "নোট",
+  "Completed Today": "আজ সম্পন্ন",
+  "Low Priority": "কম অগ্রাধিকার"
 }

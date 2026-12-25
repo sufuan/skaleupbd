@@ -213,7 +213,7 @@ export default function Board({
                     <option value="urgent">{t('Urgent')}</option>
                     <option value="high">{t('High')}</option>
                     <option value="normal">{t('Normal')}</option>
-                    <option value="low">{t('Low')}</option>
+                    <option value="low">{t('Low Priority')}</option>
                 </select>
                 <select
                     value={f.assignee}
@@ -465,7 +465,7 @@ export default function Board({
                                     <option value="urgent">{t('Urgent')}</option>
                                     <option value="high">{t('High')}</option>
                                     <option value="normal">{t('Normal')}</option>
-                                    <option value="low">{t('Low')}</option>
+                                    <option value="low">{t('Low Priority')}</option>
                                 </select>
                             </div>
                             <div className="space-y-1.5">

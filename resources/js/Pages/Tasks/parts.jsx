@@ -20,7 +20,7 @@ export const TASK_PRIORITY_META = {
     urgent: { label: 'Urgent', variant: 'destructive' },
     high: { label: 'High', variant: 'warning' },
     normal: { label: 'Normal', variant: 'secondary' },
-    low: { label: 'Low', variant: 'muted' },
+    low: { label: 'Low Priority', variant: 'muted' },
 };
 
 export const TASK_STATUS_META = {
