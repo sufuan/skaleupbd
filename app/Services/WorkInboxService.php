@@ -216,7 +216,10 @@ class WorkInboxService
                 'priority' => in_array($s['priority'] ?? '', array_keys(self::PRIORITIES), true) ? $s['priority'] : $def['priority'],
                 'push' => array_key_exists('push', $s) ? ! empty($s['push']) : $def['priority'] === 'critical',
                 'assign' => in_array($s['assign'] ?? '', array_keys(self::ASSIGNEES), true) ? $s['assign'] : $def['assign'],
-                'assign_user' => isset($s['assign_user']) && $s['assign_user'] ? (int) $s['assign_user'] : null,
+                'assign_user' => (isset($s['assign_user']) && $s['assign_user']
+                    && User::where('business_id', $biz)->whereKey((int) $s['assign_user'])->exists())
+                    ? (int) $s['assign_user']
+                    : null,
             ];
         }
         $this->settings->set("workinbox.{$biz}.rules", $clean);
@@ -311,13 +314,13 @@ class WorkInboxService
             }
         }
         if ($assign === 'processor' && ! empty($problem['processor_id'])) {
-            $u = User::find($problem['processor_id']);
+            $u = User::where('business_id', $biz)->find($problem['processor_id']);
             if ($u) {
                 return ['mode' => 'user', 'role' => null, 'user' => $u->id, 'label' => $u->name . ' (the one who processed it)'];
             }
         }
         if ($assign === 'chat' && ! empty($problem['chat_user_id'])) {
-            $u = User::find($problem['chat_user_id']);
+            $u = User::where('business_id', $biz)->find($problem['chat_user_id']);
             if ($u) {
                 return ['mode' => 'user', 'role' => null, 'user' => $u->id, 'label' => $u->name];
             }
@@ -1187,5 +1190,89 @@ class WorkInboxService
             'source_type' => 'system', 'source_id' => null,
             'source_label' => 'Points Balance', 'link' => '/billing',
         ]];
+    }
+
+    /** Reopen a done/auto-closed task back to open status. */
+    public function reopen(WorkTask $task): void
+    {
+        $task->update([
+            'status' => 'open',
+            'done_at' => null,
+            'done_by' => null,
+        ]);
+    }
+
+    /** Check whether a catalog rule has an active automated evaluator. */
+    public function hasEvaluator(string $ruleKey): bool
+    {
+        $method = 'rule' . str_replace(' ', '', ucwords(str_replace('_', ' ', $ruleKey)));
+
+        return method_exists($this, $method);
+    }
+
+    /** Rule #29: Promised callback not made past threshold. */
+    private function ruleCallbackMissed(int $biz, array $def, array $c): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('follow_ups')) {
+            return [];
+        }
+        $mins = max(1, self::windowMinutes($c));
+        $cutoff = now()->subMinutes($mins);
+        $rows = \App\Models\FollowUp::where('business_id', $biz)
+            ->where('status', 'scheduled')
+            ->where('type', 'callback')
+            ->where('scheduled_at', '<=', $cutoff)
+            ->orderBy('scheduled_at')
+            ->limit(100)
+            ->get();
+
+        $out = [];
+        foreach ($rows as $fu) {
+            $out[] = [
+                'fingerprint' => 'followup:callback:' . $fu->id,
+                'title' => 'Missed callback for ' . $fu->customer_name . ($fu->customer_phone ? ' (' . $fu->customer_phone . ')' : '') . ' - overdue by ' . self::ageEn($fu->scheduled_at),
+                'detail' => $fu->notes,
+                'source_type' => 'follow_up',
+                'source_id' => $fu->id,
+                'source_label' => 'Follow-up #' . $fu->id,
+                'link' => '/tasks/follow-ups',
+                'chat_user_id' => $fu->assignee_user_id,
+            ];
+        }
+
+        return $out;
+    }
+
+    /** Rule #30: Scheduled follow-up overdue past threshold. */
+    private function ruleFollowupOverdue(int $biz, array $def, array $c): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('follow_ups')) {
+            return [];
+        }
+        $mins = max(1, self::windowMinutes($c));
+        $cutoff = now()->subMinutes($mins);
+        $rows = \App\Models\FollowUp::where('business_id', $biz)
+            ->where('status', 'scheduled')
+            ->where('type', '!=', 'callback')
+            ->where('scheduled_at', '<=', $cutoff)
+            ->orderBy('scheduled_at')
+            ->limit(100)
+            ->get();
+
+        $out = [];
+        foreach ($rows as $fu) {
+            $out[] = [
+                'fingerprint' => 'followup:overdue:' . $fu->id,
+                'title' => 'Overdue follow-up for ' . $fu->customer_name . ($fu->customer_phone ? ' (' . $fu->customer_phone . ')' : '') . ' - overdue by ' . self::ageEn($fu->scheduled_at),
+                'detail' => $fu->notes,
+                'source_type' => 'follow_up',
+                'source_id' => $fu->id,
+                'source_label' => 'Follow-up #' . $fu->id,
+                'link' => '/tasks/follow-ups',
+                'processor_id' => $fu->assignee_user_id,
+            ];
+        }
+
+        return $out;
     }
 }

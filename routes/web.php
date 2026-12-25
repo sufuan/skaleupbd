@@ -483,7 +483,25 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/work-inbox/tasks/bulk-done', [\App\Http\Controllers\WorkInboxController::class, 'bulkDone'])->name('workinbox.tasks.bulkDone');
     Route::post('/work-inbox/tasks/{task}/start', [\App\Http\Controllers\WorkInboxController::class, 'start'])->name('workinbox.tasks.start');
     Route::post('/work-inbox/tasks/{task}/done', [\App\Http\Controllers\WorkInboxController::class, 'done'])->name('workinbox.tasks.done');
+    Route::post('/work-inbox/tasks/{task}/reopen', [\App\Http\Controllers\WorkInboxController::class, 'reopen'])->name('workinbox.tasks.reopen');
     Route::post('/work-inbox/tasks/{task}/reassign', [\App\Http\Controllers\WorkInboxController::class, 'reassign'])->name('workinbox.tasks.reassign');
+    Route::post('/work-inbox/run-now', [\App\Http\Controllers\WorkInboxController::class, 'runNow'])->name('workinbox.runNow');
+
+    // Task & Follow-up Module
+    Route::get('/tasks', fn () => redirect('/tasks/board'))->name('tasks.home');
+    Route::get('/tasks/board', [\App\Http\Controllers\TaskFollowUpController::class, 'board'])->name('tasks.board');
+    Route::get('/tasks/cockpit', [\App\Http\Controllers\TaskFollowUpController::class, 'cockpit'])->name('tasks.cockpit');
+    Route::get('/tasks/follow-ups', [\App\Http\Controllers\TaskFollowUpController::class, 'followUps'])->name('tasks.followups');
+    Route::get('/tasks/my-follow-ups', [\App\Http\Controllers\TaskFollowUpController::class, 'myFollowUps'])->name('tasks.myFollowUps');
+    Route::get('/tasks/performance', [\App\Http\Controllers\TaskFollowUpController::class, 'performance'])->name('tasks.performance');
+    Route::post('/tasks', [\App\Http\Controllers\TaskFollowUpController::class, 'storeTask'])->name('tasks.store');
+    Route::patch('/tasks/{task}', [\App\Http\Controllers\TaskFollowUpController::class, 'updateTask'])->name('tasks.update');
+    Route::post('/tasks/{task}/status', [\App\Http\Controllers\TaskFollowUpController::class, 'updateTaskStatus'])->name('tasks.status');
+    Route::delete('/tasks/{task}', [\App\Http\Controllers\TaskFollowUpController::class, 'destroyTask'])->name('tasks.destroy');
+    Route::post('/tasks/follow-ups', [\App\Http\Controllers\TaskFollowUpController::class, 'storeFollowUp'])->name('tasks.followups.store');
+    Route::post('/tasks/follow-ups/bulk-reassign', [\App\Http\Controllers\TaskFollowUpController::class, 'bulkReassignFollowUps'])->name('tasks.followups.bulkReassign');
+    Route::post('/tasks/follow-ups/{followUp}/outcome', [\App\Http\Controllers\TaskFollowUpController::class, 'logFollowUpOutcome'])->name('tasks.followups.outcome');
+    Route::delete('/tasks/follow-ups/{followUp}', [\App\Http\Controllers\TaskFollowUpController::class, 'destroyFollowUp'])->name('tasks.followups.destroy');
 
     // Reports (M15)
     Route::get('/reports', [\App\Http\Controllers\ReportsController::class, 'pl'])->name('reports.pl');
@@ -844,6 +862,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
         $key = ['task' => 'tasks', 'call-center' => 'callcenter'][$slug] ?? null;
         if ($key !== null && ! \App\Support\RouteRegistry::canViewModule($request->user(), $key)) {
             abort(403, __('You do not have permission to see this page.'));
+        }
+        if ($slug === 'task') {
+            return redirect('/tasks/board');
         }
 
         return Inertia::render('Module/Placeholder', [

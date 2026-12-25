@@ -1,338 +1,355 @@
-import { Link, router } from '@inertiajs/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Link, router, useForm } from '@inertiajs/react';
 import {
-    AlertCircle,
-    ArrowUpRight,
-    Check,
     CheckCircle2,
     Clock,
+    ExternalLink,
     Play,
-    Plus,
-    Settings2,
-    User,
-    X,
+    RotateCcw,
 } from 'lucide-react';
+import { Badge } from '@/Components/shadcn/badge';
+import { Button } from '@/Components/shadcn/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/Components/shadcn/dialog';
+import { Input } from '@/Components/shadcn/input';
+import { Label } from '@/Components/shadcn/label';
+import { Textarea } from '@/Components/shadcn/textarea';
 import { t } from '@/lib/i18n';
 
-export const PRIORITY_CHIP = {
-    critical: 'chip-red',
-    urgent: 'chip-amber',
-    normal: 'chip-grey',
+export const PRIORITY_META = {
+    critical: { label: 'Critical', variant: 'destructive' },
+    urgent: { label: 'Urgent', variant: 'warning' },
+    normal: { label: 'Normal', variant: 'secondary' },
 };
 
-export function TaskCard({ task, onDone, selectable = false, checked = false, onCheck }) {
-    const done = task.status === 'done';
-    const auto = task.status === 'auto_closed';
-    const closed = done || auto;
-    const priorityTone = closed ? 'done' : task.priority || 'normal';
-    const isInternalLink = typeof task.link === 'string' && task.link.startsWith('/');
+export const STATUS_META = {
+    open: { label: 'Open', variant: 'warning' },
+    in_progress: { label: 'In Progress', variant: 'default' },
+    done: { label: 'Done', variant: 'success' },
+    auto_closed: { label: 'Auto Closed', variant: 'muted' },
+};
 
-    return (
-        <article className={`wi-task-card wi-prio-${priorityTone}${closed ? ' is-closed' : ''}`}>
-            {selectable && !closed && (
-                <label className="wi-task-check" aria-label={t('Select task')}>
-                    <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => onCheck && onCheck(task.id, e.target.checked)}
-                    />
-                </label>
-            )}
+export function PriorityBadge({ priority }) {
+    const meta = PRIORITY_META[priority] || { label: priority || 'Normal', variant: 'secondary' };
+    return <Badge variant={meta.variant}>{t(meta.label)}</Badge>;
+}
 
-            <div className="wi-task-main">
-                <div className="wi-task-top">
-                    <h4 className="wi-task-title">{task.title}</h4>
-                </div>
-
-                <div className="wi-task-meta">
-                    {done && (
-                        <span className="wi-badge wi-badge-green">
-                            <CheckCircle2 size={12} />
-                            <span>{t('Done')}</span>
-                        </span>
-                    )}
-                    {auto && <span className="wi-badge wi-badge-grey">{t('Resolved on its own')}</span>}
-                    {!closed && (
-                        <span className={`wi-badge wi-badge-${task.priority === 'critical' ? 'red' : task.priority === 'urgent' ? 'amber' : 'grey'}`}>
-                            {t(task.priority_label || task.priority)}
-                        </span>
-                    )}
-                    {!closed && task.due && (
-                        <span className={`wi-badge ${task.is_overdue ? 'wi-badge-red' : 'wi-badge-amber'}`}>
-                            <Clock size={12} />
-                            <span>{task.due.text}</span>
-                        </span>
-                    )}
-                    {task.status === 'in_progress' && (
-                        <span className="wi-badge wi-badge-purple">{t('In progress')}</span>
-                    )}
-                    {task.source_label && <span className="wi-meta-item">{t(task.source_label)}</span>}
-                    {!closed && task.created_label && (
-                        <span className="wi-meta-item">
-                            {t('Created')}: {task.created_label}
-                        </span>
-                    )}
-                    {!closed && task.assignee_label && (
-                        <span className="wi-meta-item">
-                            <User size={12} />
-                            <span>{task.assignee_label}</span>
-                        </span>
-                    )}
-                    {done && task.done_label && (
-                        <span className="wi-meta-item">
-                            {t('Finished')}: {task.done_label}
-                            {task.done_by_label ? ` · ${task.done_by_label}` : ''}
-                        </span>
-                    )}
-                    {auto && task.closed_label && (
-                        <span className="wi-meta-item">
-                            {t('Closed')}: {task.closed_label}
-                        </span>
-                    )}
-                </div>
-
-                <div className="wi-task-foot">
-                    {task.rule_num ? (
-                        <span className="wi-rule-ref">
-                            <Settings2 size={12} />
-                            <span>
-                                {t('Rule')} #{task.rule_num}: {t(task.rule_name)} ·{' '}
-                                <Link href="/work-inbox/settings">{t('See the rule in Settings')}</Link>
-                            </span>
-                        </span>
-                    ) : (
-                        <span className="wi-rule-ref">{t('Manual task')}</span>
-                    )}
-                    {done && task.done_note && (
-                        <div className="wi-done-note">
-                            <b>{t('How it was resolved')}:</b> {task.done_note}
-                        </div>
-                    )}
-                    {auto && task.auto_close_reason && (
-                        <div className="wi-done-note">{task.auto_close_reason}</div>
-                    )}
-                </div>
-            </div>
-
-            {!closed && (
-                <div className="wi-task-actions">
-                    {task.link &&
-                        (isInternalLink ? (
-                            <Link href={task.link} className="btn pri sm wi-act-go">
-                                <span>{t(task.link_label || 'Open')}</span>
-                                <ArrowUpRight size={14} />
-                            </Link>
-                        ) : (
-                            <a href={task.link} className="btn pri sm wi-act-go">
-                                <span>{t(task.link_label || 'Open')}</span>
-                                <ArrowUpRight size={14} />
-                            </a>
-                        ))}
-                    {task.status === 'open' && (
-                        <button
-                            type="button"
-                            className="btn sm"
-                            onClick={() =>
-                                router.post(`/work-inbox/tasks/${task.id}/start`, {}, { preserveScroll: true })
-                            }
-                        >
-                            <Play size={13} />
-                            <span>{t('Start')}</span>
-                        </button>
-                    )}
-                    <button type="button" className="btn sm wi-act-done" onClick={() => onDone && onDone(task)}>
-                        <Check size={14} />
-                        <span>{t('Done')}</span>
-                    </button>
-                </div>
-            )}
-        </article>
-    );
+export function StatusBadge({ status }) {
+    const meta = STATUS_META[status] || { label: status || 'Open', variant: 'secondary' };
+    return <Badge variant={meta.variant}>{t(meta.label)}</Badge>;
 }
 
 export function DoneModal({ task, onClose }) {
     const [note, setNote] = useState('');
     const [err, setErr] = useState('');
-    if (!task) return null;
+    const [saving, setSaving] = useState(false);
 
-    const save = (e) => {
-        if (e) e.preventDefault();
-        if (task.note_required && note.trim() === '') {
-            setErr(t('A note is required for this task — write one line.'));
+    useEffect(() => {
+        setNote('');
+        setErr('');
+        setSaving(false);
+    }, [task?.id]);
+
+    const submit = (e) => {
+        e.preventDefault();
+        if (!task) return;
+        if (task.note_required && !note.trim()) {
+            setErr(t('Please write a short completion note for this critical task.'));
             return;
         }
-        setErr('');
+        setSaving(true);
         router.post(
             `/work-inbox/tasks/${task.id}/done`,
-            { note },
+            { note: note.trim() || null },
             {
                 preserveScroll: true,
+                onFinish: () => setSaving(false),
                 onSuccess: () => onClose(),
-                onError: (errors) => setErr(errors.note || t('It did not work — try again')),
             },
         );
     };
 
     return (
-        <div className="sn-modal-backdrop" onClick={onClose}>
-            <form
-                className="sn-modal wi-modal-card"
-                role="dialog"
-                aria-modal="true"
-                aria-label={t('Complete task')}
-                onClick={(e) => e.stopPropagation()}
-                onSubmit={save}
-            >
-                <div className="wi-modal-head">
-                    <div>
-                        <h4>{t('Task done — how was it resolved?')}</h4>
-                        <p>{task.title}</p>
+        <Dialog open={!!task} onOpenChange={(open) => !open && onClose()}>
+            <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                    <DialogTitle>{t('Mark Task Done')}</DialogTitle>
+                    <DialogDescription>{task?.title}</DialogDescription>
+                </DialogHeader>
+
+                <form onSubmit={submit} className="space-y-4">
+                    <div className="space-y-1.5">
+                        <Label htmlFor="wi-done-note">
+                            {task?.note_required ? t('Completion note (required)') : t('Completion note (optional)')}
+                        </Label>
+                        <Textarea
+                            id="wi-done-note"
+                            rows={3}
+                            value={note}
+                            onChange={(e) => {
+                                setNote(e.target.value);
+                                setErr('');
+                            }}
+                            placeholder={t('What was resolved or updated?')}
+                            autoFocus
+                        />
+                        {err && <p className="text-xs text-destructive">{err}</p>}
                     </div>
-                    <button type="button" className="btn sm" onClick={onClose} aria-label={t('Close')}>
-                        <X size={16} />
-                    </button>
-                </div>
 
-                <label htmlFor="wi-done-note" className="wi-modal-lbl">
-                    {task.note_required
-                        ? t('Resolution note (required)')
-                        : t('Resolution note (optional — helps your team later)')}
-                </label>
-                <textarea
-                    id="wi-done-note"
-                    rows={3}
-                    className="wi-modal-textarea"
-                    value={note}
-                    onChange={(e) => {
-                        setNote(e.target.value);
-                        setErr('');
-                    }}
-                    placeholder={t('e.g. Confirmed address and booked Steadfast CN #SF-882914')}
-                    autoFocus
-                />
-
-                {err && (
-                    <div className="wi-modal-err" role="alert">
-                        <AlertCircle size={14} />
-                        <span>{err}</span>
-                    </div>
-                )}
-
-                <div className="wi-modal-foot">
-                    <button type="button" className="btn" onClick={onClose}>
-                        {t('Discard')}
-                    </button>
-                    <button type="submit" className="btn pri">
-                        <Check size={15} />
-                        <span>{t('Done — finish it')}</span>
-                    </button>
-                </div>
-            </form>
-        </div>
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+                            {t('Cancel')}
+                        </Button>
+                        <Button type="submit" disabled={saving}>
+                            <CheckCircle2 className="h-4 w-4" />
+                            <span>{saving ? t('Saving...') : t('Mark Done')}</span>
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
     );
 }
 
-export function NewTaskModal({ staff, onClose }) {
-    const [title, setTitle] = useState('');
-    const [who, setWho] = useState('self');
-    const [priority, setPriority] = useState('normal');
-    const [err, setErr] = useState('');
+export function NewTaskModal({ open, staff = [], onClose }) {
+    const form = useForm({
+        title: '',
+        detail: '',
+        priority: 'normal',
+        assign: 'self',
+        assign_user: '',
+        due_at: '',
+    });
 
-    const save = (e) => {
-        if (e) e.preventDefault();
-        if (title.trim() === '') {
-            setErr(t('Write what needs to be done.'));
-            return;
+    useEffect(() => {
+        if (open) {
+            form.reset();
+            form.clearErrors();
         }
-        const data = { title: title.trim(), priority };
-        if (who === 'self') data.assign = 'self';
-        else if (who === 'pool') data.assign = 'pool';
-        else {
-            data.assign = 'user';
-            data.assign_user = Number(who);
-        }
-        router.post('/work-inbox/tasks', data, {
+    }, [open]);
+
+    const submit = (e) => {
+        e.preventDefault();
+        form.post('/work-inbox/tasks', {
             preserveScroll: true,
             onSuccess: () => onClose(),
         });
     };
 
     return (
-        <div className="sn-modal-backdrop" onClick={onClose}>
-            <form
-                className="sn-modal wi-modal-card"
-                role="dialog"
-                aria-modal="true"
-                aria-label={t('New task (manual)')}
-                onClick={(e) => e.stopPropagation()}
-                onSubmit={save}
-            >
-                <div className="wi-modal-head">
-                    <div>
-                        <h4>{t('New task (manual)')}</h4>
-                        <p>{t('Add a follow-up for yourself, a staff member, or the open team pool.')}</p>
-                    </div>
-                    <button type="button" className="btn sm" onClick={onClose} aria-label={t('Close')}>
-                        <X size={16} />
-                    </button>
-                </div>
+        <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+            <DialogContent className="sm:max-w-lg">
+                <DialogHeader>
+                    <DialogTitle>{t('Create Manual Work Item')}</DialogTitle>
+                    <DialogDescription>
+                        {t('Add an urgent shop issue or operational check directly into Work Inbox.')}
+                    </DialogDescription>
+                </DialogHeader>
 
-                <div className="wi-modal-fields">
-                    <div className="wi-modal-field">
-                        <label htmlFor="wi-new-title">{t('What needs doing')}</label>
-                        <input
+                <form onSubmit={submit} className="space-y-4">
+                    <div className="space-y-1.5">
+                        <Label htmlFor="wi-new-title">{t('Title')}</Label>
+                        <Input
                             id="wi-new-title"
-                            type="text"
-                            value={title}
-                            onChange={(e) => {
-                                setTitle(e.target.value);
-                                setErr('');
-                            }}
-                            placeholder={t('e.g. Call the supplier tomorrow morning')}
-                            autoFocus
+                            value={form.data.title}
+                            onChange={(e) => form.setData('title', e.target.value)}
+                            placeholder={t('e.g. Verify stuck Steadfast parcel #OB410')}
+                            required
                         />
-                        {err && <div className="wi-modal-err">{err}</div>}
+                        {form.errors.title && <p className="text-xs text-destructive">{form.errors.title}</p>}
                     </div>
 
-                    <div className="wi-modal-2col">
-                        <div className="wi-modal-field">
-                            <label htmlFor="wi-new-who">{t('Who should do it')}</label>
-                            <select id="wi-new-who" value={who} onChange={(e) => setWho(e.target.value)}>
-                                <option value="self">{t('Myself')}</option>
-                                {(staff || []).map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                        {s.name}
-                                    </option>
-                                ))}
-                                <option value="pool">{t('Pool (whoever is free takes it)')}</option>
-                            </select>
-                        </div>
+                    <div className="space-y-1.5">
+                        <Label htmlFor="wi-new-detail">{t('Details (optional)')}</Label>
+                        <Textarea
+                            id="wi-new-detail"
+                            rows={3}
+                            value={form.data.detail}
+                            onChange={(e) => form.setData('detail', e.target.value)}
+                            placeholder={t('Context, customer phone, or resolution instructions...')}
+                        />
+                    </div>
 
-                        <div className="wi-modal-field">
-                            <label htmlFor="wi-new-prio">{t('Priority')}</label>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="wi-new-priority">{t('Priority')}</Label>
                             <select
-                                id="wi-new-prio"
-                                value={priority}
-                                onChange={(e) => setPriority(e.target.value)}
+                                id="wi-new-priority"
+                                value={form.data.priority}
+                                onChange={(e) => form.setData('priority', e.target.value)}
+                                className="flex h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                                 <option value="normal">{t('Normal')}</option>
                                 <option value="urgent">{t('Urgent')}</option>
-                                <option value="critical">{t('Very urgent')}</option>
+                                <option value="critical">{t('Critical')}</option>
                             </select>
                         </div>
+
+                        <div className="space-y-1.5">
+                            <Label htmlFor="wi-new-due">{t('Due date & time')}</Label>
+                            <Input
+                                id="wi-new-due"
+                                type="datetime-local"
+                                value={form.data.due_at}
+                                onChange={(e) => form.setData('due_at', e.target.value)}
+                            />
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="wi-new-assign">{t('Assign to')}</Label>
+                            <select
+                                id="wi-new-assign"
+                                value={form.data.assign}
+                                onChange={(e) => form.setData('assign', e.target.value)}
+                                className="flex h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                                <option value="self">{t('Myself')}</option>
+                                <option value="pool">{t('Unassigned Pool')}</option>
+                                <option value="user">{t('Specific Staff')}</option>
+                            </select>
+                        </div>
+
+                        {form.data.assign === 'user' && (
+                            <div className="space-y-1.5">
+                                <Label htmlFor="wi-new-user">{t('Select Staff')}</Label>
+                                <select
+                                    id="wi-new-user"
+                                    value={form.data.assign_user}
+                                    onChange={(e) => form.setData('assign_user', e.target.value)}
+                                    className="flex h-10 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    required
+                                >
+                                    <option value="">{t('Choose staff')}</option>
+                                    {staff.map((u) => (
+                                        <option key={u.id} value={u.id}>
+                                            {u.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+                    </div>
+
+                    <DialogFooter>
+                        <Button type="button" variant="outline" onClick={onClose} disabled={form.processing}>
+                            {t('Cancel')}
+                        </Button>
+                        <Button type="submit" disabled={form.processing}>
+                            {form.processing ? t('Creating...') : t('Create Task')}
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+export function TaskCard({
+    task,
+    staff = [],
+    checked = false,
+    onToggleCheck = null,
+    onMarkDone,
+    busyId = null,
+    onStart,
+    onReopen,
+    onReassign,
+}) {
+    const isOpen = task.status === 'open' || task.status === 'in_progress';
+    const isBusy = busyId === task.id;
+
+    return (
+        <div
+            className={`rounded-xl border p-3.5 space-y-2.5 bg-card transition-colors ${
+                task.overdue && isOpen ? 'border-destructive/40' : 'border-border'
+            }`}
+        >
+            <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0">
+                    {onToggleCheck && isOpen && (
+                        <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => onToggleCheck(task.id)}
+                            className="mt-1 h-4 w-4 accent-[#411550] shrink-0"
+                            aria-label={t('Select task')}
+                        />
+                    )}
+                    <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <PriorityBadge priority={task.priority} />
+                            <StatusBadge status={task.status} />
+                            {task.source_label && <Badge variant="outline">{task.source_label}</Badge>}
+                        </div>
+                        <div className="text-sm font-semibold text-foreground leading-snug">{task.title}</div>
+                        {task.detail && (
+                            <p className="text-xs text-muted-foreground leading-relaxed">{task.detail}</p>
+                        )}
                     </div>
                 </div>
+            </div>
 
-                <div className="wi-modal-foot">
-                    <button type="button" className="btn" onClick={onClose}>
-                        {t('Discard')}
-                    </button>
-                    <button type="submit" className="btn pri">
-                        <Plus size={15} />
-                        <span>{t('Create task')}</span>
-                    </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground border-t border-border pt-2">
+                <div className="flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                    <span className={task.overdue && isOpen ? 'text-destructive font-semibold' : ''}>
+                        {task.due_label || (task.due_at ? task.due_at : '-')}
+                    </span>
                 </div>
-            </form>
+                <span>{task.assignee_name || t('Unassigned Pool')}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+                {task.link && (
+                    <Button asChild size="sm" variant="outline">
+                        <Link href={task.link}>
+                            <span>{t('Open')}</span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                        </Link>
+                    </Button>
+                )}
+                {isOpen && task.status === 'open' && onStart && (
+                    <Button type="button" size="sm" variant="outline" disabled={isBusy} onClick={() => onStart(task.id)}>
+                        <Play className="h-3.5 w-3.5" />
+                        <span>{t('Start')}</span>
+                    </Button>
+                )}
+                {isOpen && onMarkDone && (
+                    <Button type="button" size="sm" disabled={isBusy} onClick={() => onMarkDone(task)}>
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>{t('Done')}</span>
+                    </Button>
+                )}
+                {!isOpen && onReopen && (
+                    <Button type="button" size="sm" variant="outline" disabled={isBusy} onClick={() => onReopen(task.id)}>
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>{t('Reopen')}</span>
+                    </Button>
+                )}
+                {isOpen && onReassign && staff.length > 0 && (
+                    <select
+                        value={task.assignee_user_id || ''}
+                        onChange={(e) => onReassign(task.id, e.target.value)}
+                        className="h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground ml-auto"
+                        aria-label={t('Reassign staff')}
+                    >
+                        <option value="">{t('Unassigned Pool')}</option>
+                        {staff.map((u) => (
+                            <option key={u.id} value={u.id}>
+                                {u.name}
+                            </option>
+                        ))}
+                    </select>
+                )}
+            </div>
         </div>
     );
 }

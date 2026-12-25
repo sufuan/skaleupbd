@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('ai:process-pending')->everyMinute()->withoutOverlapping(5);
 // cPanel-compatible queue worker: drains queued AI replies / media jobs every minute without a persistent daemon.
 Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=2')->everyMinute()->withoutOverlapping();
-Schedule::command('workinbox:run')->everyFiveMinutes();
+Schedule::command('workinbox:run')->everyFiveMinutes()->withoutOverlapping(5);
 Schedule::command('pricing:expire-cycles')->daily();
 Schedule::command('storefront:lapse-sweep')->daily()->withoutOverlapping(10);
 Schedule::command('orders:auto-archive')->daily()->withoutOverlapping();

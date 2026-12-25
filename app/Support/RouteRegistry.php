@@ -599,7 +599,25 @@ class RouteRegistry
         'workinbox.tasks.bulkDone' => ['shop', 'workinbox', 'edit'],
         'workinbox.tasks.start' => ['shop', 'workinbox', 'edit'],
         'workinbox.tasks.done' => ['shop', 'workinbox', 'edit'],
+        'workinbox.tasks.reopen' => ['shop', 'workinbox', 'edit'],
         'workinbox.tasks.reassign' => ['shop', 'workinbox', 'edit'],
+        'workinbox.runNow' => ['shop', 'workinbox', 'edit'],
+
+        // ------------------------------------------------ shop: task & follow-up
+        'tasks.home' => ['shop', 'tasks', 'view'],
+        'tasks.board' => ['shop', 'tasks', 'view'],
+        'tasks.cockpit' => ['shop', 'tasks', 'view'],
+        'tasks.followups' => ['shop', 'tasks', 'view'],
+        'tasks.myFollowUps' => ['shop', 'tasks', 'view'],
+        'tasks.performance' => ['shop', 'tasks', 'view'],
+        'tasks.store' => ['shop', 'tasks', 'edit'],
+        'tasks.update' => ['shop', 'tasks', 'edit'],
+        'tasks.status' => ['shop', 'tasks', 'edit'],
+        'tasks.destroy' => ['shop', 'tasks', 'edit'],
+        'tasks.followups.store' => ['shop', 'tasks', 'edit'],
+        'tasks.followups.bulkReassign' => ['shop', 'tasks', 'edit'],
+        'tasks.followups.outcome' => ['shop', 'tasks', 'edit'],
+        'tasks.followups.destroy' => ['shop', 'tasks', 'edit'],
 
         // ------------------------------------------------ shop: reports
         'reports.pl' => ['shop', 'reports', 'view'],
@@ -957,7 +975,13 @@ class RouteRegistry
                 ['label' => 'Purchases', 'href' => '/purchases', 'badgeKey' => 'purchases_toreceive'],
                 ['label' => 'Suppliers', 'href' => '/suppliers'],
             ]],
-            ['label' => 'Task & Follow-up', 'icon' => 'check', 'href' => '/module/task', 'key' => 'tasks', 'children' => ['Task Board', 'Agent Cockpit', 'Follow-up Management', 'My Follow-ups', 'Follow-up Performance']],
+            ['label' => 'Task & Follow-up', 'icon' => 'check', 'href' => '/tasks/board', 'key' => 'tasks', 'children' => [
+                ['label' => 'Task Board', 'href' => '/tasks/board'],
+                ['label' => 'Agent Cockpit', 'href' => '/tasks/cockpit'],
+                ['label' => 'Follow-up Management', 'href' => '/tasks/follow-ups'],
+                ['label' => 'My Follow-ups', 'href' => '/tasks/my-follow-ups'],
+                ['label' => 'Follow-up Performance', 'href' => '/tasks/performance'],
+            ]],
             ['label' => 'Call Center', 'icon' => 'phone', 'href' => '/call-center/dashboard', 'key' => 'callcenter', 'children' => [
                 ['label' => 'Call Dashboard', 'href' => '/call-center/dashboard'],
                 ['label' => 'Order Calls', 'href' => '/call-center/orders'],

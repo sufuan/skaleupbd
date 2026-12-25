@@ -198,7 +198,7 @@ class WorkInboxController extends Controller
 
         $q = WorkTask::where('business_id', $biz)->with(['assignee', 'doneBy']);
         match ($filters['status']) {
-            'open' => $q->where('status', 'open'),
+            'open' => $q->open(),
             'progress' => $q->where('status', 'in_progress'),
             'done' => $q->whereIn('status', ['done', 'auto_closed']),
             'all' => $q,
@@ -289,6 +289,7 @@ class WorkInboxController extends Controller
                     'enabled' => $c['enabled'], 'value' => $c['value'], 'unit' => $c['unit'],
                     'priority' => $c['priority'], 'push' => $c['push'], 'assign' => $c['assign'], 'assign_user' => $c['assign_user'],
                     'immediate' => $def['unit'] === 'immediate',
+                    'has_evaluator' => $this->wi->hasEvaluator($key),
                 ];
             }
             $groups[] = ['key' => $gkey, 'label' => $glabel, 'count' => count($rules), 'rules' => $rules];
@@ -332,6 +333,7 @@ class WorkInboxController extends Controller
         $biz = $this->biz($request);
         $data = $request->validate([
             'title' => ['required', 'string', 'max:255'],
+            'detail' => ['nullable', 'string', 'max:1000'],
             'assign' => ['nullable', 'string', 'in:self,pool,user'],
             'assign_user' => ['nullable', 'integer'],
             'priority' => ['nullable', 'string', 'in:normal,urgent,critical'],
@@ -340,6 +342,25 @@ class WorkInboxController extends Controller
         $this->wi->createManual($biz, $request->user(), $data);
 
         return back()->with('success', __('Task created'));
+    }
+
+    public function reopen(Request $request, WorkTask $task): RedirectResponse
+    {
+        abort_unless($task->business_id === $this->biz($request), 404);
+        $this->wi->reopen($task);
+
+        return back()->with('success', __('Task reopened'));
+    }
+
+    public function runNow(Request $request): RedirectResponse
+    {
+        $biz = $this->biz($request);
+        $stats = $this->wi->evaluate($biz);
+
+        return back()->with('success', __('Rules checked: :created new, :closed auto-closed', [
+            'created' => $stats['created'] ?? 0,
+            'closed' => $stats['auto_closed'] ?? 0,
+        ]));
     }
 
     public function start(Request $request, WorkTask $task): RedirectResponse

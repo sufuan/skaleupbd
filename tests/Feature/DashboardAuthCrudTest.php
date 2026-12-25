@@ -342,7 +342,8 @@ class DashboardAuthCrudTest extends TestCase {
  public function test_profile_support_task_and_account_pages(): void {
   $this->actingAs($this->owner)->get('/support')->assertRedirect('/module/support');
   $this->actingAs($this->owner)->get('/module/support')->assertOk();
-  $this->actingAs($this->owner)->get('/module/task')->assertOk();
+  $this->actingAs($this->owner)->get('/module/task')->assertRedirect('/tasks/board');
+  $this->actingAs($this->owner)->get('/tasks/board')->assertOk();
   $this->actingAs($this->owner)->get('/module/whatever')->assertNotFound();
   $this->actingAs($this->owner)->get('/account')->assertRedirect('/profile');
   $this->actingAs($this->admin)->get('/module/support')->assertOk();
