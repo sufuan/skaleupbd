@@ -1,4 +1,4 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 import {
     AlertTriangle,
@@ -457,7 +457,9 @@ export default function Sms({
                                 {campaigns.map((c) => (
                                     <tr key={c.id}>
                                         <td>
-                                            <div style={{ fontWeight: 600 }}>{c.name}</div>
+                                            <Link href={`/marketing/campaigns/${c.id}`} style={{ fontWeight: 600, color: 'var(--sn-acc, #411550)', textDecoration: 'none' }}>
+                                                {c.name}
+                                            </Link>
                                             <div className="hrm-person-sub sn-mono">
                                                 {c.date} · {c.mode === 'platform' ? t('Scalenow SMS') : t('Own Provider')}
                                             </div>
@@ -518,7 +520,9 @@ export default function Sms({
                             <div key={c.id} className="cust-mob-card">
                                 <div className="cust-mob-top">
                                     <div>
-                                        <b>{c.name}</b>
+                                        <Link href={`/marketing/campaigns/${c.id}`} style={{ fontWeight: 700, color: 'var(--sn-acc, #411550)', textDecoration: 'none' }}>
+                                            {c.name}
+                                        </Link>
                                         <div className="hrm-person-sub sn-mono">
                                             {c.date} · {c.audience_label} · {c.mode === 'platform' ? t('Scalenow SMS') : t('Own Provider')}
                                         </div>

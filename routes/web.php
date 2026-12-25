@@ -438,6 +438,10 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/marketing/campaigns/{campaign}/pause', [\App\Http\Controllers\MarketingController::class, 'pauseCampaign'])->middleware('throttle:30,1')->name('marketing.campaigns.pause');
     Route::post('/marketing/campaigns/{campaign}/resume', [\App\Http\Controllers\MarketingController::class, 'resumeCampaign'])->middleware('throttle:30,1')->name('marketing.campaigns.resume');
     Route::post('/marketing/campaigns/{campaign}/cancel', [\App\Http\Controllers\MarketingController::class, 'cancelCampaign'])->middleware('throttle:30,1')->name('marketing.campaigns.cancel');
+    Route::get('/marketing/campaigns/{campaign}', [\App\Http\Controllers\MarketingCampaignDetailController::class, 'show'])->name('marketing.campaigns.show');
+    Route::post('/marketing/campaigns/{campaign}/reasons', [\App\Http\Controllers\MarketingCampaignDetailController::class, 'saveReason'])->middleware('throttle:60,1')->name('marketing.campaigns.reasons');
+    Route::post('/marketing/campaigns/{campaign}/reasons/suggest', [\App\Http\Controllers\MarketingCampaignDetailController::class, 'suggestReason'])->middleware('throttle:30,1')->name('marketing.campaigns.reasons.suggest');
+    Route::post('/marketing/campaigns/{campaign}/follow-up', [\App\Http\Controllers\MarketingCampaignDetailController::class, 'followUpNonBuyers'])->middleware('throttle:10,1')->name('marketing.campaigns.followUp');
     Route::get('/marketing/report', [\App\Http\Controllers\MarketingController::class, 'report'])->name('marketing.report');
     Route::post('/marketing/report/window', [\App\Http\Controllers\MarketingController::class, 'saveWindow'])->name('marketing.report.window');
     // Sales Growth (বিক্রি বাড়ান) — stage funnel + today's action tasks.

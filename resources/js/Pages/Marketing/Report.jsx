@@ -1,4 +1,4 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
 import { BarChart3, Info, ShoppingBag, TrendingUp, Users, Wallet } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
@@ -265,7 +265,13 @@ export default function Report({
                                     return (
                                         <tr key={`${r.type}:${r.key}`}>
                                             <td>
-                                                <div style={{ fontWeight: 600 }}>{r.label}</div>
+                                                {r.type === 'campaign' ? (
+                                                    <Link href={`/marketing/campaigns/${r.key}`} style={{ fontWeight: 600, color: 'var(--sn-acc, #411550)', textDecoration: 'none' }}>
+                                                        {r.label}
+                                                    </Link>
+                                                ) : (
+                                                    <div style={{ fontWeight: 600 }}>{r.label}</div>
+                                                )}
                                                 {(Number(r.coupon_orders || 0) > 0 || Number(r.last_touch_orders || 0) > 0) && (
                                                     <div className="hrm-person-sub sn-mono">
                                                         {r.coupon_orders > 0 ? `${t('Coupon')}: ${r.coupon_orders} · ` : ''}

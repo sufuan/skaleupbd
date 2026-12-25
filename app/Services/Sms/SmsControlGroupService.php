@@ -163,8 +163,9 @@ class SmsControlGroupService
             ];
         }
 
-        $start = $campaign->started_at ?? $campaign->created_at;
-        $end = $members->max('hold_until') ?? $start->copy()->addDays((int) ($campaign->control_hold_days ?: 7));
+        $start = $campaign->started_at ? Carbon::parse($campaign->started_at) : Carbon::parse($campaign->created_at);
+        $maxHold = $members->max('hold_until');
+        $end = $maxHold ? Carbon::parse($maxHold) : $start->copy()->addDays((int) ($campaign->control_hold_days ?: 7));
 
         $allVariants = [];
         $phoneByVariant = [];
