@@ -129,13 +129,29 @@ class PurchaseService
         return DB::transaction(function () use ($biz, $data, $lines, $actor) {
             $total = 0.0;
             foreach ($lines as $l) {
-                $total += (int) $l['qty'] * (float) $l['unit_cost'];
+                $uc = (float) ($l['unit_cost'] ?? -1);
+                if ($uc < 0) {
+                    throw new \RuntimeException('Quick Stock requires a non-negative unit cost for every item.');
+                }
+                $total += (int) $l['qty'] * $uc;
             }
+            $accountId = ! empty($data['account_id']) ? (int) $data['account_id'] : null;
+            $account = null;
+            if ($accountId !== null) {
+                $account = FinanceAccount::where('business_id', $biz)->where('active', true)->find($accountId);
+                if (! $account) {
+                    throw new \RuntimeException('Selected account is inactive or not found.');
+                }
+            }
+            $baseNote = trim((string) ($data['note'] ?? ''));
+            $trailTag = $account ? "[Paid via {$account->name}]" : '[Stock Adjustment · No Cash Outflow]';
+            $auditNote = $baseNote !== '' ? "{$baseNote} {$trailTag}" : "Quick Stock {$trailTag}";
+
             $purchase = Purchase::create([
                 'business_id' => $biz,
                 'supplier_id' => null,
                 'date' => $data['date'],
-                'note' => $data['note'] ?? null,
+                'note' => $auditNote,
                 'tags' => null,
                 'total' => round($total, 2),
                 'kind' => 'quick',
@@ -152,7 +168,26 @@ class PurchaseService
                 ]);
                 $product = Product::where('business_id', $biz)->lockForUpdate()->findOrFail($item->product_id);
                 $this->applyWeightedAverageCost($product, (int) $l['qty'], (float) $l['unit_cost']);
-                $this->stock->adjust($product, (int) $l['qty'], 'Quick Stock', 'Quick Stock · Purchase #' . $purchase->id, $actor, 'PUR-' . $purchase->id, (float) $l['unit_cost']);
+                $this->stock->adjust($product, (int) $l['qty'], 'Quick Stock', 'Quick Stock · Purchase #' . $purchase->id . ' ' . $trailTag, $actor, 'PUR-' . $purchase->id, (float) $l['unit_cost']);
+            }
+            if ($account && $total > 0) {
+                $this->finance->ensureCategories($biz);
+                $cat = FinanceCategory::where('business_id', $biz)
+                    ->where(fn ($q) => $q->where('system_key', 'purchase')->orWhere('name', 'পণ্য ক্রয়'))
+                    ->first();
+                $this->finance->post($biz, [
+                    'account_id' => $account->id,
+                    'direction' => 'out',
+                    'type' => 'expense',
+                    'amount' => round($total, 2),
+                    'category_id' => $cat?->id,
+                    'note' => "Quick Stock Purchase #{$purchase->id}",
+                    'source' => 'purchase',
+                    'ref_type' => 'purchase_quick',
+                    'ref_id' => $purchase->id,
+                    'txn_date' => \App\Support\DhakaTime::date($data['date'] ?? null),
+                    'idempotency_key' => "purchase-quick-{$purchase->id}",
+                ], $actor);
             }
 
             return $purchase;
@@ -186,11 +221,14 @@ class PurchaseService
     /**
      * @param  array<int, array{received:int, damaged:int}>  $lines  keyed by purchase_item id
      */
-    public function receive(Purchase $purchase, array $lines, ?User $actor): void
+    public function receive(Purchase $purchase, array $lines, ?User $actor, string $damageBearer = 'supplier'): void
     {
-        DB::transaction(function () use ($purchase, $lines, $actor) {
+        DB::transaction(function () use ($purchase, $lines, $actor, $damageBearer) {
+            $lockedPurchase = Purchase::where('business_id', $purchase->business_id)->lockForUpdate()->findOrFail($purchase->id);
+            $damagedValue = '0.00';
+
             foreach ($lines as $itemId => $l) {
-                $item = PurchaseItem::where('purchase_id', $purchase->id)->lockForUpdate()->find($itemId);
+                $item = PurchaseItem::where('purchase_id', $lockedPurchase->id)->lockForUpdate()->find($itemId);
                 if (! $item) {
                     continue;
                 }
@@ -206,11 +244,38 @@ class PurchaseService
                 $item->qty_damaged += $damaged;
                 $item->save();
                 if ($received > 0) {
-                    $product = Product::where('business_id', $purchase->business_id)
+                    $product = Product::where('business_id', $lockedPurchase->business_id)
                         ->lockForUpdate()->findOrFail($item->product_id);
                     $this->applyWeightedAverageCost($product, $received, (float) $item->unit_cost);
-                    $this->stock->adjust($product, $received, 'Purchase Receive', 'Purchase #' . $purchase->id . ' received', $actor, 'PUR-' . $purchase->id, (float) $item->unit_cost);
+                    $this->stock->adjust($product, $received, 'Purchase Receive', 'Purchase #' . $lockedPurchase->id . ' received', $actor, 'PUR-' . $lockedPurchase->id, (float) $item->unit_cost);
                 }
+                if ($damaged > 0) {
+                    $lineDmg = \App\Support\DecimalMoney::mul((string) $item->unit_cost, (string) $damaged, 2);
+                    $damagedValue = \App\Support\DecimalMoney::add($damagedValue, $lineDmg, 2);
+                    if ($damageBearer === 'seller' && \Illuminate\Support\Facades\Schema::hasTable('stock_ledger')) {
+                        \App\Models\StockLedger::create([
+                            'business_id' => $lockedPurchase->business_id,
+                            'product_id' => $item->product_id,
+                            'type' => 'damage',
+                            'qty_change' => 0,
+                            'balance_after' => (int) Product::whereKey($item->product_id)->value('stock_qty'),
+                            'unit_cost' => (float) $item->unit_cost,
+                            'value_impact' => -(float) $lineDmg,
+                            'reference' => 'PUR-DMG-'.$lockedPurchase->id.'-'.$item->id,
+                            'note' => 'Damaged on receive (Purchase #'.$lockedPurchase->id.')',
+                            'created_by' => $actor?->id,
+                        ]);
+                    }
+                }
+            }
+
+            // Step 2.3 (P0-7): By default (supplier debit note), damaged-on-receive reduces supplier payable.
+            if ($damageBearer !== 'seller' && \App\Support\DecimalMoney::compare($damagedValue, '0', 2) > 0 && $lockedPurchase->kind === 'bill') {
+                $newTotal = \App\Support\DecimalMoney::sub($lockedPurchase->total, $damagedValue, 2);
+                if (\App\Support\DecimalMoney::compare($newTotal, '0', 2) < 0) {
+                    $newTotal = '0.00';
+                }
+                $lockedPurchase->update(['total' => $newTotal]);
             }
         });
     }
@@ -234,91 +299,137 @@ class PurchaseService
      *
      * @return PurchasePayment[] the allocation rows created
      */
-    public function paySupplier(int $biz, Supplier $supplier, float $amount, int $accountId, string $date, ?string $note, ?User $actor): array
+    public function paySupplier(int $biz, Supplier $supplier, float $amount, int $accountId, string $date, ?string $note, ?User $actor, ?string $idempotencyKey = null): array
     {
-        return DB::transaction(function () use ($biz, $supplier, $amount, $accountId, $date, $note, $actor) {
-            $account = FinanceAccount::where('business_id', $biz)->findOrFail($accountId);
+        return DB::transaction(function () use ($biz, $supplier, $amount, $accountId, $date, $note, $actor, $idempotencyKey) {
+            $account = FinanceAccount::where('business_id', $biz)->where('active', true)->find($accountId);
+            if (! $account) {
+                throw new \RuntimeException(__('This account is switched off or unavailable - choose an active account.'));
+            }
+            $normalized = \App\Support\DecimalMoney::normalize($amount, 2);
+            $key = ($idempotencyKey !== null && $idempotencyKey !== '')
+                ? 'purpay-sup-'.$biz.'-'.$idempotencyKey
+                : 'purpay-sup-'.$biz.'-'.$supplier->id.'-'.\Illuminate\Support\Str::uuid();
+
+            $existing = \App\Models\FinanceTransaction::where('business_id', $biz)->where('idempotency_key', $key)->first();
+            if ($existing) {
+                return PurchasePayment::where('business_id', $biz)->where('finance_entry_id', $existing->id)->get()->all();
+            }
+
             $entry = $this->finance->post($biz, [
                 'account_id' => $account->id,
                 'direction' => 'out',
                 'type' => 'expense',
-                'amount' => $amount,
+                'amount' => $normalized,
                 'category_id' => $this->paymentCategory($biz)->id,
                 'note' => $note ?: ('Supplier payment - ' . $supplier->name),
                 'source' => 'purchase',
                 'ref_type' => 'purchase_payment',
                 'ref_id' => $supplier->id,
-                'txn_date' => $date,
-                'idempotency_key' => 'purpay-' . $biz . '-' . uniqid(),
+                'txn_date' => \App\Support\DhakaTime::date($date),
+                'idempotency_key' => $key,
             ], $actor);
 
+            $hasAccCols = \Illuminate\Support\Facades\Schema::hasColumn('purchase_payments', 'account_id');
             $rows = [];
-            $remaining = round($amount, 2);
+            $remaining = $normalized;
             $bills = Purchase::where('business_id', $biz)->where('supplier_id', $supplier->id)
-                ->where('kind', 'bill')->orderBy('date')->orderBy('id')->get();
+                ->where('kind', 'bill')->orderBy('date')->orderBy('id')->lockForUpdate()->get();
             foreach ($bills as $bill) {
-                if ($remaining <= 0) {
+                if (\App\Support\DecimalMoney::compare($remaining, '0', 2) <= 0) {
                     break;
                 }
-                $due = $bill->due();
-                if ($due <= 0) {
+                $due = \App\Support\DecimalMoney::normalize($bill->due(), 2);
+                if (\App\Support\DecimalMoney::compare($due, '0', 2) <= 0) {
                     continue;
                 }
-                $alloc = min($due, $remaining);
-                $rows[] = PurchasePayment::create([
+                $alloc = \App\Support\DecimalMoney::compare($due, $remaining, 2) <= 0 ? $due : $remaining;
+                $attrs = [
                     'business_id' => $biz,
                     'supplier_id' => $supplier->id,
                     'purchase_id' => $bill->id,
                     'amount' => $alloc,
-                    'date' => $date,
+                    'date' => \App\Support\DhakaTime::date($date),
                     'finance_entry_id' => $entry->id,
-                ]);
-                $remaining = round($remaining - $alloc, 2);
+                ];
+                if ($hasAccCols) {
+                    $attrs['account_id'] = $account->id;
+                    $attrs['note'] = $note;
+                }
+                $rows[] = PurchasePayment::create($attrs);
+                $remaining = \App\Support\DecimalMoney::sub($remaining, $alloc, 2);
             }
-            // Any remainder (overpayment) stays as an unallocated row so
-            // the payment total still reconciles with the Finance entry.
-            if ($remaining > 0) {
-                $rows[] = PurchasePayment::create([
+            if (\App\Support\DecimalMoney::compare($remaining, '0', 2) > 0) {
+                $attrs = [
                     'business_id' => $biz,
                     'supplier_id' => $supplier->id,
                     'purchase_id' => null,
                     'amount' => $remaining,
-                    'date' => $date,
+                    'date' => \App\Support\DhakaTime::date($date),
                     'finance_entry_id' => $entry->id,
-                ]);
+                ];
+                if ($hasAccCols) {
+                    $attrs['account_id'] = $account->id;
+                    $attrs['note'] = $note;
+                }
+                $rows[] = PurchasePayment::create($attrs);
             }
 
             return $rows;
         });
     }
 
-    /** Pay one purchase directly: ONE Finance entry + one allocation row. */
-    public function payPurchase(int $biz, Purchase $purchase, float $amount, int $accountId, string $date, ?string $note, ?User $actor): PurchasePayment
+    /** Pay one purchase directly: row-locked, active-account enforced, idempotent. */
+    public function payPurchase(int $biz, Purchase $purchase, float $amount, int $accountId, string $date, ?string $note, ?User $actor, ?string $idempotencyKey = null): PurchasePayment
     {
-        return DB::transaction(function () use ($biz, $purchase, $amount, $accountId, $date, $note, $actor) {
-            $account = FinanceAccount::where('business_id', $biz)->findOrFail($accountId);
+        return DB::transaction(function () use ($biz, $purchase, $amount, $accountId, $date, $note, $actor, $idempotencyKey) {
+            $lockedPurchase = Purchase::where('business_id', $biz)->lockForUpdate()->findOrFail($purchase->id);
+            $account = FinanceAccount::where('business_id', $biz)->where('active', true)->find($accountId);
+            if (! $account) {
+                throw new \RuntimeException(__('This account is switched off or unavailable - choose an active account.'));
+            }
+            $normalized = \App\Support\DecimalMoney::normalize($amount, 2);
+            $due = \App\Support\DecimalMoney::normalize($lockedPurchase->due(), 2);
+            if (\App\Support\DecimalMoney::compare($normalized, $due, 2) > 0) {
+                throw new \RuntimeException(__('Payment cannot exceed the remaining due (৳:due).', ['due' => $due]));
+            }
+            $key = ($idempotencyKey !== null && $idempotencyKey !== '')
+                ? 'purpay-bill-'.$biz.'-'.$lockedPurchase->id.'-'.$idempotencyKey
+                : 'purpay-bill-'.$biz.'-'.$lockedPurchase->id.'-'.\Illuminate\Support\Str::uuid();
+
+            $existing = \App\Models\FinanceTransaction::where('business_id', $biz)->where('idempotency_key', $key)->first();
+            if ($existing) {
+                return PurchasePayment::where('business_id', $biz)->where('finance_entry_id', $existing->id)->firstOrFail();
+            }
+
             $entry = $this->finance->post($biz, [
                 'account_id' => $account->id,
                 'direction' => 'out',
                 'type' => 'expense',
-                'amount' => $amount,
+                'amount' => $normalized,
                 'category_id' => $this->paymentCategory($biz)->id,
-                'note' => $note ?: ('Supplier payment - ' . ($purchase->supplier?->name ?? '')),
+                'note' => $note ?: ('Supplier payment - ' . ($lockedPurchase->supplier?->name ?? '')),
                 'source' => 'purchase',
                 'ref_type' => 'purchase_payment',
-                'ref_id' => $purchase->id,
-                'txn_date' => $date,
-                'idempotency_key' => 'purpay-' . $biz . '-' . uniqid(),
+                'ref_id' => $lockedPurchase->id,
+                'txn_date' => \App\Support\DhakaTime::date($date),
+                'idempotency_key' => $key,
             ], $actor);
 
-            return PurchasePayment::create([
+            $attrs = [
                 'business_id' => $biz,
-                'supplier_id' => $purchase->supplier_id,
-                'purchase_id' => $purchase->id,
-                'amount' => $amount,
-                'date' => $date,
+                'supplier_id' => $lockedPurchase->supplier_id,
+                'purchase_id' => $lockedPurchase->id,
+                'amount' => $normalized,
+                'date' => \App\Support\DhakaTime::date($date),
                 'finance_entry_id' => $entry->id,
-            ]);
+            ];
+            if (\Illuminate\Support\Facades\Schema::hasColumn('purchase_payments', 'account_id')) {
+                $attrs['account_id'] = $account->id;
+                $attrs['note'] = $note;
+            }
+
+            return PurchasePayment::create($attrs);
         });
     }
 

@@ -192,4 +192,24 @@ class PayrollController extends Controller
 
         return back()->with('success', __('Salary paid - an expense entry has been added in Finance.'));
     }
+
+    public function void(Request $request, PayrollRun $run): RedirectResponse
+    {
+        if ($deny = $this->guard($request)) {
+            return $deny;
+        }
+        if ($run->business_id !== $this->biz($request)) {
+            abort(404);
+        }
+        if (! $this->canManage($request)) {
+            return back()->with('error', __('You do not have permission for this action.'));
+        }
+        try {
+            $this->payroll->voidPaidRun($run, $request->user());
+        } catch (\RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return back()->with('success', __('Salary payment voided - a reversal entry has been posted in Finance and the run is back in draft.'));
+    }
 }

@@ -276,6 +276,7 @@ class PurchaseController extends Controller
             'products' => $this->productOptions($biz),
             'suppliers' => $this->supplierOptions($biz),
             'accounts' => \App\Models\FinanceAccount::where('business_id', $biz)
+                ->where('active', true)
                 ->orderBy('id')
                 ->get(['id', 'name', 'type'])
                 ->map(fn ($a) => ['id' => $a->id, 'name' => $a->name, 'type' => $a->type])
@@ -308,33 +309,43 @@ class PurchaseController extends Controller
             Product::where('business_id', $biz)->findOrFail($l['product_id']);
         }
 
-        $purchase = $this->svc->createBill($biz, [
-            'supplier_id' => $supplier->id, 'date' => $data['date'],
-            'note' => $data['note'] ?? null, 'tags' => $data['tags'] ?? null,
-        ], $data['items'], $request->user());
+        try {
+            $purchase = \Illuminate\Support\Facades\DB::transaction(function () use ($biz, $supplier, $data, $request) {
+                $purchase = $this->svc->createBill($biz, [
+                    'supplier_id' => $supplier->id, 'date' => $data['date'],
+                    'note' => $data['note'] ?? null, 'tags' => $data['tags'] ?? null,
+                ], $data['items'], $request->user());
 
-        // Optional immediate payment for Full Paid / Partially Paid modes
-        $mode = (string) ($data['payment_mode'] ?? 'unpaid');
-        $payNow = match ($mode) {
-            'full_paid' => (float) $purchase->total,
-            'partially_paid' => min((float) $purchase->total, max(0.0, (float) ($data['paid_amount'] ?? 0))),
-            default => 0.0,
-        };
-        if ($payNow > 0.005) {
-            $account = ! empty($data['account_id'])
-                ? \App\Models\FinanceAccount::where('business_id', $biz)->find($data['account_id'])
-                : \App\Models\FinanceAccount::where('business_id', $biz)->orderBy('id')->first();
-            if ($account) {
-                $this->svc->payPurchase(
-                    $biz,
-                    $purchase,
-                    $payNow,
-                    $account->id,
-                    $data['date'],
-                    $data['payment_note'] ?? ($mode === 'full_paid' ? 'Full payment on purchase' : 'Partial payment on purchase'),
-                    $request->user()
-                );
-            }
+                // Step 2.3 (P0-7): Compute remaining due AFTER supplier credit was applied, inside ONE transaction.
+                $remainingDue = (float) $purchase->fresh()->due();
+                $mode = (string) ($data['payment_mode'] ?? 'unpaid');
+                $payNow = match ($mode) {
+                    'full_paid' => $remainingDue,
+                    'partially_paid' => min($remainingDue, max(0.0, (float) ($data['paid_amount'] ?? 0))),
+                    default => 0.0,
+                };
+                if ($payNow > 0.005) {
+                    $account = ! empty($data['account_id'])
+                        ? \App\Models\FinanceAccount::where('business_id', $biz)->where('active', true)->find($data['account_id'])
+                        : \App\Models\FinanceAccount::where('business_id', $biz)->where('active', true)->orderBy('id')->first();
+                    if (! $account) {
+                        throw new \RuntimeException(__('No active finance account is available for payment. Please set up or activate an account first.'));
+                    }
+                    $this->svc->payPurchase(
+                        $biz,
+                        $purchase,
+                        $payNow,
+                        $account->id,
+                        $data['date'],
+                        $data['payment_note'] ?? ($mode === 'full_paid' ? 'Full payment on purchase' : 'Partial payment on purchase'),
+                        $request->user()
+                    );
+                }
+
+                return $purchase;
+            });
+        } catch (\RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
         }
 
         foreach ($request->file('attachments', []) as $file) {
@@ -432,6 +443,11 @@ class PurchaseController extends Controller
         $due = (float) $purchase->due();
         $payStatus = $due <= 0.005 ? 'full_paid' : ($paid > 0.005 ? 'partially_paid' : 'unpaid');
 
+        $financeEntryIds = $purchase->payments->pluck('finance_entry_id')->filter()->all();
+        $finAccByEntry = $financeEntryIds !== []
+            ? \App\Models\FinanceTransaction::whereIn('id', $financeEntryIds)->pluck('account_id', 'id')
+            : collect();
+
         return Inertia::render('Purchase/Voucher', [
             'purchase' => [
                 'id' => $purchase->id,
@@ -446,13 +462,17 @@ class PurchaseController extends Controller
                     'product' => $i->product?->name ?? '', 'sku' => $i->product?->sku ?? '',
                     'ordered' => $i->qty_ordered, 'received' => $i->qty_received, 'unit_cost' => (float) $i->unit_cost, 'line_total' => $i->lineTotal(),
                 ])->all(),
-                'payments' => $purchase->payments->map(fn ($p) => [
-                    'id' => $p->id,
-                    'date' => $p->date ? $p->date->toDateString() : ($p->created_at?->toDateString() ?? ''),
-                    'amount' => (float) $p->amount,
-                    'account' => $accountNames[$p->account_id] ?? 'Cash',
-                    'note' => $p->note ?? '',
-                ])->all(),
+                'payments' => $purchase->payments->map(function ($p) use ($accountNames, $finAccByEntry) {
+                    $accId = $p->account_id ?: ($finAccByEntry[$p->finance_entry_id] ?? null);
+
+                    return [
+                        'id' => $p->id,
+                        'date' => $p->date ? $p->date->toDateString() : ($p->created_at?->toDateString() ?? ''),
+                        'amount' => (float) $p->amount,
+                        'account' => $accId ? ($accountNames[$accId] ?? 'Cash') : 'Credit',
+                        'note' => $p->note ?? '',
+                    ];
+                })->all(),
             ],
             'shop' => [
                 'name' => $settings->shopName($biz),

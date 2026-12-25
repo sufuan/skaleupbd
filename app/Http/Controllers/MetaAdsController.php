@@ -148,7 +148,14 @@ class MetaAdsController extends Controller {
         catch (\RuntimeException $e) {
             return $this->refused('amount', \App\Support\UserError::report($e, 'ads.storeSpend', 'Ad spend could not be recorded right now.', ['business_id' => $this->biz($r)]));
         }
-        return back()->with('success', 'Ad spend recorded in Finance expenses.');
+        $resp = back()->with('success', 'Ad spend recorded in Finance expenses.');
+        if (strtolower((string) ($d['platform'] ?? '')) === 'meta') {
+            $cfg = $this->ads->config($this->biz($r));
+            if ($cfg['finance_sync'] && $cfg['active'] && $cfg['connected']) {
+                $resp->with('warning', __('Meta Auto-Sync is already active for Finance. To avoid double counting, synced Meta spend is automatically offset by your manual Meta entries for the same period.'));
+            }
+        }
+        return $resp;
     }
     public function destroySpend(Request $r, int $id): RedirectResponse {
         try { $ok = $this->ads->voidSpend($this->biz($r), $id, $r->user()); }

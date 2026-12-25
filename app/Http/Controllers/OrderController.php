@@ -1253,6 +1253,9 @@ class OrderController extends Controller
         if ($advanceTouched) {
             app(\App\Services\FinanceService::class)->syncOrderAdvance($order, $request->user());
         }
+        if (($advanceTouched || $totalsTouched) && $order->status === 'Delivered') {
+            app(\App\Services\FinanceService::class)->syncOrderDeliveryMoney($order, $request->user());
+        }
 
         if (! empty($data['processing_status'])) {
             $order->logActivity('action', "Processing status set to {$data['processing_status']} by {$request->user()->name}", $request->user());

@@ -175,12 +175,22 @@ class PayrollService
 
             $businessId = (int) $run->business_id;
             $this->finance->ensureCategories($businessId);
-            $category = FinanceCategory::where('business_id', $businessId)->where('name', 'বেতন')->first();
+            $hasSysKey = \Illuminate\Support\Facades\Schema::hasColumn('finance_categories', 'system_key');
+            $category = ($hasSysKey
+                ? FinanceCategory::where('business_id', $businessId)->where('system_key', 'salary')->first()
+                : null)
+                ?? FinanceCategory::where('business_id', $businessId)->where('name', 'বেতন')->first();
 
             $key = 'payroll-run-'.$run->id;
-            $txn = FinanceTransaction::where('business_id', $businessId)->where('idempotency_key', $key)->first();
-            if (! $txn) {
-                $txn = $this->finance->post($businessId, [
+            $liveTxn = FinanceTransaction::where('business_id', $businessId)
+                ->where(fn ($q) => $q->where('idempotency_key', $key)->orWhere('idempotency_key', 'like', $key.'-v%'))
+                ->whereNull('voided_at')->whereNull('reversal_of')->first();
+            if (! $liveTxn) {
+                $familyCount = FinanceTransaction::where('business_id', $businessId)
+                    ->where(fn ($q) => $q->where('idempotency_key', $key)->orWhere('idempotency_key', 'like', $key.'-v%'))
+                    ->count();
+                $postKey = $familyCount === 0 ? $key : $key.'-v'.($familyCount + 1);
+                $liveTxn = $this->finance->post($businessId, [
                     'account_id' => $accountId,
                     'direction' => 'out',
                     'type' => 'expense',
@@ -190,19 +200,45 @@ class PayrollService
                     'source' => 'payroll',
                     'ref_type' => 'payroll_run',
                     'ref_id' => $run->id,
-                    'idempotency_key' => $key,
+                    'idempotency_key' => $postKey,
                 ], $actor);
             }
 
             $run->update([
                 'total' => $total,
                 'status' => 'paid',
-                'finance_transaction_id' => $txn->id,
+                'finance_transaction_id' => $liveTxn->id,
                 'paid_by' => $actor->id,
-                'paid_at' => now('Asia/Dhaka'),
+                'paid_at' => now(),
             ]);
 
             return $run;
+        });
+    }
+
+    /** Step 2.9: Void/correct a paid payroll run — reverses Finance entry and returns run to draft. */
+    public function voidPaidRun(PayrollRun $run, User $actor): PayrollRun
+    {
+        return DB::transaction(function () use ($run, $actor) {
+            $locked = PayrollRun::whereKey($run->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'paid') {
+                return $locked;
+            }
+            if ($locked->finance_transaction_id) {
+                $txn = FinanceTransaction::where('business_id', $locked->business_id)
+                    ->find($locked->finance_transaction_id);
+                if ($txn && $txn->voided_at === null && $txn->reversal_of === null) {
+                    $this->finance->void($txn, $actor, allowSystem: true);
+                }
+            }
+            $locked->update([
+                'status' => 'draft',
+                'finance_transaction_id' => null,
+                'paid_by' => null,
+                'paid_at' => null,
+            ]);
+
+            return $locked->fresh();
         });
     }
 }

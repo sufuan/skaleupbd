@@ -427,6 +427,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/hrm/payroll/build', [\App\Http\Controllers\PayrollController::class, 'build'])->name('hrm.payroll.build');
     Route::patch('/hrm/payroll/items/{item}', [\App\Http\Controllers\PayrollController::class, 'updateItem'])->name('hrm.payroll.items.update');
     Route::post('/hrm/payroll/{run}/pay', [\App\Http\Controllers\PayrollController::class, 'pay'])->name('hrm.payroll.pay');
+    Route::post('/hrm/payroll/{run}/void', [\App\Http\Controllers\PayrollController::class, 'void'])->name('hrm.payroll.void');
 
     // Marketing (M12) — 5-section Studio
     Route::get('/marketing/overview', [\App\Http\Controllers\MarketingStudioController::class, 'overview'])->name('marketing.overview');

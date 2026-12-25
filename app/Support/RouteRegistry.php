@@ -545,6 +545,7 @@ class RouteRegistry
         'hrm.payroll.build' => ['shop', 'hrm', 'edit'],
         'hrm.payroll.items.update' => ['shop', 'hrm', 'edit'],
         'hrm.payroll.pay' => ['shop', 'hrm', 'edit'],
+        'hrm.payroll.void' => ['shop', 'hrm', 'edit'],
 
         // ------------------------------------------------ shop: marketing + growth
         'marketing.overview' => ['shop', 'marketing', 'view'],

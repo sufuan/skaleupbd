@@ -178,6 +178,8 @@ class FinanceController extends Controller
                 ->whereDate('date', $today->toDateString())->first();
         }
 
+        $invVal = app(\App\Services\InventoryValuationService::class)->valuation($biz);
+
         $props += [
             'figures' => $figures,
             'bridge' => $bridge,
@@ -186,8 +188,8 @@ class FinanceController extends Controller
             'dues' => $dues['total'],
             'duesCount' => $dues['count'],
             'totalCash' => $this->fin->totalCash($biz),
-            'inventoryValue' => round((float) \App\Models\Product::where('business_id', $biz)
-                ->selectRaw('SUM(stock_qty * cost) as v')->value('v'), 2),
+            'inventoryValue' => $invVal['total_value_float'],
+            'inventoryZeroCostCount' => $invVal['zero_cost_count'],
             // M5 hook: what the shop owes its suppliers (was hidden until
             // the Purchase module existed) — one figure, from M5's tables.
             'supplierDue' => \Illuminate\Support\Facades\Schema::hasTable('purchases')
@@ -331,6 +333,7 @@ class FinanceController extends Controller
             'account_id' => 'required|integer',
             'to_account_id' => 'nullable|integer',
             'category_id' => 'nullable|integer',
+            'courier_method_id' => 'nullable|integer',
             'note' => 'nullable|string|max:300',
             'txn_date' => 'nullable|date',
             'idempotency_key' => 'nullable|string|max:100',
@@ -358,6 +361,26 @@ class FinanceController extends Controller
                     return back()->with('error', __('This account is switched off - switch it on first.'));
                 }
                 $this->fin->transfer($biz, $account->id, $to->id, $amount, $data['note'] ?? null, $request->user(), $date, $data['kind'], $idem);
+            } elseif ($data['kind'] === 'courier_payout') {
+                // Step 2.2 (P0-6): Prevent double counting between manual Finance courier_payout
+                // and Courier Ledger settlements. When courier_method_id is given, route through
+                // SettlementService::recordPayment() so Courier Ledger and Finance stay 1:1.
+                // When active courier methods exist and no courier_method_id is chosen, refuse.
+                if (! empty($data['courier_method_id'])) {
+                    $method = \App\Models\CourierMethod::where('business_id', $biz)->findOrFail((int) $data['courier_method_id']);
+                    $settle = app(\App\Services\SettlementService::class);
+                    $proposal = $settle->proposeAllocation($method, (float) $amount);
+                    $settle->recordPayment($method, (float) $amount, $date, $data['note'] ?? null, $account->name, $proposal['allocations'], $request->user());
+                } elseif (\App\Models\CourierMethod::where('business_id', $biz)->where('is_active', true)->exists()) {
+                    return back()->with('error', __('To prevent double counting courier money, record courier payouts from Delivery > Courier Ledger or select a courier method.'));
+                } else {
+                    $this->fin->post($biz, [
+                        'account_id' => $account->id, 'direction' => 'in', 'type' => 'courier_payout',
+                        'amount' => $amount, 'category_id' => null,
+                        'note' => $data['note'] ?? null, 'txn_date' => $date,
+                        'idempotency_key' => $idem,
+                    ], $request->user());
+                }
             } else {
                 [$type, $direction] = match ($data['kind']) {
                     'income' => ['income', 'in'], 'expense' => ['expense', 'out'],

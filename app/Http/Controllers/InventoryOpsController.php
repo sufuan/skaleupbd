@@ -601,7 +601,16 @@ class InventoryOpsController extends Controller
                 return back()->with('error', $e->getMessage());
             }
         }
-        if ($data['status'] === 'closed' && ($data['resolution'] ?? null) === 'Refunded') {
+        $wasRefunded = $claim->status === 'closed' && $claim->resolution === 'Refunded';
+        $willBeRefunded = $data['status'] === 'closed' && ($data['resolution'] ?? null) === 'Refunded';
+        if ($wasRefunded && ! $willBeRefunded) {
+            try {
+                app(\App\Services\FinanceService::class)->voidWarrantyRefund($claim, $request->user());
+            } catch (\RuntimeException $e) {
+                return back()->with('error', $e->getMessage());
+            }
+        }
+        if ($willBeRefunded) {
             try {
                 app(\App\Services\FinanceService::class)->refundWarrantyClaim($claim, $request->user());
             } catch (\DomainException | \RuntimeException $e) {

@@ -2,9 +2,12 @@
 namespace App\Services;
 use App\Models\AdCampaign;
 use App\Models\FinanceAccount;
+use App\Models\FinanceAdSpendSnapshot;
 use App\Models\FinanceCategory;
 use App\Models\FinanceTransaction;
 use App\Models\Order;
+use App\Support\DecimalMoney;
+use App\Support\DhakaTime;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -165,15 +168,41 @@ class MetaAdsService {
      *  undated cache cannot be dated honestly, the next sync fills it. */
     public function syncedSpendBetween(int $biz, string $fromDate, string $toDate): float {
         $cfg = $this->config($biz);
-        if (!$cfg['finance_sync'] || !$cfg['connected'] || !$cfg['active']) return 0.0;
-        $daily = $this->s->get("meta_ads.{$biz}.insights_daily");
-        if (!is_array($daily)) return 0.0;
-        $rate = strtoupper((string) $cfg['currency']) === 'USD' ? (float) $cfg['usd_rate'] : 1.0;
-        $raw = 0.0;
-        foreach ($daily as $date => $amount) {
-            if ((string) $date >= $fromDate && (string) $date <= $toDate) $raw += (float) $amount;
+        if (!$cfg['finance_sync'] || !$cfg['active']) return 0.0;
+
+        $total = '0.00';
+        $coveredDates = [];
+        if (Schema::hasTable('finance_ad_spend_snapshots')) {
+            $snaps = FinanceAdSpendSnapshot::where('business_id', $biz)
+                ->where('platform', 'meta')
+                ->whereDate('spend_date', '>=', $fromDate)
+                ->whereDate('spend_date', '<=', $toDate)
+                ->get();
+            foreach ($snaps as $snap) {
+                $dKey = $snap->spend_date->toDateString();
+                $coveredDates[$dKey] = true;
+                $total = DecimalMoney::add($total, (string) $snap->bdt_amount, 2);
+            }
         }
-        return round($raw * $rate, 2);
+
+        if ($cfg['connected']) {
+            $daily = $this->s->get("meta_ads.{$biz}.insights_daily");
+            if (is_array($daily)) {
+                $rate = strtoupper((string) $cfg['currency']) === 'USD' ? (float) $cfg['usd_rate'] : 1.0;
+                $raw = 0.0;
+                foreach ($daily as $date => $amount) {
+                    $dKey = (string) $date;
+                    if ($dKey >= $fromDate && $dKey <= $toDate && ! isset($coveredDates[$dKey])) {
+                        $raw += (float) $amount;
+                    }
+                }
+                if ($raw > 0) {
+                    $total = DecimalMoney::add($total, DecimalMoney::normalize($raw * $rate, 2), 2);
+                }
+            }
+        }
+
+        return (float) $total;
     }
     public function testConnection(int $biz): array {
         $cfg = $this->config($biz);
@@ -235,6 +264,36 @@ class MetaAdsService {
             }
         }
         $this->s->set("meta_ads.{$biz}.insights_daily", $daily);
+        // Step 2.6: Persist daily snapshots with a locked per-day FX rate so past months
+        // never rewrite when today's USD rate changes and >90d data is preserved permanently.
+        if (Schema::hasTable('finance_ad_spend_snapshots') && $daily !== []) {
+            $rate = strtoupper((string) $cfg['currency']) === 'USD' ? (float) $cfg['usd_rate'] : 1.0;
+            $today = DhakaTime::today();
+            foreach ($daily as $dKey => $rawSpend) {
+                $existing = FinanceAdSpendSnapshot::where('business_id', $biz)
+                    ->where('platform', 'meta')
+                    ->whereDate('spend_date', $dKey)
+                    ->first();
+                if (! $existing) {
+                    FinanceAdSpendSnapshot::create([
+                        'business_id' => $biz,
+                        'platform' => 'meta',
+                        'spend_date' => $dKey,
+                        'usd_amount' => round((float) $rawSpend, 4),
+                        'fx_rate_bdt' => round($rate, 4),
+                        'bdt_amount' => round((float) $rawSpend * $rate, 2),
+                    ]);
+                } else {
+                    // Past days keep their locked fx_rate_bdt; today uses current rate.
+                    $lockedRate = $dKey < $today ? (float) $existing->fx_rate_bdt : $rate;
+                    $existing->update([
+                        'usd_amount' => round((float) $rawSpend, 4),
+                        'fx_rate_bdt' => round($lockedRate, 4),
+                        'bdt_amount' => round((float) $rawSpend * $lockedRate, 2),
+                    ]);
+                }
+            }
+        }
         $this->s->set("meta_ads.{$biz}.insights_days", $byDays);
         $this->s->set("meta_ads.{$biz}.insights", $byDays[30]);
         $this->s->set("meta_ads.{$biz}.last_sync", now('Asia/Dhaka')->format('d M Y, h:i A'));
@@ -329,8 +388,8 @@ class MetaAdsService {
     }
     public function recordSpend(int $biz, array $d, $actor): FinanceTransaction {
         $account = !empty($d['account_id'])
-            ? (FinanceAccount::where('business_id', $biz)->find($d['account_id'])
-                ?? throw new \RuntimeException('That account does not belong to this shop.'))
+            ? (FinanceAccount::where('business_id', $biz)->where('active', true)->find($d['account_id'])
+                ?? throw new \RuntimeException('That account is inactive or does not belong to this shop.'))
             : (FinanceAccount::where('business_id', $biz)->where('active', true)->orderBy('sort')->first()
                 ?? FinanceAccount::create(['business_id' => $biz, 'name' => 'Cash', 'type' => 'cash', 'opening_balance' => 0]));
         $platform = self::PLATFORMS[strtolower((string) ($d['platform'] ?? 'Meta'))] ?? 'Other';
@@ -340,7 +399,8 @@ class MetaAdsService {
             'account_id' => $account->id, 'direction' => 'out', 'type' => 'expense',
             'amount' => $d['amount'], 'category_id' => $this->adCategory($biz)->id,
             'note' => $note, 'source' => 'ads', 'ref_type' => 'ad_spend:' . strtolower($platform),
-            'txn_date' => $d['txn_date'] ?? now('Asia/Dhaka')->toDateString(),
+            'txn_date' => DhakaTime::date($d['txn_date'] ?? null),
+            'idempotency_key' => ! empty($d['idempotency_key']) ? trim((string) $d['idempotency_key']) : null,
         ], $actor);
     }
     public function spendRows(int $biz, int $days = 30, ?int $limit = 200): array {

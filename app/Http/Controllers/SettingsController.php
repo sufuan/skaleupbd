@@ -1107,6 +1107,10 @@ class SettingsController extends Controller
             $orderData['invoice_no'] = $orderData['invoice_no'] . '-R' . $log->id;
         }
         $order = DB::transaction(function () use ($orderData, $snapshot, $log) {
+            $lockedLog = DeletionLog::whereKey($log->id)->lockForUpdate()->first();
+            if (! $lockedLog || ! empty($lockedLog->restored_at)) {
+                return null;
+            }
             $order = \App\Models\Order::create($orderData);
             foreach ((array) ($snapshot['items'] ?? []) as $item) {
                 unset($item['id']);
@@ -1116,8 +1120,6 @@ class SettingsController extends Controller
                 }
                 \App\Models\OrderItem::create($item);
             }
-            // Relink the Woo tombstone to the restored order so later
-            // Woo updates sync here again instead of duplicating.
             foreach ((array) ($snapshot['external_orders'] ?? []) as $ext) {
                 DB::table('external_orders')
                     ->where('connection_id', $ext['connection_id'] ?? 0)
@@ -1128,10 +1130,20 @@ class SettingsController extends Controller
                 $order->load('items');
                 app(\App\Services\OrderService::class)->ensureReserved($order, null, 'Reserved on restore');
             }
-            $log->update(['restored_at' => now()]);
+            $lockedLog->update(['restored_at' => now()]);
 
             return $order;
         });
+
+        if (! $order) {
+            return back()->with('error', __('This record cannot be restored.'));
+        }
+        // Step 2.5 (P0-10): Re-post restored order advance (and hand-COD if Delivered) into Finance.
+        $finSvc = app(\App\Services\FinanceService::class);
+        $finSvc->syncOrderAdvance($order, $request->user());
+        if ($order->status === 'Delivered') {
+            $finSvc->syncOrderDeliveryMoney($order, $request->user());
+        }
 
         return back()->with('success', __('Order :invoice restored', ['invoice' => $order->invoice_no]));
     }
