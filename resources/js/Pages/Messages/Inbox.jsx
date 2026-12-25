@@ -675,6 +675,39 @@ export default function Inbox({
         setTimeout(() => composerRef.current?.focus(), 20);
     };
 
+    const productInfoText = useMemo(
+        () => (activeSelected?.product
+            ? buildProductReplyText(activeSelected.product, deliveryInside, locale, deliveryOutside)
+            : ''),
+        [activeSelected?.product, deliveryInside, locale, deliveryOutside],
+    );
+
+    const isProductInfoInserted = Boolean(
+        productInfoText && reply.data.body.trim() && reply.data.body.includes(productInfoText.trim()),
+    );
+
+    const toggleProductInfo = () => {
+        if (!productInfoText) return;
+        setSavedOpen(false);
+        if (isProductInfoInserted) {
+            const next = reply.data.body
+                .replace(productInfoText.trim(), '')
+                .replace(/\n{3,}/g, '\n\n')
+                .trim();
+            reply.setData('body', next);
+            return;
+        }
+        const existing = reply.data.body.trim();
+        reply.setData('body', existing ? `${existing}\n\n${productInfoText}` : productInfoText);
+        setTimeout(() => composerRef.current?.focus(), 20);
+    };
+
+    const clearComposer = () => {
+        reply.setData('body', '');
+        setSavedOpen(false);
+        setTimeout(() => composerRef.current?.focus(), 20);
+    };
+
     const sendProductNow = () => {
         if (!selected?.product || sendProductBusy) return;
         setSendProductBusy(true);
@@ -1624,12 +1657,25 @@ export default function Inbox({
                                             </Button>
                                             {selected.product && (
                                                 <Button
-                                                    variant="secondary"
+                                                    variant={isProductInfoInserted ? 'primary' : 'secondary'}
                                                     size="sm"
-                                                    onClick={() => insertText(buildProductReplyText(selected.product, deliveryInside, locale, deliveryOutside))}
+                                                    onClick={toggleProductInfo}
+                                                    title={isProductInfoInserted ? t('Click again to remove inserted product info') : t('Insert product info')}
                                                 >
-                                                    <Package size={13} aria-hidden="true" />
-                                                    <span>{t('Insert product info')}</span>
+                                                    {isProductInfoInserted ? <X size={13} aria-hidden="true" /> : <Package size={13} aria-hidden="true" />}
+                                                    <span>{isProductInfoInserted ? t('Remove product info') : t('Insert product info')}</span>
+                                                </Button>
+                                            )}
+                                            {reply.data.body.trim().length > 0 && (
+                                                <Button
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={clearComposer}
+                                                    title={t('Clear message box')}
+                                                    className="ml-auto"
+                                                >
+                                                    <X size={13} aria-hidden="true" />
+                                                    <span>{t('Clear')}</span>
                                                 </Button>
                                             )}
                                         </div>

@@ -1915,6 +1915,11 @@ table.sn-table td.num {
   .shell:not(.rail) .msg-detail-close {
     display: inline-block;
   }
+  body:has(.msg-panes) .ccb-fab,
+  body:has(.msg-panes) .phn-fab {
+    bottom: 84px !important;
+    right: 14px !important;
+  }
 }
 
 @media (min-width: 1101px) and (max-width: 1380px) {
@@ -8651,6 +8656,15 @@ tr.inv-row-low td:first-child {
   .msg-panes.is-mobile-thread .msg-scroll {
     flex: 1 1 0%;
     min-height: 220px !important;
+  }
+  /* Keep floating Call Center dialpad FAB clear of the mobile Inbox Send button */
+  body:has(.msg-panes.is-mobile-thread) .ccb-fab,
+  body:has(.msg-panes.is-mobile-thread) .phn-fab {
+    top: 66px !important;
+    bottom: auto !important;
+    right: 14px !important;
+    width: 42px !important;
+    height: 42px !important;
   }
   .msg-panes .msg-detail {
     display: none !important;
