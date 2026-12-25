@@ -539,15 +539,13 @@ class ReportsController extends Controller
             default:
                 abort(404);
         }
-        // A product or customer name starting with = + - @ is text,
-        // never a spreadsheet formula on the seller's computer.
         $cell = function ($v) {
-            $v = (string) $v;
-            if ($v !== '' && str_contains('=+@', $v[0])) {
-                $v = "'".$v;
+            if (is_int($v) || is_float($v) || (is_string($v) && preg_match('/^-?\d+(\.\d+)?$/', trim($v)))) {
+                return '"'.str_replace('"', '""', (string) $v).'"';
             }
+            $safe = \App\Support\CsvSafe::cell($v);
 
-            return '"'.str_replace('"', '""', $v).'"';
+            return '"'.str_replace('"', '""', $safe).'"';
         };
         $csv = collect($lines)->map(fn ($l) => collect($l)->map($cell)->implode(','))->implode("\n");
 

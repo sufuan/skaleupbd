@@ -5,13 +5,21 @@ namespace App\Http\Controllers;
 use App\Models\DailyClosing;
 use App\Models\FinanceAccount;
 use App\Models\FinanceCategory;
+use App\Models\FinanceSyncFailure;
 use App\Models\FinanceTransaction;
 use App\Models\Order;
 use App\Services\FinanceService;
+use App\Support\CsvSafe;
+use App\Support\DecimalMoney;
+use App\Support\DhakaTime;
+use App\Support\MoneyFormatter;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Response;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
@@ -26,8 +34,37 @@ class FinanceController extends Controller
         return \App\Support\ShopContext::id($request);
     }
 
+    private function requireFullAccess(Request $request): void
+    {
+        abort_unless($this->fin->canSeeBalances($request->user()), 403);
+    }
+
+    private function originUrl(FinanceTransaction $t): ?string
+    {
+        $src = $t->source ?: 'manual';
+        if ($src === 'manual') {
+            return null;
+        }
+        $refId = $t->ref_id;
+
+        return match ($src) {
+            'order' => $refId ? "/orders/{$refId}" : '/orders',
+            'pos' => $refId ? "/orders/{$refId}" : '/pos',
+            'courier' => '/delivery/ledger',
+            'purchase' => $refId ? "/purchases/{$refId}" : '/purchases',
+            'payroll' => '/hrm/payroll',
+            'ads' => '/ads',
+            'sms' => '/marketing/report',
+            'warranty' => '/inventory/warranty',
+            'damage' => '/inventory/stock',
+            default => null,
+        };
+    }
+
     private function txnRow(FinanceTransaction $t): array
     {
+        $src = $t->source ?: 'manual';
+
         return [
             'id' => $t->id,
             'date' => $t->txn_date->format('d M'),
@@ -36,11 +73,14 @@ class FinanceController extends Controller
             'type' => $t->type,
             'direction' => $t->direction,
             'amount' => (float) $t->amount,
+            'amount_exact' => DecimalMoney::normalize($t->amount, 2),
             'account' => $t->account?->name,
             'account_id' => $t->account_id,
             'category' => $t->category?->name,
             'category_id' => $t->category_id,
-            'source' => $t->source,
+            'source' => $src,
+            'locked' => $src !== 'manual' || $t->reversal_of !== null,
+            'origin_url' => $this->originUrl($t),
             'note_raw' => $t->note,
             'voided' => $t->voided_at !== null,
             'is_reversal' => $t->reversal_of !== null,
@@ -68,6 +108,9 @@ class FinanceController extends Controller
         return FinanceAccount::where('business_id', $biz)->orderBy('sort')->orderBy('id')->get()
             ->map(fn (FinanceAccount $a) => [
                 'id' => $a->id, 'name' => $a->name, 'type' => $a->type,
+                'bank_name' => $a->bank_name, 'account_number' => $a->account_number,
+                'branch_name' => $a->branch_name, 'routing_number' => $a->routing_number,
+                'note' => $a->note,
                 'opening' => $canSee ? (float) $a->opening_balance : null, 'active' => (bool) $a->active,
                 'balance' => $canSee ? $this->fin->accountBalance($a) : null, 'system' => false,
             ])->all();
@@ -105,9 +148,12 @@ class FinanceController extends Controller
             'categories' => $this->categoriesPayload($biz),
             'dailyClosingOn' => (bool) $this->fin->setting($biz, 'daily_closing', false),
             'closedThrough' => $this->fin->closedThrough($biz),
+            'moneyPrecision' => $this->fin->userMoneyPrecision($user),
+            'syncFailuresCount' => $canSee ? $this->fin->unresolvedSyncFailuresCount($biz) : 0,
         ];
         if (! $setupDone || ! $canSee) {
             $props['recent'] = FinanceTransaction::where('business_id', $biz)->with(['account', 'category', 'creator'])
+                ->when(! $canSee, fn ($q) => $q->where('created_by', $user->id))
                 ->orderByDesc('txn_date')->orderByDesc('id')->limit(10)->get()->map(fn ($t) => $this->txnRow($t))->all();
             return Inertia::render('Finance/Dashboard', $props);
         }
@@ -161,49 +207,118 @@ class FinanceController extends Controller
     {
         $biz = $this->biz($request);
         $this->fin->ensureCategories($biz);
-        $today = now('Asia/Dhaka')->toDateString();
+        $today = DhakaTime::today();
         $canSee = $this->fin->canSeeBalances($request->user());
-        $accounts = FinanceAccount::where('business_id', $biz)->orderBy('sort')->orderBy('id')->get()->map(function (FinanceAccount $a) use ($today, $canSee) {
+        $txnCounts = FinanceTransaction::where('business_id', $biz)
+            ->selectRaw('account_id, COUNT(*) as c')->groupBy('account_id')->pluck('c', 'account_id');
+        $closingCounts = DailyClosing::where('business_id', $biz)
+            ->selectRaw('account_id, COUNT(*) as c')->groupBy('account_id')->pluck('c', 'account_id');
+
+        $accounts = FinanceAccount::where('business_id', $biz)->orderBy('sort')->orderBy('id')->get()->map(function (FinanceAccount $a) use ($today, $canSee, $txnCounts, $closingCounts) {
             return [
                 'id' => $a->id, 'name' => $a->name, 'type' => $a->type, 'active' => (bool) $a->active, 'system' => false,
+                'bank_name' => $a->bank_name, 'account_number' => $a->account_number,
+                'branch_name' => $a->branch_name, 'routing_number' => $a->routing_number, 'note' => $a->note,
+                'opening' => $canSee ? (float) $a->opening_balance : null,
+                'can_delete' => $canSee && ((int) ($txnCounts[$a->id] ?? 0) === 0) && ((int) ($closingCounts[$a->id] ?? 0) === 0),
                 'balance' => $canSee ? $this->fin->accountBalance($a) : null,
-                'today_in' => $canSee ? round((float) FinanceTransaction::where('account_id', $a->id)->where('direction', 'in')->whereDate('txn_date', $today)->whereNull('voided_at')->whereNull('reversal_of')->sum('amount'), 2) : null,
-                'today_out' => $canSee ? round((float) FinanceTransaction::where('account_id', $a->id)->where('direction', 'out')->whereDate('txn_date', $today)->whereNull('voided_at')->whereNull('reversal_of')->sum('amount'), 2) : null,
+                'today_in' => $canSee ? (float) DecimalMoney::normalize(FinanceTransaction::where('account_id', $a->id)->where('direction', 'in')->whereDate('txn_date', $today)->whereNull('voided_at')->whereNull('reversal_of')->sum('amount'), 2) : null,
+                'today_out' => $canSee ? (float) DecimalMoney::normalize(FinanceTransaction::where('account_id', $a->id)->where('direction', 'out')->whereDate('txn_date', $today)->whereNull('voided_at')->whereNull('reversal_of')->sum('amount'), 2) : null,
             ];
         })->all();
 
         return Inertia::render('Finance/Accounts', [
             'accounts' => $accounts,
             'canSee' => $canSee,
+            'closedThrough' => $this->fin->closedThrough($biz),
+            'moneyPrecision' => $this->fin->userMoneyPrecision($request->user()),
             'categories' => $this->categoriesPayload($biz),
         ]);
     }
 
     public function storeAccount(Request $request): RedirectResponse
     {
+        $this->requireFullAccess($request);
         $biz = $this->biz($request);
         $data = $request->validate([
             'name' => 'required|string|max:80',
             'type' => 'required|in:cash,bank,mobile',
             'opening_balance' => 'nullable|numeric|min:0',
+            'bank_name' => 'nullable|string|max:120',
+            'account_number' => 'nullable|string|max:80',
+            'branch_name' => 'nullable|string|max:120',
+            'routing_number' => 'nullable|string|max:60',
+            'note' => 'nullable|string|max:300',
         ]);
-        FinanceAccount::create([
-            'business_id' => $biz, 'name' => $data['name'], 'type' => $data['type'],
-            'opening_balance' => $data['opening_balance'] ?? 0,
-        ]);
+        $attrs = [
+            'business_id' => $biz,
+            'name' => trim($data['name']),
+            'type' => $data['type'],
+            'opening_balance' => DecimalMoney::normalize($data['opening_balance'] ?? 0, 2),
+        ];
+        if (Schema::hasColumn('finance_accounts', 'bank_name')) {
+            $attrs['bank_name'] = $data['bank_name'] ?? null;
+            $attrs['account_number'] = $data['account_number'] ?? null;
+            $attrs['branch_name'] = $data['branch_name'] ?? null;
+            $attrs['routing_number'] = $data['routing_number'] ?? null;
+            $attrs['note'] = $data['note'] ?? null;
+        }
+        FinanceAccount::create($attrs);
         return back()->with('success', __('Account added.'));
     }
 
     public function updateAccount(Request $request, FinanceAccount $account): RedirectResponse
     {
-        abort_unless($account->business_id === $this->biz($request), 404);
+        $this->requireFullAccess($request);
+        $biz = $this->biz($request);
+        abort_unless($account->business_id === $biz, 404);
         $data = $request->validate([
             'name' => 'required|string|max:80',
             'type' => 'required|in:cash,bank,mobile',
             'active' => 'sometimes|boolean',
+            'opening_balance' => 'sometimes|nullable|numeric|min:0',
+            'bank_name' => 'sometimes|nullable|string|max:120',
+            'account_number' => 'sometimes|nullable|string|max:80',
+            'branch_name' => 'sometimes|nullable|string|max:120',
+            'routing_number' => 'sometimes|nullable|string|max:60',
+            'note' => 'sometimes|nullable|string|max:300',
         ]);
+        if (array_key_exists('opening_balance', $data) && $data['opening_balance'] !== null) {
+            $newOpening = DecimalMoney::normalize($data['opening_balance'], 2);
+            $oldOpening = DecimalMoney::normalize($account->opening_balance, 2);
+            if (DecimalMoney::compare($newOpening, $oldOpening, 2) !== 0) {
+                if ($this->fin->closedThrough($biz) !== null) {
+                    return back()->with('error', __('Opening balance cannot be changed after a month has been closed. Record an Owner Deposit or Withdrawal adjustment instead.'));
+                }
+                $data['opening_balance'] = $newOpening;
+            } else {
+                unset($data['opening_balance']);
+            }
+        } else {
+            unset($data['opening_balance']);
+        }
+        $data['name'] = trim($data['name']);
+        if (! Schema::hasColumn('finance_accounts', 'bank_name')) {
+            unset($data['bank_name'], $data['account_number'], $data['branch_name'], $data['routing_number'], $data['note']);
+        }
         $account->update($data);
         return back()->with('success', __('Account updated.'));
+    }
+
+    public function destroyAccount(Request $request, FinanceAccount $account): RedirectResponse
+    {
+        $this->requireFullAccess($request);
+        $biz = $this->biz($request);
+        abort_unless($account->business_id === $biz, 404);
+
+        $hasTxns = FinanceTransaction::where('business_id', $biz)->where('account_id', $account->id)->exists();
+        $hasClosings = DailyClosing::where('business_id', $biz)->where('account_id', $account->id)->exists();
+        if ($hasTxns || $hasClosings) {
+            return back()->with('error', __('This account has transaction history and cannot be deleted. You can switch it off instead.'));
+        }
+
+        $account->delete();
+        return back()->with('success', __('Account deleted.'));
     }
 
     /** The one entry sheet: income / expense / deposit / withdrawal / transfer / owner / courier payout. */
@@ -218,24 +333,23 @@ class FinanceController extends Controller
             'category_id' => 'nullable|integer',
             'note' => 'nullable|string|max:300',
             'txn_date' => 'nullable|date',
+            'idempotency_key' => 'nullable|string|max:100',
         ]);
         $account = FinanceAccount::where('business_id', $biz)->findOrFail($data['account_id']);
         if (! $account->active) {
             return back()->with('error', __('This account is switched off - switch it on first.'));
         }
-        $date = $data['txn_date'] ?? now('Asia/Dhaka')->toDateString();
+        $date = DhakaTime::date($data['txn_date'] ?? null);
+        $amount = DecimalMoney::normalize($data['amount'], 2);
+        $idem = ! empty($data['idempotency_key']) ? trim((string) $data['idempotency_key']) : null;
 
         try {
-            // The redesign entry sheet asks From AND To for deposit and
-            // withdrawal too (cash to bank, bank to cash). The old single
-            // row CREATED money on a deposit (+in on the From account,
-            // destination ignored) and destroyed it on a withdrawal.
-            // With a different destination they are paired moves like a
-            // transfer, keeping their own type; without one (old payload)
-            // the original single-row behaviour stands.
-            if ($data['kind'] === 'transfer'
-                || (in_array($data['kind'], ['deposit', 'withdrawal'], true)
-                    && ! empty($data['to_account_id']) && (int) $data['to_account_id'] !== $account->id)) {
+            // P0-3: transfer, deposit, and withdrawal are STRICTLY two-sided moves between
+            // two different active accounts of the same shop — never one-sided creation/loss of money.
+            if (in_array($data['kind'], ['transfer', 'deposit', 'withdrawal'], true)) {
+                if (empty($data['to_account_id'])) {
+                    return back()->with('error', __('Please choose a destination account.'));
+                }
                 $to = FinanceAccount::where('business_id', $biz)->findOrFail($data['to_account_id']);
                 if ($to->id === $account->id) {
                     return back()->with('error', __('Transfer within the same account is not possible.'));
@@ -243,18 +357,15 @@ class FinanceController extends Controller
                 if (! $to->active) {
                     return back()->with('error', __('This account is switched off - switch it on first.'));
                 }
-                $this->fin->transfer($biz, $account->id, $to->id, (float) $data['amount'], $data['note'] ?? null, $request->user(), $date, $data['kind']);
+                $this->fin->transfer($biz, $account->id, $to->id, $amount, $data['note'] ?? null, $request->user(), $date, $data['kind'], $idem);
             } else {
                 [$type, $direction] = match ($data['kind']) {
                     'income' => ['income', 'in'], 'expense' => ['expense', 'out'],
-                    'deposit' => ['deposit', 'in'], 'withdrawal' => ['withdrawal', 'out'],
                     'owner_in' => ['owner_in', 'in'], 'owner_out' => ['owner_out', 'out'],
                     'courier_payout' => ['courier_payout', 'in'],
                 };
                 $categoryId = null;
                 if (! empty($data['category_id'])) {
-                    // Never another shop's category, never the wrong kind:
-                    // the raw id used to be stored unchecked.
                     $cat = FinanceCategory::where('business_id', $biz)
                         ->when(in_array($type, ['income', 'expense'], true), fn ($q) => $q->where('kind', $type))
                         ->find((int) $data['category_id']);
@@ -265,8 +376,9 @@ class FinanceController extends Controller
                 }
                 $this->fin->post($biz, [
                     'account_id' => $account->id, 'direction' => $direction, 'type' => $type,
-                    'amount' => $data['amount'], 'category_id' => $categoryId,
+                    'amount' => $amount, 'category_id' => $categoryId,
                     'note' => $data['note'] ?? null, 'txn_date' => $date,
+                    'idempotency_key' => $idem,
                 ], $request->user());
             }
         } catch (\RuntimeException $e) {
@@ -282,11 +394,6 @@ class FinanceController extends Controller
             return back()->with('error', __('This is already voided.'));
         }
         if ($transaction->source && $transaction->source !== 'manual') {
-            // Locked system entry (Hunt Y4 F9, payroll first): the owning
-            // module is the single source of truth for this money. Voiding
-            // a supplier payment here left the supplier due paid in
-            // Purchase and unpaid in Finance; same for courier payouts,
-            // order advances and payroll runs.
             return back()->with('error', __('This entry was created by another part of the shop (payroll, purchase, courier or an order) and is locked here - change it from there.'));
         }
         if ($transaction->reversal_of) {
@@ -295,7 +402,11 @@ class FinanceController extends Controller
         if ($this->fin->monthLocked($transaction->business_id, $transaction->txn_date->toDateString())) {
             return back()->with('error', __('This month is closed - it cannot be voided.'));
         }
-        $this->fin->void($transaction, $request->user());
+        try {
+            $this->fin->void($transaction, $request->user(), allowSystem: false);
+        } catch (\RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
         return back()->with('success', __('Entry voided - the account is kept right with a reversal entry.'));
     }
 
@@ -352,12 +463,18 @@ class FinanceController extends Controller
             }
             $categoryId = $cat->id;
         }
-        $transaction->update([
-            'amount' => $data['amount'],
-            'txn_date' => $data['txn_date'],
-            'category_id' => $categoryId,
-            'note' => $data['note'] ?? null,
-        ]);
+        DB::transaction(function () use ($transaction, $data, $categoryId) {
+            $locked = FinanceTransaction::where('business_id', $transaction->business_id)
+                ->whereKey($transaction->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $locked->update([
+                'amount' => DecimalMoney::normalize($data['amount'], 2),
+                'txn_date' => $data['txn_date'],
+                'category_id' => $categoryId,
+                'note' => $data['note'] ?? null,
+            ]);
+        });
 
         return back()->with('success', __('Entry changed.'));
     }
@@ -366,49 +483,42 @@ class FinanceController extends Controller
     {
         $biz = $this->biz($request);
         $this->fin->ensureCategories($biz);
+        $user = $request->user();
+        $canSee = $this->fin->canSeeBalances($user);
         $tab = $request->query('tab', 'overview');
         $catFilter = $request->query('category');
-        $today = now('Asia/Dhaka');
+        $today = DhakaTime::now();
         $from = $today->copy()->startOfMonth()->toDateString();
         $to = $today->toDateString();
 
-        // whereDate, not whereBetween on the raw column: txn_date can carry
-        // a time part in storage, and a plain string between then drops the
-        // month's boundary days (the "No entries this month" bug).
         $base = FinanceTransaction::where('business_id', $biz)->whereIn('type', ['income', 'expense'])
             ->whereNull('voided_at')->whereNull('reversal_of')
             ->whereDate('txn_date', '>=', $from)->whereDate('txn_date', '<=', $to);
-        // One row per category AND kind with id/kind/total - the design
-        // filters on c.kind, bars on c.total and clicks through c.id; the
-        // old name/income/expense shape showed an empty breakdown.
-        $byCategory = (clone $base)->with('category')->get()
-            ->groupBy(fn ($t) => $t->type . '|' . ($t->category_id ?? 0))
-            ->map(fn ($rows) => [
-                'id' => $rows->first()->category_id,
-                'name' => $rows->first()->category?->name ?? __('Uncategorised'),
-                'kind' => $rows->first()->type,
-                'total' => round($rows->sum('amount'), 2),
-                'income' => round($rows->where('type', 'income')->sum('amount'), 2),
-                'expense' => round($rows->where('type', 'expense')->sum('amount'), 2),
-            ])->values()->sortByDesc('total')->values()->all();
 
-        // The list must cover the SAME month as the totals above it — it
-        // silently listed all time, so the page disagreed with itself.
-        // It is also paginated (Hunt Z2-3): it silently stopped at 200
-        // rows while the totals above it counted every row of the month.
+        $byCategory = $canSee
+            ? (clone $base)->with('category')->get()
+                ->groupBy(fn ($t) => $t->type . '|' . ($t->category_id ?? 0))
+                ->map(fn ($rows) => [
+                    'id' => $rows->first()->category_id,
+                    'name' => $rows->first()->category?->name ?? __('Uncategorised'),
+                    'kind' => $rows->first()->type,
+                    'total' => (float) DecimalMoney::sum($rows->pluck('amount'), 2),
+                    'income' => (float) DecimalMoney::sum($rows->where('type', 'income')->pluck('amount'), 2),
+                    'expense' => (float) DecimalMoney::sum($rows->where('type', 'expense')->pluck('amount'), 2),
+                ])->values()->sortByDesc('total')->values()->all()
+            : [];
+
         $scoped = fn () => FinanceTransaction::where('business_id', $biz)->whereIn('type', ['income', 'expense'])
             ->whereDate('txn_date', '>=', $from)->whereDate('txn_date', '<=', $to)
+            ->when(! $canSee, fn ($q) => $q->where('created_by', $user->id))
             ->when($tab === 'expense', fn ($q) => $q->where('type', 'expense'))
             ->when($tab === 'income', fn ($q) => $q->where('type', 'income'))
             ->when($catFilter, fn ($q) => $q->where('category_id', (int) $catFilter));
 
-        // The footer total covers the FULL filtered list (not just the
-        // visible page) under the same live-rows rule as the header
-        // totals: a voided original AND its reversal row both drop out
-        // (Hunt Z2-2 — counting the reversal leg added a phantom amount
-        // the header never counted, so the footer disagreed with it).
-        $listTotal = round((float) $scoped()->whereNull('voided_at')->whereNull('reversal_of')
-            ->selectRaw("SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END) as s")->value('s'), 2);
+        $listTotal = $canSee
+            ? (float) DecimalMoney::normalize($scoped()->whereNull('voided_at')->whereNull('reversal_of')
+                ->selectRaw("SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END) as s")->value('s'), 2)
+            : null;
 
         $listPage = $scoped()->with(['account', 'category', 'creator'])
             ->orderByDesc('txn_date')->orderByDesc('id')->paginate(50);
@@ -425,37 +535,39 @@ class FinanceController extends Controller
                 'last_page' => $listPage->lastPage(),
                 'total' => $listPage->total(),
             ],
-            'totalIncome' => round((float) (clone $base)->where('type', 'income')->sum('amount'), 2),
-            'totalExpense' => round((float) (clone $base)->where('type', 'expense')->sum('amount'), 2),
-            'accounts' => $this->accountsPayload($biz, $this->fin->canSeeBalances($request->user())),
+            'totalIncome' => $canSee ? (float) DecimalMoney::normalize((clone $base)->where('type', 'income')->sum('amount'), 2) : null,
+            'totalExpense' => $canSee ? (float) DecimalMoney::normalize((clone $base)->where('type', 'expense')->sum('amount'), 2) : null,
+            'accounts' => $this->accountsPayload($biz, $canSee),
             'categories' => $this->categoriesPayload($biz),
-            'canSee' => $this->fin->canSeeBalances($request->user()),
+            'moneyPrecision' => $this->fin->userMoneyPrecision($user),
+            'canSee' => $canSee,
         ]);
     }
 
     public function storeCategory(Request $request): RedirectResponse
     {
+        $this->requireFullAccess($request);
         $biz = $this->biz($request);
         $data = $request->validate(['name' => 'required|string|max:60', 'kind' => 'required|in:income,expense']);
-        FinanceCategory::firstOrCreate(['business_id' => $biz, 'name' => $data['name'], 'kind' => $data['kind']]);
+        FinanceCategory::firstOrCreate(['business_id' => $biz, 'name' => trim($data['name']), 'kind' => $data['kind']]);
         return back()->with('success', __('Category added.'));
     }
 
     public function updateCategory(Request $request, FinanceCategory $category): RedirectResponse
     {
+        $this->requireFullAccess($request);
         abort_unless($category->business_id === $this->biz($request), 404);
         if ($category->is_system) {
-            // Renaming বিক্রি broke the P&L rule that sales income is never
-            // counted again as other income (it matches on that name).
             return back()->with('error', __('A system category cannot be changed.'));
         }
         $data = $request->validate(['name' => 'required|string|max:60']);
-        $category->update(['name' => $data['name']]);
+        $category->update(['name' => trim($data['name'])]);
         return back()->with('success', __('Category changed.'));
     }
 
     public function deleteCategory(Request $request, FinanceCategory $category): RedirectResponse
     {
+        $this->requireFullAccess($request);
         abort_unless($category->business_id === $this->biz($request), 404);
         if ($category->is_system) {
             return back()->with('error', __('A system category cannot be deleted.'));
@@ -471,60 +583,61 @@ class FinanceController extends Controller
     {
         $biz = $this->biz($request);
         $this->fin->ensureCategories($biz);
+        $user = $request->user();
+        $canSee = $this->fin->canSeeBalances($user);
         $tab = $request->query('tab', 'ledger');
         $accountId = $request->query('account') ? (int) $request->query('account') : null;
         $categoryId = $request->query('category') ? (int) $request->query('category') : null;
         $direction = $request->query('direction');
         $source = $request->query('source');
-        // The design's filter says 'supplier'; purchase payments post as
-        // source 'purchase' - the filter matched nothing.
         $sourceQuery = $source === 'supplier' ? 'purchase' : $source;
 
-        $today = now('Asia/Dhaka');
+        $today = DhakaTime::now();
         $days = [];
-        for ($i = 0; $i < 7; $i++) {
-            $d = $today->copy()->subDays($i);
-            $q = FinanceTransaction::where('business_id', $biz)->whereDate('txn_date', $d->toDateString())
-                ->whereNull('voided_at')->whereNull('reversal_of');
-            $in = round((float) (clone $q)->where('direction', 'in')->sum('amount'), 2);
-            $out = round((float) (clone $q)->where('direction', 'out')->sum('amount'), 2);
-            $days[] = ['label' => $i === 0 ? __('Today') : $d->format('d M'), 'date' => $d->toDateString(), 'in' => $in, 'out' => $out, 'net' => round($in - $out, 2)];
+        if ($canSee) {
+            for ($i = 0; $i < 7; $i++) {
+                $d = $today->copy()->subDays($i);
+                $q = FinanceTransaction::where('business_id', $biz)->whereDate('txn_date', $d->toDateString())
+                    ->whereNull('voided_at')->whereNull('reversal_of');
+                $inExact = DecimalMoney::normalize((clone $q)->where('direction', 'in')->sum('amount'), 2);
+                $outExact = DecimalMoney::normalize((clone $q)->where('direction', 'out')->sum('amount'), 2);
+                $netExact = DecimalMoney::sub($inExact, $outExact, 2);
+                $days[] = ['label' => $i === 0 ? __('Today') : $d->format('d M'), 'date' => $d->toDateString(), 'in' => (float) $inExact, 'out' => (float) $outExact, 'net' => (float) $netExact];
+            }
         }
 
         $rows = FinanceTransaction::where('business_id', $biz)->with(['account', 'category', 'creator'])
+            ->when(! $canSee, fn ($q) => $q->where('created_by', $user->id))
             ->when($accountId, fn ($q) => $q->where('account_id', $accountId))
             ->when($categoryId, fn ($q) => $q->where('category_id', $categoryId))
             ->when($direction, fn ($q) => $q->where('direction', $direction))
             ->when($sourceQuery, fn ($q) => $q->where('source', $sourceQuery))
             ->orderByDesc('txn_date')->orderByDesc('id')->limit(300)->get();
 
-        // A running balance is a property of the account's FULL history:
-        // walk every row of the account backwards from its current balance
-        // and remember each row's balance-after, then attach those values
-        // to whichever rows the current filters display. (Anchoring the
-        // walk at the full balance but stepping only over the FILTERED
-        // rows corrupts every figure as soon as any filter is on.)
+        // P0-2: Every row (including voided originals AND their reversal rows) carries its signed
+        // delta in accountBalance(), so stepping backwards across EVERY row produces exact
+        // historical running balances and never corrupts rows prior to a void.
         $runningById = [];
-        if ($accountId) {
+        if ($accountId && $canSee) {
             $account = FinanceAccount::where('business_id', $biz)->find($accountId);
             if ($account) {
-                $running = $this->fin->accountBalance($account);
+                $running = $this->fin->accountBalanceExact($account);
                 $history = FinanceTransaction::where('business_id', $biz)->where('account_id', $account->id)
-                    ->orderByDesc('txn_date')->orderByDesc('id')->get(['id', 'direction', 'amount', 'voided_at']);
+                    ->orderByDesc('txn_date')->orderByDesc('id')->get(['id', 'direction', 'amount']);
                 foreach ($history as $h) {
-                    $runningById[$h->id] = $running;
-                    if (! $h->voided_at) {
-                        $running = round($running + ($h->direction === 'in' ? -(float) $h->amount : (float) $h->amount), 2);
-                    }
+                    $runningById[$h->id] = (float) $running;
+                    $running = $h->direction === 'in'
+                        ? DecimalMoney::sub($running, $h->amount, 2)
+                        : DecimalMoney::add($running, $h->amount, 2);
                 }
             }
         }
         $list = [];
         foreach ($rows as $t) {
             $row = $this->txnRow($t);
-            if (isset($runningById[$t->id]) && $this->fin->canSeeBalances($request->user())) {
+            if (isset($runningById[$t->id]) && $canSee) {
                 $row['running'] = $runningById[$t->id];
-                $row['balance'] = $runningById[$t->id]; // the design's column reads x.balance
+                $row['balance'] = $runningById[$t->id];
             }
             $list[] = $row;
         }
@@ -534,81 +647,105 @@ class FinanceController extends Controller
             'days' => $days,
             'list' => $list,
             'filters' => ['account' => $accountId, 'category' => $categoryId, 'direction' => $direction, 'source' => $source],
-            'accounts' => $this->accountsPayload($biz, $this->fin->canSeeBalances($request->user())),
+            'accounts' => $this->accountsPayload($biz, $canSee),
             'categories' => $this->categoriesPayload($biz),
             'closedThrough' => $this->fin->closedThrough($biz),
-            'canSee' => $this->fin->canSeeBalances($request->user()),
+            'moneyPrecision' => $this->fin->userMoneyPrecision($user),
+            'canSee' => $canSee,
         ]);
     }
 
     public function closeMonth(Request $request): RedirectResponse
     {
+        $this->requireFullAccess($request);
         $biz = $this->biz($request);
-        $month = now('Asia/Dhaka')->subMonthNoOverflow()->format('Y-m');
+        $month = DhakaTime::now()->subMonthNoOverflow()->format('Y-m');
         app(\App\Services\SettingsService::class)->set('finance.' . $biz . '.closed_through', $month, $request->user()->id);
         return back()->with('success', __('The previous month is closed - entries in that month can no longer be changed or voided.'));
     }
 
     public function dailyClose(Request $request): RedirectResponse
     {
+        $this->requireFullAccess($request);
         $biz = $this->biz($request);
         $data = $request->validate(['account_id' => 'required|integer', 'counted' => 'required|numeric|min:0']);
         $account = FinanceAccount::where('business_id', $biz)->findOrFail($data['account_id']);
-        $expected = $this->fin->accountBalance($account);
-        $diff = round((float) $data['counted'] - $expected, 2);
-        // whereDate, not updateOrCreate on the raw column: the date cast
-        // stores a time part, so a second close the same day never found
-        // the first row and 500'd on the unique key.
+        $expectedExact = $this->fin->accountBalanceExact($account);
+        $countedExact = DecimalMoney::normalize($data['counted'], 2);
+        $diffExact = DecimalMoney::sub($countedExact, $expectedExact, 2);
+        $today = DhakaTime::today();
+
         $closing = DailyClosing::where('business_id', $biz)->where('account_id', $account->id)
-            ->whereDate('date', now('Asia/Dhaka')->toDateString())->first()
-            ?? new DailyClosing(['business_id' => $biz, 'account_id' => $account->id, 'date' => now('Asia/Dhaka')->toDateString()]);
-        $closing->fill(['expected' => $expected, 'counted' => $data['counted'], 'difference' => $diff, 'closed_by' => $request->user()->id])->save();
-        if (abs($diff) > 0.01) {
-            $this->fin->raiseMismatchEvent($biz, __(':account - expected ৳:expected, counted ৳:counted (difference ৳:diff).', ['account' => $account->name, 'expected' => number_format($expected), 'counted' => number_format((float) $data['counted']), 'diff' => number_format($diff)]));
-            return back()->with('error', __('The accounts did not match - difference ৳:diff. A task has been raised in Work Inbox.', ['diff' => number_format($diff)]));
+            ->whereDate('date', $today)->first()
+            ?? new DailyClosing(['business_id' => $biz, 'account_id' => $account->id, 'date' => $today]);
+        $closing->fill(['expected' => $expectedExact, 'counted' => $countedExact, 'difference' => $diffExact, 'closed_by' => $request->user()->id])->save();
+        if (abs((float) $diffExact) > 0.01) {
+            $this->fin->raiseMismatchEvent($biz, __(':account - expected ৳:expected, counted ৳:counted (difference ৳:diff).', ['account' => $account->name, 'expected' => number_format((float) $expectedExact, 2), 'counted' => number_format((float) $countedExact, 2), 'diff' => number_format((float) $diffExact, 2)]));
+            return back()->with('error', __('The accounts did not match - difference ৳:diff. A task has been raised in Work Inbox.', ['diff' => number_format((float) $diffExact, 2)]));
         }
         return back()->with('success', __("Today's accounts matched."));
     }
 
     public function raisePayoutTask(Request $request): RedirectResponse
     {
+        $this->requireFullAccess($request);
         $biz = $this->biz($request);
         $this->fin->raiseMismatchEvent($biz, __('The courier payout for a delivered parcel older than 7 days has not arrived yet - please check it in the Courier Ledger.'));
         return back()->with('success', __('A task has been raised in Work Inbox.'));
     }
 
+    public function setPrecisionPreference(Request $request): JsonResponse
+    {
+        $data = $request->validate(['mode' => 'required|in:whole,exact']);
+        $mode = $this->fin->setUserMoneyPrecision($request->user(), $data['mode']);
+
+        return response()->json(['ok' => true, 'mode' => $mode]);
+    }
+
     public function exportCsv(Request $request)
     {
+        $this->requireFullAccess($request);
         $biz = $this->biz($request);
-        // The export belongs to the Income & Expense page, so it covers the
-        // same window the page shows: this month (Asia/Dhaka). Exporting
-        // all time made the file disagree with the page totals whenever a
-        // prior-month row existed. whereDate for the same storage reason
-        // as the page (txn_date can carry a time part).
-        $today = now('Asia/Dhaka');
+        $mode = MoneyFormatter::normalizeMode($request->query('mode', $this->fin->userMoneyPrecision($request->user())));
+        $today = DhakaTime::now();
         $from = $today->copy()->startOfMonth()->toDateString();
         $to = $today->toDateString();
         $rows = FinanceTransaction::where('business_id', $biz)->whereIn('type', ['income', 'expense'])
             ->whereDate('txn_date', '>=', $from)->whereDate('txn_date', '<=', $to)
-            ->with(['account', 'category'])->orderByDesc('txn_date')->orderByDesc('id')->limit(1000)->get();
-        $csv = "Date,Description,Category,Account,Type,Amount,Status\n";
+            ->with(['account', 'category'])->orderByDesc('txn_date')->orderByDesc('id')->get();
+
+        $out = fopen('php://temp', 'r+');
+        fwrite($out, "\xEF\xBB\xBF"); // UTF-8 BOM for clean Bangla rendering in Excel
+        $headers = $mode === MoneyFormatter::MODE_EXACT
+            ? ['Date', 'Description', 'Category', 'Account', 'Type', 'Amount', 'Status']
+            : ['Date', 'Description', 'Category', 'Account', 'Type', 'Amount', 'Exact Amount', 'Status'];
+        fputcsv($out, $headers);
         foreach ($rows as $t) {
-            // Voided originals and their reversals stay in the file (the pair
-            // is part of the audit trail) but are marked, so the export foots
-            // the same way the page does: sum the Active rows, or sum signed
-            // values - both reach the page totals.
             $status = $t->voided_at ? 'Voided' : ($t->reversal_of ? 'Reversal' : 'Active');
-            $csv .= implode(',', [
+            $signedExact = $t->direction === 'in'
+                ? DecimalMoney::normalize($t->amount, 2)
+                : '-'.DecimalMoney::normalize($t->amount, 2);
+            $row = [
                 $t->txn_date->toDateString(),
-                '"' . str_replace('"', '""', $t->note ?: $this->typeLabel($t)) . '"',
-                '"' . ($t->category?->name ?? '') . '"',
-                '"' . ($t->account?->name ?? '') . '"',
-                $t->type, ($t->direction === 'in' ? '' : '-') . $t->amount, $status,
-            ]) . "\n";
+                CsvSafe::cell($t->note ?: $this->typeLabel($t)),
+                CsvSafe::cell($t->category?->name ?? ''),
+                CsvSafe::cell($t->account?->name ?? ''),
+                CsvSafe::cell($t->type),
+                MoneyFormatter::exportNumber($signedExact, $mode),
+            ];
+            if ($mode !== MoneyFormatter::MODE_EXACT) {
+                $row[] = $signedExact;
+            }
+            $row[] = $status;
+            fputcsv($out, $row);
         }
+        rewind($out);
+        $csv = stream_get_contents($out);
+        fclose($out);
+
         return Response::make($csv, 200, [
-            'Content-Type' => 'text/csv',
-            'Content-Disposition' => 'attachment; filename="income-expense.csv"',
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="income-expense_'.$mode.'.csv"',
         ]);
     }
 }

@@ -4,15 +4,20 @@ namespace App\Services;
 
 use App\Models\FinanceAccount;
 use App\Models\FinanceCategory;
+use App\Models\FinanceSyncFailure;
 use App\Models\FinanceTransaction;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\WarrantyClaim;
 use App\Models\WorkEvent;
+use App\Support\DecimalMoney;
 use App\Support\DhakaTime;
+use App\Support\MoneyFormatter;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * M14 Finance — one ledger, every figure from a single source.
@@ -27,6 +32,19 @@ class FinanceService
         'expense' => ['Ad', 'Packaging', 'Courier', 'ভাড়া', 'Internet', 'বেতন', 'Return ক্ষতি', 'অন্যান্য'],
     ];
 
+    public const DEFAULT_CATEGORY_KEYS = [
+        'বিক্রি' => 'sales',
+        'অন্য আয়' => 'other_income',
+        'Ad' => 'ads',
+        'Packaging' => 'packaging',
+        'Courier' => 'courier',
+        'ভাড়া' => 'rent',
+        'Internet' => 'internet',
+        'বেতন' => 'salary',
+        'Return ক্ষতি' => 'return_loss',
+        'অন্যান্য' => 'other',
+    ];
+
     public function ensureCategories(int $businessId): void
     {
         // Platform admin without a shop (business_id 0/missing) has no
@@ -37,14 +55,51 @@ class FinanceService
         if (FinanceCategory::where('business_id', $businessId)->exists()) {
             return;
         }
+        $hasSysKey = Schema::hasColumn('finance_categories', 'system_key');
         foreach (self::DEFAULT_CATEGORIES as $kind => $names) {
             foreach ($names as $i => $name) {
-                FinanceCategory::create([
+                $attrs = [
                     'business_id' => $businessId, 'name' => $name, 'kind' => $kind,
                     'is_system' => $name === 'বিক্রি', 'sort' => $i,
-                ]);
+                ];
+                if ($hasSysKey) {
+                    $attrs['system_key'] = self::DEFAULT_CATEGORY_KEYS[$name] ?? null;
+                }
+                FinanceCategory::create($attrs);
             }
         }
+    }
+
+    public function userMoneyPrecision(?User $user): string
+    {
+        if (! $user) {
+            return MoneyFormatter::MODE_WHOLE;
+        }
+        $saved = app(SettingsService::class)->get('user.'.$user->id.'.money_precision', MoneyFormatter::MODE_WHOLE);
+
+        return MoneyFormatter::normalizeMode(is_string($saved) ? $saved : null);
+    }
+
+    public function setUserMoneyPrecision(User $user, string $mode): string
+    {
+        $normalized = MoneyFormatter::normalizeMode($mode);
+        app(SettingsService::class)->set('user.'.$user->id.'.money_precision', $normalized, $user->id);
+
+        return $normalized;
+    }
+
+    /** Per-method default POS account ID configured in Finance settings (Step 1.5 / Decision 5). */
+    public function posDefaultAccountId(int $businessId, string $method): ?int
+    {
+        $bucket = match (strtolower(trim($method))) {
+            'cash' => 'cash',
+            'bkash', 'nagad', 'rocket', 'mobile' => 'mobile',
+            'bank', 'card' => 'bank',
+            default => 'cash',
+        };
+        $id = (int) ($this->setting($businessId, 'pos_account_'.$bucket, 0) ?: 0);
+
+        return $id > 0 ? $id : null;
     }
 
     public function canSeeBalances(User $user): bool
@@ -75,19 +130,43 @@ class FinanceService
         return $closed !== null && substr($date, 0, 7) <= $closed;
     }
 
-    /** Post a transaction. Throws on a locked month. */
+    /** Post a transaction. Throws on locked month, non-positive amount, or invalid account. */
     public function post(int $businessId, array $data, ?User $actor = null): FinanceTransaction
     {
-        $date = $data['txn_date'] ?? now('Asia/Dhaka')->toDateString();
+        $date = DhakaTime::date($data['txn_date'] ?? null);
+        $amount = DecimalMoney::normalize($data['amount'] ?? 0, 2);
+        if (DecimalMoney::compare($amount, '0', 2) <= 0) {
+            throw new \RuntimeException(__('Amount must be greater than zero.'));
+        }
+
+        if (! empty($data['idempotency_key'])) {
+            $existing = FinanceTransaction::where('business_id', $businessId)
+                ->where('idempotency_key', (string) $data['idempotency_key'])
+                ->first();
+            if ($existing) {
+                return $existing;
+            }
+        }
+
         if ($this->monthLocked($businessId, $date)) {
             throw new \RuntimeException(__('This month is already closed - no entry can be added on this date.'));
         }
+
+        $isReversal = ! empty($data['reversal_of']);
+        $account = FinanceAccount::where('business_id', $businessId)->find((int) ($data['account_id'] ?? 0));
+        if (! $account) {
+            throw new \RuntimeException(__('Account not found for this shop.'));
+        }
+        if (! $isReversal && ! $account->active) {
+            throw new \RuntimeException(__('This account is switched off - switch it on first.'));
+        }
+
         return FinanceTransaction::create([
             'business_id' => $businessId,
-            'account_id' => $data['account_id'],
+            'account_id' => $account->id,
             'direction' => $data['direction'],
             'type' => $data['type'],
-            'amount' => round((float) $data['amount'], 2),
+            'amount' => $amount,
             'category_id' => $data['category_id'] ?? null,
             'note' => $data['note'] ?? null,
             'source' => $data['source'] ?? 'manual',
@@ -101,34 +180,93 @@ class FinanceService
         ]);
     }
 
-    /** Transfer between two accounts: two linked rows, never income/expense. */
-    public function transfer(int $businessId, int $fromId, int $toId, float $amount, ?string $note, ?User $actor = null, ?string $date = null, string $type = 'transfer'): void
-    {
-        DB::transaction(function () use ($businessId, $fromId, $toId, $amount, $note, $actor, $date, $type) {
-            $out = $this->post($businessId, ['account_id' => $fromId, 'direction' => 'out', 'type' => $type, 'amount' => $amount, 'note' => $note, 'txn_date' => $date], $actor);
-            $in = $this->post($businessId, ['account_id' => $toId, 'direction' => 'in', 'type' => $type, 'amount' => $amount, 'note' => $note, 'txn_date' => $date], $actor);
+    /** Transfer between two active accounts of the same shop: two linked rows, never income/expense. */
+    public function transfer(
+        int $businessId,
+        int $fromId,
+        int $toId,
+        float|string $amount,
+        ?string $note,
+        ?User $actor = null,
+        ?string $date = null,
+        string $type = 'transfer',
+        ?string $idempotencyKey = null,
+    ): void {
+        if ($fromId === $toId) {
+            throw new \RuntimeException(__('Transfer within the same account is not possible.'));
+        }
+        $normalized = DecimalMoney::normalize($amount, 2);
+        if (DecimalMoney::compare($normalized, '0', 2) <= 0) {
+            throw new \RuntimeException(__('Amount must be greater than zero.'));
+        }
+
+        DB::transaction(function () use ($businessId, $fromId, $toId, $normalized, $note, $actor, $date, $type, $idempotencyKey) {
+            if ($idempotencyKey !== null && $idempotencyKey !== '') {
+                $existingOut = FinanceTransaction::where('business_id', $businessId)
+                    ->where('idempotency_key', $idempotencyKey.':out')
+                    ->first();
+                if ($existingOut) {
+                    return;
+                }
+            }
+            $out = $this->post($businessId, [
+                'account_id' => $fromId, 'direction' => 'out', 'type' => $type, 'amount' => $normalized,
+                'note' => $note, 'txn_date' => $date,
+                'idempotency_key' => ($idempotencyKey !== null && $idempotencyKey !== '') ? $idempotencyKey.':out' : null,
+            ], $actor);
+            $in = $this->post($businessId, [
+                'account_id' => $toId, 'direction' => 'in', 'type' => $type, 'amount' => $normalized,
+                'note' => $note, 'txn_date' => $date,
+                'idempotency_key' => ($idempotencyKey !== null && $idempotencyKey !== '') ? $idempotencyKey.':in' : null,
+            ], $actor);
             $out->update(['transfer_pair_id' => $in->id]);
             $in->update(['transfer_pair_id' => $out->id]);
         });
     }
 
-    /** Void a transaction (and its transfer pair) by posting reversal rows dated today. */
-    public function void(FinanceTransaction $txn, ?User $actor = null): void
+    /**
+     * Void a transaction (and its same-business transfer pair) by posting reversal rows.
+     * Enforces row-level lock, month lock, system-source protection, and business-scoped pairing.
+     */
+    public function void(FinanceTransaction $txn, ?User $actor = null, bool $allowSystem = false): void
     {
-        if ($txn->voided_at || $txn->reversal_of) {
-            return;
-        }
-        DB::transaction(function () use ($txn, $actor) {
-            $targets = [$txn];
-            if ($txn->transfer_pair_id) {
-                $pair = FinanceTransaction::find($txn->transfer_pair_id);
-                if ($pair && ! $pair->voided_at) {
+        DB::transaction(function () use ($txn, $actor, $allowSystem) {
+            $biz = (int) $txn->business_id;
+            $locked = FinanceTransaction::where('business_id', $biz)
+                ->whereKey($txn->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $locked || $locked->voided_at !== null || $locked->reversal_of !== null) {
+                return;
+            }
+
+            if (! $allowSystem && $locked->source && $locked->source !== 'manual') {
+                throw new \RuntimeException(__('This entry was created by another part of the shop (payroll, purchase, courier or an order) and is locked here - change it from there.'));
+            }
+
+            if ($this->monthLocked($biz, $locked->txn_date->toDateString())) {
+                throw new \RuntimeException(__('This month is closed - it cannot be voided.'));
+            }
+
+            $targets = [$locked];
+            if ($locked->transfer_pair_id) {
+                $pair = FinanceTransaction::where('business_id', $biz)
+                    ->whereKey($locked->transfer_pair_id)
+                    ->lockForUpdate()
+                    ->first();
+                if ($pair && $pair->voided_at === null && $pair->reversal_of === null) {
+                    if ($this->monthLocked($biz, $pair->txn_date->toDateString())) {
+                        throw new \RuntimeException(__('This month is closed - it cannot be voided.'));
+                    }
                     $targets[] = $pair;
                 }
             }
+
+            $today = DhakaTime::today();
             foreach ($targets as $t) {
                 $t->update(['voided_at' => now()]);
-                $this->post($t->business_id, [
+                $this->post($biz, [
                     'account_id' => $t->account_id,
                     'direction' => $t->direction === 'in' ? 'out' : 'in',
                     'type' => $t->type,
@@ -137,23 +275,36 @@ class FinanceService
                     'note' => __('Reversal of voided entry (original entry #:id)', ['id' => $t->id]),
                     'source' => 'system',
                     'reversal_of' => $t->id,
-                    'txn_date' => now('Asia/Dhaka')->toDateString(),
+                    'idempotency_key' => 'reversal:txn:'.$t->id,
+                    'txn_date' => $today,
                 ], $actor);
             }
         });
     }
 
+    public function accountBalanceExact(FinanceAccount $account): string
+    {
+        $in = FinanceTransaction::where('account_id', $account->id)->where('direction', 'in')->sum('amount');
+        $out = FinanceTransaction::where('account_id', $account->id)->where('direction', 'out')->sum('amount');
+
+        return DecimalMoney::sub(DecimalMoney::add($account->opening_balance, $in, 2), $out, 2);
+    }
+
     public function accountBalance(FinanceAccount $account): float
     {
-        $in = (float) FinanceTransaction::where('account_id', $account->id)->where('direction', 'in')->sum('amount');
-        $out = (float) FinanceTransaction::where('account_id', $account->id)->where('direction', 'out')->sum('amount');
-        return round((float) $account->opening_balance + $in - $out, 2);
+        return (float) $this->accountBalanceExact($account);
+    }
+
+    public function totalCashExact(int $businessId): string
+    {
+        $accounts = FinanceAccount::where('business_id', $businessId)->where('active', true)->get();
+
+        return DecimalMoney::sum($accounts->map(fn (FinanceAccount $a) => $this->accountBalanceExact($a)), 2);
     }
 
     public function totalCash(int $businessId): float
     {
-        return round(FinanceAccount::where('business_id', $businessId)->where('active', true)->get()
-            ->sum(fn (FinanceAccount $a) => $this->accountBalance($a)), 2);
+        return (float) $this->totalCashExact($businessId);
     }
 
     /** Live (report) rows: not voided, not reversals. */
@@ -325,7 +476,7 @@ class FinanceService
 
             if ($amount <= 0) {
                 if ($existing) {
-                    $this->void($existing, $actor);
+                    $this->void($existing, $actor, allowSystem: true);
                 }
                 return;
             }
@@ -333,7 +484,7 @@ class FinanceService
                 return; // unchanged
             }
             if ($existing) {
-                $this->void($existing, $actor); // amount changed: reverse, then repost below
+                $this->void($existing, $actor, allowSystem: true); // amount changed: reverse, then repost below
             }
             $postKey = $family->isEmpty() ? $key : $key . '-v' . ($family->count() + 1);
             $accountId = (int) ($this->setting($businessId, 'advance_account_id', 0) ?: 0);
@@ -349,10 +500,10 @@ class FinanceService
                 'account_id' => $account->id, 'direction' => 'in', 'type' => 'advance',
                 'amount' => $amount, 'source' => 'order', 'ref_type' => 'order', 'ref_id' => $order->id,
                 'note' => __('Order :invoice - advance', ['invoice' => $order->invoice_no]),
-                'idempotency_key' => $postKey, 'txn_date' => now('Asia/Dhaka')->toDateString(),
+                'idempotency_key' => $postKey, 'txn_date' => DhakaTime::today(),
             ], $actor);
         } catch (\Throwable $e) {
-            report($e); // finance must never break an order
+            $this->recordSyncFailure($order->business_id, 'order_advance', 'order', $order->id, $e);
         }
     }
 
@@ -587,7 +738,7 @@ class FinanceService
             $amount = $received ? round($order->codAmount(), 2) : 0.0;
             if ($amount <= 0) {
                 if ($existing) {
-                    $this->void($existing, $actor); // returned / no longer delivered: the cash went back
+                    $this->void($existing, $actor, allowSystem: true); // returned / no longer delivered: the cash went back
                 }
 
                 return;
@@ -596,7 +747,7 @@ class FinanceService
                 return;
             }
             if ($existing) {
-                $this->void($existing, $actor);
+                $this->void($existing, $actor, allowSystem: true);
             }
             $account = $this->defaultCashAccount($order->business_id);
             if (! $account) {
@@ -611,18 +762,18 @@ class FinanceService
                 'amount' => $amount, 'source' => 'order', 'ref_type' => 'order', 'ref_id' => $order->id,
                 'note' => __('Order :invoice - cash received on delivery', ['invoice' => $order->invoice_no]),
                 'idempotency_key' => $family->isEmpty() ? $key : $key . '-v' . ($family->count() + 1),
-                'txn_date' => now('Asia/Dhaka')->toDateString(),
+                'txn_date' => DhakaTime::today(),
             ], $actor);
         } catch (\Throwable $e) {
-            report($e); // finance must never break an order
+            $this->recordSyncFailure($order->business_id, 'order_cod', 'order', $order->id, $e);
         }
     }
 
     /** Courier payout recorded in Delivery → mirror it into Finance (idempotent). */
     public function syncCourierPayment(\App\Models\CourierPayment $payment): void
     {
+        $businessId = (int) ($payment->business_id ?: $payment->method?->business_id);
         try {
-            $businessId = (int) ($payment->business_id ?: $payment->method?->business_id);
             if (! $businessId || (float) $payment->amount <= 0) {
                 return;
             }
@@ -643,11 +794,135 @@ class FinanceService
                 'ref_type' => 'courier_payment', 'ref_id' => $payment->id,
                 'note' => __('Courier payout - :name', ['name' => $payment->method?->name ?? '']),
                 'idempotency_key' => $key,
-                'txn_date' => $payment->date?->toDateString() ?? now('Asia/Dhaka')->toDateString(),
+                'txn_date' => $payment->date ? DhakaTime::date($payment->date) : DhakaTime::today(),
             ]);
         } catch (\Throwable $e) {
-            report($e); // finance must never break delivery
+            if ($businessId > 0) {
+                $this->recordSyncFailure($businessId, 'courier_payment', 'courier_payment', (int) $payment->id, $e);
+            } else {
+                report($e);
+            }
         }
+    }
+
+    /**
+     * P0-9: Record a non-blocking, visible, retryable finance sync failure.
+     * Masks phone numbers and strips secrets before writing to DB or logs.
+     */
+    public function recordSyncFailure(
+        int $businessId,
+        string $eventType,
+        string $referenceType,
+        int $referenceId,
+        \Throwable $e,
+    ): void {
+        $raw = $e->getMessage();
+        $reason = 'db_error';
+        if (str_contains(strtolower($raw), 'closed') || str_contains(strtolower($raw), 'lock')) {
+            $reason = 'month_locked';
+        } elseif (str_contains(strtolower($raw), 'switched off') || str_contains(strtolower($raw), 'inactive')) {
+            $reason = 'account_inactive';
+        }
+
+        // Mask any 8+ digit phone-like sequences and cap excerpt length
+        $safeExcerpt = preg_replace('/\b(?:\+?880|0)?1\d{8,10}\b/', '***MASKED***', $raw) ?? $raw;
+        $safeExcerpt = mb_substr($safeExcerpt, 0, 480);
+
+        Log::warning('finance.sync_failure', [
+            'business_id' => $businessId,
+            'event_type' => $eventType,
+            'reference_type' => $referenceType,
+            'reference_id' => $referenceId,
+            'reason' => $reason,
+            'excerpt' => $safeExcerpt,
+        ]);
+
+        if (! Schema::hasTable('finance_sync_failures')) {
+            return;
+        }
+
+        try {
+            $existing = FinanceSyncFailure::where('business_id', $businessId)
+                ->where('event_type', $eventType)
+                ->where('reference_type', $referenceType)
+                ->where('reference_id', $referenceId)
+                ->whereNull('resolved_at')
+                ->first();
+
+            if ($existing) {
+                $existing->update([
+                    'reason' => $reason,
+                    'error_excerpt' => $safeExcerpt,
+                    'attempts' => $existing->attempts + 1,
+                    'last_retried_at' => now(),
+                ]);
+            } else {
+                FinanceSyncFailure::create([
+                    'business_id' => $businessId,
+                    'event_type' => $eventType,
+                    'reference_type' => $referenceType,
+                    'reference_id' => $referenceId,
+                    'reason' => $reason,
+                    'error_excerpt' => $safeExcerpt,
+                    'attempts' => 1,
+                ]);
+            }
+        } catch (\Throwable $inner) {
+            Log::error('finance.sync_failure_persist_failed', ['error' => mb_substr($inner->getMessage(), 0, 200)]);
+        }
+    }
+
+    public function unresolvedSyncFailuresCount(int $businessId): int
+    {
+        if (! Schema::hasTable('finance_sync_failures')) {
+            return 0;
+        }
+
+        return FinanceSyncFailure::where('business_id', $businessId)->whereNull('resolved_at')->count();
+    }
+
+    /** Replay one unresolved sync failure idempotently. Returns true if resolved. */
+    public function retrySyncFailure(FinanceSyncFailure $failure): bool
+    {
+        $beforeAttempts = (int) $failure->attempts;
+        $failure->update(['last_retried_at' => now()]);
+
+        if ($failure->event_type === 'order_advance' && $failure->reference_type === 'order') {
+            $order = Order::where('business_id', $failure->business_id)->find($failure->reference_id);
+            if (! $order) {
+                $failure->update(['resolved_at' => now()]);
+
+                return true;
+            }
+            $this->syncOrderAdvance($order);
+        } elseif ($failure->event_type === 'order_cod' && $failure->reference_type === 'order') {
+            $order = Order::where('business_id', $failure->business_id)->find($failure->reference_id);
+            if (! $order) {
+                $failure->update(['resolved_at' => now()]);
+
+                return true;
+            }
+            $this->syncOrderDeliveryMoney($order);
+        } elseif ($failure->event_type === 'courier_payment' && $failure->reference_type === 'courier_payment') {
+            $payment = \App\Models\CourierPayment::where('business_id', $failure->business_id)->find($failure->reference_id);
+            if (! $payment) {
+                $failure->update(['resolved_at' => now()]);
+
+                return true;
+            }
+            $this->syncCourierPayment($payment);
+        } else {
+            return false;
+        }
+
+        $fresh = $failure->fresh();
+        if ($fresh && (int) $fresh->attempts === $beforeAttempts) {
+            $fresh->update(['resolved_at' => now()]);
+
+            return true;
+        }
+
+        return false;
     }
 
     public function raiseMismatchEvent(int $businessId, string $body): void

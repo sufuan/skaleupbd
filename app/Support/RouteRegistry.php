@@ -480,6 +480,8 @@ class RouteRegistry
         'finance.accounts' => ['shop', 'finance', 'view'],
         'finance.accounts.store' => ['shop', 'finance', 'edit'],
         'finance.accounts.update' => ['shop', 'finance', 'edit'],
+        'finance.accounts.destroy' => ['shop', 'finance', 'delete'],
+        'finance.preferences.precision' => ['shop', 'finance', 'view'],
         'finance.transactions.store' => ['shop', 'finance', 'edit'],
         'finance.transactions.void' => ['shop', 'finance', 'edit'],
         'finance.transactions.update' => ['shop', 'finance', 'edit'],

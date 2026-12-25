@@ -632,7 +632,21 @@ class PlatformController extends Controller
             }
 
             if (in_array('finance', $categories, true)) {
+                $safeDelete('daily_closings');
+                $safeDelete('finance_sync_failures');
+                $safeDelete('order_finance_snapshots');
+                $safeDelete('finance_ad_spend_snapshots');
                 $deleted['finance'] = $safeDelete('finance_transactions');
+                if (\Illuminate\Support\Facades\Schema::hasTable('finance_accounts')) {
+                    \Illuminate\Support\Facades\DB::table('finance_accounts')
+                        ->where('business_id', $bizId)
+                        ->update(['opening_balance' => 0]);
+                }
+                if (\Illuminate\Support\Facades\Schema::hasTable('settings')) {
+                    \Illuminate\Support\Facades\DB::table('settings')
+                        ->where('key', 'finance.'.$bizId.'.closed_through')
+                        ->delete();
+                }
             }
         });
 
