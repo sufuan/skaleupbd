@@ -113,7 +113,7 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 ## Step 4: Money and Data Correctness
 - [ ] 4.1 `Q3-001` Atomic invoice numbering per decision 0.1(a) + concurrency test
 - [ ] 4.2 `Q2-008` Replace direct `env()` calls outside `config/` with `config()`
-- [ ] 4.3 `Q3-002` & `Q3-003` Finance double query & SQL unsettled payouts
+- [x] 4.3 `Q3-002` & `Q3-003` Finance double query & SQL unsettled payouts (fixed in Finance Step 4.2 via `FinanceReportingService::staleUnsettledPayouts()` and single `accountsPayload()` call)
 - [ ] 4.4 `Q3-005` Write `docs/quality/AUTOPICK_CLAIM_DESIGN.md` (DEFERRED)
 - [ ] 4.5 Re-run Step 0.5 characterization tests
 - [ ] Step 4 Gate: `GATE_STEP_4.md`, tag `qa-step-4-done`

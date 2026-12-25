@@ -160,11 +160,12 @@ class FinanceController extends Controller
         $this->fin->ensureCategories($biz);
         $user = $request->user();
         $canSee = $this->fin->canSeeBalances($user);
-        $accounts = $this->accountsPayload($biz);
+        // Q3-002 fix: call accountsPayload ONCE (passing $canSee directly — never query twice!)
+        $accounts = $this->accountsPayload($biz, $canSee);
         $setupDone = count($accounts) > 0;
 
         $period = $request->query('period', 'month');
-        $today = now('Asia/Dhaka');
+        $today = DhakaTime::now();
         [$from, $to] = match ($period) {
             'today' => [$today->copy()->startOfDay(), $today->copy()->endOfDay()],
             'week' => [$today->copy()->startOfWeek(), $today->copy()->endOfDay()],
@@ -184,7 +185,7 @@ class FinanceController extends Controller
             'wizardSteps' => ['cash' => $hasCash, 'mobile' => $hasMobile, 'bank' => $hasBank],
             'canSee' => $canSee,
             'period' => $period,
-            'accounts' => $canSee ? $accounts : $this->accountsPayload($biz, false),
+            'accounts' => $accounts,
             'categories' => $this->categoriesPayload($biz),
             'recentCategoryIds' => $this->recentExpenseCategoryIds($biz),
             'courierMethods' => $this->activeCourierMethods($biz),
@@ -211,19 +212,15 @@ class FinanceController extends Controller
             return Inertia::render('Finance/Dashboard', $props);
         }
 
-        $figures = $this->fin->figures($biz, $from, $to);
+        $reporting = app(\App\Services\FinanceReportingService::class);
+        $pl = $reporting->profitAndLoss($biz, $from, $to);
+        $figures = $pl['figures'];
         $bridge = $this->fin->bridge($biz);
-        $dues = $this->fin->dues($biz);
+        $snap = $reporting->balanceSheetSnap($biz);
+        $cashPos = $reporting->cashPosition($biz);
 
-        // Weekly payout check: delivered more than STALE_PAYOUT_DAYS ago and still not fully settled.
-        $settlements = app(\App\Services\SettlementService::class);
-        $stale = Order::where('business_id', $biz)->where('status', 'Delivered')
-            ->where('is_history', false)
-            ->whereNotNull('courier_method_id')
-            ->whereRaw('COALESCE(delivered_at, updated_at) < ?', [$today->copy()->subDays(self::STALE_PAYOUT_DAYS)->setTimezone('UTC')])
-            ->get()
-            ->filter(fn (Order $o) => $settlements->settledNet($o) < $settlements->expectedNet($o) - 0.01);
-        $staleAmount = round($stale->sum(fn (Order $o) => $settlements->expectedNet($o) - $settlements->settledNet($o)), 2);
+        // Q3-003 fix: SQL-aggregated stale courier payouts (is_history=false, Dhaka time, shared constant)
+        $staleInfo = $reporting->staleUnsettledPayouts($biz, self::STALE_PAYOUT_DAYS);
 
         // Today's closing expectation for the default cash account.
         $cash = FinanceAccount::where('business_id', $biz)->where('type', 'cash')->where('active', true)->first();
@@ -233,25 +230,20 @@ class FinanceController extends Controller
                 ->whereDate('date', $today->toDateString())->first();
         }
 
-        $invVal = app(\App\Services\InventoryValuationService::class)->valuation($biz);
-
         $props += [
             'figures' => $figures,
+            'pnl' => $pl,
             'bridge' => $bridge,
             // The design prints dues and stalePayouts as plain numbers;
             // the old array shapes rendered as 0 / never showed.
-            'dues' => $dues['total'],
-            'duesCount' => $dues['count'],
-            'totalCash' => $this->fin->totalCash($biz),
-            'inventoryValue' => $invVal['total_value_float'],
-            'inventoryZeroCostCount' => $invVal['zero_cost_count'],
-            // M5 hook: what the shop owes its suppliers (was hidden until
-            // the Purchase module existed) — one figure, from M5's tables.
-            'supplierDue' => \Illuminate\Support\Facades\Schema::hasTable('purchases')
-                ? app(\App\Services\PurchaseService::class)->totalDue($biz)
-                : 0,
-            'stalePayouts' => $stale->count(),
-            'stalePayoutAmount' => $staleAmount,
+            'dues' => (float) $snap['pos_dues'],
+            'duesCount' => $snap['pos_dues_count'],
+            'totalCash' => $cashPos['total_active_float'],
+            'inventoryValue' => (float) $snap['inventory_valuation'],
+            'inventoryZeroCostCount' => $snap['inventory_zero_cost_count'],
+            'supplierDue' => (float) $snap['supplier_payables'],
+            'stalePayouts' => $staleInfo['count'],
+            'stalePayoutAmount' => $staleInfo['amount_float'],
             'cashAccount' => $cash ? ['id' => $cash->id, 'name' => $cash->name, 'balance' => $this->fin->accountBalance($cash)] : null,
             'closingToday' => $closing ? ['counted' => (float) $closing->counted, 'expected' => (float) $closing->expected, 'difference' => (float) $closing->difference, 'diff' => (float) $closing->difference] : null,
             'recent' => FinanceTransaction::where('business_id', $biz)->with(['account', 'category', 'creator'])
