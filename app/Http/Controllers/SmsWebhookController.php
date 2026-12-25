@@ -3,9 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\SmsLog;
+use App\Models\SmsOutbox;
+use App\Services\Sms\SmsWalletService;
 use App\Services\SmsService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Amar SMS delivery reports (DLR). The provider POSTs its message id and
@@ -36,27 +40,45 @@ class SmsWebhookController extends Controller
         }
 
         if ($log && $status) {
-            // Forward-only: this endpoint is unauthenticated (AmarSMS
-            // documents no DLR signature scheme in our integration), so a
-            // later report must never move a message backwards — a
-            // delivered message cannot go back to pending/failed, and a
-            // failed one cannot be resurrected. Blocked reports are kept
-            // in the app log for reconciliation and still answered 200.
+            // If a webhook secret is saved for this shop, require a valid HMAC signature (fail closed).
+            $secret = app(SmsService::class)->webhookSecret((int) $log->business_id);
+            if ($secret !== null) {
+                $raw = (string) $request->getContent();
+                $sig = (string) ($request->header('X-AmarSMS-Signature', '') ?: $request->header('X-Signature', ''));
+                $expected = hash_hmac('sha256', $raw, $secret);
+                if ($sig === '' || ! hash_equals($expected, $sig)) {
+                    Log::warning('sms webhook amarsms rejected', [
+                        'business_id' => $log->business_id,
+                        'has_message_id' => (bool) $messageId,
+                        'reason' => 'signature check failed',
+                    ]);
+
+                    return response()->json(['status' => 'error', 'error' => 'Signature verification failed'], 400);
+                }
+            }
+
+            // Forward-only: a later report must never move a message backwards.
             if ($this->dlrMovesForward($log->delivery_status, (string) $status)) {
                 $log->update([
                     'delivery_status' => (string) $status,
-                    'provider_response' => json_encode($request->all()),
+                    'provider_response' => json_encode(['status' => (string) $status, 'message_id' => (string) $messageId]),
                     'updated_at' => now(),
                 ]);
+                $this->syncOutboxAndRefund((int) $log->business_id, (string) $messageId, (string) $status);
             } else {
                 Log::info('sms dlr backward ignored', [
-                    'message_id' => (string) $messageId,
+                    'business_id' => $log->business_id,
                     'current' => $log->delivery_status,
                     'reported' => (string) $status,
                 ]);
             }
         } else {
-            Log::info('sms dlr unmatched', ['payload' => $request->all()]);
+            // Do not log raw webhook body or phone numbers (PII safety).
+            Log::info('sms dlr unmatched', [
+                'provider' => 'amarsms',
+                'has_message_id' => (bool) $messageId,
+                'status' => $status ? (string) $status : null,
+            ]);
         }
 
         return response()->json(['status' => 'success']);
@@ -130,7 +152,12 @@ class SmsWebhookController extends Controller
                 ->where('provider_message_id', $messageId)->latest('id')->first();
         }
         if (! $log) {
-            Log::info('sms webhook nishchit unmatched', ['payload' => $payload ?? $raw]);
+            // Do not log raw webhook body or PII (phone/message text).
+            Log::info('sms webhook nishchit unmatched', [
+                'provider' => 'nishchit',
+                'has_message_id' => (bool) $messageId,
+                'event' => isset($payload['event']) ? (string) $payload['event'] : null,
+            ]);
 
             return response()->json(['status' => 'success']);
         }
@@ -139,11 +166,18 @@ class SmsWebhookController extends Controller
         if ($secret === null || ! $this->nishchitSignatureValid($request, $raw, $secret)) {
             Log::warning('sms webhook nishchit rejected', [
                 'business_id' => $log->business_id,
-                'message_id' => $messageId,
+                'has_message_id' => (bool) $messageId,
                 'reason' => $secret === null ? 'no webhook secret saved for the shop' : 'signature check failed',
             ]);
 
             return response()->json(['status' => 'error', 'error' => 'Signature verification failed'], 400);
+        }
+
+        // Replay guard (10 minutes window covering the 5-minute HMAC timestamp window).
+        $sigHeader = (string) $request->header('Nishchit-Signature', '');
+        $replayHash = hash('sha256', $sigHeader . '|' . $raw);
+        if (! Cache::add("sms:wh:nishchit:{$replayHash}", 1, 600)) {
+            return response()->json(['status' => 'success', 'duplicate' => true]);
         }
 
         $reported = isset($data['delivery_status']) ? (string) $data['delivery_status'] : null;
@@ -152,14 +186,86 @@ class SmsWebhookController extends Controller
             : (isset($data['status']) ? (string) $data['status'] : null);
 
         if ($status) {
-            $log->update([
-                'delivery_status' => $status,
-                'provider_response' => $raw,
-                'updated_at' => now(),
-            ]);
+            if ($this->dlrMovesForward($log->delivery_status, $status)) {
+                $log->update([
+                    'delivery_status' => $status,
+                    'provider_response' => json_encode(['status' => $status, 'message_id' => $messageId]),
+                    'updated_at' => now(),
+                ]);
+                $this->syncOutboxAndRefund((int) $log->business_id, (string) $messageId, $status);
+            } else {
+                Log::info('sms webhook nishchit backward ignored', [
+                    'business_id' => $log->business_id,
+                    'current' => $log->delivery_status,
+                    'reported' => $status,
+                ]);
+            }
         }
 
         return response()->json(['status' => 'success']);
+    }
+
+    /**
+     * Sync DLR status onto sms_outbox and release Scalenow SMS balance on confirmed delivery failure.
+     */
+    private function syncOutboxAndRefund(int $biz, string $messageId, string $status): void
+    {
+        if ($messageId === '' || ! Schema::hasTable('sms_outbox')) {
+            return;
+        }
+        $outbox = SmsOutbox::where('business_id', $biz)
+            ->where('provider_message_id', $messageId)
+            ->latest('id')
+            ->first();
+        if (! $outbox) {
+            return;
+        }
+        if (! $this->dlrMovesForward($outbox->delivery_status, $status)) {
+            return;
+        }
+
+        [, $class] = $this->dlrRank($status);
+        $updates = ['delivery_status' => $status];
+
+        if ($class === 'failed' && $outbox->status !== 'failed') {
+            $refundPaisa = (int) ($outbox->mode === 'platform' ? ($outbox->cost_paisa ?: $outbox->parts * $outbox->rate_paisa) : 0);
+            $updates['status'] = 'failed';
+            $updates['error_code'] = 'DLR: ' . mb_substr($status, 0, 120);
+            $updates['cost_paisa'] = 0;
+            $outbox->update($updates);
+
+            if ($refundPaisa > 0) {
+                $wallet = app(SmsWalletService::class);
+                $wasCaptured = \App\Models\SmsWalletLedger::where('business_id', $biz)
+                    ->where('type', 'capture')
+                    ->where('reference_type', 'outbox')
+                    ->where('reference_id', (string) $outbox->id)
+                    ->exists();
+                if ($wasCaptured) {
+                    $wallet->refund(
+                        $biz,
+                        $refundPaisa,
+                        'outbox',
+                        $outbox->id,
+                        "refund:dlr:outbox:{$outbox->id}",
+                        "Refunded confirmed DLR failure ({$status})",
+                    );
+                } else {
+                    $wallet->release(
+                        $biz,
+                        $refundPaisa,
+                        'outbox',
+                        $outbox->id,
+                        "release:dlr:outbox:{$outbox->id}",
+                        "Released confirmed DLR failure ({$status})",
+                    );
+                }
+            }
+
+            return;
+        }
+
+        $outbox->update($updates);
     }
 
     /** The documented scheme: v1 = HMAC-SHA256(secret, "{t}.{rawBody}"), t within five minutes. */

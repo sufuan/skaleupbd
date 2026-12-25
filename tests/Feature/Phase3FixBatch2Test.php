@@ -325,8 +325,10 @@ class Phase3FixBatch2Test extends TestCase
     {
         $biz = Business::create(['name' => 'Phase3b Fresh', 'public_id' => 'phase3b-fresh-' . uniqid(), 'status' => 'approved']);
 
-        // No SMS balance, no gateway key: the send must come back as a
-        // recorded refusal, exactly as the sim's sms_logs rows showed.
+        // Scalenow SMS mode with configured rate and zero wallet balance:
+        // the send must come back as a recorded refusal (never an exception).
+        app(\App\Services\PlatformDynamicSettings::class)->save('sms_otp', ['rate_paisa' => 50, 'mode' => 'demo']);
+        \App\Models\SmsSetting::updateOrCreate(['business_id' => $biz->id], ['mode' => 'platform']);
         $log = app(SmsService::class)->send($biz->id, '01712345678', 'Your order has shipped', [
             'type' => 'automation', 'key' => 'shipped', 'label' => 'Order shipped', 'ref' => 'OB999',
         ]);

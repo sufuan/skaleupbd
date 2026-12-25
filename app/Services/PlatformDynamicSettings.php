@@ -99,6 +99,8 @@ class PlatformDynamicSettings
                 'otp_expiry_minutes' => 10,
                 'max_otp_per_hour' => 5,
                 'admin_alert_phone' => '',
+                // Scalenow SMS per-part price in integer paisa. 0 = not set: Scalenow SMS cannot be bought or used.
+                'rate_paisa' => 0,
             ],
             'courier_platform' => [
                 // The courier types the platform ships drivers for

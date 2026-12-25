@@ -197,9 +197,9 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/order-archive', [SettingsController::class, 'updateOrderArchive'])->name('settings.orderArchive');
     Route::post('/settings/inventory', [SettingsController::class, 'updateInventory'])->name('settings.inventory');
     Route::post('/settings/finance', [SettingsController::class, 'updateFinance'])->name('settings.finance');
-    Route::post('/settings/marketing-sms', [SettingsController::class, 'updateMarketingSms'])->name('settings.marketingSms');
-    Route::post('/settings/sms-check', [SettingsController::class, 'checkSmsConnection'])->name('settings.smsCheck');
-    Route::post('/settings/sms-test', [SettingsController::class, 'sendTestSms'])->name('settings.smsTest');
+    Route::post('/settings/marketing-sms', [SettingsController::class, 'updateMarketingSms'])->middleware('throttle:20,1')->name('settings.marketingSms');
+    Route::post('/settings/sms-check', [SettingsController::class, 'checkSmsConnection'])->middleware('throttle:20,1')->name('settings.smsCheck');
+    Route::post('/settings/sms-test', [SettingsController::class, 'sendTestSms'])->middleware('throttle:10,1')->name('settings.smsTest');
     Route::post('/settings/payment-gateway', [\App\Http\Controllers\PaymentGatewayController::class, 'updateSeller'])->name('settings.paymentGateway');
     Route::post('/settings/payment-gateway/platform', [\App\Http\Controllers\PaymentGatewayController::class, 'updatePlatform'])->name('settings.paymentGateway.platform');
     Route::post('/settings/courier-methods', [SettingsController::class, 'addCourierMethod'])->name('settings.courierMethods');
@@ -219,8 +219,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/pos', [\App\Http\Controllers\PosController::class, 'store'])->name('pos.store');
     Route::get('/pos/customer', [\App\Http\Controllers\PosController::class, 'customer'])->name('pos.customer');
     Route::get('/pos/lookup', [\App\Http\Controllers\PosController::class, 'lookup'])->name('pos.lookup');
-    Route::post('/pos/orders/due-sms/bulk', [\App\Http\Controllers\PosController::class, 'sendBulkDueSms'])->name('pos.orders.dueSmsBulk');
-    Route::post('/pos/orders/{order}/due-sms', [\App\Http\Controllers\PosController::class, 'sendDueSms'])->name('pos.orders.dueSms');
+    Route::post('/pos/orders/due-sms/bulk', [\App\Http\Controllers\PosController::class, 'sendBulkDueSms'])->middleware('throttle:10,1')->name('pos.orders.dueSmsBulk');
+    Route::post('/pos/orders/{order}/due-sms', [\App\Http\Controllers\PosController::class, 'sendDueSms'])->middleware('throttle:30,1')->name('pos.orders.dueSms');
     Route::post('/pos/orders/{order}/payments', [\App\Http\Controllers\PosController::class, 'collectDue'])->name('pos.orders.payments');
     Route::post('/pos/orders/{order}/return', [\App\Http\Controllers\PosController::class, 'returnSale'])->name('pos.orders.return');
     Route::get('/orders/autocall', [OrderToolsController::class, 'autocall'])->name('orders.autocall');
@@ -278,7 +278,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::patch('/orders/{order}/items/{item}', [OrderController::class, 'updateItem'])->name('orders.items.update');
     Route::delete('/orders/{order}/items/{item}', [OrderController::class, 'destroyItem'])->name('orders.items.destroy');
     Route::post('/orders/{order}/approve', [OrderController::class, 'approve'])->name('orders.approve');
-    Route::post('/orders/{order}/sms', [OrderController::class, 'sendSms'])->name('orders.sms');
+    Route::post('/orders/{order}/sms', [OrderController::class, 'sendSms'])->middleware('throttle:30,1')->name('orders.sms');
     Route::post('/orders/{order}/block', [OrderController::class, 'block'])->name('orders.block');
     Route::post('/orders/{order}/refund-advance', [OrderController::class, 'refundAdvance'])->name('orders.refundAdvance');
     Route::post('/orders/{order}/archive', [OrderController::class, 'archive'])->name('orders.archive');
@@ -433,7 +433,11 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::patch('/marketing/templates/{template}', [\App\Http\Controllers\MarketingController::class, 'updateTemplate'])->name('marketing.templates.update');
     Route::delete('/marketing/templates/{template}', [\App\Http\Controllers\MarketingController::class, 'deleteTemplate'])->name('marketing.templates.delete');
     Route::get('/marketing/sms', [\App\Http\Controllers\MarketingController::class, 'sms'])->name('marketing.sms');
-    Route::post('/marketing/sms/send', [\App\Http\Controllers\MarketingController::class, 'sendCampaign'])->name('marketing.sms.send');
+    Route::post('/marketing/sms/estimate', [\App\Http\Controllers\MarketingController::class, 'estimate'])->middleware('throttle:60,1')->name('marketing.sms.estimate');
+    Route::post('/marketing/sms/send', [\App\Http\Controllers\MarketingController::class, 'sendCampaign'])->middleware('throttle:20,1')->name('marketing.sms.send');
+    Route::post('/marketing/campaigns/{campaign}/pause', [\App\Http\Controllers\MarketingController::class, 'pauseCampaign'])->middleware('throttle:30,1')->name('marketing.campaigns.pause');
+    Route::post('/marketing/campaigns/{campaign}/resume', [\App\Http\Controllers\MarketingController::class, 'resumeCampaign'])->middleware('throttle:30,1')->name('marketing.campaigns.resume');
+    Route::post('/marketing/campaigns/{campaign}/cancel', [\App\Http\Controllers\MarketingController::class, 'cancelCampaign'])->middleware('throttle:30,1')->name('marketing.campaigns.cancel');
     Route::get('/marketing/report', [\App\Http\Controllers\MarketingController::class, 'report'])->name('marketing.report');
     Route::post('/marketing/report/window', [\App\Http\Controllers\MarketingController::class, 'saveWindow'])->name('marketing.report.window');
     // Sales Growth (বিক্রি বাড়ান) — stage funnel + today's action tasks.
@@ -587,6 +591,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/sellers/{business}/refund-first-purchase', [\App\Http\Controllers\PlatformController::class, 'refundFirstPurchase'])->name('platform.seller.refund');
     Route::post('/admin/sellers/{business}/payments', [\App\Http\Controllers\PlatformController::class, 'storePayment'])->name('platform.seller.payment');
     Route::post('/admin/sellers/{business}/points', [\App\Http\Controllers\PlatformController::class, 'addPoints'])->name('platform.seller.points');
+    Route::post('/admin/sellers/{business}/sms-credit', [\App\Http\Controllers\PlatformController::class, 'creditSmsWallet'])->middleware('throttle:30,1')->name('platform.seller.smsCredit');
     Route::post('/admin/sellers/{business}/view', [\App\Http\Controllers\ViewAsController::class, 'enter'])->name('platform.viewAs.enter');
     Route::post('/admin/view-as/exit', [\App\Http\Controllers\ViewAsController::class, 'exit'])->name('platform.viewAs.exit');
     Route::post('/admin/sellers/{business}/approve', [\App\Http\Controllers\PlatformController::class, 'approveSeller'])->name('platform.seller.approve');
@@ -869,7 +874,7 @@ Route::post('/api/webhooks/paperfly/dm/{method}', [WebhookController::class, 'pa
 Route::post('/api/webhooks/redx/dm/{method}', [WebhookController::class, 'redx'])->middleware('throttle:120,1')->name('api.webhooks.redx');
 Route::post('/api/webhooks/ecourier/dm/{method}', [WebhookController::class, 'ecourier'])->middleware('throttle:120,1')->name('api.webhooks.ecourier');
 Route::post('/api/webhooks/sms/amarsms', [\App\Http\Controllers\SmsWebhookController::class, 'amarsms'])->middleware('throttle:60,1')->name('api.webhooks.sms.amarsms');
-Route::post('/api/webhooks/sms/nishchit', [\App\Http\Controllers\SmsWebhookController::class, 'nishchit'])->name('api.webhooks.sms.nishchit');
+Route::post('/api/webhooks/sms/nishchit', [\App\Http\Controllers\SmsWebhookController::class, 'nishchit'])->middleware('throttle:60,1')->name('api.webhooks.sms.nishchit');
 // Call Center engine: the VPS bridge talks to exactly these three
 // endpoints, guarded by the shared-secret middleware (fail closed:
 // while no bridge secret is configured, every one answers 401).

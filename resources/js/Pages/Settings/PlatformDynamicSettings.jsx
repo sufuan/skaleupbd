@@ -658,7 +658,7 @@ export function PlatformLandingStudio({ platformDynamic, packagesData, onGo }) {
                             </div>
                         ))}
                         {syncedPricing.length === 0 && (
-                            <div className="sm mut">{t('No active packages yet — turn on at least one package.')}</div>
+                            <div className="sm mut">{t('No active packages yet - turn on at least one package.')}</div>
                         )}
                     </div>
                 </div>
@@ -679,6 +679,7 @@ export function PlatformServicesSettings({ platformDynamic }) {
     const smsForm = useForm({
         ...DEFAULT_PLATFORM_DYNAMIC.sms_otp,
         ...(dyn.sms_otp || {}),
+        rate_bdt: Number(dyn.sms_otp?.rate_paisa ?? 0) > 0 ? (Number(dyn.sms_otp.rate_paisa) / 100).toFixed(2) : '',
         api_key: '',
     });
     const courierForm = useForm({
@@ -744,8 +745,21 @@ export function PlatformServicesSettings({ platformDynamic }) {
                         <select className="inp" value={smsForm.data.provider} onChange={(e) => smsForm.setData('provider', e.target.value)}>
                             <option value="nishchit">Nishchit</option>
                             <option value="amarsms">Amar SMS</option>
-                            <option value="sslwireless">SSL Wireless</option>
                         </select>
+                    </div>
+                    <div className="frow">
+                        <label className="fl">{t('Scalenow SMS Price per Part (BDT)')}</label>
+                        <input
+                            className="inp"
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.01"
+                            value={smsForm.data.rate_bdt}
+                            onChange={(e) => smsForm.setData('rate_bdt', e.target.value)}
+                            placeholder="0.00 (disabled until set)"
+                        />
+                        <div className="sm mut mt8">{t('Leave empty or 0 to keep Scalenow SMS disabled for sellers.')}</div>
                     </div>
                     <div className="frow">
                         <label className="fl">{t('Mode')}</label>

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { confirmDialog } from '@/lib/confirm';
 import AppLayout from '@/Layouts/AppLayout';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { fmt, fmtNum } from './parts';
 import { t } from '@/lib/i18n';
 import { calculateSmsMetrics } from '@/lib/step10Modules';
@@ -180,11 +181,14 @@ export default function Automation({ flows = [], templates = [], strip = {} }) {
                                 : t('Ready-made texts - Automation and campaigns send these very texts. Change it in one place and it changes everywhere.')}
                         </p>
                     </div>
-                    {tab === 'templates' && (
-                        <button type="button" className="sn-btn sn-btn-primary" onClick={openNew}>
-                            <Plus size={15} strokeWidth={2.2} /> {t('New Template')}
-                        </button>
-                    )}
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label={t('SMS Settings')} />
+                        {tab === 'templates' && (
+                            <button type="button" className="sn-btn sn-btn-primary" onClick={openNew}>
+                                <Plus size={15} strokeWidth={2.2} /> {t('New Template')}
+                            </button>
+                        )}
+                    </div>
                 </div>
 
                 <div className="hrm-tabs" role="tablist">

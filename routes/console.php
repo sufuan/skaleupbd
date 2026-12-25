@@ -11,9 +11,10 @@ Schedule::command('workinbox:run')->everyFiveMinutes();
 Schedule::command('pricing:expire-cycles')->daily();
 Schedule::command('storefront:lapse-sweep')->daily()->withoutOverlapping(10);
 Schedule::command('orders:auto-archive')->daily()->withoutOverlapping();
-Schedule::command('growth:rollup')->everyFifteenMinutes();
-Schedule::command('growth:tasks')->hourly();
-Schedule::command('growth:reconcile')->daily();
+Schedule::command('growth:rollup')->everyFifteenMinutes()->withoutOverlapping(10);
+Schedule::command('growth:tasks')->hourly()->withoutOverlapping(10);
+Schedule::command('growth:reconcile')->daily()->withoutOverlapping(10);
+Schedule::command('marketing:run')->everyFiveMinutes()->withoutOverlapping(10);
 // Website integrations: retry outbound webhook deliveries, process
 // parked WooCommerce inbound events, reconcile WooCommerce state.
 // (The zip's integrations:prune-webhook-log line is intentionally not

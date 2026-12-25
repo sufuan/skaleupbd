@@ -102,7 +102,8 @@ class SettingsCrudTest extends TestCase {
    'provider'=>'amarsms','mode'=>'demo','sender_id'=>'RUPOSHI','api_key'=>'','webhook_secret'=>''])->assertSessionHas('success');
   $this->assertTrue($this->props($u)['m2']['marketing_sms']['has_key'],'blank keeps key');
   $this->actingAs($u)->post('/settings/marketing-sms',['rate'=>-1,'cap_day'=>2,'cap_week'=>5,'provider'=>'x','mode'=>'demo'])
-   ->assertSessionHasErrors(['rate','provider']);
+   ->assertSessionHasErrors(['provider']);
+  $this->assertSame(0.0, app(\App\Services\SmsService::class)->rate($b->id), 'seller cannot override admin SMS rate');
   $this->actingAs($u)->post('/settings/sms-test',['phone'=>'01712345678','message'=>'Scalenow Bd test SMS'])->assertSessionHas('success');
   $this->assertDatabaseHas('sms_logs',['business_id'=>$b->id,'source_type'=>'test']);
   [$b2,$u2]=$this->shop();

@@ -96,10 +96,11 @@ class PlatformSettingsController extends Controller
     public function smsOtp(Request $request): RedirectResponse|JsonResponse
     {
         $data = $this->validated($request, [
-            'provider' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'provider' => ['sometimes', 'nullable', 'string', 'in:nishchit,amarsms'],
             'sender_id' => ['sometimes', 'nullable', 'string', 'max:60'],
             'mode' => ['sometimes', 'nullable', 'string', 'max:30'],
             'api_key' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'rate_bdt' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
             'otp_length' => ['sometimes', 'integer', 'min:4', 'max:10'],
             'otp_expiry_minutes' => ['sometimes', 'integer', 'min:1', 'max:120'],
             'max_otp_per_hour' => ['sometimes', 'integer', 'min:1', 'max:100'],
@@ -111,6 +112,11 @@ class PlatformSettingsController extends Controller
         // again without wiping it.
         $key = trim((string) ($data['api_key'] ?? ''));
         unset($data['api_key']);
+        if (array_key_exists('rate_bdt', $data)) {
+            // Scalenow SMS per-part price: Admin only, stored as integer paisa (0 = Scalenow SMS disabled).
+            $data['rate_paisa'] = (int) round(((float) ($data['rate_bdt'] ?? 0)) * 100);
+            unset($data['rate_bdt']);
+        }
         if ($key !== '') {
             $data = array_merge($data, PlatformDynamicSettings::encryptApiKey($key));
         }

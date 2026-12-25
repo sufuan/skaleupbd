@@ -7,13 +7,17 @@ import SmartSecretInput from '@/Components/SmartSecretInput';
 
 export default function SmsOtpPanel({ ms }) {
     const isPlatform = Boolean(usePage().props?.isPlatform);
+    const rateConfigured = Boolean(ms?.platform_rate_configured);
+    const platformRateBdt = Number(ms?.platform_rate_paisa ?? 0) / 100;
+    const initialMode = ms?.channel_mode === 'platform' ? 'platform' : 'own';
+
     const blank = {
-        rate: ms?.rate ?? 1.5,
+        channel_mode: initialMode,
         cap_day: ms?.cap_day ?? 1,
         cap_week: ms?.cap_week ?? 3,
         add_balance: '',
-        provider: ms?.provider ?? 'nishchit',
-        mode: ms?.mode ?? 'demo',
+        provider: ms?.provider || 'nishchit',
+        mode: ms?.mode === 'live' ? 'live' : 'demo',
         sender_id: ms?.sender_id ?? '',
         api_key: '',
         webhook_secret: '',
@@ -22,8 +26,9 @@ export default function SmsOtpPanel({ ms }) {
     useEffect(() => {
         form.setData(blank);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [ms?.rate, ms?.cap_day, ms?.cap_week, ms?.provider, ms?.mode, ms?.sender_id, ms?.balance]);
+    }, [ms?.channel_mode, ms?.cap_day, ms?.cap_week, ms?.provider, ms?.mode, ms?.sender_id, ms?.balance, ms?.platform_rate_paisa]);
 
+    const isScalenowMode = form.data.channel_mode === 'platform';
     const [check, setCheck] = useState(null);
     const runCheck = async () => {
         setCheck({ busy: true });
@@ -45,15 +50,15 @@ export default function SmsOtpPanel({ ms }) {
     };
 
     const test = useForm({ phone: '', message: 'Scalenow Bd test SMS' });
-    const isConnected = check && !check.busy ? Boolean(check.ok) : Boolean(ms?.has_key);
+    const isConnected = !isScalenowMode && (check && !check.busy ? Boolean(check.ok) : Boolean(ms?.has_key));
+    const walletSummary = ms?.wallet_summary || null;
 
     return (
         <div>
-            {/* Brand-Accented Live SMS Overview Strip */}
             <div className="setx-quick-strip" style={{ marginBottom: 18 }}>
                 <div className="setx-quick-tile q-teal is-static">
                     <span className="setx-quick-tile-top">
-                        <b>{t('SMS Balance')}</b>
+                        <b>{t('Scalenow SMS Wallet')}</b>
                         <span className="setx-quick-badge"><Wallet size={14} aria-hidden="true" /></span>
                     </span>
                     <span className="setx-quick-val">
@@ -62,22 +67,26 @@ export default function SmsOtpPanel({ ms }) {
                 </div>
                 <div className="setx-quick-tile q-wa is-static">
                     <span className="setx-quick-tile-top">
-                        <b>{t('SMS Provider')}</b>
+                        <b>{t('Active SMS Mode')}</b>
                         <span className="setx-quick-badge">
-                            {isConnected ? <CheckCircle2 size={14} aria-hidden="true" /> : <MessageSquareText size={14} aria-hidden="true" />}
+                            {isScalenowMode || isConnected ? <CheckCircle2 size={14} aria-hidden="true" /> : <MessageSquareText size={14} aria-hidden="true" />}
                         </span>
                     </span>
-                    <span className={`setx-quick-state ${isConnected ? 'is-ok' : ''}`}>
-                        {form.data.provider === 'amarsms' ? 'Amar SMS' : 'Nishchit'} · {form.data.mode === 'live' ? t('Live') : t('Demo')}
+                    <span className={`setx-quick-state ${isScalenowMode || isConnected ? 'is-ok' : ''}`}>
+                        {isScalenowMode
+                            ? t('Scalenow SMS')
+                            : `${form.data.provider === 'amarsms' ? 'Amar SMS' : 'Nishchit'} · ${form.data.mode === 'live' ? t('Live') : t('Demo')}`}
                     </span>
                 </div>
                 <div className="setx-quick-tile q-amber is-static">
                     <span className="setx-quick-tile-top">
-                        <b>{t('Rate per SMS')}</b>
+                        <b>{t('Rate per SMS part')}</b>
                         <span className="setx-quick-badge">৳</span>
                     </span>
                     <span className="setx-quick-val">
-                        ৳{toLocaleDigits(String(ms?.rate ?? 1.5))}
+                        {isScalenowMode
+                            ? (rateConfigured ? `৳${toLocaleDigits(platformRateBdt.toFixed(2))}` : t('Not set'))
+                            : t('Own bill')}
                     </span>
                 </div>
                 <Link href="/marketing/sms" className="setx-quick-tile q-px" style={{ textDecoration: 'none' }}>
@@ -104,23 +113,25 @@ export default function SmsOtpPanel({ ms }) {
                     <div>
                         <h3 style={{ margin: 0 }}>{t('SMS & OTP Gateway')}</h3>
                         <div className="card-sub" style={{ marginBottom: 0 }}>
-                            {t('Connect your SMS provider for order notifications, OTP verification, and marketing SMS. Messaging channels (Messenger, WhatsApp) stay separate.')}
+                            {t('Choose between your own SMS provider account or Scalenow SMS prepaid balance. Messaging channels (Messenger, WhatsApp) stay separate.')}
                         </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {check && !check.busy ? (
-                            check.ok ? <span className="pill green">{t('Connected')}</span> : <span className="pill red">{t('Not connected')}</span>
-                        ) : ms?.has_key ? (
-                            <span className="pill green">{t('Connected')}</span>
-                        ) : null}
-                        <button type="button" className="btn" disabled={check?.busy} onClick={runCheck}>
-                            <PlugZap size={14} aria-hidden="true" />
-                            <span>{check?.busy ? t('Checking...') : t('Check connection')}</span>
-                        </button>
-                    </div>
+                    {!isScalenowMode && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            {check && !check.busy ? (
+                                check.ok ? <span className="pill green">{t('Connected')}</span> : <span className="pill red">{t('Not connected')}</span>
+                            ) : ms?.has_key ? (
+                                <span className="pill green">{t('Connected')}</span>
+                            ) : null}
+                            <button type="button" className="btn" disabled={check?.busy} onClick={runCheck}>
+                                <PlugZap size={14} aria-hidden="true" />
+                                <span>{check?.busy ? t('Checking...') : t('Check connection')}</span>
+                            </button>
+                        </div>
+                    )}
                 </div>
 
-                {check && !check.busy && (
+                {!isScalenowMode && check && !check.busy && (
                     <div
                         className="sm"
                         style={{
@@ -139,54 +150,108 @@ export default function SmsOtpPanel({ ms }) {
                 )}
 
                 <div className="setx-form2" style={{ marginTop: 16 }}>
-                    <div className="frow">
-                        <label className="fl">{t('SMS provider')}</label>
-                        <select className="inp" value={form.data.provider} onChange={(e) => form.setData('provider', e.target.value)}>
-                            <option value="nishchit">Nishchit</option>
-                            <option value="amarsms">Amar SMS</option>
-                        </select>
+                    <div className="frow" style={{ gridColumn: '1 / -1' }}>
+                        <label className="fl">{t('Sending mode')}</label>
+                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                className={`btn ${!isScalenowMode ? 'pri' : ''}`}
+                                onClick={() => form.setData('channel_mode', 'own')}
+                            >
+                                {t('Own Provider')}
+                            </button>
+                            <button
+                                type="button"
+                                className={`btn ${isScalenowMode ? 'pri' : ''}`}
+                                disabled={!rateConfigured && initialMode !== 'platform'}
+                                onClick={() => form.setData('channel_mode', 'platform')}
+                            >
+                                {t('Scalenow SMS')}
+                            </button>
+                        </div>
+                        {!rateConfigured && (
+                            <div className="sm" style={{ color: '#B45309', marginTop: 6 }}>
+                                {t('Admin price not set. Scalenow SMS is currently disabled - use Own Provider for now.')}
+                            </div>
+                        )}
+                        {isScalenowMode && rateConfigured && (
+                            <div className="sm mut" style={{ marginTop: 6 }}>
+                                {t('Price per SMS part (set by Admin):')} <b>৳{toLocaleDigits(platformRateBdt.toFixed(2))}</b>. {t('Failed SMS and cancelled queues refund automatically.')}
+                            </div>
+                        )}
                     </div>
-                    <div className="frow">
-                        <label className="fl">{t('Mode')}</label>
-                        <select className="inp" value={form.data.mode} onChange={(e) => form.setData('mode', e.target.value)}>
-                            <option value="demo">{t('Demo - logged only, no real SMS sent')}</option>
-                            <option value="live">{t('Live - real SMS via your provider')}</option>
-                        </select>
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Sender ID (masking name)')}</label>
-                        <input className="inp" value={form.data.sender_id} onChange={(e) => form.setData('sender_id', e.target.value)} placeholder="SCALENOW" />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('API key')}</label>
-                        <SmartSecretInput
-                            value={form.data.api_key}
-                            onChange={(v) => form.setData('api_key', v)}
-                            saved={Boolean(ms?.has_key)}
-                            last4={ms?.api_key_last4 || null}
-                            placeholder={t('Paste provider API key')}
-                        />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Webhook secret')}</label>
-                        <SmartSecretInput
-                            value={form.data.webhook_secret}
-                            onChange={(v) => form.setData('webhook_secret', v)}
-                            saved={Boolean(ms?.has_webhook_secret)}
-                            last4={ms?.webhook_secret_last4 || null}
-                            placeholder={t('Optional delivery webhook secret')}
-                        />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Rate per SMS part (৳)')}</label>
-                        <input className="inp" type="number" min="0" step="any" value={form.data.rate} onChange={(e) => form.setData('rate', e.target.value)} />
-                    </div>
+
+                    {isScalenowMode ? (
+                        <div className="frow" style={{ gridColumn: '1 / -1' }}>
+                            <div
+                                className="sm"
+                                style={{
+                                    padding: '12px 14px',
+                                    borderRadius: 10,
+                                    border: '1px solid #E5E7EB',
+                                    background: '#F9FAFB',
+                                    color: '#374151',
+                                }}
+                            >
+                                <b>{t('Managed by Scalenow Bd')}</b>: {t('Messages are sent through Scalenow SMS and charged only from your prepaid SMS wallet balance.')}
+                                {walletSummary && Number(walletSummary.active_reserve_paisa || 0) > 0 && (
+                                    <div style={{ marginTop: 6 }}>
+                                        {t('Currently reserved for queued sends')}: <b>৳{toLocaleDigits((Number(walletSummary.active_reserve_paisa) / 100).toFixed(2))}</b>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="frow">
+                                <label className="fl">{t('SMS provider')}</label>
+                                <select className="inp" value={form.data.provider} onChange={(e) => form.setData('provider', e.target.value)}>
+                                    <option value="nishchit">Nishchit</option>
+                                    <option value="amarsms">Amar SMS</option>
+                                </select>
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Mode')}</label>
+                                <select className="inp" value={form.data.mode} onChange={(e) => form.setData('mode', e.target.value)}>
+                                    <option value="demo">{t('Demo - logged only, no real SMS sent')}</option>
+                                    <option value="live">{t('Live - real SMS via your provider')}</option>
+                                </select>
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Sender ID (masking name)')}</label>
+                                <input className="inp" value={form.data.sender_id} onChange={(e) => form.setData('sender_id', e.target.value)} placeholder="SCALENOW" />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('API key')}</label>
+                                <SmartSecretInput
+                                    value={form.data.api_key}
+                                    onChange={(v) => form.setData('api_key', v)}
+                                    saved={Boolean(ms?.has_key)}
+                                    last4={ms?.api_key_last4 || null}
+                                    placeholder={t('Paste provider API key')}
+                                />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Webhook secret')}</label>
+                                <SmartSecretInput
+                                    value={form.data.webhook_secret}
+                                    onChange={(v) => form.setData('webhook_secret', v)}
+                                    saved={Boolean(ms?.has_webhook_secret)}
+                                    last4={ms?.webhook_secret_last4 || null}
+                                    placeholder={t('Optional delivery webhook secret')}
+                                />
+                            </div>
+                        </>
+                    )}
+
                     {isPlatform && (
                         <div className="frow">
-                            <label className="fl">{t('Add Prepaid Balance (৳)')}</label>
+                            <label className="fl">{t('Add Scalenow SMS Balance (৳)')}</label>
                             <input className="inp" type="number" min="0" step="any" value={form.data.add_balance} onChange={(e) => form.setData('add_balance', e.target.value)} placeholder="0" />
+                            <div className="sm mut mt8">{t('Platform Admin only. Recorded in immutable ledger and audit log.')}</div>
                         </div>
                     )}
+
                     <div className="frow">
                         <label className="fl">{t('Marketing SMS frequency cap')}</label>
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -212,7 +277,9 @@ export default function SmsOtpPanel({ ms }) {
             >
                 <h3>{t('Send test SMS')}</h3>
                 <div className="card-sub">
-                    {t('Verify your SMS setup right away. Demo mode logs only; Live mode sends a real SMS via your connected provider.')}
+                    {isScalenowMode
+                        ? t('Verify delivery through Scalenow SMS.')
+                        : t('Verify your SMS setup right away. Demo mode logs only; Live mode sends a real SMS via your connected provider.')}
                 </div>
                 <div className="setx-form2">
                     <div className="frow">

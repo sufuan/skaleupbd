@@ -509,6 +509,34 @@ class PlatformController extends Controller
         return back()->with('success', __('Points added'));
     }
 
+    /**
+     * Platform Admin only: credit a seller's prepaid "Scalenow SMS" wallet
+     * through the immutable integer-paisa ledger (audit logged).
+     */
+    public function creditSmsWallet(Request $request, Business $business): RedirectResponse
+    {
+        abort_unless((bool) ($request->user()?->is_platform_admin), 403);
+
+        $data = $request->validate([
+            'amount_bdt' => ['required', 'numeric', 'min:1', 'max:1000000'],
+            'note' => ['required', 'string', 'max:200'],
+        ]);
+
+        $amountPaisa = (int) round(((float) $data['amount_bdt']) * 100);
+        if ($amountPaisa <= 0) {
+            return back()->with('error', __('Credit amount must be greater than zero.'));
+        }
+
+        app(\App\Services\Sms\SmsWalletService::class)->credit(
+            (int) $business->id,
+            $amountPaisa,
+            $data['note'],
+            $request->user(),
+        );
+
+        return back()->with('success', __('SMS wallet credited'));
+    }
+
     public function updateSeller(Request $request, Business $business): RedirectResponse
     {
         $data = $request->validate([

@@ -475,8 +475,9 @@ class SettingsController extends Controller
                     'facebook' => $fbOn, 'whatsapp' => $waOn, 'instagram' => $igOn,
                     'tiktok' => $tiktokOn,
                     'sms_has_key' => (bool) $this->settings->get('marketing.' . $biz . '.sms_api_key_enc'),
+                    'sms_channel_mode' => app(\App\Services\SmsService::class)->channelMode($biz),
                     'sms_mode' => (string) $this->settings->get('marketing.' . $biz . '.sms_mode', 'demo'),
-                    'sms_balance' => (float) $this->settings->get('marketing.' . $biz . '.sms_balance', 0),
+                    'sms_balance' => app(\App\Services\SmsService::class)->balance($biz),
                     'gateway' => $gatewayOn,
                     'api_key' => $apiKey !== null,
                     'ads_meta' => (bool) ($adsConnectionsPayload['meta']['connected'] ?? false),
@@ -496,32 +497,37 @@ class SettingsController extends Controller
                     'accounts' => \App\Models\FinanceAccount::where('business_id', $biz)->where('active', true)
                         ->orderBy('id')->get(['id', 'name'])->map(fn ($a) => ['id' => $a->id, 'name' => $a->name])->all(),
                 ],
-                'marketing_sms' => [
-                    'rate' => (float) $this->settings->get('marketing.' . $biz . '.sms_rate', 1.50),
-                    'cap_day' => (int) $this->settings->get('marketing.' . $biz . '.cap_day', 1),
-                    'cap_week' => (int) $this->settings->get('marketing.' . $biz . '.cap_week', 3),
-                    'balance' => (float) $this->settings->get('marketing.' . $biz . '.sms_balance', 0),
-                    // Per-seller provider account (the key itself is never sent).
-                    'provider' => (string) $this->settings->get('marketing.' . $biz . '.sms_provider', 'nishchit'),
-                    'mode' => (string) $this->settings->get('marketing.' . $biz . '.sms_mode', 'demo'),
-                    'sender_id' => (string) $this->settings->get('marketing.' . $biz . '.sms_sender_id', ''),
-                    // Only the seller's OWN key counts — the platform's
-                    // legacy global key is not the seller's configuration.
-                    'has_key' => (bool) $this->settings->get('marketing.' . $biz . '.sms_api_key_enc'),
-                    'api_key_last4' => (function () use ($biz) {
-                        $enc = (string) $this->settings->get('marketing.' . $biz . '.sms_api_key_enc', '');
-                        if ($enc === '') return null;
-                        $plain = (string) rescue(fn () => \Illuminate\Support\Facades\Crypt::decryptString($enc), '', false);
-                        return $plain !== '' ? substr($plain, -4) : null;
-                    })(),
-                    'has_webhook_secret' => (bool) $this->settings->get('marketing.' . $biz . '.sms_webhook_secret_enc'),
-                    'webhook_secret_last4' => (function () use ($biz) {
-                        $enc = (string) $this->settings->get('marketing.' . $biz . '.sms_webhook_secret_enc', '');
-                        if ($enc === '') return null;
-                        $plain = (string) rescue(fn () => \Illuminate\Support\Facades\Crypt::decryptString($enc), '', false);
-                        return $plain !== '' ? substr($plain, -4) : null;
-                    })(),
-                ],
+                'marketing_sms' => (function () use ($biz) {
+                    $smsSvc = app(\App\Services\SmsService::class);
+                    $walletSvc = app(\App\Services\Sms\SmsWalletService::class);
+                    $channelMode = $smsSvc->channelMode($biz);
+                    $isPlatformMode = $channelMode === 'platform';
+                    $ratePaisa = $walletSvc->platformRatePaisa();
+                    $walletSummary = $walletSvc->summary($biz);
+                    $ownEnc = (string) $this->settings->get('marketing.' . $biz . '.sms_api_key_enc', '');
+                    $ownLast4 = $ownEnc !== '' ? (string) rescue(fn () => substr(\Illuminate\Support\Facades\Crypt::decryptString($ownEnc), -4), '', false) : '';
+                    $whEnc = (string) $this->settings->get('marketing.' . $biz . '.sms_webhook_secret_enc', '');
+                    $whLast4 = $whEnc !== '' ? (string) rescue(fn () => substr(\Illuminate\Support\Facades\Crypt::decryptString($whEnc), -4), '', false) : '';
+
+                    return [
+                        'channel_mode' => $channelMode,
+                        'rate' => $smsSvc->rate($biz),
+                        'platform_rate_paisa' => $ratePaisa,
+                        'platform_rate_configured' => $ratePaisa > 0,
+                        'cap_day' => (int) $this->settings->get('marketing.' . $biz . '.cap_day', 1),
+                        'cap_week' => (int) $this->settings->get('marketing.' . $biz . '.cap_week', 3),
+                        'balance' => round($walletSummary['available_paisa'] / 100, 2),
+                        'wallet_summary' => $walletSummary,
+                        // Never expose internal provider name/status/ID when in Scalenow SMS mode.
+                        'provider' => $isPlatformMode ? '' : (string) $this->settings->get('marketing.' . $biz . '.sms_provider', 'nishchit'),
+                        'mode' => $isPlatformMode ? 'platform' : (string) $this->settings->get('marketing.' . $biz . '.sms_mode', 'demo'),
+                        'sender_id' => $isPlatformMode ? '' : (string) $this->settings->get('marketing.' . $biz . '.sms_sender_id', ''),
+                        'has_key' => $isPlatformMode ? false : ($ownEnc !== ''),
+                        'api_key_last4' => $isPlatformMode ? null : ($ownLast4 !== '' ? $ownLast4 : null),
+                        'has_webhook_secret' => $isPlatformMode ? false : ($whEnc !== ''),
+                        'webhook_secret_last4' => $isPlatformMode ? null : ($whLast4 !== '' ? $whLast4 : null),
+                    ];
+                })(),
                 'toggles' => [
                     'show_email' => (bool) $this->settings->bizGet($biz, "orders.{$biz}.show_email", 'orders.show_email', true),
                     'show_alt_number' => (bool) $this->settings->bizGet($biz, "orders.{$biz}.show_alt_number", 'orders.show_alt_number', false),
@@ -1175,12 +1181,13 @@ class SettingsController extends Controller
     {
         $biz = $this->shopBiz($request);
         $data = $request->validate([
-            'rate' => ['required', 'numeric', 'min:0', 'max:100'],
+            'rate' => ['nullable', 'numeric'],
+            'channel_mode' => ['nullable', 'string', 'in:own,platform'],
             'cap_day' => ['required', 'integer', 'min:0', 'max:50'],
             'cap_week' => ['required', 'integer', 'min:0', 'max:200'],
             'add_balance' => ['nullable', 'numeric', 'min:0', 'max:1000000'],
-            'provider' => ['required', 'string', 'in:amarsms,nishchit'],
-            'mode' => ['required', 'string', 'in:demo,live'],
+            'provider' => ['nullable', 'string', 'in:amarsms,nishchit'],
+            'mode' => ['nullable', 'string', 'in:demo,live'],
             'sender_id' => ['nullable', 'string', 'max:40'],
             'api_key' => ['nullable', 'string', 'max:255'],
             'webhook_secret' => ['nullable', 'string', 'max:255'],
@@ -1197,18 +1204,32 @@ class SettingsController extends Controller
             // credit it. Refused before anything saves, plainly.
             return back()->with('error', __('SMS balance cannot be added from here. Please contact us to recharge your SMS balance - online recharge is coming soon.'));
         }
-        $sms->setSettingLogged($biz, 'sms_rate', (float) $data['rate'], $actor);
         $sms->setSettingLogged($biz, 'cap_day', (int) $data['cap_day'], $actor);
         $sms->setSettingLogged($biz, 'cap_week', (int) $data['cap_week'], $actor);
+        // The per-part rate is Admin-only (platform setting); the seller's posted 'rate' is ignored.
+        $wallet = app(\App\Services\Sms\SmsWalletService::class);
+        if (! empty($data['channel_mode'])) {
+            if ($data['channel_mode'] === 'platform' && ! $wallet->isPlatformRateConfigured()) {
+                return back()->with('error', __('Scalenow SMS is not available yet. Admin has not set the SMS price. Use your own provider for now.'));
+            }
+            \App\Models\SmsSetting::updateOrCreate(['business_id' => $biz], ['mode' => $data['channel_mode']]);
+            $sms->setSettingLogged($biz, 'sms_channel_mode', $data['channel_mode'], $actor);
+        }
         if (! empty($data['add_balance'])) {
-            // Platform admin only - sellers were refused above.
-            $sms->setSettingLogged($biz, 'sms_balance', round($sms->balance($biz) + (float) $data['add_balance'], 2), $actor);
+            // Platform admin only - credited through the immutable integer-paisa ledger.
+            $wallet->credit($biz, (int) round((float) $data['add_balance'] * 100), 'Admin credit from Settings', $actor);
         }
         // The provider account is the seller's own: every field is saved
         // per business (marketing.{biz}.sms_*), never platform-global.
-        $sms->setSettingLogged($biz, 'sms_provider', $data['provider'], $actor);
-        $sms->setSettingLogged($biz, 'sms_mode', $data['mode'], $actor);
-        $sms->setSettingLogged($biz, 'sms_sender_id', $data['sender_id'] ?? '', $actor);
+        if (! empty($data['provider'])) {
+            $sms->setSettingLogged($biz, 'sms_provider', $data['provider'], $actor);
+        }
+        if (! empty($data['mode'])) {
+            $sms->setSettingLogged($biz, 'sms_mode', $data['mode'], $actor);
+        }
+        if (array_key_exists('sender_id', $data)) {
+            $sms->setSettingLogged($biz, 'sms_sender_id', $data['sender_id'] ?? '', $actor);
+        }
         if (! empty($data['api_key'])) {
             $sms->setSettingLogged($biz, 'sms_api_key_enc', \Illuminate\Support\Facades\Crypt::encryptString($data['api_key']), $actor);
             // Plain marker so views can tell a key exists without decrypting it.
@@ -1226,6 +1247,13 @@ class SettingsController extends Controller
     public function checkSmsConnection(Request $request): \Illuminate\Http\JsonResponse
     {
         $biz = $this->shopBiz($request);
+        if (app(\App\Services\SmsService::class)->channelMode($biz) === 'platform') {
+            return response()->json([
+                'ok' => false,
+                'balance' => null,
+                'error' => __('Connection check is only used in Own Provider mode.'),
+            ]);
+        }
         $data = $request->validate(['key' => ['nullable', 'string', 'max:255']]);
         // A key typed into the form is tested as typed; blank tests the saved one.
         $result = app(\App\Services\SmsService::class)->testConnection($biz, $data['key'] ?? null);
@@ -1241,7 +1269,7 @@ class SettingsController extends Controller
             'phone' => ['required', 'string', 'max:20'],
             'message' => ['nullable', 'string', 'max:500'],
         ]);
-        $body = trim((string) ($data['message'] ?? '')) ?: 'SkaleUp test SMS';
+        $body = trim((string) ($data['message'] ?? '')) ?: 'Scalenow Bd test SMS';
         $log = app(\App\Services\SmsService::class)->sendTest($biz, $data['phone'], $body);
         if ($log->status === 'sent') {
             return back()->with('success', __('Test SMS sent'));

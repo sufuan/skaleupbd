@@ -1150,20 +1150,31 @@ class OrderService
             // shipping/delivery move twice.
             $order->logHistory($from, $to, $actor, $reason);
 
-            try {
-                $auto = app(\App\Services\AutomationService::class);
-                if ($to === 'Shipped') {
-                    $auto->onShipped($order);
-                } elseif ($to === 'Delivered') {
-                    $auto->onDelivered($order);
-                }
-            } catch (\Throwable $e) {
-                Log::warning('order.status.automation_failed', [
-                    'business_id' => $order->business_id,
-                    'order_id' => $order->id,
-                    'to_status' => $to,
-                    'exception' => $e::class,
-                ]);
+            if ($to === 'Shipped' || $to === 'Delivered') {
+                $orderIdForSms = (int) $order->id;
+                $bizIdForSms = (int) $order->business_id;
+                $toForSms = $to;
+                DB::afterCommit(function () use ($orderIdForSms, $bizIdForSms, $toForSms) {
+                    try {
+                        $freshOrder = Order::find($orderIdForSms);
+                        if (! $freshOrder || $freshOrder->status !== $toForSms) {
+                            return;
+                        }
+                        $auto = app(\App\Services\AutomationService::class);
+                        if ($toForSms === 'Shipped') {
+                            $auto->onShipped($freshOrder);
+                        } elseif ($toForSms === 'Delivered') {
+                            $auto->onDelivered($freshOrder);
+                        }
+                    } catch (\Throwable $e) {
+                        Log::warning('order.status.automation_failed', [
+                            'business_id' => $bizIdForSms,
+                            'order_id' => $orderIdForSms,
+                            'to_status' => $toForSms,
+                            'exception' => $e::class,
+                        ]);
+                    }
+                });
             }
 
             // Cash in hand follows the status in the same transaction:

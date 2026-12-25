@@ -7,12 +7,19 @@ use App\Models\Order;
 use App\Models\Setting;
 use App\Models\SmsDoNotSend;
 use App\Models\SmsLog;
+use App\Models\SmsOutbox;
+use App\Models\SmsSetting;
 use App\Services\Sms\AmarSmsGateway;
 use App\Services\Sms\NishchitGateway;
 use App\Services\Sms\SmsGateway;
+use App\Services\Sms\SmsOutboxEngine;
+use App\Services\Sms\SmsPartCalculator;
+use App\Services\Sms\SmsWalletService;
+use App\Support\DhakaTime;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * M12's one SMS sender. Every SMS the platform sends for a shop goes through
@@ -48,29 +55,45 @@ class SmsService
         $this->settings->setLogged("marketing.{$biz}.{$name}", $value, $actor);
     }
 
+    /** Channel mode: 'own' (seller's own provider, zero Scalenow debit) or 'platform' (Scalenow SMS wallet). */
+    public function channelMode(int $biz): string
+    {
+        if (Schema::hasTable('sms_settings')) {
+            $mode = SmsSetting::where('business_id', $biz)->value('mode');
+            if (in_array($mode, ['own', 'platform'], true)) {
+                return $mode;
+            }
+        }
+        $legacy = (string) $this->setting($biz, 'sms_channel_mode', 'own');
+
+        return in_array($legacy, ['own', 'platform'], true) ? $legacy : 'own';
+    }
+
+    /**
+     * Per-part rate in BDT:
+     * - Platform mode ('platform'): strictly Admin-configured rate (0 when unset — never ৳1.50 placeholder!).
+     * - Own provider mode ('own'): 0.0 (own provider never charges Scalenow SMS balance).
+     */
     public function rate(int $biz): float
     {
-        return (float) $this->setting($biz, 'sms_rate', 1.50);
+        if ($this->channelMode($biz) === 'platform') {
+            return round(app(SmsWalletService::class)->platformRatePaisa() / 100, 2);
+        }
+
+        return 0.0;
     }
 
     public function balance(int $biz): float
     {
-        return (float) $this->setting($biz, 'sms_balance', 0);
+        return round(app(SmsWalletService::class)->availablePaisa($biz) / 100, 2);
     }
 
-    /** SMS parts: GSM-7 fits 160 chars/part, Unicode (Bangla) 70; long messages use 153/67. */
+    /** SMS parts via single source of truth: GSM-7 145/part (extended=2), Unicode 70/67 (UTF-16 units). */
     public function parts(string $body): int
     {
-        $len = mb_strlen($body);
-        if ($len === 0) {
-            return 1;
-        }
-        $unicode = (bool) preg_match('/[^\x20-\x7E\r\n]/u', $body);
-        if ($unicode) {
-            return $len <= 70 ? 1 : (int) ceil($len / 67);
-        }
+        $p = SmsPartCalculator::parts($body);
 
-        return $len <= 160 ? 1 : (int) ceil($len / 153);
+        return $p > 0 ? $p : 1;
     }
 
     public function isMarketing(string $sourceType, string $sourceKey): bool
@@ -81,7 +104,12 @@ class SmsService
 
     public function onDoNotSend(int $biz, string $phone): bool
     {
-        return SmsDoNotSend::where('business_id', $biz)->where('phone', $phone)->exists();
+        $variants = PhoneNormalizer::variants($phone);
+        if ($variants === []) {
+            return false;
+        }
+
+        return SmsDoNotSend::where('business_id', $biz)->whereIn('phone', $variants)->exists();
     }
 
     /**
@@ -110,104 +138,63 @@ class SmsService
 
     private function marketingSentQuery(int $biz, string $phone)
     {
-        return SmsLog::where('business_id', $biz)->where('phone', $phone)->where('status', 'sent')
+        $variants = PhoneNormalizer::variants($phone);
+
+        return SmsLog::where('business_id', $biz)
+            ->whereIn('phone', $variants ?: [PhoneNormalizer::normalize($phone)])
+            ->where('status', 'sent')
             ->where(function ($q) {
                 $q->where('source_type', 'campaign')
                     ->orWhereIn('source_key', self::MARKETING_FLOWS);
             });
     }
 
-    /** Marketing sends already delivered to this phone today / in the last 7 days. */
+    /** Marketing sends already delivered to this phone today (Asia/Dhaka) / in the last 7 days. */
     public function marketingSentCounts(int $biz, string $phone): array
     {
+        [$dayStart, $dayEnd] = DhakaTime::dayBoundsUtc(DhakaTime::today());
         $base = $this->marketingSentQuery($biz, $phone);
-        $today = (clone $base)->whereDate('created_at', Carbon::today())->count();
+        $today = (clone $base)->whereBetween('created_at', [$dayStart, $dayEnd])->count();
         $week = (clone $base)->where('created_at', '>=', Carbon::now()->subDays(7))->count();
 
         return [$today, $week];
     }
 
-    /** marketingSentCounts() as locking reads (see marketingSkipReason). */
+    /** marketingSentCounts() as locking reads (Asia/Dhaka calendar day). */
     private function marketingSentCountsLocked(int $biz, string $phone): array
     {
+        [$dayStart, $dayEnd] = DhakaTime::dayBoundsUtc(DhakaTime::today());
         $base = $this->marketingSentQuery($biz, $phone);
-        $today = (clone $base)->whereDate('created_at', Carbon::today())->lockForUpdate()->pluck('id')->count();
+        $today = (clone $base)->whereBetween('created_at', [$dayStart, $dayEnd])->lockForUpdate()->pluck('id')->count();
         $week = (clone $base)->where('created_at', '>=', Carbon::now()->subDays(7))->lockForUpdate()->pluck('id')->count();
 
         return [$today, $week];
     }
 
     /**
-     * Send one SMS. $source = ['type' => campaign|automation, 'key' => ..., 'label' => ..., 'ref' => ?string]
-     * Always returns the log row; status tells what happened.
+     * Send one SMS through the unified SmsOutboxEngine.
+     * Preserves SmsLog return type for all callers while enforcing dual-mode,
+     * integer-paisa wallet ledger, 145/70-67 parts, Dhaka caps, and idempotency.
      */
     public function send(int $biz, string $phone, string $body, array $source, ?int $customerId = null): SmsLog
     {
-        $phone = PhoneNormalizer::normalize($phone);
-        $parts = $this->parts($body);
-        $cost = round($parts * $this->rate($biz), 2);
-        $marketing = $this->isMarketing($source['type'], $source['key']);
+        $idempotencyKey = isset($source['idempotency_key']) ? (string) $source['idempotency_key'] : null;
+        $campaignId = ($source['type'] ?? '') === 'campaign' && is_numeric($source['key'] ?? null)
+            ? (int) $source['key']
+            : null;
 
-        $row = [
-            'business_id' => $biz, 'phone' => $phone, 'customer_id' => $customerId,
-            'source_type' => $source['type'], 'source_key' => (string) $source['key'],
-            'source_label' => $source['label'] ?? (string) $source['key'], 'ref' => $source['ref'] ?? null,
-            'body' => $body, 'parts' => $parts, 'cost' => 0,
-        ];
+        $res = app(SmsOutboxEngine::class)->sendImmediate(
+            $biz,
+            $phone,
+            $body,
+            $source,
+            $customerId,
+            $idempotencyKey,
+            $campaignId,
+            sourceKeyOverride: isset($source['key']) ? (string) $source['key'] : null,
+        );
 
-        // Exactly-once charging (Hunt Z1-2): the cap check, the
-        // balance check and the decrement are one atomic step. The
-        // shop's balance settings row is locked for the whole send,
-        // so two overlapping sends serialise on it - the second send
-        // re-reads the balance from the locked row and counts today's
-        // sends as locking reads only after the first send has
-        // committed, and can pass neither check on stale state (the
-        // old code read the balance, dispatched, then wrote back
-        // balance - cost: two sends on one SMS of credit both landed,
-        // and the lost update left the books reading a clean 0).
-        // A refused send writes only its own log row - the balance
-        // and the counts stay untouched.
-        return DB::transaction(function () use ($biz, $phone, $body, $cost, $marketing, $row) {
-            $balanceKey = "marketing.{$biz}.sms_balance";
-            DB::table('settings')->insertOrIgnore([
-                'key' => $balanceKey, 'value' => '0', 'type' => 'number', 'group' => 'marketing',
-                'created_at' => now(), 'updated_at' => now(),
-            ]);
-            $balanceRow = Setting::where('key', $balanceKey)->lockForUpdate()->first();
-            $balance = (float) ($balanceRow?->decodedValue() ?? 0);
-
-            if ($marketing) {
-                $skip = $this->marketingSkipReason($biz, $phone, locked: true);
-                if ($skip !== null) {
-                    $row['status'] = $skip === 'dnd' ? 'skipped_dnd' : 'skipped_cap';
-
-                    return SmsLog::create($row);
-                }
-            }
-            if ($balance < $cost) {
-                $row['status'] = 'failed';
-                $row['error'] = 'Not enough SMS balance';
-
-                return SmsLog::create($row);
-            }
-
-            $dispatch = $this->dispatch($biz, $phone, $body);
-            $row['provider'] = $dispatch['provider'];
-            $row['provider_message_id'] = $dispatch['provider_message_id'];
-            $row['provider_response'] = $dispatch['response'];
-            if (! $dispatch['ok']) {
-                $row['status'] = 'failed';
-                $row['error'] = $dispatch['error'] !== null ? mb_substr($dispatch['error'], 0, 250) : null;
-
-                return SmsLog::create($row);
-            }
-
-            $this->settings->set($balanceKey, round($balance - $cost, 2));
-            $row['status'] = 'sent';
-            $row['cost'] = $cost;
-
-            return SmsLog::create($row);
-        });
+        return $res['log'];
     }
 
     /**
@@ -369,26 +356,35 @@ class SmsService
      *
      * @return array{ok: bool, provider: ?string, provider_message_id: ?string, error: ?string, response: ?string}
      */
+    /** Public bridge used by SmsOutboxEngine so all gateway dispatches go through one place. */
+    public function dispatchRaw(int $biz, string $phone, string $body, bool $platform = false): array
+    {
+        return $this->dispatch($biz, $phone, $body, $platform);
+    }
+
     private function dispatch(int $biz, string $phone, string $body, bool $platform = false): array
     {
         $cfg = $this->providerConfig($biz, $platform);
         if ($cfg['mode'] !== 'live') {
-            return ['ok' => true, 'provider' => null, 'provider_message_id' => null, 'error' => null, 'response' => null];
+            return ['ok' => true, 'timeout' => false, 'provider' => null, 'provider_message_id' => null, 'provider_parts' => null, 'error' => null, 'response' => null];
         }
         if (! $cfg['has_key']) {
-            return ['ok' => false, 'provider' => $cfg['provider'], 'provider_message_id' => null, 'error' => 'SMS gateway API key not saved', 'response' => null];
+            return ['ok' => false, 'timeout' => false, 'provider' => $cfg['provider'], 'provider_message_id' => null, 'provider_parts' => null, 'error' => 'SMS gateway API key not saved', 'response' => null];
         }
         $gateway = $this->gateway($biz, null, $platform);
         if (! $gateway) {
-            return ['ok' => false, 'provider' => $cfg['provider'], 'provider_message_id' => null, 'error' => 'Unknown SMS provider', 'response' => null];
+            return ['ok' => false, 'timeout' => false, 'provider' => $cfg['provider'], 'provider_message_id' => null, 'provider_parts' => null, 'error' => 'Unknown SMS provider', 'response' => null];
         }
         $result = $gateway->send($phone, $body, $cfg['sender_id'] !== '' ? $cfg['sender_id'] : null);
         $response = $result['response'] ?? null;
+        $providerParts = is_array($response) ? ($response['segments'] ?? $response['parts'] ?? null) : null;
 
         return [
             'ok' => (bool) $result['ok'],
+            'timeout' => (bool) ($result['timeout'] ?? false),
             'provider' => $cfg['provider'],
             'provider_message_id' => $result['provider_message_id'] ?? null,
+            'provider_parts' => is_numeric($providerParts) ? (int) $providerParts : null,
             'error' => $result['error'] ?? null,
             'response' => $response === null || is_string($response) ? $response : json_encode($response),
         ];
@@ -433,14 +429,15 @@ class SmsService
     public function sendTest(int $biz, string $phone, string $body): SmsLog
     {
         $phone = PhoneNormalizer::normalize($phone);
-        $dispatch = $this->dispatch($biz, $phone, $body);
+        $usePlatform = $this->channelMode($biz) === 'platform';
+        $dispatch = $this->dispatch($biz, $phone, $body, platform: $usePlatform);
 
         return SmsLog::create([
             'business_id' => $biz, 'phone' => $phone, 'customer_id' => null,
             'source_type' => 'test', 'source_key' => 'settings', 'source_label' => 'Settings test SMS',
             'ref' => null, 'body' => $body, 'parts' => $this->parts($body), 'cost' => 0,
             'status' => $dispatch['ok'] ? 'sent' : 'failed',
-            'provider' => $dispatch['provider'],
+            'provider' => $usePlatform ? 'platform' : $dispatch['provider'],
             'provider_message_id' => $dispatch['provider_message_id'],
             'provider_response' => $dispatch['response'],
             'error' => $dispatch['ok'] ? null : ($dispatch['error'] !== null ? mb_substr($dispatch['error'], 0, 250) : null),
@@ -466,8 +463,9 @@ class SmsService
         $dormant = $lastOrder->filter(fn ($at) => Carbon::parse($at)->lt(Carbon::now()->subDays(60)))
             ->keys()->values()->all();
 
+        [$dayStart, $dayEnd] = DhakaTime::dayBoundsUtc(DhakaTime::today());
         $unconfirmed = Order::where('business_id', $biz)->where('status', 'Pending')
-            ->whereDate('created_at', Carbon::today())->pluck('customer_phone')->unique()->values()->all();
+            ->whereBetween('created_at', [$dayStart, $dayEnd])->pluck('customer_phone')->unique()->values()->all();
 
         $outside = $valid(Order::query())->whereNotNull('district')->where('district', '!=', 'Dhaka')
             ->pluck('customer_phone')->unique()->values()->all();

@@ -14,6 +14,7 @@ import Barcode128 from '@/Components/Barcode128';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import { previewSmsTemplate } from '@/lib/step14Modules';
+import { calculateSmsParts } from '@/lib/smsPartCalculator';
 
 const TABS = [
     { id: 'invoice', label: 'Invoice', icon: FileText },
@@ -37,13 +38,13 @@ const DEFAULT_ADVANCE = 'Dear {name}, please send ৳{advance} advance to confir
 const DEFAULT_POS_DUE = 'প্রিয় {name}, {shop}-এ আপনার ইনভয়েস {invoice}-এ ৳{due} বাকি রয়েছে। অনুগ্রহ করে পরিশোধ করুন। যোগাযোগ: {phone}';
 
 function smsStats(text) {
-    const str = String(text || '');
-    const chars = str.length;
-    const isUnicode = /[^\x00-\x7F]/.test(str);
-    const singleLimit = isUnicode ? 70 : 160;
-    const multiLimit = isUnicode ? 67 : 153;
-    const segments = chars === 0 ? 0 : chars <= singleLimit ? 1 : Math.ceil(chars / multiLimit);
-    return { chars, segments, encoding: isUnicode ? 'Unicode' : 'GSM-7', singleLimit };
+    const info = calculateSmsParts(text);
+    return {
+        chars: info.units,
+        segments: info.parts,
+        encoding: info.isUnicode ? 'Unicode' : 'GSM-7',
+        singleLimit: info.isUnicode ? 70 : 145,
+    };
 }
 
 function PaperPicker({ value, options, onChange }) {

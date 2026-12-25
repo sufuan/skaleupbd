@@ -67,8 +67,12 @@ class NishchitGateway implements SmsGateway
                     'to' => $this->e164($to),
                     'body' => $body,
                 ]);
+        } catch (\Illuminate\Http\Client\ConnectionException $e) {
+            return ['ok' => false, 'timeout' => true, 'provider_message_id' => null, 'error' => 'Gateway connection timeout', 'response' => null];
         } catch (\Throwable $e) {
-            return ['ok' => false, 'provider_message_id' => null, 'error' => 'Gateway request failed: ' . $e->getMessage(), 'response' => null];
+            $isTimeout = str_contains(strtolower($e->getMessage()), 'timed out') || str_contains(strtolower($e->getMessage()), 'timeout');
+
+            return ['ok' => false, 'timeout' => $isTimeout, 'provider_message_id' => null, 'error' => 'Gateway request failed', 'response' => null];
         }
 
         $json = $response->json();

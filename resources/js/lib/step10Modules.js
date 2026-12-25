@@ -314,30 +314,21 @@ export function buildSmsPreview(message = '', coupon = '') {
     return body;
 }
 
+import { calculateSmsParts } from './smsPartCalculator';
+
 /**
- * Accurate SMS encoding, character count, segment (part) count, and cost calculation.
- * Mirrors SmsService::parts:
- *  - GSM-7 (ASCII printable + newline): 160 chars for 1 part, 153 chars/part for multi-part
- *  - Unicode (Bangla / emoji / non-ASCII): 70 chars for 1 part, 67 chars/part for multi-part
+ * Check if any legacy module references exist — delegate SMS calculations
+ * to the single source of truth (`smsPartCalculator.js`):
+ *  - GSM-7: 145 units per part (extended chars ^ { } [ ] ~ | \ € = 2 units)
+ *  - Unicode (Bangla / ৳ / emoji): 70 UTF-16 units for 1 part, 67/part for multi-part
  */
-export function calculateSmsMetrics(text = '', rate = 0.4, recipients = 0, balance = 0) {
-    const body = String(text || '');
-    const chars = [...body].length;
-    const isUnicode = /[^\x20-\x7E\r\n]/.test(body);
-    const singleLimit = isUnicode ? 70 : 160;
-    const multiLimit = isUnicode ? 67 : 153;
-
-    let parts = 1;
-    if (chars === 0) {
-        parts = 1;
-    } else if (chars <= singleLimit) {
-        parts = 1;
-    } else {
-        parts = Math.ceil(chars / multiLimit);
-    }
-
-    const currentPartLimit = parts === 1 ? singleLimit : parts * multiLimit;
-    const remainingInPart = Math.max(0, currentPartLimit - chars);
+export function calculateSmsMetrics(text = '', rate = 0, recipients = 0, balance = 0) {
+    const info = calculateSmsParts(text);
+    const parts = Math.max(1, info.parts);
+    const currentPartLimit = info.isUnicode
+        ? (parts === 1 ? 70 : parts * 67)
+        : parts * 145;
+    const remainingInPart = Math.max(0, currentPartLimit - info.units);
 
     const safeRate = Math.max(0, Number(rate) || 0);
     const safeRecipients = Math.max(0, Number(recipients) || 0);
@@ -351,11 +342,12 @@ export function calculateSmsMetrics(text = '', rate = 0.4, recipients = 0, balan
     const shortfall = insufficientBalance ? Math.round(Math.abs(balanceAfterRaw) * 100) / 100 : 0;
 
     return {
-        chars,
-        isUnicode,
-        encoding: isUnicode ? 'unicode' : 'gsm',
-        singleLimit,
-        multiLimit,
+        chars: info.units,
+        units: info.units,
+        isUnicode: info.isUnicode,
+        encoding: info.encoding,
+        singleLimit: info.isUnicode ? 70 : 145,
+        multiLimit: info.isUnicode ? 67 : 145,
         parts,
         currentPartLimit,
         remainingInPart,

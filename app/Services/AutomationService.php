@@ -7,6 +7,7 @@ use App\Models\MessageTemplate;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\SmsLog;
+use App\Support\DhakaTime;
 use Carbon\Carbon;
 
 /**
@@ -74,7 +75,7 @@ class AutomationService
         $key = self::TEMPLATE_KEYS[$flow] ?? $flow;
         $body = MessageTemplate::where('business_id', $biz)->where('key', $key)->value('body');
 
-        return $body ?: (self::DEFAULT_BODIES[$flow] ?? '');
+        return $body ?: (self::DEFAULT_BODIES[$key] ?? self::DEFAULT_BODIES[$flow] ?? '');
     }
 
     public function fill(string $body, array $vars): string
@@ -94,10 +95,17 @@ class AutomationService
             return null;
         }
         $body = $this->fill($this->body($biz, $flow), $vars + ['phone' => $this->settings->shopContact($biz, 'mobile')]);
+        $source = [
+            'type' => 'automation',
+            'key' => $flow,
+            'label' => self::FLOWS[$flow]['title'],
+            'ref' => $ref,
+        ];
+        if ($ref !== null && $ref !== '') {
+            $source['idempotency_key'] = "auto:{$biz}:{$flow}:{$ref}";
+        }
 
-        return $this->sms->send($biz, $phone, $body, [
-            'type' => 'automation', 'key' => $flow, 'label' => self::FLOWS[$flow]['title'], 'ref' => $ref,
-        ], $customerId);
+        return $this->sms->send($biz, $phone, $body, $source, $customerId);
     }
 
     // ---- Immediate flows (called from OrderService hooks, failure-safe there) ----
@@ -135,6 +143,10 @@ class AutomationService
                 $orders = Order::where('business_id', $biz)->where('status', 'Pending')
                     ->where('created_at', '<=', $now->copy()->subHours((int) $t['first_hours']))->get();
                 foreach ($orders as $o) {
+                    // Re-check fresh order status right before sending so cancelled/confirmed orders never get a stale reminder.
+                    if (Order::whereKey($o->id)->value('status') !== 'Pending') {
+                        continue;
+                    }
                     $sent1 = SmsLog::where('business_id', $biz)->where('source_key', 'reminder')->where('ref', $o->invoice_no)->exists();
                     if (! $sent1) {
                         if ($this->sendFlow($biz, 'reminder', $o->customer_phone, ['invoice' => $o->invoice_no], $o->invoice_no, $o->customer_id)?->status === 'sent') {
@@ -160,10 +172,20 @@ class AutomationService
                     if (Carbon::parse($row->last_at)->gt($now->copy()->subDays($days))) {
                         continue;
                     }
+                    $variants = PhoneNormalizer::variants($row->customer_phone);
+                    $hasActivePending = Order::where('business_id', $biz)
+                        ->whereIn('customer_phone', $variants)
+                        ->where('status', 'Pending')
+                        ->exists();
+                    if ($hasActivePending) {
+                        continue;
+                    }
                     $recent = SmsLog::where('business_id', $biz)->where('source_key', 'winback')
-                        ->where('phone', PhoneNormalizer::normalize($row->customer_phone))
+                        ->whereIn('phone', $variants)
                         ->where('created_at', '>=', $now->copy()->subDays(30))->exists();
-                    if (! $recent && $this->sendFlow($biz, 'winback', $row->customer_phone, [], null, $row->cid)?->status === 'sent') {
+                    $monthKey = $now->copy()->setTimezone('Asia/Dhaka')->format('Y-m');
+                    $phone880 = PhoneNormalizer::to880($row->customer_phone);
+                    if (! $recent && $this->sendFlow($biz, 'winback', $row->customer_phone, [], "{$phone880}:{$monthKey}", $row->cid)?->status === 'sent') {
                         $stats['winback']++;
                     }
                 }
@@ -171,9 +193,13 @@ class AutomationService
 
             if ($cfg['post_return']['enabled']) {
                 $days = (int) $cfg['post_return']['timing']['days'];
+                $cutoff = $now->copy()->subDays($days);
                 $orders = Order::where('business_id', $biz)->where('status', 'Returned')
-                    ->where('updated_at', '<=', $now->copy()->subDays($days))->get();
+                    ->whereRaw('COALESCE(returned_at, updated_at) <= ?', [$cutoff])->get();
                 foreach ($orders as $o) {
+                    if (Order::whereKey($o->id)->value('status') !== 'Returned') {
+                        continue;
+                    }
                     $sent = SmsLog::where('business_id', $biz)->where('source_key', 'post_return')->where('ref', $o->invoice_no)->exists();
                     if (! $sent && $this->sendFlow($biz, 'post_return', $o->customer_phone, [], $o->invoice_no, $o->customer_id)?->status === 'sent') {
                         $stats['post_return']++;
@@ -185,6 +211,10 @@ class AutomationService
                 $orders = Order::where('business_id', $biz)->where('is_preorder', true)->where('preorder_notified', false)
                     ->where('status', 'Pending')->with('items')->get();
                 foreach ($orders as $o) {
+                    $fresh = Order::whereKey($o->id)->first(['id', 'status', 'preorder_notified']);
+                    if (! $fresh || $fresh->status !== 'Pending' || $fresh->preorder_notified) {
+                        continue;
+                    }
                     foreach ($o->items as $item) {
                         if (! $item->product_id) {
                             continue;
@@ -207,15 +237,16 @@ class AutomationService
         return $stats;
     }
 
-    /** Run stats for one flow card: all-time sent + sent today. */
+    /** Run stats for one flow card: all-time sent + sent today (Asia/Dhaka). */
     public function flowStats(int $biz, string $flow): array
     {
+        [$dayStart, $dayEnd] = DhakaTime::dayBoundsUtc(DhakaTime::today());
         $base = SmsLog::where('business_id', $biz)->where('source_type', 'automation')
             ->where('source_key', $flow)->where('status', 'sent');
 
         return [
             'sent_total' => (clone $base)->count(),
-            'sent_today' => (clone $base)->whereDate('created_at', Carbon::today())->count(),
+            'sent_today' => (clone $base)->whereBetween('created_at', [$dayStart, $dayEnd])->count(),
         ];
     }
 }

@@ -5,65 +5,99 @@ import {
     CheckCircle2,
     Info,
     MessageSquareText,
+    Pause,
+    Play,
     Send,
     ShieldCheck,
     Smartphone,
     Tag,
     Wallet,
+    XCircle,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { Verdict, fmt, fmtNum } from './parts';
 import { t } from '@/lib/i18n';
 import { buildSmsPreview, calculateSmsMetrics } from '@/lib/step10Modules';
 
+function makeIdempotencyKey() {
+    return `camp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export default function Sms({
     balance = 0,
-    rate = 0.4,
+    rate = 0,
+    channel_mode = 'own',
+    platform_rate_configured = false,
+    wallet_summary = null,
     success_rate = null,
     audiences = [],
     dnd_count = 0,
     templates = [],
     campaigns = [],
 }) {
+    const isPlatformMode = channel_mode === 'platform';
     const [audKey, setAudKey] = useState(
         audiences.find((a) => a.key === 'bought_30d')?.key || audiences[0]?.key || '',
     );
     const [message, setMessage] = useState('');
     const [coupon, setCoupon] = useState('');
     const [sentNotice, setSentNotice] = useState('');
+    const [idemKey, setIdemKey] = useState(() => makeIdempotencyKey());
+    const [sending, setSending] = useState(false);
 
     const aud = audiences.find((a) => a.key === audKey) || { count: 0, sendable: 0, label: '' };
 
     const preview = useMemo(() => buildSmsPreview(message, coupon), [message, coupon]);
     const metrics = useMemo(
-        () => calculateSmsMetrics(preview, rate, aud.sendable, balance),
-        [preview, rate, aud.sendable, balance],
+        () => calculateSmsMetrics(preview, isPlatformMode ? rate : 0, aud.sendable, isPlatformMode ? balance : Number.MAX_SAFE_INTEGER),
+        [preview, rate, isPlatformMode, aud.sendable, balance],
     );
 
     const pickTemplate = (id) => {
         const tpl = templates.find((x) => String(x.id) === String(id));
-        if (tpl) setMessage(tpl.body);
+        if (tpl) {
+            setMessage(tpl.body);
+            setIdemKey(makeIdempotencyKey());
+        }
     };
 
+    const cannotSendPlatform = isPlatformMode && !platform_rate_configured;
+    const walletInsufficient = isPlatformMode && metrics.insufficientBalance;
+
     const send = () => {
+        if (sending || cannotSendPlatform || walletInsufficient) return;
+        setSending(true);
         router.post(
             '/marketing/sms/send',
-            { audience_key: audKey, message, coupon: coupon || null },
+            { audience_key: audKey, message, coupon: coupon || null, idempotency_key: idemKey },
             {
                 preserveScroll: true,
                 onSuccess: () => {
                     setSentNotice(
-                        t('Campaign queued for :count people (:cost total).', {
-                            count: fmtNum(aud.sendable),
-                            cost: fmt(metrics.totalCost),
-                        }),
+                        t('Campaign submitted for :count people.', { count: fmtNum(aud.sendable) }),
                     );
+                    setIdemKey(makeIdempotencyKey());
                 },
+                onFinish: () => setSending(false),
             },
         );
     };
 
+    const campaignAction = (id, action) => {
+        router.post(`/marketing/campaigns/${id}/${action}`, {}, { preserveScroll: true });
+    };
+
     const fillPct = Math.min(100, Math.round((metrics.chars / Math.max(1, metrics.currentPartLimit)) * 100));
+
+    const statusBadge = (c) => {
+        if (c.status === 'queued') return <span className="hrm-chip blue">{t('Queued')}</span>;
+        if (c.status === 'sending') return <span className="hrm-chip amber">{t('Sending')}</span>;
+        if (c.status === 'paused') return <span className="hrm-chip amber">{t('Paused')}</span>;
+        if (c.status === 'cancelled') return <span className="hrm-chip grey">{t('Cancelled')}</span>;
+        if (c.status === 'not_sent' || c.recipients === 0) return <span className="hrm-chip grey">{t('No SMS sent')}</span>;
+        return <Verdict profit={c.profit} />;
+    };
 
     return (
         <AppLayout title={t('SMS Marketing')}>
@@ -76,23 +110,40 @@ export default function Sms({
                             {t('Send a campaign in 3 steps - who you will send to, what you will write, how much it will cost. All the accounts are in front of your eyes before sending.')}
                         </p>
                     </div>
+                    <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label={t('SMS Settings')} />
                 </div>
 
                 <div className="mkt-gateway-banner">
                     <ShieldCheck size={16} strokeWidth={2} />
                     <span>
-                        <b>{t('Your own SMS gateway only')}</b> — {t('SMS charges are deducted directly from your connected SMS gateway balance. Scalenow Bd never pays for or charges extra on your SMS.')}
+                        {isPlatformMode ? (
+                            <>
+                                <b>{t('Scalenow SMS mode')}</b>{' - '}
+                                {platform_rate_configured
+                                    ? t('Charged from your prepaid Scalenow SMS wallet at ৳:rate per part. Failed SMS refund automatically.', { rate: Number(rate || 0).toFixed(2) })
+                                    : t('Admin price is not set yet. Sending is disabled until Admin sets the price.')}
+                            </>
+                        ) : (
+                            <>
+                                <b>{t('Own Provider mode')}</b>{' - '}
+                                {t('SMS charges go directly to your own SMS gateway account. Scalenow Bd never deducts from your wallet in this mode.')}
+                            </>
+                        )}
                     </span>
                 </div>
 
                 <div className="mkt-kpi-grid">
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-top">
-                            <span className="hrm-kpi-lbl">{t('SMS balance (you have)')}</span>
+                            <span className="hrm-kpi-lbl">{isPlatformMode ? t('Scalenow SMS wallet') : t('Wallet balance')}</span>
                             <span className="hrm-kpi-ic violet"><Wallet size={16} /></span>
                         </div>
                         <div className="hrm-kpi-val sn-mono">{fmt(balance)}</div>
-                        <div className="hrm-kpi-sub">{t('From your connected SMS gateway')}</div>
+                        <div className="hrm-kpi-sub">
+                            {isPlatformMode && Number(wallet_summary?.active_reserve_paisa || 0) > 0
+                                ? t('Reserved: :amt', { amt: fmt(Number(wallet_summary.active_reserve_paisa) / 100) })
+                                : (isPlatformMode ? t('Available prepaid balance') : t('Untouched in Own Provider mode'))}
+                        </div>
                     </div>
 
                     <div className="sn-card hrm-kpi">
@@ -100,8 +151,14 @@ export default function Sms({
                             <span className="hrm-kpi-lbl">{t('Per SMS part rate')}</span>
                             <span className="hrm-kpi-ic blue"><MessageSquareText size={16} /></span>
                         </div>
-                        <div className="hrm-kpi-val sn-mono">{`৳${Number(rate || 0).toFixed(2)}`}</div>
-                        <div className="hrm-kpi-sub">{t('The price of each SMS part starts from')}</div>
+                        <div className="hrm-kpi-val sn-mono">
+                            {isPlatformMode
+                                ? (platform_rate_configured ? `৳${Number(rate || 0).toFixed(2)}` : t('Not set'))
+                                : t('Own bill')}
+                        </div>
+                        <div className="hrm-kpi-sub">
+                            {isPlatformMode ? t('Set by Platform Admin') : t('Billed directly by your gateway')}
+                        </div>
                     </div>
 
                     <div className="sn-card hrm-kpi">
@@ -110,7 +167,7 @@ export default function Sms({
                             <span className="hrm-kpi-ic green"><CheckCircle2 size={16} /></span>
                         </div>
                         <div className="hrm-kpi-val green sn-mono">
-                            {success_rate === null ? '—' : `${success_rate}%`}
+                            {success_rate === null ? '-' : `${success_rate}%`}
                         </div>
                         <div className="hrm-kpi-sub">{t('of SMS sent last month went successfully')}</div>
                     </div>
@@ -139,7 +196,10 @@ export default function Sms({
                                     key={a.key}
                                     type="button"
                                     className={`mkt-aud-btn${sel ? ' sel' : ''}`}
-                                    onClick={() => setAudKey(a.key)}
+                                    onClick={() => {
+                                        setAudKey(a.key);
+                                        setIdemKey(makeIdempotencyKey());
+                                    }}
                                 >
                                     <span className="mkt-aud-lbl">{t(a.label)}</span>
                                     <span className="mkt-aud-cnt sn-mono">
@@ -157,13 +217,13 @@ export default function Sms({
                     </div>
                 </div>
 
-                {/* Step 2: Message + Bangla/Unicode Segment Meter + Live Phone Preview */}
+                {/* Step 2: Message + 145 GSM-7 / 70-67 Unicode Meter */}
                 <div className="sn-card mkt-step-card">
                     <div className="mkt-step-head">
                         <span className="mkt-step-num sn-mono">2</span>
                         <div>
                             <h4>{t('Step 2 · What will you write?')}</h4>
-                            <p>{t('Pick a template or write your own. Bangla uses 70 chars per SMS part; English uses 160 chars.')}</p>
+                            <p>{t('Pick a template or write your own. Bangla uses 70 chars first (67/part after); English GSM-7 uses 145 units per part.')}</p>
                         </div>
                     </div>
 
@@ -189,21 +249,23 @@ export default function Sms({
                                     className="sn-input hrm-textarea"
                                     rows={4}
                                     value={message}
-                                    onChange={(e) => setMessage(e.target.value)}
-                                    placeholder={t('Write here - as you write, you can see on the phone on the right how it will look')}
+                                    onChange={(e) => {
+                                        setMessage(e.target.value);
+                                        setIdemKey(makeIdempotencyKey());
+                                    }}
+                                    placeholder={t('Write here - as you write, you can see on the phone on the right how it will look. Use {name} to personalize.')}
                                 />
                             </div>
 
-                            {/* Bangla Unicode vs GSM-7 live segment meter */}
                             <div className={`mkt-meter-box${metrics.isUnicode ? ' unicode' : ''}`}>
                                 <div className="mkt-meter-top">
                                     <span className={`hrm-chip ${metrics.isUnicode ? 'amber' : 'blue'}`}>
                                         {metrics.isUnicode
                                             ? t('Bangla / Unicode (70 chars/SMS · 67/part)')
-                                            : t('English / GSM-7 (160 chars/SMS · 153/part)')}
+                                            : t('English / GSM-7 (145 units/part)')}
                                     </span>
                                     <span className="sn-mono mkt-meter-counts">
-                                        <b>{t(':chars characters · :parts part', { chars: metrics.chars, parts: metrics.parts })}</b>
+                                        <b>{t(':chars units · :parts part', { chars: metrics.chars, parts: metrics.parts })}</b>
                                         {' · '}
                                         {t(':left left in this part', { left: metrics.remainingInPart })}
                                     </span>
@@ -220,9 +282,8 @@ export default function Sms({
                                     <div className="mkt-meter-note">
                                         <Info size={13} strokeWidth={2} />
                                         <span>
-                                            {t('Bangla SMS uses 67 chars per part after 70 chars — this text will charge :parts SMS parts (:cost/customer). Shorten under 70 chars to cut cost.', {
+                                            {t('Bangla SMS uses 67 units per part after 70 units - this text will charge :parts SMS parts. Shorten under 70 units to cut cost.', {
                                                 parts: metrics.parts,
-                                                cost: fmt(metrics.costPerRecipient),
                                             })}
                                         </span>
                                     </div>
@@ -237,7 +298,10 @@ export default function Sms({
                                     className="sn-input"
                                     style={{ maxWidth: 220 }}
                                     value={coupon}
-                                    onChange={(e) => setCoupon(e.target.value)}
+                                    onChange={(e) => {
+                                        setCoupon(e.target.value);
+                                        setIdemKey(makeIdempotencyKey());
+                                    }}
                                 >
                                     <option value="">{t('No coupon')}</option>
                                     <option value="FEST10">{t('FEST10 - 10% off')}</option>
@@ -254,7 +318,7 @@ export default function Sms({
                                 </div>
                                 <div className="mkt-phone-body">
                                     <div className="mkt-sms-bubble">
-                                        {preview || t('It will show here as you write…')}
+                                        {preview || t('It will show here as you write...')}
                                     </div>
                                     <div className="mkt-phone-meta sn-mono">
                                         {metrics.isUnicode ? t('Unicode') : 'GSM-7'} · {metrics.chars}/{metrics.currentPartLimit} · {metrics.parts} {t('SMS')}
@@ -265,13 +329,17 @@ export default function Sms({
                     </div>
                 </div>
 
-                {/* Step 3: Exact Cost Before Sending */}
+                {/* Step 3: Cost & Launch */}
                 <div className="sn-card mkt-step-card">
                     <div className="mkt-step-head">
                         <span className="mkt-step-num sn-mono">3</span>
                         <div>
                             <h4>{t('Step 3 · How much will it cost?')}</h4>
-                            <p>{t('Exact total deducted from your SMS gateway balance before you confirm.')}</p>
+                            <p>
+                                {isPlatformMode
+                                    ? t('Estimated total reserved from your Scalenow SMS wallet before sending. Exact part count is computed per recipient.')
+                                    : t('Estimated SMS parts sent through your own provider account.')}
+                            </p>
                         </div>
                     </div>
 
@@ -282,33 +350,48 @@ export default function Sms({
                         </div>
                         <div className="mkt-cost-item">
                             <span>{t('Per person')}</span>
-                            <b className="sn-mono">{metrics.parts} {t('part')} ({fmt(metrics.costPerRecipient)})</b>
-                        </div>
-                        <div className="mkt-cost-item highlight">
-                            <span>{t('Total cost')}</span>
-                            <b className="sn-mono">{fmt(metrics.totalCost)}</b>
-                        </div>
-                        <div className="mkt-cost-item">
-                            <span>{t('Balance left after sending')}</span>
-                            <b className="sn-mono" style={{ color: metrics.insufficientBalance ? 'var(--bad)' : undefined }}>
-                                {fmt(metrics.balanceAfter)}
+                            <b className="sn-mono">
+                                {isPlatformMode
+                                    ? `${metrics.parts} ${t('part')} (${fmt(metrics.costPerRecipient)})`
+                                    : `${metrics.parts} ${t('part')}`}
                             </b>
                         </div>
+                        <div className="mkt-cost-item highlight">
+                            <span>{t('Total')}</span>
+                            <b className="sn-mono">
+                                {isPlatformMode ? fmt(metrics.totalCost) : `${fmtNum(metrics.parts * aud.sendable)} ${t('parts')}`}
+                            </b>
+                        </div>
+                        {isPlatformMode && (
+                            <div className="mkt-cost-item">
+                                <span>{t('Balance left after sending')}</span>
+                                <b className="sn-mono" style={{ color: walletInsufficient ? 'var(--bad)' : undefined }}>
+                                    {fmt(metrics.balanceAfter)}
+                                </b>
+                            </div>
+                        )}
                         <button
                             type="button"
                             className="sn-btn sn-btn-primary mkt-send-btn"
-                            disabled={!message.trim() || aud.sendable === 0 || metrics.insufficientBalance}
+                            disabled={sending || !message.trim() || aud.sendable === 0 || cannotSendPlatform || walletInsufficient}
                             onClick={send}
                         >
-                            <Send size={15} strokeWidth={2} /> {t('Send Campaign')}
+                            <Send size={15} strokeWidth={2} /> {sending ? t('Sending...') : t('Send Campaign')}
                         </button>
                     </div>
 
-                    {metrics.insufficientBalance && (
+                    {cannotSendPlatform && (
+                        <div className="hrm-policy-banner red" style={{ marginTop: 12 }}>
+                            <AlertTriangle size={16} strokeWidth={2} />
+                            <div>{t('Admin price not set. Switch to Own Provider in SMS Settings or wait for Admin to configure the rate.')}</div>
+                        </div>
+                    )}
+
+                    {walletInsufficient && (
                         <div className="hrm-policy-banner red" style={{ marginTop: 12 }}>
                             <AlertTriangle size={16} strokeWidth={2} />
                             <div>
-                                {t('The balance will not cover it - either shrink the audience, or shorten the text, or fill the balance.')}
+                                {t('The balance will not cover it - either shrink the audience, or shorten the text, or request a recharge.')}
                                 {' '}
                                 <b className="sn-mono">({t('Short by :amount', { amount: fmt(metrics.shortfall) })})</b>
                             </div>
@@ -321,7 +404,7 @@ export default function Sms({
                     <div className="hrm-payroll-head">
                         <div>
                             <h4>{t('Previous Campaigns - results')}</h4>
-                            <p>{t('Honest cost vs orders attributed to each campaign.')}</p>
+                            <p>{t('Honest delivery status, skips, and orders attributed to each campaign.')}</p>
                         </div>
                     </div>
 
@@ -333,7 +416,7 @@ export default function Sms({
                                     <th>{t('Who it was sent to')}</th>
                                     <th className="num">{t('Cost')}</th>
                                     <th className="num">{t('Orders came')}</th>
-                                    <th>{t('Verdict')}</th>
+                                    <th>{t('Status / Verdict')}</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -341,19 +424,49 @@ export default function Sms({
                                     <tr key={c.id}>
                                         <td>
                                             <div style={{ fontWeight: 600 }}>{c.name}</div>
-                                            <div className="hrm-person-sub sn-mono">{c.date}</div>
+                                            <div className="hrm-person-sub sn-mono">
+                                                {c.date} · {c.mode === 'platform' ? t('Scalenow SMS') : t('Own Provider')}
+                                            </div>
                                         </td>
-                                        <td>{t(':count people', { count: fmtNum(c.recipients) })} ({c.audience_label})</td>
-                                        <td className="num sn-mono">{fmt(c.total_cost)}</td>
+                                        <td>
+                                            <div>{t(':count people', { count: fmtNum(c.sent_count ?? c.recipients) })} ({c.audience_label})</div>
+                                            {(c.failed_count > 0 || c.unknown_count > 0 || c.skipped_optout > 0 || c.skipped_cap > 0) && (
+                                                <div className="hrm-person-sub sn-mono">
+                                                    {c.failed_count > 0 ? `${t('Failed')}: ${c.failed_count} · ` : ''}
+                                                    {c.unknown_count > 0 ? `${t('Unknown')}: ${c.unknown_count} · ` : ''}
+                                                    {c.skipped_optout > 0 ? `${t('Opt-out')}: ${c.skipped_optout} · ` : ''}
+                                                    {c.skipped_cap > 0 ? `${t('Cap')}: ${c.skipped_cap}` : ''}
+                                                </div>
+                                            )}
+                                        </td>
+                                        <td className="num sn-mono">{c.mode === 'platform' ? fmt(c.total_cost) : t('Own bill')}</td>
                                         <td className="num sn-mono">
                                             <b>{fmtNum(c.orders)}</b> · {fmt(c.sales)}
                                         </td>
                                         <td>
-                                            {c.recipients > 0 ? (
-                                                <Verdict profit={c.profit} />
-                                            ) : (
-                                                <span className="hrm-chip grey">{t('No SMS could be sent')}</span>
-                                            )}
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                                {statusBadge(c)}
+                                                {(c.status === 'queued' || c.status === 'sending') && (
+                                                    <>
+                                                        <button type="button" className="sn-btn sn-btn-ghost" title={t('Pause')} onClick={() => campaignAction(c.id, 'pause')}>
+                                                            <Pause size={13} />
+                                                        </button>
+                                                        <button type="button" className="sn-btn sn-btn-ghost" title={t('Cancel')} onClick={() => campaignAction(c.id, 'cancel')}>
+                                                            <XCircle size={13} />
+                                                        </button>
+                                                    </>
+                                                )}
+                                                {c.status === 'paused' && (
+                                                    <>
+                                                        <button type="button" className="sn-btn sn-btn-ghost" title={t('Resume')} onClick={() => campaignAction(c.id, 'resume')}>
+                                                            <Play size={13} />
+                                                        </button>
+                                                        <button type="button" className="sn-btn sn-btn-ghost" title={t('Cancel')} onClick={() => campaignAction(c.id, 'cancel')}>
+                                                            <XCircle size={13} />
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
                                         </td>
                                     </tr>
                                 ))}
@@ -372,13 +485,32 @@ export default function Sms({
                                 <div className="cust-mob-top">
                                     <div>
                                         <b>{c.name}</b>
-                                        <div className="hrm-person-sub sn-mono">{c.date} · {c.audience_label}</div>
+                                        <div className="hrm-person-sub sn-mono">
+                                            {c.date} · {c.audience_label} · {c.mode === 'platform' ? t('Scalenow SMS') : t('Own Provider')}
+                                        </div>
                                     </div>
-                                    <b className="sn-mono">{fmt(c.total_cost)}</b>
+                                    <b className="sn-mono">{c.mode === 'platform' ? fmt(c.total_cost) : t('Own bill')}</b>
                                 </div>
                                 <div className="cust-mob-foot">
                                     <span className="sn-mono">{fmtNum(c.orders)} {t('orders')} · {fmt(c.sales)}</span>
-                                    {c.recipients > 0 ? <Verdict profit={c.profit} /> : <span className="hrm-chip grey">{t('No SMS')}</span>}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        {statusBadge(c)}
+                                        {(c.status === 'queued' || c.status === 'sending') && (
+                                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => campaignAction(c.id, 'pause')}>
+                                                <Pause size={13} />
+                                            </button>
+                                        )}
+                                        {c.status === 'paused' && (
+                                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => campaignAction(c.id, 'resume')}>
+                                                <Play size={13} />
+                                            </button>
+                                        )}
+                                        {(c.status === 'queued' || c.status === 'sending' || c.status === 'paused') && (
+                                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => campaignAction(c.id, 'cancel')}>
+                                                <XCircle size={13} />
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
                             </div>
                         ))}

@@ -351,7 +351,9 @@ class OrdersCrudPartBTest extends TestCase
         $this->assertCount(1, $this->props($this->actingAs($owner)->get('/orders/preorders?tab=pending'))['orders']);
         $this->assertCount(2, $this->props($this->actingAs($owner)->get('/orders/preorders?reason='.rawurlencode('Stock out')))['orders']);
 
-        // No SMS balance: honest error, flag untouched.
+        // Scalenow SMS mode with configured rate and zero balance: honest error, flag untouched.
+        app(\App\Services\PlatformDynamicSettings::class)->save('sms_otp', ['rate_paisa' => 50, 'mode' => 'demo']);
+        \App\Models\SmsSetting::updateOrCreate(['business_id' => $biz->id], ['mode' => 'platform']);
         $this->actingAs($owner)->post("/orders/preorders/{$pre->id}/notify")->assertSessionHas('error');
         $this->assertFalse((bool) $pre->fresh()->preorder_notified);
 

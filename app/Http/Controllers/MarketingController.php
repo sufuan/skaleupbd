@@ -2,19 +2,25 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Customer;
 use App\Models\MessageTemplate;
 use App\Models\SmsCampaign;
 use App\Models\SmsLog;
 use App\Services\AttributionService;
 use App\Services\AutomationService;
+use App\Services\PhoneNormalizer;
+use App\Services\Sms\SmsOutboxEngine;
+use App\Services\Sms\SmsWalletService;
 use App\Services\SmsService;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 use App\Support\DhakaTime;
+use RuntimeException;
 
 class MarketingController extends Controller
 {
@@ -130,6 +136,8 @@ class MarketingController extends Controller
     public function sms(Request $request): InertiaResponse
     {
         $biz = $this->biz($request);
+        $wallet = app(SmsWalletService::class);
+        $channelMode = $this->sms->channelMode($biz);
         $audiences = [];
         foreach ($this->sms->audiences($biz) as $key => $a) {
             // Sendable = the phones a send would really reach right now:
@@ -148,19 +156,27 @@ class MarketingController extends Controller
         $campaignRows = $campaigns->map(function ($c) use ($attrRows) {
             $a = $attrRows->get((string) $c->id);
 
-            return ['id' => $c->id, 'name' => $c->name, 'audience_label' => $c->audience_label,
-                'recipients' => $c->recipients, 'total_cost' => (float) $c->total_cost, 'status' => $c->status,
-                'orders' => $a['orders'] ?? 0, 'sales' => $a['sales'] ?? 0.0, 'profit' => $a['profit'] ?? 0.0,
-                'date' => DhakaTime::fmt($c->created_at, 'd M')];
+            return [
+                'id' => $c->id,
+                'name' => $c->name,
+                'audience_label' => $c->audience_label,
+                'mode' => $c->mode ?? 'own',
+                'recipients' => $c->recipients,
+                'sent_count' => (int) ($c->sent_count ?? $c->recipients),
+                'failed_count' => (int) ($c->failed_count ?? 0),
+                'unknown_count' => (int) ($c->unknown_count ?? 0),
+                'skipped_optout' => (int) ($c->skipped_optout ?? 0),
+                'skipped_cap' => (int) ($c->skipped_cap ?? 0),
+                'skipped_invalid' => (int) ($c->skipped_invalid ?? 0),
+                'total_cost' => (float) $c->total_cost,
+                'status' => $c->status,
+                'orders' => $a['orders'] ?? 0,
+                'sales' => $a['sales'] ?? 0.0,
+                'profit' => $a['profit'] ?? 0.0,
+                'date' => DhakaTime::fmt($c->created_at, 'd M'),
+            ];
         });
 
-        // Success rate over the shop's real sends of the last month,
-        // whatever mode they went out in. Demo sends are logged with no
-        // provider but are simulated successes, so they count like any
-        // other send - filtering on provider made the card permanently
-        // "-" for exactly the shops still setting up. Blocked attempts
-        // (caps, DND, no balance) were never "sent" and stay out of both
-        // numbers; settings test sends are not customer messaging either.
         $lastMonth = SmsLog::where('business_id', $biz)->where('created_at', '>=', Carbon::now()->subDays(30))
             ->where('source_type', '!=', 'test')->get();
         $sentOk = $lastMonth->where('status', 'sent')->count();
@@ -169,12 +185,86 @@ class MarketingController extends Controller
         return Inertia::render('Marketing/Sms', [
             'balance' => $this->sms->balance($biz),
             'rate' => $this->sms->rate($biz),
+            'channel_mode' => $channelMode,
+            'platform_rate_configured' => $wallet->isPlatformRateConfigured(),
+            'wallet_summary' => $wallet->summary($biz),
             'success_rate' => $attempts > 0 ? (int) round($sentOk / $attempts * 100) : null,
             'audiences' => $audiences,
             'dnd_count' => $this->sms->doNotSendCount($biz),
             'templates' => $templates,
             'campaigns' => $campaignRows,
         ]);
+    }
+
+    /**
+     * Build rich recipient rows (phone, name, customer_id) for an audience key.
+     *
+     * @param  string[]  $phones
+     * @return array<int, array{phone: string, name: string, customer_id: ?int}>
+     */
+    private function enrichRecipients(int $biz, array $phones): array
+    {
+        $allVariants = [];
+        foreach ($phones as $p) {
+            foreach (PhoneNormalizer::variants($p) as $v) {
+                $allVariants[] = $v;
+            }
+        }
+        $customers = Customer::where('business_id', $biz)
+            ->when($allVariants !== [], fn ($q) => $q->whereIn('phone', array_unique($allVariants)))
+            ->get(['id', 'phone', 'name']);
+
+        $byPhone880 = [];
+        foreach ($customers as $c) {
+            $k = PhoneNormalizer::to880($c->phone);
+            if ($k !== '' && ! isset($byPhone880[$k])) {
+                $byPhone880[$k] = $c;
+            }
+        }
+
+        $out = [];
+        foreach ($phones as $p) {
+            $k = PhoneNormalizer::to880($p);
+            $c = $byPhone880[$k] ?? null;
+            $out[] = [
+                'phone' => (string) $p,
+                'name' => trim((string) ($c?->name ?? '')) ?: 'Customer',
+                'customer_id' => $c?->id,
+            ];
+        }
+
+        return $out;
+    }
+
+    /** Live exact server-side estimate (145 GSM-7 / 70-67 Unicode after per-recipient {name} substitution). */
+    public function estimate(Request $request): JsonResponse
+    {
+        $biz = $this->biz($request);
+        $data = $request->validate([
+            'audience_key' => ['required', 'string'],
+            'message' => ['nullable', 'string', 'max:1000'],
+            'coupon' => ['nullable', 'string', 'max:40'],
+        ]);
+        $audiences = $this->sms->audiences($biz);
+        abort_unless(isset($audiences[$data['audience_key']]), 422);
+
+        $body = (string) ($data['message'] ?? '');
+        $globalVars = [];
+        if (! empty($data['coupon'])) {
+            $globalVars['coupon'] = $data['coupon'];
+            $discount = ['FEST10' => '10%', 'RETURN50' => '৳50'][$data['coupon']] ?? null;
+            if ($discount !== null) {
+                $globalVars['discount'] = $discount;
+            }
+            if (! str_contains($body, $data['coupon']) && ! str_contains($body, '{coupon}')) {
+                $body .= ' Code: '.$data['coupon'];
+            }
+        }
+
+        $recipients = $this->enrichRecipients($biz, $audiences[$data['audience_key']]['phones']);
+        $est = app(SmsOutboxEngine::class)->estimate($biz, $recipients, $body, $globalVars);
+
+        return response()->json($est);
     }
 
     public function sendCampaign(Request $request): RedirectResponse
@@ -184,65 +274,119 @@ class MarketingController extends Controller
             'audience_key' => ['required', 'string'],
             'message' => ['required', 'string', 'max:1000'],
             'coupon' => ['nullable', 'string', 'max:40'],
+            'idempotency_key' => ['nullable', 'string', 'max:100'],
         ]);
         $audiences = $this->sms->audiences($biz);
         abort_unless(isset($audiences[$data['audience_key']]), 422);
         $audience = $audiences[$data['audience_key']];
 
         $body = $data['message'];
+        $globalVars = [];
         if (! empty($data['coupon'])) {
-            // Fill the template slots the campaign itself knows: the
-            // coupon code, and the discount the compose form's coupon
-            // select promises for it ("10% off" / "৳50 off"). A raw
-            // {placeholder} must never reach a customer's phone (Hunt V2).
-            $vars = ['coupon' => $data['coupon']];
+            $globalVars['coupon'] = $data['coupon'];
             $discount = ['FEST10' => '10%', 'RETURN50' => '৳50'][$data['coupon']] ?? null;
             if ($discount !== null) {
-                $vars['discount'] = $discount;
+                $globalVars['discount'] = $discount;
             }
-            $body = $this->auto->fill($body, $vars);
+            $body = $this->auto->fill($body, $globalVars);
         }
         if (! empty($data['coupon']) && ! str_contains($body, $data['coupon'])) {
             $body .= ' Code: '.$data['coupon'];
         }
-        if (preg_match_all('/\{[a-z_]+\}/', $body, $mm) && $mm[0]) {
+        // Allow per-recipient {name}; reject any other unfilled placeholder.
+        $checkBody = str_replace('{name}', '', $body);
+        if (preg_match_all('/\{[a-z_]+\}/', $checkBody, $mm) && $mm[0]) {
             return back()->with('error', __('The campaign was not sent - the message still has unfilled placeholders (:placeholders). Remove them or fill them in first.', ['placeholders' => implode(', ', array_unique($mm[0]))]));
         }
-        $name = Str::limit(trim(preg_replace('/\s+/', ' ', $data['message'])), 42, '…');
 
-        $campaign = SmsCampaign::create([
-            'business_id' => $biz, 'name' => $name, 'audience_key' => $data['audience_key'],
-            'audience_label' => $audience['label'], 'message' => $body, 'coupon' => $data['coupon'] ?? null,
-            'parts' => $this->sms->parts($body), 'status' => 'sending', 'sent_by' => $request->user()->id,
-        ]);
-
-        $sent = 0;
-        $cost = 0.0;
-        foreach ($audience['phones'] as $phone) {
-            $log = $this->sms->send($biz, $phone, $body, [
-                'type' => 'campaign', 'key' => (string) $campaign->id, 'label' => $name,
-            ]);
-            if ($log->status === 'sent') {
-                $sent++;
-                $cost += (float) $log->cost;
+        // Idempotency guard against accidental double-submit on the Send button.
+        if (! empty($data['idempotency_key'])) {
+            $existing = SmsCampaign::where('business_id', $biz)
+                ->where('idempotency_key', $data['idempotency_key'])
+                ->first();
+            if ($existing) {
+                return back()->with('success', __('This campaign has already been queued.'));
             }
         }
-        // A campaign nobody could be reached by is not "sent": it keeps
-        // its honest 0 recipients / ৳0 and a status that says so, instead
-        // of sitting in the list with a profit verdict for a send that
-        // never happened.
-        $campaign->update(['recipients' => $sent, 'total_cost' => round($cost, 2), 'status' => $sent > 0 ? 'sent' : 'not_sent']);
 
-        if ($sent === 0) {
-            // An empty audience is its own cause (Hunt Y2 obs.): the
-            // flash must not blame the do-not-send list when there was
-            // nobody to send to at all.
+        $name = Str::limit(trim(preg_replace('/\s+/', ' ', $data['message'])), 42, '…');
+        $campaign = SmsCampaign::create([
+            'business_id' => $biz,
+            'name' => $name,
+            'audience_key' => $data['audience_key'],
+            'audience_label' => $audience['label'],
+            'message' => $body,
+            'coupon' => $data['coupon'] ?? null,
+            'parts' => $this->sms->parts($body),
+            'status' => 'queued',
+            'sent_by' => $request->user()->id,
+            'idempotency_key' => $data['idempotency_key'] ?? null,
+        ]);
+
+        $recipients = $this->enrichRecipients($biz, $audience['phones']);
+        $engine = app(SmsOutboxEngine::class);
+
+        try {
+            $res = $engine->launchCampaign(
+                $biz,
+                $campaign,
+                $recipients,
+                $body,
+                $globalVars,
+                $request->user(),
+                runSync: count($recipients) <= 10,
+            );
+        } catch (RuntimeException $e) {
+            $campaign->update(['status' => 'not_sent', 'completed_at' => now()]);
+
+            return back()->with('error', $e->getMessage());
+        }
+
+        if ($res['queued'] === 0) {
             return back()->with('error', empty($audience['phones'])
                 ? __('No SMS could be sent - this audience has no customers with a phone number right now.')
                 : __('No SMS could be sent - every recipient was stopped by the do-not-send list or the daily/weekly SMS limit.'));
         }
 
-        return back()->with('success', __('Campaign sent - :sent SMS delivered, cost :cost', ['sent' => $sent, 'cost' => '৳' . number_format($cost, 2)]));
+        $campaign->refresh();
+        if (in_array($campaign->status, ['queued', 'sending'], true)) {
+            return back()->with('success', __('Campaign queued for :count people. It will send in safe batches.', ['count' => $res['queued']]));
+        }
+
+        if ((int) $campaign->sent_count === 0) {
+            return back()->with('error', __('Campaign finished but no SMS could be delivered. Check your SMS settings.'));
+        }
+
+        return back()->with('success', __('Campaign sent - :sent SMS delivered, cost :cost', [
+            'sent' => (int) $campaign->sent_count,
+            'cost' => '৳'.number_format((float) $campaign->total_cost, 2),
+        ]));
+    }
+
+    public function pauseCampaign(Request $request, SmsCampaign $campaign): RedirectResponse
+    {
+        abort_unless((int) $campaign->business_id === $this->biz($request), 403);
+        app(SmsOutboxEngine::class)->pauseCampaign($campaign);
+
+        return back()->with('success', __('Campaign paused'));
+    }
+
+    public function resumeCampaign(Request $request, SmsCampaign $campaign): RedirectResponse
+    {
+        abort_unless((int) $campaign->business_id === $this->biz($request), 403);
+        app(SmsOutboxEngine::class)->resumeCampaign($campaign);
+
+        return back()->with('success', __('Campaign resumed'));
+    }
+
+    public function cancelCampaign(Request $request, SmsCampaign $campaign): RedirectResponse
+    {
+        abort_unless((int) $campaign->business_id === $this->biz($request), 403);
+        $refundPaisa = app(SmsOutboxEngine::class)->cancelCampaign($campaign);
+
+        return back()->with('success', $refundPaisa > 0
+            ? __('Campaign cancelled. :amount refunded to your SMS balance.', ['amount' => '৳'.number_format($refundPaisa / 100, 2)])
+            : __('Campaign cancelled.'));
     }
 
     // ---------- SMS Report ----------
