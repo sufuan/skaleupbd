@@ -1,0 +1,97 @@
+/* Scoped shadcn/ui design tokens strictly for Finance pages (.fin-ui) and Radix portals (.fin-ui-portal).
+ * Zero global :root mutations. Derived 100% from Scalenow Bd brand palette (#411550 primary). */
+
+.fin-ui,
+.fin-ui-portal {
+    --background: 264 33% 97%;
+    --foreground: 267 32% 13%;
+    --card: 0 0% 100%;
+    --card-foreground: 267 32% 13%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 267 32% 13%;
+    --primary: 285 58% 20%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 276 38% 95%;
+    --secondary-foreground: 285 58% 20%;
+    --muted: 267 24% 95%;
+    --muted-foreground: 263 15% 41%;
+    --accent: 276 38% 95%;
+    --accent-foreground: 285 58% 20%;
+    --destructive: 0 66% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 268 25% 90%;
+    --input: 266 32% 82%;
+    --ring: 285 58% 20%;
+    --radius: 0.625rem;
+    --fin-ok: 160 75% 29%;
+    --fin-ok-bg: 152 50% 93%;
+    --fin-warn: 32 90% 37%;
+    --fin-warn-bg: 41 92% 93%;
+    color: hsl(var(--foreground));
+}
+
+:root[data-theme="dark"] .fin-ui,
+:root[data-theme="dark"] .fin-ui-portal {
+    --background: 260 37% 8%;
+    --foreground: 263 59% 96%;
+    --card: 259 34% 13%;
+    --card-foreground: 263 59% 96%;
+    --popover: 259 34% 13%;
+    --popover-foreground: 263 59% 96%;
+    --primary: 274 61% 68%;
+    --primary-foreground: 260 37% 8%;
+    --secondary: 262 38% 18%;
+    --secondary-foreground: 263 59% 96%;
+    --muted: 260 32% 17%;
+    --muted-foreground: 262 24% 68%;
+    --accent: 262 38% 18%;
+    --accent-foreground: 263 59% 96%;
+    --destructive: 0 72% 58%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 260 32% 22%;
+    --input: 260 30% 31%;
+    --ring: 274 61% 68%;
+    --fin-ok: 158 64% 52%;
+    --fin-ok-bg: 160 40% 16%;
+    --fin-warn: 38 92% 62%;
+    --fin-warn-bg: 35 45% 18%;
+}
+
+/* Override @tailwindcss/forms blue focus ring strictly inside Finance scope */
+.fin-ui input:focus,
+.fin-ui textarea:focus,
+.fin-ui select:focus,
+.fin-ui-portal input:focus,
+.fin-ui-portal textarea:focus,
+.fin-ui-portal select:focus {
+    --tw-ring-color: hsl(var(--ring));
+    border-color: hsl(var(--ring));
+    outline: none;
+}
+
+.fin-ui .fin-num,
+.fin-ui-portal .fin-num {
+    font-variant-numeric: tabular-nums;
+}
+
+.fin-ui .fin-ok-text,
+.fin-ui-portal .fin-ok-text {
+    color: hsl(var(--fin-ok));
+}
+
+.fin-ui .fin-ok-bg,
+.fin-ui-portal .fin-ok-bg {
+    background-color: hsl(var(--fin-ok-bg));
+    color: hsl(var(--fin-ok));
+}
+
+.fin-ui .fin-warn-text,
+.fin-ui-portal .fin-warn-text {
+    color: hsl(var(--fin-warn));
+}
+
+.fin-ui .fin-warn-bg,
+.fin-ui-portal .fin-warn-bg {
+    background-color: hsl(var(--fin-warn-bg));
+    color: hsl(var(--fin-warn));
+}
