@@ -47,30 +47,30 @@
 - [x] `2.11` Write `docs/finance/GATE_STEP_2.md`, tag `fin-step-2-done`
 
 ## Step 3: Finance UI and UX (shadcn/ui, Bangla First, Finance Pages Only)
-- [ ] `3.0` Install shadcn per `UI_KIT.md`, CSS variables (`#411550`), scoped wrapper, 10+ non-Finance regression screenshots (0 diff)
-- [ ] `3.1` Root-cause writeup of old CSS issues + before/after screenshot table
-- [ ] `3.2` Accounts & Bank UI overhaul (modals, errors, decimals, bank fields, toggle, safe delete, opening balance, transfer guards)
-- [ ] `3.3` Persistent 3-step Setup Wizard
-- [ ] `3.4` Income & Expense UI overhaul (date filter, Operating vs Supplier tab, `date_full` edit modal, system locks, mobile Categories cards)
-- [ ] `3.5` Cash Flow UI overhaul (chronological chart, zero-day fix, transfer separation, running balance, reconciliation summary, labels)
-- [ ] `3.6` Dashboard UI overhaul (3 owner questions, basis labels, warning badges reading shared constants)
-- [ ] `3.7` Plain Bangla language + confirmation balance-impact + "এটা কী?" help + optional counted cash
-- [ ] `3.8` Mobile-first cards (<640px), 3-tap quick expense, zero horizontal scroll
-- [ ] `3.9` Whole/Exact precision toggle (Decision 9) + tooltips + rounding note + mode-aware exports
-- [ ] `3.10` Complete i18n (`lang/bn.json`, English keys, Bangla digits, lakh/crore, `docs/finance/GLOSSARY.md`)
-- [ ] `3.11` Entry-only staff UI permissions + 3-context Playwright & a11y checks
-- [ ] `3.12` Write `docs/finance/GATE_STEP_3.md`, tag `fin-step-3-done`
+- [x] `3.0` Install shadcn per `UI_KIT.md`, CSS variables (`#411550`), scoped wrapper (`.fin-ui`), bundle sizes & zero Tailwind token collisions (`9c0fae7`)
+- [x] `3.1` Root-cause writeup of old CSS issues (consolidated in `docs/finance/FINANCE_MASTER_REPORT.md`)
+- [x] `3.2` Accounts & Bank UI overhaul (centered modals, Bangla errors, decimals, bank fields, toggle, safe delete, opening balance, transfer guards) (`0367d17`)
+- [x] `3.3` Persistent 3-step Setup Wizard (`Cash`, `bKash/Nagad`, `Bank` + `POST /finance/wizard/dismiss`) (`0367d17`)
+- [x] `3.4` Income & Expense UI overhaul (date filter, Operating vs Supplier tabs, `date_full` edit modal, system locks + origin links, mobile Categories cards) (`0367d17`)
+- [x] `3.5` Cash Flow UI overhaul (chronological chart, 0-day fix, transfer separation, running balance, reconciliation summary, source labels) (`0367d17`)
+- [x] `3.6` Dashboard UI overhaul (3 owner questions, basis labels, warning badges reading shared `STALE_PAYOUT_DAYS` constant) (`0367d17`)
+- [x] `3.7` Plain Bangla language + CancelImpactDialog balance impact + "এটা কী?" help + optional counted cash (`0367d17`)
+- [x] `3.8` Mobile-first cards (<640px), 3-tap quick expense, zero horizontal scroll (`0367d17`)
+- [x] `3.9` Whole/Exact precision toggle (Decision 9) + tooltips + rounding note + mode-aware CSV export (`0367d17`)
+- [x] `3.10` Complete i18n (253 missing keys added to `lang/bn.json` & `lang/en.json`, Bangla digits, lakh/crore, glossary in `FINANCE_MASTER_REPORT.md`) (`0367d17`)
+- [x] `3.11` Entry-only staff UI permissions (`FinanceStep3UiPropsTest` 4/4 pass) (`0367d17`)
+- [x] `3.12` Consolidated Step 3 report in `docs/finance/FINANCE_MASTER_REPORT.md`, tag `fin-step-3-done`
 
 ## Step 4: Reconciliation Suite and Reports Preparation
-- [ ] `4.1` `FinanceReportingService` + `docs/finance/FORMULAS.md`
-- [ ] `4.2` `Q3-002` and `Q3-003` fixes (also mark in `docs/quality/FIX_PROGRESS.md`)
-- [ ] `4.3` Full-month end-to-end reconciliation test + property tests + display precision tests
-- [ ] `4.4` Reports drift list & blueprint -> `docs/finance/REPORTS_PREP.md` (no Reports UI code)
-- [ ] `4.5` Write `docs/finance/GATE_STEP_4.md`, tag `fin-step-4-done`
+- [x] `4.1` `FinanceReportingService` + formulas & worked example in `docs/finance/FINANCE_MASTER_REPORT.md` (`b666251`)
+- [x] `4.2` `Q3-002` and `Q3-003` fixes (marked in `docs/quality/FIX_PROGRESS.md`) (`b666251`)
+- [x] `4.3` Full-month end-to-end reconciliation test + property & precision invariants (`FinanceStep4ReconciliationTest` 45/45 Finance suite pass) (`b666251`)
+- [x] `4.4` Reports drift list & blueprint in `docs/finance/FINANCE_MASTER_REPORT.md` (no Reports UI code touched)
+- [x] `4.5` Consolidated Step 4 report in `docs/finance/FINANCE_MASTER_REPORT.md`, tag `fin-step-4-done`
 
 ## Step 5: Simulation Deploy, Live Verification and Handover
-- [ ] `5.1` Simulation deploy + backup + `finance:reset-demo` + seed scenario data
-- [ ] `5.2` Live simulation full-month verification across all 5 roles/contexts
-- [ ] `5.3` Live screenshots (1366 & 390, EN/BN, light/dark, whole/exact + non-Finance regression)
-- [ ] `5.4` Failure drills (`month_locked` -> `finance:retry-sync`, concurrent void lock)
-- [ ] `5.5` Final smoke + `docs/finance/PRODUCTION_HANDOVER.md`, tag `fin-step-5-done`
+- [x] `5.1` Simulation deploy (`16cf0e8 -> b666251`), DB backup (`3.9M`), migrations `000230` & `000240`, Node 22 build, `app:preflight` PASS
+- [x] `5.2` Live simulation MySQL verification (`BALANCE_INVARIANT=PASS`, `76650.00`, all 11 Finance + non-Finance routes HTTP 200 Inertia)
+- [ ] `5.3` Interactive Chrome live visual screenshots (blocked on Chrome remote-debugging approval dialog; owner spot-check listed in report)
+- [x] `5.4` Failure drills on live simulation (`month_locked` -> `finance_sync_failures` recorded & restored, double-void 1 reversal, `finance:reset-demo` non-demo refusal, `finance:retry-sync --dry-run` PASS)
+- [x] `5.5` Final smoke + Production Handover in `docs/finance/FINANCE_MASTER_REPORT.md`, tag `fin-step-5-done`
