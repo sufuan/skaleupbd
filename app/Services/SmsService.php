@@ -486,12 +486,12 @@ class SmsService
             ->pluck('customer_phone')->unique()->values()->all();
 
         return [
-            'dormant_60d' => ['label' => "ঘুমন্ত কাস্টমার ({$dormantDays}+ দিন কেনেননি)", 'phones' => $dormant],
-            'bought_30d' => ['label' => 'গত ৩০ দিনে কিনেছেন', 'phones' => $bought30],
-            'returned_before' => ['label' => 'আগে রিটার্ন হয়েছে (৯০ দিন)', 'phones' => $returnedBefore],
-            'unconfirmed_today' => ['label' => 'আজকের কনফার্ম হয়নি অর্ডার', 'phones' => $unconfirmed],
-            'outside_dhaka' => ['label' => 'ঢাকার বাইরের কাস্টমার', 'phones' => $outside],
-            'all' => ['label' => 'সব কাস্টমার', 'phones' => $all],
+            'dormant_60d' => ['label' => "Sleeping customers ({$dormantDays}+ days)", 'phones' => $dormant],
+            'bought_30d' => ['label' => 'Bought in the last 30 days', 'phones' => $bought30],
+            'returned_before' => ['label' => 'Returned before (90 days)', 'phones' => $returnedBefore],
+            'unconfirmed_today' => ['label' => "Today's unconfirmed orders", 'phones' => $unconfirmed],
+            'outside_dhaka' => ['label' => 'Customers outside Dhaka', 'phones' => $outside],
+            'all' => ['label' => 'All customers', 'phones' => $all],
         ];
     }
 

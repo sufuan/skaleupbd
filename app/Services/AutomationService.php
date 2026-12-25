@@ -20,16 +20,16 @@ use Carbon\Carbon;
 class AutomationService
 {
     public const FLOWS = [
-        'thankyou' => ['group' => 'order', 'title' => 'নতুন order এলে ধন্যবাদ SMS', 'when' => 'Order হওয়ার সাথে সাথে customer-এর phone-এ যাবে', 'default_on' => true, 'timing' => []],
-        'reminder' => ['group' => 'order', 'title' => 'Confirm হয়নি - reminder SMS', 'when' => 'Order-এর 2 ঘণ্টা পরও confirm না হলে একবার, পরদিন সকালে আরেকবার যাবে', 'default_on' => true, 'timing' => ['first_hours' => 2, 'second_hours' => 20]],
-        'advance' => ['group' => 'order', 'title' => 'Advance চাইলে SMS', 'when' => 'Risky মনে হলে order page থেকে staff চাপলেই যাবে (নিজে থেকে যাবে না)', 'default_on' => false, 'timing' => []],
-        'shipped' => ['group' => 'delivery', 'title' => 'Courier-এ পাঠালেই SMS', 'when' => 'Parcel booking হওয়ার সাথে সাথে, tracking নম্বরসহ', 'default_on' => true, 'timing' => []],
-        'delivered' => ['group' => 'delivery', 'title' => 'Delivered হলে ধন্যবাদ + review', 'when' => 'Delivery complete হলেই যাবে', 'default_on' => true, 'timing' => []],
-        'back_in_stock' => ['group' => 'winback', 'title' => 'Stock ফিরলে খবর', 'when' => 'Preorder করা product আবার stock-এ এলেই শুধু ওই customer-দের যাবে', 'default_on' => true, 'timing' => []],
-        'winback' => ['group' => 'winback', 'title' => 'ঘুমন্ত কাস্টমারদের অফার (সাজেশন)', 'when' => 'অটোমেটিক SMS যাবে না। যাদের ৬০ দিন অর্ডার নেই তাদের লিস্ট সাজেস্ট করবে, আপনি বাটন চেপে পাঠাবেন।', 'default_on' => false, 'timing' => ['dormant_days' => 60]],
-        'post_return' => ['group' => 'winback', 'title' => 'Return-এর পর আবার কেনার আহ্বান', 'when' => 'Return শেষ হওয়ার 3 দিন পর যাবে', 'default_on' => false, 'timing' => ['days' => 3]],
-        'reorder_reminder' => ['group' => 'winback', 'title' => 'আবার কেনার রিমাইন্ডার (Reorder)', 'when' => 'পণ্যের reorder cycle দিন পর, যদি কাস্টমার আবার না কিনে থাকেন', 'default_on' => false, 'timing' => []],
-        'review_request' => ['group' => 'delivery', 'title' => 'রিভিউ অনুরোধ SMS', 'when' => 'Delivered হওয়ার 2 দিন পর (রিটার্ন বা complaint থাকলে যাবে না)', 'default_on' => false, 'timing' => ['days' => 2]],
+        'thankyou' => ['group' => 'order', 'title' => 'Thank-you SMS when a new order arrives', 'when' => "Goes to the customer's phone as soon as an order is placed", 'default_on' => true, 'timing' => []],
+        'reminder' => ['group' => 'order', 'title' => 'Unconfirmed order reminder SMS', 'when' => 'Sends once 2 hours after an unconfirmed order, then once the next morning', 'default_on' => true, 'timing' => ['first_hours' => 2, 'second_hours' => 20]],
+        'advance' => ['group' => 'order', 'title' => 'Advance payment request SMS', 'when' => 'Only sends when staff click Send on the order page for a risky order (never auto-sends)', 'default_on' => false, 'timing' => []],
+        'shipped' => ['group' => 'delivery', 'title' => 'SMS when booked with courier', 'when' => 'Sends as soon as parcel booking finishes, with the tracking number', 'default_on' => true, 'timing' => []],
+        'delivered' => ['group' => 'delivery', 'title' => 'Thank-you + review SMS when delivered', 'when' => 'Sends as soon as delivery completes', 'default_on' => true, 'timing' => []],
+        'back_in_stock' => ['group' => 'winback', 'title' => 'Back-in-stock alert SMS', 'when' => 'Sends only to customers who preordered a product when it comes back in stock', 'default_on' => true, 'timing' => []],
+        'winback' => ['group' => 'winback', 'title' => 'Sleeping customer offer (Suggestion)', 'when' => 'Never auto-sends SMS. Suggests customers with no order in 60+ days so you send by button click.', 'default_on' => false, 'timing' => ['dormant_days' => 60]],
+        'post_return' => ['group' => 'winback', 'title' => 'Post-return win-back SMS', 'when' => 'Sends 3 days after a return is completed', 'default_on' => false, 'timing' => ['days' => 3]],
+        'reorder_reminder' => ['group' => 'winback', 'title' => 'Reorder cycle reminder', 'when' => "After the product's reorder cycle days, if the customer has not bought again", 'default_on' => false, 'timing' => []],
+        'review_request' => ['group' => 'delivery', 'title' => 'Review request SMS', 'when' => '2 days after delivery (skipped if returned or complaint exists)', 'default_on' => false, 'timing' => ['days' => 2]],
     ];
 
     public const DEFAULT_BODIES = [

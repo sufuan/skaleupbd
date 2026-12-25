@@ -974,11 +974,11 @@ class RouteRegistry
                 ['label' => 'Google', 'href' => '/ads/google'],
             ]],
             ['label' => 'Marketing', 'icon' => 'megaphone', 'href' => '/marketing/sms', 'key' => 'marketing', 'children' => [
-                ['label' => 'SMS পাঠান', 'href' => '/marketing/sms'],
-                ['label' => 'কুপন', 'href' => '/marketing/coupons'],
-                ['label' => 'অটোমেটিক SMS', 'href' => '/marketing'],
-                ['label' => 'বিক্রি বাড়ান', 'href' => '/marketing/growth'],
-                ['label' => 'রিপোর্ট', 'href' => '/marketing/report'],
+                ['label' => 'Send SMS', 'href' => '/marketing/sms'],
+                ['label' => 'Coupons', 'href' => '/marketing/coupons'],
+                ['label' => 'Automatic SMS', 'href' => '/marketing'],
+                ['label' => 'Sales Growth', 'href' => '/marketing/growth'],
+                ['label' => 'SMS Report', 'href' => '/marketing/report'],
             ]],
             ['label' => 'Customers', 'icon' => 'users', 'href' => '/customers', 'key' => 'customers'],
             ['label' => 'Storefront', 'icon' => 'store', 'href' => '/storefront', 'key' => 'storefront', 'children' => [

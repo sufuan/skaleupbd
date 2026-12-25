@@ -41,22 +41,28 @@ export default function Coupons({ coupons = [] }) {
             <div className="sn-page mkt-page">
                 <div className="sn-page-head">
                     <div>
-                        <h1 className="sn-page-title">কুপন কোড</h1>
+                        <h1 className="sn-page-title">{t('Coupons')}</h1>
                         <p className="sn-page-sub">
-                            এখানে ছাড়ের কোড তৈরি করুন। SMS পাঠানোর সময় সহজেই যোগ করতে পারবেন, আর কোন কুপন থেকে কত অর্ডার হলো তা রিপোর্টে অটোমেটিক দেখাবে।
+                            {t('Create real discount codes for your shop. Easily add them when sending SMS, and orders using each code show up in reports automatically.')}
                         </p>
                     </div>
                 </div>
 
                 <MarketingStudioNav active="coupons" />
 
-                <form className="sn-card" style={{ padding: 16, marginBottom: 16 }} onSubmit={submit}>
-                    <h4 style={{ margin: '0 0 12px', display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <Tag size={15} /> {t('Create New Coupon')}
-                    </h4>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+                <form className="sn-card mkt-step-card" onSubmit={submit}>
+                    <div className="hrm-card-head">
+                        <div className="hrm-dept-title-wrap">
+                            <span className="hrm-dept-ic"><Tag size={16} /></span>
+                            <div>
+                                <h4>{t('Create New Coupon')}</h4>
+                                <p>{t('Add percentage or fixed-amount discount codes.')}</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
                         <div className="hrm-fld">
-                            <label>{t('Code')}</label>
+                            <label>{t('Coupon code')}</label>
                             <input
                                 className="sn-input sn-mono"
                                 value={form.data.code}
@@ -66,38 +72,44 @@ export default function Coupons({ coupons = [] }) {
                             />
                         </div>
                         <div className="hrm-fld">
-                            <label>{t('Discount Type')}</label>
+                            <label>{t('Discount type')}</label>
                             <select className="sn-input" value={form.data.type} onChange={(e) => form.setData('type', e.target.value)}>
                                 <option value="percent">{t('Percentage (%)')}</option>
-                                <option value="fixed">{t('Fixed (৳)')}</option>
+                                <option value="fixed">{t('Fixed amount (৳)')}</option>
                             </select>
                         </div>
                         <div className="hrm-fld">
-                            <label>{t('Value')}</label>
+                            <label>{t('Discount value')}</label>
                             <input className="sn-input sn-mono" type="number" min="1" value={form.data.value} onChange={(e) => form.setData('value', e.target.value)} required />
                         </div>
                         <div className="hrm-fld">
-                            <label>{t('Min Order (৳)')}</label>
+                            <label>{t('Min order (৳)')}</label>
                             <input className="sn-input sn-mono" type="number" min="0" value={form.data.min_order} onChange={(e) => form.setData('min_order', e.target.value)} />
                         </div>
                         <div className="hrm-fld">
-                            <label>{t('Max Uses')}</label>
+                            <label>{t('Max uses')}</label>
                             <input className="sn-input sn-mono" type="number" min="1" value={form.data.max_uses} onChange={(e) => form.setData('max_uses', e.target.value)} placeholder={t('Unlimited')} />
                         </div>
                         <div className="hrm-fld">
-                            <label>{t('Expiry Date')}</label>
+                            <label>{t('Expiry date')}</label>
                             <input className="sn-input" type="date" value={form.data.expires_at} onChange={(e) => form.setData('expires_at', e.target.value)} />
                         </div>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+                    <div className="hrm-form-actions">
                         <button type="submit" className="sn-btn sn-btn-primary" disabled={form.processing}>
-                            <Plus size={14} /> {t('Create Coupon')}
+                            <Plus size={15} /> {t('Create Coupon')}
                         </button>
                     </div>
                 </form>
 
                 <div className="sn-card cust-list-card">
-                    <div className="cust-tbl-desktop">
+                    <div className="hrm-payroll-head">
+                        <div>
+                            <h4>{t('Your coupons')}</h4>
+                            <p>{t('Click status badge to pause or activate a coupon.')}</p>
+                        </div>
+                    </div>
+                    <div className="cust-tbl-desktop sn-table-wrap">
                         <table className="sn-table cust-table">
                             <thead>
                                 <tr>
@@ -119,13 +131,13 @@ export default function Coupons({ coupons = [] }) {
                                         <td className="num sn-mono">{c.used_count}{c.max_uses ? ` / ${c.max_uses}` : ''}</td>
                                         <td className="sn-mono">{c.expires_at || t('No expiry')}</td>
                                         <td>
-                                            <button type="button" className={`hrm-chip ${c.active ? 'green' : 'grey'}`} style={{ border: 0, cursor: 'pointer' }} onClick={() => toggle(c)}>
+                                            <button type="button" className={`sn-btn sn-btn-sm ${c.active ? 'sn-btn-publish' : ''}`} onClick={() => toggle(c)}>
                                                 {c.active ? t('Active') : t('Paused')}
                                             </button>
                                         </td>
                                         <td>
-                                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => remove(c)}>
-                                                <Trash2 size={14} />
+                                            <button type="button" className="sn-btn sn-btn-sm hrm-btn-bad" onClick={() => remove(c)}>
+                                                <Trash2 size={13} /> {t('Delete')}
                                             </button>
                                         </td>
                                     </tr>
@@ -135,6 +147,31 @@ export default function Coupons({ coupons = [] }) {
                                 )}
                             </tbody>
                         </table>
+                    </div>
+
+                    <div className="cust-mob-list">
+                        {coupons.map((c) => (
+                            <div key={`m:${c.id}`} className="cust-mob-card">
+                                <div className="cust-mob-top">
+                                    <div>
+                                        <b className="sn-mono">{c.code}</b>
+                                        <div className="hrm-person-sub">{c.discount_label} · {c.expires_at || t('No expiry')}</div>
+                                    </div>
+                                    <button type="button" className={`sn-btn sn-btn-sm ${c.active ? 'sn-btn-publish' : ''}`} onClick={() => toggle(c)}>
+                                        {c.active ? t('Active') : t('Paused')}
+                                    </button>
+                                </div>
+                                <div className="cust-mob-foot">
+                                    <span className="sn-mono">{t('Uses')}: {c.used_count}{c.max_uses ? `/${c.max_uses}` : ''}</span>
+                                    <button type="button" className="sn-btn sn-btn-sm hrm-btn-bad" onClick={() => remove(c)}>
+                                        <Trash2 size={13} /> {t('Delete')}
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                        {coupons.length === 0 && (
+                            <div className="cust-empty-inline">{t('No coupons created yet.')}</div>
+                        )}
                     </div>
                 </div>
             </div>

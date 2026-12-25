@@ -12,18 +12,19 @@ import {
     X,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import MarketingStudioNav from '@/Components/MarketingStudioNav';
 import { fmt, fmtNum } from './parts';
 import { t } from '@/lib/i18n';
 import { calculateSmsParts } from '@/lib/smsPartCalculator';
 
 const TABS = [
-    ['bought', 'কিনেছেন (Delivered)'],
-    ['bought_other', 'অন্য SMS থেকে কিনেছেন'],
-    ['pending', 'অর্ডার চলছে (Pending)'],
-    ['cancel_return', 'বাতিল / রিটার্ন'],
-    ['not_bought', 'কেনেননি'],
-    ['failed', 'Failed / Unknown'],
-    ['skipped', 'Skipped'],
+    ['bought', 'Bought (Delivered)'],
+    ['bought_other', 'Bought via other SMS'],
+    ['pending', 'Order in progress'],
+    ['cancel_return', 'Cancelled / Returned'],
+    ['not_bought', 'Did not buy'],
+    ['failed', 'Failed to send'],
+    ['skipped', 'Skipped (Blocked / Cap)'],
 ];
 
 export default function CampaignShow({
@@ -118,13 +119,15 @@ export default function CampaignShow({
             <div className="sn-page mkt-page">
                 <div className="sn-page-head">
                     <div>
-                        <Link href="/marketing/sms" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--sn-acc, #411550)', textDecoration: 'none', marginBottom: 6 }}>
-                            <ArrowLeft size={14} /> SMS পাঠান পেজে ফিরুন
-                        </Link>
+                        <div style={{ marginBottom: 8 }}>
+                            <Link href="/marketing/sms" className="sn-btn sn-btn-secondary sn-btn-sm">
+                                <ArrowLeft size={14} /> {t('Back to Send SMS')}
+                            </Link>
+                        </div>
                         <h1 className="sn-page-title">{campaign.name}</h1>
                         <p className="sn-page-sub">
-                            {campaign.date} · {campaign.audience_label} · {campaign.mode === 'platform' ? t('Scalenow SMS') : t('Own Provider')}
-                            {campaign.coupon ? ` · Coupon: ${campaign.coupon}` : ''}
+                            {campaign.date} · {t(campaign.audience_label)} · {campaign.mode === 'platform' ? t('Scalenow SMS') : t('Own Provider')}
+                            {campaign.coupon ? ` · ${t('Coupon')}: ${campaign.coupon}` : ''}
                         </p>
                     </div>
                     {summary.not_bought > 0 && (
@@ -134,70 +137,69 @@ export default function CampaignShow({
                     )}
                 </div>
 
-                {/* Exact reconciliation strip */}
-                <div className="mkt-kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
+                <MarketingStudioNav active="campaigns" />
+
+                <div className="mkt-kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-lbl">{t('Total Sent')}</div>
                         <div className="hrm-kpi-val sn-mono">{fmtNum(summary.sent)}</div>
                         <div className="hrm-kpi-sub">
-                            {summary.sum_matches_sent ? (
-                                <span style={{ color: '#15803D', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                    <CheckCircle2 size={12} /> {t('Exact reconciliation')}
+                            {summary.sum_matches_sent && (
+                                <span style={{ color: 'var(--ok)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                    <CheckCircle2 size={12} /> {t('Exact count')}
                                 </span>
-                            ) : (
-                                <span style={{ color: '#B91C1C' }}>{t('Check mismatch')}</span>
                             )}
                         </div>
                     </div>
                     <div className="sn-card hrm-kpi">
-                        <div className="hrm-kpi-lbl">{t('Delivered (This)')}</div>
+                        <div className="hrm-kpi-lbl">{t('Bought (Delivered)')}</div>
                         <div className="hrm-kpi-val green sn-mono">{fmtNum(summary.bought)}</div>
                         <div className="hrm-kpi-sub">{fmt(summary.delivered_sales)}</div>
                     </div>
                     <div className="sn-card hrm-kpi">
-                        <div className="hrm-kpi-lbl">{t('Other SMS')}</div>
+                        <div className="hrm-kpi-lbl">{t('Bought via other SMS')}</div>
                         <div className="hrm-kpi-val sn-mono">{fmtNum(summary.bought_other)}</div>
                     </div>
                     <div className="sn-card hrm-kpi">
-                        <div className="hrm-kpi-lbl">{t('Pending')}</div>
+                        <div className="hrm-kpi-lbl">{t('Order in progress')}</div>
                         <div className="hrm-kpi-val sn-mono">{fmtNum(summary.pending)}</div>
                     </div>
                     <div className="sn-card hrm-kpi">
-                        <div className="hrm-kpi-lbl">{t('Cancel / Return')}</div>
+                        <div className="hrm-kpi-lbl">{t('Cancelled / Returned')}</div>
                         <div className="hrm-kpi-val sn-mono">{fmtNum(summary.cancel_return)}</div>
                     </div>
                     <div className="sn-card hrm-kpi">
-                        <div className="hrm-kpi-lbl">{t('Not Bought')}</div>
+                        <div className="hrm-kpi-lbl">{t('Did not buy')}</div>
                         <div className="hrm-kpi-val sn-mono">{fmtNum(summary.not_bought)}</div>
                     </div>
                 </div>
 
-                <div className="sn-card" style={{ padding: '12px 16px', marginBottom: 14, fontSize: 13 }}>
+                <div className="sn-card mkt-step-card">
                     <b>{t('Message sent')}:</b> {campaign.message}
-                    <div className="hrm-muted" style={{ marginTop: 4 }}>
-                        হিসাবের সময়: SMS পাঠানোর পর {campaign.window_days} দিন · যায়নি (Failed): {fmtNum(summary.failed)} · বাদ পড়েছে: {fmtNum(summary.skipped)}
+                    <div className="hrm-muted" style={{ marginTop: 6 }}>
+                        {t('Counting rule')}: {campaign.window_days} {t('days')} · {t('Failed to send')}: {fmtNum(summary.failed)} · {t('Skipped')}: {fmtNum(summary.skipped)}
                     </div>
                 </div>
 
                 {control && control.enabled && (
-                    <div className="sn-card" style={{ padding: '12px 16px', marginBottom: 14, fontSize: 13 }}>
-                        <b>তুলনা গ্রুপের ফলাফল:</b>{' '}
+                    <div className="sn-card mkt-step-card">
+                        <b>{t('Comparison Group')}:</b>{' '}
                         {control.reliable ? (
                             <span className="hrm-chip green">
-                                {control.lift_pct > 0 ? '+' : ''}{control.lift_pct}% ({t('Sent')}: {control.sent_rate}% vs {t('Control')}: {control.control_rate}%)
+                                {control.lift_pct > 0 ? '+' : ''}{control.lift_pct}% ({t('Sent')}: {control.sent_rate}% vs {t('Held back')}: {control.control_rate}%)
                             </span>
                         ) : (
-                            <span className="hrm-chip amber">ফল ভরসাযোগ্য হওয়ার মতো যথেষ্ট customer নেই</span>
+                            <span className="hrm-chip amber">{t('Not enough customers yet for reliable lift comparison')}</span>
                         )}
                     </div>
                 )}
 
                 {coupon_outside.length > 0 && (
-                    <div className="sn-card" style={{ padding: '12px 16px', marginBottom: 14, fontSize: 13 }}>
-                        <b>{t('Coupon orders from outside recipient list')} ({coupon_outside.length}):</b>
-                        <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    <div className="sn-card mkt-step-card">
+                        <b>{t('Coupon orders from other phone numbers')} ({coupon_outside.length}):</b>
+                        <div style={{ marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                             {coupon_outside.map((co) => (
-                                <Link key={co.order_id} href={`/orders/${co.order_id}`} className="hrm-chip blue" style={{ textDecoration: 'none' }}>
+                                <Link key={co.order_id} href={`/orders/${co.order_id}`} className="sn-btn sn-btn-secondary sn-btn-sm">
                                     {co.invoice_no} · {co.phone} · {fmt(co.total)} ({co.status})
                                 </Link>
                             ))}
@@ -205,7 +207,7 @@ export default function CampaignShow({
                     </div>
                 )}
 
-                <div className="hrm-tabs" role="tablist" style={{ flexWrap: 'wrap' }}>
+                <div className="hrm-tabs" role="tablist">
                     {TABS.map(([key, label]) => (
                         <button
                             key={key}
@@ -215,14 +217,14 @@ export default function CampaignShow({
                             className={`hrm-tab${tab === key ? ' act' : ''}`}
                             onClick={() => setTab(key)}
                         >
-                            {label}
+                            {t(label)}
                             <span className="hrm-tab-count sn-mono">{fmtNum(countForTab(key))}</span>
                         </button>
                     ))}
                 </div>
 
                 <div className="sn-card cust-list-card">
-                    <div className="cust-tbl-desktop">
+                    <div className="cust-tbl-desktop sn-table-wrap">
                         <table className="sn-table cust-table">
                             <thead>
                                 <tr>
@@ -243,7 +245,7 @@ export default function CampaignShow({
                                             ) : tab === 'skipped' ? (
                                                 <span className="hrm-chip grey">{row.skip_reason || row.status}</span>
                                             ) : row.invoice_no ? (
-                                                <Link href={`/orders/${row.order_id}`} className="hrm-chip green" style={{ textDecoration: 'none' }}>
+                                                <Link href={`/orders/${row.order_id}`} className="sn-btn sn-btn-secondary sn-btn-sm">
                                                     {row.invoice_no} · {fmt(row.order_total)} · {row.order_status}
                                                 </Link>
                                             ) : row.reason_label ? (
@@ -256,22 +258,22 @@ export default function CampaignShow({
                                             )}
                                         </td>
                                         <td>
-                                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                                <a href={`tel:+${row.phone}`} className="sn-btn sn-btn-ghost" title={t('Call')}>
-                                                    <Phone size={13} />
+                                            <div className="hrm-row-actions">
+                                                <a href={`tel:+${row.phone}`} className="sn-btn sn-btn-sm" title={t('Call')}>
+                                                    <Phone size={13} /> {t('Call')}
                                                 </a>
                                                 {row.customer_id && (
-                                                    <Link href={`/customers/${row.customer_id}`} className="sn-btn sn-btn-ghost" title={t('Customer profile')}>
-                                                        <User size={13} />
+                                                    <Link href={`/customers/${row.customer_id}`} className="sn-btn sn-btn-secondary sn-btn-sm" title={t('Customer profile')}>
+                                                        <User size={13} /> {t('Profile')}
                                                     </Link>
                                                 )}
                                                 {row.conversation_id && (
-                                                    <Link href={`/messages/inbox?conversation=${row.conversation_id}`} className="sn-btn sn-btn-ghost" title={t('Open chat')}>
-                                                        <MessageSquare size={13} />
+                                                    <Link href={`/messages/inbox?conversation=${row.conversation_id}`} className="sn-btn sn-btn-secondary sn-btn-sm" title={t('Open chat')}>
+                                                        <MessageSquare size={13} /> {t('Chat')}
                                                     </Link>
                                                 )}
                                                 {tab === 'not_bought' && (
-                                                    <button type="button" className="sn-btn sn-btn-ghost" onClick={() => openReason(row)}>
+                                                    <button type="button" className="sn-btn sn-btn-primary sn-btn-sm" onClick={() => openReason(row)}>
                                                         {row.reason_code ? t('Edit reason') : t('Set reason')}
                                                     </button>
                                                 )}
@@ -296,13 +298,15 @@ export default function CampaignShow({
                                         <b>{row.name}</b>
                                         <div className="hrm-person-sub sn-mono">{row.phone}</div>
                                     </div>
-                                    <a href={`tel:+${row.phone}`} className="sn-btn sn-btn-ghost">
-                                        <Phone size={14} />
+                                    <a href={`tel:+${row.phone}`} className="sn-btn sn-btn-secondary sn-btn-sm">
+                                        <Phone size={13} /> {t('Call')}
                                     </a>
                                 </div>
                                 <div className="cust-mob-foot">
                                     {row.invoice_no ? (
-                                        <span className="hrm-chip green">{row.invoice_no} · {fmt(row.order_total)}</span>
+                                        <Link href={`/orders/${row.order_id}`} className="sn-btn sn-btn-secondary sn-btn-sm">
+                                            {row.invoice_no} · {fmt(row.order_total)}
+                                        </Link>
                                     ) : row.reason_label ? (
                                         <span className="hrm-chip amber">{row.reason_label}</span>
                                     ) : tab === 'failed' ? (
@@ -310,34 +314,37 @@ export default function CampaignShow({
                                     ) : tab === 'skipped' ? (
                                         <span className="hrm-chip grey">{row.skip_reason || row.status}</span>
                                     ) : (
-                                        <button type="button" className="sn-btn sn-btn-ghost" onClick={() => openReason(row)}>
+                                        <button type="button" className="sn-btn sn-btn-primary sn-btn-sm" onClick={() => openReason(row)}>
                                             {t('Set reason')}
                                         </button>
                                     )}
                                 </div>
                             </div>
                         ))}
+                        {activeRows.length === 0 && (
+                            <div className="cust-empty-inline">{t('No recipients in this category.')}</div>
+                        )}
                     </div>
                 </div>
             </div>
 
             {reasonModal && (
-                <div className="sn-modal-bg" role="dialog" aria-modal="true">
-                    <div className="sn-modal" style={{ maxWidth: 460 }}>
-                        <div className="sn-modal-head">
-                            <h4>{t('Why did they not buy?')} - {reasonModal.name}</h4>
-                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setReasonModal(null)}><X size={16} /></button>
+                <div className="hrm-modal-overlay" role="presentation" onClick={() => setReasonModal(null)}>
+                    <div className="cust-modal" role="dialog" aria-modal="true" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+                        <div className="cust-modal-head">
+                            <h3>{t('Why did they not buy?')} - {reasonModal.name}</h3>
+                            <button type="button" className="sn-btn sn-btn-sm" onClick={() => setReasonModal(null)}><X size={15} /></button>
                         </div>
-                        <div className="sn-modal-body" style={{ display: 'grid', gap: 12 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div className="cust-modal-form">
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                                 <span className="sn-mono hrm-muted">{reasonModal.phone}</span>
-                                <button type="button" className="sn-btn sn-btn-ghost" disabled={suggesting} onClick={runSuggest}>
-                                    <Sparkles size={14} /> {suggesting ? t('Checking...') : t('Suggest from history')}
+                                <button type="button" className="sn-btn sn-btn-secondary sn-btn-sm" disabled={suggesting} onClick={runSuggest}>
+                                    <Sparkles size={13} /> {suggesting ? t('Checking...') : t('Suggest from history')}
                                 </button>
                             </div>
                             {aiEvidence && (
-                                <div style={{ fontSize: 12.5, padding: '8px 10px', borderRadius: 8, background: '#F5F3FF', color: '#411550' }}>
-                                    <AlertCircle size={13} style={{ display: 'inline', marginRight: 5 }} /> {aiEvidence}
+                                <div className="hrm-policy-banner warn" style={{ marginTop: 0 }}>
+                                    <AlertCircle size={14} /> <span>{aiEvidence}</span>
                                 </div>
                             )}
                             <div className="hrm-fld">
@@ -352,43 +359,43 @@ export default function CampaignShow({
                                 <label>{t('Note (optional)')}</label>
                                 <input className="sn-input" value={reasonNote} onChange={(e) => setReasonNote(e.target.value)} maxLength={300} />
                             </div>
-                        </div>
-                        <div className="sn-modal-foot">
-                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setReasonModal(null)}>{t('Cancel')}</button>
-                            <button type="button" className="sn-btn sn-btn-primary" onClick={saveReason}>{t('Save Reason')}</button>
+                            <div className="hrm-form-actions">
+                                <button type="button" className="sn-btn" onClick={() => setReasonModal(null)}>{t('Cancel')}</button>
+                                <button type="button" className="sn-btn sn-btn-primary" onClick={saveReason}>{t('Save Reason')}</button>
+                            </div>
                         </div>
                     </div>
                 </div>
             )}
 
             {followModal && (
-                <div className="sn-modal-bg" role="dialog" aria-modal="true">
-                    <div className="sn-modal" style={{ maxWidth: 480 }}>
-                        <div className="sn-modal-head">
-                            <h4>{t('Follow-up Non-buyers')}</h4>
-                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setFollowModal(false)}><X size={16} /></button>
+                <div className="hrm-modal-overlay" role="presentation" onClick={() => setFollowModal(false)}>
+                    <div className="cust-modal" role="dialog" aria-modal="true" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+                        <div className="cust-modal-head">
+                            <h3>{t('Follow-up Non-buyers')}</h3>
+                            <button type="button" className="sn-btn sn-btn-sm" onClick={() => setFollowModal(false)}><X size={15} /></button>
                         </div>
-                        <div className="sn-modal-body" style={{ display: 'grid', gap: 12 }}>
-                            <div className="hrm-muted" style={{ fontSize: 13 }}>
+                        <div className="cust-modal-form">
+                            <p className="hrm-muted" style={{ fontSize: 13, margin: 0 }}>
                                 {t('Customers who ordered after this campaign started will be excluded automatically right before sending.')}
-                            </div>
+                            </p>
                             <div className="hrm-fld">
                                 <label>{t('Message')}</label>
                                 <textarea className="sn-input hrm-textarea" rows={4} value={followMsg} onChange={(e) => setFollowMsg(e.target.value)} placeholder={t('Write a short reminder. Use {name} for personalization.')} />
                                 <div className="hrm-muted sn-mono" style={{ fontSize: 12, marginTop: 4 }}>
-                                    {followStats.encoding.toUpperCase()} · {followStats.units} units · {Math.max(1, followStats.parts)} part
+                                    {followStats.encoding.toUpperCase()} · {followStats.units} {t('units')} · {Math.max(1, followStats.parts)} {t('part')}
                                 </div>
                             </div>
                             <div className="hrm-fld">
                                 <label>{t('Coupon code (optional)')}</label>
-                                <input className="sn-input" value={followCoupon} onChange={(e) => setFollowCoupon(e.target.value)} placeholder="FEST10" />
+                                <input className="sn-input" value={followCoupon} onChange={(e) => setFollowCoupon(e.target.value)} placeholder="EID10" />
                             </div>
-                        </div>
-                        <div className="sn-modal-foot">
-                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setFollowModal(false)}>{t('Cancel')}</button>
-                            <button type="button" className="sn-btn sn-btn-primary" disabled={!followMsg.trim()} onClick={sendFollowUp}>
-                                <Send size={14} /> {t('Send Follow-up')}
-                            </button>
+                            <div className="hrm-form-actions">
+                                <button type="button" className="sn-btn" onClick={() => setFollowModal(false)}>{t('Cancel')}</button>
+                                <button type="button" className="sn-btn sn-btn-primary" disabled={!followMsg.trim()} onClick={sendFollowUp}>
+                                    <Send size={14} /> {t('Send Follow-up')}
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
