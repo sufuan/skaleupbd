@@ -328,20 +328,20 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/ads/ad-profit', [\App\Http\Controllers\MetaAdsController::class, 'profit'])->name('ads.profit');
     Route::get('/ads/tiktok', fn (\Illuminate\Http\Request $r) => app(\App\Http\Controllers\MetaAdsController::class)->platform($r, 'tiktok'))->name('ads.tiktok');
     Route::get('/ads/google', fn (\Illuminate\Http\Request $r) => app(\App\Http\Controllers\MetaAdsController::class)->platform($r, 'google'))->name('ads.google');
-    Route::post('/ads/connect', [\App\Http\Controllers\MetaAdsController::class, 'connect'])->name('ads.connect');
+    Route::post('/ads/connect', [\App\Http\Controllers\MetaAdsController::class, 'connect'])->middleware('throttle:20,1')->name('ads.connect');
     Route::post('/ads/accounts', [\App\Http\Controllers\MetaAdsController::class, 'accounts'])->middleware('throttle:20,1')->name('ads.accounts');
     Route::post('/ads/auto-sync', [\App\Http\Controllers\MetaAdsController::class, 'autoSync'])->middleware('throttle:30,1')->name('ads.autoSync');
     Route::post('/ads/disconnect', [\App\Http\Controllers\MetaAdsController::class, 'disconnect'])->name('ads.disconnect');
-    Route::post('/ads/sync', [\App\Http\Controllers\MetaAdsController::class, 'sync'])->name('ads.sync');
-    Route::post('/ads/sync-all', [\App\Http\Controllers\MetaAdsController::class, 'sync'])->name('ads.syncAll');
+    Route::post('/ads/sync', [\App\Http\Controllers\MetaAdsController::class, 'sync'])->middleware('throttle:20,1')->name('ads.sync');
+    Route::post('/ads/sync-all', [\App\Http\Controllers\MetaAdsController::class, 'sync'])->middleware('throttle:20,1')->name('ads.syncAll');
     Route::post('/ads/options', [\App\Http\Controllers\MetaAdsController::class, 'options'])->name('ads.options');
-    Route::post('/ads/test-connection', [\App\Http\Controllers\MetaAdsController::class, 'testConnection'])->name('ads.testConnection');
+    Route::post('/ads/test-connection', [\App\Http\Controllers\MetaAdsController::class, 'testConnection'])->middleware('throttle:20,1')->name('ads.testConnection');
     Route::post('/ads/spend', [\App\Http\Controllers\MetaAdsController::class, 'storeSpend'])->name('ads.spend.store');
     Route::delete('/ads/spend/{id}', [\App\Http\Controllers\MetaAdsController::class, 'destroySpend'])->whereNumber('id')->name('ads.spend.destroy');
-    Route::post('/ads/platform/{platform}/connect', [\App\Http\Controllers\MetaAdsController::class, 'platformConnect'])->name('ads.platform.connect');
+    Route::post('/ads/platform/{platform}/connect', [\App\Http\Controllers\MetaAdsController::class, 'platformConnect'])->middleware('throttle:20,1')->name('ads.platform.connect');
     Route::post('/ads/platform/{platform}/disconnect', [\App\Http\Controllers\MetaAdsController::class, 'platformDisconnect'])->name('ads.platform.disconnect');
     Route::post('/settings/pixel/{provider}', [\App\Http\Controllers\MetaAdsController::class, 'pixelSave'])->name('settings.pixel.save');
-    Route::post('/settings/pixel/{provider}/test', [\App\Http\Controllers\MetaAdsController::class, 'pixelTest'])->name('settings.pixel.test');
+    Route::post('/settings/pixel/{provider}/test', [\App\Http\Controllers\MetaAdsController::class, 'pixelTest'])->middleware('throttle:20,1')->name('settings.pixel.test');
     Route::post('/call-center/buy-minutes', [\App\Http\Controllers\CallCenterController::class, 'buyMinutes'])->name('callcenter.buyMinutes');
     Route::post('/call-center/buy-minutes/{claim}/submit', [\App\Http\Controllers\CallCenterController::class, 'submitMinutesPayment'])->name('callcenter.buyMinutes.submit');
     Route::post('/call-center/connect', [\App\Http\Controllers\CallCenterController::class, 'connect'])->name('callcenter.connect');
@@ -568,16 +568,15 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/ai-policies', [SettingsController::class, 'savePolicy'])->name('settings.aiPolicies.save');
     Route::post('/settings/ai-post-mappings', [SettingsController::class, 'savePostMapping'])->name('settings.aiPostMappings.save');
 
-    // M7 Customers (seller-facing)
+    // M7 Customers (seller-facing) — single direct list & full details report (Bulk Upload removed)
     Route::get('/customers', [\App\Http\Controllers\CustomersController::class, 'index'])->name('customers.index');
     Route::post('/customers', [\App\Http\Controllers\CustomersController::class, 'store'])->name('customers.store');
-    Route::get('/customers/upload', [\App\Http\Controllers\CustomersController::class, 'upload'])->name('customers.upload');
-    Route::post('/customers/upload', [\App\Http\Controllers\CustomersController::class, 'uploadStore'])->name('customers.upload.store');
-    Route::get('/customers/sample-csv', [\App\Http\Controllers\CustomersController::class, 'sampleCsv'])->name('customers.sample');
+    Route::get('/customers/upload', fn () => redirect()->route('customers.index'))->name('customers.upload');
     Route::get('/customers/{customer}', [\App\Http\Controllers\CustomersController::class, 'show'])->name('customers.show');
     Route::patch('/customers/{customer}', [\App\Http\Controllers\CustomersController::class, 'update'])->name('customers.update');
     Route::delete('/customers/{customer}', [\App\Http\Controllers\CustomersController::class, 'destroy'])->name('customers.destroy');
     Route::post('/customers/{customer}/blacklist', [\App\Http\Controllers\CustomersController::class, 'toggleBlacklist'])->name('customers.blacklist');
+    Route::post('/customers/{customer}/loyalty', [\App\Http\Controllers\CustomersController::class, 'adjustLoyalty'])->middleware('throttle:30,1')->name('customers.loyalty');
 
     // Platform (Super Admin) — Sellers & Packages
     Route::get('/admin', [\App\Http\Controllers\PlatformController::class, 'dashboard'])->name('platform.dashboard');
@@ -811,8 +810,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     // always pass, the Call Center pack rule rides along). Support
     // has no module key: shell chrome for every signed-in user.
     Route::get('/module/{slug}', function (\Illuminate\Http\Request $request, string $slug) {
-        abort_unless(in_array($slug, ['task', 'call-center', 'ads', 'support'], true), 404);
-        $key = ['task' => 'tasks', 'call-center' => 'callcenter', 'ads' => 'ads'][$slug] ?? null;
+        abort_unless(in_array($slug, ['task', 'call-center', 'support'], true), 404);
+        $key = ['task' => 'tasks', 'call-center' => 'callcenter'][$slug] ?? null;
         if ($key !== null && ! \App\Support\RouteRegistry::canViewModule($request->user(), $key)) {
             abort(403, __('You do not have permission to see this page.'));
         }

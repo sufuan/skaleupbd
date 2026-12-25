@@ -2,49 +2,49 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Conversation;
 use App\Models\Customer;
-use App\Support\DhakaTime;
-use App\Models\CustomerUpload;
+use App\Models\CustomerLoyaltyLedger;
 use App\Models\IpPhoneBlock;
 use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\OrderSource;
+use App\Models\SmsLog;
+use App\Services\CustomerLoyaltyService;
+use App\Services\PhoneNormalizer;
+use App\Services\SettlementService;
+use App\Services\SuccessRateService;
+use App\Support\DhakaTime;
+use App\Support\UserError;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response as HttpResponse;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
 use Inertia\Response;
+use RuntimeException;
 
 /**
- * M7 Customers (seller-facing): the logged-in seller's own customers —
- * the people who buy from their shop.
+ * M7 Customers (seller-facing): single Customer List & Full Details Report
+ * (products/services taken, full financials, channel/source breakdown,
+ * order status breakdown, expense/return loss impact, loyalty points ledger,
+ * courier success rate, inbox chats & SMS summary).
  */
 class CustomersController extends Controller
 {
+    public function __construct(
+        private readonly CustomerLoyaltyService $loyalty,
+        private readonly SuccessRateService $successRate,
+        private readonly SettlementService $settlement,
+    ) {}
+
     private function bizId(Request $request): int
     {
         return \App\Support\ShopContext::id($request);
     }
 
     /**
-     * Order figures for MANY customers in ONE grouped query. The old
-     * per-customer version ran five queries a row, so a live shop with
-     * 1,324 customers paid roughly 6,600 queries for one list page
-     * (the design filters segments client-side over the whole list,
-     * so the server must hand it the whole list - cheaply).
-     *
-     * One definition everywhere (same as SuccessRateService and the
-     * Customer Report): success is decided outcomes only — a customer
-     * whose parcels are still in transit has NO rate yet, not 0%.
-     * Spent is Delivered-only — the settled definition, identical to
-     * Customer::lifetimeValue(), the inbox customer pane and the
-     * Customer Report's "spent". "returned" rides along explicitly:
-     * the redesign falls back to orders-minus-delivered when it is
-     * absent, which read every Pending/Cancelled parcel as returned
-     * and painted good customers Risky. "due" is the POS counter due
-     * (Delivered POS sales not yet paid in full - the exact
-     * definition behind the POS list's total_due); a delivered COD
-     * parcel was collected by the courier, it is not money the
-     * customer owes the shop. Last order is the newest ORDER DATE,
-     * not the newest id - an imported old Woo order gets a fresh id.
+     * Order figures for MANY customers in ONE grouped query (N+1 free).
      *
      * @param  iterable<int>  $ids
      * @return array<int, array>
@@ -52,8 +52,17 @@ class CustomersController extends Controller
     private function aggregatesFor(int $bizId, iterable $ids): array
     {
         $ids = collect($ids)->map(fn ($i) => (int) $i)->all();
-        $blank = ['orders' => 0, 'delivered' => 0, 'returned' => 0, 'success_rate' => null,
-            'spent' => 0.0, 'due' => 0.0, 'last_order' => null];
+        $blank = [
+            'orders' => 0,
+            'delivered' => 0,
+            'returned' => 0,
+            'cancelled' => 0,
+            'pending' => 0,
+            'success_rate' => null,
+            'spent' => 0.0,
+            'due' => 0.0,
+            'last_order' => null,
+        ];
         $out = array_fill_keys($ids, $blank);
         if ($ids === []) {
             return $out;
@@ -63,6 +72,8 @@ class CustomersController extends Controller
             ->selectRaw("customer_id, COUNT(*) as orders_c,
                 SUM(CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END) as delivered_c,
                 SUM(CASE WHEN status = 'Returned' THEN 1 ELSE 0 END) as returned_c,
+                SUM(CASE WHEN status = 'Cancelled' THEN 1 ELSE 0 END) as cancelled_c,
+                SUM(CASE WHEN status IN ('Pending', 'Processing', 'Shipped') THEN 1 ELSE 0 END) as pending_c,
                 SUM(CASE WHEN status = 'Delivered' THEN grand_total ELSE 0 END) as spent_s,
                 SUM(CASE WHEN status = 'Delivered' AND source = 'POS' AND grand_total > advance
                     THEN grand_total - advance ELSE 0 END) as due_s,
@@ -76,6 +87,8 @@ class CustomersController extends Controller
                 'orders' => (int) $r->orders_c,
                 'delivered' => $delivered,
                 'returned' => $returned,
+                'cancelled' => (int) $r->cancelled_c,
+                'pending' => (int) $r->pending_c,
                 'success_rate' => $outcomes > 0 ? (int) round($delivered / $outcomes * 100) : null,
                 'spent' => round((float) $r->spent_s, 2),
                 'due' => round((float) $r->due_s, 2),
@@ -91,10 +104,17 @@ class CustomersController extends Controller
         return $this->aggregatesFor($bizId, [$c->id])[$c->id];
     }
 
-    /** An active (unexpired) phone block - the SuccessRateService test. */
+    /** An active (unexpired) phone block. */
     private function phoneBlocked(int $bizId, string $phone): bool
     {
-        return IpPhoneBlock::where('business_id', $bizId)->where('type', 'phone')->where('value', $phone)
+        $variants = PhoneNormalizer::variants($phone);
+        if ($variants === []) {
+            return false;
+        }
+
+        return IpPhoneBlock::where('business_id', $bizId)
+            ->where('type', 'phone')
+            ->whereIn('value', $variants)
             ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->exists();
     }
@@ -103,53 +123,48 @@ class CustomersController extends Controller
     {
         $bizId = $this->bizId($request);
         $q = trim((string) $request->query('q', ''));
-        // The design filters as you type over name, phone, address and
-        // district, then Enter re-asks the server: the server must
-        // search the SAME fields or the rows on screen vanish on
-        // Enter. A phone typed +880... / 880... / without the leading
-        // 0 still finds the canonical 01... row, and LIKE wildcards
-        // typed in the box are text, never a match-everything pattern.
         $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q).'%';
-        $digits = \App\Services\PhoneNormalizer::normalize($q);
+        $digits = PhoneNormalizer::normalize($q);
+        $digits880 = PhoneNormalizer::to880($q);
+
         $customers = Customer::where('business_id', $bizId)
-            // The anonymous POS walk-in aggregate (empty phone, every
-            // nameless counter sale in one row) is not a customer: it
-            // sat at the top of the list as the shop's best buyer and
-            // bent TOTAL / AOV / CLV.
             ->where('phone', '!=', '')
-            ->when($q !== '', fn ($x) => $x->where(function ($w) use ($like, $digits) {
+            ->when($q !== '', fn ($x) => $x->where(function ($w) use ($like, $digits, $digits880) {
                 foreach (['name', 'phone', 'address', 'district'] as $col) {
                     $w->orWhereRaw("{$col} LIKE ? ESCAPE '!'", [$like]);
                 }
                 if (strlen($digits) >= 3) {
                     $w->orWhere('phone', 'like', '%'.$digits.'%');
                 }
+                if (strlen($digits880) >= 5 && $digits880 !== $digits) {
+                    $w->orWhere('phone', 'like', '%'.$digits880.'%');
+                }
             }))
-            // Sort by the figure the list actually displays: TOTAL SPENT,
-            // Delivered-only (the same sum aggregates() returns per row,
-            // and the same definition as the profile page, the inbox pane
-            // and the Customer Report).
             ->withSum(['orders as spent_live' => fn ($x) => $x->where('status', 'Delivered')], 'grand_total')
-            ->orderByRaw('COALESCE(spent_live, 0) DESC')->orderBy('phone')->get();
+            ->orderByRaw('COALESCE(spent_live, 0) DESC')
+            ->orderBy('phone')
+            ->get();
+
         $agg = $this->aggregatesFor($bizId, $customers->pluck('id'));
+        $hasLoyaltyCol = Schema::hasColumn('customers', 'loyalty_points');
+
         $rows = $customers->map(fn ($c) => array_merge([
-            'id' => $c->id, 'name' => $c->name, 'phone' => $c->phone, 'address' => $c->address,
-            'district' => $c->district, 'blacklisted' => (bool) $c->is_blacklisted,
+            'id' => $c->id,
+            'name' => $c->name,
+            'phone' => $c->phone,
+            'phone880' => PhoneNormalizer::to880($c->phone),
+            'address' => $c->address,
+            'district' => $c->district,
+            'blacklisted' => (bool) $c->is_blacklisted,
+            'loyalty_points' => $hasLoyaltyCol ? (int) $c->loyalty_points : 0,
         ], $agg[$c->id]))->all();
 
-        // S-F10 + X2.3: all three stat cards describe ONE scope - the
-        // customers the list is showing (the filtered set; unfiltered
-        // that is the whole shop) - and the order figures use the one
-        // settled definition, Delivered orders only, identical to the
-        // rows, Customer::lifetimeValue(), the inbox pane and the
-        // Customer Report. The old cards mixed scopes under a search
-        // (CLV divided the shop's whole revenue by the filtered count)
-        // and counted booked value the rows did not show.
         $filteredOrders = Order::where('business_id', $bizId)
             ->whereIn('customer_id', $customers->pluck('id'))
             ->where('status', 'Delivered');
         $filteredCount = (clone $filteredOrders)->count();
         $filteredSum = (float) (clone $filteredOrders)->sum('grand_total');
+        $totalPoints = $hasLoyaltyCol ? (int) $customers->sum('loyalty_points') : 0;
 
         return Inertia::render('Customers/Index', [
             'customers' => $rows,
@@ -158,36 +173,394 @@ class CustomersController extends Controller
                 'total' => $customers->count(),
                 'aov' => $filteredCount > 0 ? (int) round($filteredSum / $filteredCount) : 0,
                 'clv' => $customers->count() > 0 ? (int) round($filteredSum / $customers->count()) : 0,
+                'loyaltyPoints' => $totalPoints,
             ],
         ]);
     }
 
+    /** Full Customer Details Report (single batched query set, N+1 free). */
     public function show(Request $request, Customer $customer): Response
     {
         abort_unless($customer->business_id === $this->bizId($request), 404);
-        // The history list shows the latest 50; the true count rides
-        // along so the page can say when it is partial (Hunt Z2-4 — the
-        // card above counts all of them, the list silently stopped).
-        $ordersTotal = Order::where('business_id', $customer->business_id)->where('customer_id', $customer->id)->count();
-        $orders = Order::where('business_id', $customer->business_id)->where('customer_id', $customer->id)
-            // Newest order DATE first: an imported old order carries a
-            // fresh id and must not jump ahead of this week's parcels.
-            ->orderByDesc('created_at')->orderByDesc('id')->limit(50)->get()
-            ->map(fn ($o) => [
-                'id' => $o->id, 'invoice' => $o->invoice_no, 'status' => $o->status,
-                'total' => (float) $o->grand_total, 'date' => DhakaTime::fmt($o->created_at, 'd M Y'),
-            ])->all();
+        $bizId = (int) $customer->business_id;
+        $phoneVariants = PhoneNormalizer::variants($customer->phone);
+
+        // 1. All orders for this customer (eager-loaded items + courierMethod for full financials)
+        $allOrders = Order::where('business_id', $bizId)
+            ->where('customer_id', $customer->id)
+            ->with(['items:id,order_id,product_id,name,sku,qty,price,cost,variant_name', 'courierMethod'])
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->get();
+
+        $ordersTotal = $allOrders->count();
+
+        // Source label map (custom shop sources + canonical names)
+        $customSources = OrderSource::where('business_id', $bizId)->pluck('label', 'code')->all();
+        $sourceLabel = function (?string $code) use ($customSources): string {
+            $raw = strtoupper(trim((string) $code));
+            if ($raw === '') {
+                return 'Direct / Manual';
+            }
+            if (isset($customSources[$raw])) {
+                return (string) $customSources[$raw];
+            }
+
+            return match ($raw) {
+                'FB', 'FACEBOOK', 'MESSENGER' => 'Messenger',
+                'WA', 'WHATSAPP' => 'WhatsApp',
+                'IG', 'INSTAGRAM' => 'Instagram',
+                'TIKTOK' => 'TikTok',
+                'WEB', 'STOREFRONT', 'WEBSITE' => 'Storefront / Web',
+                'WOO', 'WOOCOMMERCE' => 'WooCommerce',
+                'POS' => 'POS Counter',
+                'CALL', 'PHONE', 'CALL_CENTER' => 'Call Center',
+                'DIRECT', 'MANUAL' => 'Direct / Manual',
+                default => ucfirst(strtolower($raw)),
+            };
+        };
+
+        // 2. Full financial, status, channel & product/service breakdown
+        $statusBuckets = [
+            'Pending' => ['status' => 'Pending', 'count' => 0, 'amount' => 0.0],
+            'Processing' => ['status' => 'Processing', 'count' => 0, 'amount' => 0.0],
+            'Shipped' => ['status' => 'Shipped', 'count' => 0, 'amount' => 0.0],
+            'Delivered' => ['status' => 'Delivered', 'count' => 0, 'amount' => 0.0],
+            'Returned' => ['status' => 'Returned', 'count' => 0, 'amount' => 0.0],
+            'Cancelled' => ['status' => 'Cancelled', 'count' => 0, 'amount' => 0.0],
+        ];
+        $channelMap = [];
+        $productMap = [];
+
+        $grossOrdered = 0.0;
+        $deliveredRevenue = 0.0;
+        $totalPaid = 0.0;
+        $totalDue = 0.0;
+        $pendingCod = 0.0;
+        $totalDiscount = 0.0;
+        $totalCogs = 0.0;
+        $deliveryBilled = 0.0;
+        $courierExpense = 0.0;
+        $returnLoss = 0.0;
+
+        foreach ($allOrders as $o) {
+            $st = (string) $o->status;
+            $grand = (float) $o->grand_total;
+            $adv = (float) ($o->advance ?? 0);
+            $disc = (float) ($o->discount ?? 0);
+            $delChg = (float) ($o->delivery_charge ?? 0);
+
+            if (! isset($statusBuckets[$st])) {
+                $statusBuckets[$st] = ['status' => $st, 'count' => 0, 'amount' => 0.0];
+            }
+            $statusBuckets[$st]['count']++;
+            $statusBuckets[$st]['amount'] += $grand;
+
+            if ($st !== 'Cancelled') {
+                $grossOrdered += $grand;
+                $totalDiscount += $disc;
+                $deliveryBilled += $delChg;
+            }
+
+            $srcName = $sourceLabel($o->source);
+            if (! isset($channelMap[$srcName])) {
+                $channelMap[$srcName] = [
+                    'channel' => $srcName,
+                    'orders' => 0,
+                    'delivered' => 0,
+                    'returned' => 0,
+                    'cancelled' => 0,
+                    'ordered_amount' => 0.0,
+                    'delivered_amount' => 0.0,
+                ];
+            }
+            $channelMap[$srcName]['orders']++;
+            if ($st !== 'Cancelled') {
+                $channelMap[$srcName]['ordered_amount'] += $grand;
+            }
+
+            if ($st === 'Delivered') {
+                $deliveredRevenue += $grand;
+                $channelMap[$srcName]['delivered']++;
+                $channelMap[$srcName]['delivered_amount'] += $grand;
+                if (strtoupper((string) $o->source) === 'POS') {
+                    $paidHere = min($grand, max(0.0, $adv));
+                    $totalPaid += $paidHere;
+                    $totalDue += max(0.0, $grand - $paidHere);
+                } else {
+                    $totalPaid += $grand;
+                }
+                $committed = $this->settlement->committedCharge($o);
+                $courierExpense += $committed;
+            } elseif ($st === 'Returned') {
+                $channelMap[$srcName]['returned']++;
+                $committed = $this->settlement->committedCharge($o);
+                $courierExpense += $committed;
+                $returnLoss += $committed;
+            } elseif ($st === 'Cancelled') {
+                $channelMap[$srcName]['cancelled']++;
+            } else {
+                // Pending / Processing / Shipped
+                $totalPaid += min($grand, max(0.0, $adv));
+                $pendingCod += max(0.0, $grand - $adv);
+            }
+
+            // Product / service breakdown
+            foreach ($o->items as $it) {
+                $pKey = $it->product_id ? 'p:'.$it->product_id : 'n:'.mb_strtolower(trim((string) $it->name));
+                if (! isset($productMap[$pKey])) {
+                    $productMap[$pKey] = [
+                        'product_id' => $it->product_id ? (int) $it->product_id : null,
+                        'name' => (string) $it->name,
+                        'sku' => (string) ($it->sku ?? ''),
+                        'orders' => 0,
+                        'qty_ordered' => 0,
+                        'qty_delivered' => 0,
+                        'qty_returned' => 0,
+                        'revenue' => 0.0,
+                        'last_bought' => DhakaTime::fmt($o->created_at, 'd M Y'),
+                    ];
+                }
+                $qty = max(1, (int) $it->qty);
+                $lineTotal = (float) $it->price * $qty;
+                $lineCost = (float) ($it->cost ?? 0) * $qty;
+                if ($st !== 'Cancelled') {
+                    $productMap[$pKey]['orders']++;
+                    $productMap[$pKey]['qty_ordered'] += $qty;
+                }
+                if ($st === 'Delivered') {
+                    $productMap[$pKey]['qty_delivered'] += $qty;
+                    $productMap[$pKey]['revenue'] += $lineTotal;
+                    $totalCogs += $lineCost;
+                } elseif ($st === 'Returned') {
+                    $productMap[$pKey]['qty_returned'] += $qty;
+                }
+            }
+        }
+
+        // Sort channels & products by revenue desc
+        $channels = collect($channelMap)
+            ->map(fn ($c) => [
+                ...$c,
+                'ordered_amount' => round($c['ordered_amount'], 2),
+                'delivered_amount' => round($c['delivered_amount'], 2),
+                'share_pct' => $ordersTotal > 0 ? (int) round($c['orders'] / $ordersTotal * 100) : 0,
+            ])
+            ->sortByDesc('orders')
+            ->values()
+            ->all();
+
+        $products = collect($productMap)
+            ->map(fn ($p) => [
+                ...$p,
+                'revenue' => round($p['revenue'], 2),
+            ])
+            ->sortByDesc('revenue')
+            ->values()
+            ->all();
+
+        $statuses = collect($statusBuckets)
+            ->map(fn ($s) => [...$s, 'amount' => round($s['amount'], 2)])
+            ->values()
+            ->all();
+
+        $deliveredCount = $statusBuckets['Delivered']['count'];
+        $returnedCount = $statusBuckets['Returned']['count'];
+        $cancelledCount = $statusBuckets['Cancelled']['count'];
+        $aov = $deliveredCount > 0 ? round($deliveredRevenue / $deliveredCount, 2) : 0.0;
+
+        // 3. Courier Success Rate & Risk Profile (deferred network so page stays instant)
+        $riskProfile = $this->successRate->forPhone($bizId, $customer->phone, true);
+
+        // 4. SMS Summary & History (match both customer_id and all phone variants)
+        $smsQuery = SmsLog::where('business_id', $bizId)
+            ->where(function ($q) use ($customer, $phoneVariants) {
+                $q->where('customer_id', $customer->id);
+                if ($phoneVariants !== []) {
+                    $q->orWhereIn('phone', $phoneVariants);
+                }
+            });
+        $smsTotalSent = (clone $smsQuery)->where('status', 'sent')->count();
+        $smsTotalFailed = (clone $smsQuery)->where('status', 'failed')->count();
+        $smsTotalCost = round((float) (clone $smsQuery)->where('status', 'sent')->sum('cost'), 2);
+        $smsHistory = (clone $smsQuery)
+            ->orderByDesc('created_at')
+            ->limit(25)
+            ->get()
+            ->map(fn ($s) => [
+                'id' => (int) $s->id,
+                'source' => (string) ($s->source_label ?: $s->source_type ?: 'SMS'),
+                'status' => (string) $s->status,
+                'parts' => (int) $s->parts,
+                'cost' => round((float) $s->cost, 2),
+                'body' => mb_substr((string) $s->body, 0, 140),
+                'date' => DhakaTime::fmt($s->created_at, 'd M Y, h:i A'),
+            ])
+            ->all();
+
+        // 5. Conversations / Inbox Summary
+        $conversations = Conversation::where('business_id', $bizId)
+            ->where(function ($q) use ($customer, $phoneVariants) {
+                $q->where('customer_id', $customer->id);
+                if ($phoneVariants !== []) {
+                    $q->orWhereIn('customer_phone', $phoneVariants);
+                }
+            })
+            ->withCount('messages')
+            ->orderByDesc('last_message_at')
+            ->limit(10)
+            ->get()
+            ->map(fn ($cv) => [
+                'id' => (int) $cv->id,
+                'channel' => (string) ($cv->channel ?: 'messenger'),
+                'status' => (string) ($cv->status ?: 'open'),
+                'messages_count' => (int) ($cv->messages_count ?? 0),
+                'unread' => (int) ($cv->unread_count ?? 0),
+                'last_at' => DhakaTime::fmt($cv->last_message_at ?: $cv->updated_at, 'd M Y, h:i A'),
+            ])
+            ->all();
+
+        // 6. Customer Loyalty Points Ledger
+        $hasLoyaltyTable = Schema::hasTable('customer_loyalty_ledgers');
+        $loyaltyPoints = Schema::hasColumn('customers', 'loyalty_points') ? (int) $customer->loyalty_points : 0;
+        $loyaltyLedger = $hasLoyaltyTable
+            ? CustomerLoyaltyLedger::where('business_id', $bizId)
+                ->where('customer_id', $customer->id)
+                ->with('actor:id,name')
+                ->orderByDesc('id')
+                ->limit(40)
+                ->get()
+                ->map(fn ($l) => [
+                    'id' => (int) $l->id,
+                    'type' => (string) $l->type,
+                    'points' => (int) $l->points,
+                    'balance_after' => (int) $l->balance_after,
+                    'note' => (string) ($l->note ?? ''),
+                    'actor' => (string) ($l->actor?->name ?? 'System'),
+                    'order_id' => $l->order_id ? (int) $l->order_id : null,
+                    'date' => DhakaTime::fmt($l->created_at, 'd M Y, h:i A'),
+                ])
+                ->all()
+            : [];
+
+        $loyaltyEarned = $hasLoyaltyTable
+            ? (int) CustomerLoyaltyLedger::where('business_id', $bizId)->where('customer_id', $customer->id)->where('points', '>', 0)->sum('points')
+            : 0;
+        $loyaltyRedeemed = $hasLoyaltyTable
+            ? abs((int) CustomerLoyaltyLedger::where('business_id', $bizId)->where('customer_id', $customer->id)->where('type', 'redeem')->sum('points'))
+            : 0;
+
+        // Total expenses attributable to this customer (COGS + courier/return + SMS)
+        $totalExpense = round($totalCogs + $courierExpense + $smsTotalCost, 2);
+        $netProfit = round($deliveredRevenue - $totalExpense, 2);
+
+        // Loyalty tier classification
+        $loyaltyTier = match (true) {
+            (bool) $customer->is_blacklisted => 'Blocked',
+            $returnedCount >= 2 && ($deliveredCount + $returnedCount) > 0 && ($returnedCount / ($deliveredCount + $returnedCount)) >= 0.4 => 'At-Risk',
+            $deliveredRevenue >= 10000 || $deliveredCount >= 5 => 'VIP',
+            $deliveredCount >= 2 => 'Repeat',
+            $ordersTotal >= 1 => 'New',
+            default => 'Lead',
+        };
+
+        // Latest 50 orders with full detail columns
+        $orders = $allOrders->take(50)->map(fn ($o) => [
+            'id' => (int) $o->id,
+            'invoice' => (string) $o->invoice_no,
+            'status' => (string) $o->status,
+            'source' => $sourceLabel($o->source),
+            'total' => round((float) $o->grand_total, 2),
+            'paid' => round($o->status === 'Delivered' && strtoupper((string) $o->source) !== 'POS' ? (float) $o->grand_total : min((float) $o->grand_total, max(0.0, (float) ($o->advance ?? 0))), 2),
+            'due' => round($o->status === 'Delivered' && strtoupper((string) $o->source) === 'POS' ? max(0.0, (float) $o->grand_total - (float) ($o->advance ?? 0)) : 0.0, 2),
+            'items_count' => (int) $o->items->sum('qty'),
+            'items_summary' => $o->items->take(2)->map(fn ($it) => $it->name.($it->qty > 1 ? ' x'.$it->qty : ''))->implode(', ')
+                .($o->items->count() > 2 ? ' +'.($o->items->count() - 2).' more' : ''),
+            'courier' => (string) ($o->courierMethod?->name ?? $o->courier ?? ''),
+            'tracking' => (string) ($o->tracking_id ?? ''),
+            'date' => DhakaTime::fmt($o->created_at, 'd M Y'),
+        ])->values()->all();
 
         return Inertia::render('Customers/Show', [
             'customer' => array_merge([
-                'id' => $customer->id, 'name' => $customer->name, 'phone' => $customer->phone,
-                'email' => $customer->email, 'address' => $customer->address, 'district' => $customer->district,
-                'area' => $customer->area, 'blacklisted' => (bool) $customer->is_blacklisted,
+                'id' => (int) $customer->id,
+                'name' => (string) $customer->name,
+                'phone' => (string) $customer->phone,
+                'phone880' => PhoneNormalizer::to880($customer->phone),
+                'email' => (string) ($customer->email ?? ''),
+                'address' => (string) ($customer->address ?? ''),
+                'district' => (string) ($customer->district ?? ''),
+                'area' => (string) ($customer->area ?? ''),
+                'blacklisted' => (bool) $customer->is_blacklisted,
                 'since' => DhakaTime::fmt($customer->created_at, 'd M Y'),
-            ], $this->aggregates($customer->business_id, $customer)),
+                'loyalty_points' => $loyaltyPoints,
+                'loyalty_tier' => $loyaltyTier,
+            ], $this->aggregates($bizId, $customer)),
+            'report' => [
+                'gross_ordered' => round($grossOrdered, 2),
+                'delivered_revenue' => round($deliveredRevenue, 2),
+                'total_paid' => round($totalPaid, 2),
+                'total_due' => round($totalDue, 2),
+                'pending_cod' => round($pendingCod, 2),
+                'total_discount' => round($totalDiscount, 2),
+                'aov' => $aov,
+                'total_cogs' => round($totalCogs, 2),
+                'delivery_billed' => round($deliveryBilled, 2),
+                'courier_expense' => round($courierExpense, 2),
+                'return_loss' => round($returnLoss, 2),
+                'sms_cost' => $smsTotalCost,
+                'total_expense' => $totalExpense,
+                'net_profit' => $netProfit,
+                'cancelled_count' => $cancelledCount,
+                'taka_per_point' => $this->loyalty->takaPerPoint($bizId),
+                'loyalty_earned' => $loyaltyEarned,
+                'loyalty_redeemed' => $loyaltyRedeemed,
+            ],
+            'statuses' => $statuses,
+            'channels' => $channels,
+            'products' => $products,
+            'risk' => $riskProfile,
+            'loyaltyLedger' => $loyaltyLedger,
+            'conversations' => $conversations,
+            'smsSummary' => [
+                'sent' => $smsTotalSent,
+                'failed' => $smsTotalFailed,
+                'cost' => $smsTotalCost,
+                'recent' => $smsHistory,
+            ],
             'orders' => $orders,
             'ordersTotal' => $ordersTotal,
         ]);
+    }
+
+    /** Seller action: award bonus loyalty points or redeem points for a customer. */
+    public function adjustLoyalty(Request $request, Customer $customer): RedirectResponse
+    {
+        abort_unless($customer->business_id === $this->bizId($request), 404);
+        $data = $request->validate([
+            'type' => ['required', 'string', 'in:earn,redeem,adjust'],
+            'points' => ['required', 'integer', 'min:1', 'max:100000'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        try {
+            $this->loyalty->adjust(
+                $customer,
+                $data['type'],
+                (int) $data['points'],
+                (string) ($data['note'] ?? ''),
+                $request->user(),
+            );
+        } catch (RuntimeException $e) {
+            return back()->with('error', UserError::report($e, 'customers.loyalty', $e->getMessage(), [
+                'business_id' => $customer->business_id,
+                'customer_id' => $customer->id,
+            ]));
+        }
+
+        return back()->with('success', $data['type'] === 'redeem'
+            ? __('Loyalty points redeemed.')
+            : __('Loyalty points added.'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -198,29 +571,29 @@ class CustomersController extends Controller
             'address' => ['nullable', 'string', 'max:400'],
             'district' => ['nullable', 'string', 'max:80'],
         ]);
-        // A field error as well as the toast: a bare flash still counts
-        // as Inertia success, so the design modal closed and wiped the
-        // form over a refusal the seller then had to retype from zero.
-        if (! \App\Services\PhoneNormalizer::isValid($data['phone'])) {
-            $msg = __('Enter a valid mobile number (01XXXXXXXXX)');
+
+        if (! PhoneNormalizer::isValid($data['phone'])) {
+            $msg = __('Enter a valid mobile number (8801XXXXXXXXX or 01XXXXXXXXX)');
 
             return back()->withErrors(['phone' => $msg])->with('error', $msg)->withInput();
         }
-        // S-F5: store the number in the ONE canonical form every other
-        // path keys on (order intake, block list): 01XXXXXXXXX. Saving
-        // the raw input ("+880 1799-998888") made the duplicate check
-        // miss the same person typed nationally, and order intake then
-        // linked orders to a second row while this one sat orphaned.
-        $data['phone'] = \App\Services\PhoneNormalizer::normalize($data['phone']);
-        $exists = Customer::where('business_id', $this->bizId($request))->where('phone', $data['phone'])->exists();
+
+        $canonical = PhoneNormalizer::normalize($data['phone']);
+        $variants = PhoneNormalizer::variants($canonical);
+        $exists = Customer::where('business_id', $this->bizId($request))
+            ->whereIn('phone', $variants)
+            ->exists();
         if ($exists) {
             $msg = __('A customer with this phone number already exists');
 
             return back()->withErrors(['phone' => $msg])->with('error', $msg)->withInput();
         }
-        // A phone already on the Block List arrives blocked, never clean.
-        Customer::create($data + ['business_id' => $this->bizId($request),
-            'is_blacklisted' => $this->phoneBlocked($this->bizId($request), $data['phone'])]);
+
+        $data['phone'] = $canonical;
+        Customer::create($data + [
+            'business_id' => $this->bizId($request),
+            'is_blacklisted' => $this->phoneBlocked($this->bizId($request), $canonical),
+        ]);
 
         return back()->with('success', __('Customer added'));
     }
@@ -255,128 +628,24 @@ class CustomersController extends Controller
     {
         abort_unless($customer->business_id === $this->bizId($request), 404);
         $customer->update(['is_blacklisted' => ! $customer->is_blacklisted]);
-        // The page promises "flagged in Order Review and Block List",
-        // but the Block List reads ip_phone_blocks only - flipping the
-        // customer flag alone never showed there, and unblocking here
-        // left an active phone block behind, so the customer stayed
-        // blocked in every fraud check. Keep the two records in step,
-        // the same pairing the order page and Block List already write.
+
         if ($customer->is_blacklisted) {
             $block = IpPhoneBlock::firstOrNew([
-                'business_id' => $customer->business_id, 'type' => 'phone', 'value' => $customer->phone,
+                'business_id' => $customer->business_id,
+                'type' => 'phone',
+                'value' => $customer->phone,
             ]);
             $block->reason = $block->reason ?: __('Blocked from the customer page');
             $block->added_by = $block->added_by ?: $request->user()->name;
-            $block->expires_at = null; // re-blocking an expired entry makes it active again
+            $block->expires_at = null;
             $block->save();
         } else {
             IpPhoneBlock::where('business_id', $customer->business_id)
-                ->where('type', 'phone')->where('value', $customer->phone)->delete();
+                ->where('type', 'phone')
+                ->whereIn('value', PhoneNormalizer::variants($customer->phone))
+                ->delete();
         }
 
         return back()->with('success', $customer->is_blacklisted ? __('Customer blocked') : __('Customer unblocked'));
-    }
-
-    public function upload(Request $request): Response
-    {
-        return Inertia::render('Customers/Upload', [
-            'history' => CustomerUpload::where('business_id', $this->bizId($request))->latest('id')->limit(20)->get()
-                ->map(fn ($u) => ['id' => $u->id, 'file' => $u->file_name, 'imported' => (int) $u->imported, 'skipped' => (int) $u->skipped, 'status' => $u->status, 'date' => DhakaTime::fmt($u->created_at, 'd M Y')])->all(),
-        ]);
-    }
-
-    public function uploadStore(Request $request): RedirectResponse
-    {
-        $request->validate(['file' => ['required', 'file', 'max:5120']]);
-        $file = $request->file('file');
-        $bizId = $this->bizId($request);
-        $imported = 0;
-        $skipped = 0;
-        $handle = fopen($file->getRealPath(), 'r');
-        // One read of what the shop already has, not a query a row.
-        $known = Customer::where('business_id', $bizId)->pluck('phone')->flip()->all();
-        $blockedPhones = IpPhoneBlock::where('business_id', $bizId)->where('type', 'phone')
-            ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
-            ->pluck('value')->flip()->all();
-        // The design preview maps the header it was given - Name, Phone,
-        // Address, District, in any order, English or Bangla - and shows
-        // the seller those exact rows. The old import read fixed columns
-        // 0-2 only: the district the preview displayed was silently
-        // dropped, and a reordered file the preview called valid landed
-        // as garbage or nothing. Same mapping here as in the preview.
-        $cols = ['name' => 0, 'phone' => 1, 'address' => 2, 'district' => 3];
-        $first = true;
-        while (($row = fgetcsv($handle)) !== false) {
-            $row = array_map(fn ($v) => trim((string) $v), $row);
-            if ($first && isset($row[0])) {
-                $row[0] = ltrim($row[0], "\xEF\xBB\xBF"); // Excel BOM
-            }
-            if (implode('', $row) === '') {
-                continue; // a blank line is not a skipped customer
-            }
-            if ($first) {
-                $first = false;
-                $lower = array_map(fn ($v) => mb_strtolower($v), $row);
-                $has = fn (array $keys) => collect($lower)->contains(fn ($c) => collect($keys)->contains(fn ($k) => str_contains($c, $k)));
-                if ($has(['name', 'নাম']) && $has(['phone', 'mobile', 'ফোন'])) {
-                    foreach (['name' => ['name', 'customer', 'নাম'], 'phone' => ['phone', 'mobile', 'ফোন', 'মোবাইল'],
-                        'address' => ['address', 'ঠিকানা'], 'district' => ['district', 'city', 'জেলা']] as $field => $keys) {
-                        foreach ($lower as $i => $c) {
-                            if (collect($keys)->contains(fn ($k) => str_contains($c, $k))) {
-                                $cols[$field] = $i;
-                                break;
-                            }
-                        }
-                    }
-                    continue; // header row
-                }
-            }
-            $name = $row[$cols['name']] ?? '';
-            // S-F5: the same canonical normalization as manual entry
-            // and order intake - the old code only stripped spaces, so
-            // an imported "+880..." number never matched the person.
-            $phone = \App\Services\PhoneNormalizer::normalize($row[$cols['phone']] ?? '');
-            $address = ($row[$cols['address']] ?? '') ?: null;
-            $district = ($row[$cols['district']] ?? '') ?: null;
-            if ($phone === '' || $name === '') {
-                $skipped++;
-                continue;
-            }
-            // Same BD mobile rule the order form enforces - an invalid
-            // number is skipped and counted, never imported (junk numbers
-            // poison fraud checks and SMS sends later).
-            if (! \App\Services\PhoneNormalizer::isValid($phone)) {
-                $skipped++;
-                continue;
-            }
-            if (isset($known[$phone])) {
-                $skipped++; // already in the shop, or earlier in this file
-                continue;
-            }
-            // Column limits, not a strict-mode 500 halfway through a file.
-            Customer::create(['business_id' => $bizId, 'name' => mb_substr($name, 0, 255),
-                'phone' => $phone, 'address' => $address,
-                'district' => $district ? mb_substr($district, 0, 255) : null,
-                'is_blacklisted' => isset($blockedPhones[$phone])]);
-            $known[$phone] = true;
-            $imported++;
-        }
-        fclose($handle);
-        CustomerUpload::create([
-            'business_id' => $bizId, 'file_name' => $file->getClientOriginalName(),
-            'imported' => $imported, 'skipped' => $skipped, 'status' => 'Done',
-        ]);
-
-        return back()->with('success', __('Imported :imported customers, skipped :skipped', ['imported' => $imported, 'skipped' => $skipped]));
-    }
-
-    public function sampleCsv(): HttpResponse
-    {
-        $csv = "Name,Phone,Address,District\nRahim Uddin,01712345678,\"House 5, Dhanmondi\",Dhaka\nSharmin Akter,01898765432,\"Mirpur 10\",Dhaka\n";
-
-        return response($csv, 200, [
-            'Content-Type' => 'text/csv',
-            'Content-Disposition' => 'attachment; filename="customers-sample.csv"',
-        ]);
     }
 }

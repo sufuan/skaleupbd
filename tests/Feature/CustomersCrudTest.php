@@ -200,48 +200,9 @@ class CustomersCrudTest extends TestCase {
   $this->assertSame(1,IpPhoneBlock::where('business_id',2)->count());
  }
 
- public function test_csv_import_design_columns_headers_duplicates_and_history(): void {
-  $this->cust(['name'=>'Already Here','phone'=>'01712345678']);
-  IpPhoneBlock::create(['business_id'=>1,'type'=>'phone','value'=>'01512345678','reason'=>'Fraud','added_by'=>'Shop Owner']);
-  // the design's own sample shape + a blank line, an existing phone in +880
-  // form, a blocked phone and an over-long name
-  $csv="\xEF\xBB\xBFName,Phone,Address,District\n"
-   ."Tahmid Rahman,01812345678,\"House 12, Banani Road 4\",Dhaka\n"
-   ."Maliha Chowdhury,+8801912233445,\"Agrabad C/A\",Chattogram\n"
-   ."\n"
-   .",01911223344,\"Mirpur 11\",Dhaka\n"
-   ."Invalid Number Row,0123456,\"Uttara\",Dhaka\n"
-   ."Duplicate In File,+8801812345678,\"Gulshan 1\",Dhaka\n"
-   ."Already Here Again,+8801712345678,\"Mirpur\",Dhaka\n"
-   ."Blocked Import,01512345678,\"Somewhere\",Sylhet\n"
-   .str_repeat('Long',100).",01412345678,\"Long address\",Rajshahi\n";
-  $file=UploadedFile::fake()->createWithContent('customers.csv',$csv);
-  $this->actingAs($this->owner)->post('/customers/upload',['file'=>$file])->assertSessionHas('success');
-  $t=Customer::where('business_id',1)->where('phone','01812345678')->firstOrFail();
-  $this->assertSame('Dhaka',$t->district,'the design CSV district column must be saved');
-  $this->assertSame('House 12, Banani Road 4',$t->address);
-  $this->assertSame('Chattogram',Customer::where('business_id',1)->where('phone','01912233445')->value('district'));
-  $this->assertTrue((bool)Customer::where('business_id',1)->where('phone','01512345678')->value('is_blacklisted'));
-  $this->assertSame(5,Customer::where('business_id',1)->count(),'1 existing + 4 imported, junk never lands');
-  $h=CustomerUpload::where('business_id',1)->firstOrFail();
-  $this->assertSame(4,(int)$h->imported);
-  $this->assertSame(4,(int)$h->skipped,'missing name, invalid, in-file duplicate, existing - a blank line is not a skipped customer');
-  $p=$this->props($this->owner,'/customers/upload');
-  $this->assertSame('customers.csv',$p['history'][0]['file']); $this->assertSame('Done',$p['history'][0]['status']);
-  $this->assertSame(4,$p['history'][0]['imported']); $this->assertSame('20 Dec 2026',$p['history'][0]['date']);
-  $this->assertSame([],$this->props($this->other,'/customers/upload')['history']);
-  // reordered + Bangla headers, exactly what the design preview maps
-  $csv2="ফোন,নাম,জেলা,ঠিকানা\n01312345678,Reordered Person,Barishal,\"Sadar Road\"\n";
-  $this->actingAs($this->owner)->post('/customers/upload',['file'=>UploadedFile::fake()->createWithContent('b.csv',$csv2)])
-   ->assertSessionHas('success');
-  $r=Customer::where('business_id',1)->where('phone','01312345678')->firstOrFail();
-  $this->assertSame('Reordered Person',$r->name); $this->assertSame('Barishal',$r->district); $this->assertSame('Sadar Road',$r->address);
-  // headerless still works, no file is a validation error
-  $this->actingAs($this->owner)->post('/customers/upload',['file'=>UploadedFile::fake()->createWithContent('c.csv',"No Header,01212345678,Somewhere\n")]);
-  $this->actingAs($this->owner)->post('/customers/upload',[])->assertSessionHasErrors('file');
-  // sample CSV carries the district column the page previews
-  $res=$this->actingAs($this->owner)->get('/customers/sample-csv')->assertOk();
-  $this->assertStringContainsString('Name,Phone,Address,District',$res->getContent());
+ public function test_bulk_upload_is_removed_and_redirects_to_customer_list(): void {
+  $this->actingAs($this->owner)->get('/customers/upload')->assertRedirect(route('customers.index'));
+  $this->actingAs($this->owner)->post('/customers/upload', [])->assertStatus(405);
  }
 
  public function test_large_list_is_one_batched_aggregate_not_five_queries_per_customer(): void {
@@ -276,7 +237,8 @@ class CustomersCrudTest extends TestCase {
 
  public function test_admin_staff_and_zero_balance(): void {
   // admin own shop: every page direct, CRUD works, no points
-  $this->props($this->admin,'/customers'); $this->props($this->admin,'/customers/upload');
+  $this->props($this->admin,'/customers');
+  $this->actingAs($this->admin)->get('/customers/upload')->assertRedirect(route('customers.index'));
   $own=ShopContext::adminShopId();
   $this->actingAs($this->admin)->post('/customers',['name'=>'Admin Customer','phone'=>'01712345678','address'=>'','district'=>'Dhaka'])
    ->assertSessionHas('success');
@@ -314,13 +276,11 @@ class CustomersCrudTest extends TestCase {
   // zero balance: view only, nothing moves
   BusinessWallet::where('business_id',1)->update(['balance'=>0]);
   $c=Customer::where('business_id',1)->where('phone','01612345678')->firstOrFail();
-  $this->props($this->owner,'/customers'); $this->props($this->owner,"/customers/{$c->id}"); $this->props($this->owner,'/customers/upload');
+  $this->props($this->owner,'/customers'); $this->props($this->owner,"/customers/{$c->id}");
   $this->actingAs($this->owner)->post('/customers',['name'=>'No','phone'=>'01512345678'])->assertSessionHas('error');
   $this->actingAs($this->owner)->patch("/customers/{$c->id}",['name'=>'Changed'])->assertSessionHas('error');
   $this->actingAs($this->owner)->post("/customers/{$c->id}/blacklist")->assertSessionHas('error');
   $this->actingAs($this->owner)->delete("/customers/{$c->id}")->assertSessionHas('error');
-  $this->actingAs($this->owner)->post('/customers/upload',['file'=>UploadedFile::fake()->createWithContent('x.csv',"X,01512345678,Y\n")])
-   ->assertSessionHas('error');
   $this->assertSame('Staff Added',$c->fresh()->name); $this->assertFalse((bool)$c->fresh()->is_blacklisted);
   $this->assertSame(1,Customer::where('business_id',1)->count());
   // the admin is never gated by a seller's balance

@@ -664,12 +664,11 @@ class RouteRegistry
         'customers.index' => ['shop', 'customers', 'view'],
         'customers.store' => ['shop', 'customers', 'edit'],
         'customers.upload' => ['shop', 'customers', 'view'],
-        'customers.upload.store' => ['shop', 'customers', 'edit'],
-        'customers.sample' => ['shop', 'customers', 'export'],
         'customers.show' => ['shop', 'customers', 'view'],
         'customers.update' => ['shop', 'customers', 'edit'],
         'customers.destroy' => ['shop', 'customers', 'delete'],
         'customers.blacklist' => ['shop', 'customers', 'edit'],
+        'customers.loyalty' => ['shop', 'customers', 'edit'],
 
         // ------------------------------------------------ shop: billing (owner-only key)
         'billing' => ['shop', 'billing', 'view'],
@@ -957,10 +956,7 @@ class RouteRegistry
                 ['label' => 'SMS Report', 'href' => '/marketing/report'],
                 ['label' => 'Sales Growth', 'href' => '/marketing/growth'],
             ]],
-            ['label' => 'Customers', 'icon' => 'users', 'href' => '/customers', 'key' => 'customers', 'children' => [
-                ['label' => 'Customer List', 'href' => '/customers'],
-                ['label' => 'Bulk Upload', 'href' => '/customers/upload'],
-            ]],
+            ['label' => 'Customers', 'icon' => 'users', 'href' => '/customers', 'key' => 'customers'],
             ['label' => 'Storefront', 'icon' => 'store', 'href' => '/storefront', 'key' => 'storefront', 'children' => [
                 ['label' => 'Overview', 'href' => '/storefront'],
                 ['label' => 'My Pages', 'href' => '/storefront/pages'],

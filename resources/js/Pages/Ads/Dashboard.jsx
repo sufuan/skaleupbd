@@ -194,7 +194,7 @@ export default function Dashboard({ ads }) {
                             </span>
                         </div>
                         <div className="adsx-warn-actions">
-                            <Link className="btn pri" href="/ads/meta">{t('Connect Meta Ads')}</Link>
+                            <Link className="btn pri" href="/settings?group=api&tab=ads">{t('Connect Meta Ads')}</Link>
                             <Link className="btn" href="/ads/record-spend">{t('Add spend manually')}</Link>
                         </div>
                     </div>

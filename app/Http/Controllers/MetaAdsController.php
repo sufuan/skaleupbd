@@ -145,12 +145,16 @@ class MetaAdsController extends Controller {
             'account_id' => 'nullable|integer']);
         if ($d instanceof RedirectResponse) return $d;
         try { $this->ads->recordSpend($this->biz($r), $d, $r->user()); }
-        catch (\RuntimeException $e) { return $this->refused('amount', $e->getMessage()); }
+        catch (\RuntimeException $e) {
+            return $this->refused('amount', \App\Support\UserError::report($e, 'ads.storeSpend', 'Ad spend could not be recorded right now.', ['business_id' => $this->biz($r)]));
+        }
         return back()->with('success', 'Ad spend recorded in Finance expenses.');
     }
     public function destroySpend(Request $r, int $id): RedirectResponse {
         try { $ok = $this->ads->voidSpend($this->biz($r), $id, $r->user()); }
-        catch (\RuntimeException $e) { return $this->refused('ads', $e->getMessage()); } // e.g. closed month
+        catch (\RuntimeException $e) {
+            return $this->refused('ads', \App\Support\UserError::report($e, 'ads.destroySpend', 'That recorded spend could not be voided right now.', ['business_id' => $this->biz($r), 'spend_id' => $id]));
+        }
         return $ok ? back()->with('success', 'Recorded spend voided with a reversal entry.')
             : $this->refused('ads', 'That recorded spend could not be voided.');
     }

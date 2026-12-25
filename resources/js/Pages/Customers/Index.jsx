@@ -2,14 +2,13 @@ import { useMemo, useState } from 'react';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     AlertTriangle,
+    Award,
     Ban,
     CheckCircle2,
-    Phone,
     Plus,
     Repeat,
     Search,
     ShoppingBag,
-    Upload,
     Users,
     Wallet,
     X,
@@ -100,29 +99,26 @@ export default function CustomersIndex({ customers = [], stats = {}, q = '' }) {
             <div className="sn-page cust-page">
                 <div className="sn-page-head">
                     <div>
-                        <h1 className="sn-page-title">{t('Customer List')}</h1>
+                        <h1 className="sn-page-title">{t('Customers')}</h1>
                         <p className="sn-page-sub">
-                            {t('Every buyer who ordered from your shop — see repeat buyers, return risk, and full order history.')}
+                            {t('Every buyer who ordered from your shop. Click any customer to open their full details report, loyalty points, channels, and order history.')}
                         </p>
                     </div>
                     <div className="cust-head-actions">
-                        <Link href="/customers/upload" className="sn-btn">
-                            <Upload size={15} strokeWidth={1.9} /> {t('Bulk Upload')}
-                        </Link>
                         <button type="button" className="sn-btn sn-btn-primary" onClick={() => setAddOpen(true)}>
                             <Plus size={15} strokeWidth={2.2} /> {t('Add Customer')}
                         </button>
                     </div>
                 </div>
 
-                <div className="cust-kpi-grid">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
                     <div className="sn-card cust-kpi">
                         <div className="cust-kpi-top">
                             <span className="cust-kpi-lbl">{t('TOTAL CUSTOMERS')}</span>
                             <span className="cust-kpi-ic violet"><Users size={16} /></span>
                         </div>
                         <div className="cust-kpi-val sn-mono">{Number(stats.total || 0).toLocaleString('en-IN')}</div>
-                        <div className="cust-kpi-sub">{t('Your shop customers')}</div>
+                        <div className="cust-kpi-sub">{t('Active shop buyers')}</div>
                     </div>
 
                     <div className="sn-card cust-kpi">
@@ -131,7 +127,7 @@ export default function CustomersIndex({ customers = [], stats = {}, q = '' }) {
                             <span className="cust-kpi-ic teal"><ShoppingBag size={16} /></span>
                         </div>
                         <div className="cust-kpi-val sn-mono">{tk(stats.aov || 0)}</div>
-                        <div className="cust-kpi-sub">{t('Per order, cancelled excluded')}</div>
+                        <div className="cust-kpi-sub">{t('Delivered orders average')}</div>
                     </div>
 
                     <div className="sn-card cust-kpi">
@@ -140,7 +136,16 @@ export default function CustomersIndex({ customers = [], stats = {}, q = '' }) {
                             <span className="cust-kpi-ic green"><Wallet size={16} /></span>
                         </div>
                         <div className="cust-kpi-val sn-mono">{tk(stats.clv || 0)}</div>
-                        <div className="cust-kpi-sub">{t('Average per customer')}</div>
+                        <div className="cust-kpi-sub">{t('Average delivered spend')}</div>
+                    </div>
+
+                    <div className="sn-card cust-kpi">
+                        <div className="cust-kpi-top">
+                            <span className="cust-kpi-lbl">{t('LOYALTY POINTS')}</span>
+                            <span className="cust-kpi-ic violet"><Award size={16} /></span>
+                        </div>
+                        <div className="cust-kpi-val sn-mono">{Number(stats.loyaltyPoints || 0).toLocaleString('en-IN')}</div>
+                        <div className="cust-kpi-sub">{t('Total points across buyers')}</div>
                     </div>
                 </div>
 
@@ -199,6 +204,7 @@ export default function CustomersIndex({ customers = [], stats = {}, q = '' }) {
                                     <th>{t('Phone')}</th>
                                     <th className="num">{t('Orders')}</th>
                                     <th>{t('Success Rate')}</th>
+                                    <th className="num">{t('Points')}</th>
                                     <th className="num">{t('Total Spent')}</th>
                                     <th>{t('Last Order')}</th>
                                 </tr>
@@ -218,16 +224,16 @@ export default function CustomersIndex({ customers = [], stats = {}, q = '' }) {
                                                     <span className={`cust-avatar hrm-av-${tone}`}>{getInitials(c.name)}</span>
                                                     <div className="cust-person-info">
                                                         <div className="cust-name-line">
-                                                            <span className="cust-name">{c.name || '—'}</span>
+                                                            <span className="cust-name">{c.name || '-'}</span>
                                                             <CustomerBadge customer={c} />
                                                         </div>
                                                         <div className="cust-addr">
-                                                            {[c.address, c.district].filter(Boolean).join(', ') || '—'}
+                                                            {[c.address, c.district].filter(Boolean).join(', ') || '-'}
                                                         </div>
                                                     </div>
                                                 </div>
                                             </td>
-                                            <td className="sn-mono">{c.phone}</td>
+                                            <td className="sn-mono" dir="ltr">{c.phone880 || c.phone}</td>
                                             <td className="num">
                                                 <div className="sn-mono" style={{ fontWeight: 600 }}>
                                                     {c.delivered} / {c.orders}
@@ -239,14 +245,20 @@ export default function CustomersIndex({ customers = [], stats = {}, q = '' }) {
                                                 )}
                                             </td>
                                             <td><SuccessMeter rate={c.success_rate} /></td>
+                                            <td className="num">
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-[#f4eef8] text-[#411550] px-2 py-0.5 text-[12px] font-semibold sn-mono">
+                                                    <Award size={11} aria-hidden="true" />
+                                                    {Number(c.loyalty_points || 0).toLocaleString('en-IN')}
+                                                </span>
+                                            </td>
                                             <td className="num sn-mono" style={{ fontWeight: 600 }}>{tk(c.spent)}</td>
-                                            <td className="sn-mono cust-muted">{c.last_order || '—'}</td>
+                                            <td className="sn-mono cust-muted">{c.last_order || '-'}</td>
                                         </tr>
                                     );
                                 })}
                                 {visible.length === 0 && (
                                     <tr>
-                                        <td colSpan={6}>
+                                        <td colSpan={7}>
                                             <div className="cust-empty-inline">
                                                 <Users size={24} strokeWidth={1.6} />
                                                 <div>{t('No customers found')}</div>
@@ -352,12 +364,12 @@ export default function CustomersIndex({ customers = [], stats = {}, q = '' }) {
                                     className="sn-input sn-mono"
                                     value={form.data.phone}
                                     onChange={(e) => form.setData('phone', e.target.value)}
-                                    placeholder="017XX-XXXXXX"
+                                    placeholder="88017XXXXXXXX / 017XXXXXXXX"
                                     required
                                 />
                                 {phoneLooksInvalid && (
                                     <span className="cust-field-warn">
-                                        {t('Enter a valid 11-digit BD mobile number (013–019).')}
+                                        {t('Enter a valid BD mobile number (8801XXXXXXXXX or 01XXXXXXXXX).')}
                                     </span>
                                 )}
                             </div>

@@ -9,9 +9,24 @@ class Customer extends Model
 {
     protected $guarded = [];
 
+    protected $casts = [
+        'loyalty_points' => 'integer',
+        'is_blacklisted' => 'boolean',
+    ];
+
     public function orders(): HasMany
     {
         return $this->hasMany(Order::class);
+    }
+
+    public function loyaltyLedgers(): HasMany
+    {
+        return $this->hasMany(CustomerLoyaltyLedger::class);
+    }
+
+    public function phone880(): string
+    {
+        return \App\Services\PhoneNormalizer::to880($this->phone);
     }
 
     /**

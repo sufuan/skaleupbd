@@ -31,7 +31,7 @@ Schedule::command('courier:sync-statuses')->everyFifteenMinutes()->withoutOverla
 // Meta Ads refresh themselves (owner 2026-12-20): every connected shop
 // whose data is older than 15 minutes syncs in the background, so the
 // Ads pages are already current when opened and nobody presses Sync.
-Schedule::command('ads:sync-meta')->everyFifteenMinutes()->withoutOverlapping();
+Schedule::command('ads:sync-meta')->everyFifteenMinutes()->withoutOverlapping(10);
 Schedule::command('zernio:delete-expired-accounts')->daily()->withoutOverlapping();
 Schedule::command('ai:purge-retention')->daily()->withoutOverlapping();
 Schedule::command('ai:handoff-sla')->everyFiveMinutes()->withoutOverlapping();

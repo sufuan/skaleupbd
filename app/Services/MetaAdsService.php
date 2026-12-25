@@ -6,6 +6,7 @@ use App\Models\FinanceCategory;
 use App\Models\FinanceTransaction;
 use App\Models\Order;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /** Per-seller Ads (owner 2026-12-15): Meta via the seller's own token
@@ -38,7 +39,13 @@ class MetaAdsService {
      *  @return array{0:?\Illuminate\Http\Client\Response,1:?string} */
     private function graph(string $url, array $query): array {
         try { return [Http::timeout(15)->get($url, $query), null]; }
-        catch (\Throwable) { return [null, 'Meta could not be reached. Check the connection and try again.']; }
+        catch (\Throwable $e) {
+            Log::warning('MetaAdsService graph request failed', [
+                'endpoint' => parse_url($url, PHP_URL_PATH) ?: $url,
+                'error' => $e->getMessage(),
+            ]);
+            return [null, 'Meta could not be reached. Check the connection and try again.'];
+        }
     }
     /** Token-only connect (owner 2026-12-20): the seller pastes ONLY the
      *  token, Meta itself says which ad accounts it can read, the seller

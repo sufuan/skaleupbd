@@ -1173,6 +1173,22 @@ class OrderService
             // FinanceService::syncOrderDeliveryMoney).
             app(\App\Services\FinanceService::class)->syncOrderDeliveryMoney($order, $actor);
 
+            try {
+                $loyalty = app(\App\Services\CustomerLoyaltyService::class);
+                if ($to === 'Delivered') {
+                    $loyalty->earnForOrder($order, $actor);
+                } elseif (in_array($to, ['Returned', 'Cancelled'], true)) {
+                    $loyalty->reverseForOrder($order, $actor);
+                }
+            } catch (\Throwable $e) {
+                Log::warning('order.status.loyalty_failed', [
+                    'business_id' => $order->business_id,
+                    'order_id' => $order->id,
+                    'to_status' => $to,
+                    'exception' => $e::class,
+                ]);
+            }
+
             $this->pushStockToWoo($order);
 
             return $order;

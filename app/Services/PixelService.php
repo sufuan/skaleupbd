@@ -123,7 +123,13 @@ class PixelService {
         try {
             [$ok, $msg] = $this->call($biz, $p, $event, $eventId, $value, $orderRef, $phone, $email, $isTest);
         } catch (\Throwable $e) {
-            [$ok, $msg] = [false, $e->getMessage()];
+            \Illuminate\Support\Facades\Log::warning('Pixel dispatch failed', [
+                'business_id' => $biz,
+                'provider' => $p,
+                'event_id' => $eventId,
+                'error' => $e->getMessage(),
+            ]);
+            [$ok, $msg] = [false, 'Could not reach the pixel server right now. Check your Pixel ID and token and try again.'];
         }
         $row->update(['status' => $ok ? 'sent' : 'failed', 'response' => mb_substr((string) $msg, 0, 1000),
             'sent_at' => $ok ? now() : null]);
