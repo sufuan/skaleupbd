@@ -34,17 +34,17 @@
 - [x] `1.11` Write `docs/finance/GATE_STEP_1.md`, tag `fin-step-1-done`
 
 ## Step 2: Money-Flow Integration
-- [ ] `2.1` POS (P0-5): per-method accounts, split legs, incremental due collection, month-locked returns, non-restocked COGS loss, courier ledger exclusion
-- [ ] `2.2` Courier (P0-6): newly-settled upload only, locked `pullSettlements` + Unpaid-to-Paid, manual `courier_payout` guard, `order_finance_snapshots`, hand-delivery exclusion, Asia/Dhaka dates
-- [ ] `2.3` Purchase & Suppliers (P0-7): credit-first `store()`, single tx, row-locked idempotent `payPurchase`/`paySupplier`, active account guard, voucher true account, `qty_damaged`, Quick Stock trail
-- [ ] `2.4` Inventory Valuation & COGS (P0-8): `InventoryValuationService` (simple/variant/combo), `itemUnitCost()` variant/combo, `cost=0` warning
-- [ ] `2.5` Order Lifecycle (P0-10): restore deletion advance, edit Delivered `cod_received`, direct Delivered `cod_received`, reopen after advance refund
-- [ ] `2.6` Ads: Meta source of truth, anti-double-count, stored per-day FX rate, keep >90d monthly aggregates
-- [ ] `2.7` Damage, SMS & Platform bills (Decision 4: activation dates + opt-in toggle)
-- [ ] `2.8` Warranty refund (discount/qty/variant + reopen void)
-- [ ] `2.9` Payroll (stable category key + void/reversal correction)
-- [ ] `2.10` Idempotency audit -> `docs/finance/POSTING_KEYS.md`
-- [ ] `2.11` Write `docs/finance/GATE_STEP_2.md`, tag `fin-step-2-done`
+- [x] `2.1` POS (P0-5): per-method accounts, split legs, incremental due collection, month-locked returns, non-restocked COGS loss, courier ledger exclusion (`c4adf63`, `ed25f06`)
+- [x] `2.2` Courier (P0-6): newly-settled upload only, locked `pullSettlements` + Unpaid-to-Paid, manual `courier_payout` guard, `order_finance_snapshots`, hand-delivery exclusion, Asia/Dhaka dates (`c4adf63`, `17dac1e`, `ed25f06`)
+- [x] `2.3` Purchase & Suppliers (P0-7): credit-first `store()`, single tx, row-locked idempotent `payPurchase`/`paySupplier`, active account guard, voucher true account, `qty_damaged`, Quick Stock trail (`17dac1e`, `ed25f06`)
+- [x] `2.4` Inventory Valuation & COGS (P0-8): `InventoryValuationService` (simple/variant/combo), `itemUnitCost()` variant/combo, `cost=0` warning (`c4adf63`, `17dac1e`, `ed25f06`)
+- [x] `2.5` Order Lifecycle (P0-10): restore deletion advance, edit Delivered `cod_received`, direct Delivered `cod_received`, reopen after advance refund (`c4adf63`, `17dac1e`, `ed25f06`)
+- [x] `2.6` Ads: Meta source of truth, anti-double-count, stored per-day FX rate, keep >90d snapshots (`17dac1e`, `ed25f06`)
+- [x] `2.7` Damage, SMS & Platform bills (Decision 4: activation dates + opt-in toggle) (`c4adf63`, `ed25f06`)
+- [x] `2.8` Warranty refund (discount/qty/variant + reopen void) (`c4adf63`, `17dac1e`, `ed25f06`)
+- [x] `2.9` Payroll (stable category key + void/reversal correction + HTTP route) (`17dac1e`, `ed25f06`)
+- [x] `2.10` Idempotency audit -> `docs/finance/POSTING_KEYS.md` (`ed25f06`)
+- [x] `2.11` Write `docs/finance/GATE_STEP_2.md`, tag `fin-step-2-done`
 
 ## Step 3: Finance UI and UX (shadcn/ui, Bangla First, Finance Pages Only)
 - [ ] `3.0` Install shadcn per `UI_KIT.md`, CSS variables (`#411550`), scoped wrapper, 10+ non-Finance regression screenshots (0 diff)
