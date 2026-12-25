@@ -48,10 +48,25 @@ class MarketingController extends Controller
         $flows = [];
         foreach (AutomationService::FLOWS as $key => $f) {
             $stats = $this->auto->flowStats($biz, $key);
+            $audMap = [
+                'winback' => 'dormant_60d',
+                'post_return' => 'returned_before',
+                'reminder' => 'unconfirmed_today',
+            ];
+            $audKey = $audMap[$key] ?? null;
+            $sendableCount = null;
+            if ($audKey) {
+                $rawPhones = $this->sms->audiences($biz)[$audKey]['phones'] ?? [];
+                $sendableCount = collect($rawPhones)->reject(fn ($p) => $this->sms->marketingSkipReason($biz, $p) !== null)->count();
+            }
             $flows[] = [
                 'key' => $key, 'group' => $f['group'], 'title' => $f['title'], 'when' => $f['when'],
                 'body' => $this->auto->body($biz, $key),
-                'enabled' => $cfg[$key]['enabled'], 'timing' => $cfg[$key]['timing'],
+                'enabled' => $key === 'winback' ? false : $cfg[$key]['enabled'],
+                'timing' => $cfg[$key]['timing'],
+                'suggestion_only' => $key === 'winback',
+                'send_url' => $audKey ? '/marketing/sms?audience='.$audKey : null,
+                'sendable_count' => $sendableCount,
                 'sent_total' => $stats['sent_total'], 'sent_today' => $stats['sent_today'],
             ];
         }
@@ -196,6 +211,19 @@ class MarketingController extends Controller
             ? SmsSavedAudience::where('business_id', $biz)->latest('id')->get(['id', 'name', 'filters_json'])
             : [];
 
+        $optOuts = \App\Models\SmsDoNotSend::where('business_id', $biz)->latest('id')->get()
+            ->map(fn ($o) => [
+                'id' => $o->id,
+                'phone' => PhoneNormalizer::to880((string) $o->phone) ?: (string) $o->phone,
+                'reason' => $o->reason ?? '',
+                'created_at' => $o->created_at ? DhakaTime::fmt($o->created_at, 'd M Y') : '',
+            ])->all();
+
+        $selectedAud = (string) $request->query('audience', '');
+        if ($selectedAud !== '' && ! collect($audiences)->contains(fn ($a) => $a['key'] === $selectedAud)) {
+            $selectedAud = '';
+        }
+
         return Inertia::render('Marketing/Sms', [
             'balance' => $this->sms->balance($biz),
             'rate' => $this->sms->rate($biz),
@@ -204,7 +232,9 @@ class MarketingController extends Controller
             'wallet_summary' => $wallet->summary($biz),
             'success_rate' => $attempts > 0 ? (int) round($sentOk / $attempts * 100) : null,
             'audiences' => $audiences,
-            'dnd_count' => $this->sms->doNotSendCount($biz),
+            'selected_audience' => $selectedAud,
+            'dnd_count' => count($optOuts),
+            'opt_outs' => $optOuts,
             'templates' => $templates,
             'coupons' => $coupons,
             'saved_audiences' => $savedAudiences,

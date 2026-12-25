@@ -463,8 +463,20 @@ class SmsService
 
         $lastOrder = $valid(Order::query())->selectRaw('customer_phone, MAX(created_at) as last_at')
             ->groupBy('customer_phone')->pluck('last_at', 'customer_phone');
-        $dormant = $lastOrder->filter(fn ($at) => Carbon::parse($at)->lt(Carbon::now()->subDays(60)))
-            ->keys()->values()->all();
+        $dormantDays = max(1, (int) ($this->setting($biz, 'flows', [])['winback']['timing']['dormant_days'] ?? 60));
+        $pendingPhones = Order::where('business_id', $biz)->where('status', 'Pending')
+            ->pluck('customer_phone')->map(fn ($p) => PhoneNormalizer::to880((string) $p))->filter()->flip()->all();
+        $dormant = $lastOrder->filter(function ($at, $phone) use ($dormantDays, $pendingPhones) {
+            if (Carbon::parse($at)->gte(Carbon::now()->subDays($dormantDays))) {
+                return false;
+            }
+
+            return ! isset($pendingPhones[PhoneNormalizer::to880((string) $phone)]);
+        })->keys()->values()->all();
+
+        $returnedBefore = Order::where('business_id', $biz)->where('status', 'Returned')
+            ->where('created_at', '>=', Carbon::now()->subDays(90))
+            ->pluck('customer_phone')->unique()->values()->all();
 
         [$dayStart, $dayEnd] = DhakaTime::dayBoundsUtc(DhakaTime::today());
         $unconfirmed = Order::where('business_id', $biz)->where('status', 'Pending')
@@ -474,11 +486,12 @@ class SmsService
             ->pluck('customer_phone')->unique()->values()->all();
 
         return [
-            'all' => ['label' => __('All customers'), 'phones' => $all],
-            'bought_30d' => ['label' => __('Bought in the last 30 days'), 'phones' => $bought30],
-            'dormant_60d' => ['label' => __('Bought once, not back in 60 days'), 'phones' => $dormant],
-            'unconfirmed_today' => ['label' => __("Today's unconfirmed orders"), 'phones' => $unconfirmed],
-            'outside_dhaka' => ['label' => __('Customers outside Dhaka'), 'phones' => $outside],
+            'dormant_60d' => ['label' => "ঘুমন্ত কাস্টমার ({$dormantDays}+ দিন কেনেননি)", 'phones' => $dormant],
+            'bought_30d' => ['label' => 'গত ৩০ দিনে কিনেছেন', 'phones' => $bought30],
+            'returned_before' => ['label' => 'আগে রিটার্ন হয়েছে (৯০ দিন)', 'phones' => $returnedBefore],
+            'unconfirmed_today' => ['label' => 'আজকের কনফার্ম হয়নি অর্ডার', 'phones' => $unconfirmed],
+            'outside_dhaka' => ['label' => 'ঢাকার বাইরের কাস্টমার', 'phones' => $outside],
+            'all' => ['label' => 'সব কাস্টমার', 'phones' => $all],
         ];
     }
 

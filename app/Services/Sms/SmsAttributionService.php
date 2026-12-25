@@ -313,6 +313,9 @@ class SmsAttributionService
                     '_cost_paisa' => 0,
                     '_any_delivered' => false,
                     'control' => null,
+                    'buyers' => [],
+                    'audience_key' => null,
+                    'send_url' => null,
                 ];
             }
 
@@ -370,6 +373,7 @@ class SmsAttributionService
         if (Schema::hasTable('sms_attributions')) {
             $attrs = SmsAttribution::where('business_id', $biz)
                 ->whereBetween('attributed_at', [$from, $to])
+                ->with('order:id,invoice_no,customer_name,customer_phone,status,grand_total')
                 ->get();
 
             foreach ($attrs as $a) {
@@ -378,6 +382,18 @@ class SmsAttributionService
                     $sources[$k]['coupon_orders']++;
                 } else {
                     $sources[$k]['last_touch_orders']++;
+                }
+
+                if ($a->order && count($sources[$k]['buyers']) < 30) {
+                    $sources[$k]['buyers'][] = [
+                        'order_id' => (int) $a->order->id,
+                        'invoice_no' => (string) $a->order->invoice_no,
+                        'customer_name' => (string) ($a->order->customer_name ?: 'কাস্টমার'),
+                        'phone' => PhoneNormalizer::to880((string) $a->order->customer_phone) ?: (string) $a->order->customer_phone,
+                        'status' => (string) $a->order->status,
+                        'total' => round((float) $a->order->grand_total, 2),
+                        'rule' => (string) $a->rule,
+                    ];
                 }
 
                 if ($a->order_status === 'Delivered') {
@@ -427,9 +443,22 @@ class SmsAttributionService
 
             if ($s['type'] === 'campaign' && is_numeric($s['key'])) {
                 $c = $campaigns->get((int) $s['key']);
-                if ($c && $c->control_enabled) {
-                    $s['control'] = $this->control->stats($c, $s['sent'], $s['orders'], $s['_delivered_paisa']);
+                if ($c) {
+                    $s['audience_key'] = (string) ($c->audience_key ?? '');
+                    $s['send_url'] = $c->audience_key ? '/marketing/sms?audience='.urlencode((string) $c->audience_key) : '/marketing/sms';
+                    if ($c->control_enabled) {
+                        $s['control'] = $this->control->stats($c, $s['sent'], $s['orders'], $s['_delivered_paisa']);
+                    }
                 }
+            } else {
+                $audMap = [
+                    'winback' => 'dormant_60d',
+                    'post_return' => 'returned_before',
+                    'reminder' => 'unconfirmed_today',
+                ];
+                $mapped = $audMap[$s['key']] ?? null;
+                $s['audience_key'] = $mapped;
+                $s['send_url'] = $mapped ? '/marketing/sms?audience='.$mapped : '/marketing/sms';
             }
 
             unset($s['_profit_paisa'], $s['_delivered_paisa'], $s['_cost_paisa'], $s['_any_delivered']);

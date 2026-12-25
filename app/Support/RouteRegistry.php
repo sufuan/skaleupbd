@@ -973,14 +973,12 @@ class RouteRegistry
                 ['label' => 'TikTok', 'href' => '/ads/tiktok'],
                 ['label' => 'Google', 'href' => '/ads/google'],
             ]],
-            ['label' => 'Marketing', 'icon' => 'megaphone', 'href' => '/marketing/overview', 'key' => 'marketing', 'children' => [
-                ['label' => 'Overview', 'href' => '/marketing/overview'],
-                ['label' => 'Customers', 'href' => '/marketing/customers'],
-                ['label' => 'Campaigns', 'href' => '/marketing/sms'],
-                ['label' => 'Coupons', 'href' => '/marketing/coupons'],
-                ['label' => 'Automation', 'href' => '/marketing'],
-                ['label' => 'Report', 'href' => '/marketing/report'],
-                ['label' => 'Sales Growth', 'href' => '/marketing/growth'],
+            ['label' => 'Marketing', 'icon' => 'megaphone', 'href' => '/marketing/sms', 'key' => 'marketing', 'children' => [
+                ['label' => 'SMS পাঠান', 'href' => '/marketing/sms'],
+                ['label' => 'কুপন', 'href' => '/marketing/coupons'],
+                ['label' => 'অটোমেটিক SMS', 'href' => '/marketing'],
+                ['label' => 'বিক্রি বাড়ান', 'href' => '/marketing/growth'],
+                ['label' => 'রিপোর্ট', 'href' => '/marketing/report'],
             ]],
             ['label' => 'Customers', 'icon' => 'users', 'href' => '/customers', 'key' => 'customers'],
             ['label' => 'Storefront', 'icon' => 'store', 'href' => '/storefront', 'key' => 'storefront', 'children' => [

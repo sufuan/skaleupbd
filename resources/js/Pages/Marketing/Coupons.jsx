@@ -41,9 +41,9 @@ export default function Coupons({ coupons = [] }) {
             <div className="sn-page mkt-page">
                 <div className="sn-page-head">
                     <div>
-                        <h1 className="sn-page-title">{t('Coupons')}</h1>
+                        <h1 className="sn-page-title">কুপন কোড</h1>
                         <p className="sn-page-sub">
-                            {t('Create real discount codes for your shop. SMS campaigns and attribution read directly from this list.')}
+                            এখানে ছাড়ের কোড তৈরি করুন। SMS পাঠানোর সময় সহজেই যোগ করতে পারবেন, আর কোন কুপন থেকে কত অর্ডার হলো তা রিপোর্টে অটোমেটিক দেখাবে।
                         </p>
                     </div>
                 </div>

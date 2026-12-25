@@ -119,7 +119,7 @@ export default function CampaignShow({
                 <div className="sn-page-head">
                     <div>
                         <Link href="/marketing/sms" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--sn-acc, #411550)', textDecoration: 'none', marginBottom: 6 }}>
-                            <ArrowLeft size={14} /> {t('Back to SMS Marketing')}
+                            <ArrowLeft size={14} /> SMS পাঠান পেজে ফিরুন
                         </Link>
                         <h1 className="sn-page-title">{campaign.name}</h1>
                         <p className="sn-page-sub">
@@ -175,13 +175,13 @@ export default function CampaignShow({
                 <div className="sn-card" style={{ padding: '12px 16px', marginBottom: 14, fontSize: 13 }}>
                     <b>{t('Message sent')}:</b> {campaign.message}
                     <div className="hrm-muted" style={{ marginTop: 4 }}>
-                        {t('Attribution window')}: {campaign.window_days} {t('days')} · {t('Failed/Unknown')}: {fmtNum(summary.failed)} · {t('Skipped')}: {fmtNum(summary.skipped)}
+                        হিসাবের সময়: SMS পাঠানোর পর {campaign.window_days} দিন · যায়নি (Failed): {fmtNum(summary.failed)} · বাদ পড়েছে: {fmtNum(summary.skipped)}
                     </div>
                 </div>
 
                 {control && control.enabled && (
                     <div className="sn-card" style={{ padding: '12px 16px', marginBottom: 14, fontSize: 13 }}>
-                        <b>{t('Control Group Lift')}:</b>{' '}
+                        <b>তুলনা গ্রুপের ফলাফল:</b>{' '}
                         {control.reliable ? (
                             <span className="hrm-chip green">
                                 {control.lift_pct > 0 ? '+' : ''}{control.lift_pct}% ({t('Sent')}: {control.sent_rate}% vs {t('Control')}: {control.control_rate}%)

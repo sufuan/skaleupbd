@@ -56,11 +56,84 @@ class GrowthController extends Controller
         }
 
         $summary = $this->insights->summary($biz, $period);
+        $sms = app(\App\Services\SmsService::class);
+        $audiences = $sms->audiences($biz);
+        $countSendable = fn (string $key) => collect($audiences[$key]['phones'] ?? [])
+            ->reject(fn ($p) => $sms->marketingSkipReason($biz, $p) !== null)
+            ->count();
+
+        $smsSuggestions = [
+            [
+                'key' => 'dormant_60d',
+                'title' => 'ঘুমন্ত কাস্টমারদের অফার পাঠান',
+                'desc' => 'যারা অনেক দিন নতুন অর্ডার করেননি। অটোমেটিক SMS যাবে না, আপনি চাইলে নিচের বাটনে চাপ দিয়ে পাঠাতে পারবেন।',
+                'count' => $countSendable('dormant_60d'),
+                'href' => '/marketing/sms?audience=dormant_60d',
+                'cta' => 'SMS পাঠান',
+                'tone' => 'violet',
+            ],
+            [
+                'key' => 'returned_before',
+                'title' => 'আগে রিটার্ন হয়েছে এমন কাস্টমার',
+                'desc' => 'গত ৯০ দিনে যাদের অর্ডার রিটার্ন হয়েছে, তাদের নতুন কালেকশন বা অফার জানাতে পারেন।',
+                'count' => $countSendable('returned_before'),
+                'href' => '/marketing/sms?audience=returned_before',
+                'cta' => 'SMS পাঠান',
+                'tone' => 'amber',
+            ],
+            [
+                'key' => 'unconfirmed_today',
+                'title' => 'আজকের কনফার্ম হয়নি অর্ডার',
+                'desc' => 'আজকে অর্ডার এসেছে কিন্তু এখনো কনফার্ম হয়নি। দ্রুত রিমাইন্ডার পাঠান।',
+                'count' => $countSendable('unconfirmed_today'),
+                'href' => '/marketing/sms?audience=unconfirmed_today',
+                'cta' => 'রিমাইন্ডার পাঠান',
+                'tone' => 'blue',
+            ],
+        ];
+
+        $recentCampaignResults = [];
+        if (\Illuminate\Support\Facades\Schema::hasTable('sms_campaigns')) {
+            $attrSvc = app(\App\Services\Sms\SmsAttributionService::class);
+            $recentCamps = \App\Models\SmsCampaign::where('business_id', $biz)
+                ->where('is_draft', false)
+                ->where('status', '!=', 'not_sent')
+                ->latest('id')
+                ->limit(5)
+                ->get();
+
+            $attrReport = $recentCamps->isNotEmpty()
+                ? collect($attrSvc->report($biz, $recentCamps->min('created_at'), now()->endOfDay()))
+                    ->where('type', 'campaign')->keyBy('key')
+                : collect();
+
+            foreach ($recentCamps as $rc) {
+                $ar = $attrReport->get((string) $rc->id);
+                $sent = (int) ($rc->sent_count ?? $rc->recipients);
+                $delivered = (int) ($ar['orders'] ?? 0);
+                $pending = (int) ($ar['pending_orders'] ?? 0);
+                $cancelRet = (int) ($ar['cancelled_returned_orders'] ?? 0);
+                $notBought = max(0, $sent - $delivered - $pending - $cancelRet);
+                $recentCampaignResults[] = [
+                    'id' => $rc->id,
+                    'name' => $rc->name,
+                    'audience_label' => $rc->audience_label,
+                    'sent' => $sent,
+                    'delivered' => $delivered,
+                    'pending' => $pending,
+                    'cancel_return' => $cancelRet,
+                    'not_bought' => $notBought,
+                    'sales' => (float) ($ar['sales'] ?? 0),
+                    'date' => \App\Support\DhakaTime::fmt($rc->created_at, 'd M'),
+                ];
+            }
+        }
 
         return Inertia::render('Marketing/Growth', [
             'summary' => $summary,
             'phase2' => $this->insights->phase2($biz, $period, $summary),
-            'audit_candidates' => $this->insights->auditCandidates($biz, 15),
+            'sms_suggestions' => $smsSuggestions,
+            'recent_campaign_results' => $recentCampaignResults,
             'tasks' => $this->insights->tasksFor($biz, $this->canSeeRevenue($request)),
             'can_revenue' => $this->canSeeRevenue($request),
         ]);

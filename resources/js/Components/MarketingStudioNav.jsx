@@ -1,28 +1,24 @@
 import { Link } from '@inertiajs/react';
 import {
     BarChart3,
-    LayoutDashboard,
     Megaphone,
     Tag,
     TrendingUp,
-    Users,
     Zap,
 } from 'lucide-react';
 
 const ITEMS = [
-    { key: 'overview', label: 'ওভারভিউ', href: '/marketing/overview', Icon: LayoutDashboard },
-    { key: 'customers', label: 'কাস্টমার', href: '/marketing/customers', Icon: Users },
-    { key: 'campaigns', label: 'ক্যাম্পেইন', href: '/marketing/sms', Icon: Megaphone },
+    { key: 'campaigns', label: 'SMS পাঠান', href: '/marketing/sms', Icon: Megaphone },
     { key: 'coupons', label: 'কুপন', href: '/marketing/coupons', Icon: Tag },
-    { key: 'automation', label: 'অটোমেশন', href: '/marketing', Icon: Zap },
-    { key: 'report', label: 'রিপোর্ট', href: '/marketing/report', Icon: BarChart3 },
+    { key: 'automation', label: 'অটোমেটিক SMS', href: '/marketing', Icon: Zap },
     { key: 'growth', label: 'বিক্রি বাড়ান', href: '/marketing/growth', Icon: TrendingUp },
+    { key: 'report', label: 'রিপোর্ট', href: '/marketing/report', Icon: BarChart3 },
 ];
 
-export default function MarketingStudioNav({ active = 'overview' }) {
+export default function MarketingStudioNav({ active = 'campaigns' }) {
     return (
         <nav
-            aria-label="Marketing Studio sections"
+            aria-label="Marketing menu"
             style={{
                 display: 'flex',
                 gap: 6,
@@ -44,9 +40,9 @@ export default function MarketingStudioNav({ active = 'overview' }) {
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: 6,
-                            padding: '7px 12px',
+                            padding: '8px 14px',
                             borderRadius: 9,
-                            fontSize: 13,
+                            fontSize: 13.5,
                             fontWeight: isActive ? 700 : 500,
                             textDecoration: 'none',
                             background: isActive ? '#411550' : 'transparent',
@@ -54,7 +50,7 @@ export default function MarketingStudioNav({ active = 'overview' }) {
                             transition: 'all 0.15s ease',
                         }}
                     >
-                        <Icon size={14} strokeWidth={2} />
+                        <Icon size={15} strokeWidth={2} />
                         <span>{label}</span>
                     </Link>
                 );

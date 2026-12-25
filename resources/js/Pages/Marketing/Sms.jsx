@@ -8,18 +8,22 @@ import {
     Pause,
     Play,
     Send,
+    ShieldBan,
     ShieldCheck,
     Smartphone,
     Sparkles,
     Tag,
+    Trash2,
+    UserPlus,
     Wallet,
+    X,
     XCircle,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import MarketingStudioNav from '@/Components/MarketingStudioNav';
 import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
+import { confirmDialog } from '@/lib/confirm';
 import { Verdict, fmt, fmtNum } from './parts';
-import { t } from '@/lib/i18n';
 import { buildSmsPreview, calculateSmsMetrics } from '@/lib/step10Modules';
 
 function makeIdempotencyKey() {
@@ -34,15 +38,19 @@ export default function Sms({
     wallet_summary = null,
     success_rate = null,
     audiences = [],
+    selected_audience = '',
     dnd_count = 0,
+    opt_outs = [],
     templates = [],
     coupons = [],
     campaigns = [],
 }) {
     const isPlatformMode = channel_mode === 'platform';
-    const [audKey, setAudKey] = useState(
-        audiences.find((a) => a.key === 'bought_30d')?.key || audiences[0]?.key || '',
-    );
+    const defaultAudKey = selected_audience && audiences.some((a) => a.key === selected_audience)
+        ? selected_audience
+        : (audiences.find((a) => a.key === 'dormant_60d')?.key || audiences[0]?.key || '');
+
+    const [audKey, setAudKey] = useState(defaultAudKey);
     const [message, setMessage] = useState('');
     const [coupon, setCoupon] = useState('');
     const [controlEnabled, setControlEnabled] = useState(false);
@@ -50,10 +58,34 @@ export default function Sms({
     const [sentNotice, setSentNotice] = useState('');
     const [idemKey, setIdemKey] = useState(() => makeIdempotencyKey());
     const [sending, setSending] = useState(false);
+
     const [suggestions, setSuggestions] = useState([]);
     const [suggestBusy, setSuggestBusy] = useState(false);
     const [suggestGoal, setSuggestGoal] = useState('promo');
     const [suggestProduct, setSuggestProduct] = useState('');
+
+    const [blockModal, setBlockModal] = useState(false);
+    const [blockPhone, setBlockPhone] = useState('');
+    const [blockReason, setBlockReason] = useState('');
+
+    const aud = audiences.find((a) => a.key === audKey) || { count: 0, sendable: 0, label: '' };
+    const selectedCoupon = coupons.find((c) => c.code === coupon) || null;
+    const preview = useMemo(
+        () => buildSmsPreview(message, coupon, selectedCoupon?.discount_label || ''),
+        [message, coupon, selectedCoupon],
+    );
+    const metrics = useMemo(
+        () => calculateSmsMetrics(preview, isPlatformMode ? rate : 0, aud.sendable, isPlatformMode ? balance : Number.MAX_SAFE_INTEGER),
+        [preview, rate, isPlatformMode, aud.sendable, balance],
+    );
+
+    const pickTemplate = (id) => {
+        const tpl = templates.find((x) => String(x.id) === String(id));
+        if (tpl) {
+            setMessage(tpl.body);
+            setIdemKey(makeIdempotencyKey());
+        }
+    };
 
     const runSuggestCopy = async () => {
         setSuggestBusy(true);
@@ -83,23 +115,18 @@ export default function Sms({
         router.post('/marketing/sms/festival-drafts', {}, { preserveScroll: true });
     };
 
-    const aud = audiences.find((a) => a.key === audKey) || { count: 0, sendable: 0, label: '' };
+    const addBlock = (e) => {
+        e.preventDefault();
+        if (!blockPhone.trim()) return;
+        router.post('/marketing/opt-out', { phone: blockPhone, reason: blockReason }, {
+            preserveScroll: true,
+            onSuccess: () => { setBlockPhone(''); setBlockReason(''); },
+        });
+    };
 
-    const selectedCoupon = coupons.find((c) => c.code === coupon) || null;
-    const preview = useMemo(
-        () => buildSmsPreview(message, coupon, selectedCoupon?.discount_label || ''),
-        [message, coupon, selectedCoupon],
-    );
-    const metrics = useMemo(
-        () => calculateSmsMetrics(preview, isPlatformMode ? rate : 0, aud.sendable, isPlatformMode ? balance : Number.MAX_SAFE_INTEGER),
-        [preview, rate, isPlatformMode, aud.sendable, balance],
-    );
-
-    const pickTemplate = (id) => {
-        const tpl = templates.find((x) => String(x.id) === String(id));
-        if (tpl) {
-            setMessage(tpl.body);
-            setIdemKey(makeIdempotencyKey());
+    const removeBlock = async (id) => {
+        if (await confirmDialog('এই নম্বরটি আবার SMS পাওয়ার তালিকায় ফেরাবেন?')) {
+            router.delete(`/marketing/opt-out/${id}`, { preserveScroll: true });
         }
     };
 
@@ -122,9 +149,7 @@ export default function Sms({
             {
                 preserveScroll: true,
                 onSuccess: () => {
-                    setSentNotice(
-                        t('Campaign submitted for :count people.', { count: fmtNum(aud.sendable) }),
-                    );
+                    setSentNotice(`${fmtNum(aud.sendable)} জনের কাছে SMS পাঠানোর জন্য জমা হয়েছে।`);
                     setIdemKey(makeIdempotencyKey());
                 },
                 onFinish: () => setSending(false),
@@ -139,26 +164,35 @@ export default function Sms({
     const fillPct = Math.min(100, Math.round((metrics.chars / Math.max(1, metrics.currentPartLimit)) * 100));
 
     const statusBadge = (c) => {
-        if (c.status === 'queued') return <span className="hrm-chip blue">{t('Queued')}</span>;
-        if (c.status === 'sending') return <span className="hrm-chip amber">{t('Sending')}</span>;
-        if (c.status === 'paused') return <span className="hrm-chip amber">{t('Paused')}</span>;
-        if (c.status === 'cancelled') return <span className="hrm-chip grey">{t('Cancelled')}</span>;
-        if (c.status === 'not_sent' || c.recipients === 0) return <span className="hrm-chip grey">{t('No SMS sent')}</span>;
+        if (c.status === 'draft') return <span className="hrm-chip grey">ড্রাফট</span>;
+        if (c.status === 'queued') return <span className="hrm-chip blue">অপেক্ষায়</span>;
+        if (c.status === 'sending') return <span className="hrm-chip amber">যাচ্ছে</span>;
+        if (c.status === 'paused') return <span className="hrm-chip amber">থামানো</span>;
+        if (c.status === 'cancelled') return <span className="hrm-chip grey">বাতিল</span>;
+        if (c.status === 'not_sent' || c.recipients === 0) return <span className="hrm-chip grey">যায়নি</span>;
         return <Verdict profit={c.profit} />;
     };
 
     return (
-        <AppLayout title={t('SMS Marketing')}>
-            <Head title={t('Marketing - SMS Marketing')} />
+        <AppLayout title="SMS পাঠান">
+            <Head title="মার্কেটিং - SMS পাঠান" />
             <div className="sn-page mkt-page">
                 <div className="sn-page-head">
                     <div>
-                        <h1 className="sn-page-title">{t('SMS Marketing')}</h1>
+                        <h1 className="sn-page-title">SMS পাঠান</h1>
                         <p className="sn-page-sub">
-                            {t('Send a campaign in 3 steps - who you will send to, what you will write, how much it will cost. All the accounts are in front of your eyes before sending.')}
+                            সহজ ৩টি ধাপে কাস্টমারদের SMS পাঠান। পাঠানোর পর কে কিনল আর কে কিনল না, সব রিপোর্টে অটোমেটিক দেখাবে।
                         </p>
                     </div>
-                    <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label={t('SMS Settings')} />
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <Link href="/marketing/coupons" className="sn-btn sn-btn-ghost">
+                            <Tag size={14} /> কুপন ({coupons.length})
+                        </Link>
+                        <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setBlockModal(true)}>
+                            <ShieldBan size={14} /> যাদের SMS যাবে না ({fmtNum(dnd_count)})
+                        </button>
+                        <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label="SMS সেটিংস" />
+                    </div>
                 </div>
 
                 <MarketingStudioNav active="campaigns" />
@@ -168,15 +202,15 @@ export default function Sms({
                     <span>
                         {isPlatformMode ? (
                             <>
-                                <b>{t('Scalenow SMS mode')}</b>{' - '}
+                                <b>Scalenow SMS চালু আছে</b>{' - '}
                                 {platform_rate_configured
-                                    ? t('Charged from your prepaid Scalenow SMS wallet at ৳:rate per part. Failed SMS refund automatically.', { rate: Number(rate || 0).toFixed(2) })
-                                    : t('Admin price is not set yet. Sending is disabled until Admin sets the price.')}
+                                    ? `প্রতি SMS পার্ট ৳${Number(rate || 0).toFixed(2)} আপনার ওয়ালেট থেকে কাটবে। না পৌঁছালে টাকা ফেরত পাবেন।`
+                                    : 'Admin এখনো দাম বসাননি। SMS সেটিংসে গিয়ে নিজের প্রোভাইডার ব্যবহার করুন।'}
                             </>
                         ) : (
                             <>
-                                <b>{t('Own Provider mode')}</b>{' - '}
-                                {t('SMS charges go directly to your own SMS gateway account. Scalenow Bd never deducts from your wallet in this mode.')}
+                                <b>নিজের SMS প্রোভাইডার চালু আছে</b>{' - '}
+                                SMS-এর খরচ সরাসরি আপনার নিজের অ্যাকাউন্ট থেকে যাবে। এখানে ওয়ালেট থেকে কিছু কাটা হবে না।
                             </>
                         )}
                     </span>
@@ -185,41 +219,39 @@ export default function Sms({
                 <div className="mkt-kpi-grid">
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-top">
-                            <span className="hrm-kpi-lbl">{isPlatformMode ? t('Scalenow SMS wallet') : t('Wallet balance')}</span>
+                            <span className="hrm-kpi-lbl">SMS ব্যালেন্স</span>
                             <span className="hrm-kpi-ic violet"><Wallet size={16} /></span>
                         </div>
                         <div className="hrm-kpi-val sn-mono">{fmt(balance)}</div>
                         <div className="hrm-kpi-sub">
                             {isPlatformMode && Number(wallet_summary?.active_reserve_paisa || 0) > 0
-                                ? t('Reserved: :amt', { amt: fmt(Number(wallet_summary.active_reserve_paisa) / 100) })
-                                : (isPlatformMode ? t('Available prepaid balance') : t('Untouched in Own Provider mode'))}
+                                ? `আটকানো আছে: ${fmt(Number(wallet_summary.active_reserve_paisa) / 100)}`
+                                : (isPlatformMode ? 'ব্যবহারের জন্য প্রস্তুত' : 'নিজের প্রোভাইডারে হাত দেয় না')}
                         </div>
                     </div>
 
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-top">
-                            <span className="hrm-kpi-lbl">{t('Per SMS part rate')}</span>
+                            <span className="hrm-kpi-lbl">প্রতি পার্ট খরচ</span>
                             <span className="hrm-kpi-ic blue"><MessageSquareText size={16} /></span>
                         </div>
                         <div className="hrm-kpi-val sn-mono">
                             {isPlatformMode
-                                ? (platform_rate_configured ? `৳${Number(rate || 0).toFixed(2)}` : t('Not set'))
-                                : t('Own bill')}
+                                ? (platform_rate_configured ? `৳${Number(rate || 0).toFixed(2)}` : 'সেট হয়নি')
+                                : 'নিজের বিল'}
                         </div>
-                        <div className="hrm-kpi-sub">
-                            {isPlatformMode ? t('Set by Platform Admin') : t('Billed directly by your gateway')}
-                        </div>
+                        <div className="hrm-kpi-sub">{isPlatformMode ? 'Admin নির্ধারিত' : 'আপনার গেটওয়ে রেট'}</div>
                     </div>
 
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-top">
-                            <span className="hrm-kpi-lbl">{t('Delivery success')}</span>
+                            <span className="hrm-kpi-lbl">গত মাসে সফল SMS</span>
                             <span className="hrm-kpi-ic green"><CheckCircle2 size={16} /></span>
                         </div>
                         <div className="hrm-kpi-val green sn-mono">
                             {success_rate === null ? '-' : `${success_rate}%`}
                         </div>
-                        <div className="hrm-kpi-sub">{t('of SMS sent last month went successfully')}</div>
+                        <div className="hrm-kpi-sub">গত ৩০ দিনের হিসাব</div>
                     </div>
                 </div>
 
@@ -228,13 +260,11 @@ export default function Sms({
                 {/* Step 1: Audience */}
                 <div className="sn-card mkt-step-card">
                     <div className="mkt-step-head">
-                        <span className="mkt-step-num sn-mono">1</span>
+                        <span className="mkt-step-num sn-mono">১</span>
                         <div>
-                            <h4>{t('Step 1 · Who will you send to?')}</h4>
+                            <h4>কাকে পাঠাবেন?</h4>
                             <p>
-                                {t(':count people who said "do not send again" are removed on their own - it will never go to them.', {
-                                    count: fmtNum(dnd_count),
-                                })}
+                                যাদের SMS যাবে না তালিকার {fmtNum(dnd_count)} জনকে অটোমেটিক বাদ দেওয়া হবে।
                             </p>
                         </div>
                     </div>
@@ -251,42 +281,33 @@ export default function Sms({
                                         setIdemKey(makeIdempotencyKey());
                                     }}
                                 >
-                                    <span className="mkt-aud-lbl">{t(a.label)}</span>
+                                    <span className="mkt-aud-lbl">{a.label}</span>
                                     <span className="mkt-aud-cnt sn-mono">
-                                        {t(':count people', { count: fmtNum(a.count) })}
-                                        {a.sendable !== a.count ? ` · ${fmtNum(a.sendable)} ${t('sendable')}` : ''}
+                                        {fmtNum(a.sendable)} জনকে পাঠানো যাবে
+                                        {a.sendable !== a.count ? ` (মোট ${fmtNum(a.count)})` : ''}
                                     </span>
                                 </button>
                             );
                         })}
-                        {audiences.length === 0 && (
-                            <span className="hrm-muted" style={{ fontSize: 13.5 }}>
-                                {t('No customer audiences available yet.')}
-                            </span>
-                        )}
                     </div>
                 </div>
 
-                {/* Step 2: Message + 145 GSM-7 / 70-67 Unicode Meter */}
+                {/* Step 2: Message */}
                 <div className="sn-card mkt-step-card">
                     <div className="mkt-step-head">
-                        <span className="mkt-step-num sn-mono">2</span>
+                        <span className="mkt-step-num sn-mono">২</span>
                         <div>
-                            <h4>{t('Step 2 · What will you write?')}</h4>
-                            <p>{t('Pick a template or write your own. Bangla uses 70 chars first (67/part after); English GSM-7 uses 145 units per part.')}</p>
+                            <h4>কী লিখবেন?</h4>
+                            <p>বাংলায় ৭০ অক্ষরে ১টি SMS (এরপর ৬৭ অক্ষর প্রতি পার্ট)। ইংরেজিতে ১৪৫ অক্ষরে ১টি SMS।</p>
                         </div>
                     </div>
 
                     <div className="mkt-composer-grid">
                         <div className="mkt-composer-left">
                             <div className="hrm-fld">
-                                <label>{t('Ready templates')}</label>
-                                <select
-                                    className="sn-input"
-                                    defaultValue=""
-                                    onChange={(e) => pickTemplate(e.target.value)}
-                                >
-                                    <option value="">{t('- Pick a ready template, or write your own below -')}</option>
+                                <label>রেডি লেখা বাছুন (অথবা নিচে নিজে লিখুন)</label>
+                                <select className="sn-input" defaultValue="" onChange={(e) => pickTemplate(e.target.value)}>
+                                    <option value="">রেডি টেমপ্লেট বাছুন...</option>
                                     {templates.map((tpl) => (
                                         <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
                                     ))}
@@ -294,7 +315,7 @@ export default function Sms({
                             </div>
 
                             <div className="hrm-fld" style={{ marginTop: 12 }}>
-                                <label>{t('SMS message')}</label>
+                                <label>SMS মেসেজ</label>
                                 <textarea
                                     className="sn-input hrm-textarea"
                                     rows={4}
@@ -303,25 +324,26 @@ export default function Sms({
                                         setMessage(e.target.value);
                                         setIdemKey(makeIdempotencyKey());
                                     }}
-                                    placeholder={t('Write here - as you write, you can see on the phone on the right how it will look. Use {name} to personalize.')}
+                                    placeholder="এখানে লিখুন। কাস্টমারের নাম বসাতে {name} লিখুন।"
                                 />
                             </div>
 
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
-                                <select className="sn-input" style={{ maxWidth: 150 }} value={suggestGoal} onChange={(e) => setSuggestGoal(e.target.value)}>
-                                    <option value="promo">{t('Promo')}</option>
-                                    <option value="new_arrival">{t('New Arrival')}</option>
-                                    <option value="winback">{t('Win-back')}</option>
-                                    <option value="reminder">{t('Reminder')}</option>
+                                <select className="sn-input" style={{ maxWidth: 145 }} value={suggestGoal} onChange={(e) => setSuggestGoal(e.target.value)}>
+                                    <option value="promo">অফার</option>
+                                    <option value="new_arrival">নতুন পণ্য</option>
+                                    <option value="winback">পুরনো কাস্টমার</option>
+                                    <option value="reminder">রিমাইন্ডার</option>
                                 </select>
-                                <input className="sn-input" style={{ maxWidth: 190 }} value={suggestProduct} onChange={(e) => setSuggestProduct(e.target.value)} placeholder={t('Product name (optional)')} />
+                                <input className="sn-input" style={{ maxWidth: 185 }} value={suggestProduct} onChange={(e) => setSuggestProduct(e.target.value)} placeholder="পণ্যের নাম (ঐচ্ছিক)" />
                                 <button type="button" className="sn-btn sn-btn-ghost" disabled={suggestBusy} onClick={runSuggestCopy}>
-                                    <Sparkles size={14} /> {suggestBusy ? t('Generating...') : t('Suggest copy')}
+                                    <Sparkles size={14} /> {suggestBusy ? 'তৈরি হচ্ছে...' : 'লেখা সাজেস্ট করুন'}
                                 </button>
                                 <button type="button" className="sn-btn sn-btn-ghost" onClick={loadFestivalDrafts}>
-                                    {t('Festival drafts')}
+                                    উৎসবের ড্রাফট
                                 </button>
                             </div>
+
                             {suggestions.length > 0 && (
                                 <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
                                     {suggestions.map((opt, idx) => (
@@ -329,27 +351,23 @@ export default function Sms({
                                             key={idx}
                                             type="button"
                                             className="sn-card"
-                                            style={{ padding: '8px 12px', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}
+                                            style={{ padding: '8px 12px', textAlign: 'left', cursor: 'pointer', fontSize: 13, display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}
                                             onClick={() => { setMessage(opt.text); setIdemKey(makeIdempotencyKey()); }}
                                         >
                                             <span>{opt.text}</span>
-                                            <span className="hrm-chip grey sn-mono">{opt.parts}p</span>
+                                            <span className="hrm-chip grey sn-mono">{opt.parts} পার্ট</span>
                                         </button>
                                     ))}
                                 </div>
                             )}
 
-                            <div className={`mkt-meter-box${metrics.isUnicode ? ' unicode' : ''}`}>
+                            <div className={`mkt-meter-box${metrics.isUnicode ? ' unicode' : ''}`} style={{ marginTop: 12 }}>
                                 <div className="mkt-meter-top">
                                     <span className={`hrm-chip ${metrics.isUnicode ? 'amber' : 'blue'}`}>
-                                        {metrics.isUnicode
-                                            ? t('Bangla / Unicode (70 chars/SMS · 67/part)')
-                                            : t('English / GSM-7 (145 units/part)')}
+                                        {metrics.isUnicode ? 'বাংলা (৭০/৬৭ অক্ষর)' : 'ইংরেজি (১৪৫ অক্ষর)'}
                                     </span>
                                     <span className="sn-mono mkt-meter-counts">
-                                        <b>{t(':chars units · :parts part', { chars: metrics.chars, parts: metrics.parts })}</b>
-                                        {' · '}
-                                        {t(':left left in this part', { left: metrics.remainingInPart })}
+                                        <b>{metrics.chars} অক্ষর · {metrics.parts} পার্ট</b> · এই পার্টে বাকি {metrics.remainingInPart}
                                     </span>
                                 </div>
                                 <div className="mkt-meter-bar">
@@ -363,80 +381,78 @@ export default function Sms({
                                 {metrics.isUnicode && metrics.parts > 1 && (
                                     <div className="mkt-meter-note">
                                         <Info size={13} strokeWidth={2} />
-                                        <span>
-                                            {t('Bangla SMS uses 67 units per part after 70 units - this text will charge :parts SMS parts. Shorten under 70 units to cut cost.', {
-                                                parts: metrics.parts,
-                                            })}
-                                        </span>
+                                        <span>৭০ অক্ষরের বেশি হওয়ায় প্রতি কাস্টমারের জন্য {metrics.parts} পার্ট খরচ হবে। খরচ কমাতে ছোট করে লিখুন।</span>
                                     </div>
                                 )}
                             </div>
 
                             <div className="mkt-coupon-row">
                                 <label className="mkt-coupon-lbl">
-                                    <Tag size={14} /> {t('Add a Coupon:')}
+                                    <Tag size={14} /> কুপন যোগ করুন:
                                 </label>
                                 <select
                                     className="sn-input"
-                                    style={{ maxWidth: 260 }}
+                                    style={{ maxWidth: 230 }}
                                     value={coupon}
                                     onChange={(e) => {
                                         setCoupon(e.target.value);
                                         setIdemKey(makeIdempotencyKey());
                                     }}
                                 >
-                                    <option value="">{t('No coupon')}</option>
+                                    <option value="">কুপন ছাড়াই</option>
                                     {coupons.map((cp) => (
                                         <option key={cp.id} value={cp.code}>
                                             {cp.code} - {cp.discount_label}
                                         </option>
                                     ))}
                                 </select>
-                                {coupons.length === 0 && (
-                                    <Link href="/marketing/coupons" style={{ fontSize: 12.5, color: '#411550', marginLeft: 8 }}>
-                                        {t('Create coupon')}
-                                    </Link>
-                                )}
+                                <Link href="/marketing/coupons" style={{ fontSize: 12.5, color: '#411550', marginLeft: 6, fontWeight: 600 }}>
+                                    কুপন তৈরি / দেখুন
+                                </Link>
                             </div>
 
-                            <div className="mkt-coupon-row" style={{ marginTop: 10 }}>
-                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={controlEnabled}
-                                        onChange={(e) => setControlEnabled(e.target.checked)}
-                                    />
-                                    <span><b>{t('Control Group (optional)')}</b> - {t('hold back a small share to measure real SMS lift')}</span>
-                                </label>
-                                {controlEnabled && (
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 8 }}>
+                            <details style={{ marginTop: 10, fontSize: 13 }}>
+                                <summary style={{ cursor: 'pointer', color: '#411550', fontWeight: 600 }}>উন্নত অপশন</summary>
+                                <div style={{ marginTop: 8, padding: '10px 12px', borderRadius: 10, background: '#F9F7FB', border: '1px solid #E8E1EE' }}>
+                                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                                         <input
-                                            type="number"
-                                            className="sn-input sn-mono"
-                                            min="5"
-                                            max="30"
-                                            style={{ width: 70 }}
-                                            value={controlPct}
-                                            onChange={(e) => setControlPct(e.target.value)}
+                                            type="checkbox"
+                                            checked={controlEnabled}
+                                            onChange={(e) => setControlEnabled(e.target.checked)}
                                         />
-                                        <span className="hrm-muted">%</span>
-                                    </span>
-                                )}
-                            </div>
+                                        <span><b>তুলনা গ্রুপ রাখুন (ঐচ্ছিক)</b> - কয়েকজনকে SMS না পাঠিয়ে দেখবেন আসলেই SMS-এ বিক্রি বাড়ছে কিনা</span>
+                                    </label>
+                                    {controlEnabled && (
+                                        <div style={{ marginTop: 8, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                            <span>বাদ রাখুন:</span>
+                                            <input
+                                                type="number"
+                                                className="sn-input sn-mono"
+                                                min="5"
+                                                max="30"
+                                                style={{ width: 68 }}
+                                                value={controlPct}
+                                                onChange={(e) => setControlPct(e.target.value)}
+                                            />
+                                            <span>%</span>
+                                        </div>
+                                    )}
+                                </div>
+                            </details>
                         </div>
 
                         <div className="mkt-phone-wrap">
                             <div className="mkt-phone-frame">
                                 <div className="mkt-phone-bar">
                                     <Smartphone size={13} />
-                                    <span>{t("How it will go to the customer's phone")}</span>
+                                    <span>কাস্টমারের ফোনে যেমন দেখাবে</span>
                                 </div>
                                 <div className="mkt-phone-body">
                                     <div className="mkt-sms-bubble">
-                                        {preview || t('It will show here as you write...')}
+                                        {preview || 'এখানে লিখলেই দেখাবে কেমন লাগবে...'}
                                     </div>
                                     <div className="mkt-phone-meta sn-mono">
-                                        {metrics.isUnicode ? t('Unicode') : 'GSM-7'} · {metrics.chars}/{metrics.currentPartLimit} · {metrics.parts} {t('SMS')}
+                                        {metrics.isUnicode ? 'বাংলা' : 'ইংরেজি'} · {metrics.chars}/{metrics.currentPartLimit} · {metrics.parts} পার্ট
                                     </div>
                                 </div>
                             </div>
@@ -447,39 +463,33 @@ export default function Sms({
                 {/* Step 3: Cost & Launch */}
                 <div className="sn-card mkt-step-card">
                     <div className="mkt-step-head">
-                        <span className="mkt-step-num sn-mono">3</span>
+                        <span className="mkt-step-num sn-mono">৩</span>
                         <div>
-                            <h4>{t('Step 3 · How much will it cost?')}</h4>
-                            <p>
-                                {isPlatformMode
-                                    ? t('Estimated total reserved from your Scalenow SMS wallet before sending. Exact part count is computed per recipient.')
-                                    : t('Estimated SMS parts sent through your own provider account.')}
-                            </p>
+                            <h4>খরচ দেখে পাঠান</h4>
+                            <p>সব হিসাব পরিষ্কার দেখে তারপর বাটনে চাপ দিন।</p>
                         </div>
                     </div>
 
                     <div className="mkt-cost-row">
                         <div className="mkt-cost-item">
-                            <span>{t('Recipients')}</span>
-                            <b className="sn-mono">{t(':count people', { count: fmtNum(aud.sendable) })}</b>
+                            <span>পাঠানো হবে</span>
+                            <b className="sn-mono">{fmtNum(aud.sendable)} জন</b>
                         </div>
                         <div className="mkt-cost-item">
-                            <span>{t('Per person')}</span>
+                            <span>প্রতি জনে</span>
                             <b className="sn-mono">
-                                {isPlatformMode
-                                    ? `${metrics.parts} ${t('part')} (${fmt(metrics.costPerRecipient)})`
-                                    : `${metrics.parts} ${t('part')}`}
+                                {isPlatformMode ? `${metrics.parts} পার্ট (${fmt(metrics.costPerRecipient)})` : `${metrics.parts} পার্ট`}
                             </b>
                         </div>
                         <div className="mkt-cost-item highlight">
-                            <span>{t('Total')}</span>
+                            <span>মোট</span>
                             <b className="sn-mono">
-                                {isPlatformMode ? fmt(metrics.totalCost) : `${fmtNum(metrics.parts * aud.sendable)} ${t('parts')}`}
+                                {isPlatformMode ? fmt(metrics.totalCost) : `${fmtNum(metrics.parts * aud.sendable)} পার্ট`}
                             </b>
                         </div>
                         {isPlatformMode && (
                             <div className="mkt-cost-item">
-                                <span>{t('Balance left after sending')}</span>
+                                <span>পাঠানোর পর থাকবে</span>
                                 <b className="sn-mono" style={{ color: walletInsufficient ? 'var(--bad)' : undefined }}>
                                     {fmt(metrics.balanceAfter)}
                                 </b>
@@ -491,14 +501,14 @@ export default function Sms({
                             disabled={sending || !message.trim() || aud.sendable === 0 || cannotSendPlatform || walletInsufficient}
                             onClick={send}
                         >
-                            <Send size={15} strokeWidth={2} /> {sending ? t('Sending...') : t('Send Campaign')}
+                            <Send size={15} strokeWidth={2} /> {sending ? 'পাঠানো হচ্ছে...' : 'এখনই পাঠান'}
                         </button>
                     </div>
 
                     {cannotSendPlatform && (
                         <div className="hrm-policy-banner red" style={{ marginTop: 12 }}>
                             <AlertTriangle size={16} strokeWidth={2} />
-                            <div>{t('Admin price not set. Switch to Own Provider in SMS Settings or wait for Admin to configure the rate.')}</div>
+                            <div>Admin এখনো দাম বসাননি। SMS সেটিংসে গিয়ে নিজের প্রোভাইডার চালু করুন।</div>
                         </div>
                     )}
 
@@ -506,9 +516,7 @@ export default function Sms({
                         <div className="hrm-policy-banner red" style={{ marginTop: 12 }}>
                             <AlertTriangle size={16} strokeWidth={2} />
                             <div>
-                                {t('The balance will not cover it - either shrink the audience, or shorten the text, or request a recharge.')}
-                                {' '}
-                                <b className="sn-mono">({t('Short by :amount', { amount: fmt(metrics.shortfall) })})</b>
+                                ব্যালেন্স কম আছে (আরও <b>{fmt(metrics.shortfall)}</b> লাগবে)। লেখা ছোট করুন অথবা কম কাস্টমার বাছুন।
                             </div>
                         </div>
                     )}
@@ -518,8 +526,8 @@ export default function Sms({
                 <div className="sn-card cust-list-card">
                     <div className="hrm-payroll-head">
                         <div>
-                            <h4>{t('Previous Campaigns - results')}</h4>
-                            <p>{t('Honest delivery status, skips, and orders attributed to each campaign.')}</p>
+                            <h4>আগে পাঠানো SMS ও ফলাফল</h4>
+                            <p>যেকোনো নামের ওপর ক্লিক করলেই দেখবেন কে কিনল, কে কিনল না।</p>
                         </div>
                     </div>
 
@@ -527,58 +535,58 @@ export default function Sms({
                         <table className="sn-table cust-table">
                             <thead>
                                 <tr>
-                                    <th>{t('Campaign')}</th>
-                                    <th>{t('Who it was sent to')}</th>
-                                    <th className="num">{t('Cost')}</th>
-                                    <th className="num">{t('Orders came')}</th>
-                                    <th>{t('Status / Verdict')}</th>
+                                    <th>ক্যাম্পেইন</th>
+                                    <th>কতজন পেয়েছে</th>
+                                    <th className="num">খরচ</th>
+                                    <th className="num">অর্ডার এসেছে</th>
+                                    <th>অবস্থা</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {campaigns.map((c) => (
                                     <tr key={c.id}>
                                         <td>
-                                            <Link href={`/marketing/campaigns/${c.id}`} style={{ fontWeight: 600, color: 'var(--sn-acc, #411550)', textDecoration: 'none' }}>
+                                            <Link href={`/marketing/campaigns/${c.id}`} style={{ fontWeight: 600, color: '#411550', textDecoration: 'none' }}>
                                                 {c.name}
                                             </Link>
-                                            <div className="hrm-person-sub sn-mono">
-                                                {c.date} · {c.mode === 'platform' ? t('Scalenow SMS') : t('Own Provider')}
-                                            </div>
+                                            <div className="hrm-person-sub sn-mono">{c.date} · {c.audience_label}</div>
                                         </td>
                                         <td>
-                                            <div>{t(':count people', { count: fmtNum(c.sent_count ?? c.recipients) })} ({c.audience_label})</div>
-                                            {(c.failed_count > 0 || c.unknown_count > 0 || c.skipped_optout > 0 || c.skipped_cap > 0) && (
+                                            <div>{fmtNum(c.sent_count ?? c.recipients)} জন</div>
+                                            {(c.failed_count > 0 || c.skipped_optout > 0 || c.skipped_cap > 0) && (
                                                 <div className="hrm-person-sub sn-mono">
-                                                    {c.failed_count > 0 ? `${t('Failed')}: ${c.failed_count} · ` : ''}
-                                                    {c.unknown_count > 0 ? `${t('Unknown')}: ${c.unknown_count} · ` : ''}
-                                                    {c.skipped_optout > 0 ? `${t('Opt-out')}: ${c.skipped_optout} · ` : ''}
-                                                    {c.skipped_cap > 0 ? `${t('Cap')}: ${c.skipped_cap}` : ''}
+                                                    {c.failed_count > 0 ? `যায়নি: ${c.failed_count} · ` : ''}
+                                                    {c.skipped_optout > 0 ? `ব্লক: ${c.skipped_optout} · ` : ''}
+                                                    {c.skipped_cap > 0 ? `লিমিট: ${c.skipped_cap}` : ''}
                                                 </div>
                                             )}
                                         </td>
-                                        <td className="num sn-mono">{c.mode === 'platform' ? fmt(c.total_cost) : t('Own bill')}</td>
+                                        <td className="num sn-mono">{c.mode === 'platform' ? fmt(c.total_cost) : 'নিজের বিল'}</td>
                                         <td className="num sn-mono">
                                             <b>{fmtNum(c.orders)}</b> · {fmt(c.sales)}
                                         </td>
                                         <td>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                                 {statusBadge(c)}
+                                                <Link href={`/marketing/campaigns/${c.id}`} className="sn-btn sn-btn-ghost sn-btn-sm">
+                                                    কে কিনল দেখুন
+                                                </Link>
                                                 {(c.status === 'queued' || c.status === 'sending') && (
                                                     <>
-                                                        <button type="button" className="sn-btn sn-btn-ghost" title={t('Pause')} onClick={() => campaignAction(c.id, 'pause')}>
+                                                        <button type="button" className="sn-btn sn-btn-ghost" title="থামান" onClick={() => campaignAction(c.id, 'pause')}>
                                                             <Pause size={13} />
                                                         </button>
-                                                        <button type="button" className="sn-btn sn-btn-ghost" title={t('Cancel')} onClick={() => campaignAction(c.id, 'cancel')}>
+                                                        <button type="button" className="sn-btn sn-btn-ghost" title="বাতিল" onClick={() => campaignAction(c.id, 'cancel')}>
                                                             <XCircle size={13} />
                                                         </button>
                                                     </>
                                                 )}
                                                 {c.status === 'paused' && (
                                                     <>
-                                                        <button type="button" className="sn-btn sn-btn-ghost" title={t('Resume')} onClick={() => campaignAction(c.id, 'resume')}>
+                                                        <button type="button" className="sn-btn sn-btn-ghost" title="আবার চালু করুন" onClick={() => campaignAction(c.id, 'resume')}>
                                                             <Play size={13} />
                                                         </button>
-                                                        <button type="button" className="sn-btn sn-btn-ghost" title={t('Cancel')} onClick={() => campaignAction(c.id, 'cancel')}>
+                                                        <button type="button" className="sn-btn sn-btn-ghost" title="বাতিল" onClick={() => campaignAction(c.id, 'cancel')}>
                                                             <XCircle size={13} />
                                                         </button>
                                                     </>
@@ -589,7 +597,7 @@ export default function Sms({
                                 ))}
                                 {campaigns.length === 0 && (
                                     <tr>
-                                        <td colSpan={5} className="hrm-empty-cell">{t('No campaign has been sent yet.')}</td>
+                                        <td colSpan={5} className="hrm-empty-cell">এখনো কোনো ক্যাম্পেইন পাঠানো হয়নি।</td>
                                     </tr>
                                 )}
                             </tbody>
@@ -601,44 +609,77 @@ export default function Sms({
                             <div key={c.id} className="cust-mob-card">
                                 <div className="cust-mob-top">
                                     <div>
-                                        <Link href={`/marketing/campaigns/${c.id}`} style={{ fontWeight: 700, color: 'var(--sn-acc, #411550)', textDecoration: 'none' }}>
+                                        <Link href={`/marketing/campaigns/${c.id}`} style={{ fontWeight: 700, color: '#411550', textDecoration: 'none' }}>
                                             {c.name}
                                         </Link>
-                                        <div className="hrm-person-sub sn-mono">
-                                            {c.date} · {c.audience_label} · {c.mode === 'platform' ? t('Scalenow SMS') : t('Own Provider')}
-                                        </div>
+                                        <div className="hrm-person-sub sn-mono">{c.date} · {fmtNum(c.sent_count ?? c.recipients)} জন</div>
                                     </div>
-                                    <b className="sn-mono">{c.mode === 'platform' ? fmt(c.total_cost) : t('Own bill')}</b>
+                                    <b className="sn-mono">{c.mode === 'platform' ? fmt(c.total_cost) : 'নিজের বিল'}</b>
                                 </div>
                                 <div className="cust-mob-foot">
-                                    <span className="sn-mono">{fmtNum(c.orders)} {t('orders')} · {fmt(c.sales)}</span>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        {statusBadge(c)}
-                                        {(c.status === 'queued' || c.status === 'sending') && (
-                                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => campaignAction(c.id, 'pause')}>
-                                                <Pause size={13} />
-                                            </button>
-                                        )}
-                                        {c.status === 'paused' && (
-                                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => campaignAction(c.id, 'resume')}>
-                                                <Play size={13} />
-                                            </button>
-                                        )}
-                                        {(c.status === 'queued' || c.status === 'sending' || c.status === 'paused') && (
-                                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => campaignAction(c.id, 'cancel')}>
-                                                <XCircle size={13} />
-                                            </button>
-                                        )}
-                                    </div>
+                                    <span className="sn-mono">{fmtNum(c.orders)} অর্ডার · {fmt(c.sales)}</span>
+                                    <Link href={`/marketing/campaigns/${c.id}`} className="sn-btn sn-btn-ghost sn-btn-sm">কে কিনল</Link>
                                 </div>
                             </div>
                         ))}
-                        {campaigns.length === 0 && (
-                            <div className="cust-empty-inline">{t('No campaign has been sent yet.')}</div>
-                        )}
                     </div>
                 </div>
             </div>
+
+            {blockModal && (
+                <div className="hrm-modal-overlay" role="presentation" onClick={() => setBlockModal(false)}>
+                    <div className="cust-modal" role="dialog" aria-modal="true" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
+                        <div className="cust-modal-head">
+                            <h3>যাদের SMS যাবে না (ব্লক লিস্ট)</h3>
+                            <button type="button" className="sn-btn sn-btn-sm" onClick={() => setBlockModal(false)}><X size={15} /></button>
+                        </div>
+                        <div className="cust-modal-form">
+                            <p className="hrm-muted" style={{ fontSize: 13, marginTop: 0 }}>
+                                যে কাস্টমার অফার SMS নিতে চান না, তার নম্বর এখানে যোগ করে রাখুন। কোনো ক্যাম্পেইন SMS তার কাছে যাবে না।
+                            </p>
+                            <form style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }} onSubmit={addBlock}>
+                                <input
+                                    className="sn-input"
+                                    style={{ maxWidth: 180 }}
+                                    value={blockPhone}
+                                    onChange={(e) => setBlockPhone(e.target.value)}
+                                    placeholder="01... বা 8801..."
+                                    required
+                                />
+                                <input
+                                    className="sn-input"
+                                    style={{ flex: 1, minWidth: 140 }}
+                                    value={blockReason}
+                                    onChange={(e) => setBlockReason(e.target.value)}
+                                    placeholder="কারণ (ঐচ্ছিক)"
+                                />
+                                <button type="submit" className="sn-btn sn-btn-primary">
+                                    <UserPlus size={14} /> যোগ করুন
+                                </button>
+                            </form>
+
+                            <div style={{ maxHeight: 280, overflowY: 'auto', display: 'grid', gap: 6 }}>
+                                {opt_outs.map((o) => (
+                                    <div key={o.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', borderRadius: 8, border: '1px solid #E5E7EB' }}>
+                                        <div>
+                                            <div className="sn-mono" style={{ fontWeight: 600 }}>{o.phone}</div>
+                                            {o.reason && <div className="hrm-muted" style={{ fontSize: 12 }}>{o.reason}</div>}
+                                        </div>
+                                        <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => removeBlock(o.id)}>
+                                            <Trash2 size={14} /> সরান
+                                        </button>
+                                    </div>
+                                ))}
+                                {opt_outs.length === 0 && (
+                                    <div className="hrm-muted" style={{ fontSize: 13, textAlign: 'center', padding: 16 }}>
+                                        এখনো কোনো নম্বর ব্লক করা নেই।
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }

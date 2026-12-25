@@ -54,10 +54,26 @@ class Module10MarketingStep4Test extends TestCase
     {
         Customer::create(['business_id' => $this->bizA->id, 'name' => 'VIP Buyer', 'phone' => '01766000001', 'district' => 'Barishal']);
 
-        $this->actingAs($this->sellerA)->get('/marketing/overview')->assertOk();
-        $this->actingAs($this->sellerA)->get('/marketing/customers')->assertOk();
+        // Redundant overview/customers pages removed -> clean redirects
+        $this->actingAs($this->sellerA)->get('/marketing/overview')->assertRedirect('/marketing/sms');
+        $this->actingAs($this->sellerA)->get('/marketing/customers')->assertRedirect('/customers');
+        $this->actingAs($this->sellerA)->get('/marketing/sms?audience=dormant_60d')->assertOk();
         $this->actingAs($this->sellerA)->get('/marketing/coupons')->assertOk();
         $this->actingAs($this->sellerA)->get('/marketing/growth')->assertOk();
+
+        // Winback ("ঘুমন্ত কাস্টমারদের অফার") NEVER auto-sends even if enabled in saved settings
+        $auto = app(\App\Services\AutomationService::class);
+        $cfg = $auto->config($this->bizA->id);
+        $cfg['winback']['enabled'] = true;
+        $auto->saveConfig($this->bizA->id, $cfg);
+        \App\Models\Order::create([
+            'business_id' => $this->bizA->id, 'invoice_no' => 'OB-DORM-1', 'customer_name' => 'Dormant Buyer',
+            'customer_phone' => '01766000001', 'status' => 'Delivered', 'subtotal' => 500, 'delivery_charge' => 60, 'grand_total' => 560,
+            'created_at' => Carbon::now()->subDays(90),
+        ]);
+        $stats = $auto->runDue();
+        $this->assertSame(0, $stats['winback']);
+        $this->assertDatabaseMissing('sms_logs', ['business_id' => $this->bizA->id, 'source_key' => 'winback']);
 
         // Real Coupons CRUD
         $this->actingAs($this->sellerA)->post('/marketing/coupons', [

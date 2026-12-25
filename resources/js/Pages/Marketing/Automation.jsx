@@ -1,10 +1,11 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 import {
     Edit3,
     FileText,
     MessageSquareText,
     Plus,
+    Send,
     ShoppingBag,
     Trash2,
     Wallet,
@@ -16,131 +17,109 @@ import AppLayout from '@/Layouts/AppLayout';
 import MarketingStudioNav from '@/Components/MarketingStudioNav';
 import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { fmt, fmtNum } from './parts';
-import { t } from '@/lib/i18n';
 import { calculateSmsMetrics } from '@/lib/step10Modules';
 
 const GROUPS = [
-    ['order', 'Order news'],
-    ['delivery', 'Delivery news'],
-    ['winback', 'Bringing customers back'],
+    ['order', 'অর্ডার সংক্রান্ত'],
+    ['delivery', 'ডেলিভারি সংক্রান্ত'],
+    ['winback', 'কাস্টমার ফিরিয়ে আনা'],
 ];
-
-const USED_IN = {
-    thankyou: 'Used in: Automation - when a new order comes',
-    reminder: 'Used in: Automation - reminder',
-    advance: 'Used in: Automation + the Send Advance SMS on the Order page',
-    shipping: 'Used in: Automation - as soon as it is sent to the courier',
-    delivered: 'Used in: Automation - when Delivered',
-    back_in_stock: 'Used in: Automation - when stock returns',
-    winback: 'Used in: Automation - sleeping customer offer',
-    post_return: 'Used in: Automation - call after a return',
-    offer: 'Used in: SMS Marketing campaigns',
-};
 
 function FlowCard({ flow }) {
     const [enabled, setEnabled] = useState(Boolean(flow.enabled));
     const [timing, setTiming] = useState(flow.timing || {});
+    const isSuggestionOnly = Boolean(flow.suggestion_only);
 
     const save = (en, tm) => router.post(`/marketing/flows/${flow.key}`, { enabled: en, timing: tm }, { preserveScroll: true });
     const toggle = () => {
+        if (isSuggestionOnly) return;
         const en = !enabled;
         setEnabled(en);
         save(en, timing);
     };
     const setT = (k, v) => setTiming((p) => ({ ...p, [k]: v }));
-    const saveTiming = () => save(enabled, timing);
+    const saveTiming = () => save(isSuggestionOnly ? false : enabled, timing);
     const metrics = calculateSmsMetrics(flow.body || '');
 
     return (
-        <div className={`sn-card mkt-flow-card${enabled ? ' on' : ''}`}>
+        <div className={`sn-card mkt-flow-card${!isSuggestionOnly && enabled ? ' on' : ''}`}>
             <div className="mkt-flow-main">
                 <div className="mkt-flow-top">
                     <div className="mkt-flow-title">{flow.title}</div>
                     <span className={`hrm-chip ${metrics.isUnicode ? 'amber' : 'blue'}`}>
-                        {metrics.isUnicode ? t('Bangla') : 'EN'} · {metrics.parts} {t('part')}
+                        {metrics.isUnicode ? 'বাংলা' : 'EN'} · {metrics.parts} পার্ট
                     </span>
+                    {isSuggestionOnly && (
+                        <span className="hrm-chip violet">শুধু সাজেশন (অটো যায় না)</span>
+                    )}
                 </div>
                 <div className="mkt-flow-when">{flow.when}</div>
                 <div className="mkt-flow-tpl">{flow.body}</div>
 
                 {flow.key === 'reminder' && (
                     <div className="mkt-flow-time">
-                        <b>{t('Set the time yourself:')}</b> {t('the first one')}
-                        <input
-                            type="number"
-                            className="mkt-ft-in sn-mono"
-                            min="1"
-                            value={timing.first_hours ?? 2}
-                            onChange={(e) => setT('first_hours', e.target.value)}
-                            onBlur={saveTiming}
-                        />
-                        {t('hours later')} · {t('the second one')}
-                        <input
-                            type="number"
-                            className="mkt-ft-in sn-mono"
-                            min="1"
-                            value={timing.second_hours ?? 20}
-                            onChange={(e) => setT('second_hours', e.target.value)}
-                            onBlur={saveTiming}
-                        />
-                        {t('hours later')}
-                        <span className="hrm-muted">{t('(the second one ≈ the next morning - you can give 36 or 48 too)')}</span>
+                        <b>সময় ঠিক করুন:</b> প্রথমটি
+                        <input type="number" className="mkt-ft-in sn-mono" min="1" value={timing.first_hours ?? 2} onChange={(e) => setT('first_hours', e.target.value)} onBlur={saveTiming} />
+                        ঘণ্টা পর · দ্বিতীয়টি
+                        <input type="number" className="mkt-ft-in sn-mono" min="1" value={timing.second_hours ?? 20} onChange={(e) => setT('second_hours', e.target.value)} onBlur={saveTiming} />
+                        ঘণ্টা পর
                     </div>
                 )}
 
                 {flow.key === 'winback' && (
                     <div className="mkt-flow-time">
-                        <b>{t('Set the time yourself:')}</b>
-                        <input
-                            type="number"
-                            className="mkt-ft-in sn-mono"
-                            min="1"
-                            value={timing.dormant_days ?? 60}
-                            onChange={(e) => setT('dormant_days', e.target.value)}
-                            onBlur={saveTiming}
-                        />
-                        {t('days without buying triggers it')}
-                        <span className="hrm-muted">{t('(once a month)')}</span>
+                        <b>কত দিন পর সাজেস্ট করবে:</b>
+                        <input type="number" className="mkt-ft-in sn-mono" min="1" value={timing.dormant_days ?? 60} onChange={(e) => setT('dormant_days', e.target.value)} onBlur={saveTiming} />
+                        দিন অর্ডার না থাকলে লিস্টে দেখাবে
                     </div>
                 )}
 
                 {flow.key === 'post_return' && (
                     <div className="mkt-flow-time">
-                        <b>{t('Set the time yourself:')}</b> {t('after the return ends')}
-                        <input
-                            type="number"
-                            className="mkt-ft-in sn-mono"
-                            min="1"
-                            value={timing.days ?? 3}
-                            onChange={(e) => setT('days', e.target.value)}
-                            onBlur={saveTiming}
-                        />
-                        {t('days later it goes')}
+                        <b>সময় ঠিক করুন:</b> রিটার্নের
+                        <input type="number" className="mkt-ft-in sn-mono" min="1" value={timing.days ?? 3} onChange={(e) => setT('days', e.target.value)} onBlur={saveTiming} />
+                        দিন পর যাবে
                     </div>
                 )}
             </div>
 
-            <div className="mkt-flow-side">
-                <div className="mkt-switch-wrap">
-                    <span className={`mkt-onoff-lbl ${enabled ? 'on' : 'off'}`}>
-                        {enabled ? t('ON') : t('OFF')}
-                    </span>
-                    <button
-                        type="button"
-                        role="switch"
-                        aria-checked={enabled}
-                        aria-label={flow.title}
-                        className={`hrm-switch${enabled ? ' on' : ''}`}
-                        onClick={toggle}
-                    >
-                        <span className="hrm-switch-knob" />
-                    </button>
-                </div>
-                <div className="mkt-flow-runs sn-mono">
-                    {flow.key === 'reminder'
-                        ? t('Went to :count people today', { count: fmtNum(flow.sent_today) })
-                        : t('Has run :count times so far', { count: fmtNum(flow.sent_total) })}
-                </div>
+            <div className="mkt-flow-side" style={{ gap: 8 }}>
+                {isSuggestionOnly ? (
+                    <>
+                        <div className="mkt-flow-runs sn-mono" style={{ textAlign: 'right' }}>
+                            এখন প্রস্তুত: <b>{fmtNum(flow.sendable_count ?? 0)} জন</b>
+                        </div>
+                        <Link href={flow.send_url || '/marketing/sms?audience=dormant_60d'} className="sn-btn sn-btn-primary sn-btn-sm">
+                            <Send size={13} /> এখনই SMS পাঠান
+                        </Link>
+                    </>
+                ) : (
+                    <>
+                        <div className="mkt-switch-wrap">
+                            <span className={`mkt-onoff-lbl ${enabled ? 'on' : 'off'}`}>{enabled ? 'চালু' : 'বন্ধ'}</span>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={enabled}
+                                aria-label={flow.title}
+                                className={`hrm-switch${enabled ? ' on' : ''}`}
+                                onClick={toggle}
+                            >
+                                <span className="hrm-switch-knob" />
+                            </button>
+                        </div>
+                        <div className="mkt-flow-runs sn-mono">
+                            {flow.key === 'reminder'
+                                ? `আজ গেছে: ${fmtNum(flow.sent_today)} জন`
+                                : `মোট গেছে: ${fmtNum(flow.sent_total)} বার`}
+                        </div>
+                        {flow.send_url && (
+                            <Link href={flow.send_url} className="sn-btn sn-btn-ghost sn-btn-sm">
+                                <Send size={12} /> এখনই পাঠান
+                            </Link>
+                        )}
+                    </>
+                )}
             </div>
         </div>
     );
@@ -161,32 +140,33 @@ export default function Automation({ flows = [], templates = [], strip = {} }) {
         else router.post('/marketing/templates', { name: tName, body: tBody }, opts);
     };
     const delTemplate = async (tpl) => {
-        if (await confirmDialog(t('Delete this template?'))) {
+        if (await confirmDialog('এই টেমপ্লেটটি মুছে ফেলবেন?')) {
             router.delete(`/marketing/templates/${tpl.id}`, { preserveScroll: true });
         }
     };
 
-    const activeCount = flows.filter((f) => f.enabled).length;
+    const autoFlows = flows.filter((f) => !f.suggestion_only);
+    const activeCount = autoFlows.filter((f) => f.enabled).length;
     const modalMetrics = calculateSmsMetrics(tBody);
 
     return (
-        <AppLayout title={t('Automation')}>
-            <Head title={t('Marketing - Automation')} />
+        <AppLayout title="অটোমেটিক SMS">
+            <Head title="মার্কেটিং - অটোমেটিক SMS" />
             <div className="sn-page mkt-page">
                 <div className="sn-page-head">
                     <div>
-                        <h1 className="sn-page-title">{tab === 'auto' ? t('Automation') : t('Templates')}</h1>
+                        <h1 className="sn-page-title">{tab === 'auto' ? 'অটোমেটিক SMS' : 'রেডি লেখা (টেমপ্লেট)'}</h1>
                         <p className="sn-page-sub">
                             {tab === 'auto'
-                                ? t('The jobs that happen on their own - just keep the switch on. Every card says in simple words when what happens.')
-                                : t('Ready-made texts - Automation and campaigns send these very texts. Change it in one place and it changes everywhere.')}
+                                ? 'যেগুলো চালু রাখবেন, সেগুলো নিজে থেকেই যাবে। তবে ঘুমন্ত কাস্টমারদের অফার কখনো নিজে যাবে না, শুধু বাটন দেখাবে।'
+                                : 'এক জায়গায় লেখা বদলালে অটোমেটিক SMS ও ক্যাম্পেইন সব জায়গায় আপডেট হয়ে যাবে।'}
                         </p>
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label={t('SMS Settings')} />
+                        <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label="SMS সেটিংস" />
                         {tab === 'templates' && (
                             <button type="button" className="sn-btn sn-btn-primary" onClick={openNew}>
-                                <Plus size={15} strokeWidth={2.2} /> {t('New Template')}
+                                <Plus size={15} strokeWidth={2.2} /> নতুন লেখা যোগ করুন
                             </button>
                         )}
                     </div>
@@ -195,24 +175,12 @@ export default function Automation({ flows = [], templates = [], strip = {} }) {
                 <MarketingStudioNav active="automation" />
 
                 <div className="hrm-tabs" role="tablist">
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={tab === 'auto'}
-                        className={`hrm-tab${tab === 'auto' ? ' act' : ''}`}
-                        onClick={() => setTab('auto')}
-                    >
-                        <Zap size={14} /> {t('Automation')}
-                        <span className="hrm-tab-count sn-mono">{activeCount}/{flows.length}</span>
+                    <button type="button" role="tab" aria-selected={tab === 'auto'} className={`hrm-tab${tab === 'auto' ? ' act' : ''}`} onClick={() => setTab('auto')}>
+                        <Zap size={14} /> অটোমেটিক নিয়ম
+                        <span className="hrm-tab-count sn-mono">{activeCount}/{autoFlows.length}</span>
                     </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={tab === 'templates'}
-                        className={`hrm-tab${tab === 'templates' ? ' act' : ''}`}
-                        onClick={() => setTab('templates')}
-                    >
-                        <FileText size={14} /> {t('Templates')}
+                    <button type="button" role="tab" aria-selected={tab === 'templates'} className={`hrm-tab${tab === 'templates' ? ' act' : ''}`} onClick={() => setTab('templates')}>
+                        <FileText size={14} /> রেডি লেখা
                         <span className="hrm-tab-count sn-mono">{templates.length}</span>
                     </button>
                 </div>
@@ -222,52 +190,44 @@ export default function Automation({ flows = [], templates = [], strip = {} }) {
                         <div className="mkt-kpi-grid">
                             <div className="sn-card hrm-kpi">
                                 <div className="hrm-kpi-top">
-                                    <span className="hrm-kpi-lbl">{t('SMS sent this month')}</span>
+                                    <span className="hrm-kpi-lbl">এই মাসে অটোমেটিক SMS</span>
                                     <span className="hrm-kpi-ic violet"><MessageSquareText size={16} /></span>
                                 </div>
                                 <div className="hrm-kpi-val sn-mono">{fmtNum(strip.sent)}</div>
-                                <div className="hrm-kpi-sub">{t(':active of :total rules currently ON', { active: activeCount, total: flows.length })}</div>
+                                <div className="hrm-kpi-sub">{activeCount} টি চালু আছে</div>
                             </div>
 
                             <div className="sn-card hrm-kpi">
                                 <div className="hrm-kpi-top">
-                                    <span className="hrm-kpi-lbl">{t('SMS cost this month')}</span>
+                                    <span className="hrm-kpi-lbl">এই মাসে খরচ</span>
                                     <span className="hrm-kpi-ic blue"><Wallet size={16} /></span>
                                 </div>
                                 <div className="hrm-kpi-val sn-mono">{fmt(strip.cost)}</div>
-                                <div className="hrm-kpi-sub">{t('Billed from your own SMS gateway')}</div>
+                                <div className="hrm-kpi-sub">অটোমেটিক SMS বাবদ</div>
                             </div>
 
                             <div className="sn-card hrm-kpi">
                                 <div className="hrm-kpi-top">
-                                    <span className="hrm-kpi-lbl">{t('Orders from Automation')}</span>
+                                    <span className="hrm-kpi-lbl">এখান থেকে অর্ডার</span>
                                     <span className="hrm-kpi-ic green"><ShoppingBag size={16} /></span>
                                 </div>
-                                <div className="hrm-kpi-val green sn-mono">{t(':count orders', { count: fmtNum(strip.orders) })}</div>
-                                <div className="hrm-kpi-sub">{t('Came from Automation (:sales)', { sales: fmt(strip.sales) })}</div>
+                                <div className="hrm-kpi-val green sn-mono">{fmtNum(strip.orders)} টি</div>
+                                <div className="hrm-kpi-sub">মোট বিক্রি {fmt(strip.sales)}</div>
                             </div>
                         </div>
 
-                        {flows.length === 0 ? (
-                            <div className="sn-card hrm-empty-card">
-                                <Zap size={26} strokeWidth={1.6} />
-                                <h4>{t('No automation rules configured yet')}</h4>
-                                <p>{t('Connect your SMS gateway to turn on automatic order confirmation, dispatch, and win-back SMS.')}</p>
-                            </div>
-                        ) : (
-                            GROUPS.map(([g, label]) => {
-                                const list = flows.filter((f) => f.group === g);
-                                if (list.length === 0) return null;
-                                return (
-                                    <div key={g} className="mkt-group-section">
-                                        <div className="mkt-group-title">{t(label)}</div>
-                                        <div className="mkt-flow-list">
-                                            {list.map((f) => <FlowCard key={f.key} flow={f} />)}
-                                        </div>
+                        {GROUPS.map(([g, label]) => {
+                            const list = flows.filter((f) => f.group === g);
+                            if (list.length === 0) return null;
+                            return (
+                                <div key={g} className="mkt-group-section">
+                                    <div className="mkt-group-title">{label}</div>
+                                    <div className="mkt-flow-list">
+                                        {list.map((f) => <FlowCard key={f.key} flow={f} />)}
                                     </div>
-                                );
-                            })
-                        )}
+                                </div>
+                            );
+                        })}
                     </>
                 ) : (
                     <div className="mkt-tpl-list">
@@ -279,34 +239,24 @@ export default function Automation({ flows = [], templates = [], strip = {} }) {
                                         <div className="mkt-flow-top">
                                             <div className="mkt-flow-title">{tpl.name}</div>
                                             <span className={`hrm-chip ${m.isUnicode ? 'amber' : 'blue'}`}>
-                                                {m.isUnicode ? t('Bangla') : 'EN'} · {m.chars} {t('chars')} · {m.parts} {t('part')}
+                                                {m.isUnicode ? 'বাংলা' : 'EN'} · {m.chars} অক্ষর · {m.parts} পার্ট
                                             </span>
                                         </div>
                                         <div className="mkt-flow-tpl">{tpl.body}</div>
-                                        <div className="mkt-tpl-used">{t(USED_IN[tpl.key] || 'Used in: SMS Marketing campaigns')}</div>
                                     </div>
                                     <div className="hrm-row-actions">
                                         <button type="button" className="sn-btn sn-btn-sm" onClick={() => openEdit(tpl)}>
-                                            <Edit3 size={13} /> {t('Edit')}
+                                            <Edit3 size={13} /> বদলান
                                         </button>
                                         {!tpl.standard && (
                                             <button type="button" className="sn-btn sn-btn-sm hrm-btn-bad" onClick={() => delTemplate(tpl)}>
-                                                <Trash2 size={13} /> {t('Delete')}
+                                                <Trash2 size={13} /> মুছুন
                                             </button>
                                         )}
                                     </div>
                                 </div>
                             );
                         })}
-                        {templates.length === 0 && (
-                            <div className="sn-card hrm-empty-card">
-                                <FileText size={26} strokeWidth={1.6} />
-                                <h4>{t('No templates yet')}</h4>
-                                <button type="button" className="sn-btn sn-btn-primary" onClick={openNew}>
-                                    <Plus size={15} /> {t('New Template')}
-                                </button>
-                            </div>
-                        )}
                     </div>
                 )}
 
@@ -314,57 +264,31 @@ export default function Automation({ flows = [], templates = [], strip = {} }) {
                     <div className="hrm-modal-overlay" role="presentation" onClick={() => setModal(false)}>
                         <div className="cust-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
                             <div className="cust-modal-head">
-                                <h3>{editing ? t('Change Template') : t('New Template')}</h3>
-                                <button type="button" className="sn-btn sn-btn-sm" onClick={() => setModal(false)} aria-label={t('Close')}>
-                                    <X size={15} />
-                                </button>
+                                <h3>{editing ? 'লেখা বদলান' : 'নতুন লেখা যোগ করুন'}</h3>
+                                <button type="button" className="sn-btn sn-btn-sm" onClick={() => setModal(false)}><X size={15} /></button>
                             </div>
                             <div className="cust-modal-form">
                                 <div className="hrm-fld">
-                                    <label>{t('Name')}</label>
-                                    <input
-                                        className="sn-input"
-                                        type="text"
-                                        value={tName}
-                                        onChange={(e) => setTName(e.target.value)}
-                                        placeholder={t('e.g. News of the new collection')}
-                                    />
+                                    <label>শিরোনাম</label>
+                                    <input className="sn-input" value={tName} onChange={(e) => setTName(e.target.value)} placeholder="যেমন: নতুন কালেকশন অফার" />
                                 </div>
                                 <div className="hrm-fld">
-                                    <label>{t('Text')}</label>
-                                    <textarea
-                                        className="sn-input hrm-textarea"
-                                        rows={4}
-                                        value={tBody}
-                                        onChange={(e) => setTBody(e.target.value)}
-                                        placeholder={t('The SMS text - you can use fields like {name}, {invoice}, {coupon}')}
-                                    />
+                                    <label>SMS লেখা</label>
+                                    <textarea className="sn-input hrm-textarea" rows={4} value={tBody} onChange={(e) => setTBody(e.target.value)} placeholder="নাম বা কুপন বসাতে নিচের বাটনে চাপ দিন" />
                                     <div className="mkt-var-chips">
                                         {['{name}', '{invoice}', '{coupon}', '{discount}'].map((v) => (
-                                            <button
-                                                key={v}
-                                                type="button"
-                                                className="mkt-var-btn sn-mono"
-                                                onClick={() => setTBody((b) => (b ? `${b} ${v}` : v))}
-                                            >
+                                            <button key={v} type="button" className="mkt-var-btn sn-mono" onClick={() => setTBody((b) => (b ? `${b} ${v}` : v))}>
                                                 + {v}
                                             </button>
                                         ))}
                                     </div>
                                     <div className="mkt-modal-meter sn-mono">
-                                        {modalMetrics.isUnicode ? t('Bangla / Unicode') : 'English / GSM-7'} · {modalMetrics.chars} {t('chars')} · {modalMetrics.parts} {t('part')}
+                                        {modalMetrics.isUnicode ? 'বাংলা' : 'ইংরেজি'} · {modalMetrics.chars} অক্ষর · {modalMetrics.parts} পার্ট
                                     </div>
                                 </div>
                                 <div className="hrm-form-actions">
-                                    <button type="button" className="sn-btn" onClick={() => setModal(false)}>{t('Discard')}</button>
-                                    <button
-                                        type="button"
-                                        className="sn-btn sn-btn-primary"
-                                        disabled={!tName.trim() || !tBody.trim()}
-                                        onClick={saveTemplate}
-                                    >
-                                        {t('Save')}
-                                    </button>
+                                    <button type="button" className="sn-btn" onClick={() => setModal(false)}>বাতিল</button>
+                                    <button type="button" className="sn-btn sn-btn-primary" disabled={!tName.trim() || !tBody.trim()} onClick={saveTemplate}>সেভ করুন</button>
                                 </div>
                             </div>
                         </div>

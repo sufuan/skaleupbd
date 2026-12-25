@@ -26,7 +26,7 @@ class AutomationService
         'shipped' => ['group' => 'delivery', 'title' => 'Courier-এ পাঠালেই SMS', 'when' => 'Parcel booking হওয়ার সাথে সাথে, tracking নম্বরসহ', 'default_on' => true, 'timing' => []],
         'delivered' => ['group' => 'delivery', 'title' => 'Delivered হলে ধন্যবাদ + review', 'when' => 'Delivery complete হলেই যাবে', 'default_on' => true, 'timing' => []],
         'back_in_stock' => ['group' => 'winback', 'title' => 'Stock ফিরলে খবর', 'when' => 'Preorder করা product আবার stock-এ এলেই শুধু ওই customer-দের যাবে', 'default_on' => true, 'timing' => []],
-        'winback' => ['group' => 'winback', 'title' => 'ঘুমন্ত customer-দের offer', 'when' => '60 দিন ধরে না আসা customer-দের, মাসে একবার - coupon-সহ', 'default_on' => false, 'timing' => ['dormant_days' => 60]],
+        'winback' => ['group' => 'winback', 'title' => 'ঘুমন্ত কাস্টমারদের অফার (সাজেশন)', 'when' => 'অটোমেটিক SMS যাবে না। যাদের ৬০ দিন অর্ডার নেই তাদের লিস্ট সাজেস্ট করবে, আপনি বাটন চেপে পাঠাবেন।', 'default_on' => false, 'timing' => ['dormant_days' => 60]],
         'post_return' => ['group' => 'winback', 'title' => 'Return-এর পর আবার কেনার আহ্বান', 'when' => 'Return শেষ হওয়ার 3 দিন পর যাবে', 'default_on' => false, 'timing' => ['days' => 3]],
         'reorder_reminder' => ['group' => 'winback', 'title' => 'আবার কেনার রিমাইন্ডার (Reorder)', 'when' => 'পণ্যের reorder cycle দিন পর, যদি কাস্টমার আবার না কিনে থাকেন', 'default_on' => false, 'timing' => []],
         'review_request' => ['group' => 'delivery', 'title' => 'রিভিউ অনুরোধ SMS', 'when' => 'Delivered হওয়ার 2 দিন পর (রিটার্ন বা complaint থাকলে যাবে না)', 'default_on' => false, 'timing' => ['days' => 2]],
@@ -168,33 +168,9 @@ class AutomationService
                 }
             }
 
-            if ($cfg['winback']['enabled']) {
-                $days = (int) $cfg['winback']['timing']['dormant_days'];
-                $lastOrder = Order::where('business_id', $biz)->whereNotIn('status', ['Cancelled'])
-                    ->selectRaw('customer_phone, MAX(created_at) as last_at, MAX(customer_id) as cid')
-                    ->groupBy('customer_phone')->get();
-                foreach ($lastOrder as $row) {
-                    if (Carbon::parse($row->last_at)->gt($now->copy()->subDays($days))) {
-                        continue;
-                    }
-                    $variants = PhoneNormalizer::variants($row->customer_phone);
-                    $hasActivePending = Order::where('business_id', $biz)
-                        ->whereIn('customer_phone', $variants)
-                        ->where('status', 'Pending')
-                        ->exists();
-                    if ($hasActivePending) {
-                        continue;
-                    }
-                    $recent = SmsLog::where('business_id', $biz)->where('source_key', 'winback')
-                        ->whereIn('phone', $variants)
-                        ->where('created_at', '>=', $now->copy()->subDays(30))->exists();
-                    $monthKey = $now->copy()->setTimezone('Asia/Dhaka')->format('Y-m');
-                    $phone880 = PhoneNormalizer::to880($row->customer_phone);
-                    if (! $recent && $this->sendFlow($biz, 'winback', $row->customer_phone, [], "{$phone880}:{$monthKey}", $row->cid)?->status === 'sent') {
-                        $stats['winback']++;
-                    }
-                }
-            }
+            // Owner rule: "ঘুমন্ত কাস্টমারদের অফার" (winback) NEVER sends automatically!
+            // It only appears as a suggestion with a one-click "SMS পাঠান" button in
+            // বিক্রি বাড়ান, অটোমেটিক SMS, and রিপোর্ট. Seller decides when to send.
 
             if ($cfg['post_return']['enabled']) {
                 $days = (int) $cfg['post_return']['timing']['days'];

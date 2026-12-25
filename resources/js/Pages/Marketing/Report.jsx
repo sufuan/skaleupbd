@@ -1,13 +1,22 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
-import { BarChart3, Download, Info, ShoppingBag, TrendingUp, Users, Wallet } from 'lucide-react';
+import {
+    BarChart3,
+    Download,
+    Info,
+    Send,
+    ShoppingBag,
+    TrendingUp,
+    Users,
+    Wallet,
+    X,
+} from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import MarketingStudioNav from '@/Components/MarketingStudioNav';
 import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { Verdict, fmt, fmtNum } from './parts';
-import { t } from '@/lib/i18n';
 
-const PRESETS = [['today', 'Today'], ['7d', 'Last 7 days'], ['month', 'This month'], ['custom', 'Custom dates']];
+const PRESETS = [['today', 'আজ'], ['7d', '৭ দিন'], ['month', 'এই মাস'], ['custom', 'তারিখ বেছে নিন']];
 
 function fmtSignedMoney(val) {
     const num = Number(val ?? 0);
@@ -35,6 +44,7 @@ export default function Report({
     const [win, setWin] = useState(window_days);
     const [cFrom, setCFrom] = useState(from);
     const [cTo, setCTo] = useState(to);
+    const [buyerModalRow, setBuyerModalRow] = useState(null);
 
     const go = (p, f = cFrom, tt = cTo) =>
         router.get('/marketing/report', p === 'custom' ? { preset: p, from: f, to: tt } : { preset: p }, {
@@ -57,14 +67,14 @@ export default function Report({
     const headlineValue = showProfit ? totals.profit : totals.sales_minus_sms;
 
     return (
-        <AppLayout title={t('SMS Report')}>
-            <Head title={t('Marketing - SMS Report')} />
+        <AppLayout title="রিপোর্ট">
+            <Head title="মার্কেটিং - রিপোর্ট" />
             <div className="sn-page mkt-page">
                 <div className="sn-page-head">
                     <div>
-                        <h1 className="sn-page-title">{t('SMS Report')}</h1>
+                        <h1 className="sn-page-title">SMS রিপোর্ট</h1>
                         <p className="sn-page-sub">
-                            {t('Delivered orders attributed by coupon priority or last-touch SMS. Pending, cancelled and returned orders are kept separate so sales are never inflated.')}
+                            কোন SMS দেখে কে অর্ডার কিনেছে, কত বিক্রি হয়েছে আর কত লাভ হয়েছে। যেকোনো সারির পাশেই সরাসরি SMS পাঠানোর বাটন আছে।
                         </p>
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -72,9 +82,9 @@ export default function Report({
                             href={`/marketing/report/export?preset=${encodeURIComponent(preset)}${preset === 'custom' ? `&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` : ''}`}
                             className="sn-btn sn-btn-ghost"
                         >
-                            <Download size={14} /> {t('Export CSV')}
+                            <Download size={14} /> Excel / CSV নামান
                         </a>
-                        <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label={t('SMS Settings')} />
+                        <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label="SMS সেটিংস" />
                     </div>
                 </div>
 
@@ -83,39 +93,22 @@ export default function Report({
                 <div className="sn-card mkt-filter-strip">
                     <div className="hrm-tabs" style={{ marginBottom: 0 }}>
                         {PRESETS.map(([p, label]) => (
-                            <button
-                                key={p}
-                                type="button"
-                                className={`hrm-tab${preset === p ? ' act' : ''}`}
-                                onClick={() => go(p)}
-                            >
-                                {t(label)}
+                            <button key={p} type="button" className={`hrm-tab${preset === p ? ' act' : ''}`} onClick={() => go(p)}>
+                                {label}
                             </button>
                         ))}
                     </div>
 
                     {preset === 'custom' && (
                         <div className="mkt-date-range">
-                            <input
-                                className="sn-input"
-                                type="date"
-                                value={cFrom}
-                                onChange={(e) => setCFrom(e.target.value)}
-                            />
-                            <input
-                                className="sn-input"
-                                type="date"
-                                value={cTo}
-                                onChange={(e) => setCTo(e.target.value)}
-                            />
-                            <button type="button" className="sn-btn sn-btn-primary sn-btn-sm" onClick={() => go('custom')}>
-                                {t('View')}
-                            </button>
+                            <input className="sn-input" type="date" value={cFrom} onChange={(e) => setCFrom(e.target.value)} />
+                            <input className="sn-input" type="date" value={cTo} onChange={(e) => setCTo(e.target.value)} />
+                            <button type="button" className="sn-btn sn-btn-primary sn-btn-sm" onClick={() => go('custom')}>দেখুন</button>
                         </div>
                     )}
 
                     <div className="mkt-win-rule">
-                        <b>{t('Order counting rule:')}</b> {t('After the SMS')}
+                        SMS পাঠানোর
                         <input
                             type="number"
                             className="mkt-ft-in sn-mono"
@@ -125,38 +118,36 @@ export default function Report({
                             onChange={(e) => setWin(e.target.value)}
                             onBlur={saveWin}
                         />
-                        {t('days, an order is counted in the name of that SMS')}
+                        দিনের মধ্যে অর্ডার করলে ওই SMS-এর হিসাবে গুনবে
                     </div>
                 </div>
 
                 <div className="mkt-kpi-grid">
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-top">
-                            <span className="hrm-kpi-lbl">{t('Total SMS cost in this period')}</span>
+                            <span className="hrm-kpi-lbl">মোট SMS খরচ</span>
                             <span className="hrm-kpi-ic violet"><Wallet size={16} /></span>
                         </div>
                         <div className="hrm-kpi-val sn-mono">{fmt(totals.sms_cost)}</div>
-                        <div className="hrm-kpi-sub">{t(':count SMS sent total', { count: fmtNum(totals.sent) })}</div>
+                        <div className="hrm-kpi-sub">পাঠানো হয়েছে {fmtNum(totals.sent)} টি</div>
                     </div>
 
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-top">
-                            <span className="hrm-kpi-lbl">{t('Delivered sales from SMS')}</span>
+                            <span className="hrm-kpi-lbl">SMS দেখে ডেলিভারি বিক্রি</span>
                             <span className="hrm-kpi-ic blue"><ShoppingBag size={16} /></span>
                         </div>
                         <div className="hrm-kpi-val sn-mono">{fmt(totals.sales)}</div>
                         <div className="hrm-kpi-sub">
-                            {t(':count delivered', { count: fmtNum(totals.orders) })}
-                            {Number(totals.pending_orders || 0) > 0 ? ` · ${fmtNum(totals.pending_orders)} ${t('pending')}` : ''}
-                            {Number(totals.cancelled_returned_orders || 0) > 0 ? ` · ${fmtNum(totals.cancelled_returned_orders)} ${t('cancel/return')}` : ''}
+                            {fmtNum(totals.orders)} টি ডেলিভারি
+                            {Number(totals.pending_orders || 0) > 0 ? ` · ${fmtNum(totals.pending_orders)} চলমান` : ''}
+                            {Number(totals.cancelled_returned_orders || 0) > 0 ? ` · ${fmtNum(totals.cancelled_returned_orders)} বাতিল/রিটার্ন` : ''}
                         </div>
                     </div>
 
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-top">
-                            <span className="hrm-kpi-lbl">
-                                {showProfit ? t('Net profit after SMS') : 'SMS খরচ বাদে বিক্রি'}
-                            </span>
+                            <span className="hrm-kpi-lbl">{showProfit ? 'মোট লাভ' : 'SMS খরচ বাদে বিক্রি'}</span>
                             <span className={`hrm-kpi-ic ${Number(headlineValue) >= 0 ? 'green' : 'red'}`}>
                                 <TrendingUp size={16} />
                             </span>
@@ -165,9 +156,7 @@ export default function Report({
                             {fmtSignedMoney(headlineValue)}
                         </div>
                         <div className="hrm-kpi-sub">
-                            {showProfit
-                                ? t('Delivered profit minus SMS cost')
-                                : t('Product cost missing on one or more delivered orders - showing sales minus SMS cost')}
+                            {showProfit ? 'পণ্যের খরচ ও ডেলিভারি বাদ দিয়ে' : 'পণ্যের কেনা দাম না থাকায় বিক্রি থেকে SMS খরচ বাদ দিয়ে দেখানো হচ্ছে'}
                         </div>
                     </div>
                 </div>
@@ -178,8 +167,8 @@ export default function Report({
                             <div className="hrm-dept-title-wrap">
                                 <span className="hrm-dept-ic"><Users size={16} /></span>
                                 <div>
-                                    <h4>{t('Control Group Lift')}</h4>
-                                    <p>{t('Compares Delivered conversion rate of sent customers vs held-back control customers.')}</p>
+                                    <h4>তুলনা গ্রুপের ফলাফল</h4>
+                                    <p>যাদের SMS পাঠানো হয়েছিল বনাম যাদের পাঠানো হয়নি।</p>
                                 </div>
                             </div>
                         </div>
@@ -191,13 +180,9 @@ export default function Report({
                                             <b>{r.label}</b>
                                             <span className={`hrm-chip ${r.control.reliable ? 'green' : 'amber'}`}>
                                                 {r.control.reliable
-                                                    ? `${t('Lift')}: ${r.control.lift_pct > 0 ? '+' : ''}${r.control.lift_pct}%`
+                                                    ? `${r.control.lift_pct > 0 ? '+' : ''}${r.control.lift_pct}% বাড়তি`
                                                     : 'ফল ভরসাযোগ্য হওয়ার মতো যথেষ্ট customer নেই'}
                                             </span>
-                                        </span>
-                                        <span className="sn-mono mkt-roi-val">
-                                            {t('Sent')}: {r.control.sent_orders}/{r.control.sent_count} ({r.control.sent_rate}%) ·{' '}
-                                            {t('Control')}: {r.control.control_orders}/{r.control.control_count} ({r.control.control_rate}%)
                                         </span>
                                     </div>
                                 </div>
@@ -212,8 +197,8 @@ export default function Report({
                             <div className="hrm-dept-title-wrap">
                                 <span className="hrm-dept-ic"><BarChart3 size={16} /></span>
                                 <div>
-                                    <h4>{t('Delivered sales by SMS campaign & automation')}</h4>
-                                    <p>{t('Direct comparison of attributed delivered sales against SMS cost.')}</p>
+                                    <h4>কোন SMS-এ কত বিক্রি হয়েছে</h4>
+                                    <p>শুধু ডেলিভারি হওয়া অর্ডার ধরা হয়েছে।</p>
                                 </div>
                             </div>
                         </div>
@@ -226,19 +211,14 @@ export default function Report({
                                         <div className="mkt-roi-top">
                                             <span className="mkt-roi-lbl">
                                                 <b>{r.label}</b>
-                                                <span className="hrm-chip grey">{r.type === 'campaign' ? t('Campaign') : t('Automation')}</span>
+                                                <span className="hrm-chip grey">{r.type === 'campaign' ? 'ক্যাম্পেইন' : 'অটো/সাজেশন'}</span>
                                             </span>
                                             <span className="sn-mono mkt-roi-val">
-                                                {fmt(r.sales)} · <span className="hrm-muted">{t('Cost')} {fmt(r.sms_cost)}</span>
+                                                {fmt(r.sales)} · <span className="hrm-muted">খরচ {fmt(r.sms_cost)}</span>
                                             </span>
                                         </div>
                                         <div className="mkt-roi-track">
-                                            <i
-                                                style={{
-                                                    width: `${w}%`,
-                                                    background: rowOk ? 'var(--ok)' : 'var(--bad)',
-                                                }}
-                                            />
+                                            <i style={{ width: `${w}%`, background: rowOk ? 'var(--ok)' : 'var(--bad)' }} />
                                         </div>
                                     </div>
                                 );
@@ -250,8 +230,8 @@ export default function Report({
                 <div className="sn-card cust-list-card">
                     <div className="hrm-payroll-head">
                         <div>
-                            <h4>{t('Detailed breakdown')}</h4>
-                            <p>{t('Campaigns and automation rules measured over the same attribution window.')}</p>
+                            <h4>বিস্তারিত তালিকা ও সরাসরি অ্যাকশন</h4>
+                            <p>এখান থেকেই দেখুন কারা মেসেজ দেখে কিনেছে, আর সরাসরি SMS পাঠান।</p>
                         </div>
                     </div>
 
@@ -259,75 +239,74 @@ export default function Report({
                         <table className="sn-table cust-table">
                             <thead>
                                 <tr>
-                                    <th>{t('SMS')}</th>
-                                    <th>{t('Type')}</th>
-                                    <th className="num">{t('Was sent')}</th>
-                                    <th className="num">{t('Delivered')}</th>
-                                    <th className="num">{t('Delivered sales')}</th>
-                                    <th className="num">{t('SMS cost')}</th>
-                                    <th className="num">{t('Profit / Net')}</th>
-                                    <th>{t('Verdict')}</th>
+                                    <th>SMS / অফার</th>
+                                    <th className="num">পাঠানো</th>
+                                    <th className="num">ডেলিভারি</th>
+                                    <th className="num">বিক্রি</th>
+                                    <th className="num">লাভ / নিট</th>
+                                    <th>কাজ</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {rows.map((r) => {
                                     const rowHasProfit = r.has_complete_cost && r.profit !== null;
                                     const rowVal = rowHasProfit ? r.profit : r.sales_minus_sms;
+                                    const buyerCount = Array.isArray(r.buyers) ? r.buyers.length : 0;
                                     return (
                                         <tr key={`${r.type}:${r.key}`}>
                                             <td>
                                                 {r.type === 'campaign' ? (
-                                                    <Link href={`/marketing/campaigns/${r.key}`} style={{ fontWeight: 600, color: 'var(--sn-acc, #411550)', textDecoration: 'none' }}>
+                                                    <Link href={`/marketing/campaigns/${r.key}`} style={{ fontWeight: 600, color: '#411550', textDecoration: 'none' }}>
                                                         {r.label}
                                                     </Link>
                                                 ) : (
                                                     <div style={{ fontWeight: 600 }}>{r.label}</div>
                                                 )}
-                                                {(Number(r.coupon_orders || 0) > 0 || Number(r.last_touch_orders || 0) > 0) && (
-                                                    <div className="hrm-person-sub sn-mono">
-                                                        {r.coupon_orders > 0 ? `${t('Coupon')}: ${r.coupon_orders} · ` : ''}
-                                                        {r.last_touch_orders > 0 ? `${t('Last touch')}: ${r.last_touch_orders}` : ''}
-                                                    </div>
-                                                )}
+                                                <div className="hrm-person-sub">
+                                                    {r.type === 'campaign' ? 'ক্যাম্পেইন' : 'অটোমেটিক / সাজেশন'}
+                                                    {r.coupon_orders > 0 ? ` · কুপন অর্ডার: ${r.coupon_orders}` : ''}
+                                                </div>
                                             </td>
-                                            <td>
-                                                <span className={`hrm-chip ${r.type === 'campaign' ? 'blue' : 'grey'}`}>
-                                                    {r.type === 'campaign' ? t('Campaign') : t('Automation')}
-                                                </span>
-                                            </td>
-                                            <td className="num sn-mono">{t(':count people', { count: fmtNum(r.sent) })}</td>
+                                            <td className="num sn-mono">{fmtNum(r.sent)} জন</td>
                                             <td className="num sn-mono">
                                                 <b>{fmtNum(r.orders)}</b>
                                                 {(Number(r.pending_orders || 0) > 0 || Number(r.cancelled_returned_orders || 0) > 0) && (
                                                     <div className="hrm-person-sub">
-                                                        {r.pending_orders > 0 ? `${r.pending_orders}P ` : ''}
-                                                        {r.cancelled_returned_orders > 0 ? `${r.cancelled_returned_orders}C/R` : ''}
+                                                        {r.pending_orders > 0 ? `${r.pending_orders} চলমান ` : ''}
+                                                        {r.cancelled_returned_orders > 0 ? `${r.cancelled_returned_orders} বাতিল/রিটার্ন` : ''}
                                                     </div>
                                                 )}
                                             </td>
                                             <td className="num sn-mono">{fmt(r.sales)}</td>
-                                            <td className="num sn-mono">{fmt(r.sms_cost)}</td>
-                                            <td
-                                                className="num sn-mono"
-                                                style={{ fontWeight: 700, color: Number(rowVal) < 0 ? 'var(--bad)' : 'var(--ok)' }}
-                                            >
+                                            <td className="num sn-mono" style={{ fontWeight: 700, color: Number(rowVal) < 0 ? 'var(--bad)' : 'var(--ok)' }}>
                                                 <div>{fmtSignedMoney(rowVal)}</div>
                                                 {!rowHasProfit && <div className="hrm-person-sub">SMS খরচ বাদে বিক্রি</div>}
                                             </td>
                                             <td>
-                                                {rowHasProfit ? (
-                                                    <Verdict profit={r.profit} />
-                                                ) : (
-                                                    <span className="hrm-chip amber">SMS খরচ বাদে বিক্রি</span>
-                                                )}
+                                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                                    {buyerCount > 0 && (
+                                                        <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setBuyerModalRow(r)}>
+                                                            কারা কিনল ({buyerCount})
+                                                        </button>
+                                                    )}
+                                                    {r.type === 'campaign' && (
+                                                        <Link href={`/marketing/campaigns/${r.key}`} className="sn-btn sn-btn-ghost sn-btn-sm">
+                                                            বিস্তারিত
+                                                        </Link>
+                                                    )}
+                                                    <Link href={r.send_url || '/marketing/sms'} className="sn-btn sn-btn-primary sn-btn-sm">
+                                                        <Send size={12} /> SMS পাঠান
+                                                    </Link>
+                                                    {rowHasProfit && <Verdict profit={r.profit} />}
+                                                </div>
                                             </td>
                                         </tr>
                                     );
                                 })}
                                 {rows.length === 0 && (
                                     <tr>
-                                        <td colSpan={8} className="hrm-empty-cell">
-                                            {t('No marketing SMS was sent in this period.')}
+                                        <td colSpan={6} className="hrm-empty-cell">
+                                            এই সময়ে কোনো মার্কেটিং SMS পাঠানো হয়নি। <Link href="/marketing/sms" style={{ color: '#411550', fontWeight: 600 }}>এখনই পাঠান</Link>
                                         </td>
                                     </tr>
                                 )}
@@ -339,48 +318,79 @@ export default function Report({
                         {rows.map((r) => {
                             const rowHasProfit = r.has_complete_cost && r.profit !== null;
                             const rowVal = rowHasProfit ? r.profit : r.sales_minus_sms;
+                            const buyerCount = Array.isArray(r.buyers) ? r.buyers.length : 0;
                             return (
-                                <div key={`${r.type}:${r.key}`} className="cust-mob-card">
+                                <div key={`m:${r.type}:${r.key}`} className="cust-mob-card">
                                     <div className="cust-mob-top">
                                         <div>
                                             <b>{r.label}</b>
-                                            <div className="hrm-person-sub">
-                                                {r.type === 'campaign' ? t('Campaign') : t('Automation')} · {t(':count people', { count: fmtNum(r.sent) })}
-                                            </div>
+                                            <div className="hrm-person-sub">{fmtNum(r.sent)} জন · {fmtNum(r.orders)} ডেলিভারি</div>
                                         </div>
-                                        <b
-                                            className="sn-mono"
-                                            style={{ color: Number(rowVal) < 0 ? 'var(--bad)' : 'var(--ok)' }}
-                                        >
+                                        <b className="sn-mono" style={{ color: Number(rowVal) < 0 ? 'var(--bad)' : 'var(--ok)' }}>
                                             {fmtSignedMoney(rowVal)}
                                         </b>
                                     </div>
-                                    <div className="cust-mob-grid">
-                                        <div><span>{t('Delivered')}</span><b className="sn-mono">{fmtNum(r.orders)}</b></div>
-                                        <div><span>{t('Sales')}</span><b className="sn-mono">{fmt(r.sales)}</b></div>
-                                        <div><span>{t('SMS cost')}</span><b className="sn-mono">{fmt(r.sms_cost)}</b></div>
-                                    </div>
-                                    <div className="cust-mob-foot">
-                                        {rowHasProfit ? <Verdict profit={r.profit} /> : <span className="hrm-chip amber">SMS খরচ বাদে বিক্রি</span>}
+                                    <div className="cust-mob-foot" style={{ flexWrap: 'wrap', gap: 6 }}>
+                                        {buyerCount > 0 && (
+                                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setBuyerModalRow(r)}>
+                                                কারা কিনল ({buyerCount})
+                                            </button>
+                                        )}
+                                        <Link href={r.send_url || '/marketing/sms'} className="sn-btn sn-btn-primary sn-btn-sm">
+                                            <Send size={12} /> SMS পাঠান
+                                        </Link>
                                     </div>
                                 </div>
                             );
                         })}
-                        {rows.length === 0 && (
-                            <div className="cust-empty-inline">{t('No marketing SMS was sent in this period.')}</div>
-                        )}
                     </div>
                 </div>
 
                 <div className="mkt-rule-footnote">
                     <Info size={15} strokeWidth={2} />
                     <span>
-                        {t('Rule: matching campaign coupon gets credit first (even from another phone number). Otherwise the last marketing SMS sent within :days days gets credit. Transactional SMS (thank-you, courier, delivered) never earn credit. Only Delivered orders count in sales; if product cost is missing, profit is not guessed and sales minus SMS cost is shown instead.', {
-                            days: fmtNum(window_days),
-                        })}
+                        নিয়ম: কুপন ব্যবহার করলে অন্য নম্বর থেকে অর্ডার হলেও ওই কুপনের SMS-ই ক্রেডিট পায়। নাহলে অর্ডারের আগে {fmtNum(window_days)} দিনের মধ্যে সর্বশেষ যে মার্কেটিং SMS গিয়েছিল সেটা ক্রেডিট পায়। শুধু ডেলিভারি হওয়া অর্ডার বিক্রিতে যোগ হয়।
                     </span>
                 </div>
             </div>
+
+            {buyerModalRow && (
+                <div className="hrm-modal-overlay" role="presentation" onClick={() => setBuyerModalRow(null)}>
+                    <div className="cust-modal" role="dialog" aria-modal="true" style={{ maxWidth: 600 }} onClick={(e) => e.stopPropagation()}>
+                        <div className="cust-modal-head">
+                            <h3>কারা এই SMS দেখে অর্ডার করেছেন</h3>
+                            <button type="button" className="sn-btn sn-btn-sm" onClick={() => setBuyerModalRow(null)}><X size={15} /></button>
+                        </div>
+                        <div className="cust-modal-form">
+                            <p className="hrm-muted" style={{ fontSize: 13, marginTop: 0 }}>
+                                <b>{buyerModalRow.label}</b> দেখে আসা অর্ডারগুলো:
+                            </p>
+                            <div style={{ maxHeight: 340, overflowY: 'auto', display: 'grid', gap: 8 }}>
+                                {(buyerModalRow.buyers || []).map((b) => (
+                                    <div key={b.order_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 10, border: '1px solid #E5E7EB' }}>
+                                        <div>
+                                            <div style={{ fontWeight: 700 }}>{b.customer_name}</div>
+                                            <div className="hrm-person-sub sn-mono">
+                                                {b.phone} · {b.rule === 'coupon' ? 'কুপন দিয়ে' : 'SMS দেখে'}
+                                            </div>
+                                        </div>
+                                        <div style={{ textAlign: 'right' }}>
+                                            <Link href={`/orders/${b.order_id}`} style={{ fontWeight: 700, color: '#411550', textDecoration: 'none' }}>
+                                                {b.invoice_no} · {fmt(b.total)}
+                                            </Link>
+                                            <div>
+                                                <span className={`hrm-chip ${b.status === 'Delivered' ? 'green' : b.status === 'Returned' || b.status === 'Cancelled' ? 'red' : 'amber'}`}>
+                                                    {b.status}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }
