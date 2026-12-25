@@ -5013,5 +5013,8 @@
   "Dec": "Dec",
   "cash": "cash",
   "mobile": "mobile",
-  "bank": "bank"
+  "bank": "bank",
+  "active account": "active account",
+  "account": "account",
+  "wallet": "wallet"
 }

@@ -162,7 +162,7 @@ export function ReportsShell({
 
     return (
         <TooltipProvider delayDuration={180}>
-            <div className="fin-ui w-full max-w-[1380px] mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+            <div className="fin-ui w-full space-y-5">
                 {/* Header */}
                 <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                     <div className="space-y-1.5 min-w-0">

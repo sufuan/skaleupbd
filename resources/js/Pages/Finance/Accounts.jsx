@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { cn } from '@/lib/cn';
+import { toLocaleDigits } from '@/lib/money';
 import { t } from '@/lib/i18n';
 import { hasRoundingDifference } from '@/lib/moneyFormat';
 import { Button } from '@/Components/shadcn/button';
@@ -274,7 +275,7 @@ export default function FinanceAccounts({
                                         <MoneyText value={totalBalance} mode={precision} className="text-white" />
                                     </div>
                                     <div className="text-[11px] opacity-85">
-                                        {activeAccounts.length} {t('active accounts')}
+                                        {toLocaleDigits(activeAccounts.length)} {activeAccounts.length === 1 ? t('active account') : t('active accounts')}
                                     </div>
                                 </CardContent>
                             </Card>
@@ -289,7 +290,7 @@ export default function FinanceAccounts({
                                         <MoneyText value={sumBal(cashAccounts)} mode={precision} />
                                     </div>
                                     <div className="text-[11px] text-muted-foreground">
-                                        {cashAccounts.length} {t('accounts')}
+                                        {toLocaleDigits(cashAccounts.length)} {cashAccounts.length === 1 ? t('account') : t('accounts')}
                                     </div>
                                 </CardContent>
                             </Card>
@@ -304,7 +305,7 @@ export default function FinanceAccounts({
                                         <MoneyText value={sumBal(mobileAccounts)} mode={precision} />
                                     </div>
                                     <div className="text-[11px] text-muted-foreground">
-                                        {mobileAccounts.length} {t('wallets')}
+                                        {toLocaleDigits(mobileAccounts.length)} {mobileAccounts.length === 1 ? t('wallet') : t('wallets')}
                                     </div>
                                 </CardContent>
                             </Card>

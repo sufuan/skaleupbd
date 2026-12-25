@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { cn } from '@/lib/cn';
+import { toLocaleDigits } from '@/lib/money';
 import { t } from '@/lib/i18n';
 import { hasRoundingDifference } from '@/lib/moneyFormat';
 import { Button } from '@/Components/shadcn/button';
@@ -505,7 +506,7 @@ export default function FinanceDashboard({
                                             <MoneyText value={liveTotal} mode={precision} className="text-white" />
                                         </div>
                                         <div className="text-[11px] opacity-85">
-                                            {activeAccounts.length} {t('active accounts')} · {t('Cash basis')}
+                                            {toLocaleDigits(activeAccounts.length)} {activeAccounts.length === 1 ? t('active account') : t('active accounts')} · {t('Cash basis')}
                                         </div>
                                     </CardContent>
                                 </Card>
