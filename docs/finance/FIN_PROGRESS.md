@@ -12,13 +12,13 @@
 - [x] Create `docs/finance/FIN_PROGRESS.md` and `docs/finance/FIN_LOG.md`
 
 ## Step 0: Re-verification, UI Kit Feasibility, Safety Net and Design
-- [ ] `0.1` Baseline: tag `fin-baseline`, run full PHPUnit, `npm run build`, JS tests, `ai:eval --validate` -> `docs/finance/BASELINE.md`
-- [ ] `0.2` Re-verify every finding in `FORENSIC_AUDIT.md` -> `docs/finance/VERIFICATION_TABLE.md`
-- [ ] `0.3` shadcn/ui feasibility audit (read-only) -> `docs/finance/UI_KIT.md`
-- [ ] `0.4` Complete money-flow inventory (all 22+ money/value events) -> included in `docs/finance/FINANCE_DESIGN.md`
-- [ ] `0.5` Write `docs/finance/FINANCE_DESIGN.md` (sections a-p + open questions for owner)
-- [ ] `0.6` Add green characterization tests (`tests/Feature/FinanceStep0CharacterizationTest.php`)
-- [ ] `0.7` Write `docs/finance/GATE_STEP_0.md`, tag `fin-step-0-done`, push `origin ui-redesign`, report and STOP
+- [x] `0.1` Baseline: tag `fin-baseline`, run full PHPUnit, `npm run build`, JS tests, `ai:eval --validate` -> `docs/finance/BASELINE.md`
+- [x] `0.2` Re-verify every finding in `FORENSIC_AUDIT.md` -> `docs/finance/VERIFICATION_TABLE.md`
+- [x] `0.3` shadcn/ui feasibility audit (read-only) -> `docs/finance/UI_KIT.md`
+- [x] `0.4` Complete money-flow inventory (all 22+ money/value events) -> included in `docs/finance/FINANCE_DESIGN.md`
+- [x] `0.5` Write `docs/finance/FINANCE_DESIGN.md` (sections a-p + open questions for owner)
+- [x] `0.6` Add green characterization tests (`tests/Feature/FinanceStep0CharacterizationTest.php`)
+- [x] `0.7` Write `docs/finance/GATE_STEP_0.md`, tag `fin-step-0-done`, push `origin ui-redesign`, report and STOP
 
 ## Step 1: Ledger Engine (Backend Only)
 - [ ] `1.1` P0-1 / P0-2: `FinanceAccount::balance()` and `cashflow()` running balance
