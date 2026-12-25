@@ -10,6 +10,7 @@ import {
     Send,
     ShieldCheck,
     Smartphone,
+    Sparkles,
     Tag,
     Wallet,
     XCircle,
@@ -49,6 +50,38 @@ export default function Sms({
     const [sentNotice, setSentNotice] = useState('');
     const [idemKey, setIdemKey] = useState(() => makeIdempotencyKey());
     const [sending, setSending] = useState(false);
+    const [suggestions, setSuggestions] = useState([]);
+    const [suggestBusy, setSuggestBusy] = useState(false);
+    const [suggestGoal, setSuggestGoal] = useState('promo');
+    const [suggestProduct, setSuggestProduct] = useState('');
+
+    const runSuggestCopy = async () => {
+        setSuggestBusy(true);
+        const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        try {
+            const res = await fetch('/marketing/sms/suggest-copy', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': token,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({
+                    goal: suggestGoal,
+                    product_name: suggestProduct,
+                    coupon_code: coupon || '',
+                }),
+            });
+            const json = await res.json();
+            setSuggestions(json.options || []);
+        } finally {
+            setSuggestBusy(false);
+        }
+    };
+
+    const loadFestivalDrafts = () => {
+        router.post('/marketing/sms/festival-drafts', {}, { preserveScroll: true });
+    };
 
     const aud = audiences.find((a) => a.key === audKey) || { count: 0, sendable: 0, label: '' };
 
@@ -273,6 +306,38 @@ export default function Sms({
                                     placeholder={t('Write here - as you write, you can see on the phone on the right how it will look. Use {name} to personalize.')}
                                 />
                             </div>
+
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+                                <select className="sn-input" style={{ maxWidth: 150 }} value={suggestGoal} onChange={(e) => setSuggestGoal(e.target.value)}>
+                                    <option value="promo">{t('Promo')}</option>
+                                    <option value="new_arrival">{t('New Arrival')}</option>
+                                    <option value="winback">{t('Win-back')}</option>
+                                    <option value="reminder">{t('Reminder')}</option>
+                                </select>
+                                <input className="sn-input" style={{ maxWidth: 190 }} value={suggestProduct} onChange={(e) => setSuggestProduct(e.target.value)} placeholder={t('Product name (optional)')} />
+                                <button type="button" className="sn-btn sn-btn-ghost" disabled={suggestBusy} onClick={runSuggestCopy}>
+                                    <Sparkles size={14} /> {suggestBusy ? t('Generating...') : t('Suggest copy')}
+                                </button>
+                                <button type="button" className="sn-btn sn-btn-ghost" onClick={loadFestivalDrafts}>
+                                    {t('Festival drafts')}
+                                </button>
+                            </div>
+                            {suggestions.length > 0 && (
+                                <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
+                                    {suggestions.map((opt, idx) => (
+                                        <button
+                                            key={idx}
+                                            type="button"
+                                            className="sn-card"
+                                            style={{ padding: '8px 12px', textAlign: 'left', cursor: 'pointer', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}
+                                            onClick={() => { setMessage(opt.text); setIdemKey(makeIdempotencyKey()); }}
+                                        >
+                                            <span>{opt.text}</span>
+                                            <span className="hrm-chip grey sn-mono">{opt.parts}p</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
 
                             <div className={`mkt-meter-box${metrics.isUnicode ? ' unicode' : ''}`}>
                                 <div className="mkt-meter-top">

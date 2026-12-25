@@ -446,6 +446,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::delete('/marketing/templates/{template}', [\App\Http\Controllers\MarketingController::class, 'deleteTemplate'])->name('marketing.templates.delete');
     Route::get('/marketing/sms', [\App\Http\Controllers\MarketingController::class, 'sms'])->name('marketing.sms');
     Route::post('/marketing/sms/estimate', [\App\Http\Controllers\MarketingController::class, 'estimate'])->middleware('throttle:60,1')->name('marketing.sms.estimate');
+    Route::post('/marketing/sms/suggest-copy', [\App\Http\Controllers\MarketingExtraController::class, 'suggestCopy'])->middleware('throttle:20,1')->name('marketing.sms.suggestCopy');
+    Route::post('/marketing/sms/festival-drafts', [\App\Http\Controllers\MarketingExtraController::class, 'createFestivalDrafts'])->middleware('throttle:10,1')->name('marketing.sms.festivalDrafts');
     Route::post('/marketing/sms/send', [\App\Http\Controllers\MarketingController::class, 'sendCampaign'])->middleware('throttle:20,1')->name('marketing.sms.send');
     Route::post('/marketing/campaigns/{campaign}/pause', [\App\Http\Controllers\MarketingController::class, 'pauseCampaign'])->middleware('throttle:30,1')->name('marketing.campaigns.pause');
     Route::post('/marketing/campaigns/{campaign}/resume', [\App\Http\Controllers\MarketingController::class, 'resumeCampaign'])->middleware('throttle:30,1')->name('marketing.campaigns.resume');

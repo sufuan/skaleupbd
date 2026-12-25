@@ -35,7 +35,7 @@ use Illuminate\Support\Facades\Schema;
 class SmsService
 {
     /** Automation flows that count as marketing (cap + do-not-send apply). */
-    public const MARKETING_FLOWS = ['reminder', 'winback', 'back_in_stock', 'post_return'];
+    public const MARKETING_FLOWS = ['reminder', 'winback', 'back_in_stock', 'post_return', 'reorder_reminder', 'review_request'];
 
     public function __construct(private readonly SettingsService $settings) {}
 

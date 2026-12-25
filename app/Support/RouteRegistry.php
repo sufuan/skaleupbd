@@ -564,6 +564,8 @@ class RouteRegistry
         'marketing.templates.delete' => ['shop', 'marketing', 'delete'],
         'marketing.sms' => ['shop', 'marketing', 'view'],
         'marketing.sms.estimate' => ['shop', 'marketing', 'view'],
+        'marketing.sms.suggestCopy' => ['shop', 'marketing', 'view'],
+        'marketing.sms.festivalDrafts' => ['shop', 'marketing', 'edit'],
         'marketing.sms.send' => ['shop', 'marketing', 'edit'],
         'marketing.campaigns.pause' => ['shop', 'marketing', 'edit'],
         'marketing.campaigns.resume' => ['shop', 'marketing', 'edit'],

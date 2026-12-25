@@ -28,6 +28,8 @@ class AutomationService
         'back_in_stock' => ['group' => 'winback', 'title' => 'Stock ফিরলে খবর', 'when' => 'Preorder করা product আবার stock-এ এলেই শুধু ওই customer-দের যাবে', 'default_on' => true, 'timing' => []],
         'winback' => ['group' => 'winback', 'title' => 'ঘুমন্ত customer-দের offer', 'when' => '60 দিন ধরে না আসা customer-দের, মাসে একবার - coupon-সহ', 'default_on' => false, 'timing' => ['dormant_days' => 60]],
         'post_return' => ['group' => 'winback', 'title' => 'Return-এর পর আবার কেনার আহ্বান', 'when' => 'Return শেষ হওয়ার 3 দিন পর যাবে', 'default_on' => false, 'timing' => ['days' => 3]],
+        'reorder_reminder' => ['group' => 'winback', 'title' => 'আবার কেনার রিমাইন্ডার (Reorder)', 'when' => 'পণ্যের reorder cycle দিন পর, যদি কাস্টমার আবার না কিনে থাকেন', 'default_on' => false, 'timing' => []],
+        'review_request' => ['group' => 'delivery', 'title' => 'রিভিউ অনুরোধ SMS', 'when' => 'Delivered হওয়ার 2 দিন পর (রিটার্ন বা complaint থাকলে যাবে না)', 'default_on' => false, 'timing' => ['days' => 2]],
     ];
 
     public const DEFAULT_BODIES = [
@@ -39,6 +41,8 @@ class AutomationService
         'back_in_stock' => 'তুমি যে {product} চেয়েছিলে, আবার stock-এ এসেছে! ফুরোনোর আগে order করো।',
         'winback' => 'অনেকদিন দেখা নেই! শুধু তোমার জন্য বিশেষ ছাড় {coupon}',
         'post_return' => 'আগের পণ্যটা পছন্দ হয়নি বলে দুঃখিত। আমাদের নতুন collection দেখো, পছন্দ হবেই।',
+        'reorder_reminder' => 'প্রিয় {name}, আপনার আগের {product} নিশ্চয়ই শেষের দিকে! আবার নিতে মেসেজ করুন।',
+        'review_request' => 'প্রিয় {name}, {invoice} অর্ডারের পণ্য কেমন লাগলো? আপনার মতামত জানালে খুশি হবো।',
         'pos_due_reminder' => 'প্রিয় {name}, {shop}-এ আপনার ইনভয়েস {invoice}-এ ৳{due} বাকি রয়েছে। অনুগ্রহ করে পরিশোধ করুন। যোগাযোগ: {phone}',
     ];
 
@@ -47,6 +51,7 @@ class AutomationService
         'thankyou' => 'thankyou', 'reminder' => 'reminder', 'advance' => 'advance',
         'shipped' => 'shipping', 'delivered' => 'delivered', 'back_in_stock' => 'back_in_stock',
         'winback' => 'winback', 'post_return' => 'post_return',
+        'reorder_reminder' => 'reorder_reminder', 'review_request' => 'review_request',
     ];
 
     public function __construct(private readonly SmsService $sms, private readonly SettingsService $settings) {}
@@ -133,7 +138,7 @@ class AutomationService
 
     public function runDue(): array
     {
-        $stats = ['reminder' => 0, 'winback' => 0, 'post_return' => 0, 'back_in_stock' => 0];
+        $stats = ['reminder' => 0, 'winback' => 0, 'post_return' => 0, 'back_in_stock' => 0, 'reorder_reminder' => 0, 'review_request' => 0];
         foreach (Business::pluck('id') as $biz) {
             $cfg = $this->config($biz);
             $now = Carbon::now();
@@ -229,6 +234,77 @@ class AutomationService
                             }
                             break;
                         }
+                    }
+                }
+            }
+
+            if ($cfg['reorder_reminder']['enabled'] && \Illuminate\Support\Facades\Schema::hasColumn('products', 'reorder_cycle_days')) {
+                $cycleProducts = Product::where('business_id', $biz)
+                    ->whereNotNull('reorder_cycle_days')
+                    ->where('reorder_cycle_days', '>', 0)
+                    ->get(['id', 'name', 'reorder_cycle_days'])
+                    ->keyBy('id');
+                if ($cycleProducts->isNotEmpty()) {
+                    $deliveredOrders = Order::where('business_id', $biz)
+                        ->where('status', 'Delivered')
+                        ->with('items')
+                        ->get();
+                    foreach ($deliveredOrders as $o) {
+                        $deliveredAt = $o->delivered_at ? Carbon::parse($o->delivered_at) : Carbon::parse($o->updated_at);
+                        $alreadySent = SmsLog::where('business_id', $biz)->where('source_key', 'reorder_reminder')->where('ref', $o->invoice_no)->exists();
+                        if ($alreadySent) {
+                            continue;
+                        }
+                        foreach ($o->items as $item) {
+                            $cp = $item->product_id ? $cycleProducts->get($item->product_id) : null;
+                            if (! $cp) {
+                                continue;
+                            }
+                            if ($deliveredAt->gt($now->copy()->subDays((int) $cp->reorder_cycle_days))) {
+                                continue;
+                            }
+                            $variants = PhoneNormalizer::variants($o->customer_phone);
+                            $reordered = Order::where('business_id', $biz)
+                                ->whereIn('customer_phone', $variants)
+                                ->where('created_at', '>', $deliveredAt)
+                                ->whereNotIn('status', ['Cancelled'])
+                                ->whereHas('items', fn ($q) => $q->where('product_id', $cp->id))
+                                ->exists();
+                            if ($reordered) {
+                                continue;
+                            }
+                            if ($this->sendFlow($biz, 'reorder_reminder', $o->customer_phone, ['name' => $o->customer_name ?: 'গ্রাহক', 'product' => $cp->name], $o->invoice_no, $o->customer_id)?->status === 'sent') {
+                                $stats['reorder_reminder']++;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if ($cfg['review_request']['enabled']) {
+                $days = max(1, (int) ($cfg['review_request']['timing']['days'] ?? 2));
+                $cutoff = $now->copy()->subDays($days);
+                $deliveredOrders = Order::where('business_id', $biz)
+                    ->where('status', 'Delivered')
+                    ->whereRaw('COALESCE(delivered_at, updated_at) <= ?', [$cutoff])
+                    ->get();
+                foreach ($deliveredOrders as $o) {
+                    $sent = SmsLog::where('business_id', $biz)->where('source_key', 'review_request')->where('ref', $o->invoice_no)->exists();
+                    if ($sent) {
+                        continue;
+                    }
+                    $variants = PhoneNormalizer::variants($o->customer_phone);
+                    $hasRecentReturn = Order::where('business_id', $biz)
+                        ->whereIn('customer_phone', $variants)
+                        ->where('status', 'Returned')
+                        ->where('created_at', '>=', $now->copy()->subDays(30))
+                        ->exists();
+                    if ($hasRecentReturn) {
+                        continue;
+                    }
+                    if ($this->sendFlow($biz, 'review_request', $o->customer_phone, ['name' => $o->customer_name ?: 'গ্রাহক', 'invoice' => $o->invoice_no], $o->invoice_no, $o->customer_id)?->status === 'sent') {
+                        $stats['review_request']++;
                     }
                 }
             }
