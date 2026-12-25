@@ -21,17 +21,17 @@
 - [x] `0.7` Write `docs/finance/GATE_STEP_0.md`, tag `fin-step-0-done`, push `origin ui-redesign`, report and STOP
 
 ## Step 1: Ledger Engine (Backend Only)
-- [ ] `1.1` P0-1 / P0-2: `FinanceAccount::balance()` and `cashflow()` running balance
-- [ ] `1.2` P0-3: Strict validation for deposit, withdrawal, transfer, and all manual entries
-- [ ] `1.3` P0-4: `FinanceService::void()` row lock, month-lock, business-scoped pair, system-lock
-- [ ] `1.4` Entry source protection (manual edit/void only; system sources read-only)
-- [ ] `1.5` Additive migrations (`finance_accounts` bank fields, `order_finance_snapshots`, `purchase_payments.account_id/note`, `finance_sync_failures`, POS default account settings, `account_id` FK restrict)
-- [ ] `1.6` Account deletion vs deactivation rules
-- [ ] `1.7` Permissions: close entry-only leaks across controller actions & Inertia props
-- [ ] `1.8` Shared helpers: Asia/Dhaka date helper, exact decimal money helper, PHP/JS whole/exact formatter, `CsvSafe::cell` + UTF-8 BOM, lakh/crore + Bangla digits
-- [ ] `1.9` P0-9: Replace silent catch-all sync failures with `finance_sync_failures` + `php artisan finance:retry-sync --dry-run`
-- [ ] `1.10` `php artisan finance:reset-demo --business=<id>` + refusal tests
-- [ ] `1.11` Write `docs/finance/GATE_STEP_1.md`, tag `fin-step-1-done`
+- [x] `1.1` P0-1 / P0-2: `FinanceAccount::balance()` and `cashflow()` running balance
+- [x] `1.2` P0-3: Strict validation for deposit, withdrawal, transfer, and all manual entries
+- [x] `1.3` P0-4: `FinanceService::void()` row lock, month-lock, business-scoped pair, system-lock
+- [x] `1.4` Entry source protection (manual edit/void only; system sources read-only)
+- [x] `1.5` Additive migrations (`finance_accounts` bank fields, `order_finance_snapshots`, `purchase_payments.account_id/note`, `finance_sync_failures`, POS default account settings, `account_id` FK restrict)
+- [x] `1.6` Account deletion vs deactivation rules
+- [x] `1.7` Permissions: close entry-only leaks across controller actions & Inertia props
+- [x] `1.8` Shared helpers: Asia/Dhaka date helper, exact decimal money helper, PHP/JS whole/exact formatter, `CsvSafe::cell` + UTF-8 BOM, lakh/crore + Bangla digits
+- [x] `1.9` P0-9: Replace silent catch-all sync failures with `finance_sync_failures` + `php artisan finance:retry-sync --dry-run`
+- [x] `1.10` `php artisan finance:reset-demo --business=<id>` + refusal tests
+- [x] `1.11` Write `docs/finance/GATE_STEP_1.md`, tag `fin-step-1-done`
 
 ## Step 2: Money-Flow Integration
 - [ ] `2.1` POS (P0-5): per-method accounts, split legs, incremental due collection, month-locked returns, non-restocked COGS loss, courier ledger exclusion

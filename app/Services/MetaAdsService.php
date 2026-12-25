@@ -373,7 +373,7 @@ class MetaAdsService {
     public function voidSpend(int $biz, int $id, $actor): bool {
         $t = FinanceTransaction::where('business_id', $biz)->where('source', 'ads')->find($id);
         if (!$t || $t->voided_at || $t->reversal_of) return false;
-        $this->fin->void($t, $actor);
+        $this->fin->void($t, $actor, allowSystem: true);
         return true;
     }
     public function accounts(int $biz): array {
