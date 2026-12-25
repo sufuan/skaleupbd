@@ -365,6 +365,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::patch('/finance/accounts/{account}', [\App\Http\Controllers\FinanceController::class, 'updateAccount'])->name('finance.accounts.update');
     Route::delete('/finance/accounts/{account}', [\App\Http\Controllers\FinanceController::class, 'destroyAccount'])->name('finance.accounts.destroy');
     Route::post('/finance/preferences/precision', [\App\Http\Controllers\FinanceController::class, 'setPrecisionPreference'])->name('finance.preferences.precision');
+    Route::post('/finance/wizard/dismiss', [\App\Http\Controllers\FinanceController::class, 'dismissWizard'])->name('finance.wizard.dismiss');
     Route::post('/finance/transactions', [\App\Http\Controllers\FinanceController::class, 'storeTransaction'])->name('finance.transactions.store');
     Route::post('/finance/transactions/{transaction}/void', [\App\Http\Controllers\FinanceController::class, 'voidTransaction'])->name('finance.transactions.void');
     Route::patch('/finance/transactions/{transaction}', [\App\Http\Controllers\FinanceController::class, 'updateTransaction'])->name('finance.transactions.update');

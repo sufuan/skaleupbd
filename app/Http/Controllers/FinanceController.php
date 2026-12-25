@@ -25,8 +25,40 @@ use Inertia\Response as InertiaResponse;
 
 class FinanceController extends Controller
 {
+    public const STALE_PAYOUT_DAYS = 7;
+
     public function __construct(private FinanceService $fin)
     {
+    }
+
+    private function activeCourierMethods(int $biz): array
+    {
+        if (! Schema::hasTable('courier_methods')) {
+            return [];
+        }
+
+        return \App\Models\CourierMethod::where('business_id', $biz)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'courier_type'])
+            ->map(fn ($m) => ['id' => $m->id, 'name' => $m->name, 'type' => $m->courier_type])
+            ->all();
+    }
+
+    private function recentExpenseCategoryIds(int $biz): array
+    {
+        return FinanceTransaction::where('business_id', $biz)
+            ->where('type', 'expense')
+            ->whereNotNull('category_id')
+            ->whereNull('voided_at')
+            ->whereNull('reversal_of')
+            ->orderByDesc('id')
+            ->limit(40)
+            ->pluck('category_id')
+            ->unique()
+            ->take(5)
+            ->values()
+            ->all();
     }
 
     private function biz(Request $request): int
@@ -140,16 +172,37 @@ class FinanceController extends Controller
             default => [$today->copy()->startOfMonth(), $today->copy()->endOfDay()],
         };
 
+        $wizardDismissed = (bool) $this->fin->setting($biz, 'wizard_dismissed', false);
+        $hasCash = collect($accounts)->contains(fn ($a) => $a['type'] === 'cash');
+        $hasMobile = collect($accounts)->contains(fn ($a) => $a['type'] === 'mobile');
+        $hasBank = collect($accounts)->contains(fn ($a) => $a['type'] === 'bank');
+        $wizardComplete = $wizardDismissed || ($hasCash && $hasMobile && $hasBank);
+
         $props = [
             'setupDone' => $setupDone,
+            'wizardComplete' => $wizardComplete,
+            'wizardSteps' => ['cash' => $hasCash, 'mobile' => $hasMobile, 'bank' => $hasBank],
             'canSee' => $canSee,
             'period' => $period,
             'accounts' => $canSee ? $accounts : $this->accountsPayload($biz, false),
             'categories' => $this->categoriesPayload($biz),
+            'recentCategoryIds' => $this->recentExpenseCategoryIds($biz),
+            'courierMethods' => $this->activeCourierMethods($biz),
             'dailyClosingOn' => (bool) $this->fin->setting($biz, 'daily_closing', false),
             'closedThrough' => $this->fin->closedThrough($biz),
             'moneyPrecision' => $this->fin->userMoneyPrecision($user),
+            'stalePayoutDays' => self::STALE_PAYOUT_DAYS,
             'syncFailuresCount' => $canSee ? $this->fin->unresolvedSyncFailuresCount($biz) : 0,
+            'syncFailures' => ($canSee && Schema::hasTable('finance_sync_failures'))
+                ? FinanceSyncFailure::where('business_id', $biz)->whereNull('resolved_at')
+                    ->orderByDesc('id')->limit(10)->get(['id', 'event_type', 'reference_type', 'reference_id', 'reason', 'attempts', 'created_at'])
+                    ->map(fn ($f) => [
+                        'id' => $f->id, 'event_type' => $f->event_type,
+                        'reference_type' => $f->reference_type, 'reference_id' => $f->reference_id,
+                        'reason' => $f->reason, 'attempts' => (int) $f->attempts,
+                        'created_at' => $f->created_at?->setTimezone(DhakaTime::TZ)->format('d M Y, h:i A'),
+                    ])->all()
+                : [],
         ];
         if (! $setupDone || ! $canSee) {
             $props['recent'] = FinanceTransaction::where('business_id', $biz)->with(['account', 'category', 'creator'])
@@ -162,11 +215,13 @@ class FinanceController extends Controller
         $bridge = $this->fin->bridge($biz);
         $dues = $this->fin->dues($biz);
 
-        // Weekly payout check: delivered more than 7 days ago and still not fully settled.
+        // Weekly payout check: delivered more than STALE_PAYOUT_DAYS ago and still not fully settled.
         $settlements = app(\App\Services\SettlementService::class);
         $stale = Order::where('business_id', $biz)->where('status', 'Delivered')
+            ->where('is_history', false)
             ->whereNotNull('courier_method_id')
-            ->where('updated_at', '<', $today->copy()->subDays(7))->get()
+            ->whereRaw('COALESCE(delivered_at, updated_at) < ?', [$today->copy()->subDays(self::STALE_PAYOUT_DAYS)->setTimezone('UTC')])
+            ->get()
             ->filter(fn (Order $o) => $settlements->settledNet($o) < $settlements->expectedNet($o) - 0.01);
         $staleAmount = round($stale->sum(fn (Order $o) => $settlements->expectedNet($o) - $settlements->settledNet($o)), 2);
 
@@ -235,6 +290,8 @@ class FinanceController extends Controller
             'closedThrough' => $this->fin->closedThrough($biz),
             'moneyPrecision' => $this->fin->userMoneyPrecision($request->user()),
             'categories' => $this->categoriesPayload($biz),
+            'recentCategoryIds' => $this->recentExpenseCategoryIds($biz),
+            'courierMethods' => $this->activeCourierMethods($biz),
         ]);
     }
 
@@ -510,16 +567,36 @@ class FinanceController extends Controller
         $canSee = $this->fin->canSeeBalances($user);
         $tab = $request->query('tab', 'overview');
         $catFilter = $request->query('category');
+        $period = (string) $request->query('period', 'month');
         $today = DhakaTime::now();
-        $from = $today->copy()->startOfMonth()->toDateString();
-        $to = $today->toDateString();
+
+        if ($request->filled('from') && $request->filled('to')) {
+            $from = DhakaTime::date($request->query('from'));
+            $to = DhakaTime::date($request->query('to'));
+            if ($from > $to) {
+                [$from, $to] = [$to, $from];
+            }
+            $period = 'custom';
+        } else {
+            [$from, $to] = match ($period) {
+                'today' => [$today->toDateString(), $today->toDateString()],
+                '7d' => [$today->copy()->subDays(6)->toDateString(), $today->toDateString()],
+                'last_month' => [
+                    $today->copy()->subMonthNoOverflow()->startOfMonth()->toDateString(),
+                    $today->copy()->subMonthNoOverflow()->endOfMonth()->toDateString(),
+                ],
+                default => [$today->copy()->startOfMonth()->toDateString(), $today->toDateString()],
+            };
+        }
 
         $base = FinanceTransaction::where('business_id', $biz)->whereIn('type', ['income', 'expense'])
             ->whereNull('voided_at')->whereNull('reversal_of')
             ->whereDate('txn_date', '>=', $from)->whereDate('txn_date', '<=', $to);
 
         $byCategory = $canSee
-            ? (clone $base)->with('category')->get()
+            ? (clone $base)
+                ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))
+                ->with('category')->get()
                 ->groupBy(fn ($t) => $t->type . '|' . ($t->category_id ?? 0))
                 ->map(fn ($rows) => [
                     'id' => $rows->first()->category_id,
@@ -534,7 +611,8 @@ class FinanceController extends Controller
         $scoped = fn () => FinanceTransaction::where('business_id', $biz)->whereIn('type', ['income', 'expense'])
             ->whereDate('txn_date', '>=', $from)->whereDate('txn_date', '<=', $to)
             ->when(! $canSee, fn ($q) => $q->where('created_by', $user->id))
-            ->when($tab === 'expense', fn ($q) => $q->where('type', 'expense'))
+            ->when($tab === 'expense', fn ($q) => $q->where('type', 'expense')->where(fn ($s) => $s->whereNull('source')->orWhere('source', '!=', 'purchase')))
+            ->when($tab === 'supplier', fn ($q) => $q->where('type', 'expense')->where('source', 'purchase'))
             ->when($tab === 'income', fn ($q) => $q->where('type', 'income'))
             ->when($catFilter, fn ($q) => $q->where('category_id', (int) $catFilter));
 
@@ -547,8 +625,18 @@ class FinanceController extends Controller
             ->orderByDesc('txn_date')->orderByDesc('id')->paginate(50);
         $list = $listPage->getCollection()->map(fn ($t) => $this->txnRow($t))->all();
 
+        $operatingExpenseTotal = $canSee
+            ? (float) DecimalMoney::normalize((clone $base)->where('type', 'expense')->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'purchase'))->sum('amount'), 2)
+            : null;
+        $supplierPaidTotal = $canSee
+            ? (float) DecimalMoney::normalize((clone $base)->where('type', 'expense')->where('source', 'purchase')->sum('amount'), 2)
+            : null;
+
         return Inertia::render('Finance/IncomeExpense', [
             'tab' => $tab,
+            'period' => $period,
+            'from' => $from,
+            'to' => $to,
             'categoryFilter' => $catFilter ? (int) $catFilter : null,
             'byCategory' => $byCategory,
             'list' => $list,
@@ -560,8 +648,13 @@ class FinanceController extends Controller
             ],
             'totalIncome' => $canSee ? (float) DecimalMoney::normalize((clone $base)->where('type', 'income')->sum('amount'), 2) : null,
             'totalExpense' => $canSee ? (float) DecimalMoney::normalize((clone $base)->where('type', 'expense')->sum('amount'), 2) : null,
+            'operatingExpenseTotal' => $operatingExpenseTotal,
+            'supplierPaidTotal' => $supplierPaidTotal,
             'accounts' => $this->accountsPayload($biz, $canSee),
             'categories' => $this->categoriesPayload($biz),
+            'recentCategoryIds' => $this->recentExpenseCategoryIds($biz),
+            'courierMethods' => $this->activeCourierMethods($biz),
+            'closedThrough' => $this->fin->closedThrough($biz),
             'moneyPrecision' => $this->fin->userMoneyPrecision($user),
             'canSee' => $canSee,
         ]);
@@ -614,18 +707,34 @@ class FinanceController extends Controller
         $direction = $request->query('direction');
         $source = $request->query('source');
         $sourceQuery = $source === 'supplier' ? 'purchase' : $source;
+        $fromDate = $request->filled('from') ? DhakaTime::date($request->query('from')) : null;
+        $toDate = $request->filled('to') ? DhakaTime::date($request->query('to')) : null;
+        $search = trim((string) $request->query('q', ''));
+        $internalTypes = ['transfer', 'deposit', 'withdrawal'];
 
         $today = DhakaTime::now();
         $days = [];
+        $internalTransfers7d = '0.00';
         if ($canSee) {
             for ($i = 0; $i < 7; $i++) {
                 $d = $today->copy()->subDays($i);
                 $q = FinanceTransaction::where('business_id', $biz)->whereDate('txn_date', $d->toDateString())
                     ->whereNull('voided_at')->whereNull('reversal_of');
-                $inExact = DecimalMoney::normalize((clone $q)->where('direction', 'in')->sum('amount'), 2);
-                $outExact = DecimalMoney::normalize((clone $q)->where('direction', 'out')->sum('amount'), 2);
+                // P1-4: Exclude internal transfers/deposits/withdrawals from external Cash In / Cash Out!
+                $extQ = (clone $q)->whereNotIn('type', $internalTypes);
+                $inExact = DecimalMoney::normalize((clone $extQ)->where('direction', 'in')->sum('amount'), 2);
+                $outExact = DecimalMoney::normalize((clone $extQ)->where('direction', 'out')->sum('amount'), 2);
                 $netExact = DecimalMoney::sub($inExact, $outExact, 2);
-                $days[] = ['label' => $i === 0 ? __('Today') : $d->format('d M'), 'date' => $d->toDateString(), 'in' => (float) $inExact, 'out' => (float) $outExact, 'net' => (float) $netExact];
+                $xferExact = DecimalMoney::normalize((clone $q)->whereIn('type', $internalTypes)->where('direction', 'out')->sum('amount'), 2);
+                $internalTransfers7d = DecimalMoney::add($internalTransfers7d, $xferExact, 2);
+                $days[] = [
+                    'label' => $i === 0 ? __('Today') : $d->format('d M'),
+                    'date' => $d->toDateString(),
+                    'in' => (float) $inExact,
+                    'out' => (float) $outExact,
+                    'net' => (float) $netExact,
+                    'transfers' => (float) $xferExact,
+                ];
             }
         }
 
@@ -635,24 +744,63 @@ class FinanceController extends Controller
             ->when($categoryId, fn ($q) => $q->where('category_id', $categoryId))
             ->when($direction, fn ($q) => $q->where('direction', $direction))
             ->when($sourceQuery, fn ($q) => $q->where('source', $sourceQuery))
+            ->when($fromDate, fn ($q) => $q->whereDate('txn_date', '>=', $fromDate))
+            ->when($toDate, fn ($q) => $q->whereDate('txn_date', '<=', $toDate))
+            ->when($search !== '', fn ($q) => $q->where(fn ($sq) => $sq->where('note', 'like', '%'.$search.'%')
+                ->orWhereHas('account', fn ($aq) => $aq->where('name', 'like', '%'.$search.'%'))
+                ->orWhereHas('category', fn ($cq) => $cq->where('name', 'like', '%'.$search.'%'))))
             ->orderByDesc('txn_date')->orderByDesc('id')->limit(300)->get();
 
         // P0-2: Every row (including voided originals AND their reversal rows) carries its signed
         // delta in accountBalance(), so stepping backwards across EVERY row produces exact
         // historical running balances and never corrupts rows prior to a void.
         $runningById = [];
-        if ($accountId && $canSee) {
-            $account = FinanceAccount::where('business_id', $biz)->find($accountId);
-            if ($account) {
-                $running = $this->fin->accountBalanceExact($account);
-                $history = FinanceTransaction::where('business_id', $biz)->where('account_id', $account->id)
-                    ->orderByDesc('txn_date')->orderByDesc('id')->get(['id', 'direction', 'amount']);
-                foreach ($history as $h) {
-                    $runningById[$h->id] = (float) $running;
-                    $running = $h->direction === 'in'
-                        ? DecimalMoney::sub($running, $h->amount, 2)
-                        : DecimalMoney::add($running, $h->amount, 2);
+        $reconciliation = null;
+        if ($canSee) {
+            if ($accountId) {
+                $account = FinanceAccount::where('business_id', $biz)->find($accountId);
+                if ($account) {
+                    $running = $this->fin->accountBalanceExact($account);
+                    $history = FinanceTransaction::where('business_id', $biz)->where('account_id', $account->id)
+                        ->orderByDesc('txn_date')->orderByDesc('id')->get(['id', 'direction', 'amount']);
+                    $sumIn = '0.00';
+                    $sumOut = '0.00';
+                    foreach ($history as $h) {
+                        $runningById[$h->id] = (float) $running;
+                        if ($h->direction === 'in') {
+                            $sumIn = DecimalMoney::add($sumIn, $h->amount, 2);
+                            $running = DecimalMoney::sub($running, $h->amount, 2);
+                        } else {
+                            $sumOut = DecimalMoney::add($sumOut, $h->amount, 2);
+                            $running = DecimalMoney::add($running, $h->amount, 2);
+                        }
+                    }
+                    $reconciliation = [
+                        'scope' => $account->name,
+                        'opening' => (float) DecimalMoney::normalize($account->opening_balance, 2),
+                        'in' => (float) $sumIn,
+                        'out' => (float) $sumOut,
+                        'closing' => (float) $this->fin->accountBalanceExact($account),
+                    ];
                 }
+            } else {
+                $activeAccs = FinanceAccount::where('business_id', $biz)->where('active', true)->get();
+                $openExact = DecimalMoney::sum($activeAccs->pluck('opening_balance'), 2);
+                $accIds = $activeAccs->pluck('id')->all();
+                $allIn = $accIds !== []
+                    ? DecimalMoney::normalize(FinanceTransaction::where('business_id', $biz)->whereIn('account_id', $accIds)->where('direction', 'in')->sum('amount'), 2)
+                    : '0.00';
+                $allOut = $accIds !== []
+                    ? DecimalMoney::normalize(FinanceTransaction::where('business_id', $biz)->whereIn('account_id', $accIds)->where('direction', 'out')->sum('amount'), 2)
+                    : '0.00';
+                $closingExact = DecimalMoney::sub(DecimalMoney::add($openExact, $allIn, 2), $allOut, 2);
+                $reconciliation = [
+                    'scope' => __('All active accounts'),
+                    'opening' => (float) $openExact,
+                    'in' => (float) $allIn,
+                    'out' => (float) $allOut,
+                    'closing' => (float) $closingExact,
+                ];
             }
         }
         $list = [];
@@ -668,14 +816,35 @@ class FinanceController extends Controller
         return Inertia::render('Finance/CashFlow', [
             'tab' => $tab,
             'days' => $days,
+            'internalTransfers7d' => $canSee ? (float) $internalTransfers7d : null,
+            'reconciliation' => $reconciliation,
             'list' => $list,
-            'filters' => ['account' => $accountId, 'category' => $categoryId, 'direction' => $direction, 'source' => $source],
+            'filters' => [
+                'account' => $accountId,
+                'category' => $categoryId,
+                'direction' => $direction,
+                'source' => $source,
+                'from' => $fromDate,
+                'to' => $toDate,
+                'q' => $search,
+            ],
             'accounts' => $this->accountsPayload($biz, $canSee),
             'categories' => $this->categoriesPayload($biz),
+            'recentCategoryIds' => $this->recentExpenseCategoryIds($biz),
+            'courierMethods' => $this->activeCourierMethods($biz),
             'closedThrough' => $this->fin->closedThrough($biz),
             'moneyPrecision' => $this->fin->userMoneyPrecision($user),
             'canSee' => $canSee,
         ]);
+    }
+
+    public function dismissWizard(Request $request): RedirectResponse
+    {
+        $this->requireFullAccess($request);
+        $biz = $this->biz($request);
+        app(\App\Services\SettingsService::class)->set('finance.'.$biz.'.wizard_dismissed', true, $request->user()->id);
+
+        return back()->with('success', __('Setup guide dismissed. You can add accounts anytime from Accounts & Bank.'));
     }
 
     public function closeMonth(Request $request): RedirectResponse
