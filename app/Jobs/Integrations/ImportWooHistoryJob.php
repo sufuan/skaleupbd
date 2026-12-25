@@ -181,4 +181,17 @@ final class ImportWooHistoryJob implements ShouldQueue
 
         return [(string) ($creds['ck'] ?? ''), (string) ($creds['cs'] ?? '')];
     }
+
+    public function failed(\Throwable $e): void
+    {
+        IntegrationConnection::where('id', $this->connectionId)
+            ->where('woo_history_status', 'running')
+            ->update(['woo_history_status' => 'failed']);
+
+        Log::error('ImportWooHistoryJob failed permanently', [
+            'connection_id' => $this->connectionId,
+            'days' => $this->days,
+            'error' => $e->getMessage(),
+        ]);
+    }
 }

@@ -80,7 +80,7 @@
       <section class="sf-section">
         <div class="sf-offerbox">
           @if(!empty($d['title']))<h2>{{ $d['title'] }}</h2>@endif
-          @if(!empty($d['text']))<div>{!! $d['text'] !!}</div>@endif
+          @if(!empty($d['text']))<div>{!! app(\App\Services\StorefrontService::class)->sanitizeHtml($d['text']) !!}</div>@endif
           @if(!empty($r['product']))
             <p style="margin:14px 0 0"><a class="sf-btn" style="background:#fff;color:var(--sf-accent)" href="/p/{{ $r['product']['id'] }}">{{ $r['product']['name'] }} - ৳{{ number_format($r['product']['effective']) }}</a></p>
           @endif
@@ -131,7 +131,7 @@
       <section class="sf-section">
         <div class="sf-legal">
           <h2>{{ $d['title'] ?? '' }}</h2>
-          <div>{!! $d['text'] ?? '' !!}</div>
+          <div>{!! app(\App\Services\StorefrontService::class)->sanitizeHtml($d['text'] ?? '') !!}</div>
         </div>
       </section>
       @break

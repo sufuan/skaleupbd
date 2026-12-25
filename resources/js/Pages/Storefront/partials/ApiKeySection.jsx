@@ -1,33 +1,8 @@
 import { Check, Copy, KeyRound, Plus, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { createStorefrontApi } from '@/lib/storefrontApi';
 
-const BASE = '/storefront/integrations/keys';
-
-function xsrf() {
-    const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
-    return m ? decodeURIComponent(m[1]) : '';
-}
-
-async function call(method, path, body) {
-    const res = await fetch(BASE + path, {
-        method,
-        credentials: 'same-origin',
-        headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-            'X-XSRF-TOKEN': xsrf(),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-    });
-    let json = {};
-    try {
-        json = await res.json();
-    } catch {
-        json = {};
-    }
-    return { ok: res.ok, status: res.status, json };
-}
+const call = createStorefrontApi('/storefront/integrations/keys');
 
 const SCOPE_LABELS = {
     'orders.read': 'Read orders',

@@ -5,9 +5,16 @@ import {
     CopyPlus,
     Eye,
     FilePlus2,
+    Globe,
+    Home as HomeIcon,
+    LayoutTemplate,
+    Link2,
     Paintbrush,
     Pause,
+    Pencil,
     Play,
+    ShoppingBag,
+    Sparkles,
     Trash2,
     X,
 } from 'lucide-react';
@@ -18,29 +25,104 @@ import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import { BUILDER_THEMES } from '@/lib/storefrontAdmin';
 
+const PAGE_TYPES = [
+    {
+        id: 'landing',
+        label: 'Landing / Offer Page',
+        desc: 'Promo hero, campaign offer, featured products & fast COD checkout.',
+        icon: Sparkles,
+    },
+    {
+        id: 'standard',
+        label: 'Standard Page',
+        desc: 'Contact Us, About Us, Delivery Policy or brand story page.',
+        icon: LayoutTemplate,
+    },
+    {
+        id: 'products',
+        label: 'Product Showcase',
+        desc: 'Clean catalog page highlighting a collection of inventory products.',
+        icon: ShoppingBag,
+    },
+];
+
+function slugify(str) {
+    return String(str || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 60);
+}
+
 export default function Pages({ sf = {}, pages = [], shopName = '', themeColor = '', products = [], setup = null }) {
     const [creating, setCreating] = useState(false);
     const [name, setName] = useState('');
+    const [slug, setSlug] = useState('');
+    const [slugTouched, setSlugTouched] = useState(false);
+    const [pageType, setPageType] = useState('landing');
     const [template, setTemplate] = useState('noksha');
     const [busy, setBusy] = useState(false);
+
+    const [editMetaTarget, setEditMetaTarget] = useState(null);
+    const [editName, setEditName] = useState('');
+    const [editSlug, setEditSlug] = useState('');
+    const [metaSaving, setMetaSaving] = useState(false);
+
     const [copiedId, setCopiedId] = useState(null);
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [previewPage, setPreviewPage] = useState(null);
 
     const list = Array.isArray(pages) ? pages : [];
+    const baseUrl = (sf.subdomainUrl || (sf.subdomain ? `https://${sf.subdomain}.scalenowbd.com` : 'https://yourshop.scalenowbd.com')).replace(/\/$/, '');
+
+    const onNameChange = (val) => {
+        setName(val);
+        if (!slugTouched) {
+            setSlug(slugify(val));
+        }
+    };
 
     const createPage = (e) => {
         e.preventDefault();
         if (!name.trim()) return;
         setBusy(true);
-        router.post('/storefront/pages', { name: name.trim(), template }, {
+        router.post('/storefront/pages', {
+            name: name.trim(),
+            slug: slug.trim() || null,
+            page_type: pageType,
+            template,
+        }, {
             onSuccess: (pg) => {
                 if (!pg?.props?.flash?.error) {
                     setName('');
+                    setSlug('');
+                    setSlugTouched(false);
                     setCreating(false);
                 }
             },
             onFinish: () => setBusy(false),
+        });
+    };
+
+    const openEditMeta = (p) => {
+        setEditMetaTarget(p);
+        setEditName(p.name || '');
+        setEditSlug(p.slug || '');
+    };
+
+    const saveEditMeta = (e) => {
+        e.preventDefault();
+        if (!editMetaTarget || !editName.trim()) return;
+        setMetaSaving(true);
+        router.patch(`/storefront/pages/${editMetaTarget.id}/meta`, {
+            name: editName.trim(),
+            ...(editMetaTarget.isRoot ? {} : { slug: editSlug.trim() }),
+        }, {
+            preserveScroll: true,
+            onSuccess: (pg) => {
+                if (!pg?.props?.flash?.error) setEditMetaTarget(null);
+            },
+            onFinish: () => setMetaSaving(false),
         });
     };
 
@@ -81,34 +163,92 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
         return { cls: 'sf-badge-neutral', label: t('Draft') };
     };
 
+    const liveCount = list.filter((p) => ['live', 'published'].includes(String(p.status || '').toLowerCase())).length;
+    const draftCount = list.filter((p) => String(p.status || 'draft').toLowerCase() === 'draft').length;
+    const totalViews = list.reduce((sum, p) => sum + Number(p.views || 0), 0);
+    const homePage = list.find((p) => p.isRoot);
+
     return (
         <AppLayout>
-            <Head title={t('My Pages')} />
+            <Head title={t('Pages & Store Editor')} />
 
             <div className="sf-page">
+                {/* Header */}
                 <div className="sf-head">
                     <div>
-                        <h1 className="sf-title">{t('My Pages')}</h1>
+                        <h1 className="sf-title">{t('Pages & Store Editor')}</h1>
                         <p className="sf-sub">
-                            {t('Manage your shop home page and promo landing pages. Click Edit on any page to customize it.')}
+                            {t('One unified studio for your Home Storefront, campaign landing pages, and custom pages like Contact Us or About Us. Set custom URLs and edit with Gemini AI.')}
                         </p>
                     </div>
                     <div className="sf-head-actions">
+                        {homePage && (
+                            <Link href={`/storefront/pages/${homePage.id}/edit`} className="sn-btn sn-btn-secondary">
+                                <Paintbrush size={14} strokeWidth={1.9} aria-hidden="true" />
+                                <span>{t('Edit Home Store')}</span>
+                            </Link>
+                        )}
                         <button
                             type="button"
                             className="sn-btn sn-btn-primary"
                             onClick={() => setCreating((v) => !v)}
                         >
                             <FilePlus2 size={15} strokeWidth={1.9} aria-hidden="true" />
-                            <span>{t('Add Landing Page')}</span>
+                            <span>{t('Create New Page')}</span>
                         </button>
                     </div>
                 </div>
 
+                {/* KPI Summary Row */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+                    <div className="sn-card !p-4 flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-[#f4eef8] text-[#411550]">
+                            <LayoutTemplate size={18} aria-hidden="true" />
+                        </div>
+                        <div>
+                            <div className="text-[12px] text-[var(--mut)] font-medium">{t('Total Pages')}</div>
+                            <div className="text-[20px] font-bold sn-num">{toLocaleDigits(list.length)}</div>
+                        </div>
+                    </div>
+                    <div className="sn-card !p-4 flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-emerald-50 text-emerald-700">
+                            <Globe size={18} aria-hidden="true" />
+                        </div>
+                        <div>
+                            <div className="text-[12px] text-[var(--mut)] font-medium">{t('Live Pages')}</div>
+                            <div className="text-[20px] font-bold sn-num">{toLocaleDigits(liveCount)}</div>
+                        </div>
+                    </div>
+                    <div className="sn-card !p-4 flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-amber-50 text-amber-600">
+                            <FilePlus2 size={18} aria-hidden="true" />
+                        </div>
+                        <div>
+                            <div className="text-[12px] text-[var(--mut)] font-medium">{t('Drafts')}</div>
+                            <div className="text-[20px] font-bold sn-num">{toLocaleDigits(draftCount)}</div>
+                        </div>
+                    </div>
+                    <div className="sn-card !p-4 flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-zinc-100 text-zinc-700">
+                            <Eye size={18} aria-hidden="true" />
+                        </div>
+                        <div>
+                            <div className="text-[12px] text-[var(--mut)] font-medium">{t('Total Page Views')}</div>
+                            <div className="text-[20px] font-bold sn-num">{toLocaleDigits(totalViews.toLocaleString('en-IN'))}</div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Create New Page Form */}
                 {creating && (
-                    <section className="sn-card sf-section-card sf-create-panel">
+                    <section className="sn-card sf-section-card sf-create-panel mb-4">
                         <div className="sf-create-head">
-                            <h2 className="sf-card-title">{t('Create a new storefront page')}</h2>
+                            <div>
+                                <h2 className="sf-card-title">{t('Create a New Storefront Page')}</h2>
+                                <p className="text-[12.5px] text-[var(--mut)] m-0">
+                                    {t('Every page gets its own public link and opens directly in the Visual & AI Editor.')}
+                                </p>
+                            </div>
                             <button
                                 type="button"
                                 className="sn-btn sn-btn-ghost sn-btn-sm"
@@ -119,21 +259,75 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                             </button>
                         </div>
                         <form onSubmit={createPage} className="sf-form-stack">
-                            <div className="sf-field">
-                                <label className="sf-lbl" htmlFor="new-page-name">{t('Page name')}</label>
-                                <input
-                                    id="new-page-name"
-                                    className="sn-input"
-                                    type="text"
-                                    placeholder={t('e.g. Eid Collection, Flash Offer, Winter Combo')}
-                                    value={name}
-                                    onChange={(e) => setName(e.target.value)}
-                                    required
-                                    autoFocus
-                                />
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                                <div className="sf-field">
+                                    <label className="sf-lbl" htmlFor="new-page-name">{t('Page Name')}</label>
+                                    <input
+                                        id="new-page-name"
+                                        className="sn-input"
+                                        type="text"
+                                        placeholder={t('e.g. Eid Panjabi Offer, Contact Us, Winter Sale')}
+                                        value={name}
+                                        onChange={(e) => onNameChange(e.target.value)}
+                                        required
+                                        autoFocus
+                                    />
+                                </div>
+                                <div className="sf-field">
+                                    <label className="sf-lbl" htmlFor="new-page-slug">{t('Custom Page URL (Editable)')}</label>
+                                    <div className="flex items-center rounded-lg border border-[var(--line)] bg-[var(--card)] overflow-hidden focus-within:border-[#411550]">
+                                        <span className="px-2.5 py-2 text-[12px] text-[var(--mut)] bg-[var(--track-bg)] border-r border-[var(--line)] whitespace-nowrap" dir="ltr">
+                                            /
+                                        </span>
+                                        <input
+                                            id="new-page-slug"
+                                            className="flex-1 min-w-0 px-2.5 py-2 text-[13px] bg-transparent border-0 outline-none text-[var(--ink)]"
+                                            type="text"
+                                            dir="ltr"
+                                            placeholder="eid-panjabi-offer"
+                                            value={slug}
+                                            onChange={(e) => {
+                                                setSlugTouched(true);
+                                                setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''));
+                                            }}
+                                        />
+                                    </div>
+                                    <div className="text-[11.5px] text-[var(--mut)] mt-1" dir="ltr">
+                                        {baseUrl}/{slug || 'auto-url'}
+                                    </div>
+                                </div>
                             </div>
+
                             <div className="sf-field">
-                                <span className="sf-lbl">{t('Starting theme')}</span>
+                                <span className="sf-lbl">{t('Page Type')}</span>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                                    {PAGE_TYPES.map((pt) => {
+                                        const Icon = pt.icon;
+                                        const active = pageType === pt.id;
+                                        return (
+                                            <button
+                                                key={pt.id}
+                                                type="button"
+                                                onClick={() => setPageType(pt.id)}
+                                                className={`text-left rounded-xl border p-3 transition-all cursor-pointer ${
+                                                    active
+                                                        ? 'border-[#411550] bg-[#f4eef8]/65 ring-1 ring-[#411550]/20'
+                                                        : 'border-[var(--line)] bg-[var(--card)] hover:border-zinc-300'
+                                                }`}
+                                            >
+                                                <div className="flex items-center gap-2 font-semibold text-[13px] text-[var(--ink)]">
+                                                    <Icon size={15} className="text-[#411550]" aria-hidden="true" />
+                                                    <span>{t(pt.label)}</span>
+                                                </div>
+                                                <div className="text-[11.5px] text-[var(--mut)] mt-1">{t(pt.desc)}</div>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            <div className="sf-field">
+                                <span className="sf-lbl">{t('Starting Theme')}</span>
                                 <div className="sf-template-grid">
                                     {BUILDER_THEMES.map((tpl) => (
                                         <button
@@ -150,7 +344,7 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                             </div>
                             <div className="sf-btn-row">
                                 <button type="submit" className="sn-btn sn-btn-primary" disabled={busy || !name.trim()}>
-                                    {busy ? t('Creating...') : t('Create & edit page')}
+                                    {busy ? t('Creating...') : t('Create & Open in Editor')}
                                 </button>
                                 <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setCreating(false)}>
                                     {t('Cancel')}
@@ -167,27 +361,27 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                         </div>
                         <h2>{t('No storefront pages yet')}</h2>
                         <p className="sf-muted">
-                            {t('Create your home page or launch a product landing page in minutes.')}
+                            {t('Create your home storefront or launch a custom landing page in minutes.')}
                         </p>
                         <div className="sf-btn-row" style={{ justifyContent: 'center' }}>
                             <button type="button" className="sn-btn sn-btn-primary" onClick={() => setCreating(true)}>
                                 <FilePlus2 size={15} strokeWidth={1.9} aria-hidden="true" />
-                                <span>{t('Create first page')}</span>
+                                <span>{t('Create First Page')}</span>
                             </button>
                             <Link href="/storefront/wizard" className="sn-btn sn-btn-secondary">
-                                {t('Open Builder Wizard')}
+                                {t('Open 7-Step Wizard')}
                             </Link>
                         </div>
                     </section>
                 ) : (
                     <>
-                        {/* Desktop Table */}
+                        {/* Desktop Unified Pages Table */}
                         <div className="sn-card sf-table-card sf-desktop-only">
                             <div className="sf-table-wrap">
                                 <table className="sf-table">
                                     <thead>
                                         <tr>
-                                            <th>{t('Page')}</th>
+                                            <th>{t('Page & Public URL')}</th>
                                             <th>{t('Theme')}</th>
                                             <th>{t('Status')}</th>
                                             <th className="num">{t('Views')}</th>
@@ -204,14 +398,16 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                                                 <tr key={p.id}>
                                                     <td>
                                                         <div className="sf-cell-main">
+                                                            {p.isRoot && <HomeIcon size={14} className="text-[#411550]" aria-hidden="true" />}
                                                             <strong>{p.name}</strong>
-                                                            {p.isRoot && <span className="sf-badge sf-badge-pri">{t('Home')}</span>}
+                                                            {p.isRoot && <span className="sf-badge sf-badge-pri">{t('Home Store')}</span>}
                                                             {p.hasUnpublishedChanges && (
                                                                 <span className="sf-badge sf-badge-warn">{t('Unpublished changes')}</span>
                                                             )}
                                                         </div>
-                                                        <div className="sf-cell-sub" dir="ltr">
-                                                            {p.url || `/${p.slug || ''}`}
+                                                        <div className="sf-cell-sub flex items-center gap-1.5" dir="ltr">
+                                                            <Link2 size={11} aria-hidden="true" />
+                                                            <span>{p.url || `/${p.slug || ''}`}</span>
                                                         </div>
                                                     </td>
                                                     <td style={{ textTransform: 'capitalize' }}>{p.template || 'noksha'}</td>
@@ -220,13 +416,21 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                                                     </td>
                                                     <td className="num">{toLocaleDigits(Number(p.views || 0).toLocaleString('en-IN'))}</td>
                                                     <td className="num">{toLocaleDigits(Number(p.orders || 0).toLocaleString('en-IN'))}</td>
-                                                    <td className="sf-muted sf-sm">{p.updated || p.publishedAt || '—'}</td>
+                                                    <td className="sf-muted sf-sm">{p.updated || p.publishedAt || '-'}</td>
                                                     <td className="act">
                                                         <div className="sf-row-actions">
                                                             <Link href={`/storefront/pages/${p.id}/edit`} className="sn-btn sn-btn-primary sn-btn-xs">
                                                                 <Paintbrush size={13} strokeWidth={2} aria-hidden="true" />
-                                                                <span>{t('Edit')}</span>
+                                                                <span>{t('Edit Design')}</span>
                                                             </Link>
+                                                            <button
+                                                                type="button"
+                                                                className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                onClick={() => openEditMeta(p)}
+                                                                title={t('Rename / Edit URL')}
+                                                            >
+                                                                <Pencil size={13} strokeWidth={2} aria-hidden="true" />
+                                                            </button>
                                                             <button
                                                                 type="button"
                                                                 className="sn-btn sn-btn-preview sn-btn-xs"
@@ -234,7 +438,6 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                                                                 title={t('Preview')}
                                                             >
                                                                 <Eye size={13} strokeWidth={2} aria-hidden="true" />
-                                                                <span>{t('Preview')}</span>
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -252,18 +455,21 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                                                             >
                                                                 <CopyPlus size={13} strokeWidth={2} aria-hidden="true" />
                                                             </button>
-                                                            <button
-                                                                type="button"
-                                                                className="sn-btn sn-btn-ghost sn-btn-xs"
-                                                                onClick={() => togglePause(p)}
-                                                                title={isPaused ? t('Resume') : t('Pause')}
-                                                            >
-                                                                {isPaused ? <Play size={13} strokeWidth={2} aria-hidden="true" /> : <Pause size={13} strokeWidth={2} aria-hidden="true" />}
-                                                            </button>
+                                                            {['live', 'published', 'paused'].includes(String(p.status || '').toLowerCase()) && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                    onClick={() => togglePause(p)}
+                                                                    title={isPaused ? t('Resume') : t('Pause')}
+                                                                >
+                                                                    {isPaused ? <Play size={13} strokeWidth={2} aria-hidden="true" /> : <Pause size={13} strokeWidth={2} aria-hidden="true" />}
+                                                                </button>
+                                                            )}
                                                             {!p.isRoot && (
                                                                 <button
                                                                     type="button"
-                                                                    className="sn-btn sn-btn-ghost sn-btn-xs sf-danger-icon"
+                                                                    className="sn-btn sn-btn-ghost sn-btn-xs"
+                                                                    style={{ color: '#dc2626' }}
                                                                     onClick={() => setDeleteTarget(p)}
                                                                     title={t('Delete')}
                                                                 >
@@ -280,95 +486,122 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                             </div>
                         </div>
 
-                        {/* Mobile Cards */}
-                        <div className="sf-mobile-only sf-card-stack">
+                        {/* Mobile Card List */}
+                        <div className="sf-mobile-only flex flex-col gap-3">
                             {list.map((p) => {
                                 const badge = statusBadge(p.status);
-                                const isPaused = String(p.status || '').toLowerCase() === 'paused';
                                 return (
-                                    <article key={p.id} className="sn-card sf-mobile-card">
-                                        <div className="sf-mobile-card-top">
-                                            <div>
-                                                <div className="sf-cell-main">
-                                                    <strong>{p.name}</strong>
-                                                    {p.isRoot && <span className="sf-badge sf-badge-pri">{t('Home')}</span>}
-                                                </div>
-                                                <div className="sf-cell-sub" dir="ltr">{p.url || `/${p.slug || ''}`}</div>
-                                            </div>
+                                    <div key={p.id} className="sn-card !p-4">
+                                        <div className="flex items-start justify-between gap-2 mb-1">
+                                            <div className="font-semibold text-[14.5px]">{p.name}</div>
                                             <span className={`sf-badge ${badge.cls}`}>{badge.label}</span>
                                         </div>
-                                        <div className="sf-mobile-meta">
-                                            <span>{t('Views')}: <strong>{toLocaleDigits(p.views || 0)}</strong></span>
-                                            <span>{t('Orders')}: <strong>{toLocaleDigits(p.orders || 0)}</strong></span>
-                                            <span>{p.updated || '—'}</span>
+                                        <div className="text-[12px] text-[var(--mut)] mb-3 break-all" dir="ltr">
+                                            {p.url || `/${p.slug || ''}`}
                                         </div>
-                                        <div className="sf-row-actions" style={{ marginTop: 10 }}>
-                                            <Link href={`/storefront/pages/${p.id}/edit`} className="sn-btn sn-btn-primary sn-btn-xs">
-                                                {t('Edit')}
+                                        <div className="flex flex-wrap gap-2">
+                                            <Link href={`/storefront/pages/${p.id}/edit`} className="sn-btn sn-btn-primary sn-btn-sm">
+                                                <Paintbrush size={13} aria-hidden="true" />
+                                                <span>{t('Edit Design')}</span>
                                             </Link>
-                                            <button type="button" className="sn-btn sn-btn-preview sn-btn-xs" onClick={() => setPreviewPage(p)}>
-                                                {t('Preview')}
+                                            <button type="button" className="sn-btn sn-btn-secondary sn-btn-sm" onClick={() => openEditMeta(p)}>
+                                                <Pencil size={13} aria-hidden="true" />
+                                                <span>{t('URL')}</span>
                                             </button>
-                                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={() => copyUrl(p)}>
-                                                {copiedId === p.id ? t('Copied') : t('Copy')}
+                                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => copyUrl(p)}>
+                                                {copiedId === p.id ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                                             </button>
-                                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={() => duplicatePage(p)}>
-                                                {t('Duplicate')}
-                                            </button>
-                                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={() => togglePause(p)}>
-                                                {isPaused ? t('Resume') : t('Pause')}
-                                            </button>
-                                            {!p.isRoot && (
-                                                <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs sf-danger-icon" onClick={() => setDeleteTarget(p)}>
-                                                    {t('Delete')}
-                                                </button>
-                                            )}
                                         </div>
-                                    </article>
+                                    </div>
                                 );
                             })}
                         </div>
                     </>
                 )}
-            </div>
 
-            {deleteTarget && (
-                <div className="sf-modal-backdrop" role="presentation" onClick={() => setDeleteTarget(null)}>
-                    <div className="sf-dialog" role="dialog" aria-modal="true" aria-label={t('Delete page')} onClick={(e) => e.stopPropagation()}>
-                        <div className="sf-dialog-head">
-                            <h2>{t('Delete this page?')}</h2>
-                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setDeleteTarget(null)} aria-label={t('Close')}>
-                                <X size={16} strokeWidth={2} aria-hidden="true" />
-                            </button>
-                        </div>
-                        <div className="sf-dialog-body">
-                            <p className="sf-muted" style={{ margin: 0 }}>
-                                {t('Are you sure you want to delete ":name"? Links to this page will stop working.', { name: deleteTarget.name })}
-                            </p>
-                        </div>
-                        <div className="sf-dialog-foot">
-                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setDeleteTarget(null)}>
-                                {t('Cancel')}
-                            </button>
-                            <button type="button" className="sn-btn sn-btn-danger" onClick={confirmDelete}>
-                                {t('Delete page')}
-                            </button>
+                {/* Rename / Edit Custom URL Modal */}
+                {editMetaTarget && (
+                    <div className="sf-modal-backdrop" role="presentation" onClick={() => setEditMetaTarget(null)}>
+                        <div className="sn-card !p-5 w-full max-w-[460px]" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center justify-between gap-2 mb-3">
+                                <h3 className="text-[16px] font-bold m-0">{t('Rename Page & Custom URL')}</h3>
+                                <button type="button" className="sn-btn sn-btn-ghost sn-btn-xs" onClick={() => setEditMetaTarget(null)}>
+                                    <X size={15} aria-hidden="true" />
+                                </button>
+                            </div>
+                            <form onSubmit={saveEditMeta} className="sf-form-stack">
+                                <div className="sf-field">
+                                    <label className="sf-lbl">{t('Page Name')}</label>
+                                    <input
+                                        className="sn-input"
+                                        value={editName}
+                                        onChange={(e) => setEditName(e.target.value)}
+                                        required
+                                    />
+                                </div>
+                                {!editMetaTarget.isRoot && (
+                                    <div className="sf-field">
+                                        <label className="sf-lbl">{t('Custom URL Slug')}</label>
+                                        <div className="flex items-center rounded-lg border border-[var(--line)] bg-[var(--card)] overflow-hidden">
+                                            <span className="px-2.5 py-2 text-[12px] text-[var(--mut)] bg-[var(--track-bg)] border-r border-[var(--line)]" dir="ltr">/</span>
+                                            <input
+                                                className="flex-1 min-w-0 px-2.5 py-2 text-[13px] bg-transparent border-0 outline-none"
+                                                dir="ltr"
+                                                value={editSlug}
+                                                onChange={(e) => setEditSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                                                required
+                                            />
+                                        </div>
+                                        <div className="text-[11.5px] text-[var(--mut)] mt-1" dir="ltr">
+                                            {baseUrl}/{editSlug}
+                                        </div>
+                                    </div>
+                                )}
+                                <div className="flex justify-end gap-2 mt-2">
+                                    <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setEditMetaTarget(null)}>
+                                        {t('Cancel')}
+                                    </button>
+                                    <button type="submit" className="sn-btn sn-btn-primary" disabled={metaSaving}>
+                                        {metaSaving ? t('Saving...') : t('Save Changes')}
+                                    </button>
+                                </div>
+                            </form>
                         </div>
                     </div>
-                </div>
-            )}
+                )}
 
-            <CustomerShopModal
-                open={Boolean(previewPage)}
-                onClose={() => setPreviewPage(null)}
-                storeName={shopName || sf.subdomain || ''}
-                storeUrl={previewPage?.url || sf.subdomainUrl}
-                slug={sf.subdomain || ''}
-                themeColor={themeColor}
-                products={products}
-                design={previewPage?.design || null}
-                setup={setup}
-            />
+                {/* Delete Confirm Modal */}
+                {deleteTarget && (
+                    <div className="sf-modal-backdrop" role="presentation" onClick={() => setDeleteTarget(null)}>
+                        <div className="sn-card !p-5 w-full max-w-[420px]" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+                            <h3 className="text-[16px] font-bold mb-2">{t('Delete page')}?</h3>
+                            <p className="text-[13px] text-[var(--mut)] mb-4">
+                                <strong>{deleteTarget.name}</strong> {t('will be removed from your storefront. Existing orders stay safe.')}
+                            </p>
+                            <div className="flex justify-end gap-2">
+                                <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setDeleteTarget(null)}>
+                                    {t('Cancel')}
+                                </button>
+                                <button type="button" className="sn-btn sn-btn-primary" style={{ background: '#dc2626' }} onClick={confirmDelete}>
+                                    {t('Delete Page')}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                <CustomerShopModal
+                    open={Boolean(previewPage)}
+                    onClose={() => setPreviewPage(null)}
+                    storeName={shopName || sf.subdomain || ''}
+                    storeUrl={previewPage?.url || sf.subdomainUrl || ''}
+                    slug={sf.subdomain || ''}
+                    themeColor={themeColor || '#411550'}
+                    products={products}
+                    setup={setup}
+                    design={previewPage?.design || null}
+                />
+            </div>
         </AppLayout>
     );
 }

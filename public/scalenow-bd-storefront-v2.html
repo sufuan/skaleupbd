@@ -768,18 +768,34 @@
     html.sn-embedded:not(.sn-fullscreen) .sidebar,
     html.sn-embedded:not(.sn-fullscreen) .topbar { display: none !important; }
     html.sn-embedded:not(.sn-fullscreen) .main-shell { margin-inline-start: 0 !important; min-height: 100%; }
-    html.sn-embedded:not(.sn-fullscreen) .wizard-content { max-width: none; padding: 14px 20px 28px; }
-    html.sn-embedded:not(.sn-fullscreen) .editor-content { padding: 12px 16px 24px; }
-    html.sn-embedded:not(.sn-fullscreen) .preview-column { top: 14px; }
-    html.sn-embedded:not(.sn-fullscreen) .phone-shell,
-    html.sn-embedded:not(.sn-fullscreen) .browser-shell { max-height: calc(100dvh - 140px); }
-    html.sn-embedded:not(.sn-fullscreen) .wizard-grid { grid-template-columns: minmax(0, 1.02fr) minmax(360px, 0.98fr); gap: 22px; }
-    html.sn-embedded:not(.sn-fullscreen) .wizard-grid:has(.desk) { grid-template-columns: minmax(340px, 0.84fr) minmax(440px, 1.16fr); gap: 22px; }
-    html.sn-embedded:not(.sn-fullscreen) .editor-grid { grid-template-columns: 212px minmax(420px, 1fr) 252px; gap: 12px; }
-    html.sn-embedded:not(.sn-fullscreen) .editor-sections-pane,
-    html.sn-embedded:not(.sn-fullscreen) .editor-inspector { top: 12px; max-height: calc(100dvh - 110px); }
     html.sn-embedded:not(.sn-fullscreen) .editor-toolbar [data-action="save-draft"],
     html.sn-embedded:not(.sn-fullscreen) .editor-toolbar [data-nav="publish"] { display: none; }
+
+    @media (min-width: 881px) {
+      html.sn-embedded:not(.sn-fullscreen) .wizard-content { max-width: none; padding: 14px 20px 28px; }
+      html.sn-embedded:not(.sn-fullscreen) .editor-content { padding: 12px 16px 24px; }
+      html.sn-embedded:not(.sn-fullscreen) .preview-column { top: 14px; }
+      html.sn-embedded:not(.sn-fullscreen) .phone-shell,
+      html.sn-embedded:not(.sn-fullscreen) .browser-shell { max-height: calc(100dvh - 140px); }
+      html.sn-embedded:not(.sn-fullscreen) .wizard-grid { grid-template-columns: minmax(0, 1.02fr) minmax(360px, 0.98fr); gap: 22px; }
+      html.sn-embedded:not(.sn-fullscreen) .wizard-grid:has(.desk) { grid-template-columns: minmax(340px, 0.84fr) minmax(440px, 1.16fr); gap: 22px; }
+      html.sn-embedded:not(.sn-fullscreen) .editor-grid { grid-template-columns: 212px minmax(420px, 1fr) 252px; gap: 12px; }
+      html.sn-embedded:not(.sn-fullscreen) .editor-sections-pane,
+      html.sn-embedded:not(.sn-fullscreen) .editor-inspector { top: 12px; max-height: calc(100dvh - 110px); }
+    }
+
+    @media (max-width: 880px) {
+      html.sn-embedded:not(.sn-fullscreen) .wizard-content { max-width: 100%; padding: 12px 12px 24px; overflow-x: hidden; }
+      html.sn-embedded:not(.sn-fullscreen) .editor-content { max-width: 100%; padding: 10px 10px 24px; overflow-x: hidden; }
+      html.sn-embedded:not(.sn-fullscreen) .wizard-grid,
+      html.sn-embedded:not(.sn-fullscreen) .wizard-grid:has(.desk),
+      html.sn-embedded:not(.sn-fullscreen) .editor-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 16px; }
+      html.sn-embedded:not(.sn-fullscreen) .wizard-form,
+      html.sn-embedded:not(.sn-fullscreen) .preview-column { min-width: 0; max-width: 100%; position: static; }
+      html.sn-embedded:not(.sn-fullscreen) .phone-shell,
+      html.sn-embedded:not(.sn-fullscreen) .browser-shell { max-height: none; max-width: 100%; }
+      html.sn-embedded:not(.sn-fullscreen) .embedded-stepper { padding: 8px 12px; }
+    }
 
     html.sn-embedded:not(.sn-fullscreen) .embedded-stepper {
       display: flex;
@@ -2021,7 +2037,11 @@
     let aiTrial = null;
     let aiFeedback = null;
     let aiLastPrompt = '';
-    const TRIAL_KEYS = ['styles','icons','copy','theme','tone','layout','sections','palette','customColors','font','fontSize','hidden'];
+    let aiBusy = false;
+    let aiPendingReqId = '';
+    let aiPendingBefore = null;
+    let aiFallbackTimer = 0;
+    const TRIAL_KEYS = ['styles','styleTokens','icons','copy','theme','tone','layout','sections','palette','customColors','font','fontSize','hidden'];
     const grabTrialState = () => JSON.stringify(Object.fromEntries(TRIAL_KEYS.map(k => [k, state[k]])));
     const restoreTrialState = raw => Object.assign(state, JSON.parse(raw));
 
@@ -2270,21 +2290,145 @@
       }
     }
 
-    function runAiCommand(promptText) {
-      endAiTrial(false);
-      aiLastPrompt = String(promptText || '').trim();
-      const before = grabTrialState();
-      const result = understandCommand(aiLastPrompt, aiTarget);
+    function applyAiMutations(mutations = {}) {
+      if (!mutations || typeof mutations !== 'object') return false;
+      let changed = false;
+      if (mutations.theme && ['shohoj','noksha','focus'].includes(mutations.theme)) {
+        state.theme = mutations.theme;
+        changed = true;
+      }
+      if (mutations.palette && palettes.some(p => p.id === mutations.palette)) {
+        state.palette = mutations.palette;
+        state.customColors = null;
+        changed = true;
+      }
+      if (mutations.customColors && typeof mutations.customColors === 'object') {
+        state.customColors = { ...activeColors(), ...mutations.customColors };
+        changed = true;
+      }
+      if (mutations.font && fonts.some(f => f.id === mutations.font)) {
+        state.font = mutations.font;
+        changed = true;
+      }
+      if (mutations.fontSize) {
+        const fs = mutations.fontSize === 'medium' ? 'normal' : mutations.fontSize;
+        if (['small','normal','large'].includes(fs)) {
+          state.fontSize = fs;
+          changed = true;
+        }
+      }
+      if (mutations.tone && ['polite','friendly','offer'].includes(mutations.tone)) {
+        state.tone = mutations.tone;
+        changed = true;
+      }
+      if (mutations.copy && typeof mutations.copy === 'object') {
+        state.copy = { ...state.copy, ...mutations.copy };
+        changed = true;
+      }
+      if (mutations.layout && typeof mutations.layout === 'object') {
+        state.layout = { ...state.layout, ...mutations.layout };
+        if (mutations.layout.cols) {
+          const prodSec = state.sections.find(s => s.type === 'product');
+          if (prodSec) prodSec.config.layout = String(mutations.layout.cols);
+        }
+        changed = true;
+      }
+      if (mutations.styleTokens && typeof mutations.styleTokens === 'object') {
+        state.styleTokens = { ...(state.styleTokens || {}), ...mutations.styleTokens };
+        changed = true;
+      }
+      if (Array.isArray(mutations.showSections)) {
+        mutations.showSections.forEach(type => {
+          const existing = state.sections.find(s => s.type === type);
+          if (existing) { existing.visible = true; changed = true; }
+          else if (sectionDefs[type]) {
+            state.sections = [...state.sections, {
+              uid: `${type}-${Date.now()}`,
+              type,
+              visible: true,
+              config: { scheme: type === 'offer' ? 'brand' : 'light', spacing: 'medium', layout: sectionLayoutChoices[type]?.[0]?.id || 'left', icon: sectionDefs[type].defaultIcon, title: '' }
+            }];
+            changed = true;
+          }
+        });
+      }
+      if (Array.isArray(mutations.hideSections)) {
+        mutations.hideSections.forEach(type => {
+          state.sections = state.sections.map(s => s.type === type ? { ...s, visible: false } : s);
+          changed = true;
+        });
+      }
+      return changed;
+    }
+
+    function runLocalAiFallback(promptText, beforeSnap) {
+      const before = beforeSnap || grabTrialState();
+      const result = understandCommand(promptText, aiTarget);
       if (result.blocked) {
         aiFeedback = { kind: 'warn', text: result.message };
       } else if (result.done.length) {
         aiTrial = before;
         aiFeedback = { kind: 'trial', text: `Preview দেখুন: ${result.done.join(', ')}।` };
       } else {
-        aiFeedback = { kind: 'info', text: 'নির্দেশটি বুঝতে পারিনি, তাই কিছু বদলানো হয়নি। লিখতে পারেন: "button সবুজ আর গোল করো", "Focus theme দাও", "Product section উপরে আনো", "headline বড় করো"।'};
+        aiFeedback = { kind: 'info', text: 'নির্দেশটি বুঝতে পারিনি, তাই কিছু বদলানো হয়নি। লিখতে পারেন: "button সবুজ আর গোল করো", "Focus theme দাও", "Product section উপরে আনো", "headline বড় করো"।' };
       }
       render();
       requestAnimationFrame(() => document.getElementById('ai-prompt-input')?.focus());
+    }
+
+    function runAiCommand(promptText) {
+      endAiTrial(false);
+      aiLastPrompt = String(promptText || '').trim();
+      if (!aiLastPrompt) return;
+      const before = grabTrialState();
+
+      // Local price/stock guardrail runs immediately before any network round-trip
+      const priceGuard = /(?:দাম|টাকা|৳|\btk\b|\btaka\b|\bprice\b|\bdiscount\b|ছাড়|\bstock\b|স্টক|delivery\s*charge|ডেলিভারি\s*চার্জ|চার্জ|[0-9০-৯]+\s*(?:টাকা|৳|tk|taka|%))/i;
+      if (priceGuard.test(aiLastPrompt)) {
+        aiFeedback = { kind: 'warn', text: 'দাম, stock, delivery charge বা টাকার সংখ্যা AI বদলায় না। এগুলো আপনি নিজে ঠিক করবেন।' };
+        render();
+        return;
+      }
+
+      if (isEmbedded()) {
+        clearTimeout(aiFallbackTimer);
+        aiBusy = true;
+        aiPendingReqId = 'ai_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        aiPendingBefore = before;
+        aiFeedback = { kind: 'info', text: 'Gemini AI আপনার নির্দেশ অনুযায়ী দোকান সাজাচ্ছে...' };
+        render();
+        notifyParent('ai-command', {
+          requestId: aiPendingReqId,
+          prompt: aiLastPrompt,
+          target_spot: aiTarget ? (aiTarget.kind || aiTarget.name || '') : '',
+          step: state.screen === 'wizard' ? `step_${state.step}` : 'editor',
+          business_name: state.storeName || '',
+          business_type: state.business || '',
+          current_design: {
+            storeName: state.storeName,
+            business: state.business,
+            theme: state.theme,
+            palette: state.palette,
+            font: state.font,
+            fontSize: state.fontSize === 'normal' ? 'medium' : state.fontSize,
+            tone: state.tone,
+            copy: state.copy || {},
+            layout: state.layout,
+            styleTokens: state.styleTokens || {},
+            sections: state.sections.map(s => ({ type: s.type, visible: !!s.visible }))
+          }
+        });
+        aiFallbackTimer = setTimeout(() => {
+          if (!aiBusy) return;
+          aiBusy = false;
+          aiPendingReqId = '';
+          runLocalAiFallback(aiLastPrompt, aiPendingBefore);
+          aiPendingBefore = null;
+        }, 12000);
+        return;
+      }
+
+      runLocalAiFallback(aiLastPrompt, before);
     }
 
     function renderAiBar() {
@@ -2296,18 +2440,18 @@
           ${aiTarget ? `<span class="wiz-ai-target">${esc(aiTarget.name)} <button type="button" class="btn ghost sm" style="min-height:22px;padding:0 4px;font-size:11px" data-ai-clear-target aria-label="পুরো দোকানে ফিরুন">×</button></span>` : '<span class="tiny muted">Preview-তে যেকোনো অংশে click করলেও ✦ পাবেন</span>'}
         </div>
         <div class="wiz-ai-input-row">
-          <input class="inp" id="ai-prompt-input" type="text" placeholder="যেমন: button সবুজ আর গোল করো, Focus theme দাও..." value="${esc(aiLastPrompt)}" aria-label="AI নির্দেশ লিখুন">
-          <button type="button" class="btn pri sm" data-ai-submit>প্রয়োগ করুন</button>
+          <input class="inp" id="ai-prompt-input" type="text" placeholder="যেমন: button সবুজ আর গোল করো, Focus theme দাও..." value="${esc(aiLastPrompt)}" aria-label="AI নির্দেশ লিখুন" ${aiBusy ? 'disabled' : ''}>
+          <button type="button" class="btn pri sm" data-ai-submit ${aiBusy ? 'disabled' : ''}>${aiBusy ? 'সাজাচ্ছে...' : 'প্রয়োগ করুন'}</button>
         </div>
         <div class="wiz-ai-chips" aria-label="তৈরি সাজেশন">
-          ${chips.slice(0, 3).map(c => `<button type="button" class="wiz-ai-chip" data-ai-chip="${esc(c)}">${esc(c)}</button>`).join('')}
+          ${chips.slice(0, 3).map(c => `<button type="button" class="wiz-ai-chip" data-ai-chip="${esc(c)}" ${aiBusy ? 'disabled' : ''}>${esc(c)}</button>`).join('')}
         </div>
         ${aiFeedback ? `<div class="wiz-ai-feedback ${aiFeedback.kind === 'warn' ? 'warn' : aiFeedback.kind === 'info' ? 'info' : ''}" role="status" aria-live="polite">
           <span>${esc(aiFeedback.text)}</span>
           ${aiFeedback.kind === 'trial' ? `<div class="row" style="gap:6px">
             <button type="button" class="btn pri sm" data-ai-decide="yes">${icon('check',13)} নেবো</button>
             <button type="button" class="btn sec sm" data-ai-decide="no">নেবো না</button>
-          </div>` : `<button type="button" class="btn ghost sm" data-ai-dismiss>বন্ধ</button>`}
+          </div>` : (!aiBusy ? `<button type="button" class="btn ghost sm" data-ai-dismiss>বন্ধ</button>` : '')}
         </div>` : ''}
       </section>`;
     }
@@ -2315,10 +2459,24 @@
     const dynamicStyleTag = document.head.appendChild(document.createElement('style'));
     function paintCustomStyles() {
       const scope = ':is([data-preview-host], .customer-shell)';
+      const tokenRules = [];
+      const tk = state.styleTokens && typeof state.styleTokens === 'object' ? state.styleTokens : {};
+      if (tk.header_bg) tokenRules.push(`${scope} .store-ui .store-header{background:${tk.header_bg}!important}`);
+      if (tk.header_text) tokenRules.push(`${scope} .store-ui .store-header, ${scope} .store-ui .store-header .store-logo, ${scope} .store-ui .store-header .store-nav button{color:${tk.header_text}!important}`);
+      if (tk.button_bg || tk.button_text || tk.button_radius) {
+        const parts = [];
+        if (tk.button_bg) parts.push(`background:${tk.button_bg}!important;border-color:${tk.button_bg}!important`);
+        if (tk.button_text) parts.push(`color:${tk.button_text}!important`);
+        if (tk.button_radius) parts.push(`border-radius:${tk.button_radius}!important`);
+        tokenRules.push(`${scope} .store-ui .store-btn{${parts.join(';')}}`);
+      }
+      if (tk.card_radius) tokenRules.push(`${scope} .store-ui .store-product, ${scope} .store-ui .store-product-image img{border-radius:${tk.card_radius}!important}`);
+      if (tk.headline_scale) tokenRules.push(`${scope} .store-ui .store-hero h1{font-size:calc(var(--fs-6) * ${tk.headline_scale})!important}`);
+      if (tk.text_align) tokenRules.push(`${scope} .store-ui .store-hero-copy, ${scope} .store-ui .store-hero h1{text-align:${tk.text_align}!important}`);
       const selHighlight = (aiTarget && ['wizard', 'editor'].includes(state.screen))
         ? aiTarget.sel.split(', ').map(x => `[data-preview-host="${state.screen}"] .store-ui ${x}`).join(',') + '{outline:2.5px solid #2563eb;outline-offset:2px}'
         : '';
-      dynamicStyleTag.textContent = Object.entries(state.styles).map(([sel, css]) => {
+      dynamicStyleTag.textContent = tokenRules.join('') + Object.entries(state.styles).map(([sel, css]) => {
         const targetSel = sel ? sel.split(', ').map(x => `${scope} .store-ui ${x}`).join(',') : `${scope} .store-ui`;
         return `${targetSel}{${Object.entries(css).map(([k, v]) => `${k}:${v}!important`).join(';')}}`;
       }).join('') + selHighlight;
@@ -3029,6 +3187,10 @@
         else if (s6 === 'page') { state.page = id; state.editor.block = ''; }
         else if (s6 === 'add') {
           const name = document.getElementById('new-page')?.value.trim();
+          if (isEmbedded()) {
+            notifyParent('open-new-page', { name: name || '' });
+            return;
+          }
           if (!name) { toast('আগে পাতার নাম লিখুন'); return; }
           pushHistory();
           const page = { id:'p' + Date.now(), name, text:'' };
@@ -3372,7 +3534,7 @@
     let hostHydrated = false, designHydrated = false;
     const isEmbedded = () => window.parent && window.parent !== window;
     function designSnapshot() {
-      const keys = ['theme','palette','customColors','font','fontSize','layout','tone','business','description','flow','sections','copy','styles','icons','hidden','pages','categories','footerText','categoryTitle','productTitle','reviewTitle','aboutTitle','contactTitle','contactEmail','heroImage','setup','storeName','link','colorHistory','approved','aiVersion','generation','view'];
+      const keys = ['theme','palette','customColors','font','fontSize','layout','tone','business','description','flow','sections','copy','styles','styleTokens','icons','hidden','pages','categories','footerText','categoryTitle','productTitle','reviewTitle','aboutTitle','contactTitle','contactEmail','heroImage','setup','storeName','link','colorHistory','approved','aiVersion','generation','view'];
       const design = {};
       keys.forEach(k => { design[k] = state[k]; });
       return design;
@@ -3390,7 +3552,7 @@
       hostHydrated = true;
       if (payload.design && typeof payload.design === 'object' && !designHydrated) {
         designHydrated = true;
-        const keys = ['theme','palette','customColors','font','fontSize','layout','tone','business','description','flow','sections','copy','styles','icons','hidden','pages','categories','footerText','categoryTitle','productTitle','reviewTitle','aboutTitle','contactTitle','contactEmail','heroImage','setup','colorHistory','approved','aiVersion','generation','view'];
+        const keys = ['theme','palette','customColors','font','fontSize','layout','tone','business','description','flow','sections','copy','styles','styleTokens','icons','hidden','pages','categories','footerText','categoryTitle','productTitle','reviewTitle','aboutTitle','contactTitle','contactEmail','heroImage','setup','colorHistory','approved','aiVersion','generation','view'];
         keys.forEach(k => { if (payload.design[k] !== undefined && payload.design[k] !== null) state[k] = payload.design[k]; });
         if (!Array.isArray(state.sections) || !state.sections.length) state.sections = initialSections();
         if (!state.copy || typeof state.copy !== 'object') state.copy = generatedCopy(0);
@@ -3453,6 +3615,30 @@
       }
       if (msg.type === 'scalenow:publish') {
         notifyParent('publish-store', publishPayload());
+      }
+      if (msg.type === 'scalenow:ai-result') {
+        if (aiPendingReqId && msg.requestId && msg.requestId !== aiPendingReqId) return;
+        clearTimeout(aiFallbackTimer);
+        aiBusy = false;
+        aiPendingReqId = '';
+        const beforeSnap = aiPendingBefore || grabTrialState();
+        aiPendingBefore = null;
+        const res = (msg.result && typeof msg.result === 'object') ? msg.result : msg;
+        if (res.blocked) {
+          aiFeedback = { kind: 'warn', text: res.summary || 'দাম, stock বা delivery charge AI বদলায় না।' };
+          render();
+          return;
+        }
+        const applied = res.ok && applyAiMutations(res.mutations || {});
+        if (applied) {
+          aiTrial = beforeSnap;
+          const badge = res.source === 'gemini' ? 'Gemini AI: ' : '';
+          aiFeedback = { kind: 'trial', text: `${badge}${res.summary || 'Preview দেখুন, পরিবর্তন প্রয়োগ হয়েছে।'}` };
+          render();
+          requestAnimationFrame(() => document.getElementById('ai-prompt-input')?.focus());
+        } else {
+          runLocalAiFallback(aiLastPrompt, beforeSnap);
+        }
       }
     });
 

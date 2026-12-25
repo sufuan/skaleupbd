@@ -247,7 +247,7 @@ class StorefrontPublicController extends Controller
             return $this->unavailable($sf);
         }
         $host = $this->svc->normalizeHost($request->getHost());
-        $p = Product::where('business_id', $sf->business_id)->where('is_active', true)->find($product);
+        $p = $this->svc->catalogProductQuery($sf)->find($product);
         if (! $p) {
             // Same branded shop 404 as an unknown page slug - a bare
             // framework 404 on a live shop reads as if the shop is broken.

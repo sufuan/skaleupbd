@@ -20,6 +20,8 @@ class EnsureWooShippingZoneJob implements ShouldQueue
     use Queueable;
 
     public int $tries   = 2;
+    /** @var array<int, int> */
+    public array $backoff = [30, 120];
     public int $timeout = 60;
 
     public function __construct(public int $connectionId)
@@ -38,6 +40,14 @@ class EnsureWooShippingZoneJob implements ShouldQueue
         Log::info('integration.woo.shipping_zone.checked', [
             'connection_id' => $this->connectionId,
             'result'        => $result,
+        ]);
+    }
+
+    public function failed(\Throwable $e): void
+    {
+        Log::error('EnsureWooShippingZoneJob failed permanently', [
+            'connection_id' => $this->connectionId,
+            'error' => $e->getMessage(),
         ]);
     }
 }

@@ -113,7 +113,7 @@ Route::get('/privacy-policy', fn () => Inertia::render('PrivacyPolicy'))->name('
 // host (ResolveStorefrontHost attaches the storefront); on the platform
 // host they 404 in the controller.
 Route::get('/p/{product}', [\App\Http\Controllers\StorefrontPublicController::class, 'product'])->whereNumber('product')->name('sf.product');
-Route::post('/order', [\App\Http\Controllers\StorefrontPublicController::class, 'order'])->name('sf.order');
+Route::post('/order', [\App\Http\Controllers\StorefrontPublicController::class, 'order'])->middleware('throttle:30,1')->name('sf.order');
 Route::get('/order-success/{invoice}', [\App\Http\Controllers\StorefrontPublicController::class, 'success'])->name('sf.success');
 Route::get('/report', [\App\Http\Controllers\StorefrontPublicController::class, 'reportForm'])->name('sf.report');
 Route::post('/report', [\App\Http\Controllers\StorefrontPublicController::class, 'reportStore'])->middleware('throttle:5,1')->name('sf.report.store');
@@ -709,9 +709,21 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/storefront/wizard/publish', [\App\Http\Controllers\StorefrontController::class, 'wizardPublish'])->name('storefront.wizard.publish');
     Route::get('/storefront/published', [\App\Http\Controllers\StorefrontController::class, 'wizardDone'])->name('storefront.published');
     Route::post('/storefront/logo', [\App\Http\Controllers\StorefrontController::class, 'uploadLogo'])->name('storefront.logo');
-    // My Pages + editor
+    // Gemini-powered "Ask Scalenow Bd" header assistant
+    Route::post('/assistant/ask', [\App\Http\Controllers\AssistantController::class, 'ask'])->middleware('throttle:20,1')->name('assistant.ask');
+    // Storefront Products catalog (auto-synced from Inventory, grouped by category)
+    Route::get('/storefront/products', [\App\Http\Controllers\StorefrontController::class, 'products'])->name('storefront.products');
+    Route::post('/storefront/products/mode', [\App\Http\Controllers\StorefrontController::class, 'updateCatalogMode'])->name('storefront.products.mode');
+    Route::post('/storefront/products/toggle', [\App\Http\Controllers\StorefrontController::class, 'toggleProductVisibility'])->name('storefront.products.toggle');
+    Route::post('/storefront/products/featured', [\App\Http\Controllers\StorefrontController::class, 'toggleProductFeatured'])->name('storefront.products.featured');
+    Route::post('/storefront/products/bulk', [\App\Http\Controllers\StorefrontController::class, 'bulkProductVisibility'])->name('storefront.products.bulk');
+    Route::post('/storefront/products/category', [\App\Http\Controllers\StorefrontController::class, 'updateProductCategory'])->name('storefront.products.category');
+    // Storefront Gemini AI builder command (7-step wizard & page editor)
+    Route::post('/storefront/ai/command', [\App\Http\Controllers\StorefrontAiController::class, 'command'])->middleware('throttle:30,1')->name('storefront.ai.command');
+    // Unified Pages & Store Editor
     Route::get('/storefront/pages', [\App\Http\Controllers\StorefrontController::class, 'pages'])->name('storefront.pages');
     Route::post('/storefront/pages', [\App\Http\Controllers\StorefrontController::class, 'createPage'])->name('storefront.pages.create');
+    Route::patch('/storefront/pages/{page}/meta', [\App\Http\Controllers\StorefrontController::class, 'updatePageMeta'])->whereNumber('page')->name('storefront.pages.meta');
     Route::get('/storefront/pages/{page}/edit', [\App\Http\Controllers\StorefrontController::class, 'editPage'])->whereNumber('page')->name('storefront.pages.edit');
     Route::get('/storefront/pages/{page}/preview', [\App\Http\Controllers\StorefrontController::class, 'previewPage'])->whereNumber('page')->name('storefront.pages.preview');
     Route::post('/storefront/pages/{page}/draft', [\App\Http\Controllers\StorefrontController::class, 'saveDraft'])->whereNumber('page')->name('storefront.pages.draft');
@@ -727,25 +739,25 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/storefront/setup', [\App\Http\Controllers\StorefrontController::class, 'setup'])->name('storefront.setup');
     Route::get('/storefront/connect', [\App\Http\Controllers\StorefrontController::class, 'connect'])->name('storefront.connect');
     Route::post('/storefront/connect/key', [\App\Http\Controllers\StorefrontController::class, 'connectKey'])->name('storefront.connect.key');
-    Route::post('/storefront/connect/webhook', [\App\Http\Controllers\StorefrontController::class, 'connectWebhook'])->name('storefront.connect.webhook');
-    Route::post('/storefront/connect/test-order', [\App\Http\Controllers\StorefrontController::class, 'connectTestOrder'])->name('storefront.connect.test');
+    Route::post('/storefront/connect/webhook', [\App\Http\Controllers\StorefrontController::class, 'connectWebhook'])->middleware('throttle:60,1')->name('storefront.connect.webhook');
+    Route::post('/storefront/connect/test-order', [\App\Http\Controllers\StorefrontController::class, 'connectTestOrder'])->middleware('throttle:20,1')->name('storefront.connect.test');
     // Website integrations (WooCommerce + custom site): JSON endpoints
     // backing the Connect page sections. The business always comes from
     // the logged-in seller's session, never from the request.
     Route::get('/storefront/integrations/keys', [\App\Http\Controllers\Integrations\ApiKeyController::class, 'index'])->name('integrations.api-keys.index');
-    Route::post('/storefront/integrations/keys', [\App\Http\Controllers\Integrations\ApiKeyController::class, 'store'])->name('integrations.api-keys.store');
-    Route::delete('/storefront/integrations/keys/{id}', [\App\Http\Controllers\Integrations\ApiKeyController::class, 'revoke'])->whereNumber('id')->name('integrations.api-keys.destroy');
-    Route::get('/storefront/integrations/webhook', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'show'])->name('integrations.webhook-settings.show');
-    Route::put('/storefront/integrations/webhook', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'save'])->name('integrations.webhook-settings.update');
-    Route::post('/storefront/integrations/webhook/test', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'test'])->name('integrations.webhook-settings.test');
-    Route::post('/storefront/integrations/webhook/secret', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'rotateSecret'])->name('integrations.webhook-settings.secret');
-    Route::post('/storefront/integrations/webhook/enable', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'enable'])->name('integrations.webhook-settings.enable');
-    Route::post('/storefront/integrations/webhook/disable', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'disable'])->name('integrations.webhook-settings.disable');
-    Route::get('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'show'])->name('integrations.woo.show');
-    Route::get('/storefront/integrations/woo/events', [\App\Http\Controllers\Integrations\WooConnectController::class, 'events'])->name('integrations.woo.events');
-    Route::post('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'store'])->name('integrations.woo.store');
-    Route::post('/storefront/integrations/woo/auth-start', [\App\Http\Controllers\Integrations\WooConnectController::class, 'authStart'])->name('integrations.woo.auth-start');
-    Route::post('/storefront/integrations/woo/import-history', [\App\Http\Controllers\Integrations\WooConnectController::class, 'importHistory'])->name('integrations.woo.import-history');
+    Route::post('/storefront/integrations/keys', [\App\Http\Controllers\Integrations\ApiKeyController::class, 'store'])->middleware('throttle:30,1')->name('integrations.api-keys.store');
+    Route::delete('/storefront/integrations/keys/{id}', [\App\Http\Controllers\Integrations\ApiKeyController::class, 'revoke'])->whereNumber('id')->middleware('throttle:30,1')->name('integrations.api-keys.destroy');
+    Route::get('/storefront/integrations/webhook', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'show'])->middleware('throttle:60,1')->name('integrations.webhook-settings.show');
+    Route::put('/storefront/integrations/webhook', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'save'])->middleware('throttle:60,1')->name('integrations.webhook-settings.update');
+    Route::post('/storefront/integrations/webhook/test', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'test'])->middleware('throttle:30,1')->name('integrations.webhook-settings.test');
+    Route::post('/storefront/integrations/webhook/secret', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'rotateSecret'])->middleware('throttle:20,1')->name('integrations.webhook-settings.secret');
+    Route::post('/storefront/integrations/webhook/enable', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'enable'])->middleware('throttle:30,1')->name('integrations.webhook-settings.enable');
+    Route::post('/storefront/integrations/webhook/disable', [\App\Http\Controllers\Integrations\WebhookSettingsController::class, 'disable'])->middleware('throttle:30,1')->name('integrations.webhook-settings.disable');
+    Route::get('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'show'])->middleware('throttle:60,1')->name('integrations.woo.show');
+    Route::get('/storefront/integrations/woo/events', [\App\Http\Controllers\Integrations\WooConnectController::class, 'events'])->middleware('throttle:60,1')->name('integrations.woo.events');
+    Route::post('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'store'])->middleware('throttle:20,1')->name('integrations.woo.store');
+    Route::post('/storefront/integrations/woo/auth-start', [\App\Http\Controllers\Integrations\WooConnectController::class, 'authStart'])->middleware('throttle:20,1')->name('integrations.woo.auth-start');
+    Route::post('/storefront/integrations/woo/import-history', [\App\Http\Controllers\Integrations\WooConnectController::class, 'importHistory'])->middleware('throttle:10,1')->name('integrations.woo.import-history');
     Route::delete('/storefront/integrations/woo', [\App\Http\Controllers\Integrations\WooConnectController::class, 'destroy'])->name('integrations.woo.destroy');
     Route::get('/storefront/integrations/woo/status-map', [\App\Http\Controllers\Integrations\WooStatusMapController::class, 'show'])->name('integrations.woo.status-map.show');
     Route::put('/storefront/integrations/woo/status-map', [\App\Http\Controllers\Integrations\WooStatusMapController::class, 'update'])->name('integrations.woo.status-map.update');
@@ -836,8 +848,8 @@ Route::post('/api/external/v1/stock/check', [\App\Http\Controllers\Integrations\
 // WooCommerce webhook receiver: always answers 200 after storing the
 // raw event; HMAC is verified inside the controller. The URL shape is
 // the one WooCommerceConnectService registers on the seller's site.
-Route::post('/api/webhooks/woo/{token}/{type}/{event}', [\App\Http\Controllers\Integrations\WooWebhookController::class, 'receive'])->name('api.webhooks.woocommerce');
-Route::post('/api/webhooks/woo-auth', [\App\Http\Controllers\Integrations\WooAuthCallbackController::class, 'receive'])->name('api.webhooks.woo-auth');
+Route::post('/api/webhooks/woo/{token}/{type}/{event}', [\App\Http\Controllers\Integrations\WooWebhookController::class, 'receive'])->middleware('throttle:120,1')->name('api.webhooks.woocommerce');
+Route::post('/api/webhooks/woo-auth', [\App\Http\Controllers\Integrations\WooAuthCallbackController::class, 'receive'])->middleware('throttle:60,1')->name('api.webhooks.woo-auth');
 Route::get('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'verify'])->middleware('throttle:webhooks-meta')->name('api.webhooks.meta.verify');
 Route::post('/api/webhooks/meta', [\App\Http\Controllers\MetaWebhookController::class, 'receive'])->middleware('throttle:webhooks-meta')->name('api.webhooks.meta');
 // Meta Platform Compliance Callbacks (signed_request HMAC-SHA256 verified fail-closed) + public status page.

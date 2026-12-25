@@ -9,7 +9,7 @@ Schedule::command('ai:process-pending')->everyMinute()->withoutOverlapping(5);
 Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=2')->everyMinute()->withoutOverlapping();
 Schedule::command('workinbox:run')->everyFiveMinutes();
 Schedule::command('pricing:expire-cycles')->daily();
-Schedule::command('storefront:lapse-sweep')->daily();
+Schedule::command('storefront:lapse-sweep')->daily()->withoutOverlapping(10);
 Schedule::command('orders:auto-archive')->daily()->withoutOverlapping();
 Schedule::command('growth:rollup')->everyFifteenMinutes();
 Schedule::command('growth:tasks')->hourly();

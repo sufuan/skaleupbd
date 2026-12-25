@@ -693,10 +693,191 @@ class StorefrontController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'min:2', 'max:60'],
             'template' => ['required', 'string', 'in:'.implode(',', StorefrontService::TEMPLATES)],
+            'slug' => ['nullable', 'string', 'max:60'],
+            'page_type' => ['nullable', 'string', 'in:landing,standard,products'],
         ]);
-        $page = $this->svc->createPage($sf, trim($data['name']), $data['template']);
+        $page = $this->svc->createPage(
+            $sf,
+            trim($data['name']),
+            $data['template'],
+            isset($data['slug']) && trim((string) $data['slug']) !== '' ? trim((string) $data['slug']) : null,
+            (string) ($data['page_type'] ?? 'landing'),
+        );
 
         return redirect('/storefront/pages/'.$page->id.'/edit')->with('success', __('Page created as a draft. Edit it, then publish.'));
+    }
+
+    /** Rename a page and customize its URL slug (non-root pages). */
+    public function updatePageMeta(Request $request, int $page)
+    {
+        $p = $this->ownPage($request, $page);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'min:2', 'max:80'],
+            'slug' => ['nullable', 'string', 'max:60'],
+        ]);
+        $result = $this->svc->updatePageMeta(
+            $p->storefront,
+            $p,
+            trim($data['name']),
+            array_key_exists('slug', $data) && $data['slug'] !== null ? trim((string) $data['slug']) : null,
+        );
+        if (! $result['ok']) {
+            return back()->with('error', __($result['error']));
+        }
+        $this->svc->forgetHostCache($p->storefront);
+
+        return back()->with('success', __('Page name and URL updated.'));
+    }
+
+    // --------------------------------------------------------- storefront products
+
+    /** Dedicated Storefront Products catalog: auto-synced from Inventory, grouped by category. */
+    public function products(Request $request): Response
+    {
+        $sf = $this->sf($request);
+        $hasShowCol = \Illuminate\Support\Facades\Schema::hasColumn('products', 'show_on_storefront');
+        $hasFeatCol = \Illuminate\Support\Facades\Schema::hasColumn('products', 'featured');
+        $hasSortCol = \Illuminate\Support\Facades\Schema::hasColumn('products', 'storefront_sort');
+
+        $query = \App\Models\Product::where('business_id', $sf->business_id);
+        if ($hasFeatCol) {
+            $query->orderByDesc('featured');
+        }
+        if ($hasSortCol) {
+            $query->orderBy('storefront_sort');
+        }
+        $rows = $query->orderByDesc('id')->get();
+
+        $catMap = \App\Models\ProductCategory::where('business_id', $sf->business_id)
+            ->pluck('name', 'id');
+
+        $categories = $catMap->values()
+            ->map(fn ($c) => trim((string) $c))
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+
+        $mode = (string) (($sf->settings ?? [])['product_catalog_mode'] ?? 'all');
+        $products = $rows->map(fn (\App\Models\Product $p) => [
+            'id' => (int) $p->id,
+            'name' => (string) $p->name,
+            'sku' => (string) ($p->sku ?? ''),
+            'category' => trim((string) ($catMap[$p->category_id] ?? '')) ?: 'Uncategorized',
+            'price' => (float) $p->effectivePrice(),
+            'regular_price' => (float) $p->price,
+            'stock' => max(0, (int) $p->available()),
+            'image' => $p->imageUrl(),
+            'is_active' => (bool) $p->is_active,
+            'show_on_storefront' => $hasShowCol ? (bool) $p->show_on_storefront : true,
+            'featured' => $hasFeatCol ? (bool) $p->featured : false,
+            'storefront_sort' => $hasSortCol ? (int) $p->storefront_sort : 0,
+        ])->values()->all();
+
+        return Inertia::render('Storefront/Products', [
+            'sf' => $this->view($request, $sf),
+            'catalogMode' => $mode === 'selected' ? 'selected' : 'all',
+            'products' => $products,
+            'categories' => $categories,
+            'stats' => [
+                'total' => count($products),
+                'active' => collect($products)->where('is_active', true)->count(),
+                'visible' => $mode === 'selected'
+                    ? collect($products)->where('is_active', true)->where('show_on_storefront', true)->count()
+                    : collect($products)->where('is_active', true)->count(),
+                'featured' => collect($products)->where('featured', true)->count(),
+            ],
+        ]);
+    }
+
+    public function updateCatalogMode(Request $request)
+    {
+        $sf = $this->sf($request);
+        $data = $request->validate(['mode' => ['required', 'string', 'in:all,selected']]);
+        $settings = (array) ($sf->settings ?? []);
+        $settings['product_catalog_mode'] = $data['mode'];
+        $sf->settings = $settings;
+        $sf->save();
+        $this->svc->forgetHostCache($sf);
+
+        return back()->with('success', $data['mode'] === 'selected'
+            ? __('Storefront now shows only your selected products.')
+            : __('Storefront now auto-syncs all active inventory products.'));
+    }
+
+    public function toggleProductVisibility(Request $request)
+    {
+        $sf = $this->sf($request);
+        $data = $request->validate([
+            'product_id' => ['required', 'integer'],
+            'show' => ['required', 'boolean'],
+        ]);
+        $product = \App\Models\Product::where('business_id', $sf->business_id)->findOrFail((int) $data['product_id']);
+        $product->show_on_storefront = (bool) $data['show'];
+        $product->save();
+        $this->svc->forgetHostCache($sf);
+
+        return back()->with('success', $product->show_on_storefront
+            ? __('Product enabled on Storefront.')
+            : __('Product hidden from Storefront.'));
+    }
+
+    public function toggleProductFeatured(Request $request)
+    {
+        $sf = $this->sf($request);
+        $data = $request->validate([
+            'product_id' => ['required', 'integer'],
+            'featured' => ['required', 'boolean'],
+        ]);
+        $product = \App\Models\Product::where('business_id', $sf->business_id)->findOrFail((int) $data['product_id']);
+        $product->featured = (bool) $data['featured'];
+        $product->save();
+        $this->svc->forgetHostCache($sf);
+
+        return back()->with('success', $product->featured
+            ? __('Product marked as Featured on Storefront.')
+            : __('Product removed from Featured.'));
+    }
+
+    public function bulkProductVisibility(Request $request)
+    {
+        $sf = $this->sf($request);
+        $data = $request->validate([
+            'product_ids' => ['required', 'array', 'min:1'],
+            'product_ids.*' => ['integer'],
+            'show' => ['required', 'boolean'],
+        ]);
+        \App\Models\Product::where('business_id', $sf->business_id)
+            ->whereIn('id', $data['product_ids'])
+            ->update(['show_on_storefront' => (bool) $data['show']]);
+        $this->svc->forgetHostCache($sf);
+
+        return back()->with('success', __('Storefront product visibility updated.'));
+    }
+
+    public function updateProductCategory(Request $request)
+    {
+        $sf = $this->sf($request);
+        $data = $request->validate([
+            'product_id' => ['required', 'integer'],
+            'category' => ['nullable', 'string', 'max:80'],
+        ]);
+        $product = \App\Models\Product::where('business_id', $sf->business_id)->findOrFail((int) $data['product_id']);
+        $catName = trim((string) ($data['category'] ?? ''));
+        if ($catName === '' || strtolower($catName) === 'uncategorized') {
+            $product->category_id = null;
+        } else {
+            $cat = \App\Models\ProductCategory::firstOrCreate([
+                'business_id' => $sf->business_id,
+                'name' => $catName,
+            ]);
+            $product->category_id = $cat->id;
+        }
+        $product->save();
+        $this->svc->forgetHostCache($sf);
+
+        return back()->with('success', __('Product category updated.'));
     }
 
     private function ownPage(Request $request, int $page): \App\Models\StorefrontPage
@@ -799,6 +980,8 @@ class StorefrontController extends Controller
             ],
             'presetColors' => StorefrontService::PRESET_COLORS,
             'previewUrl' => '/storefront/pages/'.$p->id.'/preview',
+            'allPages' => $sf->pages()->orderBy('sort')->orderBy('id')->get()
+                ->map(fn ($item) => $this->pageView($sf, $item))->all(),
             'products' => $this->builderProducts($sf),
             'setup' => $this->builderSetup($sf),
         ]);

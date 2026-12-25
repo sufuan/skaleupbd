@@ -141,6 +141,41 @@ class StorefrontTheme
             }
         }
 
+        // Safe whitelisted AI visual tokens (never arbitrary CSS selectors)
+        $tokens = is_array($design['styleTokens'] ?? null) ? $design['styleTokens'] : [];
+        $headerBg = ! empty($tokens['header_bg']) ? self::hex((string) $tokens['header_bg'], '') : '';
+        $headerFg = ! empty($tokens['header_text']) ? self::hex((string) $tokens['header_text'], '') : '';
+        $btnBgToken = ! empty($tokens['button_bg']) ? self::hex((string) $tokens['button_bg'], '') : '';
+        $btnFgToken = ! empty($tokens['button_text']) ? self::hex((string) $tokens['button_text'], '') : '';
+        $btnRadius = in_array((string) ($tokens['button_radius'] ?? ''), ['0px', '6px', '10px', '14px', '999px'], true) ? (string) $tokens['button_radius'] : '';
+        $cardRadius = in_array((string) ($tokens['card_radius'] ?? ''), ['0px', '8px', '14px', '20px'], true) ? (string) $tokens['card_radius'] : '';
+        $headlineScale = in_array((string) ($tokens['headline_scale'] ?? ''), ['0.9', '1', '1.12', '1.25'], true) ? (string) $tokens['headline_scale'] : '';
+        $textAlign = in_array((string) ($tokens['text_align'] ?? ''), ['left', 'center', 'right'], true) ? (string) $tokens['text_align'] : '';
+
+        $extraStyle = '';
+        if ($headerBg !== '') {
+            $extraStyle .= ';--sf-header-bg:'.$headerBg;
+        }
+        if ($headerFg !== '') {
+            $extraStyle .= ';--sf-header-fg:'.$headerFg;
+        }
+        if ($btnBgToken !== '') {
+            $palette['button'] = $btnBgToken;
+            $btnInk = $btnFgToken !== '' ? $btnFgToken : (self::luminance($btnBgToken) > 0.45 ? '#111111' : '#ffffff');
+        }
+        if ($btnRadius !== '') {
+            $extraStyle .= ';--sf-btn-radius:'.$btnRadius;
+        }
+        if ($cardRadius !== '') {
+            $extraStyle .= ';--sf-card-radius:'.$cardRadius;
+        }
+        if ($headlineScale !== '') {
+            $extraStyle .= ';--sf-headline-scale:'.$headlineScale;
+        }
+        if ($textAlign !== '') {
+            $extraStyle .= ';--sf-text-align:'.$textAlign;
+        }
+
         return [
             'theme' => $theme,
             'classes' => 'sf-themed sf-theme-'.$theme
@@ -155,7 +190,8 @@ class StorefrontTheme
                 .';--store-btn-ink:'.$btnInk
                 .';--store-heading:'.$heading
                 .';--store-body:'.$font['body']
-                .';--store-scale:'.$scale,
+                .';--store-scale:'.$scale
+                .$extraStyle,
             'heroImage' => self::heroImage($design['heroImage'] ?? null),
             'sections' => $sections,
             'footerText' => trim(strip_tags((string) ($design['footerText'] ?? ''))),

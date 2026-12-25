@@ -13,18 +13,24 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700;800&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/storefront.css?v={{ filemtime(public_path('css/storefront.css')) }}">
-<style>:root{ {!! $sfTheme['style'] !!} }</style>
+<style>:root{ {!! $sfTheme['style'] !!} }
+.sf-header{background:var(--sf-header-bg, inherit);color:var(--sf-header-fg, inherit)}
+.sf-header a,.sf-header .sf-shopname,.sf-header .sf-shopsub{color:var(--sf-header-fg, inherit)}
+.sf-btn,button.sf-btn{border-radius:var(--sf-btn-radius, 10px)}
+.sf-card,.sf-pcard,.sf-offerbox{border-radius:var(--sf-card-radius, 12px)}
+.sf-hero h1{font-size:calc(2rem * var(--sf-headline-scale, 1));text-align:var(--sf-text-align, inherit)}
+</style>
 @if($brand['ga4'])
-<script async src="https://www.googletagmanager.com/gtag/js?id={{ $brand['ga4'] }}"></script>
-<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','{{ $brand['ga4'] }}');</script>
+<script async src="https://www.googletagmanager.com/gtag/js?id={{ urlencode($brand['ga4']) }}"></script>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config',@js($brand['ga4']));</script>
 @endif
 @if($brand['pixel'])
 <script>
 !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
-fbq('init','{{ $brand['pixel'] }}');
+fbq('init',@js($brand['pixel']));
 fbq('track','PageView',{},{eventID:window.sfEventId()});
 </script>
-<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id={{ $brand['pixel'] }}&ev=PageView&noscript=1"></noscript>
+<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id={{ urlencode($brand['pixel']) }}&ev=PageView&noscript=1"></noscript>
 @endif
 <script>
 // Event ids are needed by the order forms even when the shop has no

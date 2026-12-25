@@ -24,6 +24,7 @@ import {
 import { useMemo, useState } from 'react';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
+import { xsrf } from '@/lib/storefrontApi';
 import {
     STOREFRONT_CASES,
     buildCustomCodeSnippets,
@@ -33,11 +34,6 @@ import {
     validateCustomDomain,
     validateWooStoreUrl,
 } from '@/lib/storefrontOnboarding';
-
-function xsrf() {
-    const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
-    return m ? decodeURIComponent(m[1]) : '';
-}
 
 function CaseIllustration({ caseId }) {
     if (caseId === 'builder') {

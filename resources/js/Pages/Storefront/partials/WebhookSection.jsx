@@ -1,33 +1,8 @@
 import { AlertTriangle, Check, ChevronDown, Copy, KeyRound, Power, Send, Webhook, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createStorefrontApi } from '@/lib/storefrontApi';
 
-const BASE = '/storefront/integrations/webhook';
-
-function xsrf() {
-    const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
-    return m ? decodeURIComponent(m[1]) : '';
-}
-
-async function call(method, path, body) {
-    const res = await fetch(BASE + path, {
-        method,
-        credentials: 'same-origin',
-        headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-            'X-XSRF-TOKEN': xsrf(),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-    });
-    let json = {};
-    try {
-        json = await res.json();
-    } catch {
-        json = {};
-    }
-    return { ok: res.ok, status: res.status, json };
-}
+const call = createStorefrontApi('/storefront/integrations/webhook');
 
 function when(iso) {
     if (!iso) return null;
@@ -107,10 +82,11 @@ export default function WebhookSection({ t }) {
         let tries = 0;
         clearInterval(poll.current);
         poll.current = setInterval(async () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             tries += 1;
             await load();
             if (tries >= 10) clearInterval(poll.current);
-        }, 4000);
+        }, 6000);
     };
 
     const confirmNewSecret = async () => {

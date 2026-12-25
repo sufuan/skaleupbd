@@ -31,7 +31,7 @@
 @section('scripts')
 @if($purchaseEventId)
 <script>
-window.sfTrack('Purchase',{currency:'BDT',value:{{ (float) $order->grand_total }},content_ids:[@foreach($order->items as $i)'{{ $i->product_id }}'@if(!$loop->last),@endif @endforeach],content_type:'product',order_id:'{{ $order->invoice_no }}'}, '{{ $purchaseEventId }}');
+window.sfTrack('Purchase',{currency:'BDT',value:{{ (float) $order->grand_total }},content_ids:@js($order->items->pluck('product_id')->map(fn ($id) => (string) $id)->values()->all()),content_type:'product',order_id:@js($order->invoice_no)}, @js($purchaseEventId));
 </script>
 @endif
 @endsection

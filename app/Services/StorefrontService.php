@@ -306,7 +306,7 @@ class StorefrontService
         $html = strip_tags($html, '<p><br><strong><b><em><i><u><ul><ol><li><a><h3><h4>');
         $dom = new \DOMDocument();
         libxml_use_internal_errors(true);
-        $dom->loadHTML('<div>'.$html.'</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+        $dom->loadHTML('<?xml encoding="utf-8" ?><div>'.$html.'</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
         libxml_clear_errors();
         $xpath = new \DOMXPath($dom);
         foreach ($xpath->query('//@*') as $attr) {
@@ -756,10 +756,16 @@ class StorefrontService
     /** Keys of the owner's builder design we persist verbatim (sanitised).
      *  Products are deliberately NOT here: inventory is the live source. */
     public const DESIGN_KEYS = ['theme', 'palette', 'customColors', 'font', 'fontSize', 'layout',
-        'tone', 'business', 'description', 'flow', 'sections', 'copy', 'styles', 'icons', 'hidden',
-        'pages', 'categories', 'footerText', 'categoryTitle', 'productTitle', 'reviewTitle',
+        'tone', 'business', 'description', 'flow', 'sections', 'copy', 'styles', 'styleTokens', 'icons', 'hidden',
+        'pages', 'pageType', 'categories', 'footerText', 'categoryTitle', 'productTitle', 'reviewTitle',
         'aboutTitle', 'contactTitle', 'contactEmail', 'heroImage', 'setup', 'storeName', 'link',
         'colorHistory', 'approved', 'aiVersion', 'generation', 'view'];
+
+    /** System paths that a seller page slug must never shadow. */
+    public const RESERVED_PAGE_SLUGS = [
+        'report', 'order', 'order-success', 'checkout', 'cart', 'track', 'p', 'api', 'admin', 'login', 'register',
+        'dashboard', 'settings', 'build', 'storage', 'css', 'js', 'images', 'shop', 'up',
+    ];
 
     /** Sanitise the full builder design JSON: whitelisted keys, plain
      *  text, bounded sizes. A hero data-URL is kept only when small;
@@ -1016,19 +1022,38 @@ class StorefrontService
         return $this->sanitizePageBlocks(['version' => 2, 'blocks' => $out]);
     }
 
+    /** Query builder for products eligible to show on this shop's public storefront. */
+    public function catalogProductQuery(Storefront $sf): \Illuminate\Database\Eloquent\Builder
+    {
+        $q = \App\Models\Product::where('business_id', $sf->business_id)->where('is_active', true);
+        $mode = (string) (($sf->settings ?? [])['product_catalog_mode'] ?? 'all');
+        if ($mode === 'selected' && \Illuminate\Support\Facades\Schema::hasColumn('products', 'show_on_storefront')) {
+            $q->where('show_on_storefront', true);
+        }
+
+        return $q;
+    }
+
     /** Live products for a v2 products block: the listed own active
-     *  products, or all of the shop's active products when none listed. */
+     *  products, or the shop's storefront catalog when none listed. */
     public function pageProducts(Storefront $sf, array $props): array
     {
         $ids = collect((array) ($props['product_ids'] ?? []))->map(fn ($i) => (int) $i)->filter()->all();
-        $q = \App\Models\Product::where('business_id', $sf->business_id)->where('is_active', true);
+        $q = $this->catalogProductQuery($sf);
         if ($ids) {
             $found = $q->whereIn('id', $ids)->get()->keyBy('id');
 
             return collect($ids)->map(fn ($id) => $found->get($id))->filter()->values()->all();
         }
 
-        return $q->latest('id')->limit(24)->get()->all();
+        if (\Illuminate\Support\Facades\Schema::hasColumn('products', 'featured')) {
+            $q->orderByDesc('featured');
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('products', 'storefront_sort')) {
+            $q->orderBy('storefront_sort');
+        }
+
+        return $q->latest('id')->limit(36)->get()->all();
     }
 
     /** Darken a hex colour until white text on it passes WCAG AA (4.5:1). */
@@ -1160,15 +1185,12 @@ class StorefrontService
         if ($suspended && ! $admin) {
             $menu = ['overview'];
         } elseif ($hasStore) {
-            $menu = ['overview', ($admin || ! $created) ? 'wizard' : 'edit', 'pages', 'settings'];
+            $menu = $admin || ! $created
+                ? ['overview', 'products', 'pages', 'wizard', 'settings']
+                : ['overview', 'products', 'pages', 'settings'];
         } elseif ($mode === 'connect') {
             $menu = ['overview', 'wizard', 'connect'];
         } else {
-            // No store yet and no path chosen: the Overview child is
-            // the door to the wizard / path choice. Never return an
-            // empty menu for this state - the shell renders an empty
-            // children list as a toggle that opens onto nothing, and
-            // a new seller would have no sidebar path to the wizard.
             $menu = ['overview', 'wizard'];
         }
 
@@ -1303,32 +1325,83 @@ class StorefrontService
     // ------------------------------------------------------------ page lifecycle
 
     /** Create an extra page (name + template; slug is system-made). */
-    public function createPage(Storefront $sf, string $name, string $template, ?string $slugBase = null): \App\Models\StorefrontPage
+    public function sanitizePageSlug(?string $raw): string
     {
-        $template = in_array($template, self::TEMPLATES, true) ? $template : 'store';
+        $slug = \Illuminate\Support\Str::slug((string) $raw);
+        $slug = substr($slug, 0, 60);
+
+        return trim($slug, '-');
+    }
+
+    public function createPage(Storefront $sf, string $name, string $template, ?string $slugBase = null, string $pageType = 'landing'): \App\Models\StorefrontPage
+    {
+        $template = in_array($template, self::TEMPLATES, true) ? $template : 'noksha';
+        $pageType = in_array($pageType, ['landing', 'standard', 'products'], true) ? $pageType : 'landing';
         $brand = (string) (($sf->branding['display_name'] ?? '') ?: $name);
+        $rootDesign = is_array($sf->rootPage()?->draft_blocks['design'] ?? null)
+            ? $sf->rootPage()->draft_blocks['design']
+            : [];
+        $theme = in_array($template, StorefrontTheme::THEMES, true)
+            ? $template
+            : ($rootDesign['theme'] ?? 'noksha');
+
+        $pageDesign = $this->sanitizeBuilderDesign([
+            'theme' => $theme,
+            'palette' => $rootDesign['palette'] ?? 'plum',
+            'customColors' => $rootDesign['customColors'] ?? [],
+            'font' => $rootDesign['font'] ?? 'classic',
+            'fontSize' => $rootDesign['fontSize'] ?? 'medium',
+            'tone' => $rootDesign['tone'] ?? 'friendly',
+            'storeName' => $brand,
+            'pageType' => $pageType,
+            'copy' => [
+                'heroTitle' => $name,
+                'heroText' => $pageType === 'standard'
+                    ? $brand.' - '.$name
+                    : ($rootDesign['copy']['heroText'] ?? ($brand.' - সেরা মানের পণ্য ও দ্রুত হোম ডেলিভারি।')),
+                'offerTitle' => $pageType === 'landing' ? $name : '',
+                'aboutText' => $pageType === 'standard'
+                    ? ($brand.' সম্পর্কে বিস্তারিত তথ্য এবং যোগাযোগের বিবরণ এখানে লিখুন।')
+                    : ($rootDesign['copy']['aboutText'] ?? ''),
+            ],
+            'sections' => $pageType === 'standard'
+                ? [
+                    ['uid' => 'hero', 'type' => 'hero', 'visible' => true, 'config' => ['title' => $name]],
+                    ['uid' => 'about', 'type' => 'about', 'visible' => true, 'config' => ['title' => $name]],
+                    ['uid' => 'contact', 'type' => 'contact', 'visible' => true, 'config' => ['title' => 'যোগাযোগ']],
+                ]
+                : ($pageType === 'products'
+                    ? [
+                        ['uid' => 'hero', 'type' => 'hero', 'visible' => true, 'config' => ['title' => $name]],
+                        ['uid' => 'product', 'type' => 'product', 'visible' => true, 'config' => ['title' => $name]],
+                    ]
+                    : [
+                        ['uid' => 'hero', 'type' => 'hero', 'visible' => true, 'config' => ['title' => $name]],
+                        ['uid' => 'offer', 'type' => 'offer', 'visible' => true, 'config' => ['title' => $name]],
+                        ['uid' => 'product', 'type' => 'product', 'visible' => true, 'config' => ['title' => 'জনপ্রিয় পণ্য']],
+                        ['uid' => 'review', 'type' => 'review', 'visible' => true, 'config' => ['title' => 'কাস্টমার রিভিউ']],
+                    ]),
+        ]);
+
+        $blocks = $this->builderDesignToBlocks($pageDesign, $brand);
+
         $page = $sf->pages()->create([
             'business_id' => $sf->business_id,
             'name' => $name,
             'slug' => null,
             'template' => $template,
             'status' => 'draft',
-            'draft_blocks' => $this->templateBlocks($template, $brand),
+            'draft_blocks' => $blocks,
             'published_blocks' => null,
             'sort' => (int) $sf->pages()->max('sort') + 1,
         ]);
-        // System-made slug: from the name when it slugifies, else the
-        // page id; suffixed until unique inside this store. A duplicate
-        // passes its source page's slug as the base (about-us -> about-us-2).
-        $base = $slugBase !== null && $slugBase !== '' ? $slugBase : \Illuminate\Support\Str::slug($name);
-        if (strlen($base) < 3) {
+
+        $base = $this->sanitizePageSlug($slugBase !== null && $slugBase !== '' ? $slugBase : $name);
+        if (strlen($base) < 2) {
             $base = 'page-'.$page->id;
         }
         $candidate = $base;
-        // 'report' is the public shop's own /report route (the host
-        // middleware never dispatches it to a page), so a page with
-        // that exact slug could never be reached.
-        for ($i = 2; $candidate === 'report'
+        for ($i = 2; in_array($candidate, self::RESERVED_PAGE_SLUGS, true)
             || $sf->pages()->withTrashed()->where('slug', $candidate)->where('id', '!=', $page->id)->exists(); $i++) {
             $candidate = $base.'-'.$i;
         }
@@ -1336,6 +1409,34 @@ class StorefrontService
         $page->save();
 
         return $page;
+    }
+
+    /** Rename any page and optionally customize the URL slug for non-root pages. */
+    public function updatePageMeta(Storefront $sf, \App\Models\StorefrontPage $page, string $name, ?string $customSlug = null): array
+    {
+        $page->name = $this->cleanText($name, 80) ?: $page->name;
+
+        if (! $page->isRoot() && $customSlug !== null) {
+            $cleanSlug = $this->sanitizePageSlug($customSlug);
+            if (strlen($cleanSlug) < 2) {
+                return ['ok' => false, 'error' => 'URL slug must be at least 2 English letters or numbers (e.g. eid-offer).'];
+            }
+            if (in_array($cleanSlug, self::RESERVED_PAGE_SLUGS, true)) {
+                return ['ok' => false, 'error' => 'That URL path is reserved by the system. Please choose another slug.'];
+            }
+            $taken = $sf->pages()->withTrashed()
+                ->where('slug', $cleanSlug)
+                ->where('id', '!=', $page->id)
+                ->exists();
+            if ($taken) {
+                return ['ok' => false, 'error' => 'Another page in your store already uses this URL slug.'];
+            }
+            $page->slug = $cleanSlug;
+        }
+
+        $page->save();
+
+        return ['ok' => true, 'page' => $page];
     }
 
     /**

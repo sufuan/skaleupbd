@@ -36,6 +36,7 @@ final class PushWooStockJob implements ShouldQueue
 
     public int $tries = 5;
     public int $maxExceptions = 3;
+    public int $timeout = 60;
 
     /** Backoff in seconds: 1 min, 5 min, 30 min, 2 h, 12 h */
     public array $backoff = [60, 300, 1800, 7200, 43200];

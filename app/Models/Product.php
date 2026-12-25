@@ -11,7 +11,15 @@ class Product extends Model
 {
     protected $guarded = [];
 
-    protected $casts = ['offer_starts_at' => 'date', 'offer_ends_at' => 'date', 'gallery' => 'array', 'post_ids' => 'array'];
+    protected $casts = [
+        'offer_starts_at' => 'date',
+        'offer_ends_at' => 'date',
+        'gallery' => 'array',
+        'post_ids' => 'array',
+        'featured' => 'boolean',
+        'show_on_storefront' => 'boolean',
+        'storefront_sort' => 'integer',
+    ];
 
     /** True while a campaign price exists and its window is open today. */
     public function offerActive(): bool

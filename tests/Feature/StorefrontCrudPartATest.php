@@ -111,7 +111,7 @@ class StorefrontCrudPartATest extends TestCase
         $this->actingAs($user)->post('/storefront/pages', ['name' => 'Eid Offer', 'template' => 'offer']);
         $root = $sf->rootPage();
         $this->actingAs($user)->getJson('/storefront/state')->assertOk()
-            ->assertJson(['hasStore' => true, 'menu' => ['overview', 'edit', 'pages', 'settings'],
+            ->assertJson(['hasStore' => true, 'menu' => ['overview', 'products', 'pages', 'settings'],
                 'subdomain' => 'shop-'.$biz->id]);
         $this->actingAs($user)->get('/storefront')->assertOk()
             ->assertInertia(fn ($p) => $p->component('Storefront/Overview')

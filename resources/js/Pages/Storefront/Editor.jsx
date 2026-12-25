@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, Check, Clock, ExternalLink, Maximize2, Minimize2, Pause, Save, Send, X } from 'lucide-react';
+import { ArrowLeft, Check, Clock, ExternalLink, FilePlus2, Maximize2, Minimize2, Pause, Save, Send, X } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import StorefrontBuilderFrame, { CustomerShopModal } from '@/Components/Storefront/StorefrontBuilderFrame';
 import AppLayout from '@/Layouts/AppLayout';
@@ -12,6 +12,7 @@ function csrf() {
 export default function Editor({
     sf = {},
     page = {},
+    allPages = [],
     branding: brandingIn = {},
     presetColors = [],
     previewUrl = '',
@@ -21,11 +22,17 @@ export default function Editor({
     const safePage = Array.isArray(page) ? (page[0] || {}) : (page || {});
     const pageId = safePage.id || 1;
     const versions = Array.isArray(safePage.versions) ? safePage.versions : [];
+    const pageList = Array.isArray(allPages) ? allPages : [];
 
     const frameRef = useRef(null);
     const [saveState, setSaveState] = useState('saved'); // saved | saving | unsaved | error
     const [versionsOpen, setVersionsOpen] = useState(false);
     const [publishOpen, setPublishOpen] = useState(false);
+    const [newPageOpen, setNewPageOpen] = useState(false);
+    const [newPageName, setNewPageName] = useState('');
+    const [newPageSlug, setNewPageSlug] = useState('');
+    const [newPageType, setNewPageType] = useState('landing');
+    const [creatingPage, setCreatingPage] = useState(false);
     const [shopPreviewOpen, setShopPreviewOpen] = useState(false);
     const [publishing, setPublishing] = useState(false);
     const [fullScreen, setFullScreen] = useState(false);
@@ -95,6 +102,11 @@ export default function Editor({
     }, []);
 
     const handleBuilderEvent = useCallback((event, data) => {
+        if (event === 'open-new-page') {
+            if (data?.name) setNewPageName(String(data.name));
+            setNewPageOpen(true);
+            return;
+        }
         if (event === 'save-draft') {
             saveDraftToServer(data);
         }
@@ -146,20 +158,62 @@ export default function Editor({
         });
     };
 
+    const createNewPageFromEditor = (e) => {
+        e.preventDefault();
+        if (!newPageName.trim() || creatingPage) return;
+        setCreatingPage(true);
+        router.post('/storefront/pages', {
+            name: newPageName.trim(),
+            slug: newPageSlug.trim() || undefined,
+            page_type: newPageType,
+            template: safePage.template || 'shohoj',
+        }, {
+            onSuccess: () => {
+                setNewPageOpen(false);
+                setNewPageName('');
+                setNewPageSlug('');
+            },
+            onFinish: () => setCreatingPage(false),
+        });
+    };
+
     const pageStatus = String(safePage.status || 'live').toLowerCase();
     const statusLabel = pageStatus === 'live' ? t('Live') : pageStatus === 'paused' ? t('Paused') : t('Draft');
 
     return (
         <AppLayout>
-            <Head title={`${t('Edit')} — ${safePage.name || t('Home')}`} />
+            <Head title={`${t('Edit')} | ${safePage.name || t('Home')}`} />
 
             <div className={`sf-builder-page ${fullScreen ? 'is-fullscreen' : ''}`}>
                 <div className="sf-builder-topbar">
                     <div className="sf-builder-topbar-left">
                         <Link href="/storefront/pages" className="sn-btn sn-btn-ghost sn-btn-sm">
                             <ArrowLeft size={15} strokeWidth={2} aria-hidden="true" />
-                            <span>{t('My Pages')}</span>
+                            <span>{t('Pages & Editor')}</span>
                         </Link>
+                        {pageList.length > 0 && (
+                            <select
+                                className="sn-input !min-h-[34px] !py-1 !text-[12.5px] !w-auto max-w-[180px]"
+                                value={pageId}
+                                aria-label={t('Switch storefront page')}
+                                onChange={(e) => router.visit(`/storefront/pages/${e.target.value}/edit`)}
+                            >
+                                {pageList.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                        {p.isRoot ? `${p.name} (${t('Home')})` : p.name}
+                                    </option>
+                                ))}
+                            </select>
+                        )}
+                        <button
+                            type="button"
+                            className="sn-btn sn-btn-ghost sn-btn-sm"
+                            onClick={() => setNewPageOpen(true)}
+                            title={t('Create a new page')}
+                        >
+                            <FilePlus2 size={14} strokeWidth={2} aria-hidden="true" />
+                            <span>{t('New Page')}</span>
+                        </button>
                         <div className="sf-builder-title-group">
                             <div className="sf-builder-title-row">
                                 <h1 className="sf-builder-heading">{safePage.name || t('Home')}</h1>
@@ -245,9 +299,74 @@ export default function Editor({
                     hydration={hydration}
                     onEvent={handleBuilderEvent}
                     minHeight={fullScreen ? 'calc(100vh - 82px)' : 'calc(100vh - 152px)'}
-                    title={`${safePage.name || 'Page'} — ${t('Storefront Editor')}`}
+                    title={`${safePage.name || 'Page'} | ${t('Storefront Editor')}`}
                 />
             </div>
+
+            {newPageOpen && (
+                <div className="sf-modal-backdrop" role="presentation" onClick={() => setNewPageOpen(false)}>
+                    <div className="sf-dialog" role="dialog" aria-modal="true" aria-label={t('Create a new page')} onClick={(e) => e.stopPropagation()}>
+                        <div className="sf-dialog-head">
+                            <h2>{t('Create a new page')}</h2>
+                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setNewPageOpen(false)} aria-label={t('Close')}>
+                                <X size={16} strokeWidth={2} aria-hidden="true" />
+                            </button>
+                        </div>
+                        <form onSubmit={createNewPageFromEditor}>
+                            <div className="sf-dialog-body space-y-3">
+                                <div>
+                                    <label className="sf-lbl" htmlFor="ed-new-page-name">{t('Page name')}</label>
+                                    <input
+                                        id="ed-new-page-name"
+                                        className="sn-input"
+                                        value={newPageName}
+                                        onChange={(e) => setNewPageName(e.target.value)}
+                                        placeholder={t('e.g. Eid Special Offer')}
+                                        maxLength={100}
+                                        required
+                                    />
+                                </div>
+                                <div>
+                                    <label className="sf-lbl" htmlFor="ed-new-page-slug">{t('Custom URL slug (optional)')}</label>
+                                    <input
+                                        id="ed-new-page-slug"
+                                        className="sn-input font-mono text-xs"
+                                        dir="ltr"
+                                        value={newPageSlug}
+                                        onChange={(e) => setNewPageSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, '-'))}
+                                        placeholder="eid-special-offer"
+                                        maxLength={60}
+                                    />
+                                    <p className="sf-muted sf-sm mt-1" dir="ltr">
+                                        {sf.subdomainUrl ? `${sf.subdomainUrl}/${newPageSlug.replace(/^-+|-+$/g, '') || 'auto-url'}` : ''}
+                                    </p>
+                                </div>
+                                <div>
+                                    <label className="sf-lbl" htmlFor="ed-new-page-type">{t('Page type')}</label>
+                                    <select
+                                        id="ed-new-page-type"
+                                        className="sn-input"
+                                        value={newPageType}
+                                        onChange={(e) => setNewPageType(e.target.value)}
+                                    >
+                                        <option value="landing">{t('Landing / Offer Page')}</option>
+                                        <option value="standard">{t('Standard Info Page')}</option>
+                                        <option value="products">{t('Product Collection Page')}</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="sf-dialog-foot">
+                                <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setNewPageOpen(false)}>
+                                    {t('Cancel')}
+                                </button>
+                                <button type="submit" className="sn-btn sn-btn-primary" disabled={creatingPage || !newPageName.trim()}>
+                                    {creatingPage ? t('Creating...') : t('Create & Open Editor')}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
 
             {versionsOpen && (
                 <div className="sf-modal-backdrop" role="presentation" onClick={() => setVersionsOpen(false)}>

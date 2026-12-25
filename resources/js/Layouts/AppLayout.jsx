@@ -347,8 +347,70 @@ function NotificationsPanel({ close }) {
 
 function AskDrawer({ close }) {
     const [q, setQ] = useState('');
-    const [answer, setAnswer] = useState(null);
-    const topics = ASK_TOPICS.filter((x) => t(x.q).toLowerCase().includes(q.trim().toLowerCase()) || x.q.toLowerCase().includes(q.trim().toLowerCase()));
+    const [loading, setLoading] = useState(false);
+    const [messages, setMessages] = useState([]);
+
+    const askQuestion = async (rawText) => {
+        const question = String(rawText ?? q).trim();
+        if (!question || loading) return;
+        setQ('');
+        setMessages((prev) => [...prev, { role: 'user', text: question }]);
+        setLoading(true);
+        try {
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            const res = await fetch('/assistant/ask', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrf,
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({ question }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data?.answer) {
+                setMessages((prev) => [
+                    ...prev,
+                    {
+                        role: 'assistant',
+                        text: data.answer,
+                        links: Array.isArray(data.links) ? data.links : [],
+                        source: data.source || 'fallback',
+                    },
+                ]);
+            } else {
+                setMessages((prev) => [
+                    ...prev,
+                    {
+                        role: 'assistant',
+                        text: data?.message || t('Could not reach the assistant right now. Please try again in a moment.'),
+                        links: [],
+                        source: 'error',
+                    },
+                ]);
+            }
+        } catch {
+            setMessages((prev) => [
+                ...prev,
+                {
+                    role: 'assistant',
+                    text: t('Connection issue while contacting the assistant. Please try again.'),
+                    links: [],
+                    source: 'error',
+                },
+            ]);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const onSubmit = (e) => {
+        e.preventDefault();
+        askQuestion(q);
+    };
+
     return (
         <>
             <div className="overlay" style={{ padding: 0, background: 'rgba(24,10,38,.4)' }} onClick={close} />
@@ -359,33 +421,104 @@ function AskDrawer({ close }) {
                     </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
                         <div className="b">{t('Ask Scalenow Bd')}</div>
-                        <div className="sm mut">{t('Quick help, straight from your own settings')}</div>
+                        <div className="sm mut">{t('AI assistant powered by your live shop settings')}</div>
                     </div>
                     <button type="button" className="icon-btn" onClick={close} aria-label={t('Close')}>
                         <X size={18} strokeWidth={1.75} />
                     </button>
                 </div>
-                <div className="ask-body">
-                    <div className="b sm" style={{ marginBottom: 9 }}>{t('Common questions')}</div>
+                <div className="ask-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div>
-                        {topics.map((x) => (
-                            <button key={x.q} type="button" className="topic-chip" onClick={() => setAnswer(x)}>{t(x.q)}</button>
-                        ))}
-                        {topics.length === 0 && <span className="sm mut">{t('Nothing found for that search')}</span>}
+                        <div className="b sm" style={{ marginBottom: 8 }}>{t('Quick questions')}</div>
+                        <div>
+                            {ASK_TOPICS.map((x) => (
+                                <button
+                                    key={x.q}
+                                    type="button"
+                                    className="topic-chip"
+                                    disabled={loading}
+                                    onClick={() => askQuestion(t(x.q))}
+                                >
+                                    {t(x.q)}
+                                </button>
+                            ))}
+                        </div>
                     </div>
-                    {answer && (
-                        <div className="ask-answer" style={{ marginTop: 12 }}>
-                            <div className="b" style={{ marginBottom: 5 }}>{t(answer.q)}</div>
-                            {t(answer.a)}
-                            <div style={{ marginTop: 10 }}>
-                                <Link href={answer.href} className="btn pri" onClick={close}>{t(answer.link)}</Link>
+
+                    {messages.length === 0 ? (
+                        <div className="ask-answer" style={{ marginTop: 4 }}>
+                            <div className="b" style={{ marginBottom: 4 }}>{t('Ask anything about your shop')}</div>
+                            <div className="sm mut">
+                                {t('Ask about Orders, POS, Inventory, Storefront, Courier, Messenger/WhatsApp AI, or Points in Bangla or English.')}
                             </div>
+                        </div>
+                    ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            {messages.map((m, idx) => (
+                                <div
+                                    key={idx}
+                                    className={m.role === 'user' ? '' : 'ask-answer'}
+                                    style={m.role === 'user' ? {
+                                        alignSelf: 'flex-end',
+                                        maxWidth: '88%',
+                                        background: '#411550',
+                                        color: '#ffffff',
+                                        borderRadius: 12,
+                                        padding: '8px 12px',
+                                        fontSize: 13.5,
+                                        lineHeight: 1.45,
+                                    } : { marginTop: 0 }}
+                                >
+                                    <div style={{ whiteSpace: 'pre-line', fontSize: 13.5, lineHeight: 1.5 }}>{m.text}</div>
+                                    {m.role === 'assistant' && m.source === 'gemini' && (
+                                        <div className="sm mut" style={{ marginTop: 6, fontSize: 11 }}>
+                                            {t('Answered by Gemini AI')}
+                                        </div>
+                                    )}
+                                    {Array.isArray(m.links) && m.links.length > 0 && (
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                                            {m.links.map((lk) => (
+                                                <Link
+                                                    key={lk.href}
+                                                    href={lk.href}
+                                                    className="btn pri"
+                                                    style={{ fontSize: 12, padding: '6px 12px', minHeight: 32 }}
+                                                    onClick={close}
+                                                >
+                                                    {t(lk.label)}
+                                                </Link>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                            {loading && (
+                                <div className="ask-answer" style={{ marginTop: 0 }}>
+                                    <span className="sm mut">{t('Thinking with your shop data...')}</span>
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>
-                <div className="ask-foot">
-                    <input className="inp" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('Type a question…')} aria-label={t('Type a question…')} />
-                </div>
+                <form className="ask-foot" onSubmit={onSubmit} style={{ display: 'flex', gap: 8 }}>
+                    <input
+                        className="inp"
+                        style={{ flex: 1 }}
+                        value={q}
+                        onChange={(e) => setQ(e.target.value)}
+                        placeholder={t('Ask anything in Bangla or English...')}
+                        aria-label={t('Ask anything in Bangla or English...')}
+                        disabled={loading}
+                    />
+                    <button
+                        type="submit"
+                        className="btn pri"
+                        style={{ padding: '0 14px', minHeight: 38, flexShrink: 0 }}
+                        disabled={loading || !q.trim()}
+                    >
+                        {t('Send')}
+                    </button>
+                </form>
             </div>
         </>
     );

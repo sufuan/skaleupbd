@@ -15,34 +15,9 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getStorefrontErrorGuidance, validateWooStoreUrl } from '@/lib/storefrontOnboarding';
+import { createStorefrontApi } from '@/lib/storefrontApi';
 
-const BASE = '/storefront/integrations/woo';
-
-function xsrf() {
-    const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
-    return m ? decodeURIComponent(m[1]) : '';
-}
-
-async function call(method, path, body) {
-    const res = await fetch(BASE + path, {
-        method,
-        credentials: 'same-origin',
-        headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-            'X-XSRF-TOKEN': xsrf(),
-        },
-        body: body ? JSON.stringify(body) : undefined,
-    });
-    let json = {};
-    try {
-        json = await res.json();
-    } catch {
-        json = {};
-    }
-    return { ok: res.ok, status: res.status, json };
-}
+const call = createStorefrontApi('/storefront/integrations/woo');
 
 function when(iso) {
     if (!iso) return null;
@@ -96,8 +71,19 @@ export default function WooConnectSection({ t, onHistoryImported }) {
 
     useEffect(() => {
         if (data?.history_status !== 'queued' && data?.history_status !== 'running') return undefined;
-        const iv = setInterval(() => { load(); }, 8000);
-        return () => clearInterval(iv);
+        const tick = () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            load();
+        };
+        const iv = setInterval(tick, 15000);
+        const onVisible = () => {
+            if (!document.hidden) load();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            clearInterval(iv);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
     }, [data?.history_status, load]);
 
     const historyDoneNotified = useRef(false);
@@ -137,12 +123,15 @@ export default function WooConnectSection({ t, onHistoryImported }) {
         const r = await run(() => call('POST', '', { ...form, site_url: check.normalized }));
         if (!r) return;
         clearInterval(poll.current);
+        let tries = 0;
         poll.current = setInterval(async () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            tries += 1;
             const p = await load();
-            if (p.ok && (p.json.connection?.status ?? p.json.status) !== 'pending') {
+            if (tries >= 30 || (p.ok && (p.json.connection?.status ?? p.json.status) !== 'pending')) {
                 clearInterval(poll.current);
             }
-        }, 3000);
+        }, 6000);
     };
 
     // Production 1-click OAuth connect flow — preserved intact

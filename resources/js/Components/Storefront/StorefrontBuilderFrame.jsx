@@ -67,13 +67,49 @@ const StorefrontBuilderFrame = forwardRef(function StorefrontBuilderFrame(
     }));
 
     useEffect(() => {
-        const handleMessage = (e) => {
+        const handleMessage = async (e) => {
             const msg = e.data;
             if (!msg || typeof msg !== 'object' || msg.type !== 'scalenow:event') return;
             if (iframeRef.current && e.source !== iframeRef.current.contentWindow) return;
             if (msg.event === 'ready') {
                 readyRef.current = true;
                 sendHydration();
+            }
+            // Bridge live Gemini AI Storefront commands from the builder iframe to Laravel
+            if (msg.event === 'ai-command') {
+                const payload = msg.payload || {};
+                const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+                try {
+                    const res = await fetch('/storefront/ai/command', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                            Accept: 'application/json',
+                        },
+                        body: JSON.stringify({
+                            prompt: payload.prompt || '',
+                            target_spot: payload.target_spot || '',
+                            step: payload.step || 'editor',
+                            business_name: payload.business_name || '',
+                            business_type: payload.business_type || '',
+                            current_design: payload.current_design || {},
+                        }),
+                    });
+                    const json = await res.json().catch(() => ({}));
+                    iframeRef.current?.contentWindow?.postMessage({
+                        type: 'scalenow:ai-result',
+                        requestId: payload.requestId || null,
+                        result: res.ok ? json : { ok: false, summary: json.message || 'AI request failed.' },
+                    }, '*');
+                } catch {
+                    iframeRef.current?.contentWindow?.postMessage({
+                        type: 'scalenow:ai-result',
+                        requestId: payload.requestId || null,
+                        result: { ok: false, summary: 'Could not reach AI service.' },
+                    }, '*');
+                }
+                return;
             }
             if (typeof onEvent === 'function') {
                 onEvent(msg.event, msg.payload || {});

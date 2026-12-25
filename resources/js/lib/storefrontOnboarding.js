@@ -110,9 +110,10 @@ export function buildAdaptiveStorefrontMenu(mode = 'builder', serverMenu = null)
     if (Array.isArray(serverMenu) && serverMenu.length > 0) {
         const SF_LBL = {
             overview: ['Overview', '/storefront'],
+            products: ['Products', '/storefront/products'],
             wizard: ['Create Wizard', '/storefront/wizard'],
             edit: ['Edit Store', '/storefront/edit'],
-            pages: ['My Pages', '/storefront/pages'],
+            pages: ['Pages & Editor', '/storefront/pages'],
             settings: ['Store Settings', '/storefront/settings'],
             connect: ['Connect Website', '/storefront/connect'],
         };
@@ -122,7 +123,8 @@ export function buildAdaptiveStorefrontMenu(mode = 'builder', serverMenu = null)
     }
     return [
         { label: 'Overview', href: '/storefront' },
-        { label: 'My Pages', href: '/storefront/pages' },
+        { label: 'Products', href: '/storefront/products' },
+        { label: 'Pages & Editor', href: '/storefront/pages' },
         { label: 'Store Settings', href: '/storefront/settings' },
         { label: 'Connect Website', href: '/storefront/connect' },
     ];

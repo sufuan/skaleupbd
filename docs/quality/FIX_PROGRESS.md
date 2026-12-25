@@ -68,12 +68,20 @@ Resume rule: At the start of every session read `FIX_PROMPT.md`, `FIX_PROGRESS.m
 - [x] M7.3 Full Module 7 Messages & Chat end-to-end test suite (`tests/Feature/Module7MessagesTest.php`) covering chat flow, takeover, badges, zero-zernio, cross-tenant, and 3 contexts
 - [x] M7.4 Local Gate Module 7, tag `qa-module-7-done`, push, deploy to simulation, and verify live chat system end-to-end
 
-## Module 8: Settings, Security & Templates (Done — Local Gate Green; Deploying to Simulation)
+## Module 8: Settings, Security & Templates (Done — Local Gate Green; Simulation Deployed & Verified)
 - [x] M8.0 Tag `qa-module-8-before` and full codebase scan
 - [x] M8.1 Sync Admin & Seller sidebar Settings dropdowns (`RouteRegistry.php`, `AppLayout.jsx`), remove duplicate `Merchant Profile`, rename `Features & Menu` -> `Seller Menu Access`
 - [x] M8.2 Full shadcn/ui (`#411550`) redesign of Seller & Admin Settings (`Index.jsx`, `settings.css`, `PaymentGatewayForm.jsx`, `StaffRoles.jsx`, `AdminSellerMenusPanel.jsx`, `ZernioSettingsCard.jsx`, `PlatformDynamicSettings.jsx`) including full-width tabs, unified 4-tab Business & Merchant, and 4-channel Messaging workspace
 - [x] M8.3 Security & audit fixes: `Q4-005` (`SecurityHeaders`), Step 1.4, `Q2-008`, `Q4-010` + `OWNER_ENV_CHECKLIST.md`, `Q4-004` (`axios` 0 vulns), `Q4-003` (safe patch/minor Composer updates + `DEPENDENCY_UPDATE_NOTES.md`), `Q1-003`, `Q6-003`, `Q2-004` badges
 - [x] M8.4 `Module8SettingsSecurityTemplatesTest` (CRUD + Package -> Landing/Pricing/Register E2E + Security), Local Gate, tag `qa-module-8-done`, push, deploy & live-verify on simulation
+
+## Module 9: Storefront, WooCommerce & Gemini AI Integration (Done — Local Gate Green; Deploying to Simulation)
+- [x] M9.0 Tag `qa-module-9-before` and full Storefront backend/frontend/AI scan
+- [x] M9.1 New Storefront Products sub-menu (`/storefront/products`) auto-synced from Inventory with All vs Selected mode, per-product visibility, featured, bulk actions, and `ProductCategory` sync
+- [x] M9.2 Unified Pages & Store Editor (`/storefront/pages` + `Editor.jsx`) with Page Types, editable Custom URL slugs, reserved slug guard, and Editor topbar Page Switcher + New Page modal
+- [x] M9.3 Real Gemini AI Integration for Storefront (`POST /storefront/ai/command` + `styleTokens` -> `StorefrontTheme` CSS variables + live iframe bridge) AND Header `"Ask Scalenow Bd"` (`POST /assistant/ask` + `AskDrawer`)
+- [x] M9.4 Audit fixes: `Q5-003` mobile 390px wizard overlap, `Q4-002` route throttles, `Q4-008` UTF-8 sanitizer & Blade `@js()` escaping, `Q8-002` visibility-aware polling, `Q1-002` shared `storefrontApi.js`, `Q2-006` Woo jobs `failed()`/`$timeout`/`$backoff`, `Q2-007` `storefront:lapse-sweep` `withoutOverlapping`
+- [x] M9.5 `Module9StorefrontTest` + 27-file regression suite (188/188 pass), `ai:eval` (320/320), Local Gate `GATE_MODULE_9.md`, tag `qa-module-9-done`, push, deploy & live-verify on simulation
 
 ## Step 1: Security P0 and P1
 - [ ] 1.1 `Q4-001` / `Q8-004` SSRF in `InventoryController::storeRemoteImage` + audit all server-side fetches

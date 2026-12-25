@@ -279,4 +279,12 @@ final class WooReconciliationJob implements ShouldQueue
             ]);
         }
     }
+
+    public function failed(\Throwable $e): void
+    {
+        Log::error('WooReconciliationJob failed permanently', [
+            'connection_id' => $this->connectionId,
+            'error' => $e->getMessage(),
+        ]);
+    }
 }
