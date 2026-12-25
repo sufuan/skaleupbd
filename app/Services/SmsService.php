@@ -122,11 +122,14 @@ class SmsService
      * a concurrent send's just-committed log row is always counted
      * (Hunt Z1-2); the preview keeps the plain snapshot read.
      */
-    public function marketingSkipReason(int $biz, string $phone, bool $locked = false): ?string
+    public function marketingSkipReason(int $biz, string $phone, bool $locked = false, ?int $excludeCampaignId = null): ?string
     {
         $phone = PhoneNormalizer::normalize($phone);
         if ($this->onDoNotSend($biz, $phone)) {
             return 'dnd';
+        }
+        if (app(\App\Services\Sms\SmsControlGroupService::class)->isHeld($biz, $phone, $excludeCampaignId)) {
+            return 'control';
         }
         [$today, $week] = $locked ? $this->marketingSentCountsLocked($biz, $phone) : $this->marketingSentCounts($biz, $phone);
         if ($today >= (int) $this->setting($biz, 'cap_day', 1) || $week >= (int) $this->setting($biz, 'cap_week', 3)) {

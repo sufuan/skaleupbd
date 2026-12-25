@@ -1150,32 +1150,33 @@ class OrderService
             // shipping/delivery move twice.
             $order->logHistory($from, $to, $actor, $reason);
 
-            if ($to === 'Shipped' || $to === 'Delivered') {
-                $orderIdForSms = (int) $order->id;
-                $bizIdForSms = (int) $order->business_id;
-                $toForSms = $to;
-                DB::afterCommit(function () use ($orderIdForSms, $bizIdForSms, $toForSms) {
-                    try {
-                        $freshOrder = Order::find($orderIdForSms);
-                        if (! $freshOrder || $freshOrder->status !== $toForSms) {
-                            return;
-                        }
+            $orderIdForHook = (int) $order->id;
+            $bizIdForHook = (int) $order->business_id;
+            $toForHook = $to;
+            DB::afterCommit(function () use ($orderIdForHook, $bizIdForHook, $toForHook) {
+                try {
+                    $freshOrder = Order::find($orderIdForHook);
+                    if (! $freshOrder || $freshOrder->status !== $toForHook) {
+                        return;
+                    }
+                    app(\App\Services\Sms\SmsAttributionService::class)->recomputeOrder($freshOrder);
+                    if ($toForHook === 'Shipped' || $toForHook === 'Delivered') {
                         $auto = app(\App\Services\AutomationService::class);
-                        if ($toForSms === 'Shipped') {
+                        if ($toForHook === 'Shipped') {
                             $auto->onShipped($freshOrder);
-                        } elseif ($toForSms === 'Delivered') {
+                        } else {
                             $auto->onDelivered($freshOrder);
                         }
-                    } catch (\Throwable $e) {
-                        Log::warning('order.status.automation_failed', [
-                            'business_id' => $bizIdForSms,
-                            'order_id' => $orderIdForSms,
-                            'to_status' => $toForSms,
-                            'exception' => $e::class,
-                        ]);
                     }
-                });
-            }
+                } catch (\Throwable $e) {
+                    Log::warning('order.status.automation_failed', [
+                        'business_id' => $bizIdForHook,
+                        'order_id' => $orderIdForHook,
+                        'to_status' => $toForHook,
+                        'exception' => $e::class,
+                    ]);
+                }
+            });
 
             // Cash in hand follows the status in the same transaction:
             // a parcel delivered with no courier booked was paid for on

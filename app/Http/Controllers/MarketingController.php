@@ -9,6 +9,8 @@ use App\Models\SmsLog;
 use App\Services\AttributionService;
 use App\Services\AutomationService;
 use App\Services\PhoneNormalizer;
+use App\Services\Sms\SmsAttributionService;
+use App\Services\Sms\SmsControlGroupService;
 use App\Services\Sms\SmsOutboxEngine;
 use App\Services\Sms\SmsWalletService;
 use App\Services\SmsService;
@@ -275,6 +277,8 @@ class MarketingController extends Controller
             'message' => ['required', 'string', 'max:1000'],
             'coupon' => ['nullable', 'string', 'max:40'],
             'idempotency_key' => ['nullable', 'string', 'max:100'],
+            'control_enabled' => ['nullable', 'boolean'],
+            'control_pct' => ['nullable', 'integer', 'min:5', 'max:30'],
         ]);
         $audiences = $this->sms->audiences($biz);
         abort_unless(isset($audiences[$data['audience_key']]), 422);
@@ -324,17 +328,31 @@ class MarketingController extends Controller
         ]);
 
         $recipients = $this->enrichRecipients($biz, $audience['phones']);
+        $controlEnabled = (bool) ($data['control_enabled'] ?? false);
+        $controlPct = (int) ($data['control_pct'] ?? 10);
+        $controlSplit = app(SmsControlGroupService::class)->split(
+            $biz,
+            $campaign,
+            $recipients,
+            $controlEnabled,
+            $controlPct,
+            app(SmsAttributionService::class)->windowDays($biz),
+        );
+        $sendRecipients = $controlSplit['send_recipients'];
+        $controlPhones = $controlSplit['control_phones'];
+
         $engine = app(SmsOutboxEngine::class);
 
         try {
             $res = $engine->launchCampaign(
                 $biz,
                 $campaign,
-                $recipients,
+                $sendRecipients,
                 $body,
                 $globalVars,
                 $request->user(),
-                runSync: count($recipients) <= 10,
+                runSync: count($sendRecipients) <= 10,
+                controlPhones: $controlPhones,
             );
         } catch (RuntimeException $e) {
             $campaign->update(['status' => 'not_sent', 'completed_at' => now()]);
@@ -412,13 +430,22 @@ class MarketingController extends Controller
         [$from] = \App\Support\DhakaTime::dayBoundsUtc($fromDate);
         [, $to] = \App\Support\DhakaTime::dayBoundsUtc($toDate);
         $rows = $this->attr->report($biz, $from, $to);
+        $hasCompleteCost = collect($rows)->every(fn ($r) => (bool) ($r['has_complete_cost'] ?? true));
+        $totalSales = round(collect($rows)->sum('sales'), 2);
+        $totalCost = round(collect($rows)->sum('sms_cost'), 2);
 
         return Inertia::render('Marketing/Report', [
             'rows' => $rows,
             'totals' => [
-                'sent' => collect($rows)->sum('sent'), 'orders' => collect($rows)->sum('orders'),
-                'sales' => round(collect($rows)->sum('sales'), 2), 'sms_cost' => round(collect($rows)->sum('sms_cost'), 2),
-                'profit' => round(collect($rows)->sum('profit'), 2),
+                'sent' => collect($rows)->sum('sent'),
+                'orders' => collect($rows)->sum('orders'),
+                'pending_orders' => collect($rows)->sum('pending_orders'),
+                'cancelled_returned_orders' => collect($rows)->sum('cancelled_returned_orders'),
+                'sales' => $totalSales,
+                'sms_cost' => $totalCost,
+                'sales_minus_sms' => round($totalSales - $totalCost, 2),
+                'has_complete_cost' => $hasCompleteCost,
+                'profit' => $hasCompleteCost ? round(collect($rows)->sum('profit'), 2) : null,
             ],
             'window_days' => $this->attr->windowDays($biz),
             'preset' => $preset,
@@ -429,7 +456,9 @@ class MarketingController extends Controller
     public function saveWindow(Request $request): RedirectResponse
     {
         $data = $request->validate(['days' => ['required', 'integer', 'min:1', 'max:90']]);
-        $this->sms->setSetting($this->biz($request), 'attribution_days', (int) $data['days']);
+        $biz = $this->biz($request);
+        $this->sms->setSetting($biz, 'attribution_days', (int) $data['days']);
+        app(SmsAttributionService::class)->recomputeBusiness($biz);
 
         return back()->with('success', __('Report rule saved'));
     }

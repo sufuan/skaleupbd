@@ -1,15 +1,31 @@
 import { Head, router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
-import { BarChart3, Info, ShoppingBag, TrendingUp, Wallet } from 'lucide-react';
+import { BarChart3, Info, ShoppingBag, TrendingUp, Users, Wallet } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { Verdict, fmt, fmtNum } from './parts';
 import { t } from '@/lib/i18n';
 
 const PRESETS = [['today', 'Today'], ['7d', 'Last 7 days'], ['month', 'This month'], ['custom', 'Custom dates']];
 
+function fmtSignedMoney(val) {
+    const num = Number(val ?? 0);
+    return num < 0 ? `−${fmt(Math.abs(num))}` : fmt(num);
+}
+
 export default function Report({
     rows = [],
-    totals = { sent: 0, orders: 0, sales: 0, sms_cost: 0, profit: 0 },
+    totals = {
+        sent: 0,
+        orders: 0,
+        pending_orders: 0,
+        cancelled_returned_orders: 0,
+        sales: 0,
+        sms_cost: 0,
+        sales_minus_sms: 0,
+        has_complete_cost: true,
+        profit: 0,
+    },
     window_days = 7,
     preset = 'month',
     from = '',
@@ -35,6 +51,10 @@ export default function Report({
         [rows],
     );
 
+    const controlRows = useMemo(() => rows.filter((r) => r.control && r.control.enabled), [rows]);
+    const showProfit = Boolean(totals.has_complete_cost) && totals.profit !== null;
+    const headlineValue = showProfit ? totals.profit : totals.sales_minus_sms;
+
     return (
         <AppLayout title={t('SMS Report')}>
             <Head title={t('Marketing - SMS Report')} />
@@ -43,9 +63,10 @@ export default function Report({
                     <div>
                         <h1 className="sn-page-title">{t('SMS Report')}</h1>
                         <p className="sn-page-sub">
-                            {t('How much orders grew by sending SMS - campaigns and automation, all accounts in one place. Which SMS is earning money and which is going to waste is clear right here.')}
+                            {t('Delivered orders attributed by coupon priority or last-touch SMS. Pending, cancelled and returned orders are kept separate so sales are never inflated.')}
                         </p>
                     </div>
+                    <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label={t('SMS Settings')} />
                 </div>
 
                 <div className="sn-card mkt-filter-strip">
@@ -109,26 +130,70 @@ export default function Report({
 
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-top">
-                            <span className="hrm-kpi-lbl">{t('Sales that came from SMS')}</span>
+                            <span className="hrm-kpi-lbl">{t('Delivered sales from SMS')}</span>
                             <span className="hrm-kpi-ic blue"><ShoppingBag size={16} /></span>
                         </div>
                         <div className="hrm-kpi-val sn-mono">{fmt(totals.sales)}</div>
-                        <div className="hrm-kpi-sub">{t(':count orders attributed', { count: fmtNum(totals.orders) })}</div>
+                        <div className="hrm-kpi-sub">
+                            {t(':count delivered', { count: fmtNum(totals.orders) })}
+                            {Number(totals.pending_orders || 0) > 0 ? ` · ${fmtNum(totals.pending_orders)} ${t('pending')}` : ''}
+                            {Number(totals.cancelled_returned_orders || 0) > 0 ? ` · ${fmtNum(totals.cancelled_returned_orders)} ${t('cancel/return')}` : ''}
+                        </div>
                     </div>
 
                     <div className="sn-card hrm-kpi">
                         <div className="hrm-kpi-top">
-                            <span className="hrm-kpi-lbl">{t('Net profit after SMS')}</span>
-                            <span className={`hrm-kpi-ic ${Number(totals.profit) >= 0 ? 'green' : 'red'}`}>
+                            <span className="hrm-kpi-lbl">
+                                {showProfit ? t('Net profit after SMS') : 'SMS খরচ বাদে বিক্রি'}
+                            </span>
+                            <span className={`hrm-kpi-ic ${Number(headlineValue) >= 0 ? 'green' : 'red'}`}>
                                 <TrendingUp size={16} />
                             </span>
                         </div>
-                        <div className={`hrm-kpi-val sn-mono ${Number(totals.profit) >= 0 ? 'green' : 'red'}`}>
-                            {Number(totals.profit) < 0 ? `−${fmt(Math.abs(totals.profit))}` : fmt(totals.profit)}
+                        <div className={`hrm-kpi-val sn-mono ${Number(headlineValue) >= 0 ? 'green' : 'red'}`}>
+                            {fmtSignedMoney(headlineValue)}
                         </div>
-                        <div className="hrm-kpi-sub">{t('Net profit after SMS (order profit − SMS cost)')}</div>
+                        <div className="hrm-kpi-sub">
+                            {showProfit
+                                ? t('Delivered profit minus SMS cost')
+                                : t('Product cost missing on one or more delivered orders - showing sales minus SMS cost')}
+                        </div>
                     </div>
                 </div>
+
+                {controlRows.length > 0 && (
+                    <div className="sn-card hrm-section-card">
+                        <div className="hrm-card-head">
+                            <div className="hrm-dept-title-wrap">
+                                <span className="hrm-dept-ic"><Users size={16} /></span>
+                                <div>
+                                    <h4>{t('Control Group Lift')}</h4>
+                                    <p>{t('Compares Delivered conversion rate of sent customers vs held-back control customers.')}</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="mkt-roi-bars">
+                            {controlRows.map((r) => (
+                                <div key={`ctrl:${r.type}:${r.key}`} className="mkt-roi-row">
+                                    <div className="mkt-roi-top">
+                                        <span className="mkt-roi-lbl">
+                                            <b>{r.label}</b>
+                                            <span className={`hrm-chip ${r.control.reliable ? 'green' : 'amber'}`}>
+                                                {r.control.reliable
+                                                    ? `${t('Lift')}: ${r.control.lift_pct > 0 ? '+' : ''}${r.control.lift_pct}%`
+                                                    : 'ফল ভরসাযোগ্য হওয়ার মতো যথেষ্ট customer নেই'}
+                                            </span>
+                                        </span>
+                                        <span className="sn-mono mkt-roi-val">
+                                            {t('Sent')}: {r.control.sent_orders}/{r.control.sent_count} ({r.control.sent_rate}%) ·{' '}
+                                            {t('Control')}: {r.control.control_orders}/{r.control.control_count} ({r.control.control_rate}%)
+                                        </span>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
 
                 {rows.length > 0 && (
                     <div className="sn-card hrm-section-card">
@@ -136,14 +201,15 @@ export default function Report({
                             <div className="hrm-dept-title-wrap">
                                 <span className="hrm-dept-ic"><BarChart3 size={16} /></span>
                                 <div>
-                                    <h4>{t('Sales return by SMS campaign & automation')}</h4>
-                                    <p>{t('Direct comparison of attributed sales against SMS cost.')}</p>
+                                    <h4>{t('Delivered sales by SMS campaign & automation')}</h4>
+                                    <p>{t('Direct comparison of attributed delivered sales against SMS cost.')}</p>
                                 </div>
                             </div>
                         </div>
                         <div className="mkt-roi-bars">
                             {rows.map((r) => {
                                 const w = Math.max(4, Math.round(((Number(r.sales) || 0) / maxSales) * 100));
+                                const rowOk = r.has_complete_cost && r.profit !== null ? Number(r.profit) > 0 : Number(r.sales_minus_sms) > 0;
                                 return (
                                     <div key={`bar:${r.type}:${r.key}`} className="mkt-roi-row">
                                         <div className="mkt-roi-top">
@@ -159,7 +225,7 @@ export default function Report({
                                             <i
                                                 style={{
                                                     width: `${w}%`,
-                                                    background: Number(r.profit) > 0 ? 'var(--ok)' : 'var(--bad)',
+                                                    background: rowOk ? 'var(--ok)' : 'var(--bad)',
                                                 }}
                                             />
                                         </div>
@@ -185,35 +251,62 @@ export default function Report({
                                     <th>{t('SMS')}</th>
                                     <th>{t('Type')}</th>
                                     <th className="num">{t('Was sent')}</th>
-                                    <th className="num">{t('Orders came')}</th>
-                                    <th className="num">{t('Sales')}</th>
+                                    <th className="num">{t('Delivered')}</th>
+                                    <th className="num">{t('Delivered sales')}</th>
                                     <th className="num">{t('SMS cost')}</th>
-                                    <th className="num">{t('Net profit')}</th>
+                                    <th className="num">{t('Profit / Net')}</th>
                                     <th>{t('Verdict')}</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {rows.map((r) => (
-                                    <tr key={`${r.type}:${r.key}`}>
-                                        <td style={{ fontWeight: 600 }}>{r.label}</td>
-                                        <td>
-                                            <span className={`hrm-chip ${r.type === 'campaign' ? 'blue' : 'grey'}`}>
-                                                {r.type === 'campaign' ? t('Campaign') : t('Automation')}
-                                            </span>
-                                        </td>
-                                        <td className="num sn-mono">{t(':count people', { count: fmtNum(r.sent) })}</td>
-                                        <td className="num sn-mono">{t(':count pcs', { count: fmtNum(r.orders) })}</td>
-                                        <td className="num sn-mono">{fmt(r.sales)}</td>
-                                        <td className="num sn-mono">{fmt(r.sms_cost)}</td>
-                                        <td
-                                            className="num sn-mono"
-                                            style={{ fontWeight: 700, color: Number(r.profit) < 0 ? 'var(--bad)' : 'var(--ok)' }}
-                                        >
-                                            {Number(r.profit) < 0 ? `−${fmt(Math.abs(r.profit))}` : fmt(r.profit)}
-                                        </td>
-                                        <td><Verdict profit={r.profit} /></td>
-                                    </tr>
-                                ))}
+                                {rows.map((r) => {
+                                    const rowHasProfit = r.has_complete_cost && r.profit !== null;
+                                    const rowVal = rowHasProfit ? r.profit : r.sales_minus_sms;
+                                    return (
+                                        <tr key={`${r.type}:${r.key}`}>
+                                            <td>
+                                                <div style={{ fontWeight: 600 }}>{r.label}</div>
+                                                {(Number(r.coupon_orders || 0) > 0 || Number(r.last_touch_orders || 0) > 0) && (
+                                                    <div className="hrm-person-sub sn-mono">
+                                                        {r.coupon_orders > 0 ? `${t('Coupon')}: ${r.coupon_orders} · ` : ''}
+                                                        {r.last_touch_orders > 0 ? `${t('Last touch')}: ${r.last_touch_orders}` : ''}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td>
+                                                <span className={`hrm-chip ${r.type === 'campaign' ? 'blue' : 'grey'}`}>
+                                                    {r.type === 'campaign' ? t('Campaign') : t('Automation')}
+                                                </span>
+                                            </td>
+                                            <td className="num sn-mono">{t(':count people', { count: fmtNum(r.sent) })}</td>
+                                            <td className="num sn-mono">
+                                                <b>{fmtNum(r.orders)}</b>
+                                                {(Number(r.pending_orders || 0) > 0 || Number(r.cancelled_returned_orders || 0) > 0) && (
+                                                    <div className="hrm-person-sub">
+                                                        {r.pending_orders > 0 ? `${r.pending_orders}P ` : ''}
+                                                        {r.cancelled_returned_orders > 0 ? `${r.cancelled_returned_orders}C/R` : ''}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="num sn-mono">{fmt(r.sales)}</td>
+                                            <td className="num sn-mono">{fmt(r.sms_cost)}</td>
+                                            <td
+                                                className="num sn-mono"
+                                                style={{ fontWeight: 700, color: Number(rowVal) < 0 ? 'var(--bad)' : 'var(--ok)' }}
+                                            >
+                                                <div>{fmtSignedMoney(rowVal)}</div>
+                                                {!rowHasProfit && <div className="hrm-person-sub">SMS খরচ বাদে বিক্রি</div>}
+                                            </td>
+                                            <td>
+                                                {rowHasProfit ? (
+                                                    <Verdict profit={r.profit} />
+                                                ) : (
+                                                    <span className="hrm-chip amber">SMS খরচ বাদে বিক্রি</span>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
                                 {rows.length === 0 && (
                                     <tr>
                                         <td colSpan={8} className="hrm-empty-cell">
@@ -226,32 +319,36 @@ export default function Report({
                     </div>
 
                     <div className="cust-mob-list">
-                        {rows.map((r) => (
-                            <div key={`${r.type}:${r.key}`} className="cust-mob-card">
-                                <div className="cust-mob-top">
-                                    <div>
-                                        <b>{r.label}</b>
-                                        <div className="hrm-person-sub">
-                                            {r.type === 'campaign' ? t('Campaign') : t('Automation')} · {t(':count people', { count: fmtNum(r.sent) })}
+                        {rows.map((r) => {
+                            const rowHasProfit = r.has_complete_cost && r.profit !== null;
+                            const rowVal = rowHasProfit ? r.profit : r.sales_minus_sms;
+                            return (
+                                <div key={`${r.type}:${r.key}`} className="cust-mob-card">
+                                    <div className="cust-mob-top">
+                                        <div>
+                                            <b>{r.label}</b>
+                                            <div className="hrm-person-sub">
+                                                {r.type === 'campaign' ? t('Campaign') : t('Automation')} · {t(':count people', { count: fmtNum(r.sent) })}
+                                            </div>
                                         </div>
+                                        <b
+                                            className="sn-mono"
+                                            style={{ color: Number(rowVal) < 0 ? 'var(--bad)' : 'var(--ok)' }}
+                                        >
+                                            {fmtSignedMoney(rowVal)}
+                                        </b>
                                     </div>
-                                    <b
-                                        className="sn-mono"
-                                        style={{ color: Number(r.profit) < 0 ? 'var(--bad)' : 'var(--ok)' }}
-                                    >
-                                        {Number(r.profit) < 0 ? `−${fmt(Math.abs(r.profit))}` : fmt(r.profit)}
-                                    </b>
+                                    <div className="cust-mob-grid">
+                                        <div><span>{t('Delivered')}</span><b className="sn-mono">{fmtNum(r.orders)}</b></div>
+                                        <div><span>{t('Sales')}</span><b className="sn-mono">{fmt(r.sales)}</b></div>
+                                        <div><span>{t('SMS cost')}</span><b className="sn-mono">{fmt(r.sms_cost)}</b></div>
+                                    </div>
+                                    <div className="cust-mob-foot">
+                                        {rowHasProfit ? <Verdict profit={r.profit} /> : <span className="hrm-chip amber">SMS খরচ বাদে বিক্রি</span>}
+                                    </div>
                                 </div>
-                                <div className="cust-mob-grid">
-                                    <div><span>{t('Orders came')}</span><b className="sn-mono">{fmtNum(r.orders)}</b></div>
-                                    <div><span>{t('Sales')}</span><b className="sn-mono">{fmt(r.sales)}</b></div>
-                                    <div><span>{t('SMS cost')}</span><b className="sn-mono">{fmt(r.sms_cost)}</b></div>
-                                </div>
-                                <div className="cust-mob-foot">
-                                    <Verdict profit={r.profit} />
-                                </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                         {rows.length === 0 && (
                             <div className="cust-empty-inline">{t('No marketing SMS was sent in this period.')}</div>
                         )}
@@ -261,7 +358,7 @@ export default function Report({
                 <div className="mkt-rule-footnote">
                     <Info size={15} strokeWidth={2} />
                     <span>
-                        {t('Rule: if a customer orders within :days days of getting the SMS, the order is counted in the name of that SMS. If several SMS went in this time, the last one gets it. Order-news SMS (thank-you · courier-sent news · delivered thank-you) are not for growing orders - they are not counted in this report. Net profit = the profit of those orders (counted as delivered) − SMS cost.', {
+                        {t('Rule: matching campaign coupon gets credit first (even from another phone number). Otherwise the last marketing SMS sent within :days days gets credit. Transactional SMS (thank-you, courier, delivered) never earn credit. Only Delivered orders count in sales; if product cost is missing, profit is not guessed and sales minus SMS cost is shown instead.', {
                             days: fmtNum(window_days),
                         })}
                     </span>

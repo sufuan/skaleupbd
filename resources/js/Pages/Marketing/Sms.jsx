@@ -42,6 +42,8 @@ export default function Sms({
     );
     const [message, setMessage] = useState('');
     const [coupon, setCoupon] = useState('');
+    const [controlEnabled, setControlEnabled] = useState(false);
+    const [controlPct, setControlPct] = useState(10);
     const [sentNotice, setSentNotice] = useState('');
     const [idemKey, setIdemKey] = useState(() => makeIdempotencyKey());
     const [sending, setSending] = useState(false);
@@ -70,7 +72,14 @@ export default function Sms({
         setSending(true);
         router.post(
             '/marketing/sms/send',
-            { audience_key: audKey, message, coupon: coupon || null, idempotency_key: idemKey },
+            {
+                audience_key: audKey,
+                message,
+                coupon: coupon || null,
+                idempotency_key: idemKey,
+                control_enabled: controlEnabled,
+                control_pct: Number(controlPct) || 10,
+            },
             {
                 preserveScroll: true,
                 onSuccess: () => {
@@ -307,6 +316,31 @@ export default function Sms({
                                     <option value="FEST10">{t('FEST10 - 10% off')}</option>
                                     <option value="RETURN50">{t('RETURN50 - ৳50 off')}</option>
                                 </select>
+                            </div>
+
+                            <div className="mkt-coupon-row" style={{ marginTop: 10 }}>
+                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={controlEnabled}
+                                        onChange={(e) => setControlEnabled(e.target.checked)}
+                                    />
+                                    <span><b>{t('Control Group (optional)')}</b> - {t('hold back a small share to measure real SMS lift')}</span>
+                                </label>
+                                {controlEnabled && (
+                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 8 }}>
+                                        <input
+                                            type="number"
+                                            className="sn-input sn-mono"
+                                            min="5"
+                                            max="30"
+                                            style={{ width: 70 }}
+                                            value={controlPct}
+                                            onChange={(e) => setControlPct(e.target.value)}
+                                        />
+                                        <span className="hrm-muted">%</span>
+                                    </span>
+                                )}
                             </div>
                         </div>
 

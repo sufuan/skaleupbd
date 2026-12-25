@@ -85,7 +85,7 @@ class SmsOutboxEngine
                 $skippedOptout++;
                 continue;
             }
-            if ($skip === 'cap') {
+            if ($skip === 'cap' || $skip === 'control') {
                 $skippedCap++;
                 continue;
             }
@@ -349,12 +349,12 @@ class SmsOutboxEngine
                 continue;
             }
 
-            $skip = $this->sms->marketingSkipReason($biz, $phone880);
+            $skip = $this->sms->marketingSkipReason($biz, $phone880, excludeCampaignId: $campaign->id);
             if ($skip === 'dnd') {
                 $skippedOptout++;
                 continue;
             }
-            if ($skip === 'cap') {
+            if ($skip === 'cap' || $skip === 'control') {
                 $skippedCap++;
                 continue;
             }
@@ -517,12 +517,16 @@ class SmsOutboxEngine
                 continue;
             }
 
-            // Re-check opt-out & frequency cap right before sending (critical for scheduled/resumed campaigns!)
-            $skip = $this->sms->marketingSkipReason($row->business_id, $row->phone, locked: true);
+            // Re-check opt-out, control holdout & frequency cap right before sending
+            $skip = $this->sms->marketingSkipReason($row->business_id, $row->phone, locked: true, excludeCampaignId: $campaign->id);
             if ($skip !== null) {
                 $row->update([
                     'status' => 'skipped',
-                    'skip_reason' => $skip === 'dnd' ? 'opt_out' : 'cap',
+                    'skip_reason' => match ($skip) {
+                        'dnd' => 'opt_out',
+                        'control' => 'control_group',
+                        default => 'cap',
+                    },
                 ]);
                 if ($row->mode === 'platform' && $row->cost_paisa > 0) {
                     $this->wallet->release($row->business_id, $row->cost_paisa, 'outbox', $row->id, "release:outbox:{$row->id}", "Skipped ({$skip}) before send");
