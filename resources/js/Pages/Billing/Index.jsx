@@ -1172,7 +1172,7 @@ export default function Index({
                                     )}
                                 </div>
 
-                                {safeLedger.last_page > 1 && (
+                                {safeLedger.last_page > 1 && ledgerFilter === 'all' && (
                                     <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2">
                                         {pages.map((p) => (
                                             <Button

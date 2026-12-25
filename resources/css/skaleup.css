@@ -1462,6 +1462,16 @@ textarea.ccx-fld{height:auto;padding:9px 12px}
    only where the design names flex-wrap. */
 .scalenow-landing :where(.flex):not(.flex-wrap){flex-wrap:nowrap}
 
+/* Scoped reset for .fin-ui / .fin-ui-portal (Finance, Reports, HRM, Billing):
+   prevent legacy .flex (align-items:center; gap:10px) and mobile .flex .flex
+   (flex-wrap:wrap) from centering CardHeader or wrapping header icons. */
+.fin-ui :where(.flex),
+.fin-ui-portal :where(.flex){align-items:normal;gap:normal}
+.fin-ui :where(.grid),
+.fin-ui-portal :where(.grid){gap:normal}
+.fin-ui :where(.flex):not([class*="flex-wrap"]),
+.fin-ui-portal :where(.flex):not([class*="flex-wrap"]){flex-wrap:nowrap}
+
 /* Responsive/hover utilities the captured inventory views did not use,
    added scoped under .invx so they tie-break correctly against the
    compiled .invx base utilities (the app's own Tailwind variants lose

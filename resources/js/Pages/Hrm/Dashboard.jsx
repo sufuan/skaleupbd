@@ -80,7 +80,7 @@ export default function Dashboard({
             {/* Hero KPI Summary */}
             <section className="fin-hero-plum text-white rounded-2xl p-5 sm:p-6 shadow-md space-y-4">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
+                    <div className="space-y-1">
                         <div className="text-xs font-semibold uppercase tracking-wider text-white/80">
                             {t('TODAY SNAPSHOT')}
                         </div>
