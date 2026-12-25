@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, router } from '@inertiajs/react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, router, usePage } from '@inertiajs/react';
 import {
     Download,
     FileSpreadsheet,
@@ -105,8 +105,28 @@ export function ReportsShell({
     onPrecisionChange,
     children,
 }) {
+    const { props } = usePage();
+    const activePillRef = useRef(null);
     const [customFrom, setCustomFrom] = useState(from || '');
     const [customTo, setCustomTo] = useState(to || '');
+
+    const navItems = useMemo(() => {
+        const isAdmin = Boolean(props?.auth?.user?.is_platform_admin);
+        const sections = props?.nav?.sections || [];
+        const hasHref = (href) => sections.some((sec) =>
+            (sec.items || []).some((it) => it?.href === href || (it.children || []).some((c) => c?.href === href)),
+        );
+        return REPORT_NAV.filter((item) => {
+            if (item.href !== '/reports/call') return true;
+            return isAdmin || base === '/reports/call' || sections.length === 0 || hasHref('/reports/call');
+        });
+    }, [props?.auth?.user?.is_platform_admin, props?.nav?.sections, base]);
+
+    useEffect(() => {
+        try {
+            activePillRef.current?.scrollIntoView({ inline: 'center', block: 'nearest' });
+        } catch { /* ignore */ }
+    }, [base]);
 
     const navigate = (extra = {}) => {
         const params = {
@@ -183,14 +203,15 @@ export function ReportsShell({
                     </div>
                 </header>
 
-                {/* Sub-Navigation across all 10 Reports */}
+                {/* Sub-Navigation across accessible Reports */}
                 <nav aria-label={t('Report sections')} className="flex items-center gap-1.5 overflow-x-auto pb-1.5 border-b border-border no-print">
-                    {REPORT_NAV.map((item) => {
+                    {navItems.map((item) => {
                         const Icon = item.icon;
                         const active = base === item.href || (item.href === '/reports' && base === '/reports/pl');
                         return (
                             <Link
                                 key={item.href}
+                                ref={active ? activePillRef : null}
                                 href={item.href}
                                 className={cn(
                                     'inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors',

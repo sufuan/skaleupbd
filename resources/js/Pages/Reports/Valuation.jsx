@@ -45,14 +45,14 @@ export default function Valuation({
                 onPrecisionChange={setPrecision}
             >
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                    <Card className="border-primary/25 bg-gradient-to-br from-primary to-plum-700 text-primary-foreground">
+                    <Card className="fin-hero-plum">
                         <CardContent className="p-5 space-y-1">
                             <div className="flex items-center justify-between text-xs opacity-90">
                                 <span>{t('Total warehouse stock value')}</span>
                                 <Boxes className="h-4 w-4" />
                             </div>
                             <div className="text-2xl sm:text-3xl font-bold">
-                                <MoneyText value={valuation.total_value || 0} mode={precision} className="text-primary-foreground" />
+                                <MoneyText value={valuation.total_value || 0} mode={precision} className="text-white" />
                             </div>
                             <div className="text-[11px] opacity-85">{t('Matches Finance Dashboard 100%')}</div>
                         </CardContent>
@@ -86,7 +86,7 @@ export default function Valuation({
                         <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                         <div className="space-y-2 w-full">
                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <AlertTitle>{t(':count stocked products have ৳0 cost', { count: valuation.zero_cost_count })}</AlertTitle>
+                                <AlertTitle>{t(':count stocked products have ৳0 cost', { count: fmtNum(valuation.zero_cost_count) })}</AlertTitle>
                                 <Button size="sm" variant="outline" asChild>
                                     <Link href="/inventory/products">
                                         <span>{t('Update costs in Inventory')}</span>

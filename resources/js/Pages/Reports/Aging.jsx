@@ -98,7 +98,7 @@ export default function Aging({
                 </div>
 
                 <Tabs defaultValue="courier">
-                    <TabsList>
+                    <TabsList className="flex flex-wrap h-auto w-full sm:w-auto gap-1">
                         <TabsTrigger value="courier">{t('Courier COD Aging')}</TabsTrigger>
                         <TabsTrigger value="supplier">{t('Supplier Payable Aging')}</TabsTrigger>
                         <TabsTrigger value="pos">{t('POS Due Aging')}</TabsTrigger>
@@ -115,38 +115,64 @@ export default function Aging({
                                 {courier.rows.length === 0 ? (
                                     <p className="py-8 text-center text-sm text-muted-foreground">{t('All delivered courier parcels are settled.')}</p>
                                 ) : (
-                                    <Table>
-                                        <TableHeader>
-                                            <TableRow>
-                                                <TableHead>{t('Invoice')}</TableHead>
-                                                <TableHead>{t('Courier')}</TableHead>
-                                                <TableHead>{t('Delivered')}</TableHead>
-                                                <TableHead className="text-right">{t('Age')}</TableHead>
-                                                <TableHead className="text-right">{t('Expected')}</TableHead>
-                                                <TableHead className="text-right">{t('Settled')}</TableHead>
-                                                <TableHead className="text-right">{t('Owed')}</TableHead>
-                                            </TableRow>
-                                        </TableHeader>
-                                        <TableBody>
+                                    <>
+                                        <div className="hidden md:block">
+                                            <Table>
+                                                <TableHeader>
+                                                    <TableRow>
+                                                        <TableHead>{t('Invoice')}</TableHead>
+                                                        <TableHead>{t('Courier')}</TableHead>
+                                                        <TableHead>{t('Delivered')}</TableHead>
+                                                        <TableHead className="text-right">{t('Age')}</TableHead>
+                                                        <TableHead className="text-right">{t('Expected')}</TableHead>
+                                                        <TableHead className="text-right">{t('Settled')}</TableHead>
+                                                        <TableHead className="text-right">{t('Owed')}</TableHead>
+                                                    </TableRow>
+                                                </TableHeader>
+                                                <TableBody>
+                                                    {courier.rows.map((r) => (
+                                                        <TableRow key={r.order_id}>
+                                                            <TableCell className="font-medium">
+                                                                <Link href={`/orders/${r.order_id}`} className="text-primary hover:underline">{r.invoice}</Link>
+                                                            </TableCell>
+                                                            <TableCell>{r.courier}</TableCell>
+                                                            <TableCell className="text-xs text-muted-foreground fin-num">{r.delivered_date}</TableCell>
+                                                            <TableCell className="text-right">
+                                                                <Badge variant={r.days > 15 ? 'destructive' : r.days > 7 ? 'warning' : 'secondary'}>
+                                                                    {fmtNum(r.days)} {Number(r.days) === 1 ? t('day') : t('days')}
+                                                                </Badge>
+                                                            </TableCell>
+                                                            <TableCell className="text-right"><MoneyText value={r.expected} mode={precision} /></TableCell>
+                                                            <TableCell className="text-right"><MoneyText value={r.settled} mode={precision} /></TableCell>
+                                                            <TableCell className="text-right font-bold"><MoneyText value={r.owed} mode={precision} /></TableCell>
+                                                        </TableRow>
+                                                    ))}
+                                                </TableBody>
+                                            </Table>
+                                        </div>
+
+                                        <div className="md:hidden divide-y divide-border">
                                             {courier.rows.map((r) => (
-                                                <TableRow key={r.order_id}>
-                                                    <TableCell className="font-medium">
-                                                        <Link href={`/orders/${r.order_id}`} className="text-primary hover:underline">{r.invoice}</Link>
-                                                    </TableCell>
-                                                    <TableCell>{r.courier}</TableCell>
-                                                    <TableCell className="text-xs text-muted-foreground fin-num">{r.delivered_date}</TableCell>
-                                                    <TableCell className="text-right">
-                                                        <Badge variant={r.days > 15 ? 'destructive' : r.days > 7 ? 'warning' : 'secondary'}>
-                                                            {fmtNum(r.days)} {t('days')}
-                                                        </Badge>
-                                                    </TableCell>
-                                                    <TableCell className="text-right"><MoneyText value={r.expected} mode={precision} /></TableCell>
-                                                    <TableCell className="text-right"><MoneyText value={r.settled} mode={precision} /></TableCell>
-                                                    <TableCell className="text-right font-bold"><MoneyText value={r.owed} mode={precision} /></TableCell>
-                                                </TableRow>
+                                                <div key={r.order_id} className="py-3 space-y-1.5">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-2 min-w-0">
+                                                            <Link href={`/orders/${r.order_id}`} className="font-semibold text-sm text-primary hover:underline">
+                                                                {r.invoice}
+                                                            </Link>
+                                                            <Badge variant={r.days > 15 ? 'destructive' : r.days > 7 ? 'warning' : 'secondary'} className="text-[10px]">
+                                                                {fmtNum(r.days)} {Number(r.days) === 1 ? t('day') : t('days')}
+                                                            </Badge>
+                                                        </div>
+                                                        <span className="font-bold text-sm shrink-0"><MoneyText value={r.owed} mode={precision} /></span>
+                                                    </div>
+                                                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                                        <span>{r.courier} · {r.delivered_date}</span>
+                                                        <span>{t('Exp')}: <MoneyText value={r.expected} mode={precision} /></span>
+                                                    </div>
+                                                </div>
                                             ))}
-                                        </TableBody>
-                                    </Table>
+                                        </div>
+                                    </>
                                 )}
                             </CardContent>
                         </Card>
@@ -171,36 +197,62 @@ export default function Aging({
                                 {supplier.rows.length === 0 ? (
                                     <p className="py-8 text-center text-sm text-muted-foreground">{t('No unpaid supplier bills right now.')}</p>
                                 ) : (
-                                    <Table>
-                                        <TableHeader>
-                                            <TableRow>
-                                                <TableHead>{t('Bill')}</TableHead>
-                                                <TableHead>{t('Supplier')}</TableHead>
-                                                <TableHead>{t('Bill Date')}</TableHead>
-                                                <TableHead className="text-right">{t('Age')}</TableHead>
-                                                <TableHead className="text-right">{t('Bill Total')}</TableHead>
-                                                <TableHead className="text-right">{t('Amount Due')}</TableHead>
-                                            </TableRow>
-                                        </TableHeader>
-                                        <TableBody>
+                                    <>
+                                        <div className="hidden md:block">
+                                            <Table>
+                                                <TableHeader>
+                                                    <TableRow>
+                                                        <TableHead>{t('Bill')}</TableHead>
+                                                        <TableHead>{t('Supplier')}</TableHead>
+                                                        <TableHead>{t('Bill Date')}</TableHead>
+                                                        <TableHead className="text-right">{t('Age')}</TableHead>
+                                                        <TableHead className="text-right">{t('Bill Total')}</TableHead>
+                                                        <TableHead className="text-right">{t('Amount Due')}</TableHead>
+                                                    </TableRow>
+                                                </TableHeader>
+                                                <TableBody>
+                                                    {supplier.rows.map((r) => (
+                                                        <TableRow key={r.purchase_id}>
+                                                            <TableCell className="font-medium">
+                                                                <Link href={`/purchases/${r.purchase_id}`} className="text-primary hover:underline">#{r.purchase_id}</Link>
+                                                            </TableCell>
+                                                            <TableCell>{r.supplier}</TableCell>
+                                                            <TableCell className="text-xs text-muted-foreground fin-num">{r.date}</TableCell>
+                                                            <TableCell className="text-right">
+                                                                <Badge variant={r.days > 60 ? 'destructive' : r.days > 30 ? 'warning' : 'secondary'}>
+                                                                    {fmtNum(r.days)} {Number(r.days) === 1 ? t('day') : t('days')}
+                                                                </Badge>
+                                                            </TableCell>
+                                                            <TableCell className="text-right"><MoneyText value={r.total} mode={precision} /></TableCell>
+                                                            <TableCell className="text-right font-bold text-destructive"><MoneyText value={r.due} mode={precision} /></TableCell>
+                                                        </TableRow>
+                                                    ))}
+                                                </TableBody>
+                                            </Table>
+                                        </div>
+
+                                        <div className="md:hidden divide-y divide-border">
                                             {supplier.rows.map((r) => (
-                                                <TableRow key={r.purchase_id}>
-                                                    <TableCell className="font-medium">
-                                                        <Link href={`/purchases/${r.purchase_id}`} className="text-primary hover:underline">#{r.purchase_id}</Link>
-                                                    </TableCell>
-                                                    <TableCell>{r.supplier}</TableCell>
-                                                    <TableCell className="text-xs text-muted-foreground fin-num">{r.date}</TableCell>
-                                                    <TableCell className="text-right">
-                                                        <Badge variant={r.days > 60 ? 'destructive' : r.days > 30 ? 'warning' : 'secondary'}>
-                                                            {fmtNum(r.days)} {t('days')}
-                                                        </Badge>
-                                                    </TableCell>
-                                                    <TableCell className="text-right"><MoneyText value={r.total} mode={precision} /></TableCell>
-                                                    <TableCell className="text-right font-bold text-destructive"><MoneyText value={r.due} mode={precision} /></TableCell>
-                                                </TableRow>
+                                                <div key={r.purchase_id} className="py-3 space-y-1.5">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-2 min-w-0">
+                                                            <Link href={`/purchases/${r.purchase_id}`} className="font-semibold text-sm text-primary hover:underline">
+                                                                #{r.purchase_id}
+                                                            </Link>
+                                                            <Badge variant={r.days > 60 ? 'destructive' : r.days > 30 ? 'warning' : 'secondary'} className="text-[10px]">
+                                                                {fmtNum(r.days)} {Number(r.days) === 1 ? t('day') : t('days')}
+                                                            </Badge>
+                                                        </div>
+                                                        <span className="font-bold text-sm text-destructive shrink-0"><MoneyText value={r.due} mode={precision} /></span>
+                                                    </div>
+                                                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                                        <span>{r.supplier} · {r.date}</span>
+                                                        <span>{t('Total')}: <MoneyText value={r.total} mode={precision} /></span>
+                                                    </div>
+                                                </div>
                                             ))}
-                                        </TableBody>
-                                    </Table>
+                                        </div>
+                                    </>
                                 )}
                             </CardContent>
                         </Card>
@@ -217,39 +269,65 @@ export default function Aging({
                                 {pos.rows.length === 0 ? (
                                     <p className="py-8 text-center text-sm text-muted-foreground">{t('No unpaid POS dues right now.')}</p>
                                 ) : (
-                                    <Table>
-                                        <TableHeader>
-                                            <TableRow>
-                                                <TableHead>{t('Invoice')}</TableHead>
-                                                <TableHead>{t('Customer')}</TableHead>
-                                                <TableHead>{t('Sale Date')}</TableHead>
-                                                <TableHead className="text-right">{t('Age')}</TableHead>
-                                                <TableHead className="text-right">{t('Paid')}</TableHead>
-                                                <TableHead className="text-right">{t('Due')}</TableHead>
-                                            </TableRow>
-                                        </TableHeader>
-                                        <TableBody>
+                                    <>
+                                        <div className="hidden md:block">
+                                            <Table>
+                                                <TableHeader>
+                                                    <TableRow>
+                                                        <TableHead>{t('Invoice')}</TableHead>
+                                                        <TableHead>{t('Customer')}</TableHead>
+                                                        <TableHead>{t('Sale Date')}</TableHead>
+                                                        <TableHead className="text-right">{t('Age')}</TableHead>
+                                                        <TableHead className="text-right">{t('Paid')}</TableHead>
+                                                        <TableHead className="text-right">{t('Due')}</TableHead>
+                                                    </TableRow>
+                                                </TableHeader>
+                                                <TableBody>
+                                                    {pos.rows.map((r) => (
+                                                        <TableRow key={r.order_id}>
+                                                            <TableCell className="font-medium">
+                                                                <Link href={`/orders/${r.order_id}`} className="text-primary hover:underline">{r.invoice}</Link>
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <div>{r.customer}</div>
+                                                                <div className="text-xs text-muted-foreground">{r.phone}</div>
+                                                            </TableCell>
+                                                            <TableCell className="text-xs text-muted-foreground fin-num">{r.date}</TableCell>
+                                                            <TableCell className="text-right">
+                                                                <Badge variant={r.days > 15 ? 'destructive' : r.days > 7 ? 'warning' : 'secondary'}>
+                                                                    {fmtNum(r.days)} {Number(r.days) === 1 ? t('day') : t('days')}
+                                                                </Badge>
+                                                            </TableCell>
+                                                            <TableCell className="text-right"><MoneyText value={r.paid} mode={precision} /></TableCell>
+                                                            <TableCell className="text-right font-bold"><MoneyText value={r.due} mode={precision} /></TableCell>
+                                                        </TableRow>
+                                                    ))}
+                                                </TableBody>
+                                            </Table>
+                                        </div>
+
+                                        <div className="md:hidden divide-y divide-border">
                                             {pos.rows.map((r) => (
-                                                <TableRow key={r.order_id}>
-                                                    <TableCell className="font-medium">
-                                                        <Link href={`/orders/${r.order_id}`} className="text-primary hover:underline">{r.invoice}</Link>
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <div>{r.customer}</div>
-                                                        <div className="text-xs text-muted-foreground">{r.phone}</div>
-                                                    </TableCell>
-                                                    <TableCell className="text-xs text-muted-foreground fin-num">{r.date}</TableCell>
-                                                    <TableCell className="text-right">
-                                                        <Badge variant={r.days > 15 ? 'destructive' : r.days > 7 ? 'warning' : 'secondary'}>
-                                                            {fmtNum(r.days)} {t('days')}
-                                                        </Badge>
-                                                    </TableCell>
-                                                    <TableCell className="text-right"><MoneyText value={r.paid} mode={precision} /></TableCell>
-                                                    <TableCell className="text-right font-bold"><MoneyText value={r.due} mode={precision} /></TableCell>
-                                                </TableRow>
+                                                <div key={r.order_id} className="py-3 space-y-1.5">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-2 min-w-0">
+                                                            <Link href={`/orders/${r.order_id}`} className="font-semibold text-sm text-primary hover:underline">
+                                                                {r.invoice}
+                                                            </Link>
+                                                            <Badge variant={r.days > 15 ? 'destructive' : r.days > 7 ? 'warning' : 'secondary'} className="text-[10px]">
+                                                                {fmtNum(r.days)} {Number(r.days) === 1 ? t('day') : t('days')}
+                                                            </Badge>
+                                                        </div>
+                                                        <span className="font-bold text-sm shrink-0"><MoneyText value={r.due} mode={precision} /></span>
+                                                    </div>
+                                                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                                                        <span>{r.customer} · {r.date}</span>
+                                                        <span>{t('Paid')}: <MoneyText value={r.paid} mode={precision} /></span>
+                                                    </div>
+                                                </div>
                                             ))}
-                                        </TableBody>
-                                    </Table>
+                                        </div>
+                                    </>
                                 )}
                             </CardContent>
                         </Card>

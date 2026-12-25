@@ -95,3 +95,16 @@
     background-color: hsl(var(--fin-warn-bg));
     color: hsl(var(--fin-warn));
 }
+
+/* Explicit brand gradient hero card (avoids Tailwind v3/v4 CSS variable gradient collisions) */
+.fin-ui .fin-hero-plum {
+    background: linear-gradient(135deg, #411550 0%, #571d6b 100%);
+    color: #ffffff;
+    border-color: rgba(65, 21, 80, 0.35);
+}
+
+:root[data-theme="dark"] .fin-ui .fin-hero-plum {
+    background: linear-gradient(135deg, #2a0d35 0%, #411550 100%);
+    color: #ffffff;
+    border-color: rgba(187, 134, 252, 0.28);
+}

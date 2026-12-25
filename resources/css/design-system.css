@@ -473,27 +473,29 @@ body {
   color: var(--sn-acc);
 }
 
-@media (min-width: 1025px) and (max-width: 1399px) {
+@media (min-width: 1025px) and (max-width: 1580px) {
   .topbar {
     padding: 0 12px;
     gap: 4px;
   }
   .tb-brand-title {
     min-width: 0;
-    max-width: 155px;
+    max-width: 150px;
     font-size: 13px;
   }
   .shell.rail .tb-brand-title {
-    max-width: 175px;
+    max-width: 185px;
   }
-  .shell:not(.rail) .topbar .tb-points-unit,
-  .shell:not(.rail) .topbar .ask-btn span,
-  .shell:not(.rail) .topbar .tb-search-btn span {
+  .shell:not(.rail) .topbar .tb-points-unit {
     display: none;
   }
-  .shell:not(.rail) .topbar .ask-btn,
-  .shell:not(.rail) .topbar .tb-search-btn {
-    padding: 6px 8px;
+  .shell:not(.rail) .topbar .tb-points {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+  .shell:not(.rail) .topbar .ask-btn {
+    padding: 6px 9px;
+    font-size: 12px;
   }
   .shell:not(.rail) .topbar .tb-item {
     padding: 6px 7px;
@@ -501,6 +503,17 @@ body {
   }
   .topbar .tb-right {
     gap: 4px;
+  }
+}
+
+@media (min-width: 1025px) and (max-width: 1399px) {
+  .shell:not(.rail) .topbar .ask-btn span,
+  .shell:not(.rail) .topbar .tb-search-btn span {
+    display: none;
+  }
+  .shell:not(.rail) .topbar .ask-btn,
+  .shell:not(.rail) .topbar .tb-search-btn {
+    padding: 6px 8px;
   }
 }
 

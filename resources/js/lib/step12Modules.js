@@ -129,15 +129,32 @@ export function reconcilePlRows(rows = []) {
 /**
  * Map a P&L line label honestly to its real traceable Laravel route.
  */
-export function resolvePlTraceLink(label = '') {
-    const s = String(label || '').toLowerCase();
-    if (s.includes('sale') || s.includes('revenue')) return { href: '/orders', label: 'Orders' };
-    if (s.includes('product cost') || s.includes('cogs') || s.includes('purchase')) return { href: '/reports/product', label: 'Product report' };
-    if (s.includes('courier') || s.includes('delivery') || s.includes('return') || s.includes('rto')) return { href: '/delivery/ledger', label: 'Courier ledger' };
-    if (s.includes('ad') || s.includes('marketing') || s.includes('sms')) return { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' };
-    if (s.includes('salary') || s.includes('payroll') || s.includes('staff')) return { href: '/hrm/payroll', label: 'Payroll' };
-    if (s.includes('other income')) return { href: '/finance/income-expense?tab=income', label: 'Income ledger' };
-    if (s.includes('expense') || s.includes('rent') || s.includes('packaging')) return { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' };
+export function resolvePlTraceLink(keyOrLabel = '') {
+    const raw = String(keyOrLabel || '').trim().toLowerCase();
+    const byKey = {
+        revenue: { href: '/orders', label: 'Orders' },
+        cogs: { href: '/reports/product', label: 'Product report' },
+        courier: { href: '/delivery/ledger', label: 'Courier ledger' },
+        rto: { href: '/delivery/ledger', label: 'Courier ledger' },
+        ads: { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' },
+        salary: { href: '/hrm/payroll', label: 'Payroll' },
+        packaging: { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' },
+        rent: { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' },
+        sms: { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' },
+        warranty: { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' },
+        damage: { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' },
+        platform_bills: { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' },
+        other_opex: { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' },
+        other_income: { href: '/finance/income-expense?tab=income', label: 'Income ledger' },
+    };
+    if (byKey[raw]) return byKey[raw];
+    if (raw.includes('sale') || raw.includes('revenue')) return { href: '/orders', label: 'Orders' };
+    if (raw.includes('product cost') || raw.includes('cogs') || raw.includes('purchase')) return { href: '/reports/product', label: 'Product report' };
+    if (raw.includes('courier') || raw.includes('delivery') || raw.includes('return') || raw.includes('rto')) return { href: '/delivery/ledger', label: 'Courier ledger' };
+    if (raw.includes('ad') || raw.includes('marketing') || raw.includes('sms')) return { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' };
+    if (raw.includes('salary') || raw.includes('payroll') || raw.includes('staff')) return { href: '/hrm/payroll', label: 'Payroll' };
+    if (raw.includes('other income')) return { href: '/finance/income-expense?tab=income', label: 'Income ledger' };
+    if (raw.includes('expense') || raw.includes('rent') || raw.includes('packaging')) return { href: '/finance/income-expense?tab=expense', label: 'Expense ledger' };
     return { href: '/finance/cash-flow', label: 'Cash flow' };
 }
 

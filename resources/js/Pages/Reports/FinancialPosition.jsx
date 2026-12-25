@@ -59,14 +59,14 @@ export default function FinancialPosition({
             >
                 {/* Hero Net Position + Assets / Liabilities */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                    <Card className="border-primary/25 bg-gradient-to-br from-primary to-plum-700 text-primary-foreground">
+                    <Card className="fin-hero-plum">
                         <CardContent className="p-5 space-y-1.5">
                             <div className="flex items-center justify-between text-xs opacity-90">
                                 <span>{t('Estimated net business position')}</span>
                                 <Scale className="h-4 w-4" />
                             </div>
                             <div className="text-2xl sm:text-3xl font-bold">
-                                <MoneyText value={position.net_position || 0} mode={precision} className="text-primary-foreground" />
+                                <MoneyText value={position.net_position || 0} mode={precision} className="text-white" />
                             </div>
                             <div className="text-[11px] opacity-85">
                                 {t('Assets minus supplier payables & customer advances')}
@@ -218,45 +218,80 @@ export default function FinancialPosition({
                         <CardTitle>{t('Account Reconciliation Statement')}</CardTitle>
                         <CardDescription>{t('Opening Balance + Total In - Total Out = Exact Current Balance')}</CardDescription>
                     </CardHeader>
-                    <CardContent>
-                        <Table>
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead>{t('Account')}</TableHead>
-                                    <TableHead>{t('Type')}</TableHead>
-                                    <TableHead className="text-right">{t('Opening')}</TableHead>
-                                    <TableHead className="text-right">{t('Total In')}</TableHead>
-                                    <TableHead className="text-right">{t('Total Out')}</TableHead>
-                                    <TableHead className="text-right">{t('Closing Balance')}</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {accounts.map((a) => (
-                                    <TableRow key={a.id} className={!a.active ? 'opacity-60' : ''}>
-                                        <TableCell className="font-medium">
-                                            <Link href={`/finance/cash-flow?account=${a.id}`} className="text-primary hover:underline">
-                                                {a.name}
-                                            </Link>
-                                            {!a.active && <Badge variant="muted" className="ml-2">{t('Inactive')}</Badge>}
-                                        </TableCell>
-                                        <TableCell className="text-xs capitalize text-muted-foreground">{a.type}</TableCell>
-                                        <TableCell className="text-right"><MoneyText value={a.opening} mode={precision} /></TableCell>
-                                        <TableCell className="text-right fin-ok-text">+<MoneyText value={a.in} mode={precision} /></TableCell>
-                                        <TableCell className="text-right text-destructive">-<MoneyText value={a.out} mode={precision} /></TableCell>
-                                        <TableCell className="text-right font-bold"><MoneyText value={a.balance} mode={precision} /></TableCell>
+                    <CardContent className="p-0 sm:p-6 sm:pt-0">
+                        <div className="hidden md:block">
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead>{t('Account')}</TableHead>
+                                        <TableHead>{t('Type')}</TableHead>
+                                        <TableHead className="text-right">{t('Opening balance')}</TableHead>
+                                        <TableHead className="text-right">{t('Total In')}</TableHead>
+                                        <TableHead className="text-right">{t('Total Out')}</TableHead>
+                                        <TableHead className="text-right">{t('Closing Balance')}</TableHead>
                                     </TableRow>
-                                ))}
-                            </TableBody>
-                            <TableFooter>
-                                <TableRow>
-                                    <TableCell colSpan={2}>{t('All active accounts total')}</TableCell>
-                                    <TableCell className="text-right"><MoneyText value={reconciliation.opening || 0} mode={precision} /></TableCell>
-                                    <TableCell className="text-right fin-ok-text">+<MoneyText value={reconciliation.total_in || 0} mode={precision} /></TableCell>
-                                    <TableCell className="text-right text-destructive">-<MoneyText value={reconciliation.total_out || 0} mode={precision} /></TableCell>
-                                    <TableCell className="text-right"><MoneyText value={reconciliation.closing || 0} mode={precision} /></TableCell>
-                                </TableRow>
-                            </TableFooter>
-                        </Table>
+                                </TableHeader>
+                                <TableBody>
+                                    {accounts.map((a) => (
+                                        <TableRow key={a.id} className={!a.active ? 'opacity-60' : ''}>
+                                            <TableCell className="font-medium">
+                                                <Link href={`/finance/cash-flow?account=${a.id}`} className="text-primary hover:underline">
+                                                    {a.name}
+                                                </Link>
+                                                {!a.active && <Badge variant="muted" className="ml-2">{t('Inactive')}</Badge>}
+                                            </TableCell>
+                                            <TableCell className="text-xs capitalize text-muted-foreground">{t(a.type)}</TableCell>
+                                            <TableCell className="text-right"><MoneyText value={a.opening} mode={precision} /></TableCell>
+                                            <TableCell className="text-right fin-ok-text">+<MoneyText value={a.in} mode={precision} /></TableCell>
+                                            <TableCell className="text-right text-destructive">-<MoneyText value={a.out} mode={precision} /></TableCell>
+                                            <TableCell className="text-right font-bold"><MoneyText value={a.balance} mode={precision} /></TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                                <TableFooter>
+                                    <TableRow>
+                                        <TableCell colSpan={2}>{t('All active accounts total')}</TableCell>
+                                        <TableCell className="text-right"><MoneyText value={reconciliation.opening || 0} mode={precision} /></TableCell>
+                                        <TableCell className="text-right fin-ok-text">+<MoneyText value={reconciliation.total_in || 0} mode={precision} /></TableCell>
+                                        <TableCell className="text-right text-destructive">-<MoneyText value={reconciliation.total_out || 0} mode={precision} /></TableCell>
+                                        <TableCell className="text-right"><MoneyText value={reconciliation.closing || 0} mode={precision} /></TableCell>
+                                    </TableRow>
+                                </TableFooter>
+                            </Table>
+                        </div>
+
+                        <div className="md:hidden divide-y divide-border px-4">
+                            {accounts.map((a) => (
+                                <div key={a.id} className={cn('py-3 space-y-1.5', !a.active && 'opacity-60')}>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <Link href={`/finance/cash-flow?account=${a.id}`} className="font-semibold text-sm text-primary hover:underline">
+                                            {a.name}
+                                        </Link>
+                                        <span className="font-bold text-sm"><MoneyText value={a.balance} mode={precision} /></span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                        <span>{t('Opening balance')}: <MoneyText value={a.opening} mode={precision} /></span>
+                                        <span className="flex items-center gap-2">
+                                            <span className="fin-ok-text">+<MoneyText value={a.in} mode={precision} /></span>
+                                            <span className="text-destructive">-<MoneyText value={a.out} mode={precision} /></span>
+                                        </span>
+                                    </div>
+                                </div>
+                            ))}
+                            <div className="py-3 bg-muted/40 rounded-lg px-3 my-2 space-y-1">
+                                <div className="flex items-center justify-between text-xs font-bold">
+                                    <span>{t('All active accounts total')}</span>
+                                    <MoneyText value={reconciliation.closing || 0} mode={precision} />
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                    <span>{t('Opening balance')}: <MoneyText value={reconciliation.opening || 0} mode={precision} /></span>
+                                    <span className="flex items-center gap-2">
+                                        <span className="fin-ok-text">+<MoneyText value={reconciliation.total_in || 0} mode={precision} /></span>
+                                        <span className="text-destructive">-<MoneyText value={reconciliation.total_out || 0} mode={precision} /></span>
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
                     </CardContent>
                 </Card>
             </ReportsShell>

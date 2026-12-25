@@ -264,14 +264,14 @@ export default function FinanceAccounts({
                     <>
                         {/* Summary KPI Strip */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                            <Card className="border-primary/25 bg-gradient-to-br from-primary to-plum-700 text-primary-foreground">
+                            <Card className="fin-hero-plum">
                                 <CardContent className="p-4 space-y-1.5">
                                     <div className="flex items-center justify-between text-xs opacity-90">
                                         <span>{t('Total active balance')}</span>
                                         <Wallet className="h-4 w-4" />
                                     </div>
                                     <div className="text-2xl font-bold tracking-tight">
-                                        <MoneyText value={totalBalance} mode={precision} className="text-primary-foreground" />
+                                        <MoneyText value={totalBalance} mode={precision} className="text-white" />
                                     </div>
                                     <div className="text-[11px] opacity-85">
                                         {activeAccounts.length} {t('active accounts')}

@@ -291,6 +291,7 @@ class Module15ReportsTest extends TestCase
         $this->assertEquals(5200, (float) $v['total_value']);
         $this->assertSame(12, (int) $v['total_units']); // 4 + 3 + 2 + 3 (combo excluded)
         $this->assertSame(1, (int) $v['zero_cost_count']);
+        $this->assertSame('Apparel', $v['by_category'][0]['name'] ?? null);
     }
 
     public function test_order_and_customer_basis_toggle_and_custom_date_range(): void

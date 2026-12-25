@@ -39,8 +39,8 @@ class InventoryValuationService
             ->with('variants')
             ->get();
 
-        $catNames = Schema::hasTable('categories')
-            ? DB::table('categories')->where('business_id', $businessId)->pluck('name', 'id')
+        $catNames = Schema::hasTable('product_categories')
+            ? DB::table('product_categories')->where('business_id', $businessId)->pluck('name', 'id')
             : collect();
 
         $totalValue = '0.00';
@@ -53,8 +53,10 @@ class InventoryValuationService
                 continue;
             }
 
-            $catId = $p->category_id ? (int) $p->category_id : null;
-            $catName = ($catId !== null && isset($catNames[$catId])) ? (string) $catNames[$catId] : __('Uncategorised');
+            $rawCatId = $p->category_id ? (int) $p->category_id : null;
+            $hasCat = $rawCatId !== null && isset($catNames[$rawCatId]);
+            $catId = $hasCat ? $rawCatId : null;
+            $catName = $hasCat ? (string) $catNames[$rawCatId] : __('Uncategorised');
             $catKey = (string) ($catId ?? 0);
             if (! isset($byCategory[$catKey])) {
                 $byCategory[$catKey] = ['category_id' => $catId, 'name' => $catName, 'units' => 0, 'value' => '0.00'];

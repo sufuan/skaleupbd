@@ -46,7 +46,7 @@ export default function EmployeeReport({
                 key: `${r.name}-${i}`,
                 label: r.name,
                 value: Number(r.processed || 0),
-                displayValue: `${fmtNum(r.processed)} ${t('orders')}`,
+                displayValue: `${fmtNum(r.processed)} ${Number(r.processed) === 1 ? t('order') : t('orders')}`,
                 secondary: `${fmtPct(r.delivered_pct)} ${t('delivered')} · ${fmtPct(r.return_pct)} ${t('returned')}`,
                 tone: Number(r.return_pct) >= 12 ? 'warn' : 'ok',
             })),
@@ -205,7 +205,7 @@ export default function EmployeeReport({
                                                 </span>
                                             </div>
                                             <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                                <span className="fin-num">{fmtNum(r.processed)} {t('orders')}</span>
+                                                <span className="fin-num">{fmtNum(r.processed)} {Number(r.processed) === 1 ? t('order') : t('orders')}</span>
                                                 <span className="fin-num">
                                                     <span className="fin-ok-text font-medium">{t('Delivered')}: {fmtPct(r.delivered_pct)}</span>
                                                     {' · '}

@@ -47,7 +47,7 @@ export default function OrderReport({
                 label: r.source,
                 value: Number(r.sales || 0),
                 displayValue: fmt(r.sales, precision),
-                secondary: `${fmtNum(r.orders)} ${t('orders')} · ${fmtPct(r.delivered_pct)} ${t('delivered')}`,
+                secondary: `${fmtNum(r.orders)} ${Number(r.orders) === 1 ? t('order') : t('orders')} · ${fmtPct(r.delivered_pct)} ${t('delivered')}`,
                 tone: 'brand',
             })),
         [rows, precision],
@@ -199,7 +199,7 @@ export default function OrderReport({
                                                 </span>
                                             </div>
                                             <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                                <span className="fin-num">{fmtNum(r.orders)} {t('orders')}</span>
+                                                <span className="fin-num">{fmtNum(r.orders)} {Number(r.orders) === 1 ? t('order') : t('orders')}</span>
                                                 <span className="fin-num">
                                                     <span className="fin-ok-text font-medium">{fmtPct(r.delivered_pct)} {t('del.')}</span>
                                                     {' · '}

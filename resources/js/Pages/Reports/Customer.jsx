@@ -42,7 +42,7 @@ export default function CustomerReport({
                 label: r.name,
                 value: Number(r.spent || 0),
                 displayValue: fmt(r.spent, precision),
-                secondary: `${fmtNum(r.orders)} ${t('orders')}`,
+                secondary: `${fmtNum(r.orders)} ${Number(r.orders) === 1 ? t('order') : t('orders')}`,
                 tone: 'brand',
             })),
         [rows, precision],
@@ -212,7 +212,7 @@ export default function CustomerReport({
                                                     </span>
                                                 </div>
                                                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                                                    <span className="fin-num">{fmtNum(r.orders)} {t('orders')} ({fmtNum(delCount)} {t('del.')})</span>
+                                                    <span className="fin-num">{fmtNum(r.orders)} {Number(r.orders) === 1 ? t('order') : t('orders')} ({fmtNum(delCount)} {t('del.')})</span>
                                                     <span>
                                                         {t('Avg')}: <MoneyText value={delCount > 0 ? Number(r.spent || 0) / delCount : 0} mode={precision} />
                                                     </span>

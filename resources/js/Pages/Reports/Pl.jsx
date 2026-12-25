@@ -33,6 +33,7 @@ import {
     MoneyText,
     useMoneyPrecision,
     fmt,
+    fmtNum,
     fmtSigned,
     fmtPct,
 } from './parts';
@@ -110,7 +111,7 @@ export default function Pl({
                                     <MoneyText value={kpis.sales || 0} mode={precision} />
                                 </div>
                                 <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-[11px] text-muted-foreground">{kpis.delivered_orders ?? 0} {t('delivered orders')}</span>
+                                    <span className="text-[11px] text-muted-foreground fin-num">{fmtNum(kpis.delivered_orders ?? 0)} {Number(kpis.delivered_orders) === 1 ? t('delivered order') : t('delivered orders')}</span>
                                     <DeltaBadge pct={kpis.sales_delta_pct} />
                                 </div>
                             </CardContent>
@@ -168,7 +169,7 @@ export default function Pl({
                     <Info className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                     <AlertDescription>
                         {t('Revenue counts Delivered orders only (Delivery Date basis). Supplier stock purchases, opening cash, and internal transfers are excluded from operating expenses.')}
-                        {Number(kpis.estimated_courier_orders || 0) > 0 && ` ${t('Includes estimated courier rates on :count older orders without snapshots.', { count: kpis.estimated_courier_orders })}`}
+                        {Number(kpis.estimated_courier_orders || 0) > 0 && ` ${t('Includes estimated courier rates on :count older orders without snapshots.', { count: fmtNum(kpis.estimated_courier_orders) })}`}
                     </AlertDescription>
                 </Alert>
 
@@ -193,7 +194,7 @@ export default function Pl({
                                         const amt = Number(r.amount || 0);
                                         const isSub = r.kind === 'subtotal';
                                         const isTot = r.kind === 'total';
-                                        const trace = resolvePlTraceLink(r.label);
+                                        const trace = resolvePlTraceLink(r.key || r.label);
                                         return (
                                             <TableRow
                                                 key={r.key}
@@ -285,7 +286,7 @@ export default function Pl({
                                                         <div className={cn('w-3 sm:w-4 rounded-t', m.profit < 0 ? 'bg-destructive' : 'bg-emerald-600')} style={{ height: `${profPct}%` }} title={`${m.label} ${t('Net profit')}: ${m.profit}`} />
                                                     ) : <div className="w-3 sm:w-4" />}
                                                 </div>
-                                                <div className="text-[10px] font-medium text-muted-foreground whitespace-nowrap">{m.label.split(' ')[0]}</div>
+                                                <div className="text-[10px] font-medium text-muted-foreground whitespace-nowrap">{t(m.label.split(' ')[0])}</div>
                                             </div>
                                         );
                                     })}
