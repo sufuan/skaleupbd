@@ -15,6 +15,7 @@ import {
     XCircle,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import MarketingStudioNav from '@/Components/MarketingStudioNav';
 import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { Verdict, fmt, fmtNum } from './parts';
 import { t } from '@/lib/i18n';
@@ -34,6 +35,7 @@ export default function Sms({
     audiences = [],
     dnd_count = 0,
     templates = [],
+    coupons = [],
     campaigns = [],
 }) {
     const isPlatformMode = channel_mode === 'platform';
@@ -50,7 +52,11 @@ export default function Sms({
 
     const aud = audiences.find((a) => a.key === audKey) || { count: 0, sendable: 0, label: '' };
 
-    const preview = useMemo(() => buildSmsPreview(message, coupon), [message, coupon]);
+    const selectedCoupon = coupons.find((c) => c.code === coupon) || null;
+    const preview = useMemo(
+        () => buildSmsPreview(message, coupon, selectedCoupon?.discount_label || ''),
+        [message, coupon, selectedCoupon],
+    );
     const metrics = useMemo(
         () => calculateSmsMetrics(preview, isPlatformMode ? rate : 0, aud.sendable, isPlatformMode ? balance : Number.MAX_SAFE_INTEGER),
         [preview, rate, isPlatformMode, aud.sendable, balance],
@@ -121,6 +127,8 @@ export default function Sms({
                     </div>
                     <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label={t('SMS Settings')} />
                 </div>
+
+                <MarketingStudioNav active="campaigns" />
 
                 <div className="mkt-gateway-banner">
                     <ShieldCheck size={16} strokeWidth={2} />
@@ -305,7 +313,7 @@ export default function Sms({
                                 </label>
                                 <select
                                     className="sn-input"
-                                    style={{ maxWidth: 220 }}
+                                    style={{ maxWidth: 260 }}
                                     value={coupon}
                                     onChange={(e) => {
                                         setCoupon(e.target.value);
@@ -313,9 +321,17 @@ export default function Sms({
                                     }}
                                 >
                                     <option value="">{t('No coupon')}</option>
-                                    <option value="FEST10">{t('FEST10 - 10% off')}</option>
-                                    <option value="RETURN50">{t('RETURN50 - ৳50 off')}</option>
+                                    {coupons.map((cp) => (
+                                        <option key={cp.id} value={cp.code}>
+                                            {cp.code} - {cp.discount_label}
+                                        </option>
+                                    ))}
                                 </select>
+                                {coupons.length === 0 && (
+                                    <Link href="/marketing/coupons" style={{ fontSize: 12.5, color: '#411550', marginLeft: 8 }}>
+                                        {t('Create coupon')}
+                                    </Link>
+                                )}
                             </div>
 
                             <div className="mkt-coupon-row" style={{ marginTop: 10 }}>

@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Coupon;
 use App\Models\Customer;
 use App\Models\MessageTemplate;
 use App\Models\SmsCampaign;
 use App\Models\SmsLog;
+use App\Models\SmsSavedAudience;
 use App\Services\AttributionService;
 use App\Services\AutomationService;
 use App\Services\PhoneNormalizer;
@@ -184,6 +186,16 @@ class MarketingController extends Controller
         $sentOk = $lastMonth->where('status', 'sent')->count();
         $attempts = $lastMonth->whereIn('status', ['sent', 'failed'])->count();
 
+        $coupons = \Illuminate\Support\Facades\Schema::hasTable('coupons')
+            ? Coupon::where('business_id', $biz)->where('active', true)->orderBy('code')->get()
+                ->filter(fn ($c) => $c->isCurrentlyActive())
+                ->map(fn ($c) => ['id' => $c->id, 'code' => $c->code, 'discount_label' => $c->discountLabel()])
+                ->values()->all()
+            : [];
+        $savedAudiences = \Illuminate\Support\Facades\Schema::hasTable('sms_saved_audiences')
+            ? SmsSavedAudience::where('business_id', $biz)->latest('id')->get(['id', 'name', 'filters_json'])
+            : [];
+
         return Inertia::render('Marketing/Sms', [
             'balance' => $this->sms->balance($biz),
             'rate' => $this->sms->rate($biz),
@@ -194,6 +206,8 @@ class MarketingController extends Controller
             'audiences' => $audiences,
             'dnd_count' => $this->sms->doNotSendCount($biz),
             'templates' => $templates,
+            'coupons' => $coupons,
+            'saved_audiences' => $savedAudiences,
             'campaigns' => $campaignRows,
         ]);
     }
@@ -253,13 +267,15 @@ class MarketingController extends Controller
         $body = (string) ($data['message'] ?? '');
         $globalVars = [];
         if (! empty($data['coupon'])) {
-            $globalVars['coupon'] = $data['coupon'];
-            $discount = ['FEST10' => '10%', 'RETURN50' => '৳50'][$data['coupon']] ?? null;
-            if ($discount !== null) {
-                $globalVars['discount'] = $discount;
+            $globalVars['coupon'] = strtoupper(trim($data['coupon']));
+            $couponModel = \Illuminate\Support\Facades\Schema::hasTable('coupons')
+                ? Coupon::where('business_id', $biz)->where('code', $globalVars['coupon'])->first()
+                : null;
+            if ($couponModel) {
+                $globalVars['discount'] = $couponModel->discountLabel();
             }
-            if (! str_contains($body, $data['coupon']) && ! str_contains($body, '{coupon}')) {
-                $body .= ' Code: '.$data['coupon'];
+            if (! str_contains($body, $globalVars['coupon']) && ! str_contains($body, '{coupon}')) {
+                $body .= ' Code: '.$globalVars['coupon'];
             }
         }
 
@@ -287,12 +303,16 @@ class MarketingController extends Controller
         $body = $data['message'];
         $globalVars = [];
         if (! empty($data['coupon'])) {
-            $globalVars['coupon'] = $data['coupon'];
-            $discount = ['FEST10' => '10%', 'RETURN50' => '৳50'][$data['coupon']] ?? null;
-            if ($discount !== null) {
-                $globalVars['discount'] = $discount;
+            $code = strtoupper(trim($data['coupon']));
+            $globalVars['coupon'] = $code;
+            $couponModel = \Illuminate\Support\Facades\Schema::hasTable('coupons')
+                ? Coupon::where('business_id', $biz)->where('code', $code)->first()
+                : null;
+            if ($couponModel) {
+                $globalVars['discount'] = $couponModel->discountLabel();
             }
             $body = $this->auto->fill($body, $globalVars);
+            $data['coupon'] = $code;
         }
         if (! empty($data['coupon']) && ! str_contains($body, $data['coupon'])) {
             $body .= ' Code: '.$data['coupon'];

@@ -161,9 +161,9 @@ class BusinessProvisioner
         'shipping' => ['Shipping খবর', 'তোমার parcel {courier}-এ পাঠানো হয়েছে। Tracking নম্বর: {cn}'],
         'delivered' => ['Delivered ধন্যবাদ', 'তোমার order পৌঁছে গেছে! পণ্য কেমন লাগলো, এক লাইনে জানিও।'],
         'back_in_stock' => ['Stock ফিরলে খবর', 'তুমি যে {product} চেয়েছিলে, আবার stock-এ এসেছে! ফুরোনোর আগে order করো।'],
-        'winback' => ['ঘুমন্ত customer offer', 'অনেকদিন দেখা নেই! শুধু তোমার জন্য 10% ছাড় — code: FEST10'],
+        'winback' => ['ঘুমন্ত customer offer', 'অনেকদিন দেখা নেই! শুধু তোমার জন্য বিশেষ ছাড় {coupon}'],
         'post_return' => ['Return-এর পর আহ্বান', 'আগের পণ্যটা পছন্দ হয়নি বলে দুঃখিত। আমাদের নতুন collection দেখো, পছন্দ হবেই।'],
-        'offer' => ['Offer (coupon-সহ)', 'শুধু তোমার জন্য {discount} ছাড়! Code: {coupon} — order করার সময় code-টা বললেই হবে।'],
+        'offer' => ['Offer (coupon-সহ)', 'শুধু তোমার জন্য {discount} ছাড়! Code: {coupon} - order করার সময় code-টা বললেই হবে।'],
         'pos_due_reminder' => ['POS বাকি রিমাইন্ডার SMS', 'প্রিয় {name}, {shop}-এ আপনার ইনভয়েস {invoice}-এ ৳{due} বাকি রয়েছে। অনুগ্রহ করে পরিশোধ করুন। যোগাযোগ: {phone}'],
     ];
 }

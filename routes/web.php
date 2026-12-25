@@ -426,7 +426,19 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::patch('/hrm/payroll/items/{item}', [\App\Http\Controllers\PayrollController::class, 'updateItem'])->name('hrm.payroll.items.update');
     Route::post('/hrm/payroll/{run}/pay', [\App\Http\Controllers\PayrollController::class, 'pay'])->name('hrm.payroll.pay');
 
-    // Marketing (M12)
+    // Marketing (M12) — 5-section Studio
+    Route::get('/marketing/overview', [\App\Http\Controllers\MarketingStudioController::class, 'overview'])->name('marketing.overview');
+    Route::get('/marketing/customers', [\App\Http\Controllers\MarketingStudioController::class, 'customers'])->name('marketing.customers');
+    Route::post('/marketing/opt-out', [\App\Http\Controllers\MarketingStudioController::class, 'storeOptOut'])->middleware('throttle:30,1')->name('marketing.optOut.store');
+    Route::delete('/marketing/opt-out/{optOut}', [\App\Http\Controllers\MarketingStudioController::class, 'destroyOptOut'])->middleware('throttle:30,1')->name('marketing.optOut.destroy');
+    Route::get('/marketing/coupons', [\App\Http\Controllers\MarketingStudioController::class, 'coupons'])->name('marketing.coupons');
+    Route::post('/marketing/coupons', [\App\Http\Controllers\MarketingStudioController::class, 'storeCoupon'])->middleware('throttle:30,1')->name('marketing.coupons.store');
+    Route::patch('/marketing/coupons/{coupon}', [\App\Http\Controllers\MarketingStudioController::class, 'updateCoupon'])->middleware('throttle:30,1')->name('marketing.coupons.update');
+    Route::delete('/marketing/coupons/{coupon}', [\App\Http\Controllers\MarketingStudioController::class, 'destroyCoupon'])->middleware('throttle:30,1')->name('marketing.coupons.destroy');
+    Route::post('/marketing/audiences', [\App\Http\Controllers\MarketingStudioController::class, 'storeSavedAudience'])->middleware('throttle:30,1')->name('marketing.audiences.store');
+    Route::delete('/marketing/audiences/{audience}', [\App\Http\Controllers\MarketingStudioController::class, 'destroySavedAudience'])->middleware('throttle:30,1')->name('marketing.audiences.destroy');
+    Route::get('/marketing/report/export', [\App\Http\Controllers\MarketingStudioController::class, 'exportReport'])->middleware('throttle:10,1')->name('marketing.report.export');
+    Route::post('/marketing/growth/audits', [\App\Http\Controllers\GrowthController::class, 'storeAudit'])->middleware('throttle:60,1')->name('marketing.growth.audits.store');
     Route::get('/marketing', [\App\Http\Controllers\MarketingController::class, 'automation'])->name('marketing.automation');
     Route::post('/marketing/flows/{key}', [\App\Http\Controllers\MarketingController::class, 'saveFlow'])->name('marketing.flows.save');
     Route::post('/marketing/templates', [\App\Http\Controllers\MarketingController::class, 'storeTemplate'])->name('marketing.templates.store');

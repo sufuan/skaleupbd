@@ -159,6 +159,138 @@ class InsightService
         }
     }
 
+    /**
+     * Sales Growth Phase 2 enrichment (Marketing M12 Step 4):
+     * - Stage 4: real Delivered orders count
+     * - Per-channel funnel breakdown (messenger, whatsapp, instagram, etc.)
+     * - Leak card (biggest drop-off stage with plain Bangla suggestion)
+     * - Offers & Recovered Sales summary
+     * - 50-chat 90% accuracy audit summary
+     */
+    public function phase2(int $biz, string $period, array $baseSummary): array
+    {
+        $days = self::PERIODS[$period] ?? 30;
+        [$from, $to] = $this->bounds($days);
+
+        $deliveredTotal = Order::where('business_id', $biz)
+            ->where('status', 'Delivered')
+            ->whereBetween('created_at', [$from, $to])
+            ->count();
+
+        $channels = Conversation::where('business_id', $biz)
+            ->whereBetween('first_inbound_at', [$from, $to])
+            ->distinct()
+            ->pluck('channel')
+            ->filter()
+            ->values()
+            ->all();
+
+        $channelRows = [];
+        foreach ($channels as $ch) {
+            $cf = $this->funnelFor($biz, $from, $to, (string) $ch);
+            $channelRows[] = [
+                'channel' => (string) $ch,
+                'wrote' => $cf['wrote'],
+                'interested' => $cf['reached'][1],
+                'ready' => $cf['reached'][2],
+                'ordered' => $cf['ordered'],
+            ];
+        }
+        usort($channelRows, fn ($a, $b) => $b['wrote'] <=> $a['wrote']);
+
+        // Leak card: find largest absolute drop-off across funnel stages
+        $leak = null;
+        if (empty($baseSummary['data_check']) && ! empty($baseSummary['reached'])) {
+            $r = $baseSummary['reached'];
+            $gaps = [
+                ['from' => 'মেসেজ দিয়েছেন', 'to' => 'আগ্রহ দেখিয়েছেন', 'drop' => max(0, ($r[0] ?? 0) - ($r[1] ?? 0)), 'tip' => 'দ্রুত দাম ও স্টকের পরিষ্কার উত্তর দিলে আগ্রহ বাড়ে।'],
+                ['from' => 'আগ্রহ দেখিয়েছেন', 'to' => 'অর্ডারের জন্য রেডি', 'drop' => max(0, ($r[1] ?? 0) - ($r[2] ?? 0)), 'tip' => 'ডেলিভারি চার্জ ও সহজ অফার দিলে বেশি কাস্টমার নম্বর দেয়।'],
+                ['from' => 'অর্ডারের জন্য রেডি', 'to' => 'অর্ডার হয়েছে', 'drop' => max(0, ($r[2] ?? 0) - ($r[3] ?? 0)), 'tip' => 'যারা ফোন/ঠিকানা দিয়েছে তাদের দ্রুত কল বা ফলো-আপ করুন।'],
+            ];
+            usort($gaps, fn ($a, $b) => $b['drop'] <=> $a['drop']);
+            if ($gaps[0]['drop'] > 0) {
+                $leak = $gaps[0];
+            }
+        }
+
+        // Offers sent / recovered sales from Growth action tasks
+        $offersSent = \Illuminate\Support\Facades\Schema::hasTable('insight_actions')
+            ? InsightAction::where('business_id', $biz)->whereBetween('created_at', [$from, $to])->count()
+            : 0;
+        $recoveredDelivered = Order::where('business_id', $biz)
+            ->where('status', 'Delivered')
+            ->whereBetween('created_at', [$from, $to])
+            ->where('source', '!=', 'pos')
+            ->whereHas('items')
+            ->count();
+
+        return [
+            'delivered' => $deliveredTotal,
+            'channels' => $channelRows,
+            'leak' => $leak,
+            'offers_sent' => $offersSent,
+            'delivered_non_pos' => $recoveredDelivered,
+            'audit' => $this->auditSummary($biz),
+        ];
+    }
+
+    /** 50-chat 90% accuracy human audit summary. */
+    public function auditSummary(int $biz): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('growth_chat_audits')) {
+            return ['total' => 0, 'correct' => 0, 'accuracy_pct' => null, 'target' => 50, 'pass_pct' => 90, 'passed' => false];
+        }
+
+        $total = \App\Models\GrowthChatAudit::where('business_id', $biz)->count();
+        $correct = \App\Models\GrowthChatAudit::where('business_id', $biz)->where('is_correct', true)->count();
+        $pct = $total > 0 ? round(($correct / $total) * 100, 1) : null;
+        $passed = $total >= 50 && $pct !== null && $pct >= 90.0;
+
+        if ($passed !== $this->auditPassed($biz)) {
+            $this->settings->set("growth.{$biz}.audit_passed", $passed);
+            $this->forgetSummary($biz);
+        }
+
+        return [
+            'total' => $total,
+            'correct' => $correct,
+            'accuracy_pct' => $pct,
+            'target' => 50,
+            'pass_pct' => 90,
+            'passed' => $passed,
+        ];
+    }
+
+    /** Recent conversations not yet audited for the 50-chat audit UI. */
+    public function auditCandidates(int $biz, int $limit = 15): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('growth_chat_audits')
+            || ! \Illuminate\Support\Facades\Schema::hasTable('conversation_stage')) {
+            return [];
+        }
+        $audited = \App\Models\GrowthChatAudit::where('business_id', $biz)->pluck('conversation_id')->all();
+
+        return Conversation::query()
+            ->join('conversation_stage', 'conversation_stage.conversation_id', '=', 'conversations.id')
+            ->where('conversations.business_id', $biz)
+            ->when($audited !== [], fn ($q) => $q->whereNotIn('conversations.id', $audited))
+            ->latest('conversations.updated_at')
+            ->limit($limit)
+            ->get([
+                'conversations.id',
+                'conversations.channel',
+                'conversations.customer_name',
+                'conversation_stage.stage_current',
+            ])
+            ->map(fn ($c) => [
+                'conversation_id' => (int) $c->id,
+                'channel' => (string) $c->channel,
+                'customer_name' => (string) ($c->customer_name ?: 'Customer'),
+                'actual_stage' => (int) $c->stage_current,
+            ])
+            ->all();
+    }
+
     // ---------------- tasks ----------------
 
     /** Conversations with an unanswered complaint signal (angry / needs a human) older than 30 minutes. */

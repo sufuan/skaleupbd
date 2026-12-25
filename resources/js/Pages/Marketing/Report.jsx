@@ -1,7 +1,8 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useMemo, useState } from 'react';
-import { BarChart3, Info, ShoppingBag, TrendingUp, Users, Wallet } from 'lucide-react';
+import { BarChart3, Download, Info, ShoppingBag, TrendingUp, Users, Wallet } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import MarketingStudioNav from '@/Components/MarketingStudioNav';
 import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { Verdict, fmt, fmtNum } from './parts';
 import { t } from '@/lib/i18n';
@@ -66,8 +67,18 @@ export default function Report({
                             {t('Delivered orders attributed by coupon priority or last-touch SMS. Pending, cancelled and returned orders are kept separate so sales are never inflated.')}
                         </p>
                     </div>
-                    <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label={t('SMS Settings')} />
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <a
+                            href={`/marketing/report/export?preset=${encodeURIComponent(preset)}${preset === 'custom' ? `&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` : ''}`}
+                            className="sn-btn sn-btn-ghost"
+                        >
+                            <Download size={14} /> {t('Export CSV')}
+                        </a>
+                        <ModuleSettingsShortcut href="/settings?group=api&tab=sms" label={t('SMS Settings')} />
+                    </div>
                 </div>
+
+                <MarketingStudioNav active="report" />
 
                 <div className="sn-card mkt-filter-strip">
                     <div className="hrm-tabs" style={{ marginBottom: 0 }}>

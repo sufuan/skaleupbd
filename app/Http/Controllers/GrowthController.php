@@ -55,8 +55,12 @@ class GrowthController extends Controller
             $period = '30d';
         }
 
+        $summary = $this->insights->summary($biz, $period);
+
         return Inertia::render('Marketing/Growth', [
-            'summary' => $this->insights->summary($biz, $period),
+            'summary' => $summary,
+            'phase2' => $this->insights->phase2($biz, $period, $summary),
+            'audit_candidates' => $this->insights->auditCandidates($biz, 15),
             'tasks' => $this->insights->tasksFor($biz, $this->canSeeRevenue($request)),
             'can_revenue' => $this->canSeeRevenue($request),
         ]);
@@ -126,5 +130,33 @@ class GrowthController extends Controller
         $this->ownConversation($request, $conversation);
 
         return response()->json($this->insights->why($conversation));
+    }
+
+    public function storeAudit(Request $request): JsonResponse
+    {
+        $biz = $this->biz($request);
+        $data = $request->validate([
+            'conversation_id' => ['required', 'integer'],
+            'expected_stage' => ['required', 'integer', 'min:0', 'max:4'],
+            'note' => ['nullable', 'string', 'max:250'],
+        ]);
+        $conv = $this->ownConversation($request, Conversation::findOrFail($data['conversation_id']));
+        $actual = (int) (\App\Models\ConversationStage::where('conversation_id', $conv->id)->value('stage_current') ?? 0);
+
+        \App\Models\GrowthChatAudit::updateOrCreate(
+            ['business_id' => $biz, 'conversation_id' => $conv->id],
+            [
+                'expected_stage' => (int) $data['expected_stage'],
+                'actual_stage' => $actual,
+                'is_correct' => (int) $data['expected_stage'] === $actual,
+                'note' => $data['note'] ?? null,
+                'audited_by' => $request->user()?->id,
+            ],
+        );
+
+        return response()->json([
+            'ok' => true,
+            'audit' => $this->insights->auditSummary($biz),
+        ]);
     }
 }

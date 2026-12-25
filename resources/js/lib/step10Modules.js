@@ -295,20 +295,15 @@ export function parseCustomerCsvPreview(csvText) {
 /*  Module 3: Marketing (Bangla/Unicode vs GSM-7 SMS Segment & Cost Engine)   */
 /* -------------------------------------------------------------------------- */
 
-const COUPON_DISCOUNTS = {
-    FEST10: '10%',
-    RETURN50: '৳50',
-};
-
 /**
  * Mirrors MarketingController::sendCampaign / AutomationService::fill preview.
+ * Coupon discount labels now come from the shop's real DB-backed coupons table.
  */
-export function buildSmsPreview(message = '', coupon = '') {
+export function buildSmsPreview(message = '', coupon = '', couponDiscount = '') {
     let body = String(message || '');
     if (coupon) {
-        const discount = COUPON_DISCOUNTS[coupon];
         body = body.split('{coupon}').join(coupon);
-        if (discount) body = body.split('{discount}').join(discount);
+        if (couponDiscount) body = body.split('{discount}').join(couponDiscount);
         if (!body.includes(coupon)) body += (body ? ' ' : '') + 'Code: ' + coupon;
     }
     return body;

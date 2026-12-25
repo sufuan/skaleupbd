@@ -12,6 +12,7 @@ import {
     X,
 } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import MarketingStudioNav from '@/Components/MarketingStudioNav';
 import { fmt, fmtNum } from './parts';
 import { t } from '@/lib/i18n';
 
@@ -83,7 +84,7 @@ async function api(path, opts = {}) {
     return res.ok ? res.json().catch(() => ({})) : null;
 }
 
-export default function Growth({ summary = {}, tasks = [], can_revenue = true }) {
+export default function Growth({ summary = {}, phase2 = null, audit_candidates = [], tasks = [], can_revenue = true }) {
     const [period, setPeriod] = useState(summary.period || '30d');
     const [taskList, setTaskList] = useState(tasks || []);
     const [openStage, setOpenStage] = useState(null);
@@ -91,6 +92,20 @@ export default function Growth({ summary = {}, tasks = [], can_revenue = true })
     const [why, setWhy] = useState({});
     const [busy, setBusy] = useState(false);
     const [toast, setToast] = useState('');
+    const [auditState, setAuditState] = useState(phase2?.audit || { total: 0, correct: 0, accuracy_pct: null, target: 50, pass_pct: 90, passed: false });
+    const [auditList, setAuditList] = useState(audit_candidates || []);
+
+    const submitAudit = async (conversationId, expectedStage) => {
+        const res = await api('/marketing/growth/audits', {
+            method: 'POST',
+            body: JSON.stringify({ conversation_id: conversationId, expected_stage: Number(expectedStage) }),
+        });
+        if (res && res.ok) {
+            setAuditState(res.audit);
+            setAuditList((prev) => prev.filter((x) => x.conversation_id !== conversationId));
+            showToast(t('Audit saved'));
+        }
+    };
 
     const showToast = (m) => {
         setToast(m);
@@ -203,6 +218,72 @@ export default function Growth({ summary = {}, tasks = [], can_revenue = true })
                         ))}
                     </div>
                 </div>
+
+                <MarketingStudioNav active="growth" />
+
+                {phase2 && !s.data_check && (
+                    <div className="mkt-kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', marginBottom: 14 }}>
+                        <div className="sn-card hrm-kpi">
+                            <div className="hrm-kpi-lbl">{t('Stage 4: Delivered')}</div>
+                            <div className="hrm-kpi-val green sn-mono">{fmtNum(phase2.delivered)}</div>
+                            <div className="hrm-kpi-sub">{t('Offers sent')}: {fmtNum(phase2.offers_sent)} · {t('Recovered')}: {fmtNum(phase2.delivered_non_pos)}</div>
+                        </div>
+                        {phase2.leak && (
+                            <div className="sn-card hrm-kpi" style={{ gridColumn: 'span 2' }}>
+                                <div className="hrm-kpi-lbl">{t('Biggest Funnel Leak')}</div>
+                                <div style={{ fontWeight: 700, fontSize: 15, marginTop: 4 }}>
+                                    {phase2.leak.from} → {phase2.leak.to} ({fmtNum(phase2.leak.drop)} {t('dropped')})
+                                </div>
+                                <div className="hrm-kpi-sub">{phase2.leak.tip}</div>
+                            </div>
+                        )}
+                        <div className="sn-card hrm-kpi">
+                            <div className="hrm-kpi-lbl">{t('50-Chat Audit (90% Gate)')}</div>
+                            <div className="hrm-kpi-val sn-mono">
+                                {auditState.total}/{auditState.target}
+                                {auditState.accuracy_pct !== null ? ` (${auditState.accuracy_pct}%)` : ''}
+                            </div>
+                            <div className="hrm-kpi-sub">
+                                {auditState.passed ? t('Audit passed - Verified') : t('Estimated until 50 chats reach 90%')}
+                            </div>
+                        </div>
+                    </div>
+                )}
+
+                {phase2 && phase2.channels && phase2.channels.length > 0 && !s.data_check && (
+                    <div className="sn-card cust-list-card" style={{ marginBottom: 14 }}>
+                        <div className="hrm-payroll-head">
+                            <div>
+                                <h4>{t('Funnel by Channel')}</h4>
+                                <p>{t('Compare Messenger, WhatsApp, and other connected channels side by side.')}</p>
+                            </div>
+                        </div>
+                        <div className="cust-tbl-desktop">
+                            <table className="sn-table cust-table">
+                                <thead>
+                                    <tr>
+                                        <th>{t('Channel')}</th>
+                                        <th className="num">{t('Wrote')}</th>
+                                        <th className="num">{t('Interested')}</th>
+                                        <th className="num">{t('Ready')}</th>
+                                        <th className="num">{t('Ordered')}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {phase2.channels.map((ch) => (
+                                        <tr key={ch.channel}>
+                                            <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{ch.channel}</td>
+                                            <td className="num sn-mono">{fmtNum(ch.wrote)}</td>
+                                            <td className="num sn-mono">{fmtNum(ch.interested)}</td>
+                                            <td className="num sn-mono">{fmtNum(ch.ready)}</td>
+                                            <td className="num sn-mono">{fmtNum(ch.ordered)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                )}
 
                 {s.data_check ? (
                     <div className="sn-card hrm-empty-card">
@@ -532,6 +613,50 @@ export default function Growth({ summary = {}, tasks = [], can_revenue = true })
                                 </div>
                             ))}
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {auditList.length > 0 && (
+                <div className="sn-card cust-list-card" style={{ marginTop: 16 }}>
+                    <div className="hrm-payroll-head">
+                        <div>
+                            <h4>{t('Accuracy Audit Queue')}</h4>
+                            <p>{t('Confirm the right stage for each chat to reach the 50-chat 90% accuracy gate.')}</p>
+                        </div>
+                    </div>
+                    <div className="cust-tbl-desktop">
+                        <table className="sn-table cust-table">
+                            <thead>
+                                <tr>
+                                    <th>{t('Customer')}</th>
+                                    <th>{t('Channel')}</th>
+                                    <th>{t('Detected Stage')}</th>
+                                    <th>{t('Verify')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {auditList.slice(0, 8).map((item) => (
+                                    <tr key={item.conversation_id}>
+                                        <td style={{ fontWeight: 600 }}>{item.customer_name}</td>
+                                        <td style={{ textTransform: 'capitalize' }}>{item.channel}</td>
+                                        <td><span className="hrm-chip grey">Stage {item.actual_stage}</span></td>
+                                        <td>
+                                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                                <button type="button" className="sn-btn sn-btn-primary sn-btn-sm" onClick={() => submitAudit(item.conversation_id, item.actual_stage)}>
+                                                    {t('Correct')}
+                                                </button>
+                                                {[0, 1, 2, 3].filter((st) => st !== item.actual_stage).map((st) => (
+                                                    <button key={st} type="button" className="sn-btn sn-btn-sm" onClick={() => submitAudit(item.conversation_id, st)}>
+                                                        S{st}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             )}

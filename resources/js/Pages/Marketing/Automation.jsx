@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { confirmDialog } from '@/lib/confirm';
 import AppLayout from '@/Layouts/AppLayout';
+import MarketingStudioNav from '@/Components/MarketingStudioNav';
 import ModuleSettingsShortcut from '@/Components/ModuleSettingsShortcut';
 import { fmt, fmtNum } from './parts';
 import { t } from '@/lib/i18n';
@@ -190,6 +191,8 @@ export default function Automation({ flows = [], templates = [], strip = {} }) {
                         )}
                     </div>
                 </div>
+
+                <MarketingStudioNav active="automation" />
 
                 <div className="hrm-tabs" role="tablist">
                     <button
