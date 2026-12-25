@@ -251,8 +251,9 @@ class PlatformDynamicSettings
     private function aiIntegrationView(array $ai): array
     {
         $gemSet = ! empty($ai['gemini_key_enc']);
-        $gemEnv = trim((string) config('services.gemini.key', env('GEMINI_API_KEY', ''))) !== '';
-        $gemLast4 = $gemSet ? (string) ($ai['gemini_key_last4'] ?? '') : ($gemEnv ? substr(trim((string) config('services.gemini.key', env('GEMINI_API_KEY', ''))), -4) : '');
+        $gemCfg = trim((string) config('services.gemini.key', ''));
+        $gemEnv = $gemCfg !== '';
+        $gemLast4 = $gemSet ? (string) ($ai['gemini_key_last4'] ?? '') : ($gemEnv ? substr($gemCfg, -4) : '');
 
         $clSet = ! empty($ai['claude_key_enc']);
         $clLast4 = $clSet ? (string) ($ai['claude_key_last4'] ?? '') : '';
