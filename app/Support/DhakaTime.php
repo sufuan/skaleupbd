@@ -45,10 +45,40 @@ class DhakaTime
         return $c->format($format);
     }
 
+    /** Current Carbon instant in Asia/Dhaka. */
+    public static function now(): Carbon
+    {
+        return Carbon::now(self::TZ);
+    }
+
     /** Today's calendar date in Dhaka (Y-m-d). */
     public static function today(): string
     {
         return Carbon::now(self::TZ)->toDateString();
+    }
+
+    /** Convert any date/datetime value (or null -> today) to Asia/Dhaka Y-m-d string. */
+    public static function date(mixed $value = null): string
+    {
+        if ($value === null || $value === '') {
+            return self::today();
+        }
+        if ($value instanceof CarbonInterface) {
+            return $value->copy()->setTimezone(self::TZ)->toDateString();
+        }
+        $str = trim((string) $value);
+        // Pure YYYY-MM-DD calendar date already represents a Dhaka date; do not shift it.
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $str)) {
+            return $str;
+        }
+
+        return Carbon::parse($str)->setTimezone(self::TZ)->toDateString();
+    }
+
+    /** UTC instant for (Dhaka now - N days), safe for comparing against UTC timestamp columns. */
+    public static function subDaysUtc(int $days): Carbon
+    {
+        return Carbon::now(self::TZ)->subDays($days)->utc();
     }
 
     /**
@@ -64,5 +94,30 @@ class DhakaTime
         $start = Carbon::parse($dhakaDate, self::TZ)->startOfDay();
 
         return [$start->copy()->utc(), $start->copy()->endOfDay()->utc()];
+    }
+
+    /**
+     * UTC bounds [from, to] covering an inclusive Dhaka calendar date range.
+     *
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    public static function rangeBoundsUtc(string $fromDhakaDate, string $toDhakaDate): array
+    {
+        $start = Carbon::parse($fromDhakaDate, self::TZ)->startOfDay()->utc();
+        $end = Carbon::parse($toDhakaDate, self::TZ)->endOfDay()->utc();
+
+        return [$start, $end];
+    }
+
+    /**
+     * Dhaka calendar bounds [Y-m-d start, Y-m-d end] for a YYYY-MM month string.
+     *
+     * @return array{0: string, 1: string}
+     */
+    public static function monthBounds(string $yearMonth): array
+    {
+        $first = Carbon::createFromFormat('Y-m-d', $yearMonth.'-01', self::TZ)->startOfMonth();
+
+        return [$first->toDateString(), $first->copy()->endOfMonth()->toDateString()];
     }
 }
