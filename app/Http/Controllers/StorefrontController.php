@@ -210,6 +210,18 @@ class StorefrontController extends Controller
         $sf->published_at = now();
         $sf->unpublished_reason = null;
         $sf->save();
+
+        // Ensure the store's root page is also live when the seller publishes their storefront.
+        $root = $sf->rootPage();
+        if ($root && $root->status !== 'live') {
+            if (empty($root->published_blocks) && ! empty($root->draft_blocks)) {
+                $root->published_blocks = $root->draft_blocks;
+            }
+            $root->status = 'live';
+            $root->published_at = $root->published_at ?: now();
+            $root->save();
+        }
+
         $this->svc->forgetHostCache($sf);
 
         return back()->with('success', __('Your storefront is now live.'));

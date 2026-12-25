@@ -530,15 +530,16 @@ class StorefrontCrudPartATest extends TestCase
         // Pause / resume a live page for real.
         $this->actingAs($user)->post('/storefront/pages/'.$page->id.'/pause')->assertSessionHas('success');
         $this->assertSame('paused', $page->fresh()->status);
-        // Publishing changes while paused updates the live copy but
-        // does not quietly un-pause the page.
+        $this->actingAs($user)->post('/storefront/pages/'.$page->id.'/resume')->assertSessionHas('success');
+        $this->assertSame('live', $page->fresh()->status);
+        // Publishing a paused page updates the live copy AND brings it back live immediately.
+        $this->actingAs($user)->post('/storefront/pages/'.$page->id.'/pause')->assertSessionHas('success');
+        $this->assertSame('paused', $page->fresh()->status);
         $this->actingAs($user)->postJson('/storefront/pages/'.$page->id.'/draft',
             ['design' => $this->design('Paused Edit')])->assertOk();
         $this->actingAs($user)->post('/storefront/pages/'.$page->id.'/publish')->assertSessionHas('success');
-        $this->assertSame('paused', $page->fresh()->status);
-        $this->assertSame('Paused Edit', $page->fresh()->published_blocks['design']['copy']['heroTitle']);
-        $this->actingAs($user)->post('/storefront/pages/'.$page->id.'/resume')->assertSessionHas('success');
         $this->assertSame('live', $page->fresh()->status);
+        $this->assertSame('Paused Edit', $page->fresh()->published_blocks['design']['copy']['heroTitle']);
 
         // The My Pages list shows Pause on draft rows too: pressing it
         // must say so honestly, never flash "Page paused" over a page

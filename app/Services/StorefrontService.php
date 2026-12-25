@@ -1483,10 +1483,19 @@ class StorefrontService
             }
             $page->published_blocks = $page->draft_blocks;
             $page->published_at = now();
-            if ($page->status === 'draft') {
+            if (in_array($page->status, ['draft', 'paused'], true)) {
                 $page->status = 'live';
             }
             $page->save();
+
+            // Publishing the root page also publishes the parent storefront if it was still draft/unpublished.
+            $parentSf = $page->storefront;
+            if ($page->isRoot() && $parentSf && $parentSf->status !== 'taken_down' && $parentSf->status !== 'published') {
+                $parentSf->status = 'published';
+                $parentSf->published_at = $parentSf->published_at ?: now();
+                $parentSf->unpublished_reason = null;
+                $parentSf->save();
+            }
         });
         $sf = $page->storefront;
         if ($sf) {

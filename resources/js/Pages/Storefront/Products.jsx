@@ -124,14 +124,14 @@ export default function StorefrontProducts({
 
             <div className="sf-page">
                 {/* Header */}
-                <div className="sf-head">
-                    <div>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="min-w-0 flex-1 max-w-2xl">
                         <h1 className="sf-title">{t('Storefront Products')}</h1>
-                        <p className="sf-sub">
-                            {t('Products from your Inventory sync here automatically. Organize categories, feature bestsellers, and choose which products appear on your storefront.')}
+                        <p className="sf-sub !mt-1">
+                            {t('Products from your Inventory sync automatically. Organize categories, feature bestsellers, and control storefront visibility.')}
                         </p>
                     </div>
-                    <div className="sf-head-actions">
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
                         <Link href="/inventory/products" className="sn-btn sn-btn-primary">
                             <Plus size={15} strokeWidth={2} aria-hidden="true" />
                             <span>{t('Add Product in Inventory')}</span>

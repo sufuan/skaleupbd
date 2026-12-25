@@ -3,6 +3,7 @@ import {
     Check,
     Copy,
     CopyPlus,
+    ExternalLink,
     Eye,
     FilePlus2,
     Globe,
@@ -71,8 +72,15 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
     const [copiedId, setCopiedId] = useState(null);
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [previewPage, setPreviewPage] = useState(null);
+    const [statusFilter, setStatusFilter] = useState('all');
 
     const list = Array.isArray(pages) ? pages : [];
+    const filteredList = list.filter((p) => {
+        if (statusFilter === 'all') return true;
+        const st = String(p.status || 'draft').toLowerCase();
+        if (statusFilter === 'live') return st === 'live' || st === 'published';
+        return st === statusFilter;
+    });
     const baseUrl = (sf.subdomainUrl || (sf.subdomain ? `https://${sf.subdomain}.scalenowbd.com` : 'https://yourshop.scalenowbd.com')).replace(/\/$/, '');
 
     const onNameChange = (val) => {
@@ -174,14 +182,14 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
 
             <div className="sf-page">
                 {/* Header */}
-                <div className="sf-head">
-                    <div>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="min-w-0 flex-1 max-w-2xl">
                         <h1 className="sf-title">{t('Pages & Store Editor')}</h1>
-                        <p className="sf-sub">
-                            {t('One unified studio for your Home Storefront, campaign landing pages, and custom pages like Contact Us or About Us. Set custom URLs and edit with Gemini AI.')}
+                        <p className="sf-sub !mt-1">
+                            {t('Manage your Home Storefront, campaign landing pages, and custom pages with editable URLs and Gemini AI.')}
                         </p>
                     </div>
-                    <div className="sf-head-actions">
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
                         {homePage && (
                             <Link href={`/storefront/pages/${homePage.id}/edit`} className="sn-btn sn-btn-secondary">
                                 <Paintbrush size={14} strokeWidth={1.9} aria-hidden="true" />
@@ -200,41 +208,41 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                 </div>
 
                 {/* KPI Summary Row */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     <div className="sn-card !p-4 flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-[#f4eef8] text-[#411550]">
+                        <div className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center bg-[#f4eef8] text-[#411550]">
                             <LayoutTemplate size={18} aria-hidden="true" />
                         </div>
-                        <div>
-                            <div className="text-[12px] text-[var(--mut)] font-medium">{t('Total Pages')}</div>
-                            <div className="text-[20px] font-bold sn-num">{toLocaleDigits(list.length)}</div>
+                        <div className="min-w-0">
+                            <div className="text-[12px] text-[var(--mut)] font-medium truncate">{t('Total Pages')}</div>
+                            <div className="text-[21px] font-bold leading-tight sn-num">{toLocaleDigits(list.length)}</div>
                         </div>
                     </div>
                     <div className="sn-card !p-4 flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-emerald-50 text-emerald-700">
+                        <div className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center bg-emerald-50 text-emerald-700">
                             <Globe size={18} aria-hidden="true" />
                         </div>
-                        <div>
-                            <div className="text-[12px] text-[var(--mut)] font-medium">{t('Live Pages')}</div>
-                            <div className="text-[20px] font-bold sn-num">{toLocaleDigits(liveCount)}</div>
+                        <div className="min-w-0">
+                            <div className="text-[12px] text-[var(--mut)] font-medium truncate">{t('Live Pages')}</div>
+                            <div className="text-[21px] font-bold leading-tight sn-num">{toLocaleDigits(liveCount)}</div>
                         </div>
                     </div>
                     <div className="sn-card !p-4 flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-amber-50 text-amber-600">
+                        <div className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center bg-amber-50 text-amber-600">
                             <FilePlus2 size={18} aria-hidden="true" />
                         </div>
-                        <div>
-                            <div className="text-[12px] text-[var(--mut)] font-medium">{t('Drafts')}</div>
-                            <div className="text-[20px] font-bold sn-num">{toLocaleDigits(draftCount)}</div>
+                        <div className="min-w-0">
+                            <div className="text-[12px] text-[var(--mut)] font-medium truncate">{t('Drafts')}</div>
+                            <div className="text-[21px] font-bold leading-tight sn-num">{toLocaleDigits(draftCount)}</div>
                         </div>
                     </div>
                     <div className="sn-card !p-4 flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-lg flex items-center justify-center bg-zinc-100 text-zinc-700">
+                        <div className="w-10 h-10 rounded-xl shrink-0 flex items-center justify-center bg-zinc-100 text-zinc-700">
                             <Eye size={18} aria-hidden="true" />
                         </div>
-                        <div>
-                            <div className="text-[12px] text-[var(--mut)] font-medium">{t('Total Page Views')}</div>
-                            <div className="text-[20px] font-bold sn-num">{toLocaleDigits(totalViews.toLocaleString('en-IN'))}</div>
+                        <div className="min-w-0">
+                            <div className="text-[12px] text-[var(--mut)] font-medium truncate">{t('Total Page Views')}</div>
+                            <div className="text-[21px] font-bold leading-tight sn-num">{toLocaleDigits(totalViews.toLocaleString('en-IN'))}</div>
                         </div>
                     </div>
                 </div>
@@ -377,64 +385,146 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                     <>
                         {/* Desktop Unified Pages Table */}
                         <div className="sn-card sf-table-card hidden md:block">
+                            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[var(--line)]">
+                                <div className="flex items-center gap-2">
+                                    <h2 className="text-[14px] font-semibold text-[var(--ink)] m-0">{t('Storefront Pages')}</h2>
+                                    <span className="inline-flex items-center justify-center rounded-full bg-[#f4eef8] text-[#411550] text-[11px] font-semibold px-2 py-0.5 sn-num">
+                                        {toLocaleDigits(filteredList.length)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                    {[
+                                        { id: 'all', label: t('All') },
+                                        { id: 'live', label: t('Live') },
+                                        { id: 'draft', label: t('Draft') },
+                                        { id: 'paused', label: t('Paused') },
+                                    ].map((tab) => (
+                                        <button
+                                            key={tab.id}
+                                            type="button"
+                                            onClick={() => setStatusFilter(tab.id)}
+                                            className={`px-2.5 py-1 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
+                                                statusFilter === tab.id
+                                                    ? 'bg-[#411550] text-white'
+                                                    : 'bg-transparent text-[var(--mut)] hover:bg-[var(--track-bg)] hover:text-[var(--ink)]'
+                                            }`}
+                                        >
+                                            {tab.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
                             <div className="overflow-x-auto">
-                                <table className="w-full border-collapse text-left">
+                                <table className="w-full table-fixed border-collapse text-left">
+                                    <colgroup>
+                                        <col className="w-[33%]" />
+                                        <col className="w-[9%]" />
+                                        <col className="w-[10%]" />
+                                        <col className="w-[10%]" />
+                                        <col className="w-[13%]" />
+                                        <col className="w-[25%]" />
+                                    </colgroup>
                                     <thead>
                                         <tr className="border-b border-[var(--line)] bg-[var(--track-bg)]/50 text-[11px] font-semibold uppercase tracking-wide text-[var(--mut)]">
-                                            <th className="px-3.5 py-2.5">{t('Page & Public URL')}</th>
-                                            <th className="px-3 py-2.5">{t('Theme')}</th>
-                                            <th className="px-3 py-2.5">{t('Status')}</th>
-                                            <th className="px-3 py-2.5 text-right">{t('Stats')}</th>
-                                            <th className="px-3 py-2.5">{t('Updated')}</th>
-                                            <th className="px-3.5 py-2.5 text-right">{t('Actions')}</th>
+                                            <th className="px-4 py-2.5">{t('Page & Public URL')}</th>
+                                            <th className="px-2.5 py-2.5">{t('Theme')}</th>
+                                            <th className="px-2.5 py-2.5">{t('Status')}</th>
+                                            <th className="px-2.5 py-2.5 text-right">{t('Stats')}</th>
+                                            <th className="px-2.5 py-2.5">{t('Updated')}</th>
+                                            <th className="px-4 py-2.5 text-right">{t('Actions')}</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-[var(--line)] text-[13px]">
-                                        {list.map((p) => {
+                                        {filteredList.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={6} className="px-4 py-8 text-center text-[13px] text-[var(--mut)]">
+                                                    {t('No pages match this filter.')}
+                                                </td>
+                                            </tr>
+                                        ) : filteredList.map((p) => {
                                             const badge = statusBadge(p.status);
-                                            const isPaused = String(p.status || '').toLowerCase() === 'paused';
+                                            const rawSt = String(p.status || '').toLowerCase();
+                                            const isLive = rawSt === 'live' || rawSt === 'published';
+                                            const isPaused = rawSt === 'paused';
+                                            const canPauseToggle = isLive || isPaused;
                                             return (
-                                                <tr key={p.id} className="hover:bg-[var(--track-bg)]/35 transition-colors">
-                                                    <td className="px-3.5 py-3 max-w-[270px]">
-                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                <tr key={p.id} className="hover:bg-[var(--track-bg)]/35 transition-colors align-middle">
+                                                    <td className="px-4 py-3.5">
+                                                        <div className="flex items-center gap-1.5 min-w-0">
                                                             {p.isRoot && <HomeIcon size={13} className="text-[#411550] shrink-0" aria-hidden="true" />}
-                                                            <strong className="font-semibold text-[var(--ink)]">{p.name}</strong>
-                                                            {p.isRoot && <span className="sf-badge sf-badge-pri">{t('Home Store')}</span>}
+                                                            <strong className="font-semibold text-[var(--ink)] truncate">{p.name}</strong>
+                                                            {p.isRoot && <span className="sf-badge sf-badge-pri shrink-0">{t('Home')}</span>}
                                                             {p.hasUnpublishedChanges && (
-                                                                <span className="sf-badge sf-badge-warn">{t('Unpublished changes')}</span>
+                                                                <span className="sf-badge sf-badge-warn shrink-0">{t('Unsaved')}</span>
                                                             )}
                                                         </div>
                                                         <div
-                                                            className="mt-0.5 flex items-center gap-1 text-[11.5px] text-[var(--mut)]"
+                                                            className="mt-1 flex items-center gap-1 text-[11.5px] text-[var(--mut)] min-w-0"
                                                             dir="ltr"
                                                             title={p.url || `/${p.slug || ''}`}
                                                         >
                                                             <Link2 size={11} className="shrink-0" aria-hidden="true" />
-                                                            <span className="truncate">{p.url || `/${p.slug || ''}`}</span>
+                                                            {isLive && p.url ? (
+                                                                <a
+                                                                    href={p.url}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="truncate hover:text-[#411550] hover:underline"
+                                                                >
+                                                                    {p.url}
+                                                                </a>
+                                                            ) : (
+                                                                <span className="truncate">{p.url || `/${p.slug || ''}`}</span>
+                                                            )}
                                                         </div>
                                                     </td>
-                                                    <td className="px-3 py-3 capitalize text-[12.5px] text-[var(--ink)] whitespace-nowrap">
+                                                    <td className="px-2.5 py-3.5 capitalize text-[12.5px] text-[var(--ink)] truncate">
                                                         {p.template || 'noksha'}
                                                     </td>
-                                                    <td className="px-3 py-3 whitespace-nowrap">
+                                                    <td className="px-2.5 py-3.5">
                                                         <span className={`sf-badge ${badge.cls}`}>{badge.label}</span>
                                                     </td>
-                                                    <td className="px-3 py-3 text-right whitespace-nowrap text-[12px] text-[var(--mut)]">
-                                                        <div><strong className="text-[var(--ink)]">{toLocaleDigits(Number(p.views || 0).toLocaleString('en-IN'))}</strong> {t('views')}</div>
-                                                        <div><strong className="text-[var(--ink)]">{toLocaleDigits(Number(p.orders || 0).toLocaleString('en-IN'))}</strong> {t('orders')}</div>
+                                                    <td className="px-2.5 py-3.5 text-right text-[12px] text-[var(--mut)] leading-snug">
+                                                        <div><strong className="text-[var(--ink)] sn-num">{toLocaleDigits(Number(p.views || 0).toLocaleString('en-IN'))}</strong> {t('views')}</div>
+                                                        <div><strong className="text-[var(--ink)] sn-num">{toLocaleDigits(Number(p.orders || 0).toLocaleString('en-IN'))}</strong> {t('orders')}</div>
                                                     </td>
-                                                    <td className="px-3 py-3 text-[12px] text-[var(--mut)] whitespace-nowrap">
+                                                    <td className="px-2.5 py-3.5 text-[12px] text-[var(--mut)] leading-snug">
                                                         {p.updated || p.publishedAt || '-'}
                                                     </td>
-                                                    <td className="px-3.5 py-3 whitespace-nowrap">
+                                                    <td className="px-4 py-3.5">
                                                         <div className="flex items-center justify-end gap-1">
-                                                            <Link href={`/storefront/pages/${p.id}/edit`} className="sn-btn sn-btn-primary sn-btn-xs !px-2.5">
+                                                            <Link
+                                                                href={`/storefront/pages/${p.id}/edit`}
+                                                                className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg bg-[#411550] text-white text-[12px] font-semibold hover:bg-[#531b66] transition-colors shrink-0"
+                                                            >
                                                                 <Paintbrush size={12} strokeWidth={2} aria-hidden="true" />
                                                                 <span>{t('Edit')}</span>
                                                             </Link>
+                                                            {isLive && p.url ? (
+                                                                <a
+                                                                    href={p.url}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[var(--line)] bg-[var(--card)] text-[var(--ink)] hover:border-[#411550]/40 hover:text-[#411550] transition-colors shrink-0"
+                                                                    title={t('Visit Live Page')}
+                                                                    aria-label={t('Visit Live Page')}
+                                                                >
+                                                                    <ExternalLink size={13} strokeWidth={2} aria-hidden="true" />
+                                                                </a>
+                                                            ) : (
+                                                                <button
+                                                                    type="button"
+                                                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[var(--line)] bg-[var(--card)] text-[var(--ink)] hover:border-[#411550]/40 hover:text-[#411550] transition-colors shrink-0 cursor-pointer"
+                                                                    onClick={() => setPreviewPage(p)}
+                                                                    title={t('Preview')}
+                                                                    aria-label={t('Preview')}
+                                                                >
+                                                                    <Eye size={13} strokeWidth={2} aria-hidden="true" />
+                                                                </button>
+                                                            )}
                                                             <button
                                                                 type="button"
-                                                                className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
+                                                                className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-transparent text-[var(--mut)] hover:bg-[var(--track-bg)] hover:text-[var(--ink)] transition-colors shrink-0 cursor-pointer"
                                                                 onClick={() => openEditMeta(p)}
                                                                 title={t('Rename / Edit URL')}
                                                                 aria-label={t('Rename / Edit URL')}
@@ -443,53 +533,47 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                                                             </button>
                                                             <button
                                                                 type="button"
-                                                                className="sn-btn sn-btn-preview sn-btn-xs !px-1.5"
-                                                                onClick={() => setPreviewPage(p)}
-                                                                title={t('Preview')}
-                                                                aria-label={t('Preview')}
-                                                            >
-                                                                <Eye size={13} strokeWidth={2} aria-hidden="true" />
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
+                                                                className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-transparent text-[var(--mut)] hover:bg-[var(--track-bg)] hover:text-[var(--ink)] transition-colors shrink-0 cursor-pointer"
                                                                 onClick={() => copyUrl(p)}
                                                                 title={t('Copy link')}
                                                                 aria-label={t('Copy link')}
                                                             >
-                                                                {copiedId === p.id ? <Check size={13} strokeWidth={2.2} aria-hidden="true" /> : <Copy size={13} strokeWidth={2} aria-hidden="true" />}
+                                                                {copiedId === p.id ? <Check size={13} strokeWidth={2.2} className="text-emerald-600" aria-hidden="true" /> : <Copy size={13} strokeWidth={2} aria-hidden="true" />}
                                                             </button>
                                                             <button
                                                                 type="button"
-                                                                className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
+                                                                className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-transparent text-[var(--mut)] hover:bg-[var(--track-bg)] hover:text-[var(--ink)] transition-colors shrink-0 cursor-pointer"
                                                                 onClick={() => duplicatePage(p)}
                                                                 title={t('Duplicate')}
                                                                 aria-label={t('Duplicate')}
                                                             >
                                                                 <CopyPlus size={13} strokeWidth={2} aria-hidden="true" />
                                                             </button>
-                                                            {['live', 'published', 'paused'].includes(String(p.status || '').toLowerCase()) && (
+                                                            {canPauseToggle ? (
                                                                 <button
                                                                     type="button"
-                                                                    className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
+                                                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-transparent text-[var(--mut)] hover:bg-[var(--track-bg)] hover:text-[var(--ink)] transition-colors shrink-0 cursor-pointer"
                                                                     onClick={() => togglePause(p)}
                                                                     title={isPaused ? t('Resume') : t('Pause')}
                                                                     aria-label={isPaused ? t('Resume') : t('Pause')}
                                                                 >
-                                                                    {isPaused ? <Play size={13} strokeWidth={2} aria-hidden="true" /> : <Pause size={13} strokeWidth={2} aria-hidden="true" />}
+                                                                    {isPaused ? <Play size={13} strokeWidth={2} className="text-emerald-600" aria-hidden="true" /> : <Pause size={13} strokeWidth={2} aria-hidden="true" />}
                                                                 </button>
+                                                            ) : (
+                                                                <span className="inline-block w-8 h-8 shrink-0" aria-hidden="true" />
                                                             )}
-                                                            {!p.isRoot && (
+                                                            {!p.isRoot ? (
                                                                 <button
                                                                     type="button"
-                                                                    className="sn-btn sn-btn-ghost sn-btn-xs !px-1.5"
-                                                                    style={{ color: '#dc2626' }}
+                                                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-transparent text-red-600 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
                                                                     onClick={() => setDeleteTarget(p)}
                                                                     title={t('Delete')}
                                                                     aria-label={t('Delete')}
                                                                 >
                                                                     <Trash2 size={13} strokeWidth={2} aria-hidden="true" />
                                                                 </button>
+                                                            ) : (
+                                                                <span className="inline-block w-8 h-8 shrink-0" aria-hidden="true" />
                                                             )}
                                                         </div>
                                                     </td>
@@ -503,7 +587,7 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
 
                         {/* Mobile Card List */}
                         <div className="flex flex-col gap-3 md:hidden">
-                            {list.map((p) => {
+                            {filteredList.map((p) => {
                                 const badge = statusBadge(p.status);
                                 return (
                                     <div key={p.id} className="sn-card !p-4">

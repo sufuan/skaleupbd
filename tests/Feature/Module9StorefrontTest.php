@@ -55,6 +55,7 @@ class Module9StorefrontTest extends TestCase
         BusinessWallet::create([
             'business_id' => $biz->id,
             'balance' => 500,
+            'first_purchase_at' => now(),
         ]);
         $sf = Storefront::create([
             'business_id' => $biz->id,
@@ -213,6 +214,32 @@ class Module9StorefrontTest extends TestCase
         $this->assertContains('products', $menu['menu']);
         $this->assertContains('pages', $menu['menu']);
         $this->assertNotContains('edit', $menu['menu']);
+
+        // Publishing a storefront whose root page was paused MUST resume root page to 'live'
+        $root = $sf->rootPage() ?? StorefrontPage::create([
+            'storefront_id' => $sf->id,
+            'business_id' => $biz->id,
+            'name' => 'Home Store',
+            'slug' => null,
+            'template' => 'noksha',
+            'status' => 'paused',
+            'draft_blocks' => $page->draft_blocks,
+            'published_blocks' => $page->draft_blocks,
+        ]);
+        $root->update([
+            'status' => 'paused',
+            'draft_blocks' => $page->draft_blocks,
+            'published_blocks' => $page->draft_blocks,
+        ]);
+        $sf->update(['status' => 'draft']);
+        $this->post('/storefront/publish')->assertRedirect();
+        $this->assertSame('published', $sf->fresh()->status);
+        $this->assertSame('live', $root->fresh()->status);
+
+        // Publishing a paused page directly via editor also makes it 'live' immediately
+        $root->update(['status' => 'paused']);
+        $this->post("/storefront/pages/{$root->id}/publish")->assertRedirect();
+        $this->assertSame('live', $root->fresh()->status);
     }
 
     public function test_storefront_gemini_ai_command_and_ask_assistant_with_guardrails(): void
