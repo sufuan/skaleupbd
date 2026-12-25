@@ -110,7 +110,7 @@ function buildSearchIndex(sections) {
     return (sections || []).flatMap((g) => g.items.filter((item) => !item.locked).flatMap((item) => [
         { label: item.label, href: item.href, group: g.sec || 'Scalenow Bd' },
         ...(item.children || []).filter((c) => !(c && typeof c === 'object' && c.note)).map((c) => item.settings
-            ? { label: c.label, href: c.href || `/settings?group=${c.g}`, group: 'Settings' }
+            ? { label: c.label, href: c.href || (c.t ? `/settings?group=${c.g}&tab=${c.t}` : `/settings?group=${c.g}`), group: 'Settings' }
             : typeof c === 'object'
                 ? { label: c.label, href: c.href, group: item.label }
                 : { label: c, href: item.href, group: item.label }),
@@ -222,7 +222,7 @@ function NavGroup({ item, groupId, current, winHref, rail, open, onToggle }) {
                                 <span className="nav-item-label">{t(c.label)}</span>
                             </Link>
                         ) : (
-                            <Link key={c.g} href={`/settings?group=${c.g}`} className={`nav-item ${activeSettingsChild === c ? 'act' : ''}`} aria-current={activeSettingsChild === c ? 'page' : undefined}>
+                            <Link key={`${c.g}-${c.t || ''}`} href={c.t ? `/settings?group=${c.g}&tab=${c.t}` : `/settings?group=${c.g}`} className={`nav-item ${activeSettingsChild === c ? 'act' : ''}`} aria-current={activeSettingsChild === c ? 'page' : undefined}>
                                 <span className="nav-item-label">{t(c.label)}</span>
                             </Link>
                         )

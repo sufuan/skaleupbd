@@ -136,7 +136,7 @@ class SettingsController extends Controller
         ];
 
         $requestedGroup = (string) $request->query('group', 'home');
-        if (! $isPlatform && in_array($requestedGroup, ['platform_ai', 'platform_branding', 'platform_landing', 'platform_services'], true)) {
+        if (! $isPlatform && in_array($requestedGroup, ['platform_ai', 'platform_branding', 'platform_landing', 'platform_services', 'platform_features'], true)) {
             abort(403);
         }
 

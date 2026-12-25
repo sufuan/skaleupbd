@@ -1187,57 +1187,40 @@ class RouteRegistry
         return $sections;
     }
 
-    /** Settings sub-menu groups, per context (ধাপ ৩). */
+    /** Settings sub-menu groups, per context (synced 1:1 with refactored Settings Studio). */
     private static function settingsChildren(User $user, string $context = 'shop'): array
     {
         if ($context === 'platform') {
-            // Only the platform-scope groups: the global Meta
-            // connection and platform gateway (inside API Connection),
-            // AI & Auto Reply, Security & Records. Seller Packages is
-            // NOT repeated here: it lives in the Settings page's own
-            // group list (and /admin/packages redirects there), and
-            // listing it in this sidebar too showed the label twice on
-            // the packages page, both highlighted (Round 2 Hunt B F9).
             return [
-                ['label' => 'API Connection', 'g' => 'api'],
-                ['label' => 'AI & Auto Reply', 'g' => 'ai'],
-                ['label' => 'Security & Records', 'g' => 'security'],
-                // The Audit Log is a standalone platform page (like All
-                // Storefronts), not a Settings group: its menu child
-                // carries an href, which AppLayout renders as a direct
-                // link inside this Settings group.
+                ['label' => 'Platform Control Studio', 'g' => 'home'],
+                ['label' => 'Seller Packages & Pricing', 'g' => 'packages'],
+                ['label' => 'Seller Menu Access', 'g' => 'platform_features'],
+                ['label' => 'AI Integration', 'g' => 'platform_ai'],
+                ['label' => 'Meta Webhook & Channels', 'g' => 'api', 't' => 'channels'],
+                ['label' => 'Platform Payment Gateway', 'g' => 'gateway'],
+                ['label' => 'Service Rates & Quotas', 'g' => 'platform_services'],
                 ['label' => 'Audit Log', 'href' => '/admin/audit-log'],
             ];
         }
 
         $children = [
             ['label' => 'Settings Dashboard', 'g' => 'home'],
-            ['label' => 'Business Settings', 'g' => 'business'],
-            ['label' => 'API Connection', 'g' => 'api'],
-            ['label' => 'Calls & Orders', 'g' => 'calls'],
+            ['label' => 'Connect Accounts', 'g' => 'api'],
+            ['label' => 'Payment Gateway', 'g' => 'gateway'],
+            ['label' => 'PBX & Auto Call', 'g' => 'pbx'],
+            ['label' => 'Business & Merchant', 'g' => 'business'],
             ['label' => 'AI & Auto Reply', 'g' => 'ai'],
-            ['label' => 'Security & Records', 'g' => 'security'],
+            ['label' => 'Templates', 'g' => 'calls', 't' => 'templates'],
         ];
         if ($context === 'view') {
-            // A viewed shop's Settings: no platform pricing groups
-            // (Seller Packages stays out, packagesData is null there),
-            // but Staff & Roles IS the viewed shop's - its controller
-            // scopes to ShopContext and gives the admin full power, so
-            // hiding the menu child only hid a working page.
             if ($user->isPlatformAdmin()) {
                 $children[] = ['label' => 'Staff & Roles', 'g' => 'staff'];
             }
 
             return $children;
         }
-        if ($user->isPlatformAdmin()) {
-            $children[] = ['label' => 'Seller Packages', 'g' => 'packages'];
-        }
-        // Staff & Roles (ধাপ ৪) follows StaffRolesController::canManage
-        // exactly: the platform admin in his own shop (his user row has
-        // no business_id, so role+business hid the menu from him -
-        // E2E admin lifecycle 2026-12-20), a marked shop owner, or the
-        // legacy shop-admin role. Staff never.
+        // Staff & Roles follows StaffRolesController::canManage:
+        // platform admin in his own shop, marked shop owner, or shop admin. Staff never.
         if ($user->isPlatformAdmin() || $user->isShopOwner()
             || ($user->role === 'admin' && $user->business_id)) {
             $children[] = ['label' => 'Staff & Roles', 'g' => 'staff'];
