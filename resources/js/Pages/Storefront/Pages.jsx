@@ -417,12 +417,12 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                             <div className="overflow-x-auto">
                                 <table className="w-full table-fixed border-collapse text-left">
                                     <colgroup>
-                                        <col className="w-[33%]" />
+                                        <col className="w-[30%]" />
+                                        <col className="w-[8%]" />
                                         <col className="w-[9%]" />
-                                        <col className="w-[10%]" />
-                                        <col className="w-[10%]" />
+                                        <col className="w-[9%]" />
                                         <col className="w-[13%]" />
-                                        <col className="w-[25%]" />
+                                        <col className="w-[31%]" />
                                     </colgroup>
                                     <thead>
                                         <tr className="border-b border-[var(--line)] bg-[var(--track-bg)]/50 text-[11px] font-semibold uppercase tracking-wide text-[var(--mut)]">
