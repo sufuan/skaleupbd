@@ -726,12 +726,17 @@ export function PlatformServicesSettings({ platformDynamic }) {
                     });
                 }}
             >
-                <div className="flex items-center gap-2 mb-1">
-                    <MessageSquare size={17} aria-hidden="true" />
-                    <h3 style={{ margin: 0 }}>{t('Platform SMS & OTP Gateway')}</h3>
-                </div>
-                <div className="card-sub">
-                    {t('Used for seller signup OTP, 2FA SMS alerts and platform notifications (charged to platform balance).')}
+                <div className="sx-card-head">
+                    <div className="sx-card-head-left">
+                        <span className="sx-icon-box"><MessageSquare size={17} aria-hidden="true" /></span>
+                        <div>
+                            <h3>{t('Platform SMS & OTP Gateway')}</h3>
+                            <div className="card-sub">
+                                {t('Used for seller signup OTP, 2FA SMS alerts and platform notifications (charged to platform balance).')}
+                            </div>
+                        </div>
+                    </div>
+                    <span className="sx-pill is-ok">{t('Live Active')}</span>
                 </div>
                 <div className="setx-form2">
                     <div className="frow">
@@ -798,12 +803,17 @@ export function PlatformServicesSettings({ platformDynamic }) {
                     courierForm.post('/admin/settings/courier-platform', { preserveScroll: true });
                 }}
             >
-                <div className="flex items-center gap-2 mb-1">
-                    <Truck size={17} aria-hidden="true" />
-                    <h3 style={{ margin: 0 }}>{t('Courier Platform Settings')}</h3>
-                </div>
-                <div className="card-sub">
-                    {t('Choose which courier integrations are offered across all seller shops and manage shared webhook settings.')}
+                <div className="sx-card-head">
+                    <div className="sx-card-head-left">
+                        <span className="sx-icon-box"><Truck size={17} aria-hidden="true" /></span>
+                        <div>
+                            <h3>{t('Courier Platform Settings')}</h3>
+                            <div className="card-sub">
+                                {t('Default courier visibility and shared webhook preferences stored for future multi-tenant policy enforcement.')}
+                            </div>
+                        </div>
+                    </div>
+                    <span className="sx-pill is-warn">{t('Stored Config')}</span>
                 </div>
                 <div className="setx-courier-grid">
                     {COURIER_CATALOG.map((c) => {
@@ -846,12 +856,17 @@ export function PlatformServicesSettings({ platformDynamic }) {
                     ccForm.post('/admin/settings/call-center-pricing', { preserveScroll: true });
                 }}
             >
-                <div className="flex items-center gap-2 mb-1">
-                    <Headphones size={17} aria-hidden="true" />
-                    <h3 style={{ margin: 0 }}>{t('Call Center Rate & Minute Packs')}</h3>
-                </div>
-                <div className="card-sub">
-                    {t('Set voice call per-minute billing, free starter minutes and minute packs sellers can request.')}
+                <div className="sx-card-head">
+                    <div className="sx-card-head-left">
+                        <span className="sx-icon-box"><Headphones size={17} aria-hidden="true" /></span>
+                        <div>
+                            <h3>{t('Call Center Rate & Minute Packs')}</h3>
+                            <div className="card-sub">
+                                {t('Per-minute rate and minimum recharge sync live to Call Center billing. Trial minutes and pack presets are stored config.')}
+                            </div>
+                        </div>
+                    </div>
+                    <span className="sx-pill is-ok">{t('Rates Live')}</span>
                 </div>
                 <div className="setx-form2">
                     <div className="frow">
@@ -906,12 +921,17 @@ export function PlatformServicesSettings({ platformDynamic }) {
                     aiLimitsForm.post('/admin/settings/ai-limits', { preserveScroll: true });
                 }}
             >
-                <div className="flex items-center gap-2 mb-1">
-                    <ShieldCheck size={17} aria-hidden="true" />
-                    <h3 style={{ margin: 0 }}>{t('Platform AI Quota & Guardrails')}</h3>
-                </div>
-                <div className="card-sub">
-                    {t('Controls default daily AI replies per shop so one heavy account never exhausts platform credits.')}
+                <div className="sx-card-head">
+                    <div className="sx-card-head-left">
+                        <span className="sx-icon-box"><ShieldCheck size={17} aria-hidden="true" /></span>
+                        <div>
+                            <h3>{t('Platform AI Quota & Guardrails')}</h3>
+                            <div className="card-sub">
+                                {t('Stored reference defaults. Live per-seller daily LLM caps are enforced from AI Integration > Seller Limits.')}
+                            </div>
+                        </div>
+                    </div>
+                    <span className="sx-pill is-warn">{t('Stored Config')}</span>
                 </div>
                 <div className="setx-form2">
                     <div className="frow">

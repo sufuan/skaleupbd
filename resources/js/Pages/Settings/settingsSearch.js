@@ -71,7 +71,7 @@ export const SELLER_SETTINGS_CATALOG = [
         adminOnly: false,
     },
     {
-        keywords: 'payment gateway bkash nagad rocket sslcommerz shurjopay bank payout daily closing advance money পেমেন্ট গেটওয়ে বিকাশ নগদ রকেট ডেইলি ক্লোজিং',
+        keywords: 'payment gateway bkash nagad rocket sslcommerz shurjopay bank payout daily closing advance money পেমেন্ট গেটওয়ে বিকাশ নগদ রকেট ডেইলি ক্লোজিং টাকা বাকি অ্যাডভান্স বিল ব্যালেন্স খরচ',
         gid: 'gateway',
         tid: null,
         label: 'Payment Gateway & Payout Rules',
@@ -87,7 +87,7 @@ export const SELLER_SETTINGS_CATALOG = [
         adminOnly: false,
     },
     {
-        keywords: 'business profile shop name address prefix delivery charge order sources order archive new order form inventory branch stock rebuild stock ব্যবসা প্রোফাইল দোকান ঠিকানা অর্ডার সোর্স আর্কাইভ ইনভেন্টরি',
+        keywords: 'business profile shop name address prefix delivery charge order sources order archive new order form inventory branch stock rebuild stock ব্যবসা প্রোফাইল দোকান ঠিকানা অর্ডার সোর্স আর্কাইভ ইনভেন্টরি ছবি লোগো ডেলিভারি চার্জ টাকা',
         gid: 'business',
         tid: 'profile',
         label: 'Business Profile, Orders & Inventory',
@@ -103,7 +103,7 @@ export const SELLER_SETTINGS_CATALOG = [
         adminOnly: false,
     },
     {
-        keywords: 'templates invoice show sku slip sticker voucher label thermal a4 ইনভয়েস টেমপ্লেট স্টিকার লেবেল এসকেইউ',
+        keywords: 'templates invoice show sku slip sticker voucher label thermal a4 pos due reminder sms ইনভয়েস টেমপ্লেট স্টিকার লেবেল এসকেইউ প্রিন্ট বিল রসিদ টাকা বাকি',
         gid: 'calls',
         tid: 'templates',
         label: 'Templates & Invoice SKU',
@@ -197,7 +197,7 @@ export const ADMIN_SETTINGS_CATALOG = [
         adminOnly: true,
     },
     {
-        keywords: 'packages points price custom features onboarding fee verification pbx call center প্যাকেজ পয়েন্টস কাস্টম ফিচার',
+        keywords: 'packages points price custom features onboarding fee verification pbx call center প্যাকেজ পয়েন্টস কাস্টম ফিচার টাকা দাম বিল',
         gid: 'packages',
         tid: null,
         label: 'Seller Packages & Pricing',
@@ -205,10 +205,10 @@ export const ADMIN_SETTINGS_CATALOG = [
         adminOnly: true,
     },
     {
-        keywords: 'features menu sidebar seller hide show modules per seller ফিচার মেনু সাইডবার সেলার',
+        keywords: 'features menu sidebar seller hide show modules per seller access সেলার মেনু কন্ট্রোল ফিচার মেনু সাইডবার সেলার',
         gid: 'platform_features',
         tid: null,
-        label: 'Features & Menu (Per Seller)',
+        label: 'Seller Menu Access',
         groupLabel: 'Platform Studio',
         adminOnly: true,
     },
@@ -221,7 +221,7 @@ export const ADMIN_SETTINGS_CATALOG = [
         adminOnly: true,
     },
     {
-        keywords: 'payment gateway bkash nagad rocket billing topup প্ল্যাটফর্ম পেমেন্ট',
+        keywords: 'payment gateway bkash nagad rocket billing topup প্ল্যাটফর্ম পেমেন্ট টাকা বিকাশ নগদ রকেট বিল',
         gid: 'gateway',
         tid: null,
         label: 'Platform Payment Gateway',

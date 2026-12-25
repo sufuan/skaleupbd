@@ -42,11 +42,13 @@ import {
     ArrowUpRight,
     Bot,
     Building2,
+    Check,
     CheckCircle2,
     ChevronDown,
     ChevronLeft,
     ChevronRight,
     Circle,
+    Copy,
     CreditCard,
     FileText,
     Globe,
@@ -59,6 +61,7 @@ import {
     Megaphone,
     MessageSquare,
     MessageSquareText,
+    Package,
     Palette,
     PhoneCall,
     Plug,
@@ -95,7 +98,7 @@ const GROUPS = [
     { id: 'api', label: 'Connect Accounts', tabs: [['courier', 'Courier'], ['channels', 'Messaging'], ['website', 'Website'], ['ads', 'Ads'], ['sms', 'SMS and OTP']] },
     { id: 'gateway', label: 'Payment Gateway', tabs: [] },
     { id: 'pbx', label: 'PBX & Auto Call', tabs: [] },
-    { id: 'business', label: 'Business & Merchant', tabs: [['profile', 'Business Profile'], ['merchant', 'Merchant Profile']] },
+    { id: 'business', label: 'Business & Merchant', tabs: [['profile', 'Shop Info'], ['orders', 'Orders & Sources'], ['inventory', 'Inventory'], ['merchant', 'Merchant & 2FA']] },
     { id: 'calls', label: 'Templates', tabs: [['templates', 'Templates']] },
     { id: 'ai', label: 'AI & Auto Reply', tabs: [['training', 'AI Training'], ['brain', 'Rule Brain'], ['ailvl', 'AI Reply'], ['negotiation', 'Price & Negotiation'], ['knowledge', 'Knowledge']] },
 ];
@@ -110,8 +113,10 @@ const NAV_ICONS = {
     sms: MessageSquareText,
     gateway: CreditCard,
     pbx: PhoneCall,
-    merchant: Store,
+    merchant: ShieldCheck,
     profile: Building2,
+    orders: Sliders,
+    inventory: Package,
     staff: Users,
     devices: ShieldCheck,
     features: Layers,
@@ -193,50 +198,9 @@ const SETUP_TARGETS = {
     'At least one courier connected': ['api', 'courier'],
     'Facebook Page connected': ['api', 'channels'],
     'WhatsApp connected': ['api', 'channels'],
-    'Order sources set up': ['business', 'profile'],
+    'Order sources set up': ['business', 'orders'],
     'AI reply level chosen': ['ai', 'ailvl'],
 };
-
-const SELLER_CATALOG = [
-    { keywords: 'courier pathao steadfast paperfly carrybee redx delivery', gid: 'api', tid: 'courier', label: 'Courier Integration', groupLabel: 'API Connection' },
-    { keywords: 'whatsapp facebook messenger instagram channel page token', gid: 'api', tid: 'channels', label: 'Messaging Channels', groupLabel: 'API Connection' },
-    { keywords: 'api key app integration external webhook', gid: 'api', tid: 'app', label: 'App Integration', groupLabel: 'API Connection' },
-    { keywords: 'website woocommerce store pixel capi ga4 tiktok', gid: 'api', tid: 'website', label: 'Website & Pixel Integration', groupLabel: 'API Connection' },
-    { keywords: 'payment gateway bkash nagad rocket sslcommerz bank payout', gid: 'api', tid: 'gateway', label: 'Payment Gateway', groupLabel: 'API Connection' },
-    { keywords: 'business profile shop name address prefix delivery charge', gid: 'business', tid: 'profile', label: 'Business Profile', groupLabel: 'Business Settings' },
-    { keywords: 'merchant trade licence tin bank account branch', gid: 'business', tid: 'merchant', label: 'Merchant Profile', groupLabel: 'Business Settings' },
-    { keywords: 'order sources facebook website manual pos', gid: 'calls', tid: 'sources', label: 'Order Sources', groupLabel: 'Calls & Orders' },
-    { keywords: 'templates sms invoice slip sticker voucher label thermal a4', gid: 'calls', tid: 'templates', label: 'Templates & Marketing SMS', groupLabel: 'Calls & Orders' },
-    { keywords: 'pbx call auto call minutes voice agent', gid: 'calls', tid: 'pbx', label: 'PBX & Auto Call', groupLabel: 'Calls & Orders' },
-    { keywords: 'ai training shop rules saved q&a delivery test teach', gid: 'ai', tid: 'training', label: 'AI Training', groupLabel: 'AI & Auto Reply' },
-    { keywords: 'ai rule brain reply intent keyword', gid: 'ai', tid: 'brain', label: 'Rule Brain', groupLabel: 'AI & Auto Reply' },
-    { keywords: 'ai reply level model working hours honorific', gid: 'ai', tid: 'ailvl', label: 'AI Reply & Behaviour', groupLabel: 'AI & Auto Reply' },
-    { keywords: 'negotiation price discount floor bargain', gid: 'ai', tid: 'negotiation', label: 'Price & Negotiation', groupLabel: 'AI & Auto Reply' },
-    { keywords: 'knowledge notes custom faq', gid: 'ai', tid: 'knowledge', label: 'Knowledge', groupLabel: 'AI & Auto Reply' },
-    { keywords: 'device approval login security two factor', gid: 'security', tid: 'devices', label: 'Device Approvals', groupLabel: 'Security & Records' },
-    { keywords: 'deletion logs history restore audit', gid: 'security', tid: 'records', label: 'Deletion Logs & History', groupLabel: 'Security & Records' },
-    { keywords: 'advanced order form inventory finance toggles archive cache totp', gid: 'security', tid: 'advanced', label: 'Advanced Settings', groupLabel: 'Security & Records' },
-    { keywords: 'staff roles permissions salary user', gid: 'staff', tid: null, label: 'Staff & Roles', groupLabel: 'Shop Team' },
-    { keywords: 'features menu sidebar hide show modules', gid: 'features', tid: null, label: 'Features & Menu', groupLabel: 'Shop Customization' },
-];
-
-const PLATFORM_CATALOG = [
-    { keywords: 'brand site name logo announcement registration open maintenance', gid: 'platform_branding', tid: null, label: 'Brand, Logo & Access', groupLabel: 'Platform Control' },
-    { keywords: 'landing page hero features faq how it works footer phone whatsapp', gid: 'platform_landing', tid: null, label: 'Dynamic Landing Page', groupLabel: 'Platform Control' },
-    { keywords: 'packages points price onboarding fee verification pbx call center', gid: 'packages', tid: null, label: 'Seller Packages & Pricing', groupLabel: 'Platform Control' },
-    { keywords: 'sms otp courier platform call center rate minute ai quota', gid: 'platform_services', tid: null, label: 'SMS/OTP, Courier & Voice', groupLabel: 'Platform Control' },
-    { keywords: 'payment gateway bkash nagad rocket billing topup', gid: 'api', tid: 'gateway', label: 'Platform Payment Gateway', groupLabel: 'Platform Channels' },
-    { keywords: 'meta app facebook whatsapp instagram webhook verify token', gid: 'api', tid: 'channels', label: 'Meta App Webhook & Channels', groupLabel: 'Platform Channels' },
-    { keywords: 'ai model gemini claude talker integration cost limit fallback heavy light vision', gid: 'platform_ai', tid: null, label: 'AI Integration', groupLabel: 'Platform Control' },
-    { keywords: 'totp two factor 2fa global security', gid: 'security', tid: 'advanced', label: 'Global 2FA Security', groupLabel: 'Platform Security' },
-];
-
-const GROUP_CARDS = [
-    ['business', 'Business Settings', "Your shop's identity, invoice prefix and payout accounts.", 'Business Profile · Merchant Profile', Building2],
-    ['api', 'API Connection', 'Connect couriers, messages, your website, pixel and apps.', 'Courier · Channels · Website · Gateway', Globe],
-    ['calls', 'Calls & Orders', 'Order sources, print sizes, SMS templates and call setup.', 'Order Sources · Templates · PBX', PhoneCall],
-    ['security', 'Security & Records', 'Login devices, deletion logs and shop automation switches.', 'Devices · Deletion Logs · Advanced', ShieldCheck],
-];
 
 function ReadinessRing({ pct }) {
     const r = 24;
@@ -678,8 +642,7 @@ const SETTINGS_PAGES = [
         ['pbx', 'PBX & Auto Call', 'pbx', null, 'Call setup, minutes & auto confirmation'],
     ]],
     ['Shop', [
-        ['profile', 'Business Profile', 'business', 'profile', 'Shop info, orders, sources & inventory'],
-        ['merchant', 'Merchant Profile', 'business', 'merchant', 'Bank payout, personal 2FA & account'],
+        ['business', 'Business & Merchant', 'business', 'profile', 'Shop info, orders, inventory & 2FA'],
         ['ai', 'AI & Auto Reply', 'ai', 'training', 'Rules, reply mode & bargaining'],
         ['templates', 'Templates', 'calls', 'templates', 'Invoice sizes, SKU, labels & messages'],
         ['staff', 'Staff & Roles', 'staff', null, 'Team logins and permission ticks'],
@@ -690,7 +653,7 @@ const PLATFORM_SETTINGS_PAGES = [
     ['Platform Studio', [
         ['home', 'Platform Control Studio', 'home', null, 'Brand, landing page, overview & cache'],
         ['packages', 'Seller Packages & Pricing', 'packages', null, 'Packs, custom features & verification'],
-        ['platform_features', 'Features & Menu', 'platform_features', null, 'Toggle sidebar menus per seller'],
+        ['platform_features', 'Seller Menu Access', 'platform_features', null, 'Turn sidebar modules on/off per seller'],
         ['platform_ai', 'AI Integration', 'platform_ai', null, 'Models, keys, seller limits & cost'],
     ]],
     ['Infrastructure', [
@@ -727,47 +690,35 @@ function FeaturesMenu({ m2 }) {
 }
 
 function Business({ tab, m2, orderArchive, totpEnrolled }) {
-    if (tab === 'merchant') return <MerchantProfileForm m2={m2} totpEnrolled={totpEnrolled} />;
-    return <BusinessProfileWorkspace m2={m2} orderArchive={orderArchive} />;
+    const activeTab = tab || 'profile';
+    if (activeTab === 'merchant') return <MerchantProfileForm m2={m2} totpEnrolled={totpEnrolled} />;
+    return <BusinessProfileWorkspace subTab={activeTab} m2={m2} orderArchive={orderArchive} />;
 }
 
-function BusinessProfileWorkspace({ m2, orderArchive }) {
-    const [subTab, setSubTab] = useState('profile');
+function BusinessProfileWorkspace({ subTab = 'profile', m2, orderArchive }) {
     const [adv, setAdv] = useSyncedState(m2?.advanced || { invoice_show_sku: true, default_source: '', auto_call_enabled: false });
     const [oa, setOa] = useSyncedState(orderArchive || { enabled: true, days: 30 });
     const visibleSources = (m2?.sources || []).filter((s) => s.is_visible);
 
     return (
-        <>
-            <div className="setx-tabs" role="tablist" style={{ marginTop: 0 }}>
-                {[
-                    ['profile', 'Shop Info'],
-                    ['orders', 'Orders & Sources'],
-                    ['inventory', 'Inventory'],
-                ].map(([id, label]) => (
-                    <button
-                        key={id}
-                        type="button"
-                        role="tab"
-                        aria-selected={subTab === id}
-                        className={`setx-tab ${subTab === id ? 'act' : ''}`}
-                        onClick={() => setSubTab(id)}
-                    >
-                        {t(label)}
-                    </button>
-                ))}
-            </div>
-
+        <div className="sx-stack">
             {subTab === 'profile' && <BusinessProfileForm m2={m2} />}
 
             {subTab === 'orders' && (
                 <>
-                    <div className="card setx-card" style={{ marginBottom: 14 }}>
-                        <h3>{t('Default Order Source')}</h3>
-                        <div className="card-sub">{t('Pre-selected on the New Order form. Staff can still change it per order.')}</div>
-                        <div className="conn-row">
+                    <div className="card setx-card">
+                        <div className="sx-card-head">
+                            <div className="sx-card-head-left">
+                                <span className="sx-icon-box"><Sliders size={17} aria-hidden="true" /></span>
+                                <div>
+                                    <h3>{t('Default Order Source')}</h3>
+                                    <div className="card-sub">{t('Pre-selected on the New Order form. Staff can still change it per order.')}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="conn-row" style={{ borderBottom: 'none', paddingBottom: 0 }}>
                             <div style={{ flex: 1 }}>
-                                <div className="b">{t('Default Order Source')}</div>
+                                <div className="b">{t('Starting Source')}</div>
                                 <div className="sm mut">{t('Choose the starting source when creating a manual order')}</div>
                             </div>
                             <select
@@ -780,7 +731,7 @@ function BusinessProfileWorkspace({ m2, orderArchive }) {
                                 {visibleSources.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
                             </select>
                         </div>
-                        <div className="flex mt16">
+                        <div className="setx-save">
                             <span className="spacer" />
                             <button
                                 type="button"
@@ -792,20 +743,26 @@ function BusinessProfileWorkspace({ m2, orderArchive }) {
                         </div>
                     </div>
 
-                    <div style={{ marginBottom: 14 }}>
-                        <SourcesForm m2={m2} />
-                    </div>
+                    <SourcesForm m2={m2} />
 
-                    <div style={{ marginBottom: 14 }}>
-                        <OrderTogglesForm m2={m2} />
-                    </div>
+                    <OrderTogglesForm m2={m2} />
 
                     <div className="card setx-card">
-                        <h3>{t('Order Archive')}</h3>
-                        <div className="card-sub">
-                            {t('Delivered orders move out of the main order list after this many days. Nothing is deleted, and reports stay intact.')}
+                        <div className="sx-card-head">
+                            <div className="sx-card-head-left">
+                                <span className="sx-icon-box"><FileText size={17} aria-hidden="true" /></span>
+                                <div>
+                                    <h3>{t('Order Archive')}</h3>
+                                    <div className="card-sub">
+                                        {t('Delivered orders move out of the main order list after this many days. Nothing is deleted, and reports stay intact.')}
+                                    </div>
+                                </div>
+                            </div>
+                            <span className={`sx-pill ${oa.enabled ? 'is-ok' : 'is-muted'}`}>
+                                {oa.enabled ? `${oa.days} ${t('days')}` : t('Off')}
+                            </span>
                         </div>
-                        <div className="conn-row">
+                        <div className="conn-row" style={{ borderBottom: 'none', paddingBottom: 0 }}>
                             <div style={{ flex: 1 }}>
                                 <div className="b">{t('Auto-archive delivered orders')}</div>
                                 <div className="sm mut">{t('Counted from the delivery date')}</div>
@@ -815,7 +772,7 @@ function BusinessProfileWorkspace({ m2, orderArchive }) {
                                 type="number"
                                 min="1"
                                 max="3650"
-                                style={{ maxWidth: 90 }}
+                                style={{ maxWidth: 96 }}
                                 value={oa.days}
                                 onChange={(e) => setOa({ ...oa, days: e.target.value })}
                                 aria-label={t('Archive after days')}
@@ -828,7 +785,7 @@ function BusinessProfileWorkspace({ m2, orderArchive }) {
                                 onClick={() => setOa({ ...oa, enabled: !oa.enabled })}
                             />
                         </div>
-                        <div className="flex mt16">
+                        <div className="setx-save">
                             <span className="spacer" />
                             <button
                                 type="button"
@@ -845,10 +802,17 @@ function BusinessProfileWorkspace({ m2, orderArchive }) {
             {subTab === 'inventory' && (
                 <>
                     <InventorySettingsForm m2={m2} />
-                    <div className="card setx-card" style={{ marginTop: 14 }}>
-                        <h3>{t('Stock Maintenance')}</h3>
-                        <div className="card-sub">{t('Safe stock recalculation for your shop. Nothing here deletes products or orders.')}</div>
-                        <div className="conn-row">
+                    <div className="card setx-card">
+                        <div className="sx-card-head">
+                            <div className="sx-card-head-left">
+                                <span className="sx-icon-box"><Package size={17} aria-hidden="true" /></span>
+                                <div>
+                                    <h3>{t('Stock Maintenance')}</h3>
+                                    <div className="card-sub">{t('Safe stock recalculation for your shop. Nothing here deletes products or orders.')}</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="conn-row" style={{ borderBottom: 'none', padding: 0 }}>
                             <div style={{ flex: 1 }}>
                                 <div className="b">{t('Rebuild Branch Stock')}</div>
                                 <div className="sm mut">{t('Re-derives branch stock figures from product stock')}</div>
@@ -864,7 +828,7 @@ function BusinessProfileWorkspace({ m2, orderArchive }) {
                     </div>
                 </>
             )}
-        </>
+        </div>
     );
 }
 
@@ -882,36 +846,46 @@ function MerchantProfileForm({ m2, totpEnrolled = false }) {
     };
 
     return (
-        <>
+        <div className="sx-stack">
             <form className="card setx-card" onSubmit={(e) => { e.preventDefault(); form.post('/settings/merchant', { preserveScroll: true }); }}>
-                <h3>{t('Merchant Profile')}</h3>
-                <div className="card-sub">{t('Verification details for courier and payment settlement')}</div>
-                <div className="setx-form2">
-                    <div className="frow"><label className="fl">{t('Trade Licence No.')}</label><input className="inp" value={form.data.trade_licence || ''} onChange={(e) => form.setData('trade_licence', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('TIN')}</label><input className="inp" value={form.data.tin || ''} onChange={(e) => form.setData('tin', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('Bank Account Name')}</label><input className="inp" value={form.data.bank_account_name || ''} onChange={(e) => form.setData('bank_account_name', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('Bank / Branch')}</label><input className="inp" value={form.data.bank_branch || ''} onChange={(e) => form.setData('bank_branch', e.target.value)} /></div>
-                    <div className="frow full"><label className="fl">{t('Account Number')}</label><input className="inp" value={form.data.account_number || ''} onChange={(e) => form.setData('account_number', e.target.value)} /></div>
+                <div className="sx-card-head">
+                    <div className="sx-card-head-left">
+                        <span className="sx-icon-box"><Store size={18} aria-hidden="true" /></span>
+                        <div>
+                            <h3>{t('Merchant Profile & Settlement Bank')}</h3>
+                            <div className="card-sub">{t('Verification details for courier COD settlement and payout accounts')}</div>
+                        </div>
+                    </div>
+                </div>
+                <div className="sx-grid-2">
+                    <div className="frow" style={{ marginBottom: 0 }}><label className="fl">{t('Trade Licence No.')}</label><input className="inp" value={form.data.trade_licence || ''} onChange={(e) => form.setData('trade_licence', e.target.value)} /></div>
+                    <div className="frow" style={{ marginBottom: 0 }}><label className="fl">{t('TIN')}</label><input className="inp" value={form.data.tin || ''} onChange={(e) => form.setData('tin', e.target.value)} /></div>
+                    <div className="frow" style={{ marginBottom: 0 }}><label className="fl">{t('Bank Account Name')}</label><input className="inp" value={form.data.bank_account_name || ''} onChange={(e) => form.setData('bank_account_name', e.target.value)} /></div>
+                    <div className="frow" style={{ marginBottom: 0 }}><label className="fl">{t('Bank / Branch')}</label><input className="inp" value={form.data.bank_branch || ''} onChange={(e) => form.setData('bank_branch', e.target.value)} /></div>
+                    <div className="frow full" style={{ marginBottom: 0 }}><label className="fl">{t('Account Number')}</label><input className="inp" value={form.data.account_number || ''} onChange={(e) => form.setData('account_number', e.target.value)} /></div>
                 </div>
                 <div className="setx-save"><span className="spacer" /><button type="submit" className="btn pri" disabled={form.processing}>{t('Save Changes')}</button></div>
             </form>
 
-            {/* Personal 2FA Security (Step 5: per-user, independent of global switch) */}
-            <div className="card setx-card" style={{ marginTop: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                    <div>
-                        <h3 style={{ margin: 0 }}>{t('Personal Two-Factor Login (2FA)')}</h3>
-                        <div className="card-sub" style={{ marginBottom: 0 }}>
-                            {totpEnrolled
-                                ? t('Active for your login. Every sign-in asks for a 6-digit code from your authenticator app.')
-                                : t('Protect your login with a 6-digit code from Google Authenticator or Authy. Only applies to your account.')}
+            {/* Personal 2FA Security */}
+            <div className="card setx-card">
+                <div className="sx-card-head" style={{ marginBottom: 12 }}>
+                    <div className="sx-card-head-left">
+                        <span className={`sx-icon-box ${totpEnrolled ? 'is-ok' : ''}`}><ShieldCheck size={18} aria-hidden="true" /></span>
+                        <div>
+                            <h3>{t('Personal Two-Factor Login (2FA)')}</h3>
+                            <div className="card-sub">
+                                {totpEnrolled
+                                    ? t('Active for your login. Every sign-in asks for a 6-digit code from your authenticator app.')
+                                    : t('Protect your login with a 6-digit code from Google Authenticator or Authy. Only applies to your account.')}
+                            </div>
                         </div>
                     </div>
-                    {totpEnrolled ? (
-                        <span className="setx-status-dot is-ok">{t('Connected')}</span>
-                    ) : null}
+                    <span className={`sx-pill ${totpEnrolled ? 'is-ok' : 'is-muted'}`}>
+                        {totpEnrolled ? t('Active') : t('Off')}
+                    </span>
                 </div>
-                <div className="flex mt16" style={{ gap: 8 }}>
+                <div className="flex" style={{ gap: 8 }}>
                     {totpEnrolled ? (
                         <button type="button" className="btn" disabled={disabling2fa} onClick={disablePersonal2fa}>
                             {disabling2fa ? t('Turning off...') : t('Turn off 2FA')}
@@ -923,8 +897,9 @@ function MerchantProfileForm({ m2, totpEnrolled = false }) {
             </div>
 
             {/* Profile & Account Shortcut */}
-            <div className="card setx-card" style={{ marginTop: 14 }}>
+            <div className="card setx-card">
                 <div className="conn-row" style={{ borderBottom: 'none', padding: 0 }}>
+                    <span className="sx-icon-box"><KeyRound size={16} aria-hidden="true" /></span>
                     <div style={{ flex: 1 }}>
                         <div className="b">{t('Profile & Password')}</div>
                         <div className="sm mut">{t('Update your personal display name, login email and account password.')}</div>
@@ -935,7 +910,7 @@ function MerchantProfileForm({ m2, totpEnrolled = false }) {
                     </Link>
                 </div>
             </div>
-        </>
+        </div>
     );
 }
 
@@ -965,7 +940,16 @@ function BusinessProfileForm({ m2 }) {
     );
     return (
         <form className="card setx-card" onSubmit={(e) => { e.preventDefault(); form.post('/settings/business', { preserveScroll: true }); }}>
-            <div className="setx-form2">
+            <div className="sx-card-head">
+                <div className="sx-card-head-left">
+                    <span className="sx-icon-box"><Building2 size={18} aria-hidden="true" /></span>
+                    <div>
+                        <h3>{t('Shop Information & Delivery Defaults')}</h3>
+                        <div className="card-sub">{t('Your shop name, contact info, invoice numbering prefix, and default Dhaka/outside delivery charges.')}</div>
+                    </div>
+                </div>
+            </div>
+            <div className="sx-grid-2">
                 {F('Business Name', 'name')}{F('Owner Name', 'owner_name')}
                 {F('Phone', 'mobile')}{F('Email', 'email')}
                 {F('Business Category', 'category', ['Fashion & Lifestyle', 'Electronics', 'Grocery & Food', 'Health & Beauty', 'Home & Living', 'Other'])}
@@ -1114,63 +1098,7 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, sharedMetaApp =
     }
     if (tab === 'website') {
         if (!hasShop) return <ShopScopeNotice />;
-        const wooPill = woo ? ({
-            active: [t('Connected'), 'green'],
-            pending: [t('Connecting'), 'amber'],
-            failed: [t('Connection failed'), 'red'],
-            disabled: [t('Disconnected'), 'amber'],
-            paused: [t('Paused - no points'), 'amber'],
-        }[woo.status] || [woo.status, 'amber']) : null;
-        return (
-            <>
-                <div className="card setx-card">
-                    <h3>{t('Website Integration')}</h3>
-                    <div className="card-sub">{t('Connect your WooCommerce store in one click or send orders from a custom website using an API key.')}</div>
-                    {woo ? (
-                        <>
-                            <ConnRow
-                                name="WooCommerce"
-                                desc={`${t('Connected store')}: ${woo.site_url}${woo.last_event_at ? ` · ${t('Last order received')} ${woo.last_event_at}` : ''}`}
-                                status={wooPill[0]}
-                                pillCls={wooPill[1]}
-                            />
-                            <div className="sm" style={{ margin: '8px 0 14px' }}>
-                                <Link href="/storefront/connect">{t('View the connection and its recent events')}</Link>
-                            </div>
-                        </>
-                    ) : (
-                        <>
-                            <ConnRow
-                                name="WooCommerce"
-                                desc={t('Not connected yet. Connect your WooCommerce store and its orders will arrive here automatically.')}
-                                status={t('Not connected')}
-                                pillCls="amber"
-                            />
-                            <div className="sm" style={{ margin: '8px 0 14px' }}>
-                                <Link className="btn pri" href="/storefront/connect">{t('Connect WooCommerce')}</Link>
-                            </div>
-                        </>
-                    )}
-                    <Field label="Order endpoint" value={integration?.endpoint || ''} />
-                    <Field label="Platform" value="WooCommerce / WordPress" />
-                    <ConnRow
-                        name="Website API key"
-                        desc={integration?.api_key
-                            ? t('A key is active - your own website or plugin can send orders to the endpoint above with it')
-                            : t('No API key yet. A key is only needed if your own website or a plugin sends orders through the API endpoint above. Your WooCommerce connection does not use this key.')}
-                        status={integration?.api_key ? (integration.api_key.last_used_at ? t('In use') : t('Key active')) : t('No key')}
-                        pillCls={integration?.api_key ? 'green' : 'amber'}
-                    />
-                    <div className="setx-inline-callout">
-                        <span>{t('Looking for Meta Pixel, TikTok Pixel or Google Analytics 4?')}</span>
-                        <button type="button" className="btn" onClick={() => onGo && onGo('api', 'ads')}>
-                            <span>{t('Open Ads & Pixels')}</span>
-                            <ArrowUpRight size={14} aria-hidden="true" />
-                        </button>
-                    </div>
-                </div>
-            </>
-        );
+        return <WebsiteIntegrationPanel woo={woo} integration={integration} onGo={onGo} />;
     }
     if (!hasShop) return <ShopScopeNotice />;
     return (
@@ -1181,8 +1109,144 @@ function Api({ tab, couriers, autoApprove, channels, myChannels, sharedMetaApp =
     );
 }
 
+function WebsiteIntegrationPanel({ woo, integration, onGo }) {
+    const [copiedEndpoint, setCopiedEndpoint] = useState(false);
+    const wooStatusMap = {
+        active: [t('Connected'), 'is-ok'],
+        pending: [t('Connecting'), 'is-warn'],
+        failed: [t('Connection failed'), 'is-warn'],
+        disabled: [t('Disconnected'), 'is-muted'],
+        paused: [t('Paused - no points'), 'is-warn'],
+    };
+    const [wooLabel, wooCls] = woo ? (wooStatusMap[woo.status] || [woo.status, 'is-warn']) : [t('Not connected'), 'is-muted'];
+
+    const copyEndpoint = () => {
+        if (!integration?.endpoint) return;
+        navigator.clipboard?.writeText(integration.endpoint);
+        setCopiedEndpoint(true);
+        setTimeout(() => setCopiedEndpoint(false), 1800);
+    };
+
+    return (
+        <div className="sx-stack">
+            <div className="sx-grid-2">
+                {/* Card 1: WooCommerce */}
+                <div className="card setx-card" style={{ display: 'flex', flexDirection: 'column' }}>
+                    <div className="sx-card-head">
+                        <div className="sx-card-head-left">
+                            <span className="sx-icon-box">
+                                <Globe size={18} aria-hidden="true" />
+                            </span>
+                            <div>
+                                <h3>{t('WooCommerce Store')}</h3>
+                                <div className="card-sub">
+                                    {t('Sync WordPress / WooCommerce orders and products automatically in one click.')}
+                                </div>
+                            </div>
+                        </div>
+                        <span className={`sx-pill ${wooCls}`}>{wooLabel}</span>
+                    </div>
+
+                    {woo ? (
+                        <div className="sx-inline-panel" style={{ marginBottom: 14 }}>
+                            <div className="sx-copy-label">{t('Connected Store URL')}</div>
+                            <div style={{ fontWeight: 600, fontSize: 13.5, wordBreak: 'break-all' }}>{woo.site_url}</div>
+                            {woo.last_event_at && (
+                                <div className="sm mut" style={{ marginTop: 6 }}>
+                                    {t('Last order synced')}: {woo.last_event_at}
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="sx-empty-box" style={{ marginBottom: 14, flex: 1 }}>
+                            <Globe size={20} aria-hidden="true" />
+                            <div style={{ fontWeight: 600, color: 'var(--sx-fg)' }}>{t('No WooCommerce store connected')}</div>
+                            <div className="sm mut">{t('Orders placed on your WordPress store arrive straight into your Order List.')}</div>
+                        </div>
+                    )}
+
+                    <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'flex-end' }}>
+                        <Link className="btn pri" href="/storefront/connect">
+                            <span>{woo ? t('Manage WooCommerce') : t('Connect WooCommerce')}</span>
+                            <ArrowUpRight size={14} aria-hidden="true" />
+                        </Link>
+                    </div>
+                </div>
+
+                {/* Card 2: Custom Website Order API */}
+                <div className="card setx-card" style={{ display: 'flex', flexDirection: 'column' }}>
+                    <div className="sx-card-head">
+                        <div className="sx-card-head-left">
+                            <span className="sx-icon-box">
+                                <KeyRound size={18} aria-hidden="true" />
+                            </span>
+                            <div>
+                                <h3>{t('Custom Website Order API')}</h3>
+                                <div className="card-sub">
+                                    {t('Send orders from any custom storefront, Shopify webhook, or plugin.')}
+                                </div>
+                            </div>
+                        </div>
+                        <span className={`sx-pill ${integration?.api_key ? 'is-ok' : 'is-muted'}`}>
+                            {integration?.api_key ? (integration.api_key.last_used_at ? t('Active & In Use') : t('Key Active')) : t('No Key')}
+                        </span>
+                    </div>
+
+                    <div className="sx-copy-box" style={{ marginBottom: 12 }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="sx-copy-label">POST {t('Order Endpoint')}</div>
+                            <code className="sx-copy-val">{integration?.endpoint || ''}</code>
+                        </div>
+                        <button type="button" className="btn" onClick={copyEndpoint}>
+                            {copiedEndpoint ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                            <span>{copiedEndpoint ? t('Copied') : t('Copy')}</span>
+                        </button>
+                    </div>
+
+                    <div className="sx-inline-panel" style={{ marginBottom: 14 }}>
+                        <div className="sx-copy-label">{t('API Key Status')}</div>
+                        {integration?.api_key ? (
+                            <div className="sm">
+                                <strong>{integration.api_key.label || t('Store API Key')}</strong> (••••{integration.api_key.last4})
+                                {integration.api_key.last_used_at ? ` · ${t('Last used')} ${integration.api_key.last_used_at}` : ''}
+                            </div>
+                        ) : (
+                            <div className="sm mut">
+                                {t('Only required for custom websites. WooCommerce uses automatic OAuth keys.')}
+                            </div>
+                        )}
+                    </div>
+
+                    <div style={{ marginTop: 'auto', display: 'flex', justifyContent: 'flex-end' }}>
+                        <Link className="btn" href="/storefront/connect">
+                            <span>{t('Manage API Keys')}</span>
+                            <ArrowUpRight size={14} aria-hidden="true" />
+                        </Link>
+                    </div>
+                </div>
+            </div>
+
+            <div className="card setx-card">
+                <div className="conn-row" style={{ borderBottom: 'none', padding: 0 }}>
+                    <span className="sx-icon-box"><Megaphone size={16} aria-hidden="true" /></span>
+                    <div style={{ flex: 1 }}>
+                        <div className="b">{t('Meta Pixel, TikTok Pixel & Google Analytics 4')}</div>
+                        <div className="sm mut">{t('Track purchases and ad conversions across your storefront and landing pages.')}</div>
+                    </div>
+                    <button type="button" className="btn pri" onClick={() => onGo && onGo('api', 'ads')}>
+                        <span>{t('Open Ads & Pixels')}</span>
+                        <ArrowUpRight size={14} aria-hidden="true" />
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 function ChannelsForm({ channels }) {
     const c = channels || {};
+    const [activeCh, setActiveCh] = useState('facebook');
+    const [copiedKey, setCopiedKey] = useState('');
     const form = useForm({
         app_id: c.app_id || '',
         app_secret: '',
@@ -1214,101 +1278,200 @@ function ChannelsForm({ channels }) {
             setChecks((s) => ({ ...s, [channel]: j.detail || (j.ok ? t('Connected') : t('Failed')) }));
         } catch { setChecks((s) => ({ ...s, [channel]: t('Check failed - try again') })); }
     };
-    const savedNote = (set) => set ? t('Saved - leave blank to keep it') : t('Not saved yet');
-    const block = (title, channelKey, children) => (
-        <div className="card setx-card" style={{ marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <h3 style={{ margin: 0 }}>{t(title)}</h3>
-                <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-                    {checks[channelKey] ? <span style={{ fontSize: 12.5 }}>{checks[channelKey]}</span> : null}
-                    <button type="button" className="btn" onClick={() => check(channelKey)}>{t('Check connection')}</button>
-                </span>
-            </div>
-            {children}
-        </div>
-    );
+    const copyVal = (key, val) => {
+        if (!val) return;
+        navigator.clipboard?.writeText(val);
+        setCopiedKey(key);
+        setTimeout(() => setCopiedKey(''), 1800);
+    };
 
     return (
-        <form onSubmit={save}>
-            <div className="card setx-card" style={{ marginBottom: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
-                    <h3 style={{ margin: 0 }}>{t('Meta App')}</h3>
+        <form onSubmit={save} className="sx-stack" style={{ marginBottom: 16 }}>
+            {/* Card 1: Global Meta App & Webhook */}
+            <div className="card setx-card">
+                <div className="sx-card-head">
+                    <div className="sx-card-head-left">
+                        <span className="sx-icon-box"><Globe size={18} aria-hidden="true" /></span>
+                        <div>
+                            <h3>{t('Global Meta App & Webhook')}</h3>
+                            <div className="card-sub">
+                                {t('Paste this Callback URL and Verify Token inside your Meta App Dashboard to receive Messenger, WhatsApp and Instagram webhooks.')}
+                            </div>
+                        </div>
+                    </div>
                     {c.app_secret_set
-                        ? <span className="pill green" style={{ marginLeft: 'auto' }}>{t('App Secret')}: ....{c.app_secret_last4}</span>
-                        : <span className="pill amber" style={{ marginLeft: 'auto' }}>{t('App Secret: Not set')}</span>}
+                        ? <span className="sx-pill is-ok">{t('App Secret')}: ••••{c.app_secret_last4}</span>
+                        : <span className="sx-pill is-warn">{t('App Secret Not Set')}</span>}
                 </div>
-                <div className="card-sub">{t('Messages from Facebook, WhatsApp and Instagram arrive at this webhook address. Put the same address and verify token in the Meta app.')}</div>
+
                 {!c.app_secret_set && (
-                    <div className="sm" role="alert" style={{ marginBottom: 12, padding: '10px 12px', border: '1px solid var(--bad)', borderRadius: 8, color: 'var(--bad)' }}>
-                        <strong>{t('Warning: Meta App Secret is not set.')}</strong>{' '}
-                        {t('Webhook signature verification is missing (webhooks:check-secrets reports MISSING). Paste your Meta App Secret below and click Save Changes.')}
+                    <div className="sx-alert is-danger" role="alert" style={{ marginBottom: 14 }}>
+                        <ShieldAlert size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                        <div>
+                            <strong>{t('Meta App Secret is missing.')}</strong>{' '}
+                            {t('Paste your Meta App Secret below and save so incoming webhook signatures are verified.')}
+                        </div>
                     </div>
                 )}
-                <div className="frow"><label className="fl">{t('Webhook URL')}</label><input className="inp" readOnly value={c.webhook_url || ''} onFocus={(e) => e.target.select()} /></div>
-                <div className="frow"><label className="fl">{t('Verify Token')}</label><input className="inp" readOnly value={c.verify_token || ''} onFocus={(e) => e.target.select()} /></div>
-                <div className="frow"><label className="fl">{t('App ID')}</label><input className="inp" value={form.data.app_id} onChange={(e) => form.setData('app_id', e.target.value)} /></div>
-                <div className="frow">
-                    <label className="fl">{t('App Secret')}</label>
-                    <SmartSecretInput
-                        value={form.data.app_secret}
-                        onChange={(v) => form.setData('app_secret', v)}
-                        saved={Boolean(c.app_secret_set)}
-                        last4={c.app_secret_last4 || null}
-                        placeholder={t('Paste Meta App Secret')}
-                    />
+
+                <div className="sx-grid-2" style={{ marginBottom: 14 }}>
+                    <div className="sx-copy-box">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="sx-copy-label">{t('Callback Webhook URL')}</div>
+                            <code className="sx-copy-val">{c.webhook_url || ''}</code>
+                        </div>
+                        <button type="button" className="btn" onClick={() => copyVal('url', c.webhook_url)}>
+                            {copiedKey === 'url' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                            <span>{copiedKey === 'url' ? t('Copied') : t('Copy')}</span>
+                        </button>
+                    </div>
+                    <div className="sx-copy-box">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="sx-copy-label">{t('Verify Token')}</div>
+                            <code className="sx-copy-val">{c.verify_token || ''}</code>
+                        </div>
+                        <button type="button" className="btn" onClick={() => copyVal('tok', c.verify_token)}>
+                            {copiedKey === 'tok' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                            <span>{copiedKey === 'tok' ? t('Copied') : t('Copy')}</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div className="sx-grid-2">
+                    <div className="frow" style={{ marginBottom: 0 }}>
+                        <label className="fl">{t('Meta App ID')}</label>
+                        <input className="inp" value={form.data.app_id} onChange={(e) => form.setData('app_id', e.target.value)} placeholder="e.g. 1868393160858315" />
+                    </div>
+                    <div className="frow" style={{ marginBottom: 0 }}>
+                        <label className="fl">{t('Meta App Secret')}</label>
+                        <SmartSecretInput
+                            value={form.data.app_secret}
+                            onChange={(v) => form.setData('app_secret', v)}
+                            saved={Boolean(c.app_secret_set)}
+                            last4={c.app_secret_last4 || null}
+                            placeholder={t('Paste Meta App Secret')}
+                        />
+                    </div>
                 </div>
             </div>
 
-            {block('Facebook Page (Messenger)', 'facebook', (
-                <>
-                    <div className="frow"><label className="fl">{t('Page ID')}</label><input className="inp" value={form.data.facebook_account_id} onChange={(e) => form.setData('facebook_account_id', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('Page name')}</label><input className="inp" value={form.data.facebook_page_name} onChange={(e) => form.setData('facebook_page_name', e.target.value)} /></div>
-                    <div className="frow">
-                        <label className="fl">{t('Page Access Token')}</label>
-                        <SmartSecretInput
-                            value={form.data.facebook_token}
-                            onChange={(v) => form.setData('facebook_token', v)}
-                            saved={Boolean(c.facebook?.token_set)}
-                            placeholder={t('Paste Page Access Token')}
-                        />
+            {/* Card 2: Platform Channel Fallback Credentials (3-Tab Switcher) */}
+            <div className="card setx-card">
+                <div className="sx-card-head">
+                    <div className="sx-card-head-left">
+                        <span className="sx-icon-box"><MessageSquare size={18} aria-hidden="true" /></span>
+                        <div>
+                            <h3>{t('Platform Channel Credentials')}</h3>
+                            <div className="card-sub">
+                                {t('Select a channel below to configure platform-level fallback credentials and run a live connection test.')}
+                            </div>
+                        </div>
                     </div>
-                </>
-            ))}
-
-            {block('WhatsApp', 'whatsapp', (
-                <>
-                    <div className="frow"><label className="fl">{t('Phone Number ID')}</label><input className="inp" value={form.data.whatsapp_account_id} onChange={(e) => form.setData('whatsapp_account_id', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('WhatsApp Business Account ID')}</label><input className="inp" value={form.data.whatsapp_waba_id} onChange={(e) => form.setData('whatsapp_waba_id', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('Phone number')}</label><input className="inp" value={form.data.whatsapp_phone_number} onChange={(e) => form.setData('whatsapp_phone_number', e.target.value)} /></div>
-                    <div className="frow">
-                        <label className="fl">{t('Permanent Access Token')}</label>
-                        <SmartSecretInput
-                            value={form.data.whatsapp_token}
-                            onChange={(v) => form.setData('whatsapp_token', v)}
-                            saved={Boolean(c.whatsapp?.token_set)}
-                            placeholder={t('Paste Permanent Access Token')}
-                        />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        {checks[activeCh] && <span className="sx-pill is-brand">{checks[activeCh]}</span>}
+                        <button type="button" className="btn" onClick={() => check(activeCh)}>
+                            {t('Test Connection')}
+                        </button>
                     </div>
-                </>
-            ))}
+                </div>
 
-            {block('Instagram', 'instagram', (
-                <>
-                    <div className="frow"><label className="fl">{t('Instagram User ID')}</label><input className="inp" value={form.data.instagram_account_id} onChange={(e) => form.setData('instagram_account_id', e.target.value)} /></div>
-                    <div className="frow"><label className="fl">{t('Username')}</label><input className="inp" value={form.data.instagram_username} onChange={(e) => form.setData('instagram_username', e.target.value)} /></div>
-                    <div className="frow">
-                        <label className="fl">{t('Access Token')}</label>
-                        <SmartSecretInput
-                            value={form.data.instagram_token}
-                            onChange={(v) => form.setData('instagram_token', v)}
-                            saved={Boolean(c.instagram?.token_set)}
-                            placeholder={t('Paste Access Token')}
-                        />
+                <div className="setx-tabs" role="tablist" style={{ marginTop: 0, marginBottom: 16 }}>
+                    {[
+                        ['facebook', 'Facebook Page', Boolean(c.facebook?.token_set)],
+                        ['whatsapp', 'WhatsApp', Boolean(c.whatsapp?.token_set)],
+                        ['instagram', 'Instagram', Boolean(c.instagram?.token_set)],
+                    ].map(([id, label, live]) => (
+                        <button
+                            key={id}
+                            type="button"
+                            role="tab"
+                            aria-selected={activeCh === id}
+                            className={`setx-tab ${activeCh === id ? 'act' : ''}`}
+                            onClick={() => setActiveCh(id)}
+                        >
+                            <span>{t(label)}</span>
+                            {live && <span className="setx-tab-dot" aria-hidden="true" />}
+                        </button>
+                    ))}
+                </div>
+
+                {activeCh === 'facebook' && (
+                    <div className="sx-grid-2">
+                        <div className="frow" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('Page ID')}</label>
+                            <input className="inp" value={form.data.facebook_account_id} onChange={(e) => form.setData('facebook_account_id', e.target.value)} />
+                        </div>
+                        <div className="frow" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('Page Name')}</label>
+                            <input className="inp" value={form.data.facebook_page_name} onChange={(e) => form.setData('facebook_page_name', e.target.value)} />
+                        </div>
+                        <div className="frow full" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('Page Access Token')}</label>
+                            <SmartSecretInput
+                                value={form.data.facebook_token}
+                                onChange={(v) => form.setData('facebook_token', v)}
+                                saved={Boolean(c.facebook?.token_set)}
+                                placeholder={t('Paste Page Access Token')}
+                            />
+                        </div>
                     </div>
-                </>
-            ))}
+                )}
 
-            <div className="flex mt16"><span className="spacer" /><button className="btn pri" disabled={form.processing}>{t('Save Changes')}</button></div>
+                {activeCh === 'whatsapp' && (
+                    <div className="sx-grid-2">
+                        <div className="frow" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('Phone Number ID')}</label>
+                            <input className="inp" value={form.data.whatsapp_account_id} onChange={(e) => form.setData('whatsapp_account_id', e.target.value)} />
+                        </div>
+                        <div className="frow" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('WhatsApp Business Account ID (WABA)')}</label>
+                            <input className="inp" value={form.data.whatsapp_waba_id} onChange={(e) => form.setData('whatsapp_waba_id', e.target.value)} />
+                        </div>
+                        <div className="frow" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('Phone Number')}</label>
+                            <input className="inp" value={form.data.whatsapp_phone_number} onChange={(e) => form.setData('whatsapp_phone_number', e.target.value)} />
+                        </div>
+                        <div className="frow" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('Permanent Access Token')}</label>
+                            <SmartSecretInput
+                                value={form.data.whatsapp_token}
+                                onChange={(v) => form.setData('whatsapp_token', v)}
+                                saved={Boolean(c.whatsapp?.token_set)}
+                                placeholder={t('Paste Permanent Access Token')}
+                            />
+                        </div>
+                    </div>
+                )}
+
+                {activeCh === 'instagram' && (
+                    <div className="sx-grid-2">
+                        <div className="frow" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('Instagram User ID')}</label>
+                            <input className="inp" value={form.data.instagram_account_id} onChange={(e) => form.setData('instagram_account_id', e.target.value)} />
+                        </div>
+                        <div className="frow" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('Username')}</label>
+                            <input className="inp" value={form.data.instagram_username} onChange={(e) => form.setData('instagram_username', e.target.value)} />
+                        </div>
+                        <div className="frow full" style={{ marginBottom: 0 }}>
+                            <label className="fl">{t('Access Token')}</label>
+                            <SmartSecretInput
+                                value={form.data.instagram_token}
+                                onChange={(v) => form.setData('instagram_token', v)}
+                                saved={Boolean(c.instagram?.token_set)}
+                                placeholder={t('Paste Access Token')}
+                            />
+                        </div>
+                    </div>
+                )}
+
+                <div className="setx-save">
+                    <span className="spacer" />
+                    <button type="submit" className="btn pri" disabled={form.processing}>
+                        {form.processing ? t('Saving...') : t('Save Meta & Channel Settings')}
+                    </button>
+                </div>
+            </div>
         </form>
     );
 }
@@ -1475,113 +1638,136 @@ function SellerChannelsForm({ data, sharedMetaApp = null, readOnly = false, high
         || (!whatsappDirect?.enabled && data?.whatsapp && data?.whatsapp?.status !== 'error'),
     );
     const ttConnected = Boolean(data?.tiktok?.connection?.is_connected && !data?.tiktok?.connection?.is_expired);
-    const hasManualFb = Boolean(data?.facebook);
-    const [showManualFb, setShowManualFb] = useState(!fbOauthOn || hasManualFb);
+    const hasSharedMeta = Boolean(sharedMetaApp?.app_id && sharedMetaApp?.app_secret_set);
 
-    const scrollToEl = (id) => {
-        const el = document.getElementById(id);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    };
+    const [selectedChannel, setSelectedChannel] = useState(() => {
+        if (highlightTarget === 'seller-shared-meta-card') return 'whatsapp';
+        if (highlightTarget === 'seller-messenger-connect-card') return 'messenger';
+        return 'messenger';
+    });
+    const [showManualFb, setShowManualFb] = useState(!fbOauthOn);
+    const [showSharedMeta, setShowSharedMeta] = useState(!hasSharedMeta);
+
+    useEffect(() => {
+        if (highlightTarget === 'seller-messenger-connect-card') setSelectedChannel('messenger');
+        if (highlightTarget === 'seller-shared-meta-card') {
+            setSelectedChannel('whatsapp');
+            setShowSharedMeta(true);
+        }
+    }, [highlightTarget]);
+
+    const CHANNELS = [
+        {
+            id: 'messenger',
+            name: 'Facebook Messenger',
+            sub: fbConnected
+                ? (data?.messenger_oauth?.connection?.display_name || data?.facebook?.display_name || t('Page active'))
+                : t('1-click Facebook Page connect'),
+            badge: 'M',
+            accent: '#1877F2',
+            soft: 'rgba(24, 119, 242, 0.12)',
+            connected: fbConnected,
+            statusLabel: fbConnected ? t('Connected') : t('Setup needed'),
+        },
+        {
+            id: 'whatsapp',
+            name: 'WhatsApp Cloud API',
+            sub: waConnected
+                ? (whatsappDirect?.account?.display_phone_number || data?.whatsapp?.phone_number || t('Number active'))
+                : t('Own Meta App & WABA'),
+            badge: 'W',
+            accent: '#16A34A',
+            soft: 'rgba(22, 163, 74, 0.12)',
+            connected: waConnected,
+            statusLabel: waConnected ? t('Connected') : t('Guided setup'),
+        },
+        {
+            id: 'tiktok',
+            name: 'TikTok',
+            sub: ttConnected ? t('Business account active') : t('DM & comments'),
+            badge: 'T',
+            accent: '#09090B',
+            soft: 'rgba(9, 9, 11, 0.09)',
+            connected: ttConnected,
+            statusLabel: ttConnected ? t('Connected') : t('Optional'),
+        },
+        {
+            id: 'instagram',
+            name: 'Instagram',
+            sub: t('DM & story replies'),
+            badge: 'I',
+            accent: '#E1306C',
+            soft: 'rgba(225, 48, 108, 0.12)',
+            connected: false,
+            statusLabel: t('Coming soon'),
+        },
+    ];
 
     return (
-        <>
-            {/* Brand-Coded 4-Channel Status Dock */}
-            <div className="setx-quick-strip" role="navigation" aria-label={t('Messaging channels overview')}>
-                <button type="button" className="setx-quick-tile q-fb" onClick={() => scrollToEl(fbOauthOn ? 'seller-messenger-connect-card' : 'seller-manual-facebook-wrap')}>
-                    <span className="setx-quick-tile-top">
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                            <span className="setx-quick-badge">M</span>
-                            <b>Facebook Messenger</b>
-                        </span>
-                        {fbConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <Circle size={14} color="var(--mut2)" aria-hidden="true" />}
-                    </span>
-                    <span className={`setx-quick-state ${fbConnected ? 'is-ok' : ''}`}>
-                        {fbConnected ? t('Connected') : t('1-click setup')}
-                    </span>
-                </button>
-                <button type="button" className="setx-quick-tile q-wa" onClick={() => scrollToEl('seller-whatsapp-wrap')}>
-                    <span className="setx-quick-tile-top">
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                            <span className="setx-quick-badge">W</span>
-                            <b>WhatsApp Direct</b>
-                        </span>
-                        {waConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <Circle size={14} color="var(--mut2)" aria-hidden="true" />}
-                    </span>
-                    <span className={`setx-quick-state ${waConnected ? 'is-ok' : ''}`}>
-                        {waConnected ? t('Connected') : t('Guided setup')}
-                    </span>
-                </button>
-                <button type="button" className="setx-quick-tile q-tt" onClick={() => scrollToEl('seller-tiktok-wrap')}>
-                    <span className="setx-quick-tile-top">
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                            <span className="setx-quick-badge">T</span>
-                            <b>TikTok</b>
-                        </span>
-                        {ttConnected ? <CheckCircle2 size={15} color="#16A34A" aria-hidden="true" /> : <Circle size={14} color="var(--mut2)" aria-hidden="true" />}
-                    </span>
-                    <span className={`setx-quick-state ${ttConnected ? 'is-ok' : ''}`}>
-                        {ttConnected ? t('Connected') : t('Optional')}
-                    </span>
-                </button>
-                <button type="button" className="setx-quick-tile q-ig" onClick={() => scrollToEl('seller-instagram-wrap')}>
-                    <span className="setx-quick-tile-top">
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                            <span className="setx-quick-badge">I</span>
-                            <b>Instagram</b>
-                        </span>
-                        <Circle size={14} color="var(--mut2)" aria-hidden="true" />
-                    </span>
-                    <span className="setx-quick-state">{t('Coming soon')}</span>
-                </button>
+        <div className="sx-stack">
+            {/* Step 1: Crisp 4-Channel Selector Cards — pick ONE channel to manage below */}
+            <div className="sx-channel-dock" role="tablist" aria-label={t('Select messaging channel')}>
+                {CHANNELS.map((ch) => {
+                    const active = selectedChannel === ch.id;
+                    return (
+                        <button
+                            key={ch.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            className={`sx-channel-card ${active ? 'is-selected' : ''}`}
+                            onClick={() => setSelectedChannel(ch.id)}
+                        >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                <span
+                                    className="sx-brand-tag"
+                                    style={{ background: ch.soft, color: ch.accent, borderColor: `${ch.accent}33`, width: 28, height: 28, padding: 0, fontSize: 13 }}
+                                >
+                                    {ch.badge}
+                                </span>
+                                <span className={`sx-pill ${ch.connected ? 'is-ok' : ch.id === 'instagram' ? 'is-muted' : 'is-warn'}`}>
+                                    {ch.connected && <CheckCircle2 size={11} aria-hidden="true" />}
+                                    <span>{ch.statusLabel}</span>
+                                </span>
+                            </div>
+                            <div>
+                                <div className="sx-subcard-title">{ch.name}</div>
+                                <div className="sx-subcard-meta" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {ch.sub}
+                                </div>
+                            </div>
+                        </button>
+                    );
+                })}
             </div>
 
-            {/* Easy Non-Technical 3-Step Visual Setup Banner */}
-            {(!fbConnected || !waConnected) && (
-                <div className="setx-easy-banner" role="region" aria-label={t('Quick setup guide')}>
-                    <div className="setx-easy-banner-head">
-                        <div>
-                            <div className="b" style={{ fontSize: 15 }}>{t('Easy Messaging Setup (No Coding Needed)')}</div>
-                            <div className="sm mut">
-                                {t('Connect your Facebook Page in one click or follow our step-by-step WhatsApp guide. All customer messages arrive directly in your Inbox.')}
+            {/* Step 2: Dedicated Single-Channel Workspace (zero cross-channel confusion) */}
+            {selectedChannel === 'messenger' && (
+                <div className="sx-channel-stage">
+                    <div className="sx-channel-stage-head">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span className="sx-step-badge">1</span>
+                            <div>
+                                <div className="sx-subcard-title">{t('Facebook Messenger Setup')}</div>
+                                <div className="sx-subcard-meta">
+                                    {t('Connect your Facebook Page to receive inbox messages and enable AI auto-reply.')}
+                                </div>
                             </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                            <Link href="/help/facebook-setup" className="btn">{t('Facebook Guide')}</Link>
-                            <Link href="/help/whatsapp-setup" className="btn">{t('WhatsApp Guide')}</Link>
-                        </div>
+                        <Link href="/help/facebook-setup" className="btn">
+                            <span>{t('Facebook Setup Guide')}</span>
+                            <ArrowUpRight size={13} aria-hidden="true" />
+                        </Link>
                     </div>
-                    <div className="setx-easy-steps">
-                        <div className="setx-easy-step"><span className="setx-step-num">1</span><span>{t('Pick your channel below')}</span></div>
-                        <div className="setx-easy-step"><span className="setx-step-num">2</span><span>{t('Authorize in one click or guided check')}</span></div>
-                        <div className="setx-easy-step"><span className="setx-step-num">3</span><span>{t('Messages & AI replies start instantly')}</span></div>
-                    </div>
-                </div>
-            )}
 
-            <SharedMetaAppCard
-                sharedMetaApp={sharedMetaApp}
-                readOnly={readOnly}
-                highlighted={highlightTarget === 'seller-shared-meta-card'}
-            />
+                    <ZernioMessengerCard
+                        messengerOauth={data?.messenger_oauth}
+                        readOnly={readOnly}
+                        highlighted={highlightTarget === 'seller-messenger-connect-card'}
+                    />
 
-            <ZernioMessengerCard
-                messengerOauth={data?.messenger_oauth}
-                readOnly={readOnly}
-                highlighted={highlightTarget === 'seller-messenger-connect-card'}
-            />
-
-            <div id="seller-whatsapp-wrap" style={{ scrollMarginTop: 88 }}>
-                <WhatsAppConnectCard whatsappDirect={whatsappDirect} />
-                <WhatsAppTemplatesPanel whatsappDirect={whatsappDirect} />
-            </div>
-
-            <div id="seller-tiktok-wrap" style={{ scrollMarginTop: 88 }}>
-                <TikTokChannelCard tiktok={data?.tiktok} readOnly={readOnly} />
-            </div>
-
-            <div id="seller-manual-facebook-wrap" style={{ marginTop: 14, scrollMarginTop: 88 }}>
-                {fbOauthOn && !hasManualFb ? (
-                    <div className="setx-disclosure">
+                    {/* Single deduplicated Advanced Manual Facebook / Meta App Disclosure (Q6-003) */}
+                    <div id="seller-manual-facebook-wrap" className="setx-disclosure" style={{ scrollMarginTop: 88 }}>
                         <button
                             type="button"
                             className="setx-disclosure-btn"
@@ -1591,7 +1777,7 @@ function SellerChannelsForm({ data, sharedMetaApp = null, readOnly = false, high
                             <span>
                                 <b>{t('Advanced: Connect Facebook Page Manually (Own Meta App)')}</b>
                                 <span className="sm mut" style={{ display: 'block' }}>
-                                    {t('Only needed if you prefer pasting your own Meta Page Access Token instead of the 1-click button above.')}
+                                    {t('Only needed if you are not using the 1-click connect button above and want to paste your own Meta Page Access Token.')}
                                 </span>
                             </span>
                             <ChevronDown
@@ -1601,37 +1787,147 @@ function SellerChannelsForm({ data, sharedMetaApp = null, readOnly = false, high
                             />
                         </button>
                         {showManualFb && (
-                            <div style={{ marginTop: 12 }}>
+                            <div className="sx-stack" style={{ marginTop: 12 }}>
+                                <SharedMetaAppCard
+                                    sharedMetaApp={sharedMetaApp}
+                                    readOnly={readOnly}
+                                    highlighted={highlightTarget === 'seller-shared-meta-card'}
+                                />
                                 <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
                             </div>
                         )}
                     </div>
-                ) : (
-                    <FacebookChannelCard conn={data?.facebook} webhook={data?.webhook} readOnly={readOnly} />
-                )}
-            </div>
-
-            {!whatsappDirect?.enabled && (
-                <SellerChannelCard
-                    channel="whatsapp"
-                    title="WhatsApp - your shop"
-                    intro="Customers who message your WhatsApp number appear in your Inbox, and replies go out from here."
-                    conn={data?.whatsapp}
-                    readOnly={readOnly}
-                    fields={[
-                        { key: 'external_id', label: 'Phone Number ID' },
-                        { key: 'parent_external_id', label: 'WhatsApp Business Account ID' },
-                        { key: 'phone_number', label: 'Phone number' },
-                        { key: 'token', label: 'Permanent Access Token', password: true },
-                    ]}
-                />
+                </div>
             )}
 
-            <div id="seller-instagram-wrap" className="card setx-card" style={{ marginTop: 12, scrollMarginTop: 88 }}>
-                <h3>{t('Instagram')}</h3>
-                <div className="card-sub">{t('Instagram connection is not available yet.')}</div>
-            </div>
-        </>
+            {selectedChannel === 'whatsapp' && (
+                <div id="seller-whatsapp-wrap" className="sx-channel-stage" style={{ scrollMarginTop: 88 }}>
+                    <div className="sx-channel-stage-head">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span className="sx-step-badge">W</span>
+                            <div>
+                                <div className="sx-subcard-title">{t('WhatsApp Cloud API (Direct) Workspace')}</div>
+                                <div className="sx-subcard-meta">
+                                    {t('Follow Steps 1 to 3 in order: Meta App Credentials -> WhatsApp Number & Diagnostics -> Message Templates.')}
+                                </div>
+                            </div>
+                        </div>
+                        <Link href="/help/whatsapp-setup" className="btn">
+                            <span>{t('WhatsApp Setup Guide')}</span>
+                            <ArrowUpRight size={13} aria-hidden="true" />
+                        </Link>
+                    </div>
+
+                    {/* Step 1: Shared Meta App Credentials (cleanly collapsible once saved) */}
+                    <div className="setx-disclosure">
+                        <button
+                            type="button"
+                            className="setx-disclosure-btn"
+                            aria-expanded={showSharedMeta}
+                            onClick={() => setShowSharedMeta((v) => !v)}
+                        >
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <span className="sx-step-badge">1</span>
+                                <span>
+                                    <b>{t('Step 1: Meta App ID & App Secret')}</b>
+                                    <span className="sm mut" style={{ display: 'block' }}>
+                                        {hasSharedMeta
+                                            ? `${t('Saved')} (App ID: ${sharedMetaApp.app_id}) - ${t('click to edit')}`
+                                            : t('Required once for webhook signature verification')}
+                                    </span>
+                                </span>
+                            </span>
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                {hasSharedMeta && <span className="sx-pill is-ok">{t('Saved')}</span>}
+                                <ChevronDown
+                                    size={17}
+                                    aria-hidden="true"
+                                    style={{ transform: showSharedMeta ? 'rotate(180deg)' : 'none', transition: 'transform 0.16s ease' }}
+                                />
+                            </span>
+                        </button>
+                        {showSharedMeta && (
+                            <div style={{ marginTop: 12 }}>
+                                <SharedMetaAppCard
+                                    sharedMetaApp={sharedMetaApp}
+                                    readOnly={readOnly}
+                                    highlighted={highlightTarget === 'seller-shared-meta-card'}
+                                />
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Step 2: WhatsApp Account, Webhook & 5-Check Diagnostics */}
+                    <div>
+                        <div className="sx-section-label" style={{ marginBottom: 8 }}>
+                            <span className="sx-step-badge">2</span>
+                            <span>{t('Step 2: Phone Number, WABA Token, Webhook & 5-Check Diagnostics')}</span>
+                        </div>
+                        {whatsappDirect?.enabled ? (
+                            <WhatsAppConnectCard whatsappDirect={whatsappDirect} />
+                        ) : (
+                            <SellerChannelCard
+                                channel="whatsapp"
+                                title="WhatsApp - your shop"
+                                intro="Customers who message your WhatsApp number appear in your Inbox, and replies go out from here."
+                                conn={data?.whatsapp}
+                                readOnly={readOnly}
+                                fields={[
+                                    { key: 'external_id', label: 'Phone Number ID' },
+                                    { key: 'parent_external_id', label: 'WhatsApp Business Account ID' },
+                                    { key: 'phone_number', label: 'Phone number' },
+                                    { key: 'token', label: 'Permanent Access Token', password: true },
+                                ]}
+                            />
+                        )}
+                    </div>
+
+                    {/* Step 3: WhatsApp Message Templates */}
+                    {whatsappDirect?.enabled && whatsappDirect?.account && (
+                        <div>
+                            <div className="sx-section-label" style={{ marginBottom: 8 }}>
+                                <span className="sx-step-badge">3</span>
+                                <span>{t('Step 3: Utility Message Templates (Order Updates)')}</span>
+                            </div>
+                            <WhatsAppTemplatesPanel whatsappDirect={whatsappDirect} />
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {selectedChannel === 'tiktok' && (
+                <div id="seller-tiktok-wrap" className="sx-channel-stage" style={{ scrollMarginTop: 88 }}>
+                    <div className="sx-channel-stage-head">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <span className="sx-step-badge">T</span>
+                            <div>
+                                <div className="sx-subcard-title">{t('TikTok Business Messaging')}</div>
+                                <div className="sx-subcard-meta">
+                                    {t('Connect your verified TikTok Business Account for DM and comment automation.')}
+                                </div>
+                            </div>
+                        </div>
+                        <Link href="/help/tiktok-setup" className="btn">
+                            <span>{t('TikTok Setup Guide')}</span>
+                            <ArrowUpRight size={13} aria-hidden="true" />
+                        </Link>
+                    </div>
+                    <TikTokChannelCard tiktok={data?.tiktok} readOnly={readOnly} />
+                </div>
+            )}
+
+            {selectedChannel === 'instagram' && (
+                <div id="seller-instagram-wrap" className="sx-channel-stage" style={{ scrollMarginTop: 88 }}>
+                    <div className="sx-empty-box">
+                        <MessageSquare size={22} aria-hidden="true" />
+                        <div style={{ fontWeight: 600, color: 'var(--sx-fg)' }}>{t('Instagram DM & Comments')}</div>
+                        <div className="sm mut">
+                            {t('Instagram connection is not available yet. Once enabled, you will connect your Instagram Business Account here.')}
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
     );
 }
 
@@ -3190,26 +3486,43 @@ function PackagesSettings({ data, onGoLanding }) {
             <div className="setx-pkgs-grid">
                 {packs.map((p) => {
                     const labels = Array.isArray(p.feature_labels) ? p.feature_labels : [];
+                    const customLines = String(p.custom_features || '').split('\n').map((l) => l.trim()).filter(Boolean);
                     return (
-                        <div key={p.id} className="card setx-card" style={{ display: 'flex', flexDirection: 'column' }}>
-                            <div style={{ display: 'flex', alignItems: 'center' }}>
-                                <div style={{ fontSize: 16, fontWeight: 700 }}>{p.name}</div>
-                                <span style={{ marginLeft: 'auto' }}>{p.active ? <span className="pill green">{t('Active')}</span> : <span className="pill">{t('Hidden')}</span>}</span>
+                        <div key={p.id} className={`card setx-card sx-subcard ${p.active ? 'is-active' : ''}`} style={{ display: 'flex', flexDirection: 'column' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--sx-fg)' }}>{p.name}</div>
+                                <span style={{ marginLeft: 'auto' }}>
+                                    {p.active ? <span className="sx-pill is-ok">{t('Active')}</span> : <span className="sx-pill is-muted">{t('Hidden')}</span>}
+                                </span>
                             </div>
-                            <div style={{ fontSize: 26, fontWeight: 800, margin: '8px 0 2px' }}>{pkgTk(p.price_bdt)}</div>
-                            <div style={{ fontSize: 13.5 }}>{Number(p.credits).toLocaleString('en-IN')} {t('points')} · {pkgTk(p.rate)} / {t('order')}</div>
-                            <div style={{ fontSize: 12.5, color: 'var(--mut)', marginTop: 2 }}>
+                            <div className="sn-num" style={{ fontSize: 28, fontWeight: 800, color: 'var(--sx-brand)', margin: '10px 0 2px', letterSpacing: '-0.02em' }}>
+                                {pkgTk(p.price_bdt)}
+                            </div>
+                            <div style={{ fontSize: 13.5, fontWeight: 600 }}>
+                                {Number(p.credits).toLocaleString('en-IN')} {t('points')} · {pkgTk(p.rate)} / {t('order')}
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--sx-fg-muted)', marginTop: 3 }}>
                                 {p.validity_type === 'custom'
                                     ? `${t('Custom')} - ${toLocaleDigits(p.validity_days || 30)} ${t('days')}`
                                     : p.validity_type === 'monthly'
                                         ? t('Monthly - points reset every 30 days')
                                         : t('Yearly wallet - points carry for 12 months')}
                             </div>
-                            {labels.length > 0 && <div style={{ fontSize: 12.5, color: 'var(--ok, #16A34A)', fontWeight: 600, marginTop: 4 }}>{t('Includes')}: {labels.join(', ')}</div>}
-                            <div style={{ marginTop: 'auto', display: 'flex', gap: 8, alignItems: 'center', paddingTop: 12 }}>
-                                <span style={{ fontSize: 12.5, color: 'var(--mut)' }}>{toLocaleDigits(p.sellers)} {t('sellers')}</span>
+                            {(labels.length > 0 || customLines.length > 0) && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 10 }}>
+                                    {labels.map((lbl) => (
+                                        <span key={lbl} className="sx-pill is-ok">{lbl}</span>
+                                    ))}
+                                    {customLines.slice(0, 3).map((line) => (
+                                        <span key={line} className="sx-tag">{line}</span>
+                                    ))}
+                                    {customLines.length > 3 && <span className="sx-tag">+{customLines.length - 3}</span>}
+                                </div>
+                            )}
+                            <div style={{ marginTop: 'auto', display: 'flex', gap: 8, alignItems: 'center', paddingTop: 14, borderTop: '1px solid var(--sx-border)' }}>
+                                <span className="sx-pill is-muted">{toLocaleDigits(p.sellers)} {t('sellers')}</span>
                                 <button type="button" className="btn" style={{ marginLeft: 'auto' }} onClick={() => openEdit(p)}>{t('Edit')}</button>
-                                <button type="button" className="btn" style={{ color: 'var(--bad, #B91C1C)' }} onClick={() => remove(p)}>{t('Delete')}</button>
+                                <button type="button" className="btn" style={{ color: '#dc2626' }} onClick={() => remove(p)}>{t('Delete')}</button>
                             </div>
                         </div>
                     );
@@ -3377,7 +3690,7 @@ export default function SettingsIndex({
         ...(staffRoles?.can_manage && hasShop ? [{ id: 'staff', label: 'Staff & Roles', tabs: [] }] : []),
         ...(scope.canEditPlatform ? [
             { id: 'packages', label: 'Seller Packages & Pricing', tabs: [] },
-            { id: 'platform_features', label: 'Features & Menu', tabs: [] },
+            { id: 'platform_features', label: 'Seller Menu Access', tabs: [] },
             { id: 'platform_services', label: 'Service Rates & Quotas', tabs: [] },
             { id: 'platform_ai', label: 'AI Integration', tabs: [] },
         ] : []),
@@ -3434,7 +3747,7 @@ export default function SettingsIndex({
     const [colQ, setColQ] = useState('');
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [highlightTarget, setHighlightTarget] = useState(null);
-    const pageId = (group === 'staff' || group === 'features' || group === 'home' || group === 'gateway' || group === 'pbx' || group === 'api' || group.startsWith('platform_') || group === 'packages')
+    const pageId = (group === 'staff' || group === 'business' || group === 'features' || group === 'home' || group === 'gateway' || group === 'pbx' || group === 'api' || group.startsWith('platform_') || group === 'packages')
         ? group
         : (tab || group);
 

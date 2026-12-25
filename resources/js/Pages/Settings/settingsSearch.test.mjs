@@ -95,3 +95,15 @@ test('Settings Refactor Step 1 & 2: seller searches Ads, Pixel, SMS/OTP, Payment
     assert.ok(searchSettingsIndex(sellerIndex, 'order archive').some((h) => h.gid === 'business' && h.tid === 'profile'));
     assert.ok(searchSettingsIndex(sellerIndex, 'daily closing').some((h) => h.gid === 'gateway'));
 });
+
+
+test('Module 8 Q6-003: Bangla financial/print queries (টাকা, বাকি, প্রিন্ট) and Seller Menu Access match cleanly', () => {
+    const sellerIndex = buildSettingsSearchIndex({ mode: 'seller' });
+    const adminIndex = buildSettingsSearchIndex({ mode: 'platform_admin' });
+
+    assert.ok(searchSettingsIndex(sellerIndex, 'টাকা').some((h) => h.gid === 'gateway'));
+    assert.ok(searchSettingsIndex(sellerIndex, 'বাকি').some((h) => h.gid === 'gateway' || h.gid === 'calls'));
+    assert.ok(searchSettingsIndex(sellerIndex, 'প্রিন্ট').some((h) => h.gid === 'calls' && h.tid === 'templates'));
+    assert.ok(searchSettingsIndex(adminIndex, 'সেলার মেনু কন্ট্রোল').some((h) => h.gid === 'platform_features'));
+    assert.ok(searchSettingsIndex(adminIndex, 'Seller Menu Access').some((h) => h.gid === 'platform_features'));
+});
