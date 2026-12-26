@@ -10,4 +10,11 @@ export default defineConfig({
         }),
         react(),
     ],
+    build: {
+        rollupOptions: {
+            output: {
+                chunkFileNames: 'assets/c-[hash].js',
+            },
+        },
+    },
 });
