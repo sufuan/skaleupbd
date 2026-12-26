@@ -1,0 +1,42 @@
+# Scalenow Bd — E2E টেস্ট ও প্রোডাকশন প্রস্তুতি অগ্রগতি (PROGRESS)
+
+ব্রাঞ্চ: `ui-redesign` | সিমুলেশন: `https://simulation.scalenowbd.com` | প্রোডাকশন: নিষিদ্ধ
+
+| ক্রম | আইটেম | অবস্থা | নোট / কমিট |
+|---|---|---|---|
+| init | প্রথম সেশন সেটআপ (`E2E_PROMPT.md`, `PROGRESS.md`) | DONE | `docs/e2e/` তৈরি |
+| 0.1 | `docs/e2e/FLOW_MAP.md` (সব মডিউলের প্রবাহ ও টেবিল ম্যাপ) | DONE | ধাপ ০ সম্পন্ন |
+| 0.2 | `docs/e2e/RESET_PLAN.md` (Seeder, Admin কমান্ড, Demo পথ, রিসেট তালিকা) | DONE | মালিকের অনুমোদনের অপেক্ষায় |
+| 0.3 | `docs/e2e/KNOWN_OPEN_ISSUES.md` (খোলা P0/P1 তালিকা ও যাচাই পদ্ধতি) | DONE | ধাপ ০ সম্পন্ন |
+| 0.4 | `docs/e2e/TEST_PLAN.md` (২৬০টি কেস, Tier 1/2/3, বিদঘুটে সংখ্যা) | DONE | ধাপ ০ সম্পন্ন |
+| 0.5 | `docs/e2e/ORACLE_DESIGN.md` ও `e2e/oracle.mjs` কাঠামো | DONE | self-test পাস |
+| 1.1 | লোকাল রিহার্সাল (`migrate:fresh`, মূল seeder, admin, rollback চেক) | PENDING | ধাপ ১ |
+| 1.2 | Migration/Seeder ত্রুটি ফিক্স (যদি থাকে) | PENDING | ধাপ ১ |
+| 1.3 | নিরাপদ Admin তৈরির Artisan কমান্ড যাচাই/নির্মাণ | PENDING | ধাপ ১ |
+| 1.4 | পুরো PHPUnit সুইট, `npm run build` ও `docs/e2e/MIGRATE_REHEARSAL.md` | PENDING | ধাপ ১ |
+| 2.1 | লগইন পেজ থেকে ডেমো বাটন ("Admin Login", "Seller Login") সরানো | PENDING | ধাপ ২ |
+| 2.2 | ডেমো লগইন রুট (`dev-login`) ও dev ফাইল fail-closed বন্ধ করা | PENDING | ধাপ ২ |
+| 2.3 | লগইন ও ডেমো 404 টেস্ট + পুরো PHPUnit সুইট সবুজ | PENDING | ধাপ ২ |
+| 2.4 | আগে-পরে স্ক্রিনশট (ডেস্কটপ ও মোবাইল, লাইট ও ডার্ক) | PENDING | ধাপ ২ |
+| 3.1 | সিমুলেশন সার্ভার পরিচয় যাচাই (নিয়ম ১.১) | PENDING | ধাপ ৩ |
+| 3.2 | সার্ভারের `git status`, `git stash list` ও স্থানীয় পরিবর্তন রিপোর্ট | PENDING | ধাপ ৩ |
+| 3.3 | ওয়েব রুটের বাইরে `mysqldump` ব্যাকআপ + ক্রেডেনশিয়াল ব্যাকআপ (নিয়ম ১.২/১.৩) | PENDING | ধাপ ৩ |
+| 3.4 | মালিকের "হ্যাঁ, রিসেট করো" অনুমোদন | PENDING | ধাপ ৩ |
+| 3.5 | সিমুলেশন `git pull`, `migrate:fresh --force`, মূল seeder, admin, build, preflight | PENDING | ধাপ ৩ |
+| 3.6 | ডামি storage ফাইল তালিকা ও অনুমোদন সাপেক্ষে পরিষ্কার | PENDING | ধাপ ৩ |
+| 3.7 | সিমুলেশন স্মোক টেস্ট ও লগ চেক | PENDING | ধাপ ৩ |
+| 3.8 | রিসেটে হারানো সংযোগ/কী-র নামের তালিকা হস্তান্তর | PENDING | ধাপ ৩ |
+| 4.0 | অ্যাডমিন প্রাথমিক সেটআপ (আসল ব্রাউজারে লগইন, ম্যানুয়াল নম্বর, প্যাকেজ, প্রাইসিং যাচাই) | PENDING | ধাপ ৪ |
+| P1 | ফেজ ১: নতুন সেলার সাইনআপ (সেলার A ও B), OTP, TrxID, অ্যাডমিন অ্যাপ্রুভাল, স্টোরফ্রন্ট পাবলিশ | PENDING | ফেজ ১ |
+| P2 | ফেজ ২: কাস্টমার ফ্লো (পাবলিক স্টোরফ্রন্ট, COD, দাম বদলানো ব্লক, XSS, ট্র্যাকিং) | PENDING | ফেজ ২ |
+| P3A | ফেজ ৩ক: Orders ও POS (অর্ডার প্রবাহ, পয়েন্ট, স্টক, POS, রাত ১২টা সীমানা) | PENDING | ফেজ ৩ক |
+| P3B | ফেজ ৩খ: Inventory ও Purchase (ভ্যারিয়েন্ট, কম্বো, CSV, সাপ্লায়ার, ক্রয়, স্টক লেজার) | PENDING | ফেজ ৩খ |
+| P3D | ফেজ ৩ঘ: Finance ও Reports (পূর্ণ ১ মাসের সিনারিও ও স্বাধীন Oracle মিলানো) | PENDING | ফেজ ৩ঘ |
+| P3C | ফেজ ৩গ: Delivery (Ready to Ship, ক্রেডেনশিয়াল ছাড়া সুরক্ষা, COD ও রিটার্ন) | PENDING | ফেজ ৩গ |
+| P4 | ফেজ ৪: অ্যাডমিন কন্ট্রোল ও প্রোডাকশন নিরাপত্তা চেক (IDOR, XSS, এনক্রিপশন, 403 লুপ) | PENDING | ফেজ ৪ |
+| P3E | ফেজ ৩ঙ: বাকি মডিউল (HRM, Work Inbox, Task, Marketing, Customers, Billing, Settings) | PENDING | ফেজ ৩ঙ |
+| P5 | ফেজ ৫: WooCommerce (টেস্ট সাইট না থাকায় BLOCKED) | BLOCKED | মালিকের উত্তর |
+| P6.1 | `docs/e2e/GO_NO_GO.md` (স্কোরবোর্ড, P0/P1, প্রতি এলাকার রায়) | PENDING | ফেজ ৬ |
+| P6.2 | `docs/e2e/PRODUCTION_DEPLOY_PLAN.md` (গিট ট্যাগসহ ধাপে ধাপে প্রোডাকশন প্ল্যান) | PENDING | ফেজ ৬ |
+| P6.3 | `docs/e2e/PRODUCTION_SMOKE_SCRIPT.md` (মালিকের ৩০ মিনিটের স্মোক স্ক্রিপ্ট) | PENDING | ফেজ ৬ |
+| P6.4 | `docs/e2e/FIRST_WEEK_MONITORING.md` (প্রথম সপ্তাহের দৈনিক মনিটরিং) | PENDING | ফেজ ৬ |

@@ -1,0 +1,11 @@
+{
+  "description": "Known benign console/network noise allow-list for Playwright E2E runs (Rule 2). Unexpected 4xx/5xx or console errors NOT listed here automatically FAIL the test case.",
+  "consoleIgnorePatterns": [],
+  "networkIgnorePatterns": [
+    {
+      "pattern": "/favicon\\.ico$",
+      "status": 404,
+      "reason": "Known P2 (Q0-002): public/favicon.ico missing on bare error pages"
+    }
+  ]
+}
