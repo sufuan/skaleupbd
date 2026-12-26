@@ -33,10 +33,10 @@
 | P3B | ফেজ ৩খ: Inventory ও Purchase (ভ্যারিয়েন্ট, কম্বো, CSV, সাপ্লায়ার, ক্রয়, স্টক লেজার) | DONE | ১টি P1 ফিক্স (`551e322` প্রোডাক্ট CSV BOM+CsvSafe); ভ্যালুয়েশন `99` ইউনিট `৳14,750` = Oracle; সাপ্লায়ার ক্রেডিট FIFO, আংশিক/নষ্ট রিসিভ, কুইক স্টক ও ব্রাঞ্চ ট্রান্সফার পাস |
 | P3D | ফেজ ৩ঘ: Finance ও Reports (পূর্ণ ১ মাসের সিনারিও ও স্বাধীন Oracle মিলানো) | DONE | ০ P0/P1 বাগ; Cash `৳5,422.56` (ভয়েডসহ), bKash `৳5,950.25`, Bank `৳26,965.50` = Oracle ১০০%; POS bKash/Card সঠিক অ্যাকাউন্টে পোস্ট; Finance বনাম Reports P&L হুবহু মিল; ১৫ পেজ 200 OK ও ০ ওভারফ্লো |
 | P3C | ফেজ ৩গ: Delivery (Ready to Ship, ক্রেডেনশিয়াল ছাড়া সুরক্ষা, COD ও রিটার্ন) | DONE | ক্রেডেনশিয়াল ছাড়া সুরক্ষা পাস; ম্যানুয়াল কুরিয়ার বুকিং (`OB32`, `OB33`); স্ক্যান ডেলিভারি ও রিটার্ন পাস; কুরিয়ার লেজার (`COD ৳260 - Charge ৳60 = Net ৳200`) হুবহু মিল; `E2E-P3C-010` CSV BOM+CsvSafe ফিক্স; ৫ পেজ 200 OK ও ০ ওভারফ্লো |
-| P4 | ফেজ ৪: অ্যাডমিন কন্ট্রোল ও প্রোডাকশন নিরাপত্তা চেক (IDOR, XSS, এনক্রিপশন, 403 লুপ) | PENDING | ফেজ ৪ |
-| P3E | ফেজ ৩ঙ: বাকি মডিউল (HRM, Work Inbox, Task, Marketing, Customers, Billing, Settings) | PENDING | ফেজ ৩ঙ |
-| P5 | ফেজ ৫: WooCommerce (`https://woosim.scalenowbd.com` — ওয়ান-ক্লিক কানেক্ট, পণ্য, অর্ডার স্ট্যাটাস সিঙ্ক) | PENDING | মালিক টেস্ট সাইট দিয়েছেন (আনব্লকড) |
-| P6.1 | `docs/e2e/GO_NO_GO.md` (স্কোরবোর্ড, P0/P1, প্রতি এলাকার রায়) | PENDING | ফেজ ৬ |
-| P6.2 | `docs/e2e/PRODUCTION_DEPLOY_PLAN.md` (গিট ট্যাগসহ ধাপে ধাপে প্রোডাকশন প্ল্যান) | PENDING | ফেজ ৬ |
-| P6.3 | `docs/e2e/PRODUCTION_SMOKE_SCRIPT.md` (মালিকের ৩০ মিনিটের স্মোক স্ক্রিপ্ট) | PENDING | ফেজ ৬ |
-| P6.4 | `docs/e2e/FIRST_WEEK_MONITORING.md` (প্রথম সপ্তাহের দৈনিক মনিটরিং) | PENDING | ফেজ ৬ |
+| P4 | ফেজ ৪: অ্যাডমিন কন্ট্রোল ও প্রোডাকশন নিরাপত্তা চেক (IDOR, XSS, এনক্রিপশন, 403 লুপ) | DONE | ১৬/১৬ ক্রস-টেন্যান্ট IDOR ব্লকড (`403/404`), গেস্ট ৩0২ ও `/dev-login/*` ৪0৪, সিকিউরিটি হেডার ও কুকি পাস, SVG আপলোড ৪২২ ব্লকড, ০ `PhoneHost` ৪0৩, অ্যাডমিন ৬ পেজ ও `View-as-Seller` পাস, PHPUnit `Lockdown` ৪/৪ (১০৯ অ্যাসারশন) পাস |
+| P3E | ফেজ ৩ঙ: বাকি মডিউল (HRM, Work Inbox, Task, Marketing, Customers, Billing, Settings) | DONE | সব ২১টি পেজ `200 OK`, ০ কনসোল/HTTP/ওভারফ্লো এরর; Payment Gateway সেলার Billing ও Settings-এ সম্পূর্ণ হাইড; Department, Work Inbox টাস্ক + Run Now, Task Board টাস্ক, Coupon, Customer, Business Profile সেভ, Billing টপ-আপ ক্লেইম পাস |
+| P5 | ফেজ ৫: WooCommerce (`https://woosim.scalenowbd.com` — ওয়ান-ক্লিক কানেক্ট, পণ্য, অর্ডার স্ট্যাটাস সিঙ্ক) | DONE | ওয়ান-ক্লিক অথ `active`, ক্রেডেনশিয়াল এনক্রিপ্টেড (`eyJ...`), ৩/৩ পণ্য (`Baseball Cap 39`, `Panjabi 15`, `Cotton T-Shirt 22`) ও ৩/৩ অর্ডার (`#22/#24 Processing -> Pending`, `#23 Completed -> Delivered`, Woo ব্যাজসহ) ইমপোর্ট, পুনরায় হিস্ট্রি ইমপোর্ট `422` ব্লকড, `failed_jobs=0` |
+| P6.1 | `docs/e2e/GO_NO_GO.md` (স্কোরবোর্ড, P0/P1, প্রতি এলাকার রায়) | DONE | চূড়ান্ত রায়: **GO (শর্তসাপেক্ষ পাইলট লঞ্চের জন্য প্রস্তুত)** |
+| P6.2 | `docs/e2e/PRODUCTION_DEPLOY_PLAN.md` (গিট ট্যাগসহ ধাপে ধাপে প্রোডাকশন প্ল্যান) | DONE | `v2.0.0-pilot-20261226` রিলিজ প্ল্যান প্রস্তুত (প্রোডাকশন ছোঁয়া হয়নি) |
+| P6.3 | `docs/e2e/PRODUCTION_SMOKE_SCRIPT.md` (মালিকের ৩০ মিনিটের স্মোক স্ক্রিপ্ট) | DONE | প্রোডাকশন ডিপ্লয়ের পর ৩০ মিনিটের চেকলিস্ট প্রস্তুত |
+| P6.4 | `docs/e2e/FIRST_WEEK_MONITORING.md` (প্রথম সপ্তাহের দৈনিক মনিটরিং) | DONE | দৈনিক ৫ মিনিটের লগ, কিউ, ফাইন্যান্স সিঙ্ক ও ওয়ালেট চেক গাইড প্রস্তুত |

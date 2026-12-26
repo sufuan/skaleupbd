@@ -20,10 +20,10 @@
 | ফেজ ৩খ | Inventory ও Purchase (ভ্যারিয়েন্ট, কম্বো, CSV, সাপ্লায়ার, পারচেজ, স্টক লেজার) | **DONE** | **১টি P1 ফিক্স:** প্রোডাক্ট CSV BOM+CsvSafe (`551e322`); ভ্যালুয়েশন `99` ইউনিট `৳14,750` = Oracle |
 | ফেজ ৩ঘ | Finance ও Reports (পূর্ণ ১ মাসের Oracle সিনারিও, ব্যালেন্স, Cash Flow, P&L, রোল লিক চেক) | **DONE** | ০ বাগ; সব অ্যাকাউন্ট ব্যালেন্স, ভয়েড, ট্রান্সফার, P&L ও Cash Flow ১০০% Oracle মিল |
 | ফেজ ৩গ | Delivery (Ready to Ship, ক্রেডেনশিয়াল ছাড়া সুরক্ষা, পার্সেল, কুরিয়ার লেজার) | **DONE** | ১টি P2 ফিক্স (`E2E-P3C-010` CSV BOM+CsvSafe); স্ক্যান ডেলিভারি/রিটার্ন ও কুরিয়ার লেজার (`৳260 - ৳60 = ৳200`) হুবহু মিল |
-| ফেজ ৪ | অ্যাডমিন কন্ট্রোল ও প্রোডাকশন নিরাপত্তা (IDOR, XSS, হেডার, এনক্রিপশন, View-as-Seller) | **চলমান...** | — |
-| ফেজ ৩ঙ | বাকি মডিউল (HRM, Work Inbox, Task, Marketing, Customers, Billing, Settings) | **অপেক্ষমান** | — |
-| ফেজ ৫ | WooCommerce লাইভ ইন্টিগ্রেশন (`https://woosim.scalenowbd.com`) | **অপেক্ষমান** | — |
-| ফেজ ৬ | চূড়ান্ত PHPUnit + Build + Go/No-Go + Production Deploy Plan | **অপেক্ষমান** | — |
+| ফেজ ৪ | অ্যাডমিন কন্ট্রোল ও প্রোডাকশন নিরাপত্তা (IDOR, XSS, হেডার, এনক্রিপশন, View-as-Seller) | **DONE** | ০ বাগ; ১৬/১৬ IDOR ব্লকড, সিকিউরিটি হেডার/কুকি, SVG ৪২২, View-as-Seller ও প্রোডাকশন লকডাউন PHPUnit ৪/৪ পাস |
+| ফেজ ৩ঙ | বাকি মডিউল (HRM, Work Inbox, Task, Marketing, Customers, Billing, Settings) | **DONE** | ০ বাগ; সব ২১ পেজ `200 OK`, Payment Gateway হাইড, HRM/Inbox/Tasks/Coupons/Customers/Billing/Settings সব পাস |
+| ফেজ ৫ | WooCommerce লাইভ ইন্টিগ্রেশন (`https://woosim.scalenowbd.com`) | **DONE** | ০ বাগ; ওয়ান-ক্লিক অথ `active`, ক্রেডেনশিয়াল এনক্রিপ্টেড, ৩/৩ পণ্য ও ৩/৩ অর্ডার স্ট্যাটাসসহ ইমপোর্ট, পুনরায় হিস্ট্রি `422` ব্লকড |
+| ফেজ ৬ | চূড়ান্ত PHPUnit + Build + Go/No-Go + Production Deploy Plan | **DONE** | চূড়ান্ত রায়: **GO (পাইলট লঞ্চের জন্য প্রস্তুত)**; ২১/২১ ই২ই রিগ্রেশন PHPUnit (`227` অ্যাসারশন) ও `npm run build` পাস |
 
 ---
 
@@ -69,6 +69,66 @@
 - **কুরিয়ার লেজার মিল:** `COD Collected: ৳260`, `Courier Charges: ৳60`, `Net Payable / Still with Courier: ৳200` — হুবহু Oracle মিল; `Ready to Ship`-এ বাকি ২টি অর্ডার (`OB4 ৳1,130.49` + রিস্টোরকৃত `OB35 ৳260 = ৳1,390.49`) হুবহু সঠিক।
 - **ফিক্স (`E2E-P3C-010`, P2):** `/delivery/entries/export` CSV-তে UTF-8 BOM ও `CsvSafe::cell()` যুক্ত করা হয়েছে।
 - **ভিজ্যুয়াল QA:** সব ৫টি ডেলিভারি পেজ (`/delivery/ready`, `/delivery/parcels`, `/delivery/scan`, `/delivery/ledger`, `/delivery/invoice`) ডেস্কটপ ও মোবাইল ৩৯০px-এ `200 OK`, ০ কনসোল এরর, ০ HTTP এরর, ০ ওভারফ্লো।
+
+### ফেজ ৪: অ্যাডমিন কন্ট্রোল ও প্রোডাকশন নিরাপত্তা (সম্পন্ন — ০ নিরাপত্তা ফাঁক)
+- **ক্রস-টেন্যান্ট IDOR ম্যাট্রিক্স (১৬/১৬ ব্লকড):** সেলার B (`Biz 5`) থেকে সেলার A (`Biz 3`)-এর Order, Invoice, Packing Slip, Product Edit/Delete/Adjust, Purchase, Voucher, Supplier, Finance Account, Transaction Void, Deletion Log Restore-এ সরাসরি অ্যাক্সেস চেষ্টা -> সব ১৬টিই **`403` বা `404`** রিটার্ন করেছে।
+- **গেস্ট, ডেমো রুট ও হেডার:** অ-লগইন অবস্থায় সব সংবেদনশীল রুট `302` লগইনে রিডাইরেক্ট; `/dev-login/admin` ও `/dev-login/seller` -> **`404`**; ৪0৪ পেজে কোনো স্ট্যাক-ট্রেস নেই; `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, এবং `HttpOnly; Secure; SameSite` কুকি ফ্ল্যাগ উপস্থিত।
+- **ফাইল আপলোড ও `PhoneHost` লুপ:** ক্ষতিকর `<script>` যুক্ত `evil.svg` আপলোড **`422`**-তে ব্লকড; সেলার ড্যাশবোর্ডে `PhoneHost` ৪0৩ পোলিং লুপ **`0`**; কোনো সিক্রেট বা `APP_KEY` লিক নেই (ছোট P3 নোট: Vite modulepreload হেডে ৩টি অভ্যন্তরীণ JS বান্ডেল ফাইলের নামে `Zernio` শব্দটি আছে, তবে UI-তে কোথাও দেখায় না)।
+- **অ্যাডমিন প্যানেল ও `View-as-Seller`:** ৬টি প্ল্যাটফর্ম অ্যাডমিন পেজ (`/admin`, `/admin/sellers`, `/admin/sellers/3`, `/admin/claims`, `/admin/storefronts`, `/settings`) `200 OK`, ০ কনসোল/HTTP/ওভারফ্লো এরর; `POST /admin/sellers/3/view` দিয়ে `Shop Alpha`-তে প্রবেশ ও `POST /admin/view-as/exit` দিয়ে প্রস্থান পাস; `Module18SettingsPlatformAdminLockdownTest` (প্রোডাকশন `SIMULATION_MODE=false` লকডাউন) ৪/৪ (১০৯ অ্যাসারশন) পাস।
+
+### ফেজ ৩ঙ: বাকি মডিউল — HRM, Work Inbox, Task, Marketing, Customers, Billing, Settings (সম্পন্ন — ০ বাগ)
+- **সব ২১ পেজ `200 OK` (০ কনসোল/HTTP/ওভারফ্লো এরর):** HRM (৫ পেজ), Work Inbox (৩ পেজ), Task & Follow-up (৫ পেজ — সম্পূর্ণ সচল Kanban ও ফলো-আপ, প্লেসহোল্ডার নয়), Marketing Studio (৫ পেজ), Customers, Points & Billing, Settings Studio।
+- **কার্যকারিতা যাচাই:** HRM ডিপার্টমেন্ট তৈরি (`Operations`), Work Inbox টাস্ক তৈরি ও `Run Now` (`Rules checked: 0 new, 0 auto-closed`), Task Board টাস্ক তৈরি, Marketing কুপন তৈরি (`E2E10OFF`), Customer তৈরি (`01722334455`), Business Profile সেভ (`Business settings saved`), Billing টপ-আপ ক্লেইম (`Yearly Pro`) তৈরি পাস।
+- **পেমেন্ট গেটওয়ে হাইড (`E2E-P3E-024`):** সেলার Billing ও Settings উভয় পেজেই Payment Gateway সম্পূর্ণ লুকানো; ম্যানুয়াল bKash/Nagad নম্বর ও TrxID রিকোয়েস্ট পথ সচল।
+
+### ফেজ ৫: WooCommerce লাইভ ইন্টিগ্রেশন — `https://woosim.scalenowbd.com` (সম্পন্ন — ০ বাগ)
+- **ওয়ান-ক্লিক কানেক্ট (`E2E-P5-001`):** সেলার B (`Shop Beta`, `Biz 5`) থেকে `/storefront/integrations/woo/auth-start` -> `woosim.scalenowbd.com/wc-auth/v1/authorize` -> `Approve` ক্লিকে স্বয়ংক্রিয়ভাবে ক্রেডেনশিয়াল সেভ হয়ে কানেকশন **`active`** হয়েছে; DB-তে `integration_connections.credentials_enc` Laravel এনক্রিপ্টেড (`eyJ...`) — কোনো প্লেইনটেক্সট সিক্রেট নেই; `failed_jobs = 0`।
+- **পণ্য আমদানি (`E2E-P5-002..003`):** WordPress-এর ৩/৩টি পণ্য হুবহু দাম ও স্টকসহ ইমপোর্ট হয়েছে:
+  - `Baseball Cap` (`WOO-13`, `৳350`, স্টক `39`)
+  - `Panjabi` (`WOO-12`, `৳1,450`, স্টক `15`)
+  - `Cotton T-Shirt` (`WOO-11`, `৳550`, স্টক `22`) -> মোট স্টক `76`, বিক্রি মূল্য `৳47,500`।
+- **অর্ডার ও স্ট্যাটাস সিঙ্ক (`E2E-P5-004`):** WordPress-এর ৩/৩টি অর্ডার স্ট্যাটাস ও `WooCommerce` অরিজিন ব্যাজসহ Scalenow Order List-এ এসেছে:
+  - Woo `#24 রহিম উদ্দিন` (`Processing`, `৳610`) -> Scalenow `OB3` (`Pending` + **`WooCommerce · Processing`** ব্যাজ, বাংলা নাম ও ঠিকানা অক্ষত)
+  - Woo `#23 Journey Customer` (`Completed`, `৳610`) -> Scalenow `OB2` (`Delivered` + **`WooCommerce · Completed`** ব্যাজ, `Adv ৳610`, `COD ৳0`)
+  - Woo `#22 Abu sufian siam` (`Processing`, `৳470`) -> Scalenow `OB1` (`Pending` + **`WooCommerce · Processing`** ব্যাজ)
+- **ডুপ্লিকেট ও নিরাপত্তা গার্ড (`E2E-P5-005..008`):** পুনরায় `import-history` কল করলে **`422`**-তে ব্লকড (`cannot be run again`); হিস্ট্রিক্যাল ইমপোর্টে সেলারের পয়েন্ট কাটেনি (`500` অক্ষত); ভুল ওয়েবহুক টোকেন/সিগনেচারে কোনো ভুয়া অর্ডার তৈরি হয়নি; `/storefront/integrations/woo/status-map` `200 OK` (সেলার চাইলে কাস্টম স্ট্যাটাস ম্যাপিং বদলাতে পারবেন)।
+
+---
+
+## ৩. এই পুরো E2E সাইকেলে ধরা পড়া ও ফিক্স করা সব বাগের সম্পূর্ণ তালিকা
+
+| ক্রম | বাগ আইডি | গুরুত্ব | ফেজ | কী সমস্যা ছিল | কমিট ও ভেরিফিকেশন |
+|---|---|---|---|---|---|
+| ১ | `OPEN-01` | P1 | ধাপ ১ | প্রোডাকশনে (`SIMULATION_MODE=false`) অ্যাডমিন `View-as-Seller` ব্লক হয়ে যেত | `8c96b9a` (লকডাউন টেস্ট ৪/৪ পাস + লাইভ ভেরিফাইড) |
+| ২ | `STEP1-ADMIN` | P1 | ধাপ ১ | নিরাপদ `platform:create-admin` কমান্ড ছিল না | `88af878` (২/২ টেস্ট পাস + সিমুলেশনে ব্যবহৃত) |
+| ৩ | `STEP2-LOGIN` | P0 | ধাপ ২ | লগইন পেজে ডেমো বাটন ছিল ও `/dev-login/*` সিমুলেশনে খোলা ছিল | `3a0eab1` (৪/৪ টেস্ট পাস, ৮ আগে-পরে স্ক্রিনশট, `/dev-login/*` ৪0৪) |
+| ৪ | `E2E-S4-UI` | P2/P3 | ধাপ ৪ | `"Save - platform"`, `"OTP: (Live)"`, `/admin/storefronts`-এ অভ্যন্তরীণ শপ | `e6f4901` (সিমুলেশন ব্রাউজার পুনঃযাচাই) |
+| ৫ | `E2E-P1-003` | P1 | ফেজ ১ | রেজিস্ট্রেশনে অবৈধ BD প্রিফিক্স (`012...`) পাস করে যেত | `74fc31a` (৩/৩ টেস্ট পাস + সিমুলেশন পুনঃযাচাই) |
+| ৬ | `OPEN-02` | P1 | ফেজ ১ | কল সেন্টার ছাড়া সেলার ড্যাশবোর্ডে `PhoneHost` প্রতি ২ সেকেন্ডে `403` লুপ | `b61c81a` (সিমুলেশনে `0`টি ৪0৩ পুনঃযাচাই) |
+| ৭ | `E2E-P2-007` | P1 | ফেজ ২ | পাবলিক স্টোরফ্রন্ট চেকআউটে অবৈধ BD প্রিফিক্স (`012...`) অর্ডার তৈরি করত | `c340f2d` (৫ অ্যাসারশন পাস + সিমুলেশন পুনঃযাচাই) |
+| ৮ | `E2E-P3A-029` | P1 | ফেজ ৩ক | `/orders/export` ও `/orders/dashboard/export` CSV-তে BOM ও `CsvSafe` ছিল না | `2de4e32` (PHPUnit পাস + লাইভ পুনঃযাচাই) |
+| ৯ | `E2E-P3A-022` | P1 | ফেজ ৩ক | ডিলিটেড অর্ডার রিস্টোর (`restoreDeletion`) করতে গেলেই `Undefined variable $biz` (`HTTP 500`) ক্র্যাশ হতো | `3881fcd` (PHPUnit পাস + `OB35` লাইভ রিস্টোর `200 OK`) |
+| ১০ | **`E2E-P3A-047`** | **P0** | ফেজ ৩ক | **২-ট্যাব কনকারেন্ট POS বিক্রিতে শেষ ১ ইউনিট ওভারসেল হয়ে `stock_qty = -1` হয়ে যেত** (`lockForUpdate` অনুপস্থিত) | **`5f737fc`** (ক্রমানুসারি `lockForUpdate()`, ১২/১২ PHPUnit + সিমুলেশনে `E2E-WATCH-02` ২-ট্যাব লাইভ রেসে `wins=1, rejects=1` প্রমাণিত) |
+| ১১ | `E2E-P3B-011` | P1 | ফেজ ৩খ | `/inventory/products/export?format=csv`-এ UTF-8 BOM ও `CsvSafe` ছিল না | `551e322` (PHPUnit পাস + লাইভ পুনঃযাচাই) |
+| ১২ | `E2E-P3C-010` | P2 | ফেজ ৩গ | `/delivery/entries/export` CSV-তে UTF-8 BOM ও `CsvSafe` ছিল না | `5fb4f84` (ডিপ্লয়ড ও ভেরিফাইড) |
+
+---
+
+## ৪. চূড়ান্ত রায় ও পরবর্তী করণীয় নথিসমূহ (ফেজ ৬)
+
+- **চূড়ান্ত Go/No-Go রায়:** **GO — পাইলট লঞ্চের জন্য প্রস্তুত** (বিস্তারিত: [GO_NO_GO.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/GO_NO_GO.md))।
+- **প্রোডাকশন ডিপ্লয় প্ল্যান (ধাপে ধাপে গিট ট্যাগসহ):** [PRODUCTION_DEPLOY_PLAN.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/PRODUCTION_DEPLOY_PLAN.md)
+- **প্রোডাকশন লঞ্চের ৩০ মিনিটের স্মোক টেস্ট:** [PRODUCTION_SMOKE_SCRIPT.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/PRODUCTION_SMOKE_SCRIPT.md)
+- **প্রথম সপ্তাহের দৈনিক মনিটরিং গাইড:** [FIRST_WEEK_MONITORING.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/FIRST_WEEK_MONITORING.md)
+- **চূড়ান্ত বিল্ড ও রিগ্রেশন টেস্ট:** ২১/২১টি ই২ই ফিচার PHPUnit টেস্ট (`227` অ্যাসারশন, ০ ফেইল) এবং `npm run build` পাস।
+- **মালিকের জন্য ছোট P3 ভিজ্যুয়াল/পোলিশ নোট (নন-ব্লকার):**
+  1. `/orders/pos` Cash-in-hand সাবটাইটেলে `Card`/`Bank` আলাদা দেখানো।
+  2. দশমিকের শেষে শূন্য ধরে রাখা (`৳1,234.5` -> `৳1,234.50`)।
+  3. বাংলা POS-এর কয়েকটি ইংরেজি লেবেল অনুবাদ (`Payment Status`, `Full Paid`, `In stock`)।
+  4. `public/favicon.ico` যোগ করা ও পাইলট লঞ্চের ১ সপ্তাহ পর `OPEN-05` Composer প্যাকেজ আপগ্রেড।
+
+
+
 
 
 
