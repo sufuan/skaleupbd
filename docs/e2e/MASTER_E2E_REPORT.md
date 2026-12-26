@@ -93,6 +93,10 @@
   - Woo `#22 Abu sufian siam` (`Processing`, `৳470`) -> Scalenow `OB1` (`Pending` + **`WooCommerce · Processing`** ব্যাজ)
 - **ডুপ্লিকেট ও নিরাপত্তা গার্ড (`E2E-P5-005..008`):** পুনরায় `import-history` কল করলে **`422`**-তে ব্লকড (`cannot be run again`); হিস্ট্রিক্যাল ইমপোর্টে সেলারের পয়েন্ট কাটেনি (`500` অক্ষত); ভুল ওয়েবহুক টোকেন/সিগনেচারে কোনো ভুয়া অর্ডার তৈরি হয়নি; `/storefront/integrations/woo/status-map` `200 OK` (সেলার চাইলে কাস্টম স্ট্যাটাস ম্যাপিং বদলাতে পারবেন)।
 
+### ফেজ ৫খ: মেসেজিং ইনবক্স ও অ্যাড মডিউল স্মোক টেস্ট (সম্পন্ন — ০ বাগ)
+- **মেসেজিং ও AI/চ্যানেল সেটিংস (`E2E-P5B-MSG`):** `/messages/inbox`, `/messages/handoffs`, `/messages/comments`, `/messages/activity`, `/settings?tab=ai`, `/settings?tab=connections`, `/messages/inbox/poll`, এবং `/messages/products/search?q=Panjabi` সবগুলো **`200 OK`**, ০ কনসোল এরর, ০ HTTP এরর, ০ ওভারফ্লো। (আসল Meta/WhatsApp OAuth ক্রেডেনশিয়াল প্রোডাকশনে `Settings -> Meta App Webhook & Channels`-এ বসানোর পর লাইভ মেসেজ চালু হবে।)
+- **অ্যাড মডিউল (`E2E-P5B-ADS`):** সব ৬টি পেজ (`/ads`, `/ads/meta`, `/ads/record-spend`, `/ads/ad-profit`, `/ads/tiktok`, `/ads/google`) **`200 OK`**, ০ কনসোল/HTTP/ওভারফ্লো এরর; ম্যানুয়াল `৳500` Meta Ad Spend (`POST /ads/spend`) সফলভাবে Finance expenses-এ পোস্ট হয়ে `City Bank` ব্যালেন্স `৳26,965.50 -> ৳26,465.50` এ নেমেছে।
+
 ---
 
 ## ৩. এই পুরো E2E সাইকেলে ধরা পড়া ও ফিক্স করা সব বাগের সম্পূর্ণ তালিকা

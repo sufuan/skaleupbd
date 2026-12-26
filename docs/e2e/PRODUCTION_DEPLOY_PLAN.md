@@ -69,7 +69,8 @@ ADMIN_SEED_PASSWORD='STRONG_UNIQUE_PASSWORD_HERE' /usr/local/bin/ea-php84 artisa
 1. `https://scalenowbd.com/admin/login`-এ লগইন করে প্রথমবার পাসওয়ার্ড বদলে নিন এবং 2FA (TOTP) চালু করুন।
 2. `Settings -> Platform Payment Gateway`: আসল প্ল্যাটফর্ম bKash ও Nagad ম্যানুয়াল পেমেন্ট নম্বর ও নির্দেশনা সেভ করুন।
 3. `Settings -> Seller Packages & Pricing`: আসল পাইলট প্যাকেজগুলোর দাম, পয়েন্ট, মেয়াদ ও ফিচার সেট করুন।
-4. প্রথম ৩০ মিনিটের স্মোক টেস্ট ([PRODUCTION_SMOKE_SCRIPT.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/PRODUCTION_SMOKE_SCRIPT.md)) চালান।
+4. `Settings -> Meta App Webhook & Channels` (মেসেজিং চালু করতে চাইলে): আসল Meta App ID ও App Secret সেট করুন যাতে `/api/meta/data-deletion` ও মেসেজিং ওয়েবহুক সক্রিয় হয়।
+5. প্রথম ৩০ মিনিটের স্মোক টেস্ট ([PRODUCTION_SMOKE_SCRIPT.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/PRODUCTION_SMOKE_SCRIPT.md)) চালান।
 
 ## রোলব্যাক প্ল্যান
 - ডিপ্লয়ে কোনো অপ্রত্যাশিত সমস্যা হলে: `php artisan down` -> আগের git ট্যাগ/ডিরেক্টরি ব্যাকআপে ফেরা -> `php artisan optimize:clear` -> `php artisan up`।
