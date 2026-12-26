@@ -1131,7 +1131,7 @@ class SettingsController extends Controller
         if (\App\Models\Order::where('business_id', $biz)->where('invoice_no', $orderData['invoice_no'])->exists()) {
             $orderData['invoice_no'] = $orderData['invoice_no'] . '-R' . $log->id;
         }
-        $order = DB::transaction(function () use ($orderData, $snapshot, $log) {
+        $order = DB::transaction(function () use ($orderData, $snapshot, $log, $biz) {
             $lockedLog = DeletionLog::whereKey($log->id)->lockForUpdate()->first();
             if (! $lockedLog || ! empty($lockedLog->restored_at)) {
                 return null;

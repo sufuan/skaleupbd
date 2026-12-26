@@ -134,4 +134,48 @@ class OrderExportCsvSafetyTest extends TestCase
             Carbon::setTestNow();
         }
     }
+
+    public function test_deleted_order_with_product_item_restores_without_500_error(): void
+    {
+        [$user, $order, $biz] = $this->sellerWithOrder();
+        $product = \App\Models\Product::create([
+            'business_id' => $biz->id,
+            'name' => 'Restore Test Tee',
+            'sku' => 'RESTORE-TEE-1',
+            'type' => 'single',
+            'price' => 200,
+            'cost' => 100,
+            'stock_qty' => 10,
+            'reserved_qty' => 0,
+            'manage_stock' => true,
+            'is_active' => true,
+        ]);
+        \App\Models\OrderItem::create([
+            'order_id' => $order->id,
+            'product_id' => $product->id,
+            'name' => $product->name,
+            'sku' => $product->sku,
+            'qty' => 2,
+            'price' => 200,
+            'cost' => 100,
+        ]);
+
+        // Approve (reserve 2), then delete (release 2), then restore (re-reserve 2, no 500, no extra point!)
+        $this->actingAs($user)->post("/orders/{$order->id}/approve")->assertRedirect();
+        $this->assertEquals(2, $product->fresh()->reserved_qty);
+
+        $this->actingAs($user)->delete("/orders/{$order->id}", ['reason' => 'Mistake'])->assertRedirect();
+        $this->assertEquals(0, $product->fresh()->reserved_qty);
+        $this->assertNull(Order::find($order->id));
+
+        $log = \App\Models\DeletionLog::where('business_id', $biz->id)->latest('id')->firstOrFail();
+        $walletBefore = (int) DB::table('business_wallets')->where('business_id', $biz->id)->value('balance');
+
+        $this->actingAs($user)->post("/settings/deletion-logs/{$log->id}/restore")->assertRedirect()->assertSessionHas('success');
+
+        $restored = Order::where('business_id', $biz->id)->where('invoice_no', 'OB901')->first();
+        $this->assertNotNull($restored);
+        $this->assertEquals(2, $product->fresh()->reserved_qty);
+        $this->assertEquals($walletBefore, (int) DB::table('business_wallets')->where('business_id', $biz->id)->value('balance'));
+    }
 }
