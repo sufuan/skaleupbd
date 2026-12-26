@@ -14,6 +14,7 @@ use App\Models\Product;
 use App\Models\User;
 use App\Services\OrderService;
 use App\Services\PhoneNormalizer;
+use App\Support\CsvSafe;
 use App\Support\DhakaTime;
 use App\Services\SettingsService;
 use App\Services\SuccessRateService;
@@ -603,15 +604,31 @@ class OrderController extends Controller
 
         return response()->streamDownload(function () use ($orders) {
             $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
             fputcsv($out, ['Invoice', 'Date', 'Customer', 'Phone', 'Address', 'District', 'Source', 'Status', 'Items', 'Subtotal', 'Discount', 'Delivery Charge', 'Advance', 'Due', 'Grand Total', 'Processed By']);
             foreach ($orders as $o) {
-                fputcsv($out, [$o->invoice_no, DhakaTime::fmt($o->created_at, 'd M Y h:i A'), $o->customer_name, $o->customer_phone,
-                    $o->customer_address, $o->district, $o->source, $o->status,
-                    $o->items->map(fn ($i) => ($i->variant_name ? "{$i->name} ({$i->variant_name})" : $i->name).($i->qty > 1 ? " x{$i->qty}" : ''))->implode(', '),
-                    $o->subtotal, $o->discount, $o->delivery_charge, $o->advance, $o->due, $o->grand_total, $o->processor?->name]);
+                $itemsText = $o->items->map(fn ($i) => ($i->variant_name ? "{$i->name} ({$i->variant_name})" : $i->name).($i->qty > 1 ? " x{$i->qty}" : ''))->implode(', ');
+                fputcsv($out, [
+                    CsvSafe::cell($o->invoice_no),
+                    DhakaTime::fmt($o->created_at, 'd M Y h:i A'),
+                    CsvSafe::cell($o->customer_name),
+                    CsvSafe::cell($o->customer_phone),
+                    CsvSafe::cell($o->customer_address),
+                    CsvSafe::cell($o->district),
+                    CsvSafe::cell($o->source),
+                    CsvSafe::cell($o->status),
+                    CsvSafe::cell($itemsText),
+                    $o->subtotal,
+                    $o->discount,
+                    $o->delivery_charge,
+                    $o->advance,
+                    $o->due,
+                    $o->grand_total,
+                    CsvSafe::cell($o->processor?->name),
+                ]);
             }
             fclose($out);
-        }, 'orders-export.csv', ['Content-Type' => 'text/csv']);
+        }, 'orders-export.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     public function next(Request $request): RedirectResponse

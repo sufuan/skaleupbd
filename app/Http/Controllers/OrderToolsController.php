@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use App\Support\CsvSafe;
 use App\Support\DhakaTime;
 
 class OrderToolsController extends Controller
@@ -413,15 +414,29 @@ class OrderToolsController extends Controller
 
         return response()->streamDownload(function () use ($orders) {
             $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
             fputcsv($out, ['Invoice', 'Date', 'Customer', 'Phone', 'District', 'Source', 'Status', 'Delivery Method', 'Items', 'Advance', 'Due', 'Grand Total', 'Taken By', 'Processed By']);
             foreach ($orders as $o) {
-                fputcsv($out, [$o->invoice_no, DhakaTime::fmt($o->created_at, 'd M Y h:i A'), $o->customer_name, $o->customer_phone,
-                    $o->district, $o->source, $o->status, $o->delivery_method,
-                    $o->items->map(fn ($i) => $i->name.($i->qty > 1 ? " x{$i->qty}" : ''))->implode(', '),
-                    $o->advance, $o->due, $o->grand_total, $o->taken_by, $o->processor?->name]);
+                $itemsText = $o->items->map(fn ($i) => $i->name.($i->qty > 1 ? " x{$i->qty}" : ''))->implode(', ');
+                fputcsv($out, [
+                    CsvSafe::cell($o->invoice_no),
+                    DhakaTime::fmt($o->created_at, 'd M Y h:i A'),
+                    CsvSafe::cell($o->customer_name),
+                    CsvSafe::cell($o->customer_phone),
+                    CsvSafe::cell($o->district),
+                    CsvSafe::cell($o->source),
+                    CsvSafe::cell($o->status),
+                    CsvSafe::cell($o->delivery_method),
+                    CsvSafe::cell($itemsText),
+                    $o->advance,
+                    $o->due,
+                    $o->grand_total,
+                    CsvSafe::cell($o->taken_by),
+                    CsvSafe::cell($o->processor?->name),
+                ]);
             }
             fclose($out);
-        }, 'orders-report.csv', ['Content-Type' => 'text/csv']);
+        }, 'orders-report.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
     // ---------- Super Edit ----------
