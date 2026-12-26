@@ -105,7 +105,7 @@ Artisan::command('pbx:maintain', function () {
     $hasActiveSeats = \Illuminate\Support\Facades\Schema::hasTable('pbx_seats')
         && \App\Models\PbxSeat::where('business_id', '>', 0)->exists();
     $hasActiveCalls = \Illuminate\Support\Facades\Schema::hasTable('call_logs')
-        && \App\Models\CallLog::whereIn('status', ['queued', 'dialing', 'ringing', 'in_progress'])->exists();
+        && \App\Models\CallLog::active()->exists();
 
     if (! $hasActiveSeats && ! $hasActiveCalls) {
         $this->comment('PBX maintain: skipped (no active Call Center seats or calls)');
