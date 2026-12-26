@@ -10,6 +10,7 @@ use App\Services\BookingService;
 use App\Services\Couriers\DriverFactory;
 use App\Services\Couriers\ManualDriver;
 use App\Services\Couriers\MockDriver;
+use App\Support\CsvSafe;
 use App\Support\DhakaTime;
 use App\Services\OrderService;
 use App\Services\SuggestCourierService;
@@ -435,14 +436,14 @@ class DeliveryController extends Controller
     {
         $biz = $this->biz($request);
         $logs = CourierBookingLog::with(['order', 'method'])->where('business_id', $biz)->latest()->limit(5000)->get();
-        $csv = "Invoice,Courier,Mode,Booking Status,Tracking ID,Error,At\n";
+        $csv = "\xEF\xBB\xBFInvoice,Courier,Mode,Booking Status,Tracking ID,Error,At\n";
         foreach ($logs as $l) {
-            $csv .= implode(',', array_map(fn ($v) => '"' . str_replace('"', '""', (string) $v) . '"', [
+            $csv .= implode(',', array_map(fn ($v) => '"' . str_replace('"', '""', CsvSafe::cell((string) $v)) . '"', [
                 $l->order?->invoice, $l->method?->label(), $l->mode, $l->booking_status, $l->tracking_id, $l->error, $l->created_at,
             ])) . "\n";
         }
 
-        return response($csv)->header('Content-Type', 'text/csv')->header('Content-Disposition', 'attachment; filename="courier-entries.csv"');
+        return response($csv)->header('Content-Type', 'text/csv; charset=UTF-8')->header('Content-Disposition', 'attachment; filename="courier-entries.csv"');
     }
 
     public function scanPage(Request $request)
