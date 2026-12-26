@@ -282,6 +282,9 @@ class AiBudgetAndHumanToneTest extends TestCase
 
     public function test_dev_login_does_not_rehash_password_and_invalidate_other_sessions(): void
     {
+        app()->detectEnvironment(fn () => 'local');
+        config(['app.dev_login_enabled' => true]);
+
         $this->get('http://localhost/dev-login/seller')->assertRedirect();
         $firstHash = \App\Models\User::where('email', 'admin@skaleup.test')->value('password');
         $this->assertNotEmpty($firstHash);
