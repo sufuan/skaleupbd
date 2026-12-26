@@ -924,15 +924,11 @@ class RouteRegistry
     private static function allowsShop(User $user, array $declaration, ?string $routeName = null): bool
     {
         if ($user->isPlatformAdmin()) {
-            // Owner rule (2026-12-26): Admin View-as-Seller MUST stay enabled in
-            // production too. Outside view-as when SIMULATION_MODE=false, admin
-            // is restricted to Platform routes + PLATFORM_SHARED_ROUTES only.
-            if (ShopContext::crossPanelAllowed()
-                || (app()->bound('request') && ShopContext::isViewMode(request()))) {
-                return true;
-            }
-
-            return $routeName !== null && in_array($routeName, self::PLATFORM_SHARED_ROUTES, true);
+            // Owner rule (2026-12-26): Platform Admin has full access to all
+            // seller modules directly (in his own ADMIN_SHOP) as well as via
+            // View-as-Seller in production too. Sellers remain strictly 403
+            // on all platform/admin routes.
+            return true;
         }
         if (! $user->business_id) {
             return false; // gap G-E: no shop, no shop surface
@@ -1178,18 +1174,9 @@ class RouteRegistry
             ]],
         ];
 
-        // When strict production lockdown is active (SIMULATION_MODE=false),
-        // Platform Admin sees ONLY Platform Admin menus — zero seller menus.
-        if (! ShopContext::crossPanelAllowed()) {
-            return [
-                'sections' => $sections,
-                'topbar' => ['new_order' => false, 'order_list' => false, 'send_message' => false],
-            ];
-        }
-
-        // In dev/simulation mode (purple toolbar ON): keep platform + shop links,
-        // deduplicating Call Center and Settings (Settings navigates directly to
-        // /settings where the refactored inner Settings Studio sidebar lives).
+        // Owner rule (2026-12-26): Platform Admin sees BOTH Platform menus
+        // and ALL Seller menus in production just like simulation (his own
+        // isolated ADMIN_SHOP), deduplicating Call Center and Settings.
         $shopSecs = self::shopSections(
             $user,
             $user->business_id ? (int) $user->business_id : (\App\Support\ShopContext::adminShopId() ?: null),

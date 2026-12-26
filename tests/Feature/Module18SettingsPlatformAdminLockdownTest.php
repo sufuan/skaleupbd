@@ -70,41 +70,46 @@ class Module18SettingsPlatformAdminLockdownTest extends TestCase
 
         // 3. When SIMULATION_MODE=false (Production mode):
         //    - Sellers ALWAYS get 403 on all admin routes & view-as.
-        //    - Admin OUTSIDE view-as gets 403 on seller-only shop routes (clean Platform-only sidebar).
-        //    - Admin View-as-Seller REMAINS ENABLED (owner rule 2026-12-26) and audited.
+        //    - Platform Admin keeps ALL seller menus & direct access (own ADMIN_SHOP)
+        //      plus Platform menus and View-as-Seller (owner rule 2026-12-26).
         config(['simulation.enabled' => false]);
         $this->assertFalse(ShopContext::crossPanelAllowed());
 
-        // Admin outside view-as cannot access seller-only shop URLs directly
-        foreach (['/orders', '/pos', '/inventory/products', '/finance', '/hrm', '/tasks/board', '/billing'] as $shopUrl) {
-            $this->actingAs($admin)->get($shopUrl)->assertStatus(403, "Expected 403 on {$shopUrl} outside view-as");
+        // Admin outside view-as opens all seller modules directly in his own ADMIN_SHOP
+        foreach (['/orders', '/pos', '/inventory/products', '/finance', '/hrm', '/tasks/board', '/billing', '/messages/inbox', '/reports'] as $shopUrl) {
+            $this->actingAs($admin)->get($shopUrl)->assertStatus(200, "Expected 200 on {$shopUrl} for Platform Admin");
         }
 
         // Admin CAN enter View-as-Seller in production mode and work inside that shop, then exit cleanly
         $this->actingAs($admin)->post("/admin/sellers/{$biz->id}/view")->assertRedirect('/dashboard');
         $this->actingAs($admin)->get('/orders')->assertStatus(200);
         $this->actingAs($admin)->post('/admin/view-as/exit')->assertRedirect('/admin/sellers');
-        $this->actingAs($admin)->get('/orders')->assertStatus(403);
+        $this->actingAs($admin)->get('/orders')->assertStatus(200);
 
         // Admin's OWN Platform routes still work 200 OK
         foreach (['/dashboard', '/admin', '/admin/sellers', "/admin/sellers/{$biz->id}", '/admin/claims', '/admin/storefronts', '/settings'] as $adminUrl) {
             $this->actingAs($admin)->get($adminUrl)->assertStatus(200, "Expected 200 on {$adminUrl}");
         }
 
-        // Admin sidebar contains ONLY Platform sections (no seller modules mixed in)
+        // Admin sidebar contains BOTH Platform sections and ALL Seller modules (same as simulation)
         $adminMenu = RouteRegistry::menuFor($admin);
         $allLabels = collect($adminMenu['sections'])->flatMap(fn ($s) => collect($s['items'])->pluck('label'))->all();
         $this->assertContains('Platform Home', $allLabels);
         $this->assertContains('Sellers', $allLabels);
         $this->assertContains('All Storefronts', $allLabels);
         $this->assertContains('Settings', $allLabels);
-        $this->assertNotContains('Orders', $allLabels);
-        $this->assertNotContains('Finance', $allLabels);
-        $this->assertNotContains('HRM', $allLabels);
+        $this->assertContains('Orders', $allLabels);
+        $this->assertContains('POS', $allLabels);
+        $this->assertContains('Inventory', $allLabels);
+        $this->assertContains('Finance', $allLabels);
+        $this->assertContains('Reports', $allLabels);
+        $this->assertContains('Messages', $allLabels);
+        $this->assertContains('HRM', $allLabels);
 
-        // Seller still gets 403 on all admin routes
+        // Seller STILL gets 403 on all admin routes & view-as
         $this->actingAs($seller)->get('/admin')->assertStatus(403);
         $this->actingAs($seller)->get('/admin/sellers')->assertStatus(403);
+        $this->actingAs($seller)->post("/admin/sellers/{$biz->id}/view")->assertStatus(403);
     }
 
     public function test_seller_menu_access_cannot_be_bypassed_by_seller_and_is_enforced_server_side(): void

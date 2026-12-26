@@ -168,12 +168,11 @@ class ShopContext
 
         $user = $request->user();
         $id = self::viewingAs($request) ?? (int) ($user?->business_id ?? 0);
-        // Owner rule 2026-12-20: admin has ALL seller menus working
-        // DIRECTLY plus the extra admin Overview - no "choose a shop",
-        // no 403. Outside view-as he works in his OWN shop (created
-        // once, never a seller's shop, so nothing he does here can
-        // touch a seller); view-as still enters any seller shop.
-        if ($id <= 0 && $user?->isPlatformAdmin() && self::crossPanelAllowed()) {
+        // Owner rule (2026-12-20 & 2026-12-26): Platform Admin is also a seller
+        // and has ALL seller menus working DIRECTLY in production too (his own
+        // isolated ADMIN_SHOP, never mixed with real sellers), plus Platform
+        // menus and View-as-Seller for any seller shop.
+        if ($id <= 0 && $user?->isPlatformAdmin()) {
             $id = self::adminShopId();
         }
         $request->attributes->set('shop_context.id', $id);
