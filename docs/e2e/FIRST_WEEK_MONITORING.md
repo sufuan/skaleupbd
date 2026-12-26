@@ -1,6 +1,6 @@
 # Scalenow Bd — প্রথম সপ্তাহের দৈনিক মনিটরিং গাইড (`FIRST_WEEK_MONITORING.md`)
 
-**হালনাগাদ:** ২০২৬-১২-২৬ (সিমুলেশন সার্ভারে প্রতিটি কোয়েরি চালিয়ে যাচাইকৃত)
+**হালনাগাদ:** ২০২৬-১২-২৬ (কোর, ফাইন্যান্স, AI, মেসেজিং ও চ্যানেলসহ সিমুলেশন স্কিমায় যাচাইকৃত)
 
 পাইলট লঞ্চের প্রথম ৭ দিন প্রতিদিন সকাল ১০টা ও রাত ১০টায় নিচের চেকগুলো চালান (মোট ৫ মিনিট):
 
@@ -16,15 +16,13 @@ tail -n 50 storage/logs/laravel.log
 # ডিস্কের জায়গা (৮৫%-এর উপরে গেলে পুরোনো ব্যাকআপ/লগ রোটেট করুন)
 df -h /home/scalenow
 
-# সর্বশেষ ডেটাবেস ব্যাকআপ ফাইলের বয়স (২৪ ঘণ্টার কম) ও আকার (> 0 বাইট)
-ls -lht /home/scalenow/backups/*.sql* | head -n 5
+# সর্বশেষ ডেটাবেস ও storage/app ব্যাকআপের বয়স (< ২৪ ঘণ্টা) ও আকার (> 0 বাইট)
+ls -lht /home/scalenow/backups/prod_* | head -n 6
 ```
 
 ---
 
-## ২. ডেটাবেস ইন্টিগ্রিটি চেক (সিমুলেশনে যাচাইকৃত কমান্ড)
-`business_wallets`, `token_ledger`, `products`, `product_variants`, `orders`, `finance_accounts`, `finance_transactions` এবং `finance_sync_failures` একসাথে যাচাই:
-
+## ২. কোর, স্টক, ওয়ালেট ও ফাইন্যান্স ইন্টিগ্রিটি চেক (সিমুলেশনে যাচাইকৃত)
 ```bash
 cd /home/scalenow/skaleupbd
 /usr/local/bin/ea-php84 artisan tinker --execute='
@@ -34,7 +32,9 @@ echo "1. Unresolved Finance Sync Failures: " . DB::table("finance_sync_failures"
 echo "2. Wallet vs Token Ledger Mismatches: " . DB::select("SELECT COUNT(*) c FROM business_wallets bw LEFT JOIN (SELECT business_id, SUM(amount) s FROM token_ledger GROUP BY business_id) tl ON bw.business_id = tl.business_id WHERE bw.balance != COALESCE(tl.s, 0)")[0]->c . "\n";
 echo "3. Negative Product Stock Rows: " . DB::table("products")->where("stock_qty", "<", 0)->count() . "\n";
 echo "4. Negative Variant Stock Rows: " . DB::table("product_variants")->where("stock_qty", "<", 0)->count() . "\n";
-echo "5. Duplicate Invoice Numbers (per shop): " . count(DB::select("SELECT business_id, invoice_no, COUNT(*) c FROM orders GROUP BY business_id, invoice_no HAVING c > 1")) . "\n";
+echo "5. Over-reserved Products (reserved > stock): " . DB::table("products")->whereColumn("reserved_qty", ">", "stock_qty")->count() . "\n";
+echo "6. Over-reserved Variants (reserved > stock): " . DB::table("product_variants")->whereColumn("reserved_qty", ">", "stock_qty")->count() . "\n";
+echo "7. Duplicate Invoice Numbers (per shop): " . count(DB::select("SELECT business_id, invoice_no, COUNT(*) c FROM orders GROUP BY business_id, invoice_no HAVING c > 1")) . "\n";
 
 $accSum = DB::select("
     SELECT ROUND(SUM(fa.opening_balance + COALESCE(t.net, 0)), 2) AS total_cash_bank
@@ -47,14 +47,51 @@ $accSum = DB::select("
     ) t ON t.account_id = fa.id
     WHERE fa.active = 1
 ")[0]->total_cash_bank ?? 0;
-echo "6. All Active Accounts Balance Sum (BDT): " . $accSum . "\n";
+echo "8. All Active Accounts Balance Sum (BDT): " . $accSum . "\n";
 '
 ```
-- **প্রত্যাশিত ফল:** আইটেম ১–৫ প্রতিদিন **`0`** থাকতে হবে। যেকোনো একটি `> 0` হলে সাথে সাথে রুট কজ তদন্ত করুন।
+- **প্রত্যাশিত ফল:** আইটেম ১–৭ প্রতিদিন **`0`** থাকতে হবে। যেকোনো একটি `> 0` হলে সাথে সাথে রুট কজ তদন্ত করুন।
 
 ---
 
-## ৩. ফেল্ড জব পরীক্ষা ও নিরাপদ রিট্রাই নীতি (**সব জবে অন্ধভাবে `queue:retry all` চালাবেন না**)
+## ৩. AI, মেসেজিং ইনবক্স ও সোশ্যাল চ্যানেল দৈনিক স্বাস্থ্য চেক (সিমুলেশন স্কিমা-যাচাইকৃত)
+```bash
+cd /home/scalenow/skaleupbd
+/usr/local/bin/ea-php84 artisan tinker --execute='
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
+$since = now()->subDay();
+echo "1. Scheduler Heartbeat (must be within ~2 min): " . (Cache::get("ai:heartbeat:scheduler") ?? "MISSING!") . "\n";
+echo "2. Global AI Force-Legacy Switch: " . (app(\App\Services\Ai\SellerAiSettingsService::class)->isForceLegacyAll() ? "ON (EMERGENCY)" : "OFF (Normal)") . "\n";
+
+$runs = DB::table("ai_runs")->where("created_at", ">=", $since);
+echo "3. AI Runs (last 24h): total=" . (clone $runs)->count()
+    . ", avg_latency_ms=" . round((float) ((clone $runs)->avg("latency_ms") ?? 0))
+    . ", cost_bdt=" . round((float) ((clone $runs)->sum("cost_bdt") ?? 0), 2) . "\n";
+
+$usageErr = DB::table("ai_usage_logs")->where("created_at", ">=", $since)->where("status", "!=", "ok")->count();
+$usageTot = DB::table("ai_usage_logs")->where("created_at", ">=", $since)->count();
+$usageBdt = round((float) DB::table("ai_usage_logs")->where("created_at", ">=", $since)->sum("cost_bdt"), 2);
+echo "4. LLM Usage (last 24h): calls={$usageTot}, errors={$usageErr}, cost_bdt={$usageBdt}\n";
+
+$openHandoffs = DB::table("handoffs")->whereNull("resolved_at")->count();
+$slaBreach = DB::table("handoffs")->whereNull("resolved_at")->whereNotNull("sla_due_at")->where("sla_due_at", "<", now())->count();
+echo "5. Handoffs: open={$openHandoffs}, sla_breached={$slaBreach}\n";
+
+$chErr = DB::table("channel_connections")->whereNull("disconnected_at")->whereNotNull("last_error")->where("last_error", "!=", "")->count();
+$waBad = DB::table("whatsapp_accounts")->whereNull("disconnected_at")->where("token_status", "!=", "valid")->whereNotNull("token_status")->count();
+echo "6. Channels Health: channel_errors={$chErr}, whatsapp_token_issues={$waBad}\n";
+'
+```
+- **অ্যাকশন ট্রিগার (পাইলট AI ও মেসেজিং):**
+  - `Scheduler Heartbeat` ৫ মিনিটের বেশি পুরোনো হলে cPanel-এ `schedule:run` ক্রন চেক করুন।
+  - `LLM errors` বা `cost_bdt` হঠাৎ অস্বাভাবিক বাড়লে অ্যাডমিন `Settings -> AI Integration` থেকে সংশ্লিষ্ট শপের দৈনিক ক্যাপ বা প্রয়োজনে জরুরি `Force Legacy` সাময়িকভাবে ব্যবহার করে রুট কজ দেখুন।
+  - `channel_errors > 0` বা `whatsapp_token_issues > 0` হলে সংশ্লিষ্ট সেলারের টোকেন রিকানেক্ট করান।
+
+---
+
+## ৪. ফেল্ড জব পরীক্ষা ও নিরাপদ রিট্রাই নীতি (**কখনো অন্ধভাবে `queue:retry all` চালাবেন না**)
 ```bash
 cd /home/scalenow/skaleupbd
 /usr/local/bin/ea-php84 artisan queue:failed
@@ -70,11 +107,12 @@ foreach (Illuminate\Support\Facades\DB::table("failed_jobs")->orderByDesc("id")-
 ```
 - **বাধ্যতামূলক সতর্কতা:**
   - কখনোই অন্ধভাবে `php artisan queue:retry all` চালাবেন না।
-  - **পার্শ্বপ্রভাবযুক্ত জব (SMS ক্যাম্পেইন, অর্ডার SMS, কাস্টমার নোটিফিকেশন, ইমেইল OTP, পেমেন্ট ওয়েবহুক):** আগে ত্রুটি পড়ে নিশ্চিত হোন মেসেজ/অর্ডার ইতিমধ্যে যায়নি তো! সন্দেহ থাকলে ডুপ্লিকেট SMS বা ডাবল চার্জ এড়াতে `queue:forget <id>` দিয়ে বাতিল করুন এবং হাতে সিদ্ধান্ত নিন।
+  - **পার্শ্বপ্রভাবযুক্ত জব (AI কাস্টমার রিপ্লাই ডিসপ্যাচ, SMS ক্যাম্পেইন, অর্ডার SMS, কাস্টমার নোটিফিকেশন, ইমেইল OTP):** আগে ত্রুটি পড়ে নিশ্চিত হোন কাস্টমার ইতিমধ্যে মেসেজ পায়নি তো! সন্দেহ থাকলে ডাবল-মেসেজ এড়াতে `queue:forget <id>` দিয়ে বাতিল করুন এবং হাতে সিদ্ধান্ত নিন।
   - **শুধু আইডেমপোটেন্ট জব (যেমন `PushWooStockJob`, `RefreshFraudCheckJob`, `ImportWooProductsJob`):** ত্রুটি সমাধানের পর নির্দিষ্ট আইডি দিয়ে `php artisan queue:retry <uuid>` চালান।
 
 ---
 
-## ৪. WooCommerce ও কুরিয়ার ওয়েবহুক স্বাস্থ্য
+## ৫. WooCommerce, কুরিয়ার ও সাপ্তাহিক অফ-সার্ভার ব্যাকআপ
 - `/admin/sellers` থেকে সক্রিয় WooCommerce সেলারদের কানেকশন স্ট্যাটাস `active` ও `failure_count = 0` আছে কি না দেখুন।
 - কুরিয়ার লেজারে ৭ দিনের বেশি বকেয়া থাকলে Work Inbox-এ অ্যালার্ট তৈরি হয়েছে কি না দেখুন।
+- **সাপ্তাহিক কাজ:** প্রতি সপ্তাহে ১ বার সর্বশেষ `prod_db_*.sql.gz` ও `prod_storage_*.tar.gz` অফ-সার্ভার স্টোরেজে কপি করুন এবং `gunzip -t` চালান।
