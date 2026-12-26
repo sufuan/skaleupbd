@@ -20,7 +20,7 @@ class PreprodZernioHtmlCleanTest extends TestCase
 
     public function test_seller_html_inertia_props_and_built_asset_names_never_contain_zernio(): void
     {
-        config(['app.simulation' => false, 'services.simulation.enabled' => false]);
+        config(['simulation.enabled' => false, 'app.simulation' => false]);
 
         $assetsDir = public_path('build/assets');
         if (is_dir($assetsDir)) {
