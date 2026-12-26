@@ -85,3 +85,30 @@
   - `TikTokSteps4To6Test:270` (`zernio` অ্যাসারশন) — **PASS** (লাইন `268`-এ অ্যাডমিন সরাসরি সেলার রুটে `403`)
   - `WhatsAppStep8And9SecurityTest:137` (`zernio` অ্যাসারশন) — **PASS** (লাইন `114`-এ অ্যাডমিন সরাসরি সেলার রুটে `403`)
 - **অতিরিক্ত:** `--filter="Zernio"` চালিয়ে ৩৭/৩৭ টেস্ট (`426` অ্যাসারশন) পাস।
+
+---
+
+## ৫. হটফিক্স ব্যাচ ও Symfony 7.4.27 আপডেটের আগে-পরে পূর্ণ তুলনা
+
+| মেট্রিক | আগে (বেসলাইন `bcc20a8`, PHP 8.3) | পরে (লোকাল PHP 8.3, `2c40492`) | পরে (সিমুলেশন PHP 8.4.29, `2c40492`) |
+|---|---:|---:|---:|
+| মোট টেস্ট | ১,৫৩৬ | **১,৫৪০** (+৪ নতুন টেস্ট) | **১,৫৪০** (`846 + 694`) |
+| পাস | ১,৫০৫ | **১,৫০৯** (+৪) | **১,৫১১** (`ext-zip` ও `WebPush` Linux OpenSSL পাস) |
+| পূর্ব-বিদ্যমান ফেইল | ৩০ | **৩০** (হুবহু একই তালিকা, ০ নতুন ফেইল) | **২৯** (`APP_URL=http://localhost`-এ; সিমুলেশন `.env`-এর `APP_URL=https://simulation.scalenowbd.com` ছাড়া ০ নতুন ফেইল) |
+| এরর | ১ (`WebPushTest` Windows OpenSSL) | **১** (একই Windows OpenSSL) | **০** (`WebPushTest` PHP 8.4 Linux-এ পাস!) |
+| Composer Security Advisories | ৩৯ (০ CRIT, **১০ HIGH**, ২২ MED, ৭ LOW) | **১৮** (০ CRIT, **২ HIGH** শুধু ঐচ্ছিক `web-token/jwt-library`, ১১ MED, ৫ LOW) | **১৮** (সব ৮টি Symfony HIGH অপসারিত) |
+
+### `composer.lock` পার্থক্য ও রোলব্যাক কমান্ড (`141d5a7`)
+- আপডেটকৃত ৭ প্যাকেজ (কোনো মেজর ভার্সন জাম্প নয়, Symfony 7.4 LTS-এর ভেতরেই):
+  - `symfony/http-foundation`: `v7.4.23 -> v7.4.27`
+  - `symfony/http-kernel`: `v7.4.23 -> v7.4.27`
+  - `symfony/mime`: `v7.4.22 -> v7.4.27`
+  - `symfony/error-handler`: `v7.4.22 -> v7.4.27`
+  - `symfony/var-dumper`: `v7.4.22 -> v7.4.26`
+  - `symfony/polyfill-mbstring`: `v1.43.3 -> v1.44.1`
+  - `symfony/polyfill-php83`: `v1.43.0 -> v1.44.1`
+- **রোলব্যাক কমান্ড (প্রয়োজনে):**
+  ```bash
+  git checkout 141d5a7~1 -- composer.lock && composer install --no-dev --optimize-autoloader
+  ```
+

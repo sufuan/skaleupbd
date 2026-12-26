@@ -134,18 +134,18 @@ try {
     await p1.goto(`${BASE_URL}/orders/4`, { waitUntil: 'networkidle' });
     await inertiaPost(p1, '/orders/4/items', { product_id: prodUpd.id, name: prodUpd.name, sku: prodUpd.sku, qty: 1, price: 300 });
     await p1.goto(`${BASE_URL}/orders/4`, { waitUntil: 'networkidle' });
-    const item4Id = await p1.evaluate((pid) => {
+    const item4Id = await p1.evaluate(({ pid, sku }) => {
         const items = JSON.parse(document.getElementById('app')?.dataset?.page || '{}')?.props?.order?.items || [];
-        return items.find((i) => Number(i.product_id) === Number(pid))?.id || 0;
-    }, prodUpd.id);
+        return items.find((i) => Number(i.product_id) === Number(pid) || i.sku === sku)?.id || 0;
+    }, { pid: prodUpd.id, sku: prodUpd.sku });
 
     await p2.goto(`${BASE_URL}/orders/45`, { waitUntil: 'networkidle' });
     await inertiaPost(p2, '/orders/45/items', { product_id: prodUpd.id, name: prodUpd.name, sku: prodUpd.sku, qty: 1, price: 300 });
     await p2.goto(`${BASE_URL}/orders/45`, { waitUntil: 'networkidle' });
-    const item45Id = await p2.evaluate((pid) => {
+    const item45Id = await p2.evaluate(({ pid, sku }) => {
         const items = JSON.parse(document.getElementById('app')?.dataset?.page || '{}')?.props?.order?.items || [];
-        return items.find((i) => Number(i.product_id) === Number(pid))?.id || 0;
-    }, prodUpd.id);
+        return items.find((i) => Number(i.product_id) === Number(pid) || i.sku === sku)?.id || 0;
+    }, { pid: prodUpd.id, sku: prodUpd.sku });
 
     const [upd1, upd2] = await Promise.all([
         inertiaPost(p1, `/orders/4/items/${item4Id}`, { qty: 2, price: 300 }, 'PATCH'),

@@ -55,3 +55,12 @@
 | A13 | প্রি-প্রড শেষ যাচাই ১৩: সিমুলেশন বনাম `ui-redesign` HEAD পার্থক্য ও রিলিজ ট্যাগ প্রস্তাব | DONE | `d49d5dd..23442fa`-এ ০ কোড পরিবর্তন; P0 ফিক্সের পর ট্যাগের প্রস্তাব |
 | A14 | প্রি-প্রড শেষ যাচাই ১৪: `e2e/` স্পেক কমিট যাচাই ও `docs/e2e/RERUN.md` | DONE | ২৫টি `e2e/` ফাইল কমিটেড ও `RERUN.md` তৈরি |
 | A15 | প্রি-প্রড শেষ যাচাই ১৫: `PRODUCTION_DEPLOY_PLAN.md` ও `PRODUCTION_SMOKE_SCRIPT.md` হালনাগাদ | DONE | ব্যাকআপ, রিস্টোর, `.env`, ক্রন/ওয়ার্কার, রোলব্যাক ও স্মোক চেক হালনাগাদ সম্পন্ন; `PREPROD_FINAL_AUDIT.md` তৈরি |
+| H0 | হটফিক্স ধাপ ০: `TEST_BASELINE.md` (৩০ ফেইল + ১ এরর, `Module10AdsCustomersTest` বিশ্লেষণ, ৬ `zernio` টেস্ট) | DONE | `b8cf2d4` — ৬/৬ `zernio` লিক অ্যাসারশন `SIMULATION_MODE=false`-এ পাস; `7===1` ডেমো-মোড অটোমেশন SMS লগ শনাক্ত |
+| H1 | হটফিক্স ধাপ ১: `PREPROD-P0-01` (সব রিজার্ভেশন পথ অডিট + ৫ পথ ফিক্স: `addItem`, `updateItem`, `destroyItem`, `callPanelUpdate`, `restoreDeletion`) | DONE | `70a2026` — `PreprodReservationTransactionTest` ৩/৩ + সিমুলেশন ৪/৪ লাইভ ২-সেশন রেস পাস (`reserved <= stock`) |
+| H2 | হটফিক্স ধাপ ২: `vite.config.js` `chunkFileNames: 'assets/c-[hash].js'` | DONE | `be22469` + `2c40492` — `ZERNIO_ASSET_COUNT=0`, `PreprodZernioHtmlCleanTest` পাস (PHP 8.3 ও 8.4) |
+| H3 | হটফিক্স ধাপ ৩: `trustProxies` (মালিক: Cloudflare লাগবে না) | DONE | কোনো কোড পরিবর্তন নেই; `PRODUCTION_DEPLOY_PLAN.md`-এ `at: '*'` নিষেধাজ্ঞা নোট যুক্ত |
+| H4 | হটফিক্স ধাপ ৪: `Messages` মেনু লুকানো অবস্থায় সিমুলেশনে সরাসরি URL যাচাই | DONE | `/messages/*` ও চ্যানেল কানেক্ট `403`; তবে `/settings?tab=connections`, `/settings?tab=ai` `200` ও `POST /settings/ai-reply` `422` — ফিক্স প্রস্তাবিত (অনুমতির অপেক্ষায়) |
+| H5 | হটফিক্স ধাপ ৫: Composer নিরাপত্তা আপডেট (শুধু `symfony/http-foundation`, `mime`, `http-kernel` -> `v7.4.27`) | DONE | `141d5a7` — ৩৯ -> ১৮ advisory (সব ৮ Symfony HIGH শেষ); PHP 8.3 ও 8.4-এ ০ নতুন ফেইল |
+| H6 | হটফিক্স ধাপ ৬: সিমুলেশনে ডিপ্লয় (ব্যাকআপসহ) + PHP 8.4 পূর্ণ PHPUnit + ৫টি E2E স্পেক পুনঃযাচাই | DONE | প্রি-ডিপ্লয় ব্যাকআপ `80K`, `PREFLIGHT PASSED`, PHP 8.4 `1,540` টেস্ট (`0` এরর), ৪/৪ রেস ও DB `ok=YES` |
+| H7 | হটফিক্স ধাপ ৭: `PRODUCTION_DEPLOY_PLAN.md` ও `PRODUCTION_SMOKE_SCRIPT.md`-এ মালিকের ৮ সংশোধন (ক–জ) | DONE | `90624aa` — `read -rs`, `down/up`, `~/.my.cnf`, অফ-সার্ভার/`storage/app`/`APP_KEY`, প্রি-মাইগ্রেট ডাম্প, `trustProxies` নোট, একক `schedule:run` ক্রন, পাসওয়ার্ড-রিসেট ইমেইল স্মোক |
+| H8 | হটফিক্স ধাপ ৮: রিলিজ ক্যান্ডিডেট কমিট প্রস্তাব (ট্যাগ এখনো বসানো হয়নি) | WAITING | মালিকের `"ট্যাগ করো"` অনুমতির অপেক্ষায় |
