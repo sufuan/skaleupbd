@@ -97,33 +97,74 @@ Artisan::command('pbx:maintain', function () {
     $reaped = 0;
     $tick = ['queued' => 0, 'dialed' => 0];
     $synced = 0;
+    $pulled = 0;
+    $dirEntries = 0;
+
+    // Skip remote bridge polling cleanly while Call Center has no active seats or
+    // in-flight calls (no code removed; resumes automatically once a seat/call exists).
+    $hasActiveSeats = \Illuminate\Support\Facades\Schema::hasTable('pbx_seats')
+        && \App\Models\PbxSeat::where('business_id', '>', 0)->exists();
+    $hasActiveCalls = \Illuminate\Support\Facades\Schema::hasTable('call_logs')
+        && \App\Models\CallLog::whereIn('status', ['queued', 'dialing', 'ringing', 'in_progress'])->exists();
+
+    if (! $hasActiveSeats && ! $hasActiveCalls) {
+        $this->comment('PBX maintain: skipped (no active Call Center seats or calls)');
+
+        return;
+    }
+
     try {
         $reaped = app(\App\Services\Pbx\CallService::class)->reapStuck();
     } catch (\Throwable $e) {
-        \Illuminate\Support\Facades\Log::error('PBX reaper failed: '.$e->getMessage());
+        \Illuminate\Support\Facades\Log::warning('PBX reaper failed: '.$e->getMessage());
     }
     try {
         $tick = app(\App\Services\Pbx\AutoCallService::class)->tick();
     } catch (\Throwable $e) {
-        \Illuminate\Support\Facades\Log::error('PBX auto call tick failed: '.$e->getMessage());
+        \Illuminate\Support\Facades\Log::warning('PBX auto call tick failed: '.$e->getMessage());
     }
+
+    // Circuit-breaker backoff when the remote PBX bridge is unreachable so the
+    // scheduler never blocks for 10-20s every minute or floods laravel.log.
+    if (\Illuminate\Support\Facades\Cache::has('pbx:maintain:bridge_backoff')) {
+        $this->comment("PBX maintain: {$reaped} stuck call(s) closed, bridge sync in cooldown");
+
+        return;
+    }
+
+    $bridgeFailed = false;
     try {
         $synced = app(\App\Services\Pbx\SeatService::class)->syncPending();
     } catch (\Throwable $e) {
-        \Illuminate\Support\Facades\Log::error('PBX seat sync failed: '.$e->getMessage());
+        $bridgeFailed = true;
+        if (\Illuminate\Support\Facades\Cache::add('pbx:maintain:warned', true, now()->addHour())) {
+            \Illuminate\Support\Facades\Log::warning('PBX seat sync paused (bridge unreachable): '.$e->getMessage());
+        }
     }
-    $pulled = 0;
-    $dirEntries = 0;
-    try {
-        $pulled = app(\App\Services\Pbx\PbxSync::class)->pullEvents();
-    } catch (\Throwable $e) {
-        \Illuminate\Support\Facades\Log::error('PBX event pull failed: '.$e->getMessage());
+    if (! $bridgeFailed) {
+        try {
+            $pulled = app(\App\Services\Pbx\PbxSync::class)->pullEvents();
+        } catch (\Throwable $e) {
+            $bridgeFailed = true;
+            if (\Illuminate\Support\Facades\Cache::add('pbx:maintain:warned', true, now()->addHour())) {
+                \Illuminate\Support\Facades\Log::warning('PBX event pull paused (bridge unreachable): '.$e->getMessage());
+            }
+        }
     }
-    try {
-        $dirEntries = app(\App\Services\Pbx\PbxSync::class)->pushDirectory();
-    } catch (\Throwable $e) {
-        \Illuminate\Support\Facades\Log::error('PBX directory sync failed: '.$e->getMessage());
+    if (! $bridgeFailed) {
+        try {
+            $dirEntries = app(\App\Services\Pbx\PbxSync::class)->pushDirectory();
+        } catch (\Throwable $e) {
+            $bridgeFailed = true;
+            if (\Illuminate\Support\Facades\Cache::add('pbx:maintain:warned', true, now()->addHour())) {
+                \Illuminate\Support\Facades\Log::warning('PBX directory sync paused (bridge unreachable): '.$e->getMessage());
+            }
+        }
     }
+    if ($bridgeFailed) {
+        \Illuminate\Support\Facades\Cache::put('pbx:maintain:bridge_backoff', now()->toDateTimeString(), now()->addMinutes(15));
+    }
+
     $this->comment("PBX maintain: {$reaped} stuck call(s) closed, {$tick['queued']} queued, {$tick['dialed']} dialled, {$synced} seat(s) synced, {$pulled} event(s) pulled, {$dirEntries} directory entries");
 })->purpose('Call Center engine upkeep: close stuck calls, run auto calls, sync browser-phone seats');
 
