@@ -14,10 +14,10 @@
 | 1.2 | Migration/Seeder ত্রুটি ফিক্স (যদি থাকে) | DONE | কোনো migration/seeder ত্রুটি পাওয়া যায়নি; OPEN-01 ফিক্স সম্পন্ন |
 | 1.3 | নিরাপদ Admin তৈরির Artisan কমান্ড যাচাই/নির্মাণ | DONE | `platform:create-admin` তৈরি ও ২/২ টেস্ট পাস |
 | 1.4 | পুরো PHPUnit সুইট, `npm run build` ও `docs/e2e/MIGRATE_REHEARSAL.md` | DONE | `npm run build` পাস (8.28s); PHPUnit 1495/1527 পাস (৩০টি পূর্ব-বিদ্যমান ফেইল + ২ এরর নথিভুক্ত) |
-| 2.1 | লগইন পেজ থেকে ডেমো বাটন ("Admin Login", "Seller Login") সরানো | PENDING | ধাপ ২ |
-| 2.2 | ডেমো লগইন রুট (`dev-login`) ও dev ফাইল fail-closed বন্ধ করা | PENDING | ধাপ ২ |
-| 2.3 | লগইন ও ডেমো 404 টেস্ট + পুরো PHPUnit সুইট সবুজ | PENDING | ধাপ ২ |
-| 2.4 | আগে-পরে স্ক্রিনশট (ডেস্কটপ ও মোবাইল, লাইট ও ডার্ক) | PENDING | ধাপ ২ |
+| 2.1 | লগইন পেজ থেকে ডেমো বাটন ("Admin Login", "Seller Login") সরানো | DONE | `Login.jsx` থেকে `Login as Admin` ও `Login as Seller` অপসারণ (`3a0eab1`) |
+| 2.2 | ডেমো লগইন রুট (`dev-login`) ও dev ফাইল fail-closed বন্ধ করা | DONE | সিমুলেশন ও প্রোডাকশনে সর্বদা 404; শুধু `local` + `DEV_LOGIN_ENABLED=true` + `localhost`; `dev-autofill.js` অনুপস্থিত (`3a0eab1`) |
+| 2.3 | লগইন ও ডেমো 404 টেস্ট + পুরো PHPUnit সুইট সবুজ | DONE | টার্গেটেড ৪২/৪২ পাস; সম্পূর্ণ PHPUnit ১,৪৯৫/১,৫২৭ (০ নতুন রিগ্রেশন); `npm run build` পাস |
+| 2.4 | আগে-পরে স্ক্রিনশট (ডেস্কটপ ও মোবাইল, লাইট ও ডার্ক) | DONE | ৮টি স্ক্রিনশট `docs/e2e/screenshots/step2/`-এ সংরক্ষিত ও যাচাইকৃত |
 | 3.1 | সিমুলেশন সার্ভার পরিচয় যাচাই (নিয়ম ১.১) | PENDING | ধাপ ৩ |
 | 3.2 | সার্ভারের `git status`, `git stash list` ও স্থানীয় পরিবর্তন রিপোর্ট | PENDING | ধাপ ৩ |
 | 3.3 | ওয়েব রুটের বাইরে `mysqldump` ব্যাকআপ + ক্রেডেনশিয়াল ব্যাকআপ (নিয়ম ১.২/১.৩) | PENDING | ধাপ ৩ |
