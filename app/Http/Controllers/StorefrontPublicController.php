@@ -375,7 +375,7 @@ class StorefrontPublicController extends Controller
         // Same rule as every other intake (manual, POS, external API):
         // a number that is not a BD mobile can never be called to
         // confirm, and the order would still burn the seller's point.
-        if (! PhoneNormalizer::isValid($data['customer_phone'])) {
+        if (! PhoneNormalizer::isValidBdMobile($data['customer_phone'])) {
             return $this->orderError($request, __('Please enter a valid mobile number, e.g. 01712345678.'));
         }
         $phone = PhoneNormalizer::normalize($data['customer_phone']);
