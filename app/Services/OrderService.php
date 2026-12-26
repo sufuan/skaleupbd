@@ -726,10 +726,50 @@ class OrderService
         if ($this->stockOff($businessId)) {
             return [];
         }
+        // E2E-P3A-047 (P0): when inside a DB transaction (POS sale, order
+        // approval, create into Processing), lock all target product and
+        // variant rows in deterministic ascending ID order and re-read fresh
+        // stock_qty/reserved_qty before judging availability so concurrent
+        // requests on the last unit cannot both pass and oversell below 0.
+        $lockedProducts = collect();
+        $lockedVariants = collect();
+        if (DB::transactionLevel() > 0 && $targets !== []) {
+            $pIds = array_values(array_unique(array_filter(array_map(
+                fn ($t) => empty($t['variant']) && ! empty($t['product']) ? (int) $t['product']->id : 0,
+                $targets
+            ))));
+            sort($pIds);
+            if ($pIds !== []) {
+                $lockedProducts = Product::where('business_id', $businessId)
+                    ->whereIn('id', $pIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+            }
+            $vIds = array_values(array_unique(array_filter(array_map(
+                fn ($t) => ! empty($t['variant']) ? (int) $t['variant']->id : 0,
+                $targets
+            ))));
+            sort($vIds);
+            if ($vIds !== []) {
+                $lockedVariants = ProductVariant::whereIn('id', $vIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+            }
+        }
+
         $need = [];
         $label = [];
         $available = [];
         foreach ($targets as $t) {
+            if (! empty($t['variant']) && $lockedVariants->has($t['variant']->id)) {
+                $t['variant'] = $lockedVariants->get($t['variant']->id);
+            } elseif (empty($t['variant']) && ! empty($t['product']) && $lockedProducts->has($t['product']->id)) {
+                $t['product'] = $lockedProducts->get($t['product']->id);
+            }
             [$targetKey, $targetAvailable] = $this->targetPool($t);
             $need[$targetKey] = ($need[$targetKey] ?? 0) + $t['qty'];
             $label[$targetKey] ??= $t['label'];
