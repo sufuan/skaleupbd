@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useForm, router, Link } from '@inertiajs/react';
 import { t } from '../lib/i18n';
+import { confirmDialog } from '../lib/confirm';
 import SmartSecretInput from './SmartSecretInput';
 
 /**
@@ -87,8 +88,8 @@ export default function WhatsAppConnectCard({ whatsappDirect }) {
         }
     };
 
-    const disconnect = () => {
-        if (!confirm('Disconnect WhatsApp? Your chat history will be kept, and automated replies will stop.')) return;
+    const disconnect = async () => {
+        if (!(await confirmDialog(t('Disconnect WhatsApp? Your chat history will be kept, and automated replies will stop.')))) return;
         router.delete('/settings/whatsapp', { preserveScroll: true });
     };
 

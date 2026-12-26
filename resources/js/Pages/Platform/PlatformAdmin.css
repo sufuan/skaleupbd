@@ -96,6 +96,12 @@
     border-color: var(--sn-acc);
     color: #ffffff;
 }
+:root[data-theme="dark"] .pa-tab.active,
+html.dark .pa-tab.active {
+    background: var(--acc2, #6b2d86);
+    border-color: var(--acc2, #6b2d86);
+    color: #ffffff;
+}
 
 .pa-tab-cnt {
     display: inline-flex;

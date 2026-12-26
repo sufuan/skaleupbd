@@ -65,8 +65,19 @@ class PermissionGate
             // their access was switched off by their shop.
             abort(403, __('Your access has been switched off by your shop. Please ask the shop owner to turn it back on.'));
         }
-        if ($declaration === null || ! RouteRegistry::allows($user, $declaration)) {
+        if ($declaration === null || ! RouteRegistry::allows($user, $declaration, $name)) {
             abort(403, __('You do not have permission to see this page.'));
+        }
+
+        // Server-side enforcement of Admin-configured Seller Menu Access
+        // (`business.{id}.hidden_menus`): a seller whose module has been
+        // hidden by Platform Admin cannot bypass it by typing the URL directly.
+        if (($declaration['context'] ?? null) === 'shop'
+            && ! $user->isPlatformAdmin()
+            && $user->business_id
+            && ! empty($declaration['key'])
+            && RouteRegistry::isModuleHiddenForBusiness((int) $user->business_id, (string) $declaration['key'])) {
+            abort(403, __('This module is disabled for your shop.'));
         }
 
         return $next($request);

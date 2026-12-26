@@ -254,7 +254,8 @@ class RouteRegistry
         'settings' => ['shop', 'settings', 'view'],
         'settings.business' => ['shop', 'settings', 'edit'],
         'settings.metaApp' => ['shop', 'settings', 'edit'],
-        'settings.featuresMenu' => ['shop', 'settings', 'edit'],
+        // Locked to platform admins so sellers cannot self-override Admin's Seller Menu Access.
+        'settings.featuresMenu' => ['platform', 'settings', 'edit'],
         'settings.merchant' => ['shop', 'settings', 'edit'],
         'settings.sources' => ['shop', 'settings', 'edit'],
         'settings.sources.reset' => ['shop', 'settings', 'edit'],
@@ -846,14 +847,66 @@ class RouteRegistry
     }
 
     /**
+     * Shop-context routes that Platform Admin genuinely uses on his own
+     * Platform panel even when cross-panel dev access (`SIMULATION_MODE`) is OFF.
+     * Every other shop-context route returns 403 for Platform Admin when locked down.
+     */
+    private const PLATFORM_SHARED_ROUTES = [
+        'dashboard',
+        'dashboard.earnings',
+        'settings',
+        'settings.cacheClear',
+    ];
+
+    /**
+     * Module key -> sidebar menu label map used to enforce Admin's
+     * "Seller Menu Access" (`business.{id}.hidden_menus`) server-side in PermissionGate.
+     * `dashboard` and `settings` are intentionally excluded so they can never be locked out.
+     */
+    private const MODULE_KEY_TO_MENU_LABEL = [
+        'orders' => 'Orders',
+        'delivery' => 'Delivery',
+        'inventory' => 'Inventory',
+        'messages' => 'Messages',
+        'purchase' => 'Purchase',
+        'tasks' => 'Task & Follow-up',
+        'callcenter' => 'Call Center',
+        'workinbox' => 'Work Inbox',
+        'ads' => 'Ads',
+        'marketing' => 'Marketing',
+        'customers' => 'Customers',
+        'storefront' => 'Storefront',
+        'hrm' => 'HRM',
+        'finance' => 'Finance',
+        'reports' => 'Reports',
+        'billing' => 'Points & Billing',
+    ];
+
+    /**
+     * True when Platform Admin has disabled this module for the given shop
+     * via Seller Menu Access (`business.{id}.hidden_menus`).
+     */
+    public static function isModuleHiddenForBusiness(int $businessId, string $moduleKey): bool
+    {
+        $label = self::MODULE_KEY_TO_MENU_LABEL[$moduleKey] ?? null;
+        if ($label === null || $businessId <= 0 || ! Schema::hasTable('settings')) {
+            return false;
+        }
+        $hidden = (array) app(\App\Services\SettingsService::class)->get('business.'.$businessId.'.hidden_menus', []);
+
+        return in_array($label, $hidden, true);
+    }
+
+    /**
      * The pure permission decision for one declaration (or route
      * name). Gate-level policies that are NOT permissions — approval
      * pending, zero balance, check-in, TOTP — live in their own
      * middleware and are not decided here.
      */
-    public static function allows(User $user, array|string $declaration): bool
+    public static function allows(User $user, array|string $declaration, ?string $routeName = null): bool
     {
         if (is_string($declaration)) {
+            $routeName = $declaration;
             $declaration = self::for($declaration);
             if ($declaration === null) {
                 return false;
@@ -862,16 +915,22 @@ class RouteRegistry
 
         return match ($declaration['context']) {
             'public', 'account' => true,
-            'platform' => $user->isPlatformAdmin(),
-            'shop' => self::allowsShop($user, $declaration),
+            'platform' => $routeName === 'platform.viewAs.enter'
+                ? ($user->isPlatformAdmin() && ShopContext::crossPanelAllowed())
+                : $user->isPlatformAdmin(),
+            'shop' => self::allowsShop($user, $declaration, $routeName),
             default => false,
         };
     }
 
-    private static function allowsShop(User $user, array $declaration): bool
+    private static function allowsShop(User $user, array $declaration, ?string $routeName = null): bool
     {
         if ($user->isPlatformAdmin()) {
-            return true;
+            if (ShopContext::crossPanelAllowed()) {
+                return true;
+            }
+
+            return $routeName !== null && in_array($routeName, self::PLATFORM_SHARED_ROUTES, true);
         }
         if (! $user->business_id) {
             return false; // gap G-E: no shop, no shop surface
@@ -1113,22 +1172,28 @@ class RouteRegistry
                     ['label' => 'Contact Leads', 'href' => '/admin/call-center/contact-leads', 'badgeKey' => 'callcenter_new_leads'],
                     ['label' => 'Activity Log', 'href' => '/admin/call-center/activity-log'],
                 ]],
-                ['label' => 'Settings', 'icon' => 'gear', 'href' => '/settings', 'settings' => true, 'children' => self::settingsChildren($user, 'platform')],
+                ['label' => 'Settings', 'icon' => 'gear', 'href' => '/settings', 'settings' => true, 'children' => []],
             ]],
         ];
 
-        // Owner order 2026-12-08 + 2026-12-20 sidebar dedupe:
-        // Admin keeps EVERY platform + shop link, while "Call Center"
-        // and "Settings" each appear ONCE in the sidebar (merging the
-        // shop children into the single Call Center / Settings group so
-        // no label duplicates and no route is ever lost).
+        // When strict production lockdown is active (SIMULATION_MODE=false),
+        // Platform Admin sees ONLY Platform Admin menus — zero seller menus.
+        if (! ShopContext::crossPanelAllowed()) {
+            return [
+                'sections' => $sections,
+                'topbar' => ['new_order' => false, 'order_list' => false, 'send_message' => false],
+            ];
+        }
+
+        // In dev/simulation mode (purple toolbar ON): keep platform + shop links,
+        // deduplicating Call Center and Settings (Settings navigates directly to
+        // /settings where the refactored inner Settings Studio sidebar lives).
         $shopSecs = self::shopSections(
             $user,
             $user->business_id ? (int) $user->business_id : (\App\Support\ShopContext::adminShopId() ?: null),
             'shop',
         );
         $shopCallChildren = [];
-        $shopSettingsChildren = [];
         $dedupedShopSecs = [];
         foreach ($shopSecs as $sec) {
             $kept = [];
@@ -1138,7 +1203,6 @@ class RouteRegistry
                     continue;
                 }
                 if (! empty($it['settings']) && ($it['label'] ?? '') === 'Settings') {
-                    $shopSettingsChildren = $it['children'] ?? [];
                     continue;
                 }
                 $kept[] = $it;
@@ -1153,18 +1217,6 @@ class RouteRegistry
                 foreach ($shopCallChildren as $sc) {
                     if (empty($sc['href']) || ! in_array($sc['href'], $existingHrefs, true)) {
                         $pItem['children'][] = $sc;
-                    }
-                }
-            } elseif (! empty($pItem['settings']) && ($pItem['label'] ?? '') === 'Settings' && $shopSettingsChildren !== []) {
-                $seenKeys = [];
-                foreach ($pItem['children'] ?? [] as $pc) {
-                    $seenKeys[] = ($pc['g'] ?? '').'|'.($pc['href'] ?? '');
-                }
-                foreach ($shopSettingsChildren as $sc) {
-                    $k = ($sc['g'] ?? '').'|'.($sc['href'] ?? '');
-                    if (! in_array($k, $seenKeys, true)) {
-                        $pItem['children'][] = $sc;
-                        $seenKeys[] = $k;
                     }
                 }
             }
@@ -1237,7 +1289,9 @@ class RouteRegistry
                     $item['children'][] = ['label' => 'Payroll', 'href' => '/hrm/payroll'];
                 }
                 if (! empty($item['settings'])) {
-                    $item['children'] = self::settingsChildren($user, $context);
+                    // Settings renders as a direct link into Settings Studio
+                    // (which owns its own refactored secondary sidebar).
+                    $item['children'] = [];
                 }
                 unset($item['key']);
                 $items[] = $item;

@@ -20,7 +20,9 @@ const FILTER_TABS = [
 ];
 
 export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, approval }) {
-    const pageUrl = usePage()?.url || '';
+    const page = usePage();
+    const pageUrl = page?.url || '';
+    const crossPanelAllowed = Boolean(page?.props?.crossPanelAllowed);
     const urlApproval = useMemo(() => {
         if (approval) return approval;
         try {
@@ -46,20 +48,23 @@ export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, ap
         [list, activeFilter, search],
     );
 
+    const syncFilterUrl = (nextFilter, nextSearch) => {
+        if (typeof window === 'undefined' || !window.history?.replaceState) return;
+        const params = new URLSearchParams();
+        if (String(nextSearch || '').trim()) params.set('q', String(nextSearch).trim());
+        if (nextFilter && nextFilter !== 'all') params.set('approval', nextFilter);
+        const qs = params.toString();
+        window.history.replaceState(window.history.state, '', qs ? `/admin/sellers?${qs}` : '/admin/sellers');
+    };
+
     const submit = (e) => {
         e.preventDefault();
-        const params = {};
-        if (search.trim()) params.q = search.trim();
-        if (activeFilter !== 'all') params.approval = activeFilter;
-        router.get('/admin/sellers', params, { preserveState: true });
+        syncFilterUrl(activeFilter, search);
     };
 
     const setFilter = (next) => {
         setActiveFilter(next);
-        const params = {};
-        if (search.trim()) params.q = search.trim();
-        if (next !== 'all') params.approval = next;
-        router.get('/admin/sellers', params, { preserveState: true });
+        syncFilterUrl(next, search);
     };
 
     const statusPill = (s) => {
@@ -215,9 +220,9 @@ export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, ap
                                                         <div className="pa-muted sn-num" dir="ltr">{s.phone || ''}</div>
                                                     </td>
                                                     <td>
-                                                        {s.token_pack ? (
+                                                        {(s.token_pack || s.package || s.registration_package) ? (
                                                             <>
-                                                                <div style={{ fontWeight: 700 }}>{s.token_pack}</div>
+                                                                <div style={{ fontWeight: 700 }}>{s.token_pack || s.package || s.registration_package}</div>
                                                                 <div className="pa-muted">
                                                                     {s.token_until ? `${t('until')} ${s.token_until}` : t('Starts on approval')}
                                                                 </div>
@@ -242,15 +247,17 @@ export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, ap
                                                     </td>
                                                     <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                                                         <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-                                                            <Link className="btn-ghost" href={`/admin/sellers/${s.id}`}>{t('View')}</Link>
-                                                            <button
-                                                                type="button"
-                                                                className="btn-ghost"
-                                                                onClick={() => router.post(`/admin/sellers/${s.id}/view`, {}, { preserveState: false })}
-                                                            >
-                                                                <Eye size={13} aria-hidden="true" style={{ marginRight: 4, verticalAlign: '-2px' }} />
-                                                                {t('View shop')}
-                                                            </button>
+                                                            <Link className="sn-btn sn-btn-sm" href={`/admin/sellers/${s.id}`}>{t('View')}</Link>
+                                                            {crossPanelAllowed && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="sn-btn sn-btn-sm"
+                                                                    onClick={() => router.post(`/admin/sellers/${s.id}/view`, {}, { preserveState: false })}
+                                                                >
+                                                                    <Eye size={13} aria-hidden="true" style={{ marginRight: 4, verticalAlign: '-2px' }} />
+                                                                    {t('View shop')}
+                                                                </button>
+                                                            )}
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -274,12 +281,15 @@ export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, ap
                                                         <div style={{ fontWeight: 800, color: 'var(--ink)' }}>{s.name}</div>
                                                         <div className="pa-muted">{s.owner_name || '—'} · <span dir="ltr">{s.phone || ''}</span></div>
                                                     </div>
-                                                    {statusPill(s)}
+                                                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+                                                        {statusPill(s)}
+                                                        {approvalPill(s)}
+                                                    </div>
                                                 </div>
                                                 <div className="pa-mob-grid">
                                                     <div>
                                                         <div className="pa-mob-lbl">{t('Package')}</div>
-                                                        <strong>{s.token_pack || '—'}</strong>
+                                                        <strong>{s.token_pack || s.package || s.registration_package || '—'}</strong>
                                                     </div>
                                                     <div>
                                                         <div className="pa-mob-lbl">{t('Points')}</div>
@@ -296,13 +306,15 @@ export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, ap
                                                 </div>
                                                 <div className="pa-mob-actions">
                                                     <Link className="sn-btn sn-btn-sm" href={`/admin/sellers/${s.id}`}>{t('View')}</Link>
-                                                    <button
-                                                        type="button"
-                                                        className="sn-btn sn-btn-sm pri"
-                                                        onClick={() => router.post(`/admin/sellers/${s.id}/view`, {}, { preserveState: false })}
-                                                    >
-                                                        {t('View shop')}
-                                                    </button>
+                                                    {crossPanelAllowed && (
+                                                        <button
+                                                            type="button"
+                                                            className="sn-btn sn-btn-sm pri"
+                                                            onClick={() => router.post(`/admin/sellers/${s.id}/view`, {}, { preserveState: false })}
+                                                        >
+                                                            {t('View shop')}
+                                                        </button>
+                                                    )}
                                                 </div>
                                             </article>
                                         );

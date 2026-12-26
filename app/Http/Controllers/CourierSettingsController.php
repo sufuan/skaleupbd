@@ -112,6 +112,31 @@ class CourierSettingsController extends Controller
         ]);
     }
 
+    private const ALLOWED_CREDENTIAL_KEYS = [
+        'api_key', 'secret_key', 'client_id', 'client_secret', 'username', 'password',
+        'store_id', 'token', 'access_token', 'pickup_store_id', 'webhook_secret',
+        'webhook_token', 'user_id', 'merchant_id', 'base_url', 'grant_type',
+    ];
+
+    /** Filter credentials to allowlisted scalar strings (prevents internal flag injection & oversized payloads). */
+    private function sanitizeCredentials(array $raw): array
+    {
+        $clean = [];
+        foreach ($raw as $k => $v) {
+            if (! is_string($k) || ! in_array($k, self::ALLOWED_CREDENTIAL_KEYS, true)) {
+                continue;
+            }
+            if (is_scalar($v)) {
+                $str = trim((string) $v);
+                if ($str !== '') {
+                    $clean[$k] = mb_substr($str, 0, 500);
+                }
+            }
+        }
+
+        return $clean;
+    }
+
     public function store(Request $request)
     {
         $data = $request->validate([
@@ -120,22 +145,17 @@ class CourierSettingsController extends Controller
             'charge_inside_dhaka' => 'nullable|numeric|min:0',
             'charge_outside_dhaka' => 'nullable|numeric|min:0',
             'default_shipping_note' => 'nullable|string|max:500',
-            'credentials' => 'nullable|array',
+            'credentials' => 'nullable|array|max:20',
+            'credentials.*' => 'nullable|string|max:500',
             'sandbox' => 'nullable|boolean',
         ]);
-        $creds = collect($data['credentials'] ?? [])->filter(fn ($v) => filled($v))->all();
+        $creds = $this->sanitizeCredentials($data['credentials'] ?? []);
         if (! empty($data['sandbox']) && in_array($data['courier_type'], self::SANDBOX_TYPES, true)) {
             $creds['sandbox'] = true;
         }
-        // A freshly saved Pathao/Carrybee webhook secret opens the one-time
-        // integration echo window (the seller pastes the webhook URL into
-        // the courier panel right after saving here).
         if (in_array($data['courier_type'], ['PATHAO', 'CARRYBEE'], true) && filled($creds['webhook_secret'] ?? null)) {
             $creds['webhook_integration_pending_at'] = now()->toIso8601String();
         }
-        // One live connection per API courier (the design blocks the
-        // duplicate choice; the server must too, or a hand-sent form
-        // creates two Pathao rows and every list picks one at random).
         if ($data['courier_type'] !== 'OTHERS'
             && CourierMethod::where('business_id', $this->businessId($request))->where('courier_type', $data['courier_type'])->where('is_active', true)->exists()) {
             return back()->with('error', __(':name is already connected - configure the existing connection instead', ['name' => CourierMethod::LABELS[$data['courier_type']] ?? $data['courier_type']]));
@@ -151,12 +171,6 @@ class CourierSettingsController extends Controller
             'is_active' => true,
         ]);
         $method->update(['webhook_url' => url('/api/webhooks/' . strtolower($method->courier_type) . '/dm/' . $method->id)]);
-        $this->logCourierChange($request, $method, null);
-        // Saving an API courier proves the credentials against the
-        // courier itself first (owner order 2026-12-11): connect হলে
-        // row দেখাবে, না হলে কিছুই দেখাবে না - a failed check saves
-        // NO row at all, only the reason flashed back. Manual couriers
-        // have no API to check against and are exempt.
         $failure = $this->credentialCheckFailure($method);
         if ($failure !== null) {
             $method->delete();
@@ -164,6 +178,7 @@ class CourierSettingsController extends Controller
 
             return back()->with('error', $failure);
         }
+        $this->logCourierChange($request, $method, null);
         $this->autoSyncStores($method);
         $this->syncMethodList($request);
 
@@ -210,32 +225,28 @@ class CourierSettingsController extends Controller
 
     public function update(Request $request, CourierMethod $courier)
     {
-        abort_unless($courier->business_id === $this->businessId($request), 404);
+        abort_unless((int) $courier->business_id === $this->businessId($request), 404);
         $data = $request->validate([
             'name' => 'required|string|max:120',
             'charge_inside_dhaka' => 'nullable|numeric|min:0',
             'charge_outside_dhaka' => 'nullable|numeric|min:0',
             'default_shipping_note' => 'nullable|string|max:500',
-            'credentials' => 'nullable|array',
+            'credentials' => 'nullable|array|max:20',
+            'credentials.*' => 'nullable|string|max:500',
             'sandbox' => 'nullable|boolean',
         ]);
-        // Blank credential fields keep the saved secret; a filled field replaces it.
         $creds = $courier->credentials ?? [];
+        $incoming = $this->sanitizeCredentials($data['credentials'] ?? []);
         $secretRotated = false;
-        foreach (($data['credentials'] ?? []) as $k => $v) {
-            if (filled($v)) {
-                if ($k === 'webhook_secret' && ($creds['webhook_secret'] ?? null) !== $v) {
-                    $secretRotated = true;
-                }
-                $creds[$k] = $v;
+        foreach ($incoming as $k => $v) {
+            if ($k === 'webhook_secret' && ($creds['webhook_secret'] ?? null) !== $v) {
+                $secretRotated = true;
             }
+            $creds[$k] = $v;
         }
-        // Rotating the Pathao/Carrybee webhook secret re-opens the one-time
-        // integration echo window, exactly like a first save.
         if ($secretRotated && in_array($courier->courier_type, ['PATHAO', 'CARRYBEE'], true)) {
             $creds['webhook_integration_pending_at'] = now()->toIso8601String();
         }
-        // Sandbox is a plain on/off flag, not a secret: on = store true, off = remove the key.
         if (array_key_exists('sandbox', $data)) {
             if (! empty($data['sandbox']) && in_array($courier->courier_type, self::SANDBOX_TYPES, true)) {
                 $creds['sandbox'] = true;
@@ -252,29 +263,25 @@ class CourierSettingsController extends Controller
             'default_shipping_note' => $data['default_shipping_note'] ?? null,
             'credentials' => $creds,
         ]);
-        // A renamed courier's old names leave the order forms' list;
-        // syncMethodList below adds the new ones.
-        if ($before->label() !== $courier->label()) {
-            app(\App\Services\DeliveryMethodList::class)->removeForMethod($courier->business_id, $before);
-        }
-        $this->logCourierChange($request, $courier, $oldSnapshot);
-        // The same save-time proof as a fresh connection: credentials
-        // the courier rejects switch the connection off instead of
-        // leaving it falsely Connected.
         $failure = $this->credentialCheckFailure($courier);
         if ($failure !== null) {
-            // A failed edit never breaks a working connection: the old
-            // credentials and on/off state stay exactly as they were.
-            $courier->update(['credentials' => $before->credentials, 'is_active' => $before->is_active]);
+            $courier->update([
+                'name' => $before->name,
+                'charge_inside_dhaka' => $before->charge_inside_dhaka,
+                'charge_outside_dhaka' => $before->charge_outside_dhaka,
+                'default_shipping_note' => $before->default_shipping_note,
+                'credentials' => $before->credentials,
+                'is_active' => $before->is_active,
+            ]);
             $this->syncMethodList($request);
 
             return back()->with('error', $failure);
         }
-        // A save that carried fresh credentials and passes the check
-        // turns the connection back on (an earlier failed check may
-        // have left it off); a charges-only edit never reactivates a
-        // courier the seller deliberately switched off.
-        if (! $courier->is_active && collect($data['credentials'] ?? [])->contains(fn ($v) => filled($v))) {
+        if ($before->label() !== $courier->label()) {
+            app(\App\Services\DeliveryMethodList::class)->removeForMethod($courier->business_id, $before);
+        }
+        $this->logCourierChange($request, $courier, $oldSnapshot);
+        if (! $courier->is_active && $incoming !== []) {
             $courier->update(['is_active' => true]);
         }
         $this->autoSyncStores($courier);
@@ -287,7 +294,7 @@ class CourierSettingsController extends Controller
 
     public function toggle(Request $request, CourierMethod $courier)
     {
-        abort_unless($courier->business_id === $this->businessId($request), 404);
+        abort_unless((int) $courier->business_id === $this->businessId($request), 404);
         // Turning ON must prove the connection first (owner order
         // 2026-12-11): Connected only when the courier itself accepts
         // the credentials - a failed check stays off with the reason.
@@ -310,7 +317,7 @@ class CourierSettingsController extends Controller
 
     public function setDefault(Request $request, CourierMethod $courier)
     {
-        abort_unless($courier->business_id === $this->businessId($request), 404);
+        abort_unless((int) $courier->business_id === $this->businessId($request), 404);
         // These buttons also switch the courier on, so they need the
         // same connection proof as the toggle - never a falsely
         // Connected courier whose credentials the courier rejects.
@@ -321,13 +328,14 @@ class CourierSettingsController extends Controller
         // Default and Fallback are mutually exclusive roles: taking the
         // Default role hands the Fallback role back.
         $courier->update(['is_default' => true, 'is_preferred' => false, 'is_active' => true]);
+        $this->syncMethodList($request);
 
         return back()->with('success', __('Default courier set'));
     }
 
     public function setPreferred(Request $request, CourierMethod $courier)
     {
-        abort_unless($courier->business_id === $this->businessId($request), 404);
+        abort_unless((int) $courier->business_id === $this->businessId($request), 404);
         if (! $courier->is_active && ($failure = $this->credentialCheckFailure($courier)) !== null) {
             return back()->with('error', $failure);
         }
@@ -335,13 +343,14 @@ class CourierSettingsController extends Controller
         // Default and Fallback are mutually exclusive roles: taking the
         // Fallback role hands the Default role back.
         $courier->update(['is_preferred' => true, 'is_default' => false, 'is_active' => true]);
+        $this->syncMethodList($request);
 
         return back()->with('success', __('Fallback courier set'));
     }
 
     public function destroy(Request $request, CourierMethod $courier)
     {
-        abort_unless($courier->business_id === $this->businessId($request), 404);
+        abort_unless((int) $courier->business_id === $this->businessId($request), 404);
         // S-F6: the guard counts every parcel that is not in a terminal
         // state - not only Shipped. A booked-but-not-shipped parcel
         // (Processing with a booking) used to slip through: the delete
@@ -365,7 +374,7 @@ class CourierSettingsController extends Controller
 
     public function testConnection(Request $request, CourierMethod $courier)
     {
-        abort_unless($courier->business_id === $this->businessId($request), 404);
+        abort_unless((int) $courier->business_id === $this->businessId($request), 404);
         $result = DriverFactory::for($courier)->testConnection($courier);
 
         return back()->with($result['ok'] ? 'success' : 'error', $result['message']);
@@ -373,7 +382,7 @@ class CourierSettingsController extends Controller
 
     public function syncStores(Request $request, CourierMethod $courier)
     {
-        abort_unless($courier->business_id === $this->businessId($request), 404);
+        abort_unless((int) $courier->business_id === $this->businessId($request), 404);
         $stores = DriverFactory::for($courier)->syncStores($courier);
         foreach ($stores as $s) {
             CourierPickupStore::updateOrCreate(
@@ -425,7 +434,7 @@ class CourierSettingsController extends Controller
 
     public function destroyRule(Request $request, CourierAssignmentRule $rule)
     {
-        abort_unless($rule->business_id === $this->businessId($request), 404);
+        abort_unless((int) $rule->business_id === $this->businessId($request), 404);
         $rule->delete();
 
         return back()->with('success', __('Rule removed'));

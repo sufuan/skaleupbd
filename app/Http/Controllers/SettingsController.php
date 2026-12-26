@@ -72,7 +72,7 @@ class SettingsController extends Controller
         $tiktokOn = $activeChannelConns->contains(fn ($c) => $c->channel === 'tiktok');
         $fbOn = $ownRow('facebook') || $legacyOn('facebook') || $fbZernioOn;
         $waOn = $ownRow('whatsapp') || $legacyOn('whatsapp') || $waDirectOn;
-        $igOn = ! empty(((array) $this->settings->get('channels.instagram', []))['token_enc']);
+        $igOn = $ownRow('instagram') || $legacyOn('instagram');
         $apiKey = $biz > 0 ? \App\Models\ApiKey::where('business_id', $biz)->latest('id')->first() : null;
         $wooConn = $biz > 0 ? \App\Models\IntegrationConnection::forBusiness($biz)->where('platform', 'woo')->first() : null;
         $wooSummary = $wooConn ? [
@@ -103,12 +103,12 @@ class SettingsController extends Controller
             ? MessageTemplate::where('business_id', $biz)->whereIn('key', ['reminder', 'advance', 'pos_due_reminder'])->pluck('body', 'key')
             : collect();
         $pixelView = $biz > 0 ? app(\App\Services\PixelService::class)->view($biz) : null;
-        $adsConnectionsPayload = $biz > 0 ? (function () use ($biz) {
+        $isPlatformMode = $isPlatform && ! $viewing;
+        $adsConnectionsPayload = ($biz > 0 && ! $isPlatformMode) ? (function () use ($biz) {
             $adsSvc = app(\App\Services\MetaAdsService::class);
-            $metaSummary = $adsSvc->summary($biz, 30, 'meta');
 
             return [
-                'meta' => $metaSummary['meta'] ?? ['connected' => false],
+                'meta' => $adsSvc->config($biz),
                 'tiktok' => $adsSvc->platformConfig($biz, 'tiktok'),
                 'google' => $adsSvc->platformConfig($biz, 'google'),
             ];
@@ -136,18 +136,16 @@ class SettingsController extends Controller
         ];
 
         $requestedGroup = (string) $request->query('group', 'home');
-        if (! $isPlatform && in_array($requestedGroup, ['platform_ai', 'platform_branding', 'platform_landing', 'platform_services', 'platform_features'], true)) {
+        if (! $isPlatform && in_array($requestedGroup, ['packages', 'platform_ai', 'platform_branding', 'platform_landing', 'platform_services', 'platform_features'], true)) {
             abort(403);
         }
 
         return Inertia::render('Settings/Index', [
             'home' => $homeStats,
-            // False only for a platform admin outside view-as: there is
-            // no shop in scope, so every shop-scoped group/tab renders
-            // the "belongs to a shop" notice instead of a form whose
-            // values would be a phantom business 0 (or worse, another
-            // shop's legacy globals).
-            'hasShop' => $biz > 0,
+            // False for a platform admin outside view-as: platform settings
+            // must never stack seller shop forms (scalenow-admin) on top of
+            // platform forms.
+            'hasShop' => ! $isPlatformMode && $biz > 0,
             'callCenterAccess' => [
                 'has_pack' => $isPlatform || ($biz > 0 && app(\App\Services\PlanFeatureService::class)->businessHas($biz, 'call_center')),
                 'can_manage' => $isPlatform || ($request->user() !== null && \App\Support\RouteRegistry::isOwnerLevel($request->user())),
@@ -170,11 +168,12 @@ class SettingsController extends Controller
             // normalised again in the JSX, which knows its groups.
             'group' => match ($g = $request->query('group', 'home')) {
                 'courier' => 'api',
+                'templates' => 'calls',
                 'home', 'business', 'api', 'gateway', 'pbx', 'calls', 'ai', 'security', 'features', 'staff',
                 'packages', 'platform_branding', 'platform_landing', 'platform_services', 'platform_ai', 'platform_features' => $g,
                 default => 'home',
             },
-            'sharedMetaApp' => $biz > 0 ? (function () use ($biz, $waAccLatest) {
+            'sharedMetaApp' => ($biz > 0 && ! $isPlatformMode) ? (function () use ($biz, $waAccLatest) {
                 $appId = trim((string) $this->settings->get("channels.{$biz}.meta_app_id", ''));
                 $secretEnc = (string) $this->settings->get("channels.{$biz}.meta_app_secret_enc", '');
                 $secretPlain = $secretEnc !== '' ? (string) (\App\Services\MetaGraphService::decrypt($secretEnc) ?? '') : '';
@@ -183,8 +182,8 @@ class SettingsController extends Controller
                     if ($appId === '' && $waAcc && ! empty($waAcc->app_id)) {
                         $appId = (string) $waAcc->app_id;
                     }
-                    if ($secretPlain === '' && $waAcc && ! empty($waAcc->app_secret_enc)) {
-                        $secretPlain = (string) $waAcc->app_secret_enc;
+                    if ($secretPlain === '' && $waAcc) {
+                        $secretPlain = (string) rescue(fn () => (string) ($waAcc->app_secret_enc ?? ''), '', false);
                     }
                 }
 
@@ -194,20 +193,27 @@ class SettingsController extends Controller
                     'app_secret_last4' => $secretPlain !== '' ? substr($secretPlain, -4) : null,
                 ];
             })() : null,
-            'adminSellersMenus' => ($isPlatform && ! $viewing)
-                ? \App\Models\Business::orderBy('name')->get(['id', 'name', 'public_id', 'status'])->map(fn ($b) => [
+            'adminSellersMenus' => $isPlatformMode
+                ? \App\Models\Business::where(function ($q) {
+                    $q->whereNull('public_id')->orWhere('public_id', '!=', \App\Support\ShopContext::ADMIN_SHOP);
+                })->orderBy('name')->get(['id', 'name', 'public_id', 'status'])->map(fn ($b) => [
                     'id' => (int) $b->id,
                     'name' => (string) $b->name,
                     'public_id' => (string) ($b->public_id ?? ''),
                     'status' => (string) ($b->status ?? 'approved'),
-                    'hidden' => array_values((array) $this->settings->get("business.{$b->id}.hidden_menus", [])),
+                    'hidden' => array_values(array_diff(
+                        (array) $this->settings->get("business.{$b->id}.hidden_menus", []),
+                        ['Dashboard', 'Settings']
+                    )),
                 ])->all()
                 : null,
             // A deep link may name the tab too (?group=api&tab=website -
             // the Ads pages' Pixel settings button used to land on the
             // Courier tab and leave the seller hunting). The JSX only
             // honours a tab the opened group actually has.
-            'initialTab' => is_string($request->query('tab')) ? $request->query('tab') : null,
+            'initialTab' => is_string($request->query('tab'))
+                ? $request->query('tab')
+                : ($request->query('group') === 'templates' ? 'templates' : null),
             'couriers' => [
                 'methods' => $courierMethods
                     // Owner rule 2026-12-10: no view-as redaction -
@@ -318,24 +324,19 @@ class SettingsController extends Controller
             // never in here - api_key '' + api_key_set/last4/masked.
             'platformDynamic' => $isPlatform
                 ? app(\App\Services\PlatformDynamicSettings::class)->adminView() : null,
-            'aiAnalytics' => $isPlatform
+            'aiAnalytics' => $isPlatformMode
                 ? app(\App\Services\AiTalkerService::class)->analytics() : null,
             // Zernio transport card (API Connection -> Messaging Channels):
             // platform admins only (outside view-as-seller); omitted completely
             // from seller Inertia props so zero "zernio" key ever reaches sellers.
-            ...($isPlatform && ! $viewing
+            ...($isPlatformMode
                 ? ['zernio' => app(\App\Services\ZernioService::class)->adminView()]
                 : []),
-            // Payment Gateway: seller scope for the shop in scope;
-            // platform scope only for platform admins. Same form, both.
-            // No view-as redaction (owner rule 2026-12-10): the form
-            // must show the shop's real numbers, because a save posts
-            // the fields back verbatim - blanked numbers would wipe
-            // the shop's saved ones.
-            'paymentGateway' => $gw,
+            // Payment Gateway: seller scope only for shops (not platform_admin mode).
+            'paymentGateway' => $isPlatformMode ? null : $gw,
             // The platform scope is a platform surface: it never
             // renders inside a viewed shop (ধাপ ৩).
-            'platformPaymentGateway' => ($request->user()?->is_platform_admin && ! $viewing)
+            'platformPaymentGateway' => $isPlatformMode
                 ? app(\App\Services\PaymentGatewayService::class)->view(null) : null,
             // The Meta connection is the PLATFORM's single connection,
             // not the shop's: its values (the verify token above all)
@@ -366,8 +367,8 @@ class SettingsController extends Controller
             // redacted too). Null when there is no shop in scope (a
             // platform admin outside view-as), which is how the page
             // knows to show the platform Meta form instead.
-            'myChannels' => app(\App\Services\ChannelConnectionService::class)->viewFor($biz, $viewing),
-            'channelsPlatform' => $isPlatform && ! $viewing,
+            'myChannels' => $isPlatformMode ? null : app(\App\Services\ChannelConnectionService::class)->viewFor($biz, $viewing),
+            'channelsPlatform' => $isPlatformMode,
             'packagesData' => ($request->user()?->is_platform_admin && ! $viewing) ? (function () {
                 $sellerIds = \App\Services\PlatformHomeService::sellerIds();
                 $packSellerCounts = \App\Models\BusinessWallet::whereIn('business_id', $sellerIds)
@@ -800,11 +801,18 @@ class SettingsController extends Controller
         // reader of the old keys sees the same truth and the two
         // stores can no longer disagree.
         $biz = $this->shopBiz($request);
-        \App\Models\Business::whereKey($biz)->update([
+        $bizUpdate = [
             'name' => $data['name'],
             'phone' => $data['mobile'] ?? null,
             'address' => $data['address'] ?? null,
-        ]);
+        ];
+        if (array_key_exists('owner_name', $data)) {
+            $bizUpdate['owner_name'] = trim((string) ($data['owner_name'] ?? '')) ?: null;
+        }
+        if (array_key_exists('email', $data)) {
+            $bizUpdate['email'] = trim((string) ($data['email'] ?? '')) ?: null;
+        }
+        \App\Models\Business::whereKey($biz)->update($bizUpdate);
         $this->setLogged($request, "business.{$biz}.profile_name", $data['name']);
         $this->setLogged($request, "business.{$biz}.mobile", $data['mobile'] ?? '');
         $this->setLogged($request, "business.{$biz}.address", $data['address'] ?? '');
@@ -823,9 +831,10 @@ class SettingsController extends Controller
         return back()->with('success', __('Business settings saved'));
     }
 
-    /** Features & Menu: hide sidebar modules this shop does not use. */
+    /** Features & Menu: locked to platform admins so sellers cannot self-override Seller Menu Access. */
     public function updateFeaturesMenu(Request $request): RedirectResponse
     {
+        abort_unless((bool) ($request->user()?->is_platform_admin), 403);
         $data = $request->validate(['hidden' => ['array'], 'hidden.*' => ['string', 'max:60']]);
         $biz = $this->shopBiz($request);
         $hidden = array_values(array_diff($data['hidden'] ?? [], ['Dashboard', 'Settings']));
@@ -1056,9 +1065,25 @@ class SettingsController extends Controller
         return back()->with('success', __('Advanced settings saved'));
     }
 
-    /** Maintenance: drop this shop's cached settings + summary figures. */
+    /** Maintenance: drop cached settings + summary figures (platform-wide for platform admin outside view-as). */
     public function clearCache(Request $request): RedirectResponse
     {
+        $isPlatformMode = (bool) ($request->user()?->is_platform_admin) && ! \App\Support\ShopContext::isViewMode($request);
+        if ($isPlatformMode) {
+            \Illuminate\Support\Facades\Cache::forget('platform_dynamic_settings.v1');
+            $platformPrefixes = ['pricing.%', 'meta.%', 'zernio.%', 'ai.%', 'registration.%', 'payment.platform.%'];
+            $keys = \App\Models\Setting::where(function ($q) use ($platformPrefixes) {
+                foreach ($platformPrefixes as $p) {
+                    $q->orWhere('key', 'like', $p);
+                }
+            })->pluck('key');
+            foreach ($keys as $key) {
+                \Illuminate\Support\Facades\Cache::forget('settings.' . $key);
+            }
+
+            return back()->with('success', __('Platform cache cleared'));
+        }
+
         $biz = $this->shopBiz($request);
         foreach (\App\Models\Setting::where('key', 'like', "%.{$biz}.%")->pluck('key') as $key) {
             \Illuminate\Support\Facades\Cache::forget('settings.' . $key);
@@ -1115,7 +1140,7 @@ class SettingsController extends Controller
             foreach ((array) ($snapshot['items'] ?? []) as $item) {
                 unset($item['id']);
                 $item['order_id'] = $order->id;
-                if (! empty($item['product_id']) && ! \App\Models\Product::whereKey($item['product_id'])->exists()) {
+                if (! empty($item['product_id']) && ! \App\Models\Product::whereKey($item['product_id'])->where('business_id', $biz)->exists()) {
                     $item['product_id'] = null;
                 }
                 \App\Models\OrderItem::create($item);
@@ -2428,9 +2453,24 @@ class SettingsController extends Controller
         $appId = trim((string) ($data['app_id'] ?? ''));
         $appSecret = trim((string) ($data['app_secret'] ?? ''));
 
-        $this->settings->set("channels.{$biz}.meta_app_id", $appId);
+        $this->setLogged($request, "channels.{$biz}.meta_app_id", $appId);
         if ($appSecret !== '') {
-            $this->settings->set("channels.{$biz}.meta_app_secret_enc", \App\Services\MetaGraphService::encrypt($appSecret));
+            $enc = \App\Services\MetaGraphService::encrypt($appSecret);
+            $this->setLogged($request, "channels.{$biz}.meta_app_secret_enc", $enc);
+        }
+
+        // Sync to existing Facebook channel connection so webhook signature checks stay in sync.
+        if (\App\Services\Ai\SchemaGuard::hasTable('channel_connections')) {
+            $fbConn = \App\Models\ChannelConnection::where('business_id', $biz)->where('channel', 'facebook')->first();
+            if ($fbConn) {
+                if ($appId !== '') {
+                    $fbConn->app_id = $appId;
+                }
+                if ($appSecret !== '') {
+                    $fbConn->app_secret_enc = \App\Services\MetaGraphService::encrypt($appSecret);
+                }
+                $fbConn->save();
+            }
         }
 
         // Sync to existing WhatsApp Direct account if present.
@@ -2460,7 +2500,11 @@ class SettingsController extends Controller
             'hidden.*' => ['string', 'max:60'],
         ]);
         $targetBiz = (int) $data['business_id'];
-        $this->settings->set("business.{$targetBiz}.hidden_menus", array_values($data['hidden']));
+        if (\App\Support\ShopContext::isAdminShop($targetBiz)) {
+            return back()->with('error', __('Cannot hide menus on the platform admin workspace.'));
+        }
+        $hidden = array_values(array_diff($data['hidden'], ['Dashboard', 'Settings']));
+        $this->setLogged($request, "business.{$targetBiz}.hidden_menus", $hidden);
 
         return back()->with('success', __('Seller menu visibility updated'));
     }

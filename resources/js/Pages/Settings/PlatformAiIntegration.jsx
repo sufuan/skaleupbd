@@ -290,8 +290,8 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                 </div>
 
                 {brokenTokens.length > 0 && (
-                    <div style={{ marginTop: 12, padding: '10px 12px', borderRadius: 10, background: 'var(--bad-bg, #fdeaea)', border: '1px solid var(--bad-line, #f5c2c2)', display: 'flex', gap: 8, alignItems: 'center' }}>
-                        <AlertTriangle size={16} style={{ color: 'var(--bad)', flexShrink: 0 }} aria-hidden="true" />
+                    <div className="sx-alert is-danger" style={{ marginTop: 12 }}>
+                        <AlertTriangle size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
                         <div className="sm">
                             <strong>{t('Broken Meta Page Tokens')}:</strong>{' '}
                             {brokenTokens.map((b) => `${b.name}${b.meta_error ? ` (${b.meta_error})` : ''}`).join(', ')}
@@ -548,7 +548,7 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                 <p className="sm mut" style={{ marginTop: 0, marginBottom: 12 }}>
                     {t('Send a test customer message against any seller shop to verify Rule Brain, live inventory price, model selection, latency and cost — nothing is sent to Facebook.')}
                 </p>
-                <div className="grid" style={{ gridTemplateColumns: 'minmax(180px, 240px) 1fr auto', gap: 10, alignItems: 'end' }}>
+                <div className="sx-sandbox-grid">
                     <div className="frow" style={{ marginBottom: 0 }}>
                         <label className="fl">{t('Seller Shop')}</label>
                         <select className="inp" value={simBizId} onChange={(e) => setSimBizId(e.target.value)}>

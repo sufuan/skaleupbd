@@ -11929,6 +11929,12 @@ tr.inv-row-low td:first-child {
   border-color: var(--sn-acc, #411550);
   color: #fff;
 }
+:root[data-theme="dark"] .sf-tab.active,
+html.dark .sf-tab.active {
+  background: var(--acc2, #6b2d86);
+  border-color: var(--acc2, #6b2d86);
+  color: #fff;
+}
 
 .sf-tab-cnt {
   font-size: 11px;
@@ -11942,6 +11948,13 @@ tr.inv-row-low td:first-child {
   align-items: center;
   min-width: 240px;
   flex: 0 1 320px;
+}
+@media (max-width: 640px) {
+  .sf-search-wrap {
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 100%;
+  }
 }
 
 .sf-search-wrap > svg {

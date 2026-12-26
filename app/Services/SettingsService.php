@@ -163,9 +163,10 @@ class SettingsService
             return;
         }
         $fmt = fn (mixed $v) => is_bool($v) ? ($v ? 'On' : 'Off') : (is_array($v) ? json_encode($v) : (string) ($v ?? ''));
+        $contextBiz = app()->bound('request') ? \App\Support\ShopContext::id(request()) : 0;
         \Illuminate\Support\Facades\DB::table('settings_changes')->insert([
             'key' => $key,
-            'business_id' => $actor?->business_id,
+            'business_id' => $contextBiz > 0 ? $contextBiz : $actor?->business_id,
             'old_value' => $fmt($old),
             'new_value' => $fmt($value),
             'changed_by' => $actor?->name,

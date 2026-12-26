@@ -49,9 +49,27 @@ class ShopContext
     public const TTL = 43200;
 
     /**
+     * Zero-code production lockdown switch tied directly to the purple
+     * Simulation Toolbar (`SIMULATION_MODE` in `.env`).
+     *
+     * - When `SIMULATION_MODE=true` (local / simulation / testing): dev
+     *   cross-panel access (purple toolbar account switcher + View-as-Seller)
+     *   is available for development & QA. Sellers can STILL never access
+     *   admin URLs.
+     * - The instant `SIMULATION_MODE=false` (or `APP_ENV=production`):
+     *   strict 403 isolation activates automatically with zero code edits —
+     *   Admin and Seller cannot enter each other's accounts or routes.
+     */
+    public static function crossPanelAllowed(): bool
+    {
+        return (bool) config('simulation.enabled')
+            && app()->environment(['local', 'simulation', 'testing']);
+    }
+
+    /**
      * The active view-as state for this request, or null: the signed-in
-     * user is a platform admin, the session carries a view he started,
-     * it has not expired, and the shop still exists.
+     * user is a platform admin, cross-panel mode is allowed, the session
+     * carries a view he started, it has not expired, and the shop still exists.
      *
      * @return array{business_id: int, started_at: int, expires_at: int, seconds_left: int}|null
      */
@@ -63,7 +81,7 @@ class ShopContext
 
         $state = null;
         $user = $request->user();
-        if ($user && $user->isPlatformAdmin() && $request->hasSession()) {
+        if ($user && $user->isPlatformAdmin() && self::crossPanelAllowed() && $request->hasSession()) {
             $session = $request->session();
             $businessId = (int) $session->get(self::SESSION_BUSINESS, 0);
             $adminId = (int) $session->get(self::SESSION_ADMIN, 0);
@@ -155,7 +173,7 @@ class ShopContext
         // no 403. Outside view-as he works in his OWN shop (created
         // once, never a seller's shop, so nothing he does here can
         // touch a seller); view-as still enters any seller shop.
-        if ($id <= 0 && $user?->isPlatformAdmin()) {
+        if ($id <= 0 && $user?->isPlatformAdmin() && self::crossPanelAllowed()) {
             $id = self::adminShopId();
         }
         $request->attributes->set('shop_context.id', $id);

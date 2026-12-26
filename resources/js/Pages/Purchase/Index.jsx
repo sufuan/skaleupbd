@@ -43,7 +43,7 @@ export default function Index({
                     title={t('Purchases')}
                     subtitle={t('Track supplier bills, payment status, stock receipts, and printable purchase invoices')}
                 >
-                    <ModuleSettingsShortcut href="/settings?group=templates" label="Voucher Template" className="sn-btn" />
+                    <ModuleSettingsShortcut href="/settings?group=calls&tab=templates" label="Voucher Template" className="sn-btn" />
                     <Link href="/purchases/quick" className="sn-btn">
                         <Zap size={14} aria-hidden="true" />
                         <span>{t('Quick Stock')}</span>

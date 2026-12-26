@@ -64,17 +64,13 @@ export default function Storefronts({
         e.preventDefault();
         if (!takedown) return;
         const targetId = takedown.id;
-        router.post(
-            `/admin/storefronts/${targetId}/takedown`,
-            { note: takedownForm.data.note },
-            {
-                preserveScroll: true,
-                onSuccess: () => {
-                    takedownForm.reset();
-                    setTakedown(null);
-                },
+        takedownForm.post(`/admin/storefronts/${targetId}/takedown`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                takedownForm.reset();
+                setTakedown(null);
             },
-        );
+        });
     };
 
     const markDomainAdded = (s) => {
@@ -360,7 +356,9 @@ export default function Storefronts({
                                             <div className="sf-mobile-card-top">
                                                 <div>
                                                     <strong>{s.shop}</strong>
-                                                    <div className="sf-cell-sub" dir="ltr">{s.subdomain}.scalenowbd.com</div>
+                                                    <div className="sf-cell-sub" dir="ltr">
+                                                        {s.subdomainUrl ? s.subdomainUrl.replace(/^https?:\/\//, '') : (s.subdomain ? `${s.subdomain}.scalenowbd.com` : t('Draft (no address yet)'))}
+                                                    </div>
                                                 </div>
                                                 <span className={`sf-badge ${st.cls}`}>{st.label}</span>
                                             </div>
@@ -458,7 +456,7 @@ export default function Storefronts({
                                             <tr key={r.id}>
                                                 <td>
                                                     <strong>{r.shop}</strong>
-                                                    <div className="sf-cell-sub" dir="ltr">{r.subdomain}.scalenowbd.com</div>
+                                                    <div className="sf-cell-sub" dir="ltr">{r.subdomain ? `${r.subdomain}.scalenowbd.com` : '—'}</div>
                                                 </td>
                                                 <td>
                                                     <div>{r.reason}</div>

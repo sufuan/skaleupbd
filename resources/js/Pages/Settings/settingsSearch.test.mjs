@@ -92,8 +92,14 @@ test('Settings Refactor Step 1 & 2: seller searches Ads, Pixel, SMS/OTP, Payment
     assert.ok(searchSettingsIndex(sellerIndex, 'shared meta').some((h) => h.targetId === 'seller-shared-meta-card'));
     assert.ok(searchSettingsIndex(sellerIndex, 'show sku').some((h) => h.gid === 'calls' && h.tid === 'templates'));
     assert.ok(searchSettingsIndex(sellerIndex, '2fa').some((h) => h.gid === 'business' && h.tid === 'merchant'));
-    assert.ok(searchSettingsIndex(sellerIndex, 'order archive').some((h) => h.gid === 'business' && h.tid === 'profile'));
+    assert.ok(searchSettingsIndex(sellerIndex, 'order archive').some((h) => h.gid === 'business' && h.tid === 'orders'));
     assert.ok(searchSettingsIndex(sellerIndex, 'daily closing').some((h) => h.gid === 'gateway'));
+    assert.ok(searchSettingsIndex(sellerIndex, 'deletion logs').some((h) => h.gid === 'security'));
+
+    // Platform Admin search strictly excludes seller-only shop pages
+    const adminIndex = buildSettingsSearchIndex({ mode: 'platform_admin' });
+    assert.equal(adminIndex.some((item) => !item.adminOnly), false);
+    assert.ok(searchSettingsIndex(adminIndex, '2fa').some((h) => h.gid === 'home' && h.tid === 'branding'));
 });
 
 

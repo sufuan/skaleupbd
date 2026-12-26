@@ -159,10 +159,15 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
             onClose();
         };
 
+        const onError = (errs) => {
+            const first = Object.values(errs || {})[0];
+            setFormError(first ? String(first) : t('Could not save courier. Please check all required fields.'));
+        };
+
         if (isNew) {
-            router.post('/settings/couriers', payload, { onSuccess: done });
+            router.post('/settings/couriers', payload, { onSuccess: done, onError, preserveScroll: true });
         } else {
-            router.patch(`/settings/couriers/${method.id}`, payload, { onSuccess: done });
+            router.patch(`/settings/couriers/${method.id}`, payload, { onSuccess: done, onError, preserveScroll: true });
         }
     };
 

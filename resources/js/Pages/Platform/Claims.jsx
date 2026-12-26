@@ -31,13 +31,15 @@ function ClaimActionControls({ c, allClaims }) {
 
     const approve = async () => {
         if (!guard.allowed) return;
-        // Custom-days packs replace the balance too (cycle packs, TokenService).
-        const balNote = c.validity_type === 'monthly' || c.validity_type === 'custom'
-            ? ` ${t('Their current balance of')} ${num(c.current_balance)} ${t('points will be replaced by the pack points - leftover points do not carry over.')}`
-            : ` ${t('Their current balance is')} ${num(c.current_balance)} ${t('points.')}`;
-        const msg = (c.seller_pending
-            ? `${t('Approve this payment, credit')} ${num(c.pack_credits)} ${t('points and activate')} ${c.shop}? ${t('Their account is still pending - this one approval opens it.')}`
-            : `${t('Approve this payment and credit')} ${num(c.pack_credits)} ${t('points to')} ${c.shop}?`) + balNote;
+        const isCallMinutes = c.kind === 'call_minutes';
+        const msg = isCallMinutes
+            ? `${t('Approve this payment and credit')} ${num(c.call_minutes)} ${t('call minutes to')} ${c.shop}?`
+            : ((c.seller_pending
+                ? `${t('Approve this payment, credit')} ${num(c.pack_credits)} ${t('points and activate')} ${c.shop}? ${t('Their account is still pending - this one approval opens it.')}`
+                : `${t('Approve this payment and credit')} ${num(c.pack_credits)} ${t('points to')} ${c.shop}?`)
+                + (c.validity_type === 'monthly' || c.validity_type === 'custom'
+                    ? ` ${t('Their current balance of')} ${num(c.current_balance)} ${t('points will be replaced by the pack points - leftover points do not carry over.')}`
+                    : ` ${t('Their current balance is')} ${num(c.current_balance)} ${t('points.')}`));
         if (await confirmDialog(msg)) {
             router.post(`/admin/claims/${c.id}/approve`, {}, { preserveScroll: true });
         }
@@ -249,9 +251,11 @@ export default function Claims({ claims = [], counts = {} }) {
                                                         <td>
                                                             <div style={{ fontWeight: 700 }}>{c.pack_name}</div>
                                                             <div className="pa-muted sn-num">
-                                                                {num(c.pack_credits)} {t('points')} · {c.validity_type === 'custom' ? `${t('Custom')} - ${toLocaleDigits(c.validity_days || 30)} ${t('days')}` : c.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
+                                                                {c.kind === 'call_minutes'
+                                                                    ? `${num(c.call_minutes)} ${t('call minutes')}`
+                                                                    : `${num(c.pack_credits)} ${t('points')} · ${c.validity_type === 'custom' ? `${t('Custom')} - ${toLocaleDigits(c.validity_days || 30)} ${t('days')}` : c.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}`}
                                                             </div>
-                                                            {c.status === 'approved' && (
+                                                            {c.status === 'approved' && c.kind !== 'call_minutes' && (
                                                                 <div className="pa-muted sn-num">
                                                                     {t('Balance now')} {num(c.current_balance)} {t('points')}
                                                                 </div>

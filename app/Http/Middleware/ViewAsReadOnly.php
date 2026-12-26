@@ -60,6 +60,11 @@ class ViewAsReadOnly
             return $next($request);
         }
 
+        if (! ShopContext::crossPanelAllowed()) {
+            ShopContext::clear($request);
+            abort(403, __('Cross-panel seller access is disabled in production mode.'));
+        }
+
         $expired = $raw['started_at'] <= 0
             || (now()->timestamp - $raw['started_at']) >= ShopContext::TTL;
         if ($expired) {

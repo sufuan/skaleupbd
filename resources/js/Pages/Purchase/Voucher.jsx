@@ -72,7 +72,7 @@ export default function Voucher({
                         ))}
                     </div>
 
-                    <Link href="/settings?group=templates" className="sn-btn sm">
+                    <Link href="/settings?group=calls&tab=templates" className="sn-btn sm">
                         <Sliders size={13} aria-hidden="true" />
                         <span>{t('Customize Template')}</span>
                     </Link>

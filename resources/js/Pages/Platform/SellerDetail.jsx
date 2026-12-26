@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { AlertTriangle, CheckCircle2, Eye, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { confirmDialog } from '@/lib/confirm';
@@ -22,13 +22,15 @@ function ClaimActions({ c, allClaims }) {
 
     const approve = async () => {
         if (!guard.allowed) return;
-        // Custom-days packs replace the balance too (cycle packs, TokenService).
-        const balNote = c.validity_type === 'monthly' || c.validity_type === 'custom'
-            ? ` ${t('Their current balance of')} ${num(c.current_balance)} ${t('points will be replaced by the pack points - leftover points do not carry over.')}`
-            : ` ${t('Their current balance is')} ${num(c.current_balance)} ${t('points.')}`;
-        const msg = (c.seller_pending
-            ? `${t('Approve this payment, credit')} ${num(c.pack_credits)} ${t('points and activate this seller? Their account is still pending - this one approval opens it.')}`
-            : `${t('Approve this payment and credit')} ${num(c.pack_credits)} ${t('points to this seller?')}`) + balNote;
+        const isCallMinutes = c.kind === 'call_minutes';
+        const msg = isCallMinutes
+            ? `${t('Approve this payment and credit')} ${num(c.call_minutes)} ${t('call minutes to this seller?')}`
+            : ((c.seller_pending
+                ? `${t('Approve this payment, credit')} ${num(c.pack_credits)} ${t('points and activate this seller? Their account is still pending - this one approval opens it.')}`
+                : `${t('Approve this payment and credit')} ${num(c.pack_credits)} ${t('points to this seller?')}`)
+                + (c.validity_type === 'monthly' || c.validity_type === 'custom'
+                    ? ` ${t('Their current balance of')} ${num(c.current_balance)} ${t('points will be replaced by the pack points - leftover points do not carry over.')}`
+                    : ` ${t('Their current balance is')} ${num(c.current_balance)} ${t('points.')}`));
         if (await confirmDialog(msg)) {
             router.post(`/admin/claims/${c.id}/approve`, {}, { preserveScroll: true });
         }
@@ -235,7 +237,7 @@ function ApprovalCard({ seller, regCredit }) {
                 <button
                     type="button"
                     className="btn"
-                    style={{ borderColor: '#fecaca', color: '#b91c1c' }}
+                    style={{ borderColor: 'var(--bad-line, #fecaca)', color: 'var(--bad, #b91c1c)' }}
                     onClick={() => { setShowReset((s) => !s); setShowReject(false); }}
                 >
                     <RotateCcw size={14} aria-hidden="true" />
@@ -250,11 +252,11 @@ function ApprovalCard({ seller, regCredit }) {
                         marginTop: 12,
                         padding: 16,
                         borderRadius: 10,
-                        border: '1px solid #fecaca',
-                        background: 'rgba(220, 38, 38, 0.04)',
+                        border: '1px solid var(--bad-line, #fecaca)',
+                        background: 'var(--bad-bg, rgba(220, 38, 38, 0.06))',
                     }}
                 >
-                    <div style={{ fontWeight: 700, fontSize: 14, color: '#991b1b', marginBottom: 4 }}>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--bad, #b91c1c)', marginBottom: 4 }}>
                         {t('Reset Shop Data')} ({seller.name})
                     </div>
                     <div className="pa-muted" style={{ marginBottom: 12 }}>
@@ -291,8 +293,8 @@ function ApprovalCard({ seller, regCredit }) {
                                             gap: 6,
                                             padding: '6px 10px',
                                             borderRadius: 8,
-                                            border: `1px solid ${on ? '#dc2626' : 'var(--line)'}`,
-                                            background: on ? 'rgba(220, 38, 38, 0.08)' : 'var(--card)',
+                                            border: `1px solid ${on ? 'var(--bad, #dc2626)' : 'var(--line)'}`,
+                                            background: on ? 'var(--bad-bg, rgba(220, 38, 38, 0.08))' : 'var(--card)',
                                             fontSize: 12.5,
                                             fontWeight: 600,
                                             cursor: 'pointer',
@@ -313,7 +315,6 @@ function ApprovalCard({ seller, regCredit }) {
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                         <input
                             className="pa-fld pa-fld-sm"
-                            style={{ minWidth: 220 }}
                             placeholder={t('Type RESET to confirm')}
                             value={resetConfirm}
                             onChange={(e) => setResetConfirm(e.target.value)}
@@ -337,7 +338,6 @@ function ApprovalCard({ seller, regCredit }) {
                 <form onSubmit={doReject} className="pa-reject-form">
                     <input
                         className="pa-fld pa-fld-sm"
-                        style={{ minWidth: 240 }}
                         placeholder={t('Why? The seller sees this note')}
                         value={reject.data.status_note}
                         onChange={(e) => reject.setData('status_note', e.target.value)}
@@ -459,16 +459,18 @@ export default function SellerDetail({
                             {seller.owner_name || '—'} · <span dir="ltr">{seller.phone || '—'}</span> · {t('Joined')} {seller.joined || '—'}
                         </p>
                     </div>
-                    <div className="pa-actions">
-                        <button
-                            type="button"
-                            className="btn pri"
-                            onClick={() => router.post(`/admin/sellers/${seller.id}/view`, {}, { preserveState: false })}
-                        >
-                            <Eye size={15} aria-hidden="true" />
-                            <span>{t('View shop')}</span>
-                        </button>
-                    </div>
+                    {Boolean(usePage().props.crossPanelAllowed) && (
+                        <div className="pa-actions">
+                            <button
+                                type="button"
+                                className="btn pri"
+                                onClick={() => router.post(`/admin/sellers/${seller.id}/view`, {}, { preserveState: false })}
+                            >
+                                <Eye size={15} aria-hidden="true" />
+                                <span>{t('View shop')}</span>
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 <div className="pa-kpi-grid">
@@ -684,7 +686,11 @@ export default function SellerDetail({
                                                 <td className="pa-muted" style={{ whiteSpace: 'nowrap' }}>{c.when}</td>
                                                 <td>
                                                     <div style={{ fontWeight: 700 }}>{c.pack_name}</div>
-                                                    <div className="pa-muted sn-num">{num(c.pack_credits)} {t('points')}</div>
+                                                    <div className="pa-muted sn-num">
+                                                        {c.kind === 'call_minutes'
+                                                            ? `${num(c.call_minutes)} ${t('call minutes')}`
+                                                            : `${num(c.pack_credits)} ${t('points')}`}
+                                                    </div>
                                                 </td>
                                                 <td className="sn-num" style={{ fontWeight: 800 }}>{tk(c.total_bdt)}</td>
                                                 <td>

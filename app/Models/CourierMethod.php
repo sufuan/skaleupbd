@@ -11,6 +11,7 @@ class CourierMethod extends Model
     protected $guarded = [];
 
     protected $casts = [
+        'business_id' => 'integer',
         'credentials' => 'encrypted:array',
         'is_active' => 'boolean',
         'is_default' => 'boolean',
@@ -19,7 +20,7 @@ class CourierMethod extends Model
         'charge_outside_dhaka' => 'decimal:2',
     ];
 
-    public const TYPES = ['PATHAO', 'STEADFAST', 'CARRYBEE', 'PAPERFLY', 'OTHERS'];
+    public const TYPES = ['PATHAO', 'STEADFAST', 'REDX', 'CARRYBEE', 'PAPERFLY', 'OTHERS'];
 
     public const LABELS = [
         'PATHAO' => 'Pathao', 'STEADFAST' => 'Steadfast', 'REDX' => 'RedX', 'CARRYBEE' => 'Carrybee',

@@ -9,6 +9,7 @@ import {
     buildLockedSellerNav,
     isFirstTimeSellerLocked,
 } from '@/lib/storefrontOnboarding';
+import { buildSettingsSearchIndex } from '@/Pages/Settings/settingsSearch';
 import { Link, router, usePage } from '@inertiajs/react';
 import {
     AlertCircle,
@@ -106,22 +107,34 @@ const mod = (slug) => `/module/${slug}`;
 // (RouteRegistry::menuFor), already filtered by the user's module
 // ticks. Quick Search derives its index from those same sections,
 // so a page the user cannot open is never offered here either.
-function buildSearchIndex(sections) {
-    return (sections || []).flatMap((g) => g.items.filter((item) => !item.locked).flatMap((item) => [
-        { label: item.label, href: item.href, group: g.sec || 'Scalenow Bd' },
-        ...(item.children || []).filter((c) => !(c && typeof c === 'object' && c.note)).map((c) => item.settings
-            ? { label: c.label, href: c.href || (c.t ? `/settings?group=${c.g}&tab=${c.t}` : `/settings?group=${c.g}`), group: 'Settings' }
-            : typeof c === 'object'
+function buildSearchIndex(sections, settingsMode = 'seller') {
+    return (sections || []).flatMap((g) => g.items.filter((item) => !item.locked).flatMap((item) => {
+        if (item.settings) {
+            const subEntries = buildSettingsSearchIndex({ mode: settingsMode }).map((s) => ({
+                label: s.label,
+                href: s.tid ? `/settings?group=${s.gid}&tab=${s.tid}` : `/settings?group=${s.gid}`,
+                group: `Settings · ${s.groupLabel}`,
+                keywords: s.keywords || '',
+            }));
+            return [
+                { label: item.label, href: item.href, group: g.sec || 'Scalenow Bd' },
+                ...subEntries,
+            ];
+        }
+        return [
+            { label: item.label, href: item.href, group: g.sec || 'Scalenow Bd' },
+            ...(item.children || []).filter((c) => !(c && typeof c === 'object' && c.note)).map((c) => (typeof c === 'object'
                 ? { label: c.label, href: c.href, group: item.label }
-                : { label: c, href: item.href, group: item.label }),
-    ]));
+                : { label: c, href: item.href, group: item.label })),
+        ];
+    }));
 }
 
 const ASK_TOPICS = [
-    { q: 'How do I connect a courier?', a: 'Go to Settings → API Connection → Courier Integration. Open your courier (Pathao, Steadfast and others), put in the account details from your own courier account, and save. Delivery charges are set on the same card.', href: '/settings?group=api', link: 'Open Courier Integration' },
-    { q: 'How do I change the default courier?', a: 'Settings → API Connection → Courier Integration - the Default Courier choice at the bottom of the page. New orders suggest this courier first in Ready to Ship.', href: '/settings?group=api', link: 'Open Courier Integration' },
+    { q: 'How do I connect a courier?', a: 'Go to Settings → Connect Accounts → Courier. Open your courier (Pathao, Steadfast and others), put in the account details from your own courier account, and save. Delivery charges are set on the same card.', href: '/settings?group=api&tab=courier', link: 'Open Courier Integration' },
+    { q: 'How do I change the default courier?', a: 'Settings → Connect Accounts → Courier - the Default Courier choice at the bottom of the page. New orders suggest this courier first in Ready to Ship.', href: '/settings?group=api&tab=courier', link: 'Open Courier Integration' },
     { q: 'How does AI reply work?', a: 'Settings → AI & Auto Reply is where everything is set: Rule Brain holds your ready answers, AI Reply sets how much the AI may do alone, and Price & Negotiation sets the discount steps and the lowest price. Messages is only for daily work.', href: '/settings?group=ai', link: 'Open AI & Auto Reply' },
-    { q: 'How do I connect WhatsApp?', a: 'Settings → API Connection → Messaging Channels. WhatsApp connects through the guided sign-up - you do not need to type any long keys. One WhatsApp account per shop.', href: '/settings?group=api', link: 'Open Messaging Channels' },
+    { q: 'How do I connect WhatsApp?', a: 'Settings → Connect Accounts → Messaging. WhatsApp connects through the guided sign-up - you do not need to type any long keys. One WhatsApp account per shop.', href: '/settings?group=api&tab=channels', link: 'Open Messaging Channels' },
     { q: 'Where do I see low stock?', a: 'Inventory → Inventory Dashboard has a Low Stock tab with every product that is running out, so you can purchase or transfer stock in time.', href: '/inventory/dashboard', link: 'Open Inventory' },
     { q: 'An order is not going to the courier', a: 'Open Delivery → Ready to Ship. Approved orders wait there. Pick the courier and press Send to Courier - if a booking fails, the reason shows on the row and you can press Retry.', href: '/delivery/ready', link: 'Open Ready to Ship' },
 ];
@@ -259,8 +272,12 @@ function SearchModal({ close, index }) {
     useEffect(() => { inputRef.current?.focus(); }, []);
     const results = useMemo(() => {
         const needle = q.trim().toLowerCase();
-        const list = needle
-            ? index.filter((x) => t(x.label).toLowerCase().includes(needle) || x.label.toLowerCase().includes(needle))
+        const words = needle.split(/\s+/).filter(Boolean);
+        const list = words.length
+            ? index.filter((x) => {
+                const hay = `${t(x.label)} ${x.label} ${x.group || ''} ${x.keywords || ''}`.toLowerCase();
+                return words.every((w) => hay.includes(w));
+            })
             : index;
         return list.slice(0, 9);
     }, [q, index]);
@@ -651,7 +668,8 @@ export default function AppLayout({ children }) {
             }
             return { ...it, children: kids };
         }) }));
-    const searchIndex = useMemo(() => buildSearchIndex(navGroups), [navGroups]);
+    const settingsSearchMode = shellContext === 'platform' ? 'platform_admin' : (viewAs ? 'view_as_seller' : 'seller');
+    const searchIndex = useMemo(() => buildSearchIndex(navGroups, settingsSearchMode), [navGroups, settingsSearchMode]);
 
     const winHref = (() => {
         const hrefs = [];

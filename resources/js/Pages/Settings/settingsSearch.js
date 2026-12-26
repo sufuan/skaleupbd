@@ -6,7 +6,8 @@
  *   Zernio Messenger Transport, Max connected accounts, Seller Self-Connect).
  * - `view_as_seller`: sees SELLER_SETTINGS_CATALOG (full shop owner access
  *   for the viewed shop, including Facebook Page (Messenger) / Marketing Connector).
- * - `platform_admin`: sees ADMIN_SETTINGS_CATALOG + SELLER_SETTINGS_CATALOG.
+ * - `platform_admin`: sees ONLY ADMIN_SETTINGS_CATALOG (strict platform isolation;
+ *   never leaks seller-only shop pages into Platform Admin Settings search).
  */
 
 export const SELLER_SETTINGS_CATALOG = [
@@ -87,10 +88,26 @@ export const SELLER_SETTINGS_CATALOG = [
         adminOnly: false,
     },
     {
-        keywords: 'business profile shop name address prefix delivery charge order sources order archive new order form inventory branch stock rebuild stock ব্যবসা প্রোফাইল দোকান ঠিকানা অর্ডার সোর্স আর্কাইভ ইনভেন্টরি ছবি লোগো ডেলিভারি চার্জ টাকা',
+        keywords: 'business profile shop name address prefix delivery charge order sources new order form inventory branch stock rebuild stock ব্যবসা প্রোফাইল দোকান ঠিকানা অর্ডার সোর্স ইনভেন্টরি ছবি লোগো ডেলিভারি চার্জ টাকা',
         gid: 'business',
         tid: 'profile',
-        label: 'Business Profile, Orders & Inventory',
+        label: 'Business Profile & Shop Info',
+        groupLabel: 'Shop',
+        adminOnly: false,
+    },
+    {
+        keywords: 'order archive new order form order settings default source অর্ডার আর্কাইভ অর্ডার সেটিংস',
+        gid: 'business',
+        tid: 'orders',
+        label: 'Order Settings & Archive',
+        groupLabel: 'Shop · Business & Merchant',
+        adminOnly: false,
+    },
+    {
+        keywords: 'security device approvals deletion logs deleted orders restore change history সিকিউরিটি ডিভাইস ডিলিট লগ রিস্টোর হিস্ট্রি',
+        gid: 'security',
+        tid: null,
+        label: 'Security, Devices & Recovery Logs',
         groupLabel: 'Shop',
         adminOnly: false,
     },
@@ -181,10 +198,10 @@ export const ADMIN_SETTINGS_CATALOG = [
         adminOnly: true,
     },
     {
-        keywords: 'brand site name logo announcement registration open maintenance clear cache ব্র্যান্ড লোগো মেইনটেন্যান্স ক্যাশ',
+        keywords: 'brand site name logo announcement registration open two factor 2fa totp maintenance clear cache ব্র্যান্ড লোগো টু ফ্যাক্টর মেইনটেন্যান্স ক্যাশ',
         gid: 'home',
         tid: 'branding',
-        label: 'Brand, Logo & Access',
+        label: 'Brand, Access & Platform 2FA',
         groupLabel: 'Platform Control Studio',
         adminOnly: true,
     },
@@ -252,7 +269,7 @@ export const ADMIN_SETTINGS_CATALOG = [
  */
 export function buildSettingsSearchIndex({ mode = 'seller' } = {}) {
     if (mode === 'platform_admin') {
-        return [...ADMIN_SETTINGS_CATALOG, ...SELLER_SETTINGS_CATALOG];
+        return [...ADMIN_SETTINGS_CATALOG];
     }
 
     // Both `seller` and `view_as_seller` search the seller's own shop settings

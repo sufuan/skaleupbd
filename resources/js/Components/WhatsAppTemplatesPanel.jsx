@@ -139,7 +139,7 @@ export default function WhatsAppTemplatesPanel({ whatsappDirect }) {
                     </div>
                 </div>
                 <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
-                    <button type="button" className="btn primary" disabled={syncing} onClick={syncTemplates}>
+                    <button type="button" className="btn pri" disabled={syncing} onClick={syncTemplates}>
                         {syncing ? 'Syncing...' : 'Sync Templates'}
                     </button>
                     <a className="btn" href={metaUrl} target="_blank" rel="noopener noreferrer">
@@ -261,7 +261,7 @@ export default function WhatsAppTemplatesPanel({ whatsappDirect }) {
                                         <div className="flex" style={{ marginTop: 8, gap: 8, alignItems: 'center' }}>
                                             <button
                                                 type="button"
-                                                className="btn primary"
+                                                className="btn pri"
                                                 disabled={savingId === tpl.id}
                                                 onClick={() => saveMapping(tpl)}
                                             >

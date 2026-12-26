@@ -152,7 +152,7 @@ class StaffRolesController extends Controller
 
     public function updateRole(Request $request, Role $role): RedirectResponse
     {
-        if (! $this->canManage($request) || $role->business_id !== $this->biz($request)) {
+        if (! $this->canManage($request) || (int) $role->business_id !== $this->biz($request)) {
             return $this->deny();
         }
         $biz = $this->biz($request);
@@ -177,7 +177,7 @@ class StaffRolesController extends Controller
 
     public function destroyRole(Request $request, Role $role): RedirectResponse
     {
-        if (! $this->canManage($request) || $role->business_id !== $this->biz($request)) {
+        if (! $this->canManage($request) || (int) $role->business_id !== $this->biz($request)) {
             return $this->deny();
         }
         if ($role->users()->exists()) {
@@ -251,7 +251,7 @@ class StaffRolesController extends Controller
     /** Moved from HRM User & Role (updateUser) and rebuilt around role assignment. */
     public function updateStaff(Request $request, User $user): RedirectResponse
     {
-        if (! $this->canManage($request) || $user->business_id !== $this->biz($request)) {
+        if (! $this->canManage($request) || (int) $user->business_id !== $this->biz($request)) {
             return $this->deny();
         }
         $biz = $this->biz($request);
@@ -296,6 +296,9 @@ class StaffRolesController extends Controller
                 $user->password = Hash::make($data['password']);
                 $passwordChanged = true;
             }
+        }
+        if (! $active || $passwordChanged) {
+            $user->setRememberToken(\Illuminate\Support\Str::random(60));
         }
         $user->save();
 

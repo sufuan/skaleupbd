@@ -62,9 +62,16 @@ class PlatformController extends Controller
         ]);
     }
 
+    /** Refuse mutations/views targeting the platform admin's own internal workspace. */
+    private function guardSellerBusiness(Business $business): void
+    {
+        abort_if(\App\Support\ShopContext::isAdminShop((int) $business->id), 404);
+    }
+
     /** Approve a pending (or rejected) seller shop: full access opens. */
     public function approveSeller(Request $request, Business $business): RedirectResponse
     {
+        $this->guardSellerBusiness($business);
         // FIRST approval only: a shop approved before, suspended and
         // restored must not have a claim opened in between settled for
         // free - restore is not a payment approval. The decision log
@@ -109,6 +116,7 @@ class PlatformController extends Controller
     /** Reject a seller shop; the note is shown to the seller. */
     public function rejectSeller(Request $request, Business $business): RedirectResponse
     {
+        $this->guardSellerBusiness($business);
         $data = $request->validate([
             'status_note' => ['required', 'string', 'max:500'],
         ]);
@@ -128,26 +136,31 @@ class PlatformController extends Controller
 
     public function sellerShow(Business $business): Response
     {
+        $this->guardSellerBusiness($business);
         $row = $this->sellerRow($business);
-        $customers = Customer::where('business_id', $business->id)
-            // Lifetime value computed live (sum of DELIVERED order totals);
-            // the stored column of that name is never written.
+        $customerRows = Customer::where('business_id', $business->id)
             ->withSum(['orders as lifetime_value_live' => fn ($x) => $x->where('status', 'Delivered')], 'grand_total')
-            ->orderByDesc('lifetime_value_live')->limit(50)->get()
-            ->map(function ($c) use ($business) {
-                $orders = Order::where('business_id', $business->id)->where('customer_id', $c->id);
-                $total = (clone $orders)->count();
-                $delivered = (clone $orders)->where('status', 'Delivered')->count();
+            ->orderByDesc('lifetime_value_live')->limit(50)->get();
+        $custIds = $customerRows->pluck('id')->all();
+        $custStats = $custIds !== []
+            ? Order::where('business_id', $business->id)
+                ->whereIn('customer_id', $custIds)
+                ->selectRaw("customer_id, COUNT(*) as total_orders, SUM(CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END) as delivered_orders, SUM(CASE WHEN status = 'Delivered' THEN grand_total ELSE 0 END) as delivered_sum, MAX(created_at) as last_order_at")
+                ->groupBy('customer_id')
+                ->get()
+                ->keyBy('customer_id')
+            : collect();
+        $customers = $customerRows->map(function ($c) use ($custStats) {
+            $st = $custStats->get($c->id);
 
-                return [
-                    'id' => $c->id, 'name' => $c->name, 'phone' => $c->phone, 'address' => $c->address,
-                    'orders' => $total, 'delivered' => $delivered,
-                    // Delivered-only, matching the sort above and the
-                    // seller-side "spent" definition (Customer::lifetimeValue).
-                    'spent' => (float) (clone $orders)->where('status', 'Delivered')->sum('grand_total'),
-                    'last_order' => DhakaTime::fmt((clone $orders)->latest('id')->first()?->created_at, 'd M Y'),
-                ];
-            })->all();
+            return [
+                'id' => $c->id, 'name' => $c->name, 'phone' => $c->phone, 'address' => $c->address,
+                'orders' => (int) ($st->total_orders ?? 0),
+                'delivered' => (int) ($st->delivered_orders ?? 0),
+                'spent' => (float) ($st->delivered_sum ?? 0),
+                'last_order' => DhakaTime::fmt($st->last_order_at ?? null, 'd M Y'),
+            ];
+        })->all();
 
         return Inertia::render('Platform/SellerDetail', [
             'seller' => $row,
@@ -195,8 +208,15 @@ class PlatformController extends Controller
                     'note' => $r->note, 'invoice' => $r->order_id ? ($invoices[$r->order_id] ?? null) : null,
                     'when' => DhakaTime::fmt($r->created_at, 'd M Y, h:i A')])->all();
             })(),
-            'claims' => \App\Models\SellerPaymentClaim::where('business_id', $business->id)->latest('id')->limit(10)->get()
-                ->map(fn ($c) => $this->claimRow($c))->all(),
+            'claims' => (function () use ($business) {
+                $bal = (int) (\App\Models\BusinessWallet::where('business_id', $business->id)->value('balance') ?? 0);
+                $balMap = [(int) $business->id => $bal];
+
+                return \App\Models\SellerPaymentClaim::with('business')
+                    ->where('business_id', $business->id)
+                    ->latest('id')->limit(10)->get()
+                    ->map(fn ($c) => $this->claimRow($c, $balMap))->all();
+            })(),
             'customers' => $customers,
         ]);
     }
@@ -215,10 +235,11 @@ class PlatformController extends Controller
     /** Record a point-pack purchase for a seller (M19 v1: paid offline). */
     public function subscribe(Request $request, Business $business): RedirectResponse
     {
+        $this->guardSellerBusiness($business);
         $data = $request->validate([
             'package_id' => ['required', 'exists:point_packs,id'],
-            'amount' => ['nullable', 'numeric', 'min:0'],
-            'method' => ['required', 'string', 'max:40'],
+            'amount' => ['nullable', 'numeric', 'min:0', 'max:10000000'],
+            'method' => ['required', 'string', 'in:bKash,Nagad,Rocket,Bank,Bank Transfer,Cash,Manual'],
             'note' => ['nullable', 'string', 'max:200'],
         ]);
         try {
@@ -246,6 +267,7 @@ class PlatformController extends Controller
     /** The 7-day refund of a seller's first purchase (M19, once only). */
     public function refundFirstPurchase(Request $request, Business $business): RedirectResponse
     {
+        $this->guardSellerBusiness($business);
         try {
             app(\App\Services\TokenService::class)->refundFirstPurchase($business->id, $request->user()?->id);
         } catch (\DomainException $e) {
@@ -257,11 +279,16 @@ class PlatformController extends Controller
 
     // ---------- M19 purchase flow: seller payment claims ----------
 
-    private function claimRow(\App\Models\SellerPaymentClaim $c): array
+    private function claimRow(\App\Models\SellerPaymentClaim $c, ?array $walletBalances = null): array
     {
+        $bizId = (int) $c->business_id;
+        $balance = $walletBalances !== null
+            ? (int) ($walletBalances[$bizId] ?? 0)
+            : (int) (\App\Models\BusinessWallet::where('business_id', $bizId)->value('balance') ?? 0);
+
         return [
             'id' => $c->id,
-            'business_id' => (int) $c->business_id,
+            'business_id' => $bizId,
             'shop' => $c->business?->name,
             'kind' => $c->kind ?? 'pack',
             'call_minutes' => (int) ($c->call_minutes ?? 0),
@@ -277,10 +304,7 @@ class PlatformController extends Controller
             'trx_id' => $c->trx_id,
             'status' => $c->status,
             'admin_note' => $c->admin_note,
-            // The claim records what was CREDITED; the wallet may already
-            // have spent some of it — show the live balance alongside so
-            // "330 credited" and a "329" balance never look contradictory.
-            'current_balance' => (int) (\App\Models\BusinessWallet::where('business_id', $c->business_id)->value('balance') ?? 0),
+            'current_balance' => $balance,
             'seller_pending' => $c->business?->status === 'pending',
             'when' => DhakaTime::fmt($c->created_at, 'd M Y, h:i A'),
             'decided_at' => DhakaTime::fmt($c->decided_at, 'd M Y, h:i A'),
@@ -435,10 +459,16 @@ class PlatformController extends Controller
     {
         $claims = \App\Models\SellerPaymentClaim::with('business')
             ->orderByRaw("CASE WHEN status = 'pending_review' THEN 0 WHEN status = 'pending_payment' THEN 1 ELSE 2 END")
-            ->orderByDesc('id')->get();
+            ->orderByDesc('id')
+            ->limit(300)
+            ->get();
+        $bizIds = $claims->pluck('business_id')->unique()->filter()->all();
+        $walletBalances = $bizIds !== []
+            ? \App\Models\BusinessWallet::whereIn('business_id', $bizIds)->pluck('balance', 'business_id')->all()
+            : [];
 
         return Inertia::render('Platform/Claims', [
-            'claims' => $claims->map(fn ($c) => $this->claimRow($c))->all(),
+            'claims' => $claims->map(fn ($c) => $this->claimRow($c, $walletBalances))->all(),
             'counts' => [
                 'pending_review' => $claims->where('status', 'pending_review')->count(),
                 'pending_payment' => $claims->where('status', 'pending_payment')->count(),
@@ -484,9 +514,10 @@ class PlatformController extends Controller
 
     public function storePayment(Request $request, Business $business): RedirectResponse
     {
+        $this->guardSellerBusiness($business);
         $data = $request->validate([
-            'amount' => ['required', 'numeric', 'min:1'],
-            'method' => ['required', 'string', 'max:40'],
+            'amount' => ['required', 'numeric', 'min:1', 'max:10000000'],
+            'method' => ['required', 'string', 'in:bKash,Nagad,Rocket,Bank,Bank Transfer,Cash,Manual'],
             'note' => ['nullable', 'string', 'max:200'],
         ]);
         SellerPayment::create($data + ['business_id' => $business->id, 'paid_at' => now()]);
@@ -504,8 +535,9 @@ class PlatformController extends Controller
      */
     public function addPoints(Request $request, Business $business): RedirectResponse
     {
+        $this->guardSellerBusiness($business);
         $data = $request->validate([
-            'amount' => ['required', 'integer', 'min:1'],
+            'amount' => ['required', 'integer', 'min:1', 'max:1000000'],
             'note' => ['required', 'string', 'max:200'],
         ]);
         try {
@@ -526,6 +558,7 @@ class PlatformController extends Controller
     public function creditSmsWallet(Request $request, Business $business): RedirectResponse
     {
         abort_unless((bool) ($request->user()?->is_platform_admin), 403);
+        $this->guardSellerBusiness($business);
 
         $data = $request->validate([
             'amount_bdt' => ['required', 'numeric', 'min:1', 'max:1000000'],
@@ -549,6 +582,7 @@ class PlatformController extends Controller
 
     public function updateSeller(Request $request, Business $business): RedirectResponse
     {
+        $this->guardSellerBusiness($business);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'owner_name' => ['nullable', 'string', 'max:120'],
@@ -568,6 +602,7 @@ class PlatformController extends Controller
     public function resetShopData(Request $request, Business $business): RedirectResponse
     {
         abort_unless((bool) ($request->user()?->is_platform_admin), 403);
+        $this->guardSellerBusiness($business);
 
         $data = $request->validate([
             'mode' => ['required', 'string', 'in:full,selective'],

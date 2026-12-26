@@ -85,6 +85,7 @@ class User extends Authenticatable
     protected function casts(): array
     {
         return [
+            'business_id' => 'integer',
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'totp_secret' => 'encrypted',

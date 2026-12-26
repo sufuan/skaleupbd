@@ -188,9 +188,9 @@ export default function SmsOtpPanel({ ms }) {
                                 style={{
                                     padding: '12px 14px',
                                     borderRadius: 10,
-                                    border: '1px solid #E5E7EB',
-                                    background: '#F9FAFB',
-                                    color: '#374151',
+                                    border: '1px solid var(--sx-border, var(--line))',
+                                    background: 'var(--sx-muted, var(--bg2))',
+                                    color: 'var(--sx-fg, var(--ink))',
                                 }}
                             >
                                 <b>{t('Managed by Scalenow Bd')}</b>: {t('Messages are sent through Scalenow SMS and charged only from your prepaid SMS wallet balance.')}

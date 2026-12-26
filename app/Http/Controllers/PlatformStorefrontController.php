@@ -31,7 +31,12 @@ class PlatformStorefrontController extends Controller
             ->groupBy('business_id')->pluck('c', 'business_id');
         $owners = \App\Models\User::where('is_owner', true)->orderBy('id')->get(['business_id', 'name'])
             ->groupBy('business_id')->map(fn ($g) => $g->first()->name);
-        $storefronts = Storefront::with(['business:id,name', 'domains'])->latest('id')->get()->map(function ($sf) use ($productCounts, $owners) {
+        $storefronts = Storefront::with(['business:id,name', 'domains'])
+            ->withCount([
+                'orders',
+                'reports as open_reports_count' => fn ($q) => $q->where('status', 'open'),
+            ])
+            ->latest('id')->get()->map(function ($sf) use ($productCounts, $owners) {
             // The domain queue is about the domain WAITING to be added:
             // a verified second domain was invisible (and could never
             // be activated) while the primary still sat pending.
@@ -51,10 +56,10 @@ class PlatformStorefrontController extends Controller
                 'domainStatus' => $status === 'pending_dns' ? 'pending' : $status,
                 'status' => $sf->status,
                 'unpublishedReason' => $sf->unpublished_reason,
-                'orders' => $sf->orders()->count(),
+                'orders' => (int) ($sf->orders_count ?? 0),
                 'products' => (int) ($productCounts[$sf->business_id] ?? 0),
                 'createdAt' => DhakaTime::fmt($sf->created_at, 'd M Y'),
-                'openReports' => $sf->reports()->where('status', 'open')->count(),
+                'openReports' => (int) ($sf->open_reports_count ?? 0),
                 'adminNote' => $sf->admin_note,
             ];
         })->all();
@@ -82,9 +87,9 @@ class PlatformStorefrontController extends Controller
     public function takedown(Request $request, Storefront $storefront)
     {
         $this->guard($request);
-        $data = $request->validate(['note' => ['nullable', 'string', 'max:500']]);
+        $data = $request->validate(['note' => ['required', 'string', 'max:500']]);
         $storefront->status = 'taken_down';
-        $storefront->admin_note = $data['note'] ?? null;
+        $storefront->admin_note = trim($data['note']);
         $storefront->save();
         $this->svc->forgetHostCache($storefront);
 

@@ -98,7 +98,7 @@ class PlatformSettingsController extends Controller
         $data = $this->validated($request, [
             'provider' => ['sometimes', 'nullable', 'string', 'in:nishchit,amarsms'],
             'sender_id' => ['sometimes', 'nullable', 'string', 'max:60'],
-            'mode' => ['sometimes', 'nullable', 'string', 'max:30'],
+            'mode' => ['sometimes', 'nullable', 'string', 'in:demo,live'],
             'api_key' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'rate_bdt' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
             'otp_length' => ['sometimes', 'integer', 'min:4', 'max:10'],
@@ -395,30 +395,39 @@ class PlatformSettingsController extends Controller
 
         $bizId = (int) $data['business_id'];
         $t0 = microtime(true);
-        $conv = \App\Models\Conversation::firstOrCreate(
-            ['business_id' => $bizId, 'channel' => 'facebook', 'external_id' => 'admin-ai-sandbox'],
-            ['customer_name' => 'Admin AI Test', 'ai_paused' => false, 'needs_human' => false],
-        );
-        $conv->forceFill(['ai_paused' => false, 'needs_human' => false])->save();
+        $result = null;
 
-        $talker = app(\App\Services\AiTalkerService::class);
-        $brain = app(\App\Services\RuleBrainService::class);
-        $reply = $brain->handleIncoming($conv, trim($data['message']));
-        $latencyMs = (int) round((microtime(true) - $t0) * 1000);
-        $tel = $talker->lastTelemetry();
+        // Run the sandbox inside a rolled-back transaction so dry-run test
+        // messages NEVER pollute the seller's live Inbox or AI Activity tables.
+        \Illuminate\Support\Facades\DB::beginTransaction();
+        try {
+            $conv = \App\Models\Conversation::firstOrCreate(
+                ['business_id' => $bizId, 'channel' => 'facebook', 'external_id' => 'admin-ai-sandbox'],
+                ['customer_name' => 'Admin AI Test', 'ai_paused' => false, 'needs_human' => false],
+            );
+            $conv->forceFill(['ai_paused' => false, 'needs_human' => false])->save();
 
-        $result = [
-            'ok' => true,
-            'reply' => $reply?->body,
-            'status' => $reply?->status ?? 'no_reply',
-            'needs_human' => (bool) $conv->fresh()->needs_human,
-            'rule' => $reply?->ai_rule_id ? \App\Models\AiRule::find($reply->ai_rule_id)?->name : null,
-            'model' => $tel['model'] ?? ($reply ? 'Rule Brain Template' : null),
-            'fallback_used' => (bool) ($tel['fallback_used'] ?? false),
-            'tokens' => (int) ($tel['tokens'] ?? 0),
-            'cost_bdt' => (float) ($tel['cost_bdt'] ?? 0),
-            'latency_ms' => $tel['latency_ms'] ?? $latencyMs,
-        ];
+            $talker = app(\App\Services\AiTalkerService::class);
+            $brain = app(\App\Services\RuleBrainService::class);
+            $reply = $brain->handleIncoming($conv, trim($data['message']));
+            $latencyMs = (int) round((microtime(true) - $t0) * 1000);
+            $tel = $talker->lastTelemetry();
+
+            $result = [
+                'ok' => true,
+                'reply' => $reply?->body,
+                'status' => $reply?->status ?? 'no_reply',
+                'needs_human' => (bool) $conv->fresh()->needs_human,
+                'rule' => $reply?->ai_rule_id ? \App\Models\AiRule::find($reply->ai_rule_id)?->name : null,
+                'model' => $tel['model'] ?? ($reply ? 'Rule Brain Template' : null),
+                'fallback_used' => (bool) ($tel['fallback_used'] ?? false),
+                'tokens' => (int) ($tel['tokens'] ?? 0),
+                'cost_bdt' => (float) ($tel['cost_bdt'] ?? 0),
+                'latency_ms' => $tel['latency_ms'] ?? $latencyMs,
+            ];
+        } finally {
+            \Illuminate\Support\Facades\DB::rollBack();
+        }
 
         if ($request->expectsJson() && ! $request->header('X-Inertia')) {
             return response()->json($result);

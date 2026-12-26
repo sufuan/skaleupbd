@@ -242,11 +242,20 @@ class PlatformHomeService
         $monthIncome = (float) $this->packagePayments()->whereIn('business_id', $sellerIds)->whereBetween('paid_at', [$monthStart, $monthEnd])->sum('amount');
         [$todayFrom, $todayTo] = DhakaTime::dayBoundsUtc(DhakaTime::today());
 
+        $packCounts = $sellerIds !== []
+            ? BusinessWallet::whereIn('business_id', $sellerIds)
+                ->whereNotNull('pack_id')
+                ->selectRaw('pack_id, COUNT(*) as cnt')
+                ->groupBy('pack_id')
+                ->pluck('cnt', 'pack_id')
+            : collect();
+
         return [
             'stats' => [
                 'sellers' => $sellers->count(),
                 'active' => $bucket('active')->count(),
                 'expired' => $bucket('expired')->count(),
+                'suspended' => $bucket('suspended')->count(),
                 'income_total' => (float) $this->packagePayments()->whereIn('business_id', $sellerIds)->sum('amount'),
                 'income_month' => $monthIncome,
                 'expiring_soon' => $expiring->count(),
@@ -266,7 +275,7 @@ class PlatformHomeService
             'expiring' => $expiring->all(),
             'packages' => PointPack::where('is_active', true)->orderBy('sort')->get()->map(fn ($p) => [
                 'name' => $p->name, 'price' => (float) $p->price_bdt,
-                'sellers' => BusinessWallet::whereIn('business_id', $sellerIds)->where('pack_id', $p->id)->count(),
+                'sellers' => (int) ($packCounts[$p->id] ?? 0),
             ])->all(),
         ];
     }

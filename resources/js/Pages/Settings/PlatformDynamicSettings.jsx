@@ -1,4 +1,4 @@
-import { Link, useForm } from '@inertiajs/react';
+import { Link, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useMemo, useState } from 'react';
 import {
     AlertTriangle,
@@ -65,6 +65,7 @@ export function PlatformControlOverview({
     totpEnabled,
     onGo,
 }) {
+    const crossPanelAllowed = Boolean(usePage().props.crossPanelAllowed);
     const dyn = platformDynamic || DEFAULT_PLATFORM_DYNAMIC;
     const packs = packagesData?.packs || [];
     const activePacks = packs.filter((p) => p.active);
@@ -161,30 +162,32 @@ export function PlatformControlOverview({
                     </div>
                 </button>
 
-                <button type="button" className="setx-group" onClick={() => onGo('api', 'channels')}>
+                <button type="button" className="setx-group" onClick={() => onGo('home', 'branding')}>
                     <div className="setx-group-ic"><MessageSquare size={17} aria-hidden="true" /></div>
-                    <h3>{t('Meta App & Platform Security')}</h3>
-                    <p>{t('Global Facebook/WhatsApp/Instagram webhook app, AI model keys and platform-wide 2FA.')}</p>
+                    <h3>{t('Platform Security & 2FA')}</h3>
+                    <p>{t('Control platform-wide Two-Factor Login (TOTP), site branding, and registration access.')}</p>
                     <div className="setx-summary">
                         App ID: {channels?.app_id || t('Not set')} · 2FA: {totpEnabled ? t('On') : t('Off')}
                     </div>
                 </button>
             </div>
 
-            <div className="card setx-card">
-                <div className="conn-row" style={{ borderBottom: 'none', padding: 0 }}>
-                    <div style={{ flex: 1 }}>
-                        <div className="b">{t('Manage a seller shop as owner (View-as)')}</div>
-                        <div className="sm mut">
-                            {t('To inspect or edit any seller\'s couriers, business profile, templates or AI rules with full permission, open All Sellers and click View shop.')}
+            {crossPanelAllowed && (
+                <div className="card setx-card">
+                    <div className="conn-row" style={{ borderBottom: 'none', padding: 0 }}>
+                        <div style={{ flex: 1 }}>
+                            <div className="b">{t('Manage a seller shop as owner (View-as)')}</div>
+                            <div className="sm mut">
+                                {t('To inspect or edit any seller\'s couriers, business profile, templates or AI rules with full permission, open All Sellers and click View shop.')}
+                            </div>
                         </div>
+                        <Link className="btn pri" href="/admin/sellers">
+                            <span>{t('Open All Sellers')}</span>
+                            <ArrowUpRight size={14} aria-hidden="true" />
+                        </Link>
                     </div>
-                    <Link className="btn pri" href="/admin/sellers">
-                        <span>{t('Open All Sellers')}</span>
-                        <ArrowUpRight size={14} aria-hidden="true" />
-                    </Link>
                 </div>
-            </div>
+            )}
         </div>
     );
 }

@@ -15,6 +15,7 @@ class Role extends Model
     protected function casts(): array
     {
         return [
+            'business_id' => 'integer',
             'permissions' => 'array',
         ];
     }

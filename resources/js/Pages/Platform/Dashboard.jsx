@@ -19,12 +19,15 @@ import { EmptyState, PageHeader, Skeleton } from '@/Components/UI/DesignSystem';
 import { t } from '@/lib/i18n';
 import { tk, toLocaleDigits } from '@/lib/money';
 
-const PKG_COLORS = ['#411550', '#7C3AED', '#2563EB', '#12805C', '#D97706', '#0891B2'];
+const PKG_COLORS = ['#7C3AED', '#2563EB', '#12805C', '#D97706', '#0891B2', '#D12053'];
 const METHOD_COLORS = {
     bKash: '#D12053',
     Nagad: '#EA580C',
     'Bank Transfer': '#2563EB',
+    Bank: '#2563EB',
     Rocket: '#7C3AED',
+    Cash: '#12805C',
+    Manual: '#0891B2',
 };
 
 function fmtNum(val) {
@@ -228,9 +231,10 @@ export default function SellerDashboard({
     const maxPkgSellers = Math.max(1, ...safePackages.map((p) => Number(p.sellers || 0)));
     const maxTopRevenue = Math.max(1, ...safeTopSellers.map((s) => Number(s.revenue || 0)));
 
+    const suspendedCount = Number(safeStats.suspended || 0);
     const otherSellersCount = Math.max(
         0,
-        safeStats.sellers - safeStats.active - safeStats.expired - safeStats.pending_approvals,
+        safeStats.sellers - safeStats.active - safeStats.expired - safeStats.pending_approvals - suspendedCount,
     );
 
     const statusBreakdown = useMemo(() => {
@@ -239,11 +243,14 @@ export default function SellerDashboard({
             { key: 'pending', label: t('Pending verification'), count: safeStats.pending_approvals, color: 'var(--warn)' },
             { key: 'expired', label: t('Expired'), count: safeStats.expired, color: 'var(--bad)' },
         ];
+        if (suspendedCount > 0) {
+            list.push({ key: 'suspended', label: t('Suspended'), count: suspendedCount, color: '#991b1b' });
+        }
         if (otherSellersCount > 0) {
             list.push({ key: 'other', label: t('No package'), count: otherSellersCount, color: 'var(--mut2)' });
         }
         return list;
-    }, [safeStats.active, safeStats.pending_approvals, safeStats.expired, otherSellersCount]);
+    }, [safeStats.active, safeStats.pending_approvals, safeStats.expired, suspendedCount, otherSellersCount]);
 
     const attentionCount = safeStats.pending_approvals + safeStats.expiring_soon + safeStats.expired;
     const isZeroPlatform =
@@ -379,7 +386,7 @@ export default function SellerDashboard({
                                 </a>
 
                                 <Link
-                                    href="/admin/sellers"
+                                    href="/admin/sellers?approval=expired"
                                     className={`padm-attn-item ${safeStats.expired > 0 ? 'bad' : 'ok'}`}
                                 >
                                     <div className="padm-attn-ic" aria-hidden="true">
@@ -462,7 +469,7 @@ export default function SellerDashboard({
                         </div>
                     </Link>
 
-                    <Link href="/admin/sellers" className="padm-kpi padm-kpi-link">
+                    <a href="#expiring-packages" className="padm-kpi padm-kpi-link">
                         <div className="padm-kpi-top">
                             <span className="padm-kpi-lbl">{t('Expiring soon')}</span>
                             <ArrowUpRight size={16} strokeWidth={1.9} className="padm-kpi-go" aria-hidden="true" />
@@ -477,7 +484,7 @@ export default function SellerDashboard({
                             <span aria-hidden="true">·</span>
                             <span>{t('Review sellers')}</span>
                         </div>
-                    </Link>
+                    </a>
                 </section>
 
                 {/* Secondary 4-Metric Platform Pulse Strip */}

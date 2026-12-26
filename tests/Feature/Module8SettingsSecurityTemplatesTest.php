@@ -65,43 +65,30 @@ class Module8SettingsSecurityTemplatesTest extends TestCase
         [, $seller] = $this->seedShop('Sidebar Shop', 'sidebar-m8@test.local');
         $admin = $this->seedPlatformAdmin();
 
-        $findSettingsChildren = function (array $menu): array {
+        $findSettingsItems = function (array $menu): array {
+            $items = [];
             foreach ($menu['sections'] ?? [] as $sec) {
                 foreach ($sec['items'] ?? [] as $item) {
                     if (! empty($item['settings'])) {
-                        return array_column($item['children'] ?? [], 'label');
+                        $items[] = $item;
                     }
                 }
             }
 
-            return [];
+            return $items;
         };
 
-        $adminLabels = $findSettingsChildren(RouteRegistry::menuFor($admin));
-        $this->assertContains('Platform Control Studio', $adminLabels);
-        $this->assertContains('Seller Packages & Pricing', $adminLabels);
-        $this->assertContains('Seller Menu Access', $adminLabels);
-        $this->assertContains('AI Integration', $adminLabels);
-        $this->assertContains('Meta Webhook & Channels', $adminLabels);
-        $this->assertContains('Platform Payment Gateway', $adminLabels);
-        $this->assertContains('Service Rates & Quotas', $adminLabels);
-        $this->assertNotContains('API Connection', $adminLabels);
-        $this->assertNotContains('Security & Records', $adminLabels);
-        $this->assertNotContains('Features & Menu', $adminLabels);
+        // Both Admin and Seller main sidebars render Settings as a single direct link
+        // into Settings Studio (no legacy expandable accordion dropdown children).
+        $adminSettings = $findSettingsItems(RouteRegistry::menuFor($admin));
+        $this->assertCount(1, $adminSettings);
+        $this->assertSame('/settings', $adminSettings[0]['href']);
+        $this->assertSame([], $adminSettings[0]['children'] ?? []);
 
-        $sellerLabels = $findSettingsChildren(RouteRegistry::menuFor($seller));
-        $this->assertContains('Settings Dashboard', $sellerLabels);
-        $this->assertContains('Connect Accounts', $sellerLabels);
-        $this->assertContains('Payment Gateway', $sellerLabels);
-        $this->assertContains('PBX & Auto Call', $sellerLabels);
-        $this->assertContains('Business & Merchant', $sellerLabels);
-        $this->assertContains('AI & Auto Reply', $sellerLabels);
-        $this->assertContains('Templates', $sellerLabels);
-        $this->assertContains('Staff & Roles', $sellerLabels);
-        $this->assertNotContains('Merchant Profile', $sellerLabels);
-        $this->assertNotContains('Business Settings', $sellerLabels);
-        $this->assertNotContains('Calls & Orders', $sellerLabels);
-        $this->assertNotContains('Security & Records', $sellerLabels);
+        $sellerSettings = $findSettingsItems(RouteRegistry::menuFor($seller));
+        $this->assertCount(1, $sellerSettings);
+        $this->assertSame('/settings', $sellerSettings[0]['href']);
+        $this->assertSame([], $sellerSettings[0]['children'] ?? []);
     }
 
     public function test_seller_settings_crud_and_admin_route_protection(): void

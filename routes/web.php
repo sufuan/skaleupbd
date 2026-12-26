@@ -630,21 +630,21 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/admin/sellers', [\App\Http\Controllers\PlatformController::class, 'sellers'])->name('platform.sellers');
     Route::get('/admin/sellers/{business}', [\App\Http\Controllers\PlatformController::class, 'sellerShow'])->name('platform.seller');
     Route::patch('/admin/sellers/{business}', [\App\Http\Controllers\PlatformController::class, 'updateSeller'])->name('platform.seller.update');
-    Route::post('/admin/sellers/{business}/subscribe', [\App\Http\Controllers\PlatformController::class, 'subscribe'])->name('platform.seller.subscribe');
-    Route::post('/admin/sellers/{business}/refund-first-purchase', [\App\Http\Controllers\PlatformController::class, 'refundFirstPurchase'])->name('platform.seller.refund');
-    Route::post('/admin/sellers/{business}/payments', [\App\Http\Controllers\PlatformController::class, 'storePayment'])->name('platform.seller.payment');
-    Route::post('/admin/sellers/{business}/points', [\App\Http\Controllers\PlatformController::class, 'addPoints'])->name('platform.seller.points');
+    Route::post('/admin/sellers/{business}/subscribe', [\App\Http\Controllers\PlatformController::class, 'subscribe'])->middleware('throttle:30,1')->name('platform.seller.subscribe');
+    Route::post('/admin/sellers/{business}/refund-first-purchase', [\App\Http\Controllers\PlatformController::class, 'refundFirstPurchase'])->middleware('throttle:20,1')->name('platform.seller.refund');
+    Route::post('/admin/sellers/{business}/payments', [\App\Http\Controllers\PlatformController::class, 'storePayment'])->middleware('throttle:30,1')->name('platform.seller.payment');
+    Route::post('/admin/sellers/{business}/points', [\App\Http\Controllers\PlatformController::class, 'addPoints'])->middleware('throttle:30,1')->name('platform.seller.points');
     Route::post('/admin/sellers/{business}/sms-credit', [\App\Http\Controllers\PlatformController::class, 'creditSmsWallet'])->middleware('throttle:30,1')->name('platform.seller.smsCredit');
-    Route::post('/admin/sellers/{business}/view', [\App\Http\Controllers\ViewAsController::class, 'enter'])->name('platform.viewAs.enter');
+    Route::post('/admin/sellers/{business}/view', [\App\Http\Controllers\ViewAsController::class, 'enter'])->middleware('throttle:30,1')->name('platform.viewAs.enter');
     Route::post('/admin/view-as/exit', [\App\Http\Controllers\ViewAsController::class, 'exit'])->name('platform.viewAs.exit');
-    Route::post('/admin/sellers/{business}/approve', [\App\Http\Controllers\PlatformController::class, 'approveSeller'])->name('platform.seller.approve');
-    Route::post('/admin/sellers/{business}/reject', [\App\Http\Controllers\PlatformController::class, 'rejectSeller'])->name('platform.seller.reject');
-    Route::post('/admin/sellers/{business}/reset-data', [\App\Http\Controllers\PlatformController::class, 'resetShopData'])->name('platform.seller.resetData');
+    Route::post('/admin/sellers/{business}/approve', [\App\Http\Controllers\PlatformController::class, 'approveSeller'])->middleware('throttle:30,1')->name('platform.seller.approve');
+    Route::post('/admin/sellers/{business}/reject', [\App\Http\Controllers\PlatformController::class, 'rejectSeller'])->middleware('throttle:30,1')->name('platform.seller.reject');
+    Route::post('/admin/sellers/{business}/reset-data', [\App\Http\Controllers\PlatformController::class, 'resetShopData'])->middleware('throttle:10,1')->name('platform.seller.resetData');
     Route::get('/admin/packages', [\App\Http\Controllers\PlatformController::class, 'packages'])->name('platform.packages');
     Route::get('/admin/audit-log', [\App\Http\Controllers\PlatformController::class, 'auditLog'])->name('platform.auditLog');
     Route::get('/admin/claims', [\App\Http\Controllers\PlatformController::class, 'claims'])->name('platform.claims');
-    Route::post('/admin/claims/{claim}/approve', [\App\Http\Controllers\PlatformController::class, 'approveClaim'])->name('platform.claims.approve');
-    Route::post('/admin/claims/{claim}/reject', [\App\Http\Controllers\PlatformController::class, 'rejectClaim'])->name('platform.claims.reject');
+    Route::post('/admin/claims/{claim}/approve', [\App\Http\Controllers\PlatformController::class, 'approveClaim'])->middleware('throttle:30,1')->name('platform.claims.approve');
+    Route::post('/admin/claims/{claim}/reject', [\App\Http\Controllers\PlatformController::class, 'rejectClaim'])->middleware('throttle:30,1')->name('platform.claims.reject');
     // Call Center ADMIN (platform only, prototype call-center-admin.html)
     Route::get('/admin/call-center', [\App\Http\Controllers\CallCenterAdminController::class, 'overview'])->name('platform.callCenter.overview');
     Route::get('/admin/call-center/approvals', [\App\Http\Controllers\CallCenterAdminController::class, 'approvals'])->name('platform.callCenter.approvals');
@@ -836,10 +836,10 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
 
     // M18 Storefront — platform admin
     Route::get('/admin/storefronts', [\App\Http\Controllers\PlatformStorefrontController::class, 'index'])->name('platform.storefronts');
-    Route::post('/admin/storefronts/{storefront}/takedown', [\App\Http\Controllers\PlatformStorefrontController::class, 'takedown'])->name('platform.storefronts.takedown');
-    Route::post('/admin/storefronts/{storefront}/restore', [\App\Http\Controllers\PlatformStorefrontController::class, 'restore'])->name('platform.storefronts.restore');
-    Route::post('/admin/storefronts/{storefront}/domain-added', [\App\Http\Controllers\PlatformStorefrontController::class, 'markDomainAdded'])->name('platform.storefronts.domainAdded');
-    Route::post('/admin/storefronts/reports/{report}/resolve', [\App\Http\Controllers\PlatformStorefrontController::class, 'resolveReport'])->name('platform.storefronts.reports.resolve');
+    Route::post('/admin/storefronts/{storefront}/takedown', [\App\Http\Controllers\PlatformStorefrontController::class, 'takedown'])->middleware('throttle:20,1')->name('platform.storefronts.takedown');
+    Route::post('/admin/storefronts/{storefront}/restore', [\App\Http\Controllers\PlatformStorefrontController::class, 'restore'])->middleware('throttle:20,1')->name('platform.storefronts.restore');
+    Route::post('/admin/storefronts/{storefront}/domain-added', [\App\Http\Controllers\PlatformStorefrontController::class, 'markDomainAdded'])->middleware('throttle:30,1')->name('platform.storefronts.domainAdded');
+    Route::post('/admin/storefronts/reports/{report}/resolve', [\App\Http\Controllers\PlatformStorefrontController::class, 'resolveReport'])->middleware('throttle:30,1')->name('platform.storefronts.reports.resolve');
 
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.readAll');
     Route::post('/notifications/{notification}/read', [NotificationController::class, 'markRead'])->name('notifications.read');

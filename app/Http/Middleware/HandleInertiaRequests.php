@@ -148,8 +148,11 @@ class HandleInertiaRequests extends Middleware
                     }
 
                     $bizId = $contextBiz ?: ($viewState['business_id'] ?? $u?->business_id);
-                    if ($bizId && Schema::hasTable('settings')) {
-                        $hidden = (array) app(\App\Services\SettingsService::class)->get('business.'.$bizId.'.hidden_menus', []);
+                    if ($bizId && ! $u?->is_platform_admin && Schema::hasTable('settings')) {
+                        $hidden = array_values(array_diff(
+                            (array) app(\App\Services\SettingsService::class)->get('business.'.$bizId.'.hidden_menus', []),
+                            ['Dashboard', 'Settings']
+                        ));
                         if ($hidden) {
                             $nav['sections'] = collect($nav['sections'] ?? [])->map(function ($sec) use ($hidden) {
                                 $sec['items'] = collect($sec['items'] ?? [])->reject(fn ($i) => in_array($i['label'] ?? '', $hidden, true))->values()->all();
@@ -198,6 +201,7 @@ class HandleInertiaRequests extends Middleware
             // null unless SIMULATION_MODE=true and signed in, so the
             // production browser never loads the toolbar.
             'simulation' => \App\Support\Simulation::prop($request),
+            'crossPanelAllowed' => \App\Support\ShopContext::crossPanelAllowed(),
             'locale' => $locale,
             'platformBranding' => (function () {
                 $b = app(\App\Services\PlatformDynamicSettings::class)->section('branding');

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Lock, RotateCcw } from 'lucide-react';
 import { t } from '@/lib/i18n';
 
@@ -27,6 +27,13 @@ export default function SmartSecretInput({
     const [editing, setEditing] = useState(!saved);
     const [revealed, setRevealed] = useState(false);
 
+    useEffect(() => {
+        if (saved && String(value || '') === '') {
+            setEditing(false);
+            setRevealed(false);
+        }
+    }, [saved, value]);
+
     const showingMask = Boolean(saved) && !editing && String(value || '') === '';
     const maskedDisplay = last4 ? `••••••••${String(last4).slice(-4)}` : '••••••••••••';
 
@@ -45,7 +52,18 @@ export default function SmartSecretInput({
     if (showingMask) {
         return (
             <div className="sx-secret-wrap" style={style}>
-                <div className="sx-secret-mask" tabIndex={disabled ? -1 : 0} onClick={startReplace}>
+                <div
+                    className="sx-secret-mask"
+                    role="button"
+                    tabIndex={disabled ? -1 : 0}
+                    onClick={startReplace}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            startReplace();
+                        }
+                    }}
+                >
                     <Lock size={13} className="sx-secret-ic" aria-hidden="true" />
                     <span className="sx-secret-dots">{maskedDisplay}</span>
                     <span className="sx-secret-saved">{t('Saved')}</span>
