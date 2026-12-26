@@ -279,7 +279,14 @@ export async function pollPendingIncoming() {
     }
     pendingPollBusy = true;
     try {
-        const { ok, body } = await api('/call-center/incoming/pending');
+        const { ok, status, body } = await api('/call-center/incoming/pending');
+        if (status === 401 || status === 403) {
+            if (pendingPollTimer) {
+                clearInterval(pendingPollTimer);
+                pendingPollTimer = null;
+            }
+            return;
+        }
         if (!ok || session) return;
         const call = body?.call || null;
         if (call) {
@@ -313,17 +320,22 @@ function startPendingPoll() {
  *  a failed init is never cached, so the next call retries. */
 export function ensurePhone() {
     hookWake();
-    startPendingPoll();
     if (initPromise) return initPromise;
     initPromise = (async () => {
         try {
-            const { ok, body } = await api('/call-center/phone-config');
+            const { ok, status, body } = await api('/call-center/phone-config');
+            if (status === 401 || status === 403) {
+                setState({ ready: false });
+                initPromise = null;
+                return false;
+            }
             if (!ok || !body?.enabled || !body.config) {
                 setState({ ready: false });
                 initPromise = null;
                 scheduleReconnect();
                 return false;
             }
+            startPendingPoll();
             config = body.config;
             const socket = new JsSIP.WebSocketInterface(config.wss_url);
             const myUa = new JsSIP.UA({

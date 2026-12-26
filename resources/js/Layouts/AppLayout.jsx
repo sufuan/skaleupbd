@@ -1073,7 +1073,7 @@ export default function AppLayout({ children }) {
             {searchOpen && <SearchModal close={() => setSearchOpen(false)} index={searchIndex} />}
             {askOpen && <AskDrawer close={() => setAskOpen(false)} />}
             <ConfirmHost />
-            {!firstTimeLocked && !current.startsWith('/call-center') && <PhoneHost />}
+            {!firstTimeLocked && !current.startsWith('/call-center') && navGroups.some((g) => (g.items || []).some((it) => String(it?.href || '').startsWith('/call-center'))) && <PhoneHost />}
             {bookingDone && (
                 <div className="overlay ord-booking-overlay" role="presentation">
                     <div
