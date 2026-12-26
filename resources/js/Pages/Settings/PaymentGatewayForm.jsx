@@ -71,8 +71,7 @@ export default function PaymentGatewayForm({ title, subtitle, data, action, save
     };
 
     const activeMfs = MFS_PROVIDERS.filter((p) => form.data[p.enKey] && String(form.data[p.numKey] || '').trim() !== '');
-    const activeOnlineCount = (form.data.ssl_enabled ? 1 : 0) + (form.data.shurjo_enabled ? 1 : 0);
-    const totalActive = activeMfs.length + activeOnlineCount;
+    const totalActive = activeMfs.length;
 
     return (
         <form onSubmit={submit} className="sx-stack">
@@ -145,98 +144,10 @@ export default function PaymentGatewayForm({ title, subtitle, data, action, save
                     })}
                 </div>
 
-                {/* Section 2: Automated Online Gateways */}
-                <div className="sx-section-label" style={{ marginTop: 22 }}>
-                    <ShieldCheck size={14} aria-hidden="true" />
-                    <span>{t('Automated Online Payment Gateways')}</span>
-                </div>
-
-                <div className="sx-grid-2">
-                    {/* SSLCommerz */}
-                    <div className={`sx-subcard ${form.data.ssl_enabled ? 'is-active' : ''}`}>
-                        <div className="sx-subcard-top">
-                            <div>
-                                <div className="sx-subcard-title">SSLCommerz</div>
-                                <div className="sx-subcard-meta">{t('Cards, MFS & Net Banking checkout')}</div>
-                            </div>
-                            <button
-                                type="button"
-                                role="switch"
-                                aria-checked={form.data.ssl_enabled}
-                                aria-label="SSLCommerz Enabled"
-                                className={`switch ${form.data.ssl_enabled ? 'on' : ''}`}
-                                onClick={() => form.setData('ssl_enabled', !form.data.ssl_enabled)}
-                            />
-                        </div>
-                        <div className="sx-grid-2" style={{ marginTop: 12 }}>
-                            <div className="frow" style={{ marginBottom: 0 }}>
-                                <label className="fl">{t('Store ID')}</label>
-                                <input
-                                    className="inp"
-                                    placeholder="e.g. myshop_live"
-                                    value={form.data.ssl_store_id}
-                                    onChange={(e) => form.setData('ssl_store_id', e.target.value)}
-                                />
-                            </div>
-                            <div className="frow" style={{ marginBottom: 0 }}>
-                                <label className="fl">{t('Store Password')}</label>
-                                <input
-                                    className="inp"
-                                    type="password"
-                                    autoComplete="new-password"
-                                    placeholder={data?.ssl_password_set ? t('Saved - leave blank to keep') : t('Enter store password')}
-                                    value={form.data.ssl_password}
-                                    onChange={(e) => form.setData('ssl_password', e.target.value)}
-                                />
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* ShurjoPay */}
-                    <div className={`sx-subcard ${form.data.shurjo_enabled ? 'is-active' : ''}`}>
-                        <div className="sx-subcard-top">
-                            <div>
-                                <div className="sx-subcard-title">ShurjoPay</div>
-                                <div className="sx-subcard-meta">{t('Local payment gateway integration')}</div>
-                            </div>
-                            <button
-                                type="button"
-                                role="switch"
-                                aria-checked={form.data.shurjo_enabled}
-                                aria-label="ShurjoPay Enabled"
-                                className={`switch ${form.data.shurjo_enabled ? 'on' : ''}`}
-                                onClick={() => form.setData('shurjo_enabled', !form.data.shurjo_enabled)}
-                            />
-                        </div>
-                        <div className="sx-grid-2" style={{ marginTop: 12 }}>
-                            <div className="frow" style={{ marginBottom: 0 }}>
-                                <label className="fl">{t('Merchant Username')}</label>
-                                <input
-                                    className="inp"
-                                    placeholder="e.g. sp_merchant"
-                                    value={form.data.shurjo_username}
-                                    onChange={(e) => form.setData('shurjo_username', e.target.value)}
-                                />
-                            </div>
-                            <div className="frow" style={{ marginBottom: 0 }}>
-                                <label className="fl">{t('Merchant Password')}</label>
-                                <input
-                                    className="inp"
-                                    type="password"
-                                    autoComplete="new-password"
-                                    placeholder={data?.shurjo_password_set ? t('Saved - leave blank to keep') : t('Enter password')}
-                                    value={form.data.shurjo_password}
-                                    onChange={(e) => form.setData('shurjo_password', e.target.value)}
-                                />
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Section 3: Instructions + Live Payer Preview */}
+                {/* Section 2: Instructions + Live Manual Payment Preview */}
                 <div className="sx-grid-2" style={{ marginTop: 20 }}>
                     <div className="frow" style={{ marginBottom: 0 }}>
-                        <label className="fl">{t('Payment instructions (shown to the payer)')}</label>
+                        <label className="fl">{t('Payment instructions (shown to sellers on manual top-up)')}</label>
                         <textarea
                             className="inp"
                             rows={3}
@@ -244,19 +155,15 @@ export default function PaymentGatewayForm({ title, subtitle, data, action, save
                             value={form.data.instructions}
                             onChange={(e) => form.setData('instructions', e.target.value)}
                         />
-                        <div className="sm mut" style={{ marginTop: 6 }}>
-                            <Lock size={11} style={{ display: 'inline', verticalAlign: '-1px', marginRight: 4 }} aria-hidden="true" />
-                            {t('Gateway passwords are stored encrypted and never displayed in plain text.')}
-                        </div>
                     </div>
 
                     <div className="sx-preview-box">
                         <div className="sx-preview-head">
                             <Eye size={13} aria-hidden="true" />
-                            <span>{t('Live Checkout Preview')}</span>
+                            <span>{t('Live Manual Payment Preview')}</span>
                         </div>
-                        {activeMfs.length === 0 && activeOnlineCount === 0 ? (
-                            <div className="sm mut">{t('Enable at least one method above to preview how payers see your numbers.')}</div>
+                        {activeMfs.length === 0 ? (
+                            <div className="sm mut">{t('Enable at least one method above to preview how sellers see your numbers.')}</div>
                         ) : (
                             <div className="sx-preview-list">
                                 {activeMfs.map((p) => (
@@ -265,18 +172,6 @@ export default function PaymentGatewayForm({ title, subtitle, data, action, save
                                         <span className="sn-num" style={{ fontWeight: 600 }}>{form.data[p.numKey]}</span>
                                     </div>
                                 ))}
-                                {form.data.ssl_enabled && (
-                                    <div className="sx-preview-row">
-                                        <span style={{ fontWeight: 600 }}>SSLCommerz</span>
-                                        <span className="sx-pill is-ok">{t('Online Pay')}</span>
-                                    </div>
-                                )}
-                                {form.data.shurjo_enabled && (
-                                    <div className="sx-preview-row">
-                                        <span style={{ fontWeight: 600 }}>ShurjoPay</span>
-                                        <span className="sx-pill is-ok">{t('Online Pay')}</span>
-                                    </div>
-                                )}
                                 {form.data.instructions?.trim() && (
                                     <div className="sx-preview-note">{form.data.instructions.trim()}</div>
                                 )}
@@ -287,11 +182,11 @@ export default function PaymentGatewayForm({ title, subtitle, data, action, save
 
                 <div className="setx-save">
                     <span className="sm mut">
-                        {t('Changes apply immediately on checkout and billing screens.')}
+                        {t('Changes apply immediately on seller manual top-up and points request screens.')}
                     </span>
                     <span className="spacer" />
                     <button type="submit" className="btn pri" disabled={form.processing}>
-                        {form.processing ? t('Saving...') : (saveLabel || t('Save payment gateway'))}
+                        {form.processing ? t('Saving...') : (saveLabel || t('Save payment numbers'))}
                     </button>
                 </div>
             </div>

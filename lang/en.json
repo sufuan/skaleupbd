@@ -5657,5 +5657,15 @@
   "Platform cache cleared": "Platform cache cleared",
   "TikTok integration is not enabled for your shop yet. Contact support or Platform Admin to activate TikTok messaging.": "TikTok integration is not enabled for your shop yet. Contact support or Platform Admin to activate TikTok messaging.",
   "This module is disabled for your shop.": "This module is disabled for your shop.",
-  "Cross-panel seller access is disabled in production mode.": "Cross-panel seller access is disabled in production mode."
+  "Cross-panel seller access is disabled in production mode.": "Cross-panel seller access is disabled in production mode.",
+  "Platform Payment Numbers": "Platform Payment Numbers",
+  "Platform Manual Payment Numbers (Scalenow Bd)": "Platform Manual Payment Numbers (Scalenow Bd)",
+  "bKash, Nagad & Rocket numbers for manual top-up": "bKash, Nagad & Rocket numbers for manual top-up",
+  "Finance & Daily Closing": "Finance & Daily Closing",
+  "Send the amount manually to the number above and submit your TrxID on the right. Platform Admin will review and approve your request so the balance is credited to your account.": "Send the amount manually to the number above and submit your TrxID on the right. Platform Admin will review and approve your request so the balance is credited to your account.",
+  "Live Manual Payment Preview": "Live Manual Payment Preview",
+  "Payment instructions (shown to sellers on manual top-up)": "Payment instructions (shown to sellers on manual top-up)",
+  "Enable at least one method above to preview how sellers see your numbers.": "Enable at least one method above to preview how sellers see your numbers.",
+  "Changes apply immediately on seller manual top-up and points request screens.": "Changes apply immediately on seller manual top-up and points request screens.",
+  "Save payment numbers": "Save payment numbers"
 }

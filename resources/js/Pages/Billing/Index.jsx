@@ -285,18 +285,8 @@ function PendingClaimCard({ claim, paymentInstructions, platformPayment }) {
                         </div>
                     ) : null}
 
-                    <div className="rounded-xl border border-primary/20 bg-secondary/40 p-3.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="text-xs text-muted-foreground">
-                            {(platformPayment && platformPayment.length > 0) || paymentInstructions
-                                ? t('Or pay directly via bKash checkout simulation.')
-                                : t('Continue to bKash payment.')}
-                        </div>
-                        <Button asChild size="sm" className="shrink-0">
-                            <Link href={`/billing/pay/${claim.id}`}>
-                                <span>{t('Pay Now with bKash')}</span>
-                                <ArrowRight className="h-3.5 w-3.5" />
-                            </Link>
-                        </Button>
+                    <div className="rounded-xl border border-primary/20 bg-secondary/40 p-3.5 text-xs text-muted-foreground leading-relaxed">
+                        {t('Send the amount manually to the number above and submit your TrxID on the right. Platform Admin will review and approve your request so the balance is credited to your account.')}
                     </div>
                 </div>
 

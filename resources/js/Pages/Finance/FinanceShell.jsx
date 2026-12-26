@@ -249,7 +249,7 @@ export default function FinanceShell({
                         {canSee && onPrecisionChange && (
                             <PrecisionToggle mode={precision} onChange={onPrecisionChange} />
                         )}
-                        <ModuleSettingsShortcut href="/settings?group=gateway" label={t('Finance Settings')} className="sn-btn" />
+                        <ModuleSettingsShortcut href="/settings?group=business&tab=finance" label={t('Finance Settings')} className="sn-btn" />
                         {actions}
                     </div>
                 </header>

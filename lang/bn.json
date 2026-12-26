@@ -6309,5 +6309,15 @@
   "Platform cache cleared": "প্ল্যাটফর্ম ক্যাশ ক্লিয়ার করা হয়েছে",
   "TikTok integration is not enabled for your shop yet. Contact support or Platform Admin to activate TikTok messaging.": "আপনার শপের জন্য এখনো TikTok ইন্টিগ্রেশন চালু করা হয়নি। চালু করতে সাপোর্ট বা প্ল্যাটফর্ম অ্যাডমিনের সাথে যোগাযোগ করুন।",
   "This module is disabled for your shop.": "আপনার শপের জন্য এই মডিউলটি বন্ধ রাখা হয়েছে।",
-  "Cross-panel seller access is disabled in production mode.": "প্রোডাকশন মোডে ক্রস-প্যানেল সেলার অ্যাক্সেস বন্ধ আছে।"
+  "Cross-panel seller access is disabled in production mode.": "প্রোডাকশন মোডে ক্রস-প্যানেল সেলার অ্যাক্সেস বন্ধ আছে।",
+  "Platform Payment Numbers": "প্ল্যাটফর্ম পেমেন্ট নম্বর",
+  "Platform Manual Payment Numbers (Scalenow Bd)": "প্ল্যাটফর্ম ম্যানুয়াল পেমেন্ট নম্বর (Scalenow Bd)",
+  "bKash, Nagad & Rocket numbers for manual top-up": "ম্যানুয়াল টপ-আপের জন্য বিকাশ, নগদ ও রকেট নম্বর",
+  "Finance & Daily Closing": "ফিন্যান্স ও ডেইলি ক্লোজিং",
+  "Send the amount manually to the number above and submit your TrxID on the right. Platform Admin will review and approve your request so the balance is credited to your account.": "ওপরের নম্বরে ম্যানুয়ালি টাকা পাঠিয়ে ডান পাশে আপনার TrxID জমা দিন। প্ল্যাটফর্ম অ্যাডমিন আপনার রিকোয়েস্ট যাচাই করে অ্যাপ্রুভ করলে ব্যালেন্স আপনার অ্যাকাউন্টে যোগ হয়ে যাবে।",
+  "Live Manual Payment Preview": "লাইভ ম্যানুয়াল পেমেন্ট প্রিভিউ",
+  "Payment instructions (shown to sellers on manual top-up)": "পেমেন্ট নির্দেশনা (ম্যানুয়াল টপ-আপে সেলারদের দেখানো হবে)",
+  "Enable at least one method above to preview how sellers see your numbers.": "সেলাররা কীভাবে আপনার নম্বর দেখবে তা প্রিভিউ করতে ওপরে অন্তত একটি মাধ্যম চালু করুন।",
+  "Changes apply immediately on seller manual top-up and points request screens.": "পরিবর্তনগুলো সাথে সাথেই সেলারের ম্যানুয়াল টপ-আপ ও পয়েন্টস রিকোয়েস্ট পেজে আপডেট হবে।",
+  "Save payment numbers": "পেমেন্ট নম্বর সেভ করুন"
 }

@@ -81,7 +81,7 @@ import './settings.css';
 const GROUP_SUB = {
     home: 'Your complete shop control center. Monitor every connection, payment number, AI rule and tool from one screen.',
     api: 'Connect your couriers, messaging channels, website, ad accounts, pixels and SMS gateway in one place.',
-    gateway: 'Your bKash, Nagad, Rocket, online payment accounts and daily payout rules.',
+    gateway: 'Platform bKash, Nagad, Rocket numbers and instructions shown on seller manual payment requests.',
     pbx: 'PBX call setup, calling minutes, auto confirmation calls and calling team.',
     business: 'Shop identity, invoice prefix, order form rules, order sources, inventory and merchant payout details.',
     calls: 'Print templates, invoice SKU visibility and message texts.',
@@ -97,9 +97,8 @@ const GROUP_SUB = {
 const GROUPS = [
     { id: 'home', label: 'Settings Dashboard', tabs: [] },
     { id: 'api', label: 'Connect Accounts', tabs: [['courier', 'Courier'], ['channels', 'Messaging'], ['website', 'Website'], ['ads', 'Ads'], ['sms', 'SMS and OTP']] },
-    { id: 'gateway', label: 'Payment Gateway', tabs: [] },
     { id: 'pbx', label: 'PBX & Auto Call', tabs: [] },
-    { id: 'business', label: 'Business & Merchant', tabs: [['profile', 'Shop Info'], ['orders', 'Orders & Sources'], ['inventory', 'Inventory'], ['merchant', 'Merchant & 2FA']] },
+    { id: 'business', label: 'Business & Merchant', tabs: [['profile', 'Shop Info'], ['orders', 'Orders & Sources'], ['inventory', 'Inventory'], ['finance', 'Finance'], ['merchant', 'Merchant & 2FA']] },
     { id: 'calls', label: 'Templates', tabs: [['templates', 'Templates']] },
     { id: 'ai', label: 'AI & Auto Reply', tabs: [['training', 'AI Training'], ['brain', 'Rule Brain'], ['ailvl', 'AI Reply'], ['negotiation', 'Price & Negotiation'], ['knowledge', 'Knowledge']] },
     { id: 'security', label: 'Security & Logs', tabs: [['devices', 'Device Approvals'], ['records', 'Deletion Logs & History']] },
@@ -119,6 +118,7 @@ const NAV_ICONS = {
     profile: Building2,
     orders: Sliders,
     inventory: Package,
+    finance: CreditCard,
     staff: Users,
     devices: ShieldCheck,
     features: Layers,
@@ -261,7 +261,6 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
     const adsCount = Number(Boolean(ig.ads_meta)) + Number(Boolean(ig.ads_tiktok)) + Number(Boolean(ig.ads_google));
     const pixelCount = Number(ig.pixel_count ?? 0);
     const smsOn = Boolean(ig.sms_has_key);
-    const gatewayOn = Boolean(ig.gateway);
     const hasCallPack = Boolean(callCenterAccess?.has_pack);
     const aiMode = ai?.autonomy?.facebook || 'draft';
     const aiModeLabel = { auto: 'Auto reply on', full_auto: 'Full auto on', draft: 'Draft only', off: 'AI off' }[aiMode] || 'Draft only';
@@ -270,9 +269,9 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
         ['Courier', 'api', 'courier'],
         ['WhatsApp', 'api', 'channels'],
         ['Meta Ads', 'api', 'ads'],
-        ['bKash', 'gateway', null],
         ['SMS & OTP', 'api', 'sms'],
         ['AI Reply', 'ai', 'ailvl'],
+        ['Templates', 'calls', 'templates'],
     ];
 
     const connectTiles = [
@@ -340,19 +339,6 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
     ];
 
     const controlCards = [
-        {
-            id: 'gateway',
-            tone: 'c-pink',
-            wide: true,
-            label: 'Payment Gateway',
-            desc: 'Your bKash, Nagad, Rocket & SSLCommerz advance numbers customers pay to.',
-            status: gatewayOn ? t('Connected') : t('Not configured'),
-            ok: gatewayOn,
-            chips: ['bKash', 'Nagad', 'Rocket', 'SSL'],
-            Icon: CreditCard,
-            gid: 'gateway',
-            tid: null,
-        },
         {
             id: 'pbx',
             tone: 'c-indigo',
@@ -498,16 +484,12 @@ function Home({ home, m2, callCenterAccess, ai, staffRoles, onSetup, onGo, scope
                     <p>
                         {readiness.nextStep
                             ? `${t('Recommended next')}: ${t(readiness.nextStep.label)}`
-                            : t('Couriers, messaging channels, ad pixels, payment numbers and AI controls are unified in one command center.')}
+                            : t('Couriers, messaging channels, ad pixels and AI controls are unified in one command center.')}
                     </p>
                     <div className="setx-hero-stats">
                         <button type="button" className="setx-hero-chip" onClick={() => onGo('api', 'courier')}>
                             <Plug size={14} aria-hidden="true" />
                             <span>{t('Connect Accounts')}</span>
-                        </button>
-                        <button type="button" className="setx-hero-chip" onClick={() => onGo('gateway', null)}>
-                            <CreditCard size={14} aria-hidden="true" />
-                            <span>{t('Payment Gateway')}</span>
                         </button>
                         <button type="button" className="setx-hero-chip" onClick={() => onGo('pbx', null)}>
                             <PhoneCall size={14} aria-hidden="true" />
@@ -642,7 +624,6 @@ const SETTINGS_PAGES = [
     ]],
     ['Connections', [
         ['api', 'Connect Accounts', 'api', 'courier', 'Courier, Messaging, Website, Ads & SMS'],
-        ['gateway', 'Payment Gateway', 'gateway', null, 'bKash, Nagad, Rocket & payout rules'],
         ['pbx', 'PBX & Auto Call', 'pbx', null, 'Call setup, minutes & auto confirmation'],
     ]],
     ['Shop', [
@@ -663,7 +644,7 @@ const PLATFORM_SETTINGS_PAGES = [
     ]],
     ['Infrastructure', [
         ['channels', 'Meta App Webhook & Channels', 'api', 'channels', 'Global webhook & app credentials'],
-        ['gateway', 'Platform Payment Gateway', 'gateway', null, 'Accounts shown on seller Billing'],
+        ['gateway', 'Platform Payment Numbers', 'gateway', null, 'bKash, Nagad & Rocket numbers for manual top-up'],
         ['platform_services', 'Service Rates & Quotas', 'platform_services', null, 'OTP defaults, voice rates & caps'],
     ]],
 ];
@@ -671,6 +652,7 @@ const PLATFORM_SETTINGS_PAGES = [
 function Business({ tab, m2, orderArchive, totpEnrolled }) {
     const activeTab = tab || 'profile';
     if (activeTab === 'merchant') return <MerchantProfileForm m2={m2} totpEnrolled={totpEnrolled} />;
+    if (activeTab === 'finance') return <FinanceSettingsForm m2={m2} />;
     return <BusinessProfileWorkspace subTab={activeTab} m2={m2} orderArchive={orderArchive} />;
 }
 
@@ -975,35 +957,16 @@ function AutoApproveForm({ data }) {
     );
 }
 
-function PaymentGatewayPanel({ paymentGateway, platformPaymentGateway, m2 = null }) {
+function PaymentGatewayPanel({ platformPaymentGateway }) {
+    if (!platformPaymentGateway) return null;
     return (
-        <>
-            {paymentGateway && (
-                <PaymentGatewayForm
-                    title={t('Payment Gateway - your shop')}
-                    subtitle={t('Your own merchant accounts. Your customers pay YOU here, for example the advance-payment numbers shown on your storefront. Only your shop sees these.')}
-                    data={paymentGateway}
-                    action="/settings/payment-gateway"
-                    saveLabel={t('Save - your shop')}
-                />
-            )}
-            {paymentGateway && m2?.finance && (
-                <div style={{ marginTop: 14 }}>
-                    <FinanceSettingsForm m2={m2} />
-                </div>
-            )}
-            {platformPaymentGateway && (
-                <div style={{ marginTop: paymentGateway ? 14 : 0 }}>
-                    <PaymentGatewayForm
-                        title={t('Payment Gateway - platform (Scalenow Bd)')}
-                        subtitle={t("The platform's own merchant accounts. Sellers pay US for points packs with these numbers. They appear on every seller's Billing page.")}
-                        data={platformPaymentGateway}
-                        action="/settings/payment-gateway/platform"
-                        saveLabel={t('Save - platform')}
-                    />
-                </div>
-            )}
-        </>
+        <PaymentGatewayForm
+            title={t('Platform Manual Payment Numbers (Scalenow Bd)')}
+            subtitle={t("Scalenow Bd's manual bKash, Nagad & Rocket numbers shown to sellers when submitting a manual top-up or points purchase request.")}
+            data={platformPaymentGateway}
+            action="/settings/payment-gateway/platform"
+            saveLabel={t('Save - platform')}
+        />
     );
 }
 
@@ -2668,6 +2631,7 @@ export default function SettingsIndex({
         )),
         ...(staffRoles?.can_manage && hasShop ? [{ id: 'staff', label: 'Staff & Roles', tabs: [] }] : []),
         ...(scope.canEditPlatform ? [
+            { id: 'gateway', label: 'Platform Payment Numbers', tabs: [] },
             { id: 'packages', label: 'Seller Packages & Pricing', tabs: [] },
             { id: 'platform_features', label: 'Seller Menu Access', tabs: [] },
             { id: 'platform_services', label: 'Service Rates & Quotas', tabs: [] },
@@ -2676,7 +2640,8 @@ export default function SettingsIndex({
     ]), [staffRoles?.can_manage, hasShop, scope.canEditPlatform, scope.mode]);
 
     const normalizeRoute = (rawGid, rawTid) => {
-        if (rawGid === 'api' && rawTid === 'gateway') return ['gateway', null];
+        if (rawGid === 'api' && rawTid === 'gateway') return scope.canEditPlatform ? ['gateway', null] : ['home', null];
+        if (rawGid === 'gateway' && !scope.canEditPlatform) return ['home', null];
         if (rawGid === 'api' && rawTid === 'app') return ['home', null];
         if (rawGid === 'calls' && rawTid === 'pbx') return ['pbx', null];
         if (rawGid === 'calls' && rawTid === 'sources') return ['business', 'profile'];
@@ -3116,12 +3081,8 @@ export default function SettingsIndex({
                         ) : <ShopScopeNotice />
                     )}
 
-                    {group === 'gateway' && (
-                        <PaymentGatewayPanel
-                            paymentGateway={paymentGateway}
-                            platformPaymentGateway={platformPaymentGateway}
-                            m2={m2}
-                        />
+                    {group === 'gateway' && scope.canEditPlatform && (
+                        <PaymentGatewayPanel platformPaymentGateway={platformPaymentGateway} />
                     )}
 
                     {group === 'pbx' && (hasShop || scope.mode === 'platform_admin' ? <PbxAutoCallPanel m2={m2} /> : <ShopScopeNotice />)}

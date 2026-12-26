@@ -72,11 +72,11 @@ export const SELLER_SETTINGS_CATALOG = [
         adminOnly: false,
     },
     {
-        keywords: 'payment gateway bkash nagad rocket sslcommerz shurjopay bank payout daily closing advance money পেমেন্ট গেটওয়ে বিকাশ নগদ রকেট ডেইলি ক্লোজিং টাকা বাকি অ্যাডভান্স বিল ব্যালেন্স খরচ',
-        gid: 'gateway',
-        tid: null,
-        label: 'Payment Gateway & Payout Rules',
-        groupLabel: 'Connections',
+        keywords: 'finance daily closing advance account money payout rules ডেইলি ক্লোজিং টাকা বাকি অ্যাডভান্স বিল ব্যালেন্স খরচ ফিন্যান্স',
+        gid: 'business',
+        tid: 'finance',
+        label: 'Finance & Daily Closing',
+        groupLabel: 'Shop · Business & Merchant',
         adminOnly: false,
     },
     {

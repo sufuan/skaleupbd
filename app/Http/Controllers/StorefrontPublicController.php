@@ -284,9 +284,8 @@ class StorefrontPublicController extends Controller
             // 2 finding 26), composed without repeating the district.
             'deliveryAddress' => \App\Services\OrderService::composeAddress($order->address, $order->area, $order->district),
             'purchaseEventId' => (string) $request->query('pe', ''),
-            // This shop's OWN payment numbers (seller scope) — never
-            // another shop's, never the platform's.
-            'advanceNumbers' => app(\App\Services\PaymentGatewayService::class)->enabledNumbers((int) $sf->business_id),
+            // Seller payment gateway is disabled until online gateway integration ships.
+            'advanceNumbers' => [],
         ]);
     }
 

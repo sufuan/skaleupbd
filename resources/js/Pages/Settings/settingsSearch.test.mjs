@@ -79,9 +79,9 @@ test('Settings Refactor Step 1 & 2: seller searches Ads, Pixel, SMS/OTP, Payment
         assert.ok(hit, `Expected seller search for "${q}" to route to Connect Accounts -> SMS and OTP`);
     }
 
-    for (const q of ['bkash', 'payment gateway', 'বিকাশ', 'পেমেন্ট']) {
-        const hit = searchSettingsIndex(sellerIndex, q).find((h) => h.gid === 'gateway');
-        assert.ok(hit, `Expected seller search for "${q}" to route to Payment Gateway`);
+    // Seller Panel must NOT expose Payment Gateway in settings search while gateway is unimplemented
+    for (const q of ['payment gateway', 'sslcommerz', 'shurjopay']) {
+        assert.equal(searchSettingsIndex(sellerIndex, q).length, 0, `Seller search must hide "${q}"`);
     }
 
     for (const q of ['pbx', 'call center', 'কল সেন্টার']) {
@@ -93,7 +93,7 @@ test('Settings Refactor Step 1 & 2: seller searches Ads, Pixel, SMS/OTP, Payment
     assert.ok(searchSettingsIndex(sellerIndex, 'show sku').some((h) => h.gid === 'calls' && h.tid === 'templates'));
     assert.ok(searchSettingsIndex(sellerIndex, '2fa').some((h) => h.gid === 'business' && h.tid === 'merchant'));
     assert.ok(searchSettingsIndex(sellerIndex, 'order archive').some((h) => h.gid === 'business' && h.tid === 'orders'));
-    assert.ok(searchSettingsIndex(sellerIndex, 'daily closing').some((h) => h.gid === 'gateway'));
+    assert.ok(searchSettingsIndex(sellerIndex, 'daily closing').some((h) => h.gid === 'business' && h.tid === 'finance'));
     assert.ok(searchSettingsIndex(sellerIndex, 'deletion logs').some((h) => h.gid === 'security'));
 
     // Platform Admin search strictly excludes seller-only shop pages
@@ -107,8 +107,8 @@ test('Module 8 Q6-003: Bangla financial/print queries (টাকা, বাক�
     const sellerIndex = buildSettingsSearchIndex({ mode: 'seller' });
     const adminIndex = buildSettingsSearchIndex({ mode: 'platform_admin' });
 
-    assert.ok(searchSettingsIndex(sellerIndex, 'টাকা').some((h) => h.gid === 'gateway'));
-    assert.ok(searchSettingsIndex(sellerIndex, 'বাকি').some((h) => h.gid === 'gateway' || h.gid === 'calls'));
+    assert.ok(searchSettingsIndex(sellerIndex, 'টাকা').some((h) => h.gid === 'business'));
+    assert.ok(searchSettingsIndex(sellerIndex, 'বাকি').some((h) => h.gid === 'business' || h.gid === 'calls'));
     assert.ok(searchSettingsIndex(sellerIndex, 'প্রিন্ট').some((h) => h.gid === 'calls' && h.tid === 'templates'));
     assert.ok(searchSettingsIndex(adminIndex, 'সেলার মেনু কন্ট্রোল').some((h) => h.gid === 'platform_features'));
     assert.ok(searchSettingsIndex(adminIndex, 'Seller Menu Access').some((h) => h.gid === 'platform_features'));
