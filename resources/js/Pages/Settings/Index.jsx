@@ -965,7 +965,7 @@ function PaymentGatewayPanel({ platformPaymentGateway }) {
             subtitle={t("Scalenow Bd's manual bKash, Nagad & Rocket numbers shown to sellers when submitting a manual top-up or points purchase request.")}
             data={platformPaymentGateway}
             action="/settings/payment-gateway/platform"
-            saveLabel={t('Save - platform')}
+            saveLabel={t('Save payment numbers')}
         />
     );
 }

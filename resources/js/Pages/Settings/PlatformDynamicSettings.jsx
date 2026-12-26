@@ -140,7 +140,7 @@ export function PlatformControlOverview({
                     <h3>{t('SMS/OTP, Courier & Voice')}</h3>
                     <p>{t('Platform OTP gateway, courier defaults, call center per-minute rates and AI shop caps.')}</p>
                     <div className="setx-summary">
-                        OTP: {sms.provider} ({sms.mode === 'live' ? t('Live') : t('Demo')}) · {t('Voice')}: ৳{toLocaleDigits(dyn.call_center_pricing?.rate_per_minute_bdt ?? 1.5)}/{t('min')}
+                        OTP: {sms.provider ? `${sms.provider} (${sms.mode === 'live' ? t('Live') : t('Demo')})` : t('Not configured')} · {t('Voice')}: ৳{toLocaleDigits(dyn.call_center_pricing?.rate_per_minute_bdt ?? 1.5)}/{t('min')}
                     </div>
                 </button>
 

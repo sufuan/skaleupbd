@@ -32,6 +32,7 @@ class PlatformStorefrontController extends Controller
         $owners = \App\Models\User::where('is_owner', true)->orderBy('id')->get(['business_id', 'name'])
             ->groupBy('business_id')->map(fn ($g) => $g->first()->name);
         $storefronts = Storefront::with(['business:id,name', 'domains'])
+            ->whereHas('business', fn ($q) => $q->where('public_id', '!=', \App\Support\ShopContext::ADMIN_SHOP))
             ->withCount([
                 'orders',
                 'reports as open_reports_count' => fn ($q) => $q->where('status', 'open'),

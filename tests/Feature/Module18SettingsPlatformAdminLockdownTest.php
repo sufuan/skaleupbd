@@ -211,5 +211,10 @@ class Module18SettingsPlatformAdminLockdownTest extends TestCase
             'mode' => 'full',
             'confirm_text' => 'RESET',
         ])->assertStatus(404);
+
+        // /admin/storefronts excludes internal ADMIN_SHOP from seller storefront list
+        $sfProps = $this->actingAs($admin)->get('/admin/storefronts')->assertOk()->viewData('page')['props'];
+        $subdomains = array_column($sfProps['storefronts'] ?? [], 'subdomain');
+        $this->assertNotContains(ShopContext::ADMIN_SHOP, $subdomains);
     }
 }
