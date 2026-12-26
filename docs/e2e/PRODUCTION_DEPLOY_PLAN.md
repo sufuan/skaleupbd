@@ -76,7 +76,7 @@ chmod 600 .env
 
 # ৫. migrate-এর ঠিক আগে নতুন mysqldump (পরবর্তী প্রতিটি ডিপ্লয়ে বাধ্যতামূলক)
 mkdir -p /home/scalenow/backups
-mysqldump --single-transaction --defaults-extra-file=/home/scalenow/.my.cnf PROD_DB_NAME | gzip > /home/scalenow/backups/prod_pre_deploy_$(date +%Y%m%d_%H%M%S).sql.gz
+mysqldump --defaults-extra-file=/home/scalenow/.my.cnf --single-transaction PROD_DB_NAME | gzip > /home/scalenow/backups/prod_pre_deploy_$(date +%Y%m%d_%H%M%S).sql.gz
 chmod 600 /home/scalenow/backups/prod_pre_deploy_*.sql.gz
 
 # ৬. ডেটাবেস মাইগ্রেশন ও প্রথম লঞ্চে শুধু মূল সিডার (ডেমো সিডার নয়!)
@@ -109,12 +109,12 @@ unset ADMIN_SEED_PASSWORD
 * * * * * cd /home/scalenow/skaleupbd && /usr/local/bin/ea-php84 artisan schedule:run >> /dev/null 2>&1
 
 # ২. দৈনিক রাত ৩টায় ডেটাবেস + storage/app আপলোড ব্যাকআপ (১৪ দিনের পুরোনো অটো-ক্লিন)
-0 3 * * * mkdir -p /home/scalenow/backups && mysqldump --single-transaction --defaults-extra-file=/home/scalenow/.my.cnf PROD_DB_NAME | gzip > /home/scalenow/backups/prod_db_$(date +\%Y\%m\%d_\%H\%M).sql.gz && tar -czf /home/scalenow/backups/prod_storage_$(date +\%Y\%m\%d).tar.gz -C /home/scalenow/skaleupbd storage/app && chmod 600 /home/scalenow/backups/prod_* && find /home/scalenow/backups -name "prod_db_*.sql.gz" -mtime +14 -delete && find /home/scalenow/backups -name "prod_storage_*.tar.gz" -mtime +14 -delete
+0 3 * * * mkdir -p /home/scalenow/backups && mysqldump --defaults-extra-file=/home/scalenow/.my.cnf --single-transaction PROD_DB_NAME | gzip > /home/scalenow/backups/prod_db_$(date +\%Y\%m\%d_\%H\%M).sql.gz && tar -czf /home/scalenow/backups/prod_storage_$(date +\%Y\%m\%d).tar.gz -C /home/scalenow/skaleupbd storage/app && chmod 600 /home/scalenow/backups/prod_* && find /home/scalenow/backups -name "prod_db_*.sql.gz" -mtime +14 -delete && find /home/scalenow/backups -name "prod_storage_*.tar.gz" -mtime +14 -delete
 ```
 
 - **প্রথম রাতের আগেই হাতে ব্যাকআপ যাচাই:**
   ```bash
-  mysqldump --single-transaction --defaults-extra-file=/home/scalenow/.my.cnf PROD_DB_NAME | gzip > /home/scalenow/backups/manual_verify_$(date +%Y%m%d_%H%M).sql.gz
+  mysqldump --defaults-extra-file=/home/scalenow/.my.cnf --single-transaction PROD_DB_NAME | gzip > /home/scalenow/backups/manual_verify_$(date +%Y%m%d_%H%M).sql.gz
   chmod 600 /home/scalenow/backups/manual_verify_*.sql.gz
   ls -lh /home/scalenow/backups/manual_verify_*.sql.gz
   gunzip -t /home/scalenow/backups/manual_verify_*.sql.gz && echo "BACKUP GZIP OK"
