@@ -6,14 +6,14 @@
 |---|---|---|---|
 | init | প্রথম সেশন সেটআপ (`E2E_PROMPT.md`, `PROGRESS.md`) | DONE | `docs/e2e/` তৈরি |
 | 0.1 | `docs/e2e/FLOW_MAP.md` (সব মডিউলের প্রবাহ ও টেবিল ম্যাপ) | DONE | ধাপ ০ সম্পন্ন |
-| 0.2 | `docs/e2e/RESET_PLAN.md` (Seeder, Admin কমান্ড, Demo পথ, রিসেট তালিকা) | DONE | মালিকের অনুমোদনের অপেক্ষায় |
+| 0.2 | `docs/e2e/RESET_PLAN.md` (Seeder, Admin কমান্ড, Demo পথ, রিসেট তালিকা) | DONE | মালিক অনুমোদন দিয়েছেন (2026-12-26) |
 | 0.3 | `docs/e2e/KNOWN_OPEN_ISSUES.md` (খোলা P0/P1 তালিকা ও যাচাই পদ্ধতি) | DONE | ধাপ ০ সম্পন্ন |
-| 0.4 | `docs/e2e/TEST_PLAN.md` (২৬০টি কেস, Tier 1/2/3, বিদঘুটে সংখ্যা) | DONE | ধাপ ০ সম্পন্ন |
+| 0.4 | `docs/e2e/TEST_PLAN.md` (২৬০টি কেস, Tier 1/2/3, বিদঘুটে সংখ্যা) | DONE | ধাপ ০ সম্পন্ন + WooCommerce সাইট যুক্ত |
 | 0.5 | `docs/e2e/ORACLE_DESIGN.md` ও `e2e/oracle.mjs` কাঠামো | DONE | self-test পাস |
-| 1.1 | লোকাল রিহার্সাল (`migrate:fresh`, মূল seeder, admin, rollback চেক) | PENDING | ধাপ ১ |
-| 1.2 | Migration/Seeder ত্রুটি ফিক্স (যদি থাকে) | PENDING | ধাপ ১ |
-| 1.3 | নিরাপদ Admin তৈরির Artisan কমান্ড যাচাই/নির্মাণ | PENDING | ধাপ ১ |
-| 1.4 | পুরো PHPUnit সুইট, `npm run build` ও `docs/e2e/MIGRATE_REHEARSAL.md` | PENDING | ধাপ ১ |
+| 1.1 | লোকাল রিহার্সাল (`migrate:fresh`, মূল seeder, admin, rollback চেক) | DONE | MySQL 8.4.3-এ ১২২ মাইগ্রেশন (১৭৩ টেবিল) ২ বার পাস, ৫ ধাপ rollback ও re-migrate পাস |
+| 1.2 | Migration/Seeder ত্রুটি ফিক্স (যদি থাকে) | DONE | কোনো migration/seeder ত্রুটি পাওয়া যায়নি; OPEN-01 ফিক্স সম্পন্ন |
+| 1.3 | নিরাপদ Admin তৈরির Artisan কমান্ড যাচাই/নির্মাণ | DONE | `platform:create-admin` তৈরি ও ২/২ টেস্ট পাস |
+| 1.4 | পুরো PHPUnit সুইট, `npm run build` ও `docs/e2e/MIGRATE_REHEARSAL.md` | DONE | `npm run build` পাস (8.28s); PHPUnit 1495/1527 পাস (৩০টি পূর্ব-বিদ্যমান ফেইল + ২ এরর নথিভুক্ত) |
 | 2.1 | লগইন পেজ থেকে ডেমো বাটন ("Admin Login", "Seller Login") সরানো | PENDING | ধাপ ২ |
 | 2.2 | ডেমো লগইন রুট (`dev-login`) ও dev ফাইল fail-closed বন্ধ করা | PENDING | ধাপ ২ |
 | 2.3 | লগইন ও ডেমো 404 টেস্ট + পুরো PHPUnit সুইট সবুজ | PENDING | ধাপ ২ |
@@ -35,7 +35,7 @@
 | P3C | ফেজ ৩গ: Delivery (Ready to Ship, ক্রেডেনশিয়াল ছাড়া সুরক্ষা, COD ও রিটার্ন) | PENDING | ফেজ ৩গ |
 | P4 | ফেজ ৪: অ্যাডমিন কন্ট্রোল ও প্রোডাকশন নিরাপত্তা চেক (IDOR, XSS, এনক্রিপশন, 403 লুপ) | PENDING | ফেজ ৪ |
 | P3E | ফেজ ৩ঙ: বাকি মডিউল (HRM, Work Inbox, Task, Marketing, Customers, Billing, Settings) | PENDING | ফেজ ৩ঙ |
-| P5 | ফেজ ৫: WooCommerce (টেস্ট সাইট না থাকায় BLOCKED) | BLOCKED | মালিকের উত্তর |
+| P5 | ফেজ ৫: WooCommerce (`https://woosim.scalenowbd.com` — ওয়ান-ক্লিক কানেক্ট, পণ্য, অর্ডার স্ট্যাটাস সিঙ্ক) | PENDING | মালিক টেস্ট সাইট দিয়েছেন (আনব্লকড) |
 | P6.1 | `docs/e2e/GO_NO_GO.md` (স্কোরবোর্ড, P0/P1, প্রতি এলাকার রায়) | PENDING | ফেজ ৬ |
 | P6.2 | `docs/e2e/PRODUCTION_DEPLOY_PLAN.md` (গিট ট্যাগসহ ধাপে ধাপে প্রোডাকশন প্ল্যান) | PENDING | ফেজ ৬ |
 | P6.3 | `docs/e2e/PRODUCTION_SMOKE_SCRIPT.md` (মালিকের ৩০ মিনিটের স্মোক স্ক্রিপ্ট) | PENDING | ফেজ ৬ |
