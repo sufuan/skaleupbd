@@ -1318,62 +1318,87 @@ class OrderController extends Controller
             return back()->with('error', __('This order is :status and cannot be edited.', ['status' => $order->status]));
         }
 
-        if (array_key_exists('address', $data) && $data['address'] !== null) {
-            $order->customer_address = trim((string) $data['address']);
-            if ($order->customer) {
-                $order->customer->update(['address' => $order->customer_address]);
-            }
-        }
-        if (array_key_exists('delivery_area', $data) && $data['delivery_area'] !== null) {
-            $order->area = trim((string) $data['delivery_area']);
-        }
-        if (array_key_exists('delivery_charge', $data) && $data['delivery_charge'] !== null) {
-            $order->delivery_charge = max(0.0, (float) $data['delivery_charge']);
-        }
+        try {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($request, $order, $data) {
+                $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                if (in_array($locked->status, ['Delivered', 'Returned', 'Cancelled'], true)
+                    && ! $request->user()?->is_platform_admin) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'status' => __('This order is :status and cannot be edited.', ['status' => $locked->status]),
+                    ]);
+                }
 
-        if (! empty($data['items']) && in_array($order->status, ['Pending', 'Processing'], true)) {
-            $existingItems = $order->items()->get()->keyBy('id');
-            if ($order->status === 'Processing') {
-                $this->orders->releaseHeldReservations($order, 'Released for call panel edit', $request->user());
-            }
-            $keptIds = [];
-            foreach ($data['items'] as $idx => $row) {
-                $line = ! empty($row['id']) ? $existingItems->get((int) $row['id']) : $order->items()->orderBy('id')->skip($idx)->first();
-                if ($line) {
-                    $price = (float) $line->price;
-                    if ($line->product_id) {
-                        $prod = Product::where('business_id', $order->business_id)->find($line->product_id);
-                        $var = ($prod && $line->variant_id) ? $prod->variants()->find($line->variant_id) : null;
-                        if ($prod) {
-                            $price = $var ? (float) $var->effectivePrice() : (float) $prod->effectivePrice();
+                if (array_key_exists('address', $data) && $data['address'] !== null) {
+                    $locked->customer_address = trim((string) $data['address']);
+                    if ($locked->customer) {
+                        $locked->customer->update(['address' => $locked->customer_address]);
+                    }
+                }
+                if (array_key_exists('delivery_area', $data) && $data['delivery_area'] !== null) {
+                    $locked->area = trim((string) $data['delivery_area']);
+                }
+                if (array_key_exists('delivery_charge', $data) && $data['delivery_charge'] !== null) {
+                    $locked->delivery_charge = max(0.0, (float) $data['delivery_charge']);
+                }
+
+                if (! empty($data['items']) && in_array($locked->status, ['Pending', 'Processing'], true)) {
+                    $existingItems = $locked->items()->get()->keyBy('id');
+                    if ($locked->status === 'Processing') {
+                        $this->orders->releaseHeldReservations($locked, 'Released for call panel edit', $request->user());
+                    }
+                    $keptIds = [];
+                    foreach ($data['items'] as $idx => $row) {
+                        $line = ! empty($row['id']) ? $existingItems->get((int) $row['id']) : $locked->items()->orderBy('id')->skip($idx)->first();
+                        if ($line) {
+                            $price = (float) $line->price;
+                            if ($line->product_id) {
+                                $prod = Product::where('business_id', $locked->business_id)->find($line->product_id);
+                                $var = ($prod && $line->variant_id) ? $prod->variants()->find($line->variant_id) : null;
+                                if ($prod) {
+                                    $price = $var ? (float) $var->effectivePrice() : (float) $prod->effectivePrice();
+                                }
+                            }
+                            $line->update(['qty' => (int) $row['qty'], 'price' => $price]);
+                            $keptIds[] = $line->id;
+                        } else {
+                            $prod = ! empty($row['product_id']) ? Product::where('business_id', $locked->business_id)->find((int) $row['product_id']) : null;
+                            $created = $locked->items()->create([
+                                'product_id' => $prod?->id,
+                                'name' => $prod?->name ?? trim((string) ($row['name'] ?? 'Item')),
+                                'sku' => $prod?->sku,
+                                'qty' => (int) $row['qty'],
+                                'price' => $prod ? (float) $prod->effectivePrice() : max(0.0, (float) ($row['price'] ?? 0)),
+                                'cost' => $prod ? $this->orders->lineUnitCost($prod, null) : 0,
+                            ]);
+                            $keptIds[] = $created->id;
                         }
                     }
-                    $line->update(['qty' => (int) $row['qty'], 'price' => $price]);
-                    $keptIds[] = $line->id;
-                } else {
-                    $prod = ! empty($row['product_id']) ? Product::where('business_id', $order->business_id)->find((int) $row['product_id']) : null;
-                    $created = $order->items()->create([
-                        'product_id' => $prod?->id,
-                        'name' => $prod?->name ?? trim((string) ($row['name'] ?? 'Item')),
-                        'sku' => $prod?->sku,
-                        'qty' => (int) $row['qty'],
-                        'price' => $prod ? (float) $prod->effectivePrice() : max(0.0, (float) ($row['price'] ?? 0)),
-                        'cost' => $prod ? $this->orders->lineUnitCost($prod, null) : 0,
-                    ]);
-                    $keptIds[] = $created->id;
+                    if ($keptIds !== []) {
+                        $locked->items()->whereNotIn('id', $keptIds)->delete();
+                    }
+                    if ($locked->status === 'Processing') {
+                        $fresh = $locked->fresh(['items']);
+                        $short = $this->orders->shortagesForReserveMove($fresh);
+                        if ($short) {
+                            throw \Illuminate\Validation\ValidationException::withMessages([
+                                'items' => 'Not enough stock - '.implode('; ', $short),
+                            ]);
+                        }
+                        $this->orders->ensureReserved($fresh, $request->user(), "Reserved after call panel edit on {$locked->invoice_no}");
+                    }
                 }
-            }
-            if ($keptIds !== []) {
-                $order->items()->whereNotIn('id', $keptIds)->delete();
-            }
-            if ($order->status === 'Processing') {
-                $this->orders->ensureReserved($order->fresh(['items']), $request->user(), "Reserved after call panel edit on {$order->invoice_no}");
-            }
-        }
 
-        $order->save();
-        $this->recomputeTotals($order->fresh());
-        $order->logActivity('action', "Order updated from Call Panel by {$request->user()->name}", $request->user());
+                $locked->save();
+                $this->recomputeTotals($locked->fresh());
+                $locked->logActivity('action', "Order updated from Call Panel by {$request->user()->name}", $request->user());
+            });
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            if (array_key_exists('status', $e->errors())) {
+                return back()->with('error', collect($e->errors())->flatten()->first());
+            }
+
+            return back()->withErrors($e->errors());
+        }
 
         return back()->with('success', __('Changes saved'));
     }
@@ -1397,36 +1422,49 @@ class OrderController extends Controller
         if (! empty($data['variant_id']) && ! $variant) {
             return back()->withErrors(['items' => 'Product not found']);
         }
-        // R5: on a Processing order the new line reserves immediately
-        // (ensureReserved below), so it must pass the same shortage
-        // discipline as an approval - judged net of what this order
-        // already holds, so its own existing lines never count against
-        // it. Without this, Add Item topped the reservation up in full
-        // and the later ship drove the row negative.
-        if ($order->status === 'Processing') {
-            $short = $this->orders->shortagesForAdditionalItems($order, [
-                ['product_id' => $product->id, 'variant_id' => $variant?->id, 'qty' => (int) $data['qty']],
-            ]);
-            if ($short) {
-                return back()->withErrors(['items' => 'Not enough stock - '.implode('; ', $short)]);
-            }
-        }
 
-        $order->items()->create([
-            'product_id' => $product->id, 'name' => $product->name, 'sku' => $product->sku,
-            // The one cost definition (Round 6, P7/P8): a combo added here
-            // books its component sum, not its own (usually 0) cost field.
-            'variant_id' => $variant?->id, 'variant_name' => $variant?->name,
-            'qty' => $data['qty'], 'price' => $variant ? $variant->effectivePrice() : $product->effectivePrice(),
-            'cost' => $this->orders->lineUnitCost($product, $variant),
-        ]);
-        if ($order->status === 'Processing') {
-            // Through the shared exactly-once routine (Round 3, H1): it
-            // reserves only the newly added item's shortfall.
-            $this->orders->ensureReserved($order->fresh(['items']), $request->user(), "Reserved for product added to {$order->invoice_no}");
+        try {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($request, $order, $product, $variant, $data) {
+                $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                if (! in_array($locked->status, ['Pending', 'Processing'], true)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'items' => 'Products can only be added while the order is Pending or Processing',
+                    ]);
+                }
+                // R5 + PREPROD-P0-01: on a Processing order the shortage check,
+                // item write, and ensureReserved() run inside one transaction so
+                // shortagesForTargets() holds row locks (lockForUpdate) and
+                // concurrent sessions cannot over-reserve the last unit.
+                if ($locked->status === 'Processing') {
+                    $short = $this->orders->shortagesForAdditionalItems($locked, [
+                        ['product_id' => $product->id, 'variant_id' => $variant?->id, 'qty' => (int) $data['qty']],
+                    ]);
+                    if ($short) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'items' => 'Not enough stock - '.implode('; ', $short),
+                        ]);
+                    }
+                }
+
+                $locked->items()->create([
+                    'product_id' => $product->id, 'name' => $product->name, 'sku' => $product->sku,
+                    // The one cost definition (Round 6, P7/P8): a combo added here
+                    // books its component sum, not its own (usually 0) cost field.
+                    'variant_id' => $variant?->id, 'variant_name' => $variant?->name,
+                    'qty' => $data['qty'], 'price' => $variant ? $variant->effectivePrice() : $product->effectivePrice(),
+                    'cost' => $this->orders->lineUnitCost($product, $variant),
+                ]);
+                if ($locked->status === 'Processing') {
+                    // Through the shared exactly-once routine (Round 3, H1): it
+                    // reserves only the newly added item's shortfall.
+                    $this->orders->ensureReserved($locked->fresh(['items']), $request->user(), "Reserved for product added to {$locked->invoice_no}");
+                }
+                $this->recomputeTotals($locked->fresh());
+                $locked->logActivity('action', "Product added: {$product->name} ×{$data['qty']} by {$request->user()->name}", $request->user());
+            });
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return back()->withErrors($e->errors());
         }
-        $this->recomputeTotals($order->fresh());
-        $order->logActivity('action', "Product added: {$product->name} ×{$data['qty']} by {$request->user()->name}", $request->user());
 
         return back()->with('success', __('Product added to the order'));
     }
@@ -1462,7 +1500,7 @@ class OrderController extends Controller
      * Edit one item line's qty / price from the detail page. On a
      * Processing order the reservation is rebuilt around the change
      * with the same exactly-once release + reserve pair addItem uses,
-     * so reserved stock can never drift from the lines.
+     * inside one locked transaction so reserved stock can never drift.
      */
     public function updateItem(Request $request, Order $order, OrderItem $item): RedirectResponse
     {
@@ -1475,24 +1513,40 @@ class OrderController extends Controller
             'qty' => ['required', 'integer', 'min:1', 'max:999'],
             'price' => ['required', 'numeric', 'min:0'],
         ]);
-        $delta = (int) $data['qty'] - (int) $item->qty;
-        if ($order->status === 'Processing' && $delta > 0 && $item->product_id) {
-            $short = $this->orders->shortagesForAdditionalItems($order, [
-                ['product_id' => $item->product_id, 'variant_id' => $item->variant_id, 'variant_name' => $item->variant_name, 'qty' => $delta],
-            ]);
-            if ($short) {
-                return back()->withErrors(['items' => 'Not enough stock - '.implode('; ', $short)]);
-            }
+
+        try {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($request, $order, $item, $data) {
+                $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                $lockedItem = OrderItem::whereKey($item->id)->where('order_id', $locked->id)->lockForUpdate()->firstOrFail();
+                if (! in_array($locked->status, ['Pending', 'Processing'], true)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'items' => 'Products can only be changed while the order is Pending or Processing',
+                    ]);
+                }
+                $delta = (int) $data['qty'] - (int) $lockedItem->qty;
+                if ($locked->status === 'Processing' && $delta > 0 && $lockedItem->product_id) {
+                    $short = $this->orders->shortagesForAdditionalItems($locked, [
+                        ['product_id' => $lockedItem->product_id, 'variant_id' => $lockedItem->variant_id, 'variant_name' => $lockedItem->variant_name, 'qty' => $delta],
+                    ]);
+                    if ($short) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'items' => 'Not enough stock - '.implode('; ', $short),
+                        ]);
+                    }
+                }
+                if ($locked->status === 'Processing' && $delta !== 0) {
+                    $this->orders->releaseHeldReservations($locked, 'Released for item edit', $request->user());
+                    $lockedItem->update(['qty' => (int) $data['qty'], 'price' => (float) $data['price']]);
+                    $this->orders->ensureReserved($locked->fresh(['items']), $request->user(), "Reserved after item edit on {$locked->invoice_no}");
+                } else {
+                    $lockedItem->update(['qty' => (int) $data['qty'], 'price' => (float) $data['price']]);
+                }
+                $this->recomputeTotals($locked->fresh());
+                $locked->logActivity('action', "Item updated: {$lockedItem->name} ×{$data['qty']} by {$request->user()->name}", $request->user());
+            });
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return back()->withErrors($e->errors());
         }
-        if ($order->status === 'Processing' && $delta !== 0) {
-            $this->orders->releaseHeldReservations($order, 'Released for item edit', $request->user());
-            $item->update(['qty' => (int) $data['qty'], 'price' => (float) $data['price']]);
-            $this->orders->ensureReserved($order->fresh(['items']), $request->user(), "Reserved after item edit on {$order->invoice_no}");
-        } else {
-            $item->update(['qty' => (int) $data['qty'], 'price' => (float) $data['price']]);
-        }
-        $this->recomputeTotals($order->fresh());
-        $order->logActivity('action', "Item updated: {$item->name} ×{$data['qty']} by {$request->user()->name}", $request->user());
 
         return back()->with('success', __('Item updated'));
     }
@@ -1508,16 +1562,35 @@ class OrderController extends Controller
         if ($order->items()->count() <= 1) {
             return back()->withErrors(['items' => 'An order must keep at least one product']);
         }
-        $name = $item->name;
-        if ($order->status === 'Processing') {
-            $this->orders->releaseHeldReservations($order, 'Released for item removal', $request->user());
-            $item->delete();
-            $this->orders->ensureReserved($order->fresh(['items']), $request->user(), "Reserved after item removal on {$order->invoice_no}");
-        } else {
-            $item->delete();
+
+        try {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($request, $order, $item) {
+                $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+                if (! in_array($locked->status, ['Pending', 'Processing'], true)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'items' => 'Products can only be removed while the order is Pending or Processing',
+                    ]);
+                }
+                if ($locked->items()->count() <= 1) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'items' => 'An order must keep at least one product',
+                    ]);
+                }
+                $lockedItem = OrderItem::whereKey($item->id)->where('order_id', $locked->id)->lockForUpdate()->firstOrFail();
+                $name = $lockedItem->name;
+                if ($locked->status === 'Processing') {
+                    $this->orders->releaseHeldReservations($locked, 'Released for item removal', $request->user());
+                    $lockedItem->delete();
+                    $this->orders->ensureReserved($locked->fresh(['items']), $request->user(), "Reserved after item removal on {$locked->invoice_no}");
+                } else {
+                    $lockedItem->delete();
+                }
+                $this->recomputeTotals($locked->fresh());
+                $locked->logActivity('action', "Item removed: {$name} by {$request->user()->name}", $request->user());
+            });
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return back()->withErrors($e->errors());
         }
-        $this->recomputeTotals($order->fresh());
-        $order->logActivity('action', "Item removed: {$name} by {$request->user()->name}", $request->user());
 
         return back()->with('success', __('Item removed'));
     }

@@ -871,7 +871,7 @@ class OrderService
      * short. Mirrors ensureReserved()'s per-target math line for line,
      * so the check and the reservation can never disagree.
      */
-    private function shortagesForReserveMove(Order $order): array
+    public function shortagesForReserveMove(Order $order): array
     {
         if ($this->stockOff($order->business_id)) {
             return [];

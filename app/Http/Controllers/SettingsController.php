@@ -1131,34 +1131,45 @@ class SettingsController extends Controller
         if (\App\Models\Order::where('business_id', $biz)->where('invoice_no', $orderData['invoice_no'])->exists()) {
             $orderData['invoice_no'] = $orderData['invoice_no'] . '-R' . $log->id;
         }
-        $order = DB::transaction(function () use ($orderData, $snapshot, $log, $biz) {
-            $lockedLog = DeletionLog::whereKey($log->id)->lockForUpdate()->first();
-            if (! $lockedLog || ! empty($lockedLog->restored_at)) {
-                return null;
-            }
-            $order = \App\Models\Order::create($orderData);
-            foreach ((array) ($snapshot['items'] ?? []) as $item) {
-                unset($item['id']);
-                $item['order_id'] = $order->id;
-                if (! empty($item['product_id']) && ! \App\Models\Product::whereKey($item['product_id'])->where('business_id', $biz)->exists()) {
-                    $item['product_id'] = null;
+        try {
+            $order = DB::transaction(function () use ($orderData, $snapshot, $log, $biz) {
+                $lockedLog = DeletionLog::whereKey($log->id)->lockForUpdate()->first();
+                if (! $lockedLog || ! empty($lockedLog->restored_at)) {
+                    return null;
                 }
-                \App\Models\OrderItem::create($item);
-            }
-            foreach ((array) ($snapshot['external_orders'] ?? []) as $ext) {
-                DB::table('external_orders')
-                    ->where('connection_id', $ext['connection_id'] ?? 0)
-                    ->where('external_order_id', $ext['external_order_id'] ?? '')
-                    ->update(['order_id' => $order->id]);
-            }
-            if ($order->status === 'Processing') {
-                $order->load('items');
-                app(\App\Services\OrderService::class)->ensureReserved($order, null, 'Reserved on restore');
-            }
-            $lockedLog->update(['restored_at' => now()]);
+                $order = \App\Models\Order::create($orderData);
+                foreach ((array) ($snapshot['items'] ?? []) as $item) {
+                    unset($item['id']);
+                    $item['order_id'] = $order->id;
+                    if (! empty($item['product_id']) && ! \App\Models\Product::whereKey($item['product_id'])->where('business_id', $biz)->exists()) {
+                        $item['product_id'] = null;
+                    }
+                    \App\Models\OrderItem::create($item);
+                }
+                foreach ((array) ($snapshot['external_orders'] ?? []) as $ext) {
+                    DB::table('external_orders')
+                        ->where('connection_id', $ext['connection_id'] ?? 0)
+                        ->where('external_order_id', $ext['external_order_id'] ?? '')
+                        ->update(['order_id' => $order->id]);
+                }
+                if ($order->status === 'Processing') {
+                    $order->load('items');
+                    $orderSvc = app(\App\Services\OrderService::class);
+                    $short = $orderSvc->shortagesForReserveMove($order);
+                    if ($short) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'stock' => 'Not enough stock to restore this order - '.implode('; ', $short),
+                        ]);
+                    }
+                    $orderSvc->ensureReserved($order, null, 'Reserved on restore');
+                }
+                $lockedLog->update(['restored_at' => now()]);
 
-            return $order;
-        });
+                return $order;
+            });
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return back()->with('error', collect($e->errors())->flatten()->first());
+        }
 
         if (! $order) {
             return back()->with('error', __('This record cannot be restored.'));

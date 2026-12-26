@@ -115,10 +115,9 @@ try {
     ]);
 
     // =========================================================================
-    // RACE 3: Add Item on 2 Processing Orders for Last 1 Unit (outside tx check!)
+    // RACE 3: Add Item on 2 Processing Orders for Last 1 Unit
     // =========================================================================
     const prodAdd = await createProduct(p1, `[E2E] Race AddItem ${ts}`, `E2E-RADD-${ts}`, 1);
-    // Seller A already has Processing orders OB4 (#4) and OB35 (#45)!
     await Promise.all([
         p1.goto(`${BASE_URL}/orders/4`, { waitUntil: 'networkidle' }),
         p2.goto(`${BASE_URL}/orders/45`, { waitUntil: 'networkidle' }),
@@ -126,6 +125,31 @@ try {
     const [add1, add2] = await Promise.all([
         inertiaPost(p1, '/orders/4/items', { product_id: prodAdd.id, name: prodAdd.name, sku: prodAdd.sku, qty: 1, price: 300 }),
         inertiaPost(p2, '/orders/45/items', { product_id: prodAdd.id, name: prodAdd.name, sku: prodAdd.sku, qty: 1, price: 300 }),
+    ]);
+
+    // =========================================================================
+    // RACE 4: Update Item (qty 1 -> 2) on 2 Processing Orders for Last 1 Unit
+    // =========================================================================
+    const prodUpd = await createProduct(p1, `[E2E] Race UpdateItem ${ts}`, `E2E-RUPD-${ts}`, 3);
+    await p1.goto(`${BASE_URL}/orders/4`, { waitUntil: 'networkidle' });
+    await inertiaPost(p1, '/orders/4/items', { product_id: prodUpd.id, name: prodUpd.name, sku: prodUpd.sku, qty: 1, price: 300 });
+    await p1.goto(`${BASE_URL}/orders/4`, { waitUntil: 'networkidle' });
+    const item4Id = await p1.evaluate((pid) => {
+        const items = JSON.parse(document.getElementById('app')?.dataset?.page || '{}')?.props?.order?.items || [];
+        return items.find((i) => Number(i.product_id) === Number(pid))?.id || 0;
+    }, prodUpd.id);
+
+    await p2.goto(`${BASE_URL}/orders/45`, { waitUntil: 'networkidle' });
+    await inertiaPost(p2, '/orders/45/items', { product_id: prodUpd.id, name: prodUpd.name, sku: prodUpd.sku, qty: 1, price: 300 });
+    await p2.goto(`${BASE_URL}/orders/45`, { waitUntil: 'networkidle' });
+    const item45Id = await p2.evaluate((pid) => {
+        const items = JSON.parse(document.getElementById('app')?.dataset?.page || '{}')?.props?.order?.items || [];
+        return items.find((i) => Number(i.product_id) === Number(pid))?.id || 0;
+    }, prodUpd.id);
+
+    const [upd1, upd2] = await Promise.all([
+        inertiaPost(p1, `/orders/4/items/${item4Id}`, { qty: 2, price: 300 }, 'PATCH'),
+        inertiaPost(p2, `/orders/45/items/${item45Id}`, { qty: 2, price: 300 }, 'PATCH'),
     ]);
 
     console.log(JSON.stringify({
@@ -144,6 +168,11 @@ try {
             productId: prodAdd.id,
             s1: { flash: add1.flash, errors: add1.errors },
             s2: { flash: add2.flash, errors: add2.errors },
+        },
+        raceUpdateItem: {
+            productId: prodUpd.id, itemIds: [item4Id, item45Id],
+            s1: { flash: upd1.flash, errors: upd1.errors },
+            s2: { flash: upd2.flash, errors: upd2.errors },
         },
     }, null, 2));
 
