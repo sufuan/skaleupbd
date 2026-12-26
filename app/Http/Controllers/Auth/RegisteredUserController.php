@@ -97,7 +97,7 @@ class RegisteredUserController extends Controller
             // garbage: a typed mobile must be a real BD number.
             'mobile' => [$mobileRequired ? 'required' : 'nullable', 'string', 'max:20',
                 function (string $attribute, mixed $value, \Closure $fail) {
-                    if (trim((string) $value) !== '' && ! PhoneNormalizer::isValid((string) $value)) {
+                    if (trim((string) $value) !== '' && ! PhoneNormalizer::isValidBdMobile((string) $value)) {
                         $fail(__('Enter a valid Bangladeshi mobile number (01XXXXXXXXX).'));
                     }
                 }],

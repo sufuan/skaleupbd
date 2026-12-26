@@ -33,4 +33,38 @@ class RegistrationTest extends TestCase
         $this->assertAuthenticated();
         $response->assertRedirect(route('dashboard', absolute: false));
     }
+
+    public function test_registration_rejects_invalid_bd_mobile_prefixes_and_normalizes_bangla_digits(): void
+    {
+        $pack = \App\Models\PointPack::where('is_active', true)->firstOrFail();
+
+        // Invalid operator prefix (012) and 10-digit number must fail validation
+        foreach (['01211223344', '0171122334'] as $badMobile) {
+            $this->post('/register', [
+                'name' => 'Bad Phone',
+                'shop_name' => 'Bad Phone Shop',
+                'email' => 'bad-'.md5($badMobile).'@example.com',
+                'mobile' => $badMobile,
+                'password' => 'StrongPass#2026',
+                'password_confirmation' => 'StrongPass#2026',
+                'pack_id' => $pack->id,
+            ])->assertSessionHasErrors('mobile');
+            $this->assertGuest();
+        }
+
+        // Bangla digits with valid prefix (017...) normalize to ASCII 01711002233
+        $this->post('/register', [
+            'name' => 'Bangla Digits',
+            'shop_name' => 'Bangla Shop',
+            'email' => 'bangla@example.com',
+            'mobile' => '০১৭১১০০২২৩৩',
+            'password' => 'StrongPass#2026',
+            'password_confirmation' => 'StrongPass#2026',
+            'pack_id' => $pack->id,
+        ])->assertRedirect(route('dashboard', absolute: false));
+
+        $user = \App\Models\User::where('email', 'bangla@example.com')->firstOrFail();
+        $saved = app(\App\Services\SettingsService::class)->get("business.{$user->business_id}.mobile");
+        $this->assertSame('01711002233', $saved);
+    }
 }
