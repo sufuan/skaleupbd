@@ -9,3 +9,6 @@
 | 2026-12-26 | ধাপ ৪ | Point Pack (`point_packs`) | `[E2E-2026-12-26] Starter` | `7` | `৳499.00` / `100` pts / `monthly` / active |
 | 2026-12-26 | ধাপ ৪ | Point Pack (`point_packs`) | `[E2E-2026-12-26] Growth` | `8` | `৳1499.00` / `500` pts / `monthly` / active |
 | 2026-12-26 | ধাপ ৪ | Point Pack (`point_packs`) | `[E2E-2026-12-26] Yearly Pro` | `9` | `৳4999.00` / `2000` pts / `yearly_wallet` / active |
+| 2026-12-26 | ফেজ ১ | Seller A (`users`/`businesses`/`storefronts`/`claims`) | `[E2E-2026-12-26] Shop Alpha` (`e2e-alpha-20261226@scalenowbd.test`, `e2e-alpha-1226`, `E2ETRXA001`) | User `3`, Biz `3`, SF `2` | Approved, `100` pts (Starter #7), storefront `published` |
+| 2026-12-26 | ফেজ ১ | Seller B (`users`/`businesses`/`storefronts`/`claims`) | `[E2E-2026-12-26] Shop Beta` (`e2e-beta-20261226@scalenowbd.test`, `e2e-beta-1226`, `E2ETRXB001`) | User `5`, Biz `5`, SF `3` | Approved, `500` pts (Growth #8), storefront `published` |
+| 2026-12-26 | ফেজ ১ | Seller C Reject Test (`businesses`) | `[E2E-2026-12-26] Shop RejectTest <script>alert(1)</script>` (`E2ETRXC001`) | Biz `6` | Rejected (XSS নিষ্ক্রিয়, রিজেকশন নোট যাচাইকৃত) |
