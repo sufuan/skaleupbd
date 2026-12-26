@@ -5556,5 +5556,8 @@
   "Registration Step 2 Additional Information comes after Step 1. Fill in what TikTok asks there and submit. Until registration is finished, the create app form does not open.": "Registration Step 2 Additional Information comes after Step 1. Fill in what TikTok asks there and submit. Until registration is finished, the create app form does not open.",
   "My Apps": "My Apps",
   "After registration, create your app here and submit it. TikTok reviews the app; the token comes only after TikTok approves it.": "After registration, create your app here and submit it. TikTok reviews the app; the token comes only after TikTok approves it.",
-  "After approval, authorize the app with your Advertiser ID from step 3. TikTok gives a short auth_code. That auth_code is exchanged for the Access Token.": "After approval, authorize the app with your Advertiser ID from step 3. TikTok gives a short auth_code. That auth_code is exchanged for the Access Token."
+  "After approval, authorize the app with your Advertiser ID from step 3. TikTok gives a short auth_code. That auth_code is exchanged for the Access Token.": "After approval, authorize the app with your Advertiser ID from step 3. TikTok gives a short auth_code. That auth_code is exchanged for the Access Token.",
+  "TikTok developer portal: click Become a Developer": "TikTok developer portal: click Become a Developer",
+  "TikTok developer registration Step 1 Business Information form": "TikTok developer registration Step 1 Business Information form",
+  "TikTok My Apps page: create your app here": "TikTok My Apps page: create your app here"
 }

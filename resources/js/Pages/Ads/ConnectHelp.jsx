@@ -164,11 +164,13 @@ export function TikTokAdsHelp({ defaultOpen = false }) {
                             <Ext href="https://business-api.tiktok.com/portal">{t('Go to the TikTok developer portal')}</Ext>
                             {' — '}
                             {t('Log in with the same account, then click Become a Developer.')}
+                            <img src="/images/help/tiktok-developer-portal.jpg" alt={t('TikTok developer portal: click Become a Developer')} style={{ display: 'block', width: '100%', maxWidth: 560, marginTop: 8, borderRadius: 8, border: '1px solid #e5e7eb' }} loading="lazy" />
                         </li>
                         <li>
                             <Ext href="https://business-api.tiktok.com/portal/developer/register">{t('Developer registration, Step 1 Business Information')}</Ext>
                             {' — '}
                             {t('Fill in First Name and Last Name. In Communication Email write your company email, click Send Code, and write the Verification Code TikTok emails you. In Phone choose +880, write your phone number, click Send Code, and write the Verification Code TikTok sends by SMS. Choose your company type: Technology Company, Direct Advertiser, or Agency. Then click Next.')}
+                            <img src="/images/help/tiktok-developer-register.jpg" alt={t('TikTok developer registration Step 1 Business Information form')} style={{ display: 'block', width: '100%', maxWidth: 560, marginTop: 8, borderRadius: 8, border: '1px solid #e5e7eb' }} loading="lazy" />
                         </li>
                         <li>
                             {t('Registration Step 2 Additional Information comes after Step 1. Fill in what TikTok asks there and submit. Until registration is finished, the create app form does not open.')}
@@ -177,6 +179,7 @@ export function TikTokAdsHelp({ defaultOpen = false }) {
                             <Ext href="https://business-api.tiktok.com/portal/apps">{t('My Apps')}</Ext>
                             {' — '}
                             {t('After registration, create your app here and submit it. TikTok reviews the app; the token comes only after TikTok approves it.')}
+                            <img src="/images/help/tiktok-my-apps.jpg" alt={t('TikTok My Apps page: create your app here')} style={{ display: 'block', width: '100%', maxWidth: 560, marginTop: 8, borderRadius: 8, border: '1px solid #e5e7eb' }} loading="lazy" />
                         </li>
                         <li>
                             {t('After approval, authorize the app with your Advertiser ID from step 3. TikTok gives a short auth_code. That auth_code is exchanged for the Access Token.')}
