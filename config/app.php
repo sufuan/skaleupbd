@@ -41,6 +41,10 @@ return [
 
     'debug' => (bool) env('APP_DEBUG', false),
 
+    'admin_seed_password' => env('ADMIN_SEED_PASSWORD'),
+
+    'dev_login_enabled' => filter_var(env('DEV_LOGIN_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+
     /*
     |--------------------------------------------------------------------------
     | Application URL
