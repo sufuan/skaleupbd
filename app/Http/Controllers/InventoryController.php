@@ -11,6 +11,7 @@ use App\Models\ProductCategory;
 use App\Models\ProductVariant;
 use App\Models\StockLedger;
 use App\Models\WarrantyClaim;
+use App\Support\CsvSafe;
 use App\Support\DhakaTime;
 use App\Services\StockService;
 use Illuminate\Http\Request;
@@ -1094,11 +1095,19 @@ class InventoryController extends Controller
         if ($format === 'csv') {
             return response()->streamDownload(function () use ($rows) {
                 $out = fopen('php://output', 'w');
-                foreach ($rows as $r) {
-                    fputcsv($out, $r);
+                fwrite($out, "\xEF\xBB\xBF");
+                foreach ($rows as $idx => $r) {
+                    if ($idx === 0) {
+                        fputcsv($out, $r);
+                        continue;
+                    }
+                    fputcsv($out, array_map(
+                        fn ($v) => is_string($v) ? CsvSafe::cell($v) : $v,
+                        $r
+                    ));
                 }
                 fclose($out);
-            }, 'products.csv', ['Content-Type' => 'text/csv']);
+            }, 'products.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
         }
 
         $ss = new Spreadsheet();
