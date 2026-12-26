@@ -24,7 +24,7 @@ class ViewAsController extends Controller
     {
         $admin = $request->user();
         abort_unless((bool) ($admin?->is_platform_admin), 403);
-        abort_unless(ShopContext::crossPanelAllowed(), 403, __('Cross-panel seller access is disabled in production mode.'));
+        abort_if(ShopContext::isAdminShop((int) $business->id), 404);
 
         $current = ShopContext::rawSessionView($request);
         if ($current && $current['business_id'] !== $business->id) {

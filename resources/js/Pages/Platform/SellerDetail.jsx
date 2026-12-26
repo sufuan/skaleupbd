@@ -459,7 +459,7 @@ export default function SellerDetail({
                             {seller.owner_name || '—'} · <span dir="ltr">{seller.phone || '—'}</span> · {t('Joined')} {seller.joined || '—'}
                         </p>
                     </div>
-                    {Boolean(usePage().props.crossPanelAllowed) && (
+                    {Boolean(usePage().props.auth?.user?.is_platform_admin) && (
                         <div className="pa-actions">
                             <button
                                 type="button"

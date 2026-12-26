@@ -81,7 +81,7 @@ class ShopContext
 
         $state = null;
         $user = $request->user();
-        if ($user && $user->isPlatformAdmin() && self::crossPanelAllowed() && $request->hasSession()) {
+        if ($user && $user->isPlatformAdmin() && $request->hasSession()) {
             $session = $request->session();
             $businessId = (int) $session->get(self::SESSION_BUSINESS, 0);
             $adminId = (int) $session->get(self::SESSION_ADMIN, 0);

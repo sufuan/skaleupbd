@@ -65,7 +65,7 @@ export function PlatformControlOverview({
     totpEnabled,
     onGo,
 }) {
-    const crossPanelAllowed = Boolean(usePage().props.crossPanelAllowed);
+    const isPlatformAdmin = Boolean(usePage().props.auth?.user?.is_platform_admin);
     const dyn = platformDynamic || DEFAULT_PLATFORM_DYNAMIC;
     const packs = packagesData?.packs || [];
     const activePacks = packs.filter((p) => p.active);
@@ -172,7 +172,7 @@ export function PlatformControlOverview({
                 </button>
             </div>
 
-            {crossPanelAllowed && (
+            {isPlatformAdmin && (
                 <div className="card setx-card">
                     <div className="conn-row" style={{ borderBottom: 'none', padding: 0 }}>
                         <div style={{ flex: 1 }}>

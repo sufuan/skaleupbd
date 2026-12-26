@@ -22,7 +22,7 @@ const FILTER_TABS = [
 export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, approval }) {
     const page = usePage();
     const pageUrl = page?.url || '';
-    const crossPanelAllowed = Boolean(page?.props?.crossPanelAllowed);
+    const isPlatformAdmin = Boolean(page?.props?.auth?.user?.is_platform_admin);
     const urlApproval = useMemo(() => {
         if (approval) return approval;
         try {
@@ -248,7 +248,7 @@ export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, ap
                                                     <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                                                         <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                                                             <Link className="sn-btn sn-btn-sm" href={`/admin/sellers/${s.id}`}>{t('View')}</Link>
-                                                            {crossPanelAllowed && (
+                                                            {isPlatformAdmin && (
                                                                 <button
                                                                     type="button"
                                                                     className="sn-btn sn-btn-sm"
@@ -306,7 +306,7 @@ export default function Sellers({ sellers = [], q = '', pendingApprovals = 0, ap
                                                 </div>
                                                 <div className="pa-mob-actions">
                                                     <Link className="sn-btn sn-btn-sm" href={`/admin/sellers/${s.id}`}>{t('View')}</Link>
-                                                    {crossPanelAllowed && (
+                                                    {isPlatformAdmin && (
                                                         <button
                                                             type="button"
                                                             className="sn-btn sn-btn-sm pri"

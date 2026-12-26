@@ -68,27 +68,23 @@ class Module18SettingsPlatformAdminLockdownTest extends TestCase
         $this->actingAs($admin)->post("/admin/sellers/{$biz->id}/view")->assertRedirect('/dashboard');
         $this->actingAs($admin)->post('/admin/view-as/exit')->assertRedirect('/admin/sellers');
 
-        // 3. The instant SIMULATION_MODE=false (purple toolbar OFF): ZERO code changes -> strict 403 lockdown!
+        // 3. When SIMULATION_MODE=false (Production mode):
+        //    - Sellers ALWAYS get 403 on all admin routes & view-as.
+        //    - Admin OUTSIDE view-as gets 403 on seller-only shop routes (clean Platform-only sidebar).
+        //    - Admin View-as-Seller REMAINS ENABLED (owner rule 2026-12-26) and audited.
         config(['simulation.enabled' => false]);
         $this->assertFalse(ShopContext::crossPanelAllowed());
 
-        // Admin cannot enter View-as-Seller
-        $this->actingAs($admin)->post("/admin/sellers/{$biz->id}/view")->assertStatus(403);
-
-        // Admin with a stale view_as session is immediately blocked with 403
-        $this->actingAs($admin)
-            ->withSession([
-                ShopContext::SESSION_BUSINESS => $biz->id,
-                ShopContext::SESSION_STARTED => now()->timestamp,
-                ShopContext::SESSION_ADMIN => $admin->id,
-            ])
-            ->get('/dashboard')
-            ->assertStatus(403);
-
-        // Admin cannot access seller-only shop URLs directly
+        // Admin outside view-as cannot access seller-only shop URLs directly
         foreach (['/orders', '/pos', '/inventory/products', '/finance', '/hrm', '/tasks/board', '/billing'] as $shopUrl) {
-            $this->actingAs($admin)->get($shopUrl)->assertStatus(403, "Expected 403 on {$shopUrl} when locked down");
+            $this->actingAs($admin)->get($shopUrl)->assertStatus(403, "Expected 403 on {$shopUrl} outside view-as");
         }
+
+        // Admin CAN enter View-as-Seller in production mode and work inside that shop, then exit cleanly
+        $this->actingAs($admin)->post("/admin/sellers/{$biz->id}/view")->assertRedirect('/dashboard');
+        $this->actingAs($admin)->get('/orders')->assertStatus(200);
+        $this->actingAs($admin)->post('/admin/view-as/exit')->assertRedirect('/admin/sellers');
+        $this->actingAs($admin)->get('/orders')->assertStatus(403);
 
         // Admin's OWN Platform routes still work 200 OK
         foreach (['/dashboard', '/admin', '/admin/sellers', "/admin/sellers/{$biz->id}", '/admin/claims', '/admin/storefronts', '/settings'] as $adminUrl) {

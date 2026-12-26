@@ -915,9 +915,7 @@ class RouteRegistry
 
         return match ($declaration['context']) {
             'public', 'account' => true,
-            'platform' => $routeName === 'platform.viewAs.enter'
-                ? ($user->isPlatformAdmin() && ShopContext::crossPanelAllowed())
-                : $user->isPlatformAdmin(),
+            'platform' => $user->isPlatformAdmin(),
             'shop' => self::allowsShop($user, $declaration, $routeName),
             default => false,
         };
@@ -926,7 +924,11 @@ class RouteRegistry
     private static function allowsShop(User $user, array $declaration, ?string $routeName = null): bool
     {
         if ($user->isPlatformAdmin()) {
-            if (ShopContext::crossPanelAllowed()) {
+            // Owner rule (2026-12-26): Admin View-as-Seller MUST stay enabled in
+            // production too. Outside view-as when SIMULATION_MODE=false, admin
+            // is restricted to Platform routes + PLATFORM_SHARED_ROUTES only.
+            if (ShopContext::crossPanelAllowed()
+                || (app()->bound('request') && ShopContext::isViewMode(request()))) {
                 return true;
             }
 
