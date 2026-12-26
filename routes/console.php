@@ -41,6 +41,7 @@ Schedule::command('whatsapp:health')->dailyAt('06:00')->withoutOverlapping();
 Schedule::call(function () {
     \Illuminate\Support\Facades\Cache::put('ai:heartbeat:scheduler', now()->toDateTimeString(), now()->addHours(24));
 })->everyMinute()->name('ai-scheduler-heartbeat');
+Schedule::command('monitor:health --alert')->everyFifteenMinutes()->withoutOverlapping(5);
 
 Artisan::command('growth:rollup', function () {
     $svc = app(\App\Services\InsightService::class);
