@@ -124,6 +124,8 @@
 - **প্রোডাকশন ডিপ্লয় প্ল্যান (ধাপে ধাপে গিট ট্যাগসহ):** [PRODUCTION_DEPLOY_PLAN.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/PRODUCTION_DEPLOY_PLAN.md)
 - **প্রোডাকশন লঞ্চের ৩০ মিনিটের স্মোক টেস্ট:** [PRODUCTION_SMOKE_SCRIPT.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/PRODUCTION_SMOKE_SCRIPT.md)
 - **প্রথম সপ্তাহের দৈনিক মনিটরিং গাইড:** [FIRST_WEEK_MONITORING.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/FIRST_WEEK_MONITORING.md)
+- **প্রোডাকশনের আগের শেষ ১৫-আইটেম যাচাই রিপোর্ট (নতুন P0 `OrderController::addItem/updateItem` লক বাগসহ):** [PREPROD_FINAL_AUDIT.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/PREPROD_FINAL_AUDIT.md)
+- **হটফিক্স-পরবর্তী E2E পুনঃরান গাইড:** [RERUN.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/docs/e2e/RERUN.md)
 - **চূড়ান্ত বিল্ড ও রিগ্রেশন টেস্ট:** ২১/২১টি ই২ই ফিচার PHPUnit টেস্ট (`227` অ্যাসারশন, ০ ফেইল) এবং `npm run build` পাস।
 - **মালিকের জন্য ছোট P3 ভিজ্যুয়াল/পোলিশ নোট (নন-ব্লকার):**
   1. `/orders/pos` Cash-in-hand সাবটাইটেলে `Card`/`Bank` আলাদা দেখানো।
