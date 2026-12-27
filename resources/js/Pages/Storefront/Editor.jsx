@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { ArrowLeft, Check, Clock, ExternalLink, FilePlus2, Maximize2, Minimize2, Pause, Save, Send, X } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import StorefrontBuilderFrame, { CustomerShopModal } from '@/Components/Storefront/StorefrontBuilderFrame';
+import SfxBuilderFrame from '@/Components/Storefront/SfxBuilderFrame';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
 
@@ -54,6 +55,8 @@ export default function Editor({
         },
         products: Array.isArray(products) ? products : [],
         ...(safePage.draft?.design ? { design: safePage.draft.design } : {}),
+        sfx: safePage.draft?.sfx || null,
+        platformDomain: sf.platformDomain || 'scalenowbd.com',
         screen: 'editor',
     }), [brandingIn, sf.subdomain, defaultColor, products, setup, safePage.draft]);
 
@@ -63,7 +66,7 @@ export default function Editor({
             const res = await fetch(`/storefront/pages/${pageId}/draft`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf(), Accept: 'application/json' },
-                body: JSON.stringify(payload.design ? { design: payload.design } : { blocks: safePage.draft || [] }),
+                body: JSON.stringify(payload.sfx ? { sfx: payload.sfx } : payload.design ? { design: payload.design } : { blocks: safePage.draft || [] }),
             });
             const json = await res.json().catch(() => ({}));
             if (res.ok) {
@@ -115,7 +118,7 @@ export default function Editor({
         }
         if (event === 'publish-store') {
             setPublishing(true);
-            router.post(`/storefront/pages/${pageId}/publish`, { design: data?.design || null, color: data?.color || null }, {
+            router.post(`/storefront/pages/${pageId}/publish`, { design: data?.design || null, sfx: data?.sfx || null, color: data?.color || null }, {
                 preserveScroll: true,
                 onSuccess: (pg) => {
                     const err = pg?.props?.flash?.error;
@@ -176,6 +179,11 @@ export default function Editor({
             onFinish: () => setCreatingPage(false),
         });
     };
+
+    // The home page uses the storefront-ui design builder; other (landing)
+    // pages keep their existing block editor until they are migrated.
+    const useSfx = Boolean(safePage.isRoot);
+    const Frame = useSfx ? SfxBuilderFrame : StorefrontBuilderFrame;
 
     const pageStatus = String(safePage.status || 'live').toLowerCase();
     const statusLabel = pageStatus === 'live' ? t('Live') : pageStatus === 'paused' ? t('Paused') : t('Draft');
@@ -251,6 +259,7 @@ export default function Editor({
                             <Save size={14} strokeWidth={1.9} aria-hidden="true" />
                             <span>{saveState === 'saving' ? t('Saving...') : t('Save draft')}</span>
                         </button>
+                        {!useSfx && (
                         <button
                             type="button"
                             className="sn-btn sn-btn-preview sn-btn-sm"
@@ -259,6 +268,7 @@ export default function Editor({
                             <ExternalLink size={14} strokeWidth={1.9} aria-hidden="true" />
                             <span>{t('Customer preview')}</span>
                         </button>
+                        )}
                         {pageStatus === 'live' && (
                             <button
                                 type="button"
@@ -291,7 +301,7 @@ export default function Editor({
                     </div>
                 </div>
 
-                <StorefrontBuilderFrame
+                <Frame
                     ref={frameRef}
                     initialScreen="editor"
                     hideReturn

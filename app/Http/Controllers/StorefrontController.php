@@ -508,6 +508,19 @@ class StorefrontController extends Controller
         return redirect($this->rootEditUrl($sf) ?? '/storefront/pages');
     }
 
+    /** The storefront-ui builder document (never cached, so a redeploy can
+     *  never leave an open dashboard pointing at deleted asset hashes). */
+    public function builderFrame(Request $request)
+    {
+        $file = public_path('storefront-ui/builder.html');
+        abort_unless(is_file($file), 404);
+
+        return response(file_get_contents($file), 200, [
+            'Content-Type' => 'text/html; charset=UTF-8',
+            'Cache-Control' => 'no-store, max-age=0',
+        ]);
+    }
+
     public function wizard(Request $request)
     {
         $sf = $this->sf($request);
@@ -538,6 +551,7 @@ class StorefrontController extends Controller
             'color' => $branding['theme_color'] ?? null,
             'template' => $root?->template,
             'design' => $root?->draft_blocks['design'] ?? $root?->published_blocks['design'] ?? null,
+            'sfx' => $root?->draft_blocks['sfx'] ?? $root?->published_blocks['sfx'] ?? null,
         ]) as $key => $value) {
             $payload[$key] ??= $value;
         }
@@ -589,6 +603,7 @@ class StorefrontController extends Controller
             'slug' => ['required', 'string', 'max:30'],
             'agree' => ['nullable', 'boolean'],
             'design' => ['nullable', 'array'],
+            'sfx' => ['nullable', 'array'],
         ]);
         $res = $this->svc->wizardPublish($sf->business_id, $data);
         if (! $res['ok']) {
@@ -1002,7 +1017,17 @@ class StorefrontController extends Controller
     public function saveDraft(Request $request, int $page)
     {
         $p = $this->ownPage($request, $page);
-        $data = $request->validate(['blocks' => ['nullable', 'array'], 'design' => ['nullable', 'array']]);
+        $data = $request->validate(['blocks' => ['nullable', 'array'], 'design' => ['nullable', 'array'], 'sfx' => ['nullable', 'array']]);
+        if (is_array($data['sfx'] ?? null)) {
+            $sfx = $this->svc->sanitizeSfx($data['sfx']);
+            if ($sfx === null) {
+                return response()->json(['ok' => false, 'message' => 'This design could not be saved (invalid or too large).'], 422);
+            }
+            $p->draft_blocks = $this->svc->sfxBlocks($sfx, $this->shopName($p->storefront), (string) ($p->template ?: 'noksha'));
+            $p->save();
+
+            return response()->json(['ok' => true, 'saved_at' => DhakaTime::fmt(now(), 'h:i A')]);
+        }
         $blocks = is_array($data['design'] ?? null)
             ? $this->svc->builderDesignToBlocks($data['design'], $this->shopName($p->storefront))
             : $this->svc->sanitizePageBlocks($data['blocks'] ?? []);
@@ -1025,7 +1050,14 @@ class StorefrontController extends Controller
     public function publishPage(Request $request, int $page)
     {
         $p = $this->ownPage($request, $page);
-        if (is_array($request->input('design'))) {
+        if (is_array($request->input('sfx'))) {
+            $sfx = $this->svc->sanitizeSfx($request->input('sfx'));
+            if ($sfx === null) {
+                return back()->with('error', __('This design could not be published (invalid or too large).'));
+            }
+            $p->draft_blocks = $this->svc->sfxBlocks($sfx, $this->shopName($p->storefront), (string) ($p->template ?: 'noksha'));
+            $p->save();
+        } elseif (is_array($request->input('design'))) {
             $blocks = $this->svc->builderDesignToBlocks($request->input('design'), $this->shopName($p->storefront));
             if ($this->svc->isCatastrophicBlocks($blocks)) {
                 return back()->with('error', __('This design has no visible sections, so nothing was published.'));

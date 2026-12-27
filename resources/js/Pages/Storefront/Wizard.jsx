@@ -1,7 +1,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { ArrowLeft, Check, Eye, Globe, Link2, Maximize2, Minimize2, Save, Send } from 'lucide-react';
+import { ArrowLeft, Check, Globe, Link2, Maximize2, Minimize2, Save, Send } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import StorefrontBuilderFrame, { CustomerShopModal } from '@/Components/Storefront/StorefrontBuilderFrame';
+import SfxBuilderFrame from '@/Components/Storefront/SfxBuilderFrame';
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
 import DomainLocked from './DomainLocked';
@@ -23,7 +23,6 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
             ? onboarding.payload
             : {}
     ));
-    const [shopPreviewOpen, setShopPreviewOpen] = useState(false);
     const [fullScreen, setFullScreen] = useState(false);
 
     const payload = onboarding && typeof onboarding.payload === 'object' && onboarding.payload !== null
@@ -44,6 +43,8 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
         themeColor: payload.color || themeColor || defaultColor,
         products: Array.isArray(products) ? products : [],
         ...(payload.design ? { design: payload.design } : {}),
+        sfx: payload.sfx || null,
+        platformDomain: sf.platformDomain || 'scalenowbd.com',
         ...(setup ? { setup } : {}),
         screen: 'wizard',
         step: initialStep,
@@ -117,11 +118,11 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
         if (event === 'publish-store') {
             setPublishing(true);
             router.post('/storefront/wizard/publish', {
-                template: data.template || 'noksha',
+                template: 'noksha',
                 name: data.name || shopName,
                 color: data.color || defaultColor,
                 slug: data.slug || sf.subdomain || '',
-                design: data.design || null,
+                sfx: data.sfx || null,
             }, {
                 onSuccess: (pg) => {
                     const err = pg?.props?.flash?.error;
@@ -184,14 +185,6 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
                         </button>
                         <button
                             type="button"
-                            className="sn-btn sn-btn-preview sn-btn-sm"
-                            onClick={() => setShopPreviewOpen(true)}
-                        >
-                            <Eye size={14} strokeWidth={1.9} aria-hidden="true" />
-                            <span>{t('Customer preview')}</span>
-                        </button>
-                        <button
-                            type="button"
                             className="sn-btn sn-btn-publish sn-btn-sm"
                             disabled={publishing}
                             onClick={() => frameRef.current?.publish()}
@@ -223,11 +216,8 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
                     </div>
                 )}
 
-                <StorefrontBuilderFrame
+                <SfxBuilderFrame
                     ref={frameRef}
-                    initialScreen="wizard"
-                    initialStep={initialStep}
-                    hideReturn
                     fullScreen={fullScreen}
                     hydration={hydration}
                     onEvent={handleBuilderEvent}
@@ -235,18 +225,6 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
                     title={t('Scalenow Bd Storefront Builder')}
                 />
             </div>
-
-            <CustomerShopModal
-                open={shopPreviewOpen}
-                onClose={() => setShopPreviewOpen(false)}
-                storeName={hydration.storeName}
-                storeUrl={sf.subdomainUrl || (hydration.slug ? `https://${hydration.slug}.${sf.platformDomain || 'scalenowbd.com'}` : '')}
-                slug={hydration.slug}
-                themeColor={hydration.themeColor}
-                products={products}
-                setup={setup}
-                design={lastPayload?.design || payload.design || null}
-            />
         </AppLayout>
     );
 }

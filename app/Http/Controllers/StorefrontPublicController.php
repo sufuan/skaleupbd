@@ -114,11 +114,190 @@ class StorefrontPublicController extends Controller
      */
     public function renderPageHtml(Request $request, Storefront $sf, \App\Models\StorefrontPage $page, array $blocks, bool $preview): string
     {
+        // storefront-ui design (client-rendered React + server-rendered SEO head).
+        if (is_array($blocks['sfx'] ?? null)) {
+            return view('storefront.sfx', $this->sfxData($request, $sf, $page, $blocks['sfx'], $preview))->render();
+        }
         if (\App\Models\StorefrontPage::isV2($blocks)) {
             return view('storefront.page', $this->pageDataV2($request, $sf, $page, $blocks, $preview))->render();
         }
 
         return view('storefront.home', $this->homeData($request, $sf, $blocks))->render();
+    }
+
+    /** Absolute URL for a stored/relative image path (Facebook/Google need absolute). */
+    public function absoluteUrl(Request $request, ?string $u): ?string
+    {
+        $u = trim((string) $u);
+        if ($u === '' || str_starts_with($u, 'data:')) {
+            return null;
+        }
+        if (str_starts_with($u, 'http://') || str_starts_with($u, 'https://')) {
+            return $u;
+        }
+
+        return $request->getSchemeAndHttpHost().'/'.ltrim($u, '/');
+    }
+
+    /** Product share/search meta: title, description, image and price (Facebook, Google). */
+    private function productSeo(Request $request, array $brand, array $vm): array
+    {
+        $origin = $request->getSchemeAndHttpHost();
+        $img = $this->absoluteUrl($request, $vm['image'] ?? null);
+        $desc = trim(strip_tags((string) ($vm['short'] ?: $vm['long'])));
+        $price = number_format((float) $vm['effective'], 2, '.', '');
+        $url = $origin.'/p/'.$vm['id'];
+        $images = array_values(array_filter(array_map(fn ($i) => $this->absoluteUrl($request, $i), (array) ($vm['gallery'] ?? []))));
+
+        return [
+            'title' => $vm['name'].' - '.$brand['name'],
+            'description' => mb_substr($desc !== '' ? $desc : $vm['name'].' - ৳'.number_format((float) $vm['effective']).' | '.$brand['name'], 0, 200),
+            'image' => $img,
+            'url' => $url,
+            'type' => 'product',
+            'price' => $price,
+            'availability' => $vm['available'] ? 'in stock' : 'out of stock',
+            'jsonld' => array_filter([
+                '@context' => 'https://schema.org',
+                '@type' => 'Product',
+                'name' => $vm['name'],
+                'image' => $images ?: null,
+                'description' => $desc !== '' ? mb_substr($desc, 0, 500) : null,
+                'sku' => $vm['sku'] ?: null,
+                'brand' => ['@type' => 'Brand', 'name' => $brand['name']],
+                'offers' => [
+                    '@type' => 'Offer',
+                    'url' => $url,
+                    'priceCurrency' => 'BDT',
+                    'price' => $price,
+                    'availability' => $vm['available'] ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+                ],
+            ]),
+        ];
+    }
+
+    /** Vite manifest entry for the live storefront bundle. */
+    private function sfxAssets(): array
+    {
+        $file = public_path('storefront-ui/.vite/manifest.json');
+        $m = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        $entry = is_array($m) ? ($m['src/live.tsx'] ?? null) : null;
+        if (! is_array($entry)) {
+            return ['js' => null, 'css' => []];
+        }
+        $css = array_map(fn ($c) => '/storefront-ui/'.$c, (array) ($entry['css'] ?? []));
+        // Shared chunks may carry the stylesheet.
+        foreach ((array) ($entry['imports'] ?? []) as $imp) {
+            foreach ((array) ($m[$imp]['css'] ?? []) as $c) {
+                $css[] = '/storefront-ui/'.$c;
+            }
+        }
+
+        return ['js' => '/storefront-ui/'.$entry['file'], 'css' => array_values(array_unique($css))];
+    }
+
+    /** Everything the storefront-ui home page needs: SEO head, JSON-LD, live catalogue. */
+    private function sfxData(Request $request, Storefront $sf, \App\Models\StorefrontPage $page, array $sfx, bool $preview): array
+    {
+        $brand = $this->brand($sf);
+        $b = (array) $sf->branding;
+        $lang = ($sfx['storeLanguage'] ?? 'bn') === 'en' ? 'en' : 'bn';
+        $catNames = \App\Models\ProductCategory::where('business_id', $sf->business_id)->pluck('name', 'id');
+        $models = $this->svc->catalogProductQuery($sf)->orderByDesc('id')->limit(60)->get();
+        $products = [];
+        $ld = [];
+        foreach ($models as $m) {
+            $vm = $this->productVm($m);
+            $images = array_values(array_filter(array_map(fn ($i) => $this->absoluteUrl($request, $i), (array) $vm['gallery'])));
+            $products[] = [
+                'id' => $vm['id'],
+                'name' => $vm['name'],
+                'category' => (string) ($catNames[$m->category_id] ?? ''),
+                'price' => $vm['effective'],
+                'retail' => $vm['price'],
+                'discount' => $vm['has_offer'] ? $vm['effective'] : '',
+                'images' => (array) $vm['gallery'],
+                'available' => (bool) $vm['available'],
+                'variants' => $vm['variants'],
+            ];
+            if (count($ld) < 20) {
+                $ld[] = [
+                    '@type' => 'ListItem',
+                    'position' => count($ld) + 1,
+                    'item' => array_filter([
+                        '@type' => 'Product',
+                        'name' => $vm['name'],
+                        'url' => $request->getSchemeAndHttpHost().'/p/'.$vm['id'],
+                        'image' => $images ?: null,
+                        'description' => mb_substr(trim(strip_tags($vm['short'] ?: $vm['long'])), 0, 300) ?: null,
+                        'offers' => [
+                            '@type' => 'Offer',
+                            'priceCurrency' => 'BDT',
+                            'price' => number_format((float) $vm['effective'], 2, '.', ''),
+                            'availability' => $vm['available'] ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+                            'url' => $request->getSchemeAndHttpHost().'/p/'.$vm['id'],
+                        ],
+                    ]),
+                ];
+            }
+        }
+
+        // Design truths the seller cannot fake from the builder.
+        $sfx['header']['logoText'] = array_merge(['en' => '', 'bn' => ''], (array) ($sfx['header']['logoText'] ?? []));
+        foreach (['en', 'bn'] as $l) {
+            if (trim((string) $sfx['header']['logoText'][$l]) === '') {
+                $sfx['header']['logoText'][$l] = $brand['name'];
+            }
+        }
+        $sfx['domain'] = ['visible' => true, 'subdomain' => (string) $sf->subdomain,
+            'baseDomain' => $this->svc->platformDomain(), 'customDomain' => '', 'customDomainVerified' => false];
+        if (trim((string) ($sfx['footer']['phone'] ?? '')) === '') {
+            $sfx['footer']['phone'] = (string) ($b['contact_phone'] ?? '');
+        }
+
+        $intro = (array) ($sfx['sections']['intro']['texts'][$lang] ?? []);
+        $name = $brand['name'];
+        $title = trim((string) ($intro['title'] ?? '')) !== '' && ! $preview
+            ? $name.' - '.mb_substr(trim((string) $intro['title']), 0, 60)
+            : $name;
+        $description = trim((string) ($intro['subtitle'] ?? '')) ?: $name.($lang === 'bn' ? ' - অনলাইনে অর্ডার করুন, ক্যাশ অন ডেলিভারি।' : ' - order online, cash on delivery.');
+        $banner = (string) ($sfx['banners'][0]['image'] ?? '');
+        $ogImage = $this->absoluteUrl($request, (string) ($sfx['sections']['intro']['image'] ?? ''))
+            ?: $this->absoluteUrl($request, $banner)
+            ?: $this->absoluteUrl($request, $products[0]['images'][0] ?? null)
+            ?: $this->absoluteUrl($request, $brand['logo']);
+        $origin = $request->getSchemeAndHttpHost();
+        $url = $origin.($page->isRoot() ? '/' : '/'.ltrim((string) $page->slug, '/'));
+        $jsonLd = [
+            ['@context' => 'https://schema.org', '@type' => 'Store', 'name' => $name, 'url' => $url,
+                'image' => $ogImage, 'telephone' => $sfx['footer']['phone'] ?: null, 'description' => $description],
+        ];
+        if ($ld) {
+            $jsonLd[] = ['@context' => 'https://schema.org', '@type' => 'ItemList', 'itemListElement' => $ld];
+        }
+
+        return [
+            'sf' => $sf,
+            'brand' => $brand,
+            'preview' => $preview,
+            'lang' => $lang,
+            'seo' => ['title' => $title, 'description' => mb_substr($description, 0, 200), 'image' => $ogImage, 'url' => $url,
+                'locale' => $lang === 'bn' ? 'bn_BD' : 'en_US', 'jsonld' => array_map(fn ($j) => array_filter($j), $jsonLd)],
+            'noscriptProducts' => array_map(fn ($p) => ['id' => $p['id'], 'name' => $p['name'], 'price' => $p['price']], array_slice($products, 0, 40)),
+            'assets' => $this->sfxAssets(),
+            'sfxData' => [
+                'config' => $sfx,
+                'products' => $products,
+                'checkout' => [
+                    'csrf' => '%%SF_CSRF%%',
+                    'idem' => '%%SF_IDEM%%',
+                    'pageId' => $page->id,
+                    'districts' => StorefrontService::districts(),
+                    'deliveryInside' => $sf->deliveryInside(),
+                    'deliveryOutside' => $sf->deliveryOutside(),
+                ],
+            ],
+        ];
     }
 
     /** Resolve a v2 blocks payload into render data (live products). */
@@ -259,6 +438,7 @@ class StorefrontPublicController extends Controller
             'product' => $this->productVm($p),
             'districts' => StorefrontService::districts(),
             'messengerUrl' => $this->messengerUrl($sf, $p->id),
+            'seo' => $this->productSeo($request, $this->brand($sf), $this->productVm($p)),
         ])->render());
 
         return response($html)->header('Content-Type', 'text/html');

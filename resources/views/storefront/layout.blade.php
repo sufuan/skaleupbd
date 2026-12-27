@@ -4,12 +4,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ $brand['name'] }}@isset($pageTitle) - {{ $pageTitle }}@endisset</title>
-<meta name="description" content="{{ $brand['name'] }} - order online, cash on delivery.">
-<meta property="og:title" content="{{ $brand['name'] }}@isset($pageTitle) - {{ $pageTitle }}@endisset">
-<meta property="og:description" content="{{ $brand['name'] }} - order online, cash on delivery.">
-<meta property="og:type" content="website">
-@if($brand['logo'])<meta property="og:image" content="{{ $brand['logo'] }}">@endif
+@php
+    $seoTitle = $seo['title'] ?? ($brand['name'].(isset($pageTitle) ? ' - '.$pageTitle : ''));
+    $seoDesc = $seo['description'] ?? ($brand['name'].' - order online, cash on delivery.');
+    $seoImg = $seo['image'] ?? ($brand['logo'] ? (str_starts_with($brand['logo'], 'http') ? $brand['logo'] : request()->getSchemeAndHttpHost().$brand['logo']) : null);
+@endphp
+<title>{{ $seoTitle }}</title>
+<meta name="description" content="{{ $seoDesc }}">
+@isset($seo['url'])<link rel="canonical" href="{{ $seo['url'] }}">@endisset
+<meta property="og:site_name" content="{{ $brand['name'] }}">
+<meta property="og:title" content="{{ $seoTitle }}">
+<meta property="og:description" content="{{ $seoDesc }}">
+<meta property="og:type" content="{{ $seo['type'] ?? 'website' }}">
+@isset($seo['url'])<meta property="og:url" content="{{ $seo['url'] }}">@endisset
+@if($seoImg)<meta property="og:image" content="{{ $seoImg }}">@endif
+<meta name="twitter:card" content="{{ $seoImg ? 'summary_large_image' : 'summary' }}">
+@isset($seo['price'])
+<meta property="product:price:amount" content="{{ $seo['price'] }}">
+<meta property="product:price:currency" content="BDT">
+<meta property="og:price:amount" content="{{ $seo['price'] }}">
+<meta property="og:price:currency" content="BDT">
+<meta property="product:availability" content="{{ $seo['availability'] ?? 'in stock' }}">
+@endisset
+@isset($seo['jsonld'])<script type="application/ld+json">{!! json_encode($seo['jsonld'], JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_HEX_TAG|JSON_HEX_AMP) !!}</script>@endisset
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;600;700;800&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/storefront.css?v={{ filemtime(public_path('css/storefront.css')) }}">

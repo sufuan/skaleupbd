@@ -46,6 +46,82 @@ class StorefrontAiController extends Controller
 
     public function __construct(private readonly LLMClient $llm) {}
 
+    /**
+     * Storefront-UI builder assistant. The model may ONLY return whitelisted
+     * design tool calls; the builder applies them with its own validated
+     * engine, so a reply can never touch prices, stock or delivery charges.
+     * POST /storefront/ai/sfx -> { reply, toolCalls: [{name, args}] }
+     */
+    public function sfx(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'message' => ['required', 'string', 'min:2', 'max:500'],
+            'summary' => ['nullable', 'string', 'max:4000'],
+            'target' => ['nullable', 'array'],
+        ]);
+        $prompt = trim((string) $data['message']);
+        if (preg_match('/(দাম|টাকা|৳|price|discount|ছাড়|স্টক|stock|ডেলিভারি চার্জ|delivery charge)/iu', $prompt)) {
+            return response()->json([
+                'reply' => 'পণ্যের দাম, ডিসকাউন্ট, স্টক বা ডেলিভারি চার্জ এআই দিয়ে পরিবর্তন করা হয় না। এগুলো আপনার ইনভেন্টরি ও স্টোর সেটিংস থেকে আসে।',
+                'toolCalls' => [],
+            ]);
+        }
+        $target = is_array($data['target'] ?? null) ? $data['target'] : null;
+        $targetLine = $target
+            ? 'Selected element: sectionId='.preg_replace('/[^a-zA-Z]/', '', (string) ($target['sectionId'] ?? '')).', elementKind='.preg_replace('/[^a-zA-Z]/', '', (string) ($target['elementKind'] ?? ''))."\n"
+            : '';
+
+        $system = <<<'SYS'
+You are the AI Design Assistant inside a store builder for Bangladeshi sellers. Sellers write Bangla, English or Banglish.
+You may ONLY change the design by returning tool calls. Return ONLY valid JSON, no markdown:
+{"reply":"one short friendly sentence in the seller's language","toolCalls":[{"name":"...","args":{...}}]}
+Allowed tools and args:
+- setTheme {primaryColor:"#RRGGBB", secondaryColor:"#RRGGBB"}
+- setFont {fontFamily: one of "Plus Jakarta Sans","DM Sans","Outfit","Playfair Display","Hind Siliguri","Noto Sans Bengali"}
+- updateText {sectionId, field: "promoTitle"|"title"|"subtitle"|"buttonText", value:"plain text", lang:"en"|"bn"}  (subtitle max 100 chars, buttonText max 20)
+- switchTemplate {sectionId, template}  templates: intro: classic|modern|minimal; banners: grid-3|split-wide; categories: round-cards|square-cards; specialOffers: carousel-row|editorial-cards; exploreProducts: tabs-grid|minimal-list; testimonials: editorial-cards|minimal-list; offerBanner: banner-dark|banner-split; recentlyViewed: carousel-row|minimal-list; whyChooseUs: pillars-4|minimal-list; footer: footer-columns|footer-compact
+- toggleSection {sectionId, visible:true|false}
+- reorderSections {sectionId, direction:"up"|"down"}
+- styleElement {sectionId, elementKind:"section"|"promoTitle"|"title"|"subtitle"|"button", backgroundColor?, textColor?, borderColor?, borderRadius?:"none"|"sm"|"md"|"lg"|"full", fontSize?:"sm"|"md"|"lg"|"xl", fontWeight?:"normal"|"medium"|"semibold"|"bold"|"extrabold", reset?:bool}
+sectionId is one of: intro, banners, categories, specialOffers, exploreProducts, testimonials, offerBanner, recentlyViewed, whyChooseUs, footer.
+Rules: never output HTML/CSS/code; never invent prices, discounts, stock or reviews; if a Selected element is given, apply the request to it unless the seller clearly means something else; if unsure, return empty toolCalls and ask one short clarifying question in reply.
+SYS;
+
+        $user = $targetLine.'Current store: '.mb_substr((string) ($data['summary'] ?? ''), 0, 4000)."\nSeller instruction: ".$prompt;
+
+        $json = null;
+        try {
+            $bizId = ShopContext::id($request);
+            $resp = $this->llm->generateJson(new LLMRequest(
+                taskType: 'light',
+                prompt: $user,
+                systemPrompt: $system,
+                businessId: $bizId > 0 ? $bizId : null,
+                temperature: 0.3,
+                maxOutputTokens: 700,
+                expectJson: true,
+            ));
+            $json = is_array($resp->json) ? $resp->json : json_decode((string) $resp->text, true);
+        } catch (\Throwable) {
+            $json = null;
+        }
+        if (! is_array($json)) {
+            return response()->json(['reply' => 'AI এখন সাড়া দিচ্ছে না, একটু পরে আবার চেষ্টা করুন।', 'toolCalls' => []]);
+        }
+        $allowed = ['setTheme', 'setFont', 'updateText', 'switchTemplate', 'toggleSection', 'reorderSections', 'styleElement'];
+        $calls = [];
+        foreach (array_slice((array) ($json['toolCalls'] ?? []), 0, 8) as $call) {
+            if (is_array($call) && in_array($call['name'] ?? '', $allowed, true)) {
+                $calls[] = ['name' => $call['name'], 'args' => (object) (is_array($call['args'] ?? null) ? $call['args'] : [])];
+            }
+        }
+
+        return response()->json([
+            'reply' => mb_substr(trim(strip_tags((string) ($json['reply'] ?? ''))), 0, 400),
+            'toolCalls' => $calls,
+        ]);
+    }
+
     public function command(Request $request): JsonResponse
     {
         $data = $request->validate([

@@ -761,6 +761,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     // Wizard
     Route::get('/storefront/edit', [\App\Http\Controllers\StorefrontController::class, 'editStore'])->name('storefront.edit');
     Route::get('/storefront/wizard', [\App\Http\Controllers\StorefrontController::class, 'wizard'])->name('storefront.wizard');
+Route::get('/storefront/builder-frame', [\App\Http\Controllers\StorefrontController::class, 'builderFrame'])->name('storefront.builder-frame');
     Route::post('/storefront/onboarding', [\App\Http\Controllers\StorefrontController::class, 'saveOnboarding'])->name('storefront.onboarding.save');
     Route::post('/storefront/wizard/publish', [\App\Http\Controllers\StorefrontController::class, 'wizardPublish'])->name('storefront.wizard.publish');
     Route::get('/storefront/published', [\App\Http\Controllers\StorefrontController::class, 'wizardDone'])->name('storefront.published');
@@ -776,6 +777,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/storefront/products/category', [\App\Http\Controllers\StorefrontController::class, 'updateProductCategory'])->name('storefront.products.category');
     // Storefront Gemini AI builder command (7-step wizard & page editor)
     Route::post('/storefront/ai/command', [\App\Http\Controllers\StorefrontAiController::class, 'command'])->middleware('throttle:30,1')->name('storefront.ai.command');
+Route::post('/storefront/ai/sfx', [\App\Http\Controllers\StorefrontAiController::class, 'sfx'])->middleware('throttle:30,1')->name('storefront.ai.sfx');
     // Unified Pages & Store Editor
     Route::get('/storefront/pages', [\App\Http\Controllers\StorefrontController::class, 'pages'])->name('storefront.pages');
     Route::post('/storefront/pages', [\App\Http\Controllers\StorefrontController::class, 'createPage'])->name('storefront.pages.create');

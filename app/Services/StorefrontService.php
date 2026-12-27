@@ -924,6 +924,81 @@ class StorefrontService
         return true;
     }
 
+    // ------------------------------------------------------------ storefront-ui (sfx) design
+
+    /** Root keys of the storefront-ui StoreConfig that are persisted. Real
+     *  products and categories are never stored: live pages read them from
+     *  the shop's inventory at render time. */
+    private const SFX_KEYS = ['version', 'businessType', 'storeLanguage', 'theme', 'header', 'footer', 'sectionOrder',
+        'sections', 'banners', 'testimonials', 'whyChooseItems', 'pages', 'stats', 'elementStyles'];
+
+    /** Sanitise a storefront-ui design: whitelisted root keys, plain text,
+     *  no data:/javascript: URLs, bounded size. Null = unusable design. */
+    public function sanitizeSfx(array $sfx): ?array
+    {
+        if (! is_array($sfx['sections'] ?? null) || ! is_array($sfx['sectionOrder'] ?? null) || ! is_array($sfx['theme'] ?? null)) {
+            return null;
+        }
+        $out = [];
+        foreach (self::SFX_KEYS as $key) {
+            if (array_key_exists($key, $sfx)) {
+                $out[$key] = $this->cleanSfxValue($sfx[$key], 0);
+            }
+        }
+        if (! in_array($out['businessType'] ?? '', ['fashion', 'ecommerce'], true)) {
+            $out['businessType'] = 'fashion';
+        }
+        if (! in_array($out['storeLanguage'] ?? '', ['en', 'bn'], true)) {
+            $out['storeLanguage'] = 'bn';
+        }
+        foreach (['primaryColor', 'secondaryColor'] as $c) {
+            if (! preg_match('/^#[0-9a-fA-F]{6}$/', (string) ($out['theme'][$c] ?? ''))) {
+                $out['theme'][$c] = $c === 'primaryColor' ? '#411550' : '#111827';
+            }
+        }
+        $json = json_encode($out, JSON_UNESCAPED_UNICODE);
+        if ($json === false || strlen($json) > 400000) {
+            return null;
+        }
+
+        return $out;
+    }
+
+    private function cleanSfxValue(mixed $v, int $depth): mixed
+    {
+        if ($depth > 8) {
+            return null;
+        }
+        if (is_array($v)) {
+            $out = [];
+            foreach (array_slice($v, 0, 200, true) as $k => $item) {
+                $key = is_int($k) ? $k : mb_substr(preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $k) ?? '', 0, 60);
+                $out[$key] = $this->cleanSfxValue($item, $depth + 1);
+            }
+
+            return $out;
+        }
+        if (is_bool($v) || is_int($v) || is_float($v) || $v === null) {
+            return $v;
+        }
+        $text = trim(strip_tags((string) $v));
+        if (preg_match('/^\s*(data|javascript|vbscript):/i', $text)) {
+            return '';
+        }
+
+        return mb_substr($text, 0, 6000);
+    }
+
+    /** Page blocks for a storefront-ui design: a valid v2 base (so versions,
+     *  publish checks and pause/resume keep working) plus the design itself. */
+    public function sfxBlocks(array $sfx, string $storeName, string $template = 'noksha'): array
+    {
+        $blocks = $this->templateBlocks($template, $storeName);
+        $blocks['sfx'] = $sfx;
+
+        return $blocks;
+    }
+
     /** Default FAQ copy (Bangla) every new page starts with. */
     public function defaultFaqItems(): array
     {
@@ -1250,7 +1325,13 @@ class StorefrontService
         if ($avail['state'] !== 'available') {
             return ['ok' => false, 'error' => $avail['message'], 'suggestions' => $this->slugSuggestions($slug, $businessId)];
         }
-        if (is_array($payload['design'] ?? null)
+        $sfx = null;
+        if (is_array($payload['sfx'] ?? null)) {
+            $sfx = $this->sanitizeSfx($payload['sfx']);
+            if ($sfx === null) {
+                return ['ok' => false, 'error' => 'Your design could not be saved. Please reload the builder and try again.'];
+            }
+        } elseif (is_array($payload['design'] ?? null)
             && $this->isCatastrophicBlocks($this->builderDesignToBlocks($payload['design'], $name))) {
             return ['ok' => false, 'error' => 'Your design has no visible sections to publish.'];
         }
@@ -1267,7 +1348,7 @@ class StorefrontService
             Cache::forget('sfhost:'.$sf->subdomain.'.'.$this->platformDomain()); // admin's old link
         }
         try {
-            $page = \Illuminate\Support\Facades\DB::transaction(function () use ($sf, $name, $template, $slug, $color, $logo, $payload, $existing) {
+            $page = \Illuminate\Support\Facades\DB::transaction(function () use ($sf, $name, $template, $slug, $color, $logo, $payload, $existing, $sfx) {
                 $b = (array) $sf->branding;
                 $b['display_name'] = $name;
                 $b['theme_color'] = $color;
@@ -1286,10 +1367,12 @@ class StorefrontService
                 $sf->unpublished_reason = null;
                 $sf->save();
 
-                $blocks = is_array($payload['design'] ?? null)
-                    ? $this->builderDesignToBlocks($payload['design'], $name)
-                    : $this->templateBlocks($template, $name);
-                if (is_array($payload['design'] ?? null)) {
+                $blocks = $sfx !== null
+                    ? $this->sfxBlocks($sfx, $name, $template)
+                    : (is_array($payload['design'] ?? null)
+                        ? $this->builderDesignToBlocks($payload['design'], $name)
+                        : $this->templateBlocks($template, $name));
+                if ($sfx === null && is_array($payload['design'] ?? null)) {
                     $this->applyDesignSetup($sf, $blocks['design'] ?? []);
                 }
                 $page = $sf->rootPage();
