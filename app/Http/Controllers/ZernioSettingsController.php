@@ -98,17 +98,25 @@ class ZernioSettingsController extends Controller
         return back()->with('success', __('Zernio self-connect updated for :shop', ['shop' => $business->name]));
     }
 
-    /** Link one Zernio account to one shop (re-saving the same account updates it). */
+    /** Link one Zernio account (Facebook or TikTok) to one shop (re-saving the same account updates it). */
     public function mapping(Request $request): RedirectResponse
     {
         abort_unless((bool) $request->user()?->is_platform_admin, 403);
         $data = $request->validate([
+            'platform' => ['sometimes', 'nullable', 'string', 'in:facebook,tiktok'],
             'business_id' => ['required', 'integer', 'exists:businesses,id'],
             'account_id' => ['required', 'string', 'max:60'],
             'profile_id' => ['sometimes', 'nullable', 'string', 'max:60'],
             'page_id' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'username' => ['required_if:platform,tiktok', 'nullable', 'string', 'max:100'],
             'display_name' => ['sometimes', 'nullable', 'string', 'max:190'],
         ]);
+
+        $platform = strtolower(trim((string) ($data['platform'] ?? 'facebook')));
+        if (! in_array($platform, ['facebook', 'tiktok'], true)) {
+            $platform = 'facebook';
+        }
+
         $accountId = trim($data['account_id']);
         $existing = ChannelConnection::where('channel', ZernioService::CHANNEL)
             ->where('external_id', $accountId)->first();
@@ -117,14 +125,30 @@ class ZernioSettingsController extends Controller
                 'shop' => (string) Business::whereKey($existing->business_id)->value('name'),
             ]));
         }
+
         $meta = (array) ($existing?->meta ?? []);
-        $meta['page_id'] = trim((string) ($data['page_id'] ?? ''));
+        $meta['platform'] = $platform;
+
+        if ($platform === 'tiktok') {
+            $cleanUsername = ltrim(trim((string) ($data['username'] ?? '')), '@');
+            if ($cleanUsername === '') {
+                return back()->withErrors(['username' => __('TikTok username is required.')]);
+            }
+            $meta['username'] = $cleanUsername;
+            unset($meta['page_id']);
+            $displayName = trim((string) ($data['display_name'] ?? '')) ?: $cleanUsername;
+        } else {
+            $meta['page_id'] = trim((string) ($data['page_id'] ?? ''));
+            unset($meta['username']);
+            $displayName = trim((string) ($data['display_name'] ?? '')) ?: null;
+        }
+
         ChannelConnection::updateOrCreate(
             ['channel' => ZernioService::CHANNEL, 'external_id' => $accountId],
             [
                 'business_id' => (int) $data['business_id'],
                 'parent_external_id' => trim((string) ($data['profile_id'] ?? '')) ?: null,
-                'display_name' => trim((string) ($data['display_name'] ?? '')) ?: null,
+                'display_name' => $displayName,
                 'connect_method' => 'manual',
                 'status' => 'connected',
                 'connected_by' => (int) $request->user()->id,
@@ -133,5 +157,29 @@ class ZernioSettingsController extends Controller
         );
 
         return back()->with('success', __('Zernio account linked to the shop'));
+    }
+
+    /** Platform-admin only: live Zernio /accounts fetch for honest status + 1-click link prefill. */
+    public function accounts(Request $request): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $res = app(ZernioService::class)->liveRemoteAccounts();
+
+        return response()->json($res, $res['ok'] || ! $res['configured'] ? 200 : 502);
+    }
+
+    /** Platform-admin only: unlink/delete a Zernio shop mapping row cleanly. */
+    public function unmap(Request $request, ChannelConnection $connection): RedirectResponse|JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        abort_unless($connection->channel === ZernioService::CHANNEL, 404);
+
+        $connection->delete();
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            return response()->json(['ok' => true]);
+        }
+
+        return back()->with('success', __('Zernio shop mapping removed.'));
     }
 }

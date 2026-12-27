@@ -443,8 +443,17 @@ class ChannelConnectionService
         $ttExpiringSoon = $ttConn !== null && $ttConn->isTokenExpiringSoon(7);
         $ttConnected = $ttConn !== null && $ttConn->status !== 'disconnected' && ! $ttExpired;
 
+        $zernioConnect = app(\App\Services\Zernio\ZernioConnectService::class);
+        $zernioClient = app(\App\Services\Zernio\ZernioClient::class);
+        $ttConnectEnabled = $zernioConnect->isEnabledForBusiness($businessId);
+        $ttBillingBlocked = $zernioClient->isBillingBlocked();
+        $ttCapReached = ! $ttConnected && $zernioConnect->activeConnectedAccountCount() >= $zernioConnect->maxConnectedAccounts();
+
         $out['tiktok'] = [
             'enabled' => $ttEnabled,
+            'connect_enabled' => $ttConnectEnabled,
+            'billing_blocked' => $ttBillingBlocked,
+            'cap_reached' => $ttCapReached,
             'comment_auto_reply' => $ttAutoCmt,
             'connection' => $ttConn ? [
                 'is_connected' => $ttConnected,
@@ -454,6 +463,7 @@ class ChannelConnectionService
                 'status' => $ttExpired ? 'expired' : $ttConn->status,
                 'display_name' => (string) ($ttConn->display_name ?? ''),
                 'username' => (string) (($ttConn->meta ?? [])['username'] ?? ''),
+                'picture_url' => (string) (($ttConn->meta ?? [])['picture_url'] ?? ''),
                 'token_expires_at' => $ttExp?->toIso8601String(),
                 'token_expires_at_label' => $ttExp ? DhakaTime::fmt($ttExp, 'd/m/Y') : null,
             ] : null,

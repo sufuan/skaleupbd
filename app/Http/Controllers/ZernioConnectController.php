@@ -75,12 +75,24 @@ class ZernioConnectController extends Controller
         return redirect()->away((string) $res['auth_url']);
     }
 
-    public function callback(Request $request): RedirectResponse|JsonResponse
+    public function startTikTok(Request $request): RedirectResponse|JsonResponse
     {
         $biz = ShopContext::id($request);
         $userId = (int) $request->user()->id;
 
-        $res = $this->connect->handleCallback($biz, $userId, $request->query());
+        $data = $request->validate([
+            'reconnect_account_id' => ['sometimes', 'nullable', 'string', 'max:80'],
+        ]);
+
+        // Neutral seller-facing callback URL (zero internal transport name).
+        $callbackUrl = route('settings.channels.tiktok.callback');
+        $res = $this->connect->startConnect(
+            $biz,
+            $userId,
+            $callbackUrl,
+            isset($data['reconnect_account_id']) ? (string) $data['reconnect_account_id'] : null,
+            'tiktok',
+        );
 
         if (! $res['ok']) {
             if ($request->expectsJson() && ! $request->header('X-Inertia')) {
@@ -91,22 +103,65 @@ class ZernioConnectController extends Controller
                 ], $res['status']);
             }
 
-            return redirect('/settings?group=api&tab=channels')->with('error', $res['error']);
+            return redirect('/settings?group=api&tab=channels&channel=tiktok')->with('error', $res['error']);
         }
-
-        $pageName = $res['connection']?->display_name ?: 'Facebook Page';
 
         if ($request->expectsJson() && ! $request->header('X-Inertia')) {
             return response()->json([
                 'ok' => true,
-                'page_name' => $pageName,
+                'auth_url' => $res['auth_url'],
+            ]);
+        }
+
+        return redirect()->away((string) $res['auth_url']);
+    }
+
+    public function callback(Request $request): RedirectResponse|JsonResponse
+    {
+        $biz = ShopContext::id($request);
+        $userId = (int) $request->user()->id;
+
+        $res = $this->connect->handleCallback($biz, $userId, $request->query());
+        $isTikTok = strtolower((string) ($res['platform'] ?? '')) === 'tiktok';
+        $redirectTarget = $isTikTok
+            ? '/settings?group=api&tab=channels&channel=tiktok'
+            : '/settings?group=api&tab=channels';
+
+        if (! $res['ok']) {
+            if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                return response()->json([
+                    'ok' => false,
+                    'error' => $res['error'],
+                    'error_code' => $res['error_code'],
+                ], $res['status']);
+            }
+
+            return redirect($redirectTarget)->with('error', $res['error']);
+        }
+
+        $displayName = $res['connection']?->display_name ?: ($isTikTok ? 'TikTok Account' : 'Facebook Page');
+
+        if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+            if ($isTikTok) {
+                return response()->json([
+                    'ok' => true,
+                    'platform' => 'tiktok',
+                    'display_name' => $displayName,
+                ]);
+            }
+
+            return response()->json([
+                'ok' => true,
+                'page_name' => $displayName,
                 'zernio' => $this->connect->statusForBusiness($biz),
             ]);
         }
 
-        return redirect('/settings?group=api&tab=channels')->with(
+        return redirect($redirectTarget)->with(
             'success',
-            __('Facebook Page connected: :page', ['page' => $pageName])
+            $isTikTok
+                ? __('TikTok account connected: :name', ['name' => $displayName])
+                : __('Facebook Page connected: :page', ['page' => $displayName])
         );
     }
 

@@ -3,15 +3,18 @@ import { Link, router } from '@inertiajs/react';
 import { t } from '@/lib/i18n';
 import { confirmDialog } from '@/lib/confirm';
 
+const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
+
 /**
- * Step 5: Clean seller TikTok channel card (Settings > API Connection > Messaging Channels).
+ * Steps 4 & 5: Clean seller TikTok channel card (Settings > API Connection > Messaging Channels).
  * Strictly zero internal transport names and zero clutter; reuses existing Settings card/pill/btn classes.
  */
 export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
     const [busy, setBusy] = useState(false);
+    const [err, setErr] = useState('');
     const [autoReply, setAutoReply] = useState(Boolean(tiktok?.comment_auto_reply));
 
-    if (!tiktok || (!tiktok.enabled && !tiktok.connection)) {
+    if (!tiktok || (!tiktok.enabled && !tiktok.connection && !tiktok.connect_enabled)) {
         return null;
     }
 
@@ -19,6 +22,36 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
     const isExpired = Boolean(conn?.is_expired);
     const isExpiringSoon = Boolean(conn?.is_expiring_soon);
     const isConnected = Boolean(conn?.is_connected) && !isExpired;
+    const needsReconnect = Boolean(conn?.needs_reconnect) || isExpired;
+    const connectEnabled = Boolean(tiktok?.connect_enabled);
+    const blocked = Boolean(tiktok?.billing_blocked) || (Boolean(tiktok?.cap_reached) && !isConnected);
+
+    const startConnect = async () => {
+        if (busy || readOnly || !connectEnabled || blocked) return;
+        setBusy(true);
+        setErr('');
+        try {
+            const res = await fetch('/settings/channels/tiktok/connect', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrf(),
+                },
+                body: JSON.stringify({}),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.auth_url) {
+                setErr(data.error || t('Could not start TikTok connection. Please try again.'));
+                setBusy(false);
+                return;
+            }
+            window.location.href = data.auth_url;
+        } catch {
+            setErr(t('Network error while connecting TikTok. Please try again.'));
+            setBusy(false);
+        }
+    };
 
     const toggleAutoReply = () => {
         if (busy || readOnly) return;
@@ -46,7 +79,7 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
     };
 
     return (
-        <div id="seller-tiktok-channel-card" className="card setx-card">
+        <div id="seller-tiktok-channel-card" className="card setx-card" data-testid="seller-tiktok-channel-card">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <h3 style={{ margin: 0 }}>{t('TikTok (DM & Comments)')}</h3>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -58,6 +91,8 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
                             <span className="pill green">{t('Connected')}</span>
                             {isExpiringSoon && <span className="pill amber">{t('Expires soon')}</span>}
                         </>
+                    ) : conn ? (
+                        <span className="pill">{t('Disconnected')}</span>
                     ) : (
                         <span className="pill">{t('Not connected')}</span>
                     )}
@@ -73,7 +108,17 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
 
             {conn && (
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
-                    <span className="conn-ic"><b>{(conn.display_name || 'T')[0]}</b></span>
+                    {conn.picture_url ? (
+                        <img
+                            src={conn.picture_url}
+                            alt=""
+                            width="40"
+                            height="40"
+                            style={{ borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                        />
+                    ) : (
+                        <span className="conn-ic"><b>{(conn.display_name || 'T')[0]}</b></span>
+                    )}
                     <div style={{ minWidth: 0 }}>
                         <div className="b">{conn.display_name || t('TikTok Account')}</div>
                         <div className="sm mut">
@@ -81,6 +126,32 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
                             {conn.token_expires_at_label ? `${conn.username ? ' · ' : ''}${t('Token expires')}: ${conn.token_expires_at_label}` : ''}
                         </div>
                     </div>
+                </div>
+            )}
+
+            {!isConnected && !connectEnabled && (
+                <div
+                    className="sm mut"
+                    style={{ marginTop: 12, padding: '10px 12px', border: '1px solid var(--line)', borderRadius: 8 }}
+                    data-testid="tiktok-connect-disabled-note"
+                >
+                    {t('1-click TikTok connect is currently disabled for your shop. Ask Platform Admin to enable 1-click connect access.')}
+                </div>
+            )}
+
+            {tiktok.billing_blocked && (
+                <div className="sm" style={{ marginTop: 10, color: 'var(--bad)' }}>
+                    {t('TikTok connection is temporarily paused by the platform. Please contact support.')}
+                </div>
+            )}
+            {!tiktok.billing_blocked && tiktok.cap_reached && !isConnected && (
+                <div className="sm" style={{ marginTop: 10, color: 'var(--bad)' }}>
+                    {t('Platform connected account limit has been reached. Please contact support.')}
+                </div>
+            )}
+            {err && (
+                <div className="sm" style={{ marginTop: 10, color: 'var(--bad)' }} data-testid="tiktok-connect-error">
+                    {err}
                 </div>
             )}
 
@@ -95,13 +166,21 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
                     <span>{t('Auto-reply to TikTok comments')}</span>
                 </label>
                 <span className="spacer" />
-                {isExpired && !readOnly && (
-                    <Link href="/help/tiktok-setup" className="btn pri">
-                        {t('Reconnect')}
-                    </Link>
+                {!isConnected && !readOnly && (
+                    <button
+                        type="button"
+                        className="btn pri"
+                        disabled={busy || !connectEnabled || blocked}
+                        onClick={startConnect}
+                        data-testid="seller-connect-tiktok-btn"
+                    >
+                        {busy
+                            ? t('Redirecting...')
+                            : (needsReconnect || conn ? t('Reconnect TikTok') : t('Connect TikTok'))}
+                    </button>
                 )}
                 {isConnected && !readOnly && (
-                    <button type="button" className="btn" disabled={busy} onClick={disconnect}>
+                    <button type="button" className="btn" disabled={busy} onClick={disconnect} data-testid="seller-disconnect-tiktok-btn">
                         {t('Disconnect')}
                     </button>
                 )}

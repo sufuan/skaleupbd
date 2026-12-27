@@ -1589,6 +1589,10 @@ function SellerChannelsForm({ data, sharedMetaApp = null, readOnly = false, high
     const hasSharedMeta = Boolean(sharedMetaApp?.app_id && sharedMetaApp?.app_secret_set);
 
     const [selectedChannel, setSelectedChannel] = useState(() => {
+        if (typeof window !== 'undefined') {
+            const ch = new URLSearchParams(window.location.search).get('channel');
+            if (ch && ['messenger', 'whatsapp', 'tiktok', 'instagram'].includes(ch)) return ch;
+        }
         if (highlightTarget === 'seller-shared-meta-card') return 'whatsapp';
         if (highlightTarget === 'seller-messenger-connect-card') return 'messenger';
         return 'messenger';
@@ -1632,7 +1636,11 @@ function SellerChannelsForm({ data, sharedMetaApp = null, readOnly = false, high
         {
             id: 'tiktok',
             name: 'TikTok',
-            sub: ttConnected ? t('Business account active') : t('DM & comments'),
+            sub: ttConnected
+                ? (data?.tiktok?.connection?.username
+                    ? `@${data.tiktok.connection.username}`
+                    : (data?.tiktok?.connection?.display_name || t('Business account active')))
+                : t('DM & comments'),
             badge: 'T',
             accent: 'var(--sx-fg)',
             soft: 'var(--sx-muted)',
@@ -1860,7 +1868,7 @@ function SellerChannelsForm({ data, sharedMetaApp = null, readOnly = false, high
                             <ArrowUpRight size={13} aria-hidden="true" />
                         </Link>
                     </div>
-                    {(data?.tiktok?.enabled || data?.tiktok?.connection) ? (
+                    {(data?.tiktok?.enabled || data?.tiktok?.connection || data?.tiktok?.connect_enabled) ? (
                         <TikTokChannelCard tiktok={data?.tiktok} readOnly={readOnly} />
                     ) : (
                         <div className="sx-empty-box">

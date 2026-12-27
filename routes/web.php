@@ -702,6 +702,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/help/whatsapp-setup', [\App\Http\Controllers\ChannelSetupGuideController::class, 'whatsapp'])->name('help.whatsapp.setup');
     Route::get('/help/facebook-setup', [\App\Http\Controllers\ChannelSetupGuideController::class, 'facebook'])->name('help.facebook.setup');
     Route::get('/help/tiktok-setup', [\App\Http\Controllers\ChannelSetupGuideController::class, 'tiktok'])->name('help.tiktok.setup');
+    Route::post('/settings/channels/tiktok/connect', [\App\Http\Controllers\ZernioConnectController::class, 'startTikTok'])->middleware('throttle:zernio-connect')->name('settings.channels.tiktok.connect');
+    Route::get('/settings/channels/tiktok/callback', [\App\Http\Controllers\ZernioConnectController::class, 'callback'])->middleware('throttle:zernio-connect')->name('settings.channels.tiktok.callback');
     Route::post('/settings/channels/tiktok/preferences', [\App\Http\Controllers\TikTokChannelController::class, 'updatePreferences'])->middleware('throttle:30,1')->name('settings.channels.tiktok.preferences');
     Route::post('/settings/channels/tiktok/disconnect', [\App\Http\Controllers\TikTokChannelController::class, 'disconnect'])->middleware('throttle:20,1')->name('settings.channels.tiktok.disconnect');
     Route::post('/comments/{comment}/tiktok-moderate', [\App\Http\Controllers\TikTokChannelController::class, 'moderateComment'])->middleware('throttle:30,1')->name('comments.tiktok.moderate');
@@ -731,8 +733,10 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/ai-integration/test-message', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationTestMessage'])->middleware('throttle:ai-interactive')->name('platform.settings.aiIntegration.testMessage');
     // Zernio transport (platform admin only): encrypted key/secret + account-to-shop mapping.
     Route::get('/admin/settings/zernio/status', [\App\Http\Controllers\ZernioSettingsController::class, 'status'])->middleware('throttle:30,1')->name('platform.settings.zernio.status');
+    Route::get('/admin/settings/zernio/accounts', [\App\Http\Controllers\ZernioSettingsController::class, 'accounts'])->middleware('throttle:30,1')->name('platform.settings.zernio.accounts');
     Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->middleware('throttle:30,1')->name('platform.settings.zernio');
     Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->middleware('throttle:30,1')->name('platform.settings.zernio.mapping');
+    Route::delete('/admin/settings/zernio/mapping/{connection}', [\App\Http\Controllers\ZernioSettingsController::class, 'unmap'])->middleware('throttle:30,1')->name('platform.settings.zernio.unmap');
     Route::post('/admin/settings/zernio/seller/{business}', [\App\Http\Controllers\ZernioSettingsController::class, 'toggleSeller'])->middleware('throttle:30,1')->name('platform.settings.zernio.seller');
     Route::post('/admin/sellers/{business}/whatsapp-direct', [\App\Http\Controllers\WhatsAppSettingsController::class, 'adminToggleDirect'])->middleware('throttle:30,1')->name('platform.settings.whatsapp.seller');
     Route::get('/admin/settings/whatsapp/usage', [\App\Http\Controllers\WhatsAppSettingsController::class, 'adminUsage'])->middleware('throttle:30,1')->name('platform.settings.whatsapp.usage');

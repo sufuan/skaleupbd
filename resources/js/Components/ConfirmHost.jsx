@@ -32,13 +32,18 @@ export default function ConfirmHost() {
         setCurrent(null);
     };
 
+    const msgObj = current.message && typeof current.message === 'object' ? current.message : null;
+    const titleText = msgObj?.title || t('Please confirm');
+    const bodyText = msgObj ? (msgObj.message || '') : String(current.message ?? '');
+    const yesText = msgObj?.confirmText || t('Yes, continue');
+
     return (
         <div className="overlay" onClick={() => answer(false)}>
             <div
                 className="modal"
                 role="alertdialog"
                 aria-modal="true"
-                aria-label={t('Please confirm')}
+                aria-label={titleText}
                 style={{ maxWidth: 430 }}
                 onClick={(e) => e.stopPropagation()}
             >
@@ -60,9 +65,9 @@ export default function ConfirmHost() {
                         <AlertTriangle size={19} strokeWidth={1.9} />
                     </span>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="b" style={{ fontSize: 15, marginBottom: 4 }}>{t('Please confirm')}</div>
+                        <div className="b" style={{ fontSize: 15, marginBottom: 4 }}>{titleText}</div>
                         <p style={{ fontSize: 13.5, lineHeight: 1.55, margin: 0, color: 'var(--mut)' }}>
-                            {current.message}
+                            {bodyText}
                         </p>
                     </div>
                 </div>
@@ -76,7 +81,7 @@ export default function ConfirmHost() {
                         data-confirm-yes
                         onClick={() => answer(true)}
                     >
-                        {t('Yes, continue')}
+                        {yesText}
                     </button>
                 </div>
             </div>

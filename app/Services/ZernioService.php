@@ -251,9 +251,14 @@ class ZernioService
         $client = app(\App\Services\Zernio\ZernioClient::class);
         $hasSellerToggle = \App\Services\Ai\SchemaGuard::hasTable('seller_settings')
             && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'zernio_connect_enabled');
+        $hasTikTokToggle = \App\Services\Ai\SchemaGuard::hasTable('seller_settings')
+            && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'tiktok_enabled');
         $hasDeleteAfter = \App\Services\Ai\SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at');
         $enabledByShop = $hasSellerToggle
             ? \App\Models\SellerSetting::pluck('zernio_connect_enabled', 'business_id')->all()
+            : [];
+        $tiktokEnabledByShop = $hasTikTokToggle
+            ? \App\Models\SellerSetting::pluck('tiktok_enabled', 'business_id')->all()
             : [];
 
         $activeCount = $connect->activeConnectedAccountCount();
@@ -299,6 +304,7 @@ class ZernioService
                     'id' => $b->id,
                     'name' => $b->name,
                     'zernio_connect_enabled' => (bool) ($enabledByShop[$b->id] ?? false),
+                    'tiktok_enabled' => (bool) ($tiktokEnabledByShop[$b->id] ?? false),
                 ])->all(),
             'mappings' => $allMappings
                 ->map(function ($c) use ($hasDeleteAfter) {
@@ -312,11 +318,110 @@ class ZernioService
                         'account_id' => (string) $c->external_id,
                         'profile_id' => (string) ($c->parent_external_id ?? ''),
                         'page_id' => (string) (($c->meta ?? [])['page_id'] ?? ''),
+                        'username' => (string) (($c->meta ?? [])['username'] ?? ''),
                         'display_name' => (string) ($c->display_name ?? ''),
                         'status' => $c->status,
                         'delete_after_at' => $del instanceof \Carbon\CarbonInterface ? $del->toIso8601String() : ($del ? (string) $del : null),
                     ];
                 })->all(),
+        ];
+    }
+
+    /**
+     * Fetch live connected accounts directly from Zernio (/accounts) and cross-reference
+     * with our channel_connections mappings. Never hides API failures behind 0.
+     *
+     * @return array{ok: bool, configured: bool, status: int, total: int, accounts: list<array<string, mixed>>, error: ?string, error_code: ?string}
+     */
+    public function liveRemoteAccounts(): array
+    {
+        if (! $this->apiKey()) {
+            return [
+                'ok' => false,
+                'configured' => false,
+                'status' => 0,
+                'total' => 0,
+                'accounts' => [],
+                'error' => 'Zernio API key is not configured yet.',
+                'error_code' => 'missing_api_key',
+            ];
+        }
+
+        $client = app(\App\Services\Zernio\ZernioClient::class);
+        $res = $client->get('/accounts');
+        if (! $res['ok']) {
+            $status = (int) ($res['status'] ?? 0);
+            $errText = trim((string) ($res['error'] ?? ''));
+            if ($errText === '') {
+                $errText = $status > 0
+                    ? "Zernio API request failed (HTTP {$status}). Check your API key."
+                    : 'Could not reach Zernio API. Please try again.';
+            }
+
+            return [
+                'ok' => false,
+                'configured' => true,
+                'status' => $status,
+                'total' => 0,
+                'accounts' => [],
+                'error' => $errText,
+                'error_code' => $res['error_code'] ?? 'api_error',
+            ];
+        }
+
+        $rawAccounts = (array) ($res['data']['accounts'] ?? $res['data']['data'] ?? (is_array($res['data']) && array_is_list($res['data']) ? $res['data'] : []));
+        $localByExternalId = ChannelConnection::where('channel', self::CHANNEL)
+            ->with('business:id,name')
+            ->get()
+            ->keyBy('external_id');
+
+        $accounts = [];
+        foreach ($rawAccounts as $a) {
+            if (! is_array($a)) {
+                continue;
+            }
+            $accountId = trim((string) ($a['_id'] ?? $a['id'] ?? $a['accountId'] ?? ''));
+            if ($accountId === '') {
+                continue;
+            }
+            $rawProfile = $a['profileId'] ?? '';
+            $profileId = is_array($rawProfile)
+                ? trim((string) ($rawProfile['_id'] ?? $rawProfile['id'] ?? ''))
+                : trim((string) $rawProfile);
+            $platform = strtolower(trim((string) ($a['platform'] ?? 'facebook')));
+            $username = ltrim(trim((string) ($a['username'] ?? '')), '@');
+            $displayName = trim((string) ($a['displayName'] ?? $a['name'] ?? $username));
+            $pageId = trim((string) ($a['platformUserId'] ?? $a['metadata']['pageId'] ?? ''));
+            $isActive = array_key_exists('isActive', $a) ? (bool) $a['isActive'] : true;
+            $remoteStatus = strtolower(trim((string) ($a['status'] ?? ($isActive ? 'connected' : 'disconnected'))));
+
+            $local = $localByExternalId->get($accountId);
+            $isLinked = $local !== null && $local->status !== 'disconnected';
+
+            $accounts[] = [
+                'account_id' => $accountId,
+                'profile_id' => $profileId,
+                'platform' => $platform,
+                'display_name' => $displayName,
+                'username' => $username,
+                'page_id' => $platform === 'tiktok' ? '' : $pageId,
+                'remote_status' => $remoteStatus !== '' ? $remoteStatus : 'connected',
+                'linked' => $isLinked,
+                'linked_connection_id' => $local?->id,
+                'linked_shop_id' => $local ? (int) $local->business_id : null,
+                'linked_shop_name' => $local?->business?->name,
+                'linked_status' => $local?->status,
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'configured' => true,
+            'status' => (int) ($res['status'] ?? 200),
+            'total' => count($accounts),
+            'accounts' => $accounts,
+            'error' => null,
+            'error_code' => null,
         ];
     }
 

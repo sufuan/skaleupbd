@@ -159,17 +159,20 @@ class ZernioConnectService
     }
 
     /**
-     * Start the Facebook Page (Messenger-only) OAuth flow for $businessId.
+     * Start the Facebook Page (Messenger-only) or TikTok Business OAuth flow for $businessId.
      *
      * @return array{ok: bool, auth_url: ?string, error: ?string, error_code: ?string, status: int}
      */
-    public function startConnect(int $businessId, int $userId, string $callbackBaseUrl, ?string $reconnectAccountId = null): array
+    public function startConnect(int $businessId, int $userId, string $callbackBaseUrl, ?string $reconnectAccountId = null, string $platform = 'facebook'): array
     {
+        $platform = strtolower(trim($platform)) === 'tiktok' ? 'tiktok' : 'facebook';
+        $channelLabel = $platform === 'tiktok' ? 'TikTok' : 'Facebook Page Messenger';
+
         if (! $this->isEnabledForBusiness($businessId)) {
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => 'Facebook Page Messenger self-connect is not enabled for this shop yet.',
+                'error' => "{$channelLabel} self-connect is not enabled for this shop yet.",
                 'error_code' => 'feature_disabled',
                 'status' => 403,
             ];
@@ -179,7 +182,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => 'Messenger connection is temporarily paused by platform billing. Please contact support.',
+                'error' => "{$channelLabel} connection is temporarily paused by platform billing. Please contact support.",
                 'error_code' => 'billing_blocked',
                 'status' => 503,
             ];
@@ -211,22 +214,27 @@ class ZernioConnectService
                 ];
             }
         } else {
-            // Auto-detect an existing disconnected Zernio connection for this shop so
-            // reconnect preserves accountId and cancels any pending 7-day deletion.
+            // Auto-detect an existing connection for this shop on the SAME platform so
+            // reconnect preserves accountId and never collides between Facebook and TikTok.
             $existingConn = ChannelConnection::where('business_id', $businessId)
                 ->where('channel', ZernioService::CHANNEL)
                 ->latest('id')
-                ->first();
+                ->get()
+                ->first(function (ChannelConnection $c) use ($platform) {
+                    $p = strtolower((string) (($c->meta ?? [])['platform'] ?? 'facebook'));
+
+                    return $platform === 'tiktok' ? $p === 'tiktok' : $p !== 'tiktok';
+                });
         }
 
         $alreadyCountedAsActive = $existingConn !== null && $existingConn->status !== 'disconnected';
         if (! $alreadyCountedAsActive && $this->activeConnectedAccountCount() >= $this->maxConnectedAccounts()) {
-            $this->notifyAdminCapReached($businessId);
+            $this->notifyAdminCapReached($businessId, $platform);
 
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => 'Maximum connected Messenger accounts limit reached. Platform admin has been notified.',
+                'error' => "Maximum connected {$channelLabel} accounts limit reached. Platform admin has been notified.",
                 'error_code' => 'account_cap_reached',
                 'status' => 429,
             ];
@@ -238,7 +246,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => $profileRes['error'] ?? 'Could not prepare Messenger connection profile.',
+                'error' => $profileRes['error'] ?? "Could not prepare {$channelLabel} connection profile.",
                 'error_code' => $profileRes['error_code'] ?? 'profile_error',
                 'status' => 502,
             ];
@@ -247,33 +255,45 @@ class ZernioConnectService
         $profileId = (string) $profileRes['profile_id'];
         $this->profiles->assertOwnership($businessId, $profileId);
 
-        // 2. Build signed, expiring, single-use state token bound to this shop & user.
-        $stateToken = $this->issueStateToken($businessId, $userId, $profileId);
+        // 2. Build signed, expiring, single-use state token bound to this shop, user & platform.
+        $stateToken = $this->issueStateToken($businessId, $userId, $profileId, null, $platform);
         $sep = str_contains($callbackBaseUrl, '?') ? '&' : '?';
         $redirectUrl = $callbackBaseUrl.$sep.'connect_state='.urlencode($stateToken);
 
-        // 3. Request Facebook Messenger-only connect URL (STRICTLY NO Ads scopes).
-        $scopes = self::REQUIRED_SCOPES;
-        if (str_contains(strtolower($scopes), 'ads')) {
-            throw new \LogicException('Ads scopes are strictly forbidden in Zernio connect requests.');
+        // 3. Request platform-specific OAuth connect URL.
+        if ($platform === 'tiktok') {
+            $query = [
+                'profileId' => $profileId,
+                'redirect_url' => $redirectUrl,
+            ];
+            if ($existingConn && ! empty($existingConn->external_id) && empty(($existingConn->meta ?? [])['zernio_deleted_at'])) {
+                $query['reconnectAccountId'] = (string) $existingConn->external_id;
+            }
+            $res = $this->client->get('/connect/tiktok', $query);
+        } else {
+            // Request Facebook Messenger-only connect URL (STRICTLY NO Ads scopes).
+            $scopes = self::REQUIRED_SCOPES;
+            if (str_contains(strtolower($scopes), 'ads')) {
+                throw new \LogicException('Ads scopes are strictly forbidden in Zernio connect requests.');
+            }
+
+            $query = [
+                'profileId' => $profileId,
+                'redirect_url' => $redirectUrl,
+                'scopes' => $scopes,
+                'welcome' => 'true',
+            ];
+            if ($existingConn && ! empty($existingConn->external_id) && empty(($existingConn->meta ?? [])['zernio_deleted_at'])) {
+                $query['reconnectAccountId'] = (string) $existingConn->external_id;
+            }
+            $res = $this->client->get('/connect/facebook', $query);
         }
 
-        $query = [
-            'profileId' => $profileId,
-            'redirect_url' => $redirectUrl,
-            'scopes' => $scopes,
-            'welcome' => 'true',
-        ];
-        if ($existingConn && ! empty($existingConn->external_id) && empty(($existingConn->meta ?? [])['zernio_deleted_at'])) {
-            $query['reconnectAccountId'] = (string) $existingConn->external_id;
-        }
-
-        $res = $this->client->get('/connect/facebook', $query);
         if (! $res['ok']) {
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => $res['error'] ?? 'Could not get Facebook connect link.',
+                'error' => $res['error'] ?? "Could not get {$channelLabel} connect link.",
                 'error_code' => $res['error_code'] ?? 'connect_failed',
                 'status' => $res['status'] === 402 ? 503 : 502,
             ];
@@ -284,7 +304,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => 'Invalid Facebook authorization URL returned.',
+                'error' => "Invalid {$channelLabel} authorization URL returned.",
                 'error_code' => 'invalid_auth_url',
                 'status' => 502,
             ];
@@ -336,6 +356,9 @@ class ZernioConnectService
             ];
         }
 
+        $statePlatform = strtolower((string) ($state['platform'] ?? 'facebook'));
+        $label = $statePlatform === 'tiktok' ? 'TikTok' : 'Facebook';
+
         // Handle upstream OAuth refusal/errors cleanly.
         $upstreamError = trim((string) ($queryParams['error'] ?? ''));
         if ($upstreamError !== '') {
@@ -344,7 +367,8 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'connection' => null,
-                'error' => 'Facebook connection was not completed: '.substr($detail, 0, 200),
+                'platform' => $statePlatform,
+                'error' => "{$label} connection was not completed: ".substr($detail, 0, 200),
                 'error_code' => $upstreamError,
                 'status' => 422,
             ];
@@ -356,7 +380,8 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'connection' => null,
-                'error' => 'Missing account information in Facebook callback.',
+                'platform' => $statePlatform,
+                'error' => "Missing account information in {$label} callback.",
                 'error_code' => 'missing_account_id',
                 'status' => 422,
             ];
@@ -366,6 +391,7 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'connection' => null,
+                'platform' => $statePlatform,
                 'error' => 'Returned connection profile does not match your shop.',
                 'error_code' => 'profile_mismatch',
                 'status' => 403,
@@ -380,30 +406,36 @@ class ZernioConnectService
             return [
                 'ok' => false,
                 'connection' => null,
-                'error' => 'This Facebook Page is already linked to another shop.',
+                'platform' => $statePlatform,
+                'error' => "This {$label} account is already linked to another shop.",
                 'error_code' => 'account_already_linked',
                 'status' => 403,
             ];
         }
 
-        // Fetch live account metadata (Page name, photo, Page ID, granted scopeAreas).
+        // Fetch live account metadata (name, photo, IDs, granted scopes).
         $acctRes = $this->client->get('/accounts/'.rawurlencode($accountId));
         if (! $acctRes['ok']) {
             return [
                 'ok' => false,
                 'connection' => null,
-                'error' => $acctRes['error'] ?? 'Could not fetch connected Facebook Page details.',
+                'platform' => $statePlatform,
+                'error' => $acctRes['error'] ?? "Could not fetch connected {$label} account details.",
                 'error_code' => $acctRes['error_code'] ?? 'account_fetch_failed',
                 'status' => 502,
             ];
         }
 
         $account = (array) ($acctRes['data']['account'] ?? $acctRes['data'] ?? []);
-        $acctProfileId = (string) ($account['profileId'] ?? $state['profile_id']);
+        $rawProfile = $account['profileId'] ?? $state['profile_id'];
+        $acctProfileId = is_array($rawProfile)
+            ? (string) ($rawProfile['_id'] ?? $rawProfile['id'] ?? $state['profile_id'])
+            : (string) $rawProfile;
         if ($acctProfileId !== (string) $state['profile_id']) {
             return [
                 'ok' => false,
                 'connection' => null,
+                'platform' => $statePlatform,
                 'error' => 'Connected account profile does not belong to this shop.',
                 'error_code' => 'profile_mismatch',
                 'status' => 403,
@@ -412,18 +444,30 @@ class ZernioConnectService
 
         $this->profiles->assertOwnership($authenticatedBusinessId, $acctProfileId);
 
+        $detectedPlatform = strtolower((string) ($account['platform'] ?? $statePlatform));
+        $platform = $detectedPlatform === 'tiktok' || $statePlatform === 'tiktok' ? 'tiktok' : 'facebook';
+
         $pageId = trim((string) ($account['platformUserId'] ?? $account['metadata']['pageId'] ?? ''));
-        $displayName = trim((string) ($account['displayName'] ?? $account['username'] ?? ($queryParams['username'] ?? 'Facebook Page')));
+        $defaultName = $platform === 'tiktok' ? 'TikTok Account' : 'Facebook Page';
+        $displayName = trim((string) ($account['displayName'] ?? $account['username'] ?? ($queryParams['username'] ?? $defaultName)));
         $pictureUrl = trim((string) ($account['profilePicture'] ?? ''));
-        $username = trim((string) ($account['username'] ?? ($queryParams['username'] ?? '')));
+        $username = ltrim(trim((string) ($account['username'] ?? ($queryParams['username'] ?? ''))), '@');
         $profileUrl = trim((string) ($account['profileUrl'] ?? ''));
-        $scopeAreas = array_values(array_filter(array_map('strval', (array) ($account['scopeAreas'] ?? [self::REQUIRED_SCOPES]))));
+        $scopeAreas = array_values(array_filter(array_map('strval', (array) ($account['scopeAreas'] ?? $account['scopes'] ?? ($platform === 'tiktok' ? [] : [self::REQUIRED_SCOPES])))));
 
         $meta = (array) ($existingOwner?->meta ?? []);
-        $meta['page_id'] = $pageId;
+        $meta['platform'] = $platform;
         $meta['picture_url'] = $pictureUrl;
         $meta['username'] = $username;
         $meta['profile_url'] = $profileUrl;
+        if ($platform === 'tiktok') {
+            unset($meta['page_id']);
+            if (! empty($account['platformUserId'])) {
+                $meta['platform_user_id'] = (string) $account['platformUserId'];
+            }
+        } else {
+            $meta['page_id'] = $pageId;
+        }
         unset($meta['disconnect_reason'], $meta['zernio_deleted_at']);
 
         // Upsert & cancel any pending 7-day deletion deadline.
@@ -447,6 +491,18 @@ class ZernioConnectService
         if (SchemaGuard::hasColumn('channel_connections', 'scopes_json')) {
             $attrs['scopes_json'] = $scopeAreas;
         }
+        if ($platform === 'tiktok') {
+            $rawType = strtolower((string) ($account['metadata']['apiFlavor'] ?? $account['connectionType'] ?? $account['appType'] ?? ''));
+            $connType = str_contains($rawType, 'developer')
+                ? 'developer_app'
+                : (str_contains($rawType, 'business') ? 'business_app' : 'unknown');
+            if (SchemaGuard::hasColumn('channel_connections', 'tiktok_connection_type')) {
+                $attrs['tiktok_connection_type'] = $connType;
+            }
+            if (SchemaGuard::hasColumn('channel_connections', 'last_verified_at')) {
+                $attrs['last_verified_at'] = now();
+            }
+        }
 
         $conn = ChannelConnection::updateOrCreate(
             ['channel' => ZernioService::CHANNEL, 'external_id' => $accountId],
@@ -456,21 +512,24 @@ class ZernioConnectService
         return [
             'ok' => true,
             'connection' => $conn,
+            'platform' => $platform,
             'error' => null,
             'error_code' => null,
             'status' => 200,
         ];
     }
 
-    public function issueStateToken(int $businessId, int $userId, string $profileId, ?int $ttlMinutes = null): string
+    public function issueStateToken(int $businessId, int $userId, string $profileId, ?int $ttlMinutes = null, string $platform = 'facebook'): string
     {
         $ttl = $ttlMinutes ?? self::STATE_TTL_MINUTES;
+        $platform = strtolower($platform) === 'tiktok' ? 'tiktok' : 'facebook';
         $nonce = Str::random(32);
         $payload = [
             'nonce' => $nonce,
             'business_id' => $businessId,
             'user_id' => $userId,
             'profile_id' => $profileId,
+            'platform' => $platform,
             'exp' => now()->addMinutes($ttl)->timestamp,
         ];
 
@@ -478,6 +537,7 @@ class ZernioConnectService
             'business_id' => $businessId,
             'user_id' => $userId,
             'profile_id' => $profileId,
+            'platform' => $platform,
         ], now()->addMinutes($ttl));
 
         $encoded = rtrim(strtr(base64_encode((string) json_encode($payload)), '+/', '-_'), '=');
@@ -486,7 +546,7 @@ class ZernioConnectService
         return $encoded.'.'.$sig;
     }
 
-    /** @return array{ok: bool, business_id?: int, user_id?: int, profile_id?: string, error?: string, error_code?: string} */
+    /** @return array{ok: bool, business_id?: int, user_id?: int, profile_id?: string, platform?: string, error?: string, error_code?: string} */
     public function consumeStateToken(string $token): array
     {
         if ($token === '' || ! str_contains($token, '.')) {
@@ -522,6 +582,7 @@ class ZernioConnectService
             'business_id' => (int) $payload['business_id'],
             'user_id' => (int) ($payload['user_id'] ?? 0),
             'profile_id' => (string) ($payload['profile_id'] ?? ''),
+            'platform' => (string) ($payload['platform'] ?? $cached['platform'] ?? 'facebook'),
         ];
     }
 
@@ -540,7 +601,7 @@ class ZernioConnectService
         if (app()->environment('production') && $scheme !== 'https') {
             return false;
         }
-        if ($path !== '/settings/zernio/callback') {
+        if (! in_array($path, ['/settings/zernio/callback', '/settings/channels/tiktok/callback'], true)) {
             return false;
         }
 
@@ -552,7 +613,7 @@ class ZernioConnectService
         return in_array($host, $allowedHosts, true);
     }
 
-    private function notifyAdminCapReached(int $businessId): void
+    private function notifyAdminCapReached(int $businessId, string $platform = 'facebook'): void
     {
         $alreadyAlerted = AppNotification::whereNull('business_id')
             ->where('kind', 'zernio_account_cap_reached')
@@ -565,11 +626,12 @@ class ZernioConnectService
 
         $shopName = (string) (Business::whereKey($businessId)->value('name') ?? ('Shop #'.$businessId));
         $cap = $this->maxConnectedAccounts();
+        $acctLabel = $platform === 'tiktok' ? 'a TikTok account' : 'a Facebook Page';
         AppNotification::create([
             'business_id' => null,
             'kind' => 'zernio_account_cap_reached',
             'title' => 'Zernio Connected Account Cap Reached',
-            'body' => "{$shopName} tried to connect a Facebook Page, but the global cap ({$cap} connected Zernio accounts) has been reached. Raise the cap in Settings -> API Connection -> Messaging Channels if billing is ready.",
+            'body' => "{$shopName} tried to connect {$acctLabel}, but the global cap ({$cap} connected Zernio accounts) has been reached. Raise the cap in Settings -> API Connection -> Messaging Channels if billing is ready.",
             'link' => '/settings?group=api&tab=channels',
         ]);
     }
