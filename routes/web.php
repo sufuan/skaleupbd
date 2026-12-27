@@ -135,6 +135,8 @@ Route::middleware('auth')->group(function () {
 Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/dashboard', [\App\Http\Controllers\DashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard/earnings', [\App\Http\Controllers\DashboardController::class, 'earnings'])->name('dashboard.earnings');
+    // Notes 26 & 27: Dedicated unlisted drill-down page for Dashboard "Today's Summary" & P&L Source links
+    Route::get('/dashboard/ledger', [\App\Http\Controllers\DashboardController::class, 'ledger'])->name('dashboard.ledger');
 
     // Live sidebar/topbar counts, polled by the app shell (no page reload
     // needed). Each count belongs to one sub-menu item; the shell sums

@@ -1,6 +1,17 @@
 import AppLayout from '@/Layouts/AppLayout';
-import { t } from '@/lib/i18n';
+import { getLocale, t } from '@/lib/i18n';
 import { tk, toLocaleDigits } from '@/lib/money';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/Components/shadcn/card';
+import { Badge } from '@/Components/shadcn/badge';
+import { Button } from '@/Components/shadcn/button';
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@/Components/shadcn/table';
 import {
     buildMorningTriage,
     buildOrderStageBreakdown,
@@ -404,8 +415,168 @@ function HourlySplineCard({ my, onHourlyToday }) {
     );
 }
 
+function DashboardPnlCard({ dashboardPnl }) {
+    const [dayKey, setDayKey] = useState('today');
+    const isBn = getLocale() === 'bn';
+    const current = dashboardPnl?.[dayKey] || dashboardPnl?.today || null;
+    if (!current) return null;
+
+    const visibleTiers = (current.tiers || []).filter(
+        (r) =>
+            r.kind === 'subtotal'
+            || r.kind === 'total'
+            || Math.abs(Number(r.amount || 0)) > 0.001
+            || ['revenue', 'cogs', 'courier'].includes(r.key),
+    );
+
+    return (
+        <section className="fin-ui" aria-label={t('Multi-tier Profit & Loss statement')} data-testid="dashboard-pnl-card">
+            <Card>
+                <CardHeader className="pb-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                            <CardTitle className="text-base font-extrabold">
+                                {t('Multi-tier Profit & Loss statement')}
+                            </CardTitle>
+                            <CardDescription className="mt-0.5">
+                                {toLocaleDigits(current.label)} · {fmtNum(current.orders_count)} {t('delivered orders')} · {fmtNum(current.units_count)} {t('pcs sold')}
+                            </CardDescription>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted p-0.5" role="tablist">
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={dayKey === 'today'}
+                                    onClick={() => setDayKey('today')}
+                                    data-testid="dash-pnl-today"
+                                    className={`px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                                        dayKey === 'today' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                >
+                                    {t('Today')}
+                                </button>
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={dayKey === 'yesterday'}
+                                    onClick={() => setDayKey('yesterday')}
+                                    data-testid="dash-pnl-yesterday"
+                                    className={`px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                                        dayKey === 'yesterday' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                >
+                                    {t('Yesterday')}
+                                </button>
+                            </div>
+                            <Link href="/reports" data-testid="dash-pnl-full-reports">
+                                <Button variant="outline" size="sm">
+                                    <span>{t('Full Reports')}</span>
+                                    <ArrowUpRight className="h-3.5 w-3.5" />
+                                </Button>
+                            </Link>
+                        </div>
+                    </div>
+                </CardHeader>
+                <CardContent>
+                    <div className="overflow-x-auto">
+                        <Table>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>{t('Line item & Quantity details')}</TableHead>
+                                    <TableHead className="text-right">{t('Amount')}</TableHead>
+                                    <TableHead className="text-right">{t('Source')}</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {visibleTiers.map((r) => {
+                                    const amt = Number(r.amount || 0);
+                                    const isSub = r.kind === 'subtotal';
+                                    const isTot = r.kind === 'total';
+                                    const sourceHref = `/dashboard/ledger?section=${encodeURIComponent(r.ledger_section || 'sales')}&preset=${encodeURIComponent(current.preset)}`;
+                                    return (
+                                        <TableRow
+                                            key={r.key}
+                                            className={
+                                                isTot
+                                                    ? 'bg-secondary font-bold border-t-2 border-primary/30'
+                                                    : isSub
+                                                        ? 'bg-muted/50 font-semibold'
+                                                        : ''
+                                            }
+                                        >
+                                            <TableCell className={r.kind === 'opex' ? 'pl-7 text-muted-foreground' : ''}>
+                                                <div>{isTot || isSub ? <strong>{t(r.label)}</strong> : t(r.label)}</div>
+                                                {r.key === 'revenue' && Number(r.units_count || 0) > 0 && (
+                                                    <div className="text-[11px] text-muted-foreground sdx-num mt-0.5 space-y-0.5">
+                                                        <div>
+                                                            {fmtNum(r.orders_count)} {isBn ? 'টি ডেলিভার্ড অর্ডার' : t('delivered orders')} · {fmtNum(r.units_count)} {isBn ? 'পিস বিক্রি' : t('pcs sold')} · {isBn ? 'গড় দাম' : t('avg')} {fmtMoney(r.avg_unit_amount)}/{isBn ? 'পিস' : t('pc')}
+                                                        </div>
+                                                        {Array.isArray(r.top_items) && r.top_items.length > 0 && (
+                                                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                                                {r.top_items.map((it, idx) => (
+                                                                    <span key={idx} className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-foreground">
+                                                                        {it.name} ×{fmtNum(it.qty)} @ {fmtMoney(it.unit_price)}
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
+                                                {r.key === 'cogs' && Number(r.units_count || 0) > 0 && (
+                                                    <div className="text-[11px] text-muted-foreground sdx-num mt-0.5">
+                                                        {fmtNum(r.units_count)} {isBn ? 'পিস পণ্যের কেনা খরচ' : t('pcs cost')} · {isBn ? 'গড় কেনা দাম' : t('avg cost')} {fmtMoney(r.avg_unit_amount)}/{isBn ? 'পিস' : t('pc')}
+                                                    </div>
+                                                )}
+                                                {r.key === 'courier' && Number(r.orders_count || 0) > 0 && (
+                                                    <div className="text-[11px] text-muted-foreground sdx-num mt-0.5">
+                                                        {fmtNum(r.orders_count)} {isBn ? 'টি কুরিয়ার পার্সেল' : t('courier parcels')}
+                                                    </div>
+                                                )}
+                                            </TableCell>
+                                            <TableCell
+                                                className={`text-right font-semibold sdx-num whitespace-nowrap ${
+                                                    amt < 0
+                                                        ? 'text-destructive'
+                                                        : (isTot || isSub || r.kind === 'in')
+                                                            ? 'text-emerald-700'
+                                                            : 'text-foreground'
+                                                }`}
+                                            >
+                                                {amt > 0 && (isTot || isSub) ? `+${fmtMoney(amt)}` : fmtMoney(amt)}
+                                            </TableCell>
+                                            <TableCell className="text-right whitespace-nowrap">
+                                                {isTot || isSub ? (
+                                                    <Badge variant={isTot ? 'default' : 'secondary'}>
+                                                        {isTot ? t('Reconciled total') : t('Subtotal')}
+                                                    </Badge>
+                                                ) : (
+                                                    <Link
+                                                        href={sourceHref}
+                                                        className="text-xs text-primary font-semibold hover:underline inline-flex items-center gap-1"
+                                                        data-testid={`dash-pnl-source-${r.key}`}
+                                                    >
+                                                        <span>{t('Details')}</span>
+                                                        <ArrowUpRight className="h-3 w-3" />
+                                                    </Link>
+                                                )}
+                                            </TableCell>
+                                        </TableRow>
+                                    );
+                                })}
+                            </TableBody>
+                        </Table>
+                    </div>
+                </CardContent>
+            </Card>
+        </section>
+    );
+}
+
 function MorningCommandDesk({
     my,
+    dailySummary,
+    dashboardPnl,
     ov,
     dc,
     ops,
@@ -423,7 +594,62 @@ function MorningCommandDesk({
     onBasis,
     onHourlyToday,
 }) {
+    const isBn = getLocale() === 'bn';
     const pill = (my?.is_today && my?.from === my?.to) ? t('Today') : t(my?.range_short || my?.day_short);
+    const ds = dailySummary || {};
+    const ledgerRangeParams = ds.is_today
+        ? 'preset=today'
+        : `preset=custom&from=${encodeURIComponent(ds.from || my?.from || '')}&to=${encodeURIComponent(ds.to || my?.to || '')}`;
+    const ledgerUrl = (sec) => `/dashboard/ledger?section=${sec}&${ledgerRangeParams}`;
+
+    // Build clear plain-language subtitles matching Note 26 & the attached reference
+    const salesSub = ds.sales_orders_count > 0
+        ? (isBn
+            ? `${fmtNum(ds.sales_orders_count)}টা order${ds.sales_units_count > 0 ? ` (${fmtNum(ds.sales_units_count)} পিস)` : ''}, সব Delivered`
+            : `${fmtNum(ds.sales_orders_count)} ${ds.sales_orders_count === 1 ? 'order' : 'orders'}${ds.sales_units_count > 0 ? ` (${fmtNum(ds.sales_units_count)} pcs)` : ''}, Delivered`)
+        : (isBn ? 'এখনো কোনো ডেলিভার্ড বিক্রি নেই' : t('No delivered sales yet'));
+
+    const cashInParts = [];
+    if (Number(ds.pos_received || 0) > 0) cashInParts.push(`POS ${fmtMoney(ds.pos_received)}`);
+    if (Number(ds.web_received || 0) > 0) cashInParts.push(`${isBn ? 'Web order' : 'Web'} ${fmtMoney(ds.web_received)}`);
+    if (Number(ds.other_received || 0) > 0) cashInParts.push(`${isBn ? 'অন্যান্য' : 'Other'} ${fmtMoney(ds.other_received)}`);
+    const cashInSub = cashInParts.length > 0
+        ? cashInParts.join(' + ')
+        : (isBn ? 'এখনো কোনো টাকা আসেনি' : t('No cash collected yet'));
+
+    const dueOrders = Array.isArray(ds.due_orders) ? ds.due_orders : [];
+    const dueSub = Number(ds.customer_due || 0) > 0 && dueOrders.length > 0
+        ? (isBn
+            ? `${dueOrders.slice(0, 2).map((d) => `${d.channel} #${d.invoice}`).join(', ')}-এর বাকি`
+            : `${dueOrders.slice(0, 2).map((d) => `${d.channel} #${d.invoice}`).join(', ')} due`)
+        : (isBn ? 'কোনো বাকি নেই' : t('No customer due'));
+
+    const supAmts = Array.isArray(ds.supplier_amounts) ? ds.supplier_amounts : [];
+    const outParts = [];
+    if (Number(ds.supplier_paid || 0) > 0) {
+        const breakdown = supAmts.length > 1
+            ? ` (${supAmts.map((a) => fmtNum(a)).join('+')})`
+            : '';
+        outParts.push(isBn ? `Supplier-কে দেওয়া${breakdown}` : `Supplier paid${breakdown}`);
+    }
+    if (Number(ds.opex_paid || 0) > 0) {
+        outParts.push(isBn ? `অন্যান্য খরচ ${fmtMoney(ds.opex_paid)}` : `OpEx ${fmtMoney(ds.opex_paid)}`);
+    }
+    const outSub = outParts.length > 0
+        ? outParts.join(' · ')
+        : (isBn ? 'আজ কোনো খরচ হয়নি' : t('No expenses recorded'));
+
+    const totalCostDisplay = Math.round(Number(ds.cogs || 0) + Number(ds.courier_cost || 0) + Number(ds.opex_pnl || 0));
+    const profitSub = Number(ds.sales_total || 0) > 0 || totalCostDisplay > 0
+        ? (isBn
+            ? `বিক্রি ${fmtNum(ds.sales_total)} − খরচ ${fmtNum(totalCostDisplay)}`
+            : `Sales ${fmtNum(ds.sales_total)} − Cost ${fmtNum(totalCostDisplay)}`)
+        : (isBn ? 'ডেলিভার্ড অর্ডার থেকে লাভ হিসাব হয়' : t('Calculated on delivered orders'));
+
+    const netHandSub = isBn
+        ? `ঢুকেছে ${fmtNum(ds.cash_in)} − খরচ ${fmtNum(ds.cash_out)} = ${fmtNum(ds.net_cash_hand)}`
+        : `In ${fmtNum(ds.cash_in)} − Out ${fmtNum(ds.cash_out)} = ${fmtNum(ds.net_cash_hand)}`;
+
     const [srcMode, setSrcMode] = useState('Source');
     const [srcView, setSrcView] = useState('chart');
     const srcRows = srcMode === 'Source' ? (my.sources || []) : (my.channels || []);
@@ -444,58 +670,116 @@ function MorningCommandDesk({
 
     return (
         <>
-            {/* 1. Bento Morning Cockpit: Money & Profit + Courier Success & Order Pipeline */}
+            {/* 1. Bento Morning Cockpit: Note 26 "আজকের হিসাব" (Base Plum Gradient) + Courier Success & Order Pipeline */}
             <section className="sdx-hero" aria-label={t('Morning overview')}>
-                <div className={`sdx-hero-money ${hero.isLoss && showFinance ? 'is-loss' : ''}`}>
-                    <div className="sdx-hero-top">
-                        <div>
-                            {showFinance ? (
-                                <>
-                                    <span className="sdx-hero-label">
-                                        {hero.isLoss ? t('Net Loss (Delivered)') : t('Delivered Net Profit')} · {pill}
-                                    </span>
-                                    <Link
-                                        href={showReports ? '/reports' : '/orders'}
-                                        className={`sdx-hero-figure sdx-num ${hero.isLoss ? 'is-loss' : ''}`}
-                                    >
-                                        {fmtMoney(hero.profit)}
-                                    </Link>
-                                    <div className="sdx-hero-delta">
-                                        <DeltaText k={my.kpis?.profit} money />
-                                        <span aria-hidden="true">·</span>
-                                        <span className="sdx-num">
-                                            {t('Margin')} {toLocaleDigits(`${hero.marginPct}%`)}
-                                        </span>
-                                    </div>
-                                </>
-                            ) : (
-                                <>
-                                    <span className="sdx-hero-label">{t('Total Orders')} · {pill}</span>
-                                    <Link href="/orders" className="sdx-hero-figure sdx-num">
-                                        {fmtNum(hero.orders)}
-                                    </Link>
-                                    <div className="sdx-hero-delta">
-                                        <DeltaText k={my.kpis?.orders} />
-                                    </div>
-                                </>
-                            )}
-                        </div>
-
-                        {showFinance && (
-                            <div className="sdx-hero-revbox">
-                                <span className="sdx-hero-label">{t('Delivered Revenue')}</span>
-                                <Link href={showReports ? '/reports/order' : '/orders?status=Delivered'} className="sdx-hero-revval sdx-num">
-                                    {fmtMoney(hero.revenue)}
-                                </Link>
-                                <div className="sdx-hero-revnote">
-                                    {t('Delivered orders only')}
+                <div className={`sdx-hero-money ${hero.isLoss && showFinance ? 'is-loss' : ''}`} data-testid="sdx-daily-summary-hero">
+                    {showFinance ? (
+                        <>
+                            <div className="sdx-daily-head">
+                                <div>
+                                    <h2 className="sdx-daily-title">
+                                        {ds.is_today
+                                            ? (isBn ? 'আজকের হিসাব' : t("Today's Summary"))
+                                            : (isBn ? `হিসাব · ${toLocaleDigits(ds.range_label || pill)}` : `${t('Summary')} · ${toLocaleDigits(ds.range_label || pill)}`)}
+                                    </h2>
+                                    <p className="sdx-daily-sub">
+                                        {isBn
+                                            ? 'দিনের পুরো হিসাব এক নজরে — কোনো report ঘাঁটতে হবে না'
+                                            : t('Complete daily sales, cash, dues & profit at a glance — click any card for full details')}
+                                    </p>
                                 </div>
                             </div>
-                        )}
-                    </div>
+
+                            {/* 6 Clickable Cards (Exact Note 26 & Reference Layout on Base Plum Theme) */}
+                            <div className="sdx-daily-grid">
+                                <Link href={ledgerUrl('sales')} className="sdx-daily-box" data-testid="daily-card-sales">
+                                    <span className="sdx-daily-box-k">
+                                        <span>{isBn ? 'আজকে বিক্রি' : t("Today's Sales")}</span>
+                                        <ArrowUpRight size={13} aria-hidden="true" />
+                                    </span>
+                                    <span className="sdx-daily-box-v sdx-num">{fmtMoney(ds.sales_total)}</span>
+                                    <span className="sdx-daily-box-s" title={salesSub}>{salesSub}</span>
+                                </Link>
+
+                                <Link href={ledgerUrl('cash_in')} className="sdx-daily-box" data-testid="daily-card-cash-in">
+                                    <span className="sdx-daily-box-k">
+                                        <span>{isBn ? 'টাকা হাতে এসেছে' : t('Cash Received')}</span>
+                                        <ArrowUpRight size={13} aria-hidden="true" />
+                                    </span>
+                                    <span className="sdx-daily-box-v sdx-num">{fmtMoney(ds.cash_in)}</span>
+                                    <span className="sdx-daily-box-s" title={cashInSub}>{cashInSub}</span>
+                                </Link>
+
+                                <Link href={ledgerUrl('customer_due')} className="sdx-daily-box" data-testid="daily-card-due">
+                                    <span className="sdx-daily-box-k">
+                                        <span>{isBn ? 'বাকি আছে customer-এর কাছে' : t('Customer Due')}</span>
+                                        <ArrowUpRight size={13} aria-hidden="true" />
+                                    </span>
+                                    <span className="sdx-daily-box-v sdx-num">{fmtMoney(ds.customer_due)}</span>
+                                    <span className="sdx-daily-box-s" title={dueSub}>{dueSub}</span>
+                                </Link>
+
+                                <Link href={ledgerUrl('expenses')} className="sdx-daily-box" data-testid="daily-card-expenses">
+                                    <span className="sdx-daily-box-k">
+                                        <span>{isBn ? 'আজকে খরচ গেছে' : t("Today's Expenses")}</span>
+                                        <ArrowUpRight size={13} aria-hidden="true" />
+                                    </span>
+                                    <span className="sdx-daily-box-v sdx-num">{fmtMoney(ds.cash_out)}</span>
+                                    <span className="sdx-daily-box-s" title={outSub}>{outSub}</span>
+                                </Link>
+
+                                <Link href={ledgerUrl('profit')} className="sdx-daily-box" data-testid="daily-card-profit">
+                                    <span className="sdx-daily-box-k">
+                                        <span>{isBn ? 'আজকের লাভ' : t("Today's Profit")}</span>
+                                        <ArrowUpRight size={13} aria-hidden="true" />
+                                    </span>
+                                    <span className="sdx-daily-box-v sdx-num">{fmtMoney(ds.profit)}</span>
+                                    <span className="sdx-daily-box-s" title={profitSub}>{profitSub}</span>
+                                </Link>
+
+                                <Link href={ledgerUrl('cash_hand')} className="sdx-daily-box is-highlight" data-testid="daily-card-cash-hand">
+                                    <span className="sdx-daily-box-k">
+                                        <span>{isBn ? 'এখন হাতে টাকা' : t('Cash in Hand')}</span>
+                                        <ArrowUpRight size={13} aria-hidden="true" />
+                                    </span>
+                                    <span className={`sdx-daily-box-v sdx-num ${Number(ds.net_cash_hand || 0) < 0 ? 'is-neg' : ''}`}>
+                                        {fmtMoney(ds.net_cash_hand)}
+                                    </span>
+                                    <span className="sdx-daily-box-s" title={netHandSub}>{netHandSub}</span>
+                                </Link>
+                            </div>
+
+                            {/* One-line Plain-Language Recap Formula */}
+                            <div className="sdx-daily-formula sdx-num" data-testid="daily-formula-recap">
+                                {isBn ? (
+                                    <>
+                                        বিক্রি {fmtMoney(ds.sales_total)}, হাতে এসেছে {fmtMoney(ds.cash_in)}, বাকি {fmtMoney(ds.customer_due)} customer-এর কাছে,{' '}
+                                        <strong>খরচ {fmtMoney(ds.cash_out)} বাদ দিয়ে এখন হাতে {fmtMoney(ds.net_cash_hand)}</strong>
+                                    </>
+                                ) : (
+                                    <>
+                                        Sales {fmtMoney(ds.sales_total)}, Received {fmtMoney(ds.cash_in)}, Customer Due {fmtMoney(ds.customer_due)} —{' '}
+                                        <strong>After {fmtMoney(ds.cash_out)} expenses, Cash in Hand {fmtMoney(ds.net_cash_hand)}</strong>
+                                    </>
+                                )}
+                            </div>
+                        </>
+                    ) : (
+                        <div className="sdx-hero-top">
+                            <div>
+                                <span className="sdx-hero-label">{t('Total Orders')} · {pill}</span>
+                                <Link href="/orders" className="sdx-hero-figure sdx-num">
+                                    {fmtNum(hero.orders)}
+                                </Link>
+                                <div className="sdx-hero-delta">
+                                    <DeltaText k={my.kpis?.orders} />
+                                </div>
+                            </div>
+                        </div>
+                    )}
 
                     <div className="sdx-hero-strip">
-                        <Link href={showOrders ? '/orders' : '#'} className="sdx-hero-cell">
+                        <Link href={showOrders ? ledgerUrl('orders') : '#'} className="sdx-hero-cell">
                             <span className="sdx-hero-cell-k">
                                 <span>{t('Total Orders')}</span>
                                 <ArrowUpRight size={12} aria-hidden="true" />
@@ -619,6 +903,9 @@ function MorningCommandDesk({
                     </div>
                 </div>
             </section>
+
+            {/* Note 27: Multi-tier Profit & Loss Statement Card on Seller Dashboard (Today / Yesterday + Full Reports + Source Drilldown) */}
+            {showFinance && dashboardPnl && <DashboardPnlCard dashboardPnl={dashboardPnl} />}
 
             {/* 2. Morning Priority Triage — Phone-First Action Queue (every tile clickable to exact page) */}
             {triage.items.length > 0 && (
@@ -1700,6 +1987,8 @@ export default function Dashboard({
     team = {},
     act = {},
     billing = null,
+    dailySummary = null,
+    dashboardPnl = null,
 }) {
     const pageProps = usePage().props || {};
     const authUser = pageProps.auth?.user || {};
@@ -2060,6 +2349,8 @@ export default function Dashboard({
                     {view === 'My Dashboard' && (
                         <MorningCommandDesk
                             my={my}
+                            dailySummary={dailySummary}
+                            dashboardPnl={dashboardPnl}
                             ov={ov}
                             dc={dc}
                             ops={ops}

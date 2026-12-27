@@ -519,6 +519,140 @@ html.dark .sdx-tab.is-active {
   background: rgba(255, 255, 255, 0.15);
 }
 
+/* ---------- Note 26: "আজকের হিসাব" / Daily Summary 6-Card Grid inside .sdx-hero-money ---------- */
+.sdx-daily-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sdx-daily-title {
+  margin: 0;
+  font-size: clamp(19px, 2vw, 23px);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.sdx-daily-sub {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.78);
+  line-height: 1.4;
+}
+
+.sdx-daily-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sdx-daily-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 13px 14px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  text-decoration: none;
+  min-width: 0;
+  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.sdx-daily-box:hover {
+  background: rgba(255, 255, 255, 0.17);
+  border-color: rgba(255, 255, 255, 0.34);
+  transform: translateY(-1px);
+}
+
+.sdx-daily-box-k {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.sdx-daily-box-v {
+  font-size: clamp(20px, 2.2vw, 25px);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  color: #ffffff;
+}
+
+.sdx-daily-box-s {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.78);
+  line-height: 1.38;
+  word-break: break-word;
+}
+
+/* Box #6 Highlighted Crisp White Card ("এখন হাতে টাকা" / "Net Cash in Hand") */
+.sdx-daily-box.is-highlight {
+  background: #ffffff;
+  border-color: rgba(255, 255, 255, 0.95);
+  color: #09090b;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+}
+
+.sdx-daily-box.is-highlight:hover {
+  background: #faf7fc;
+  border-color: #ffffff;
+}
+
+.sdx-daily-box.is-highlight .sdx-daily-box-k {
+  color: var(--sdx-plum-a, #411550);
+  font-weight: 800;
+}
+
+.sdx-daily-box.is-highlight .sdx-daily-box-v {
+  color: #09090b;
+}
+
+.sdx-daily-box.is-highlight .sdx-daily-box-v.is-neg {
+  color: #b91c1c;
+}
+
+.sdx-daily-box.is-highlight .sdx-daily-box-s {
+  color: #52525b;
+}
+
+/* One-line Formula Recap Bar */
+.sdx-daily-formula {
+  border-radius: 12px;
+  padding: 11px 14px;
+  background: rgba(0, 0, 0, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.sdx-daily-formula strong {
+  color: #fde047;
+  font-weight: 800;
+}
+
+@media (max-width: 900px) {
+  .sdx-daily-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .sdx-daily-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .sdx-hero-cell-k {
   font-size: 11.5px;
   color: var(--sdx-hero-mut);

@@ -217,20 +217,31 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* Global Emergency Switch: Force Legacy For All Shops */}
+            {/* Global Emergency Switch: Force Legacy For All Shops (Note 5: crystal-clear AI vs Legacy status) */}
             <div className="card setx-card" style={{ borderColor: forceLegacyAll ? 'var(--bad)' : undefined }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
                     <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <AlertTriangle size={18} style={{ color: forceLegacyAll ? 'var(--bad)' : 'var(--warn)' }} aria-hidden="true" />
-                            <h3 style={{ margin: 0 }}>{t('Emergency Switch: Force legacy for all shops')}</h3>
+                            <AlertTriangle size={18} style={{ color: forceLegacyAll ? 'var(--bad)' : (form.data.enabled ? 'var(--ok)' : 'var(--warn)') }} aria-hidden="true" />
+                            <h3 style={{ margin: 0 }}>{t('AI Mode vs Legacy Mode (Global Switch)')}</h3>
                         </div>
-                        <div className="sm mut" style={{ marginTop: 4 }}>
-                            {t('Takes effect immediately on the very next request. Forces every shop back to legacy RuleBrainService without changing individual shop settings.')}
+                        <div className="sm mut" style={{ marginTop: 4 }} data-testid="ai-legacy-status-desc">
+                            {forceLegacyAll
+                                ? t('Legacy Mode is ON for all shops. AI auto-replies are currently disabled globally and every shop uses legacy rule replies.')
+                                : form.data.enabled
+                                    ? t('AI Mode is ON (Legacy override is OFF). Shops are using AI auto-replies based on their own AI settings.')
+                                    : t('Platform AI is currently OFF. Shops are using legacy/template replies until AI is enabled below.')}
                         </div>
                     </div>
-                    <span className={`pill ${forceLegacyAll ? 'red' : 'green'}`}>
-                        {forceLegacyAll ? t('ACTIVE — All Shops Forced Legacy') : t('Normal — Per-Shop Pipeline Modes Active')}
+                    <span
+                        className={`pill ${forceLegacyAll ? 'red' : (form.data.enabled ? 'green' : 'amber')}`}
+                        data-testid="ai-legacy-status-pill"
+                    >
+                        {forceLegacyAll
+                            ? t('Legacy Mode ON — AI Disabled Globally')
+                            : form.data.enabled
+                                ? t('AI Mode ON — Legacy Override OFF')
+                                : t('AI Mode OFF — Legacy/Templates Only')}
                     </span>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, marginTop: 12 }}>
@@ -240,7 +251,7 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                             checked={forceLegacyConfirm}
                             onChange={(e) => setForceLegacyConfirm(e.target.checked)}
                         />
-                        <span>{t('Confirm toggling global emergency legacy override (audit-logged)')}</span>
+                        <span>{t('Confirm switching global AI / Legacy mode (audit-logged)')}</span>
                     </label>
                     <button
                         type="button"
@@ -248,7 +259,7 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                         disabled={!forceLegacyConfirm || forceLegacyBusy}
                         onClick={toggleForceLegacy}
                     >
-                        {forceLegacyAll ? t('Disable Force Legacy Override') : t('Force legacy for all shops')}
+                        {forceLegacyAll ? t('Turn OFF Legacy Override (Enable AI Mode)') : t('Turn ON Legacy Mode for All Shops (Disable AI)')}
                     </button>
                 </div>
             </div>

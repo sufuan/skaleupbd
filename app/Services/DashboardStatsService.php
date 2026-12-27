@@ -616,4 +616,428 @@ class DashboardStatsService
             'sent_day' => $this->inRange($this->base($biz)->whereNotNull('shipped_at'), 'created_at', $fromStr, $toStr)->count(),
         ];
     }
+
+    // ---------------------------------------------------------------- Note 26: Daily Accounting Summary ("আজকের হিসাব")
+
+    /**
+     * One-glance daily cash, sales, due, outflow, profit & net-cash-in-hand
+     * summary for the selected Dhaka date range (Note 26), tied 100% to
+     * Orders, FinanceTransactions, and FinanceReportingService.
+     */
+    public function dailySummary(int $biz, string $fromStr, string $toStr): array
+    {
+        [$fromUtc, $toUtc] = $this->rangeBounds($fromStr, $toStr);
+        $fin = app(FinanceService::class);
+        $reporting = app(FinanceReportingService::class);
+        $settlements = app(SettlementService::class);
+
+        $delivered = $this->base($biz)
+            ->where('status', 'Delivered')
+            ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$fromUtc, $toUtc])
+            ->with(['items.product', 'courierMethod'])
+            ->orderByDesc('id')
+            ->get();
+
+        $salesTotal = round((float) $delivered->sum('grand_total'), 2);
+        $salesOrdersCount = $delivered->count();
+        $salesUnitsCount = (int) $delivered->sum(fn ($o) => (int) $o->items->sum('qty'));
+        $posOrdersCount = $delivered->where('source', 'POS')->count();
+        $webOrdersCount = $salesOrdersCount - $posOrdersCount;
+
+        // Real money inflows & outflows from FinanceTransaction (excluding internal transfers/voided/reversals)
+        $hasFin = \Illuminate\Support\Facades\Schema::hasTable('finance_transactions');
+        $inTxns = $hasFin
+            ? \App\Models\FinanceTransaction::where('business_id', $biz)
+                ->where('direction', 'in')
+                ->whereNull('voided_at')
+                ->whereNull('reversal_of')
+                ->whereNotIn('type', FinanceReportingService::INTERNAL_TRANSFER_TYPES)
+                ->whereDate('txn_date', '>=', $fromStr)
+                ->whereDate('txn_date', '<=', $toStr)
+                ->with(['account', 'category'])
+                ->orderByDesc('txn_date')->orderByDesc('id')
+                ->get()
+            : collect();
+
+        $outTxns = $hasFin
+            ? \App\Models\FinanceTransaction::where('business_id', $biz)
+                ->where('direction', 'out')
+                ->whereNull('voided_at')
+                ->whereNull('reversal_of')
+                ->whereNotIn('type', FinanceReportingService::INTERNAL_TRANSFER_TYPES)
+                ->whereDate('txn_date', '>=', $fromStr)
+                ->whereDate('txn_date', '<=', $toStr)
+                ->with(['account', 'category'])
+                ->orderByDesc('txn_date')->orderByDesc('id')
+                ->get()
+            : collect();
+
+        $posReceived = 0.0;
+        $webReceived = 0.0;
+        $otherReceived = 0.0;
+        foreach ($inTxns as $t) {
+            $amt = (float) $t->amount;
+            $src = strtolower((string) ($t->source ?? ''));
+            $typ = strtolower((string) ($t->type ?? ''));
+            if (in_array($src, ['pos', 'pos_due'], true) || in_array($typ, ['pos_sale', 'pos_due'], true)) {
+                $posReceived += $amt;
+            } elseif (
+                in_array($src, ['order', 'order_advance', 'delivery', 'courier', 'courier_settlement', 'cod'], true)
+                || in_array($typ, ['advance', 'cod_received', 'courier_payout'], true)
+                || ($t->ref_type === 'order' && $t->ref_id)
+            ) {
+                $webReceived += $amt;
+            } else {
+                $otherReceived += $amt;
+            }
+        }
+        $cashIn = round($posReceived + $webReceived + $otherReceived, 2);
+
+        // Customer due on delivered orders in this period
+        $orderIds = $delivered->pluck('id')->all();
+        $paidByOrder = ($hasFin && $orderIds !== [])
+            ? \App\Models\FinanceTransaction::where('business_id', $biz)
+                ->where('ref_type', 'order')
+                ->whereIn('ref_id', $orderIds)
+                ->where('direction', 'in')
+                ->whereNull('voided_at')
+                ->whereNull('reversal_of')
+                ->selectRaw('ref_id, SUM(amount) as paid')
+                ->groupBy('ref_id')
+                ->pluck('paid', 'ref_id')
+            : collect();
+
+        $dueOrders = [];
+        $customerDue = 0.0;
+        foreach ($delivered as $o) {
+            $gt = (float) $o->grand_total;
+            $paid = $o->source === 'POS'
+                ? min($gt, max((float) $o->advance, (float) ($paidByOrder[$o->id] ?? 0)))
+                : min($gt, max((float) ($paidByOrder[$o->id] ?? 0), (float) $o->advance));
+            $due = round(max(0.0, $gt - $paid), 2);
+            if ($due > 0.005) {
+                $customerDue += $due;
+                $dueOrders[] = [
+                    'id' => $o->id,
+                    'invoice' => $o->invoice_no,
+                    'channel' => $o->source === 'POS' ? 'POS' : 'Web',
+                    'customer' => $o->customer_name,
+                    'due' => $due,
+                ];
+            }
+        }
+        $customerDue = round($customerDue, 2);
+
+        // Outflows split: Supplier payments vs Operating expenses
+        $supplierPaid = 0.0;
+        $supplierAmounts = [];
+        $opexPaid = 0.0;
+        foreach ($outTxns as $t) {
+            $amt = (float) $t->amount;
+            $src = strtolower((string) ($t->source ?? ''));
+            if ($src === 'purchase' || $src === 'supplier') {
+                $supplierPaid += $amt;
+                $supplierAmounts[] = round($amt, 2);
+            } else {
+                $opexPaid += $amt;
+            }
+        }
+        $cashOut = round($supplierPaid + $opexPaid, 2);
+
+        // Exact P&L tied to FinanceReportingService
+        $pnl = $reporting->profitAndLoss($biz, $fromUtc, $toUtc);
+        $profit = round((float) $pnl['net_profit'], 2);
+        $cogs = round((float) $pnl['cogs'], 2);
+        $courierCost = round((float) $pnl['courier_charges'], 2);
+        $opexPnl = round((float) $pnl['total_operating_expenses'], 2);
+
+        $netCashHand = round($cashIn - $cashOut, 2);
+        $cashPos = $reporting->cashPosition($biz);
+
+        return [
+            'from' => $fromStr,
+            'to' => $toStr,
+            'is_today' => $fromStr === DhakaTime::today() && $toStr === DhakaTime::today(),
+            'range_label' => $this->rangeLabel($fromStr, $toStr),
+            'sales_total' => $salesTotal,
+            'sales_orders_count' => $salesOrdersCount,
+            'sales_units_count' => $salesUnitsCount,
+            'pos_orders_count' => $posOrdersCount,
+            'web_orders_count' => $webOrdersCount,
+            'cash_in' => $cashIn,
+            'pos_received' => round($posReceived, 2),
+            'web_received' => round($webReceived, 2),
+            'other_received' => round($otherReceived, 2),
+            'customer_due' => $customerDue,
+            'due_orders' => array_slice($dueOrders, 0, 5),
+            'due_orders_count' => count($dueOrders),
+            'cash_out' => $cashOut,
+            'supplier_paid' => round($supplierPaid, 2),
+            'supplier_amounts' => array_slice(array_reverse($supplierAmounts), 0, 6),
+            'opex_paid' => round($opexPaid, 2),
+            'profit' => $profit,
+            'cogs' => $cogs,
+            'courier_cost' => $courierCost,
+            'opex_pnl' => $opexPnl,
+            'net_cash_hand' => $netCashHand,
+            'total_till_balance' => round((float) ($cashPos['total_active'] ?? 0), 2),
+        ];
+    }
+
+    // ---------------------------------------------------------------- Note 27: Multi-tier P&L Statement (Today & Yesterday)
+
+    /**
+     * Multi-tier Profit & Loss card data for Seller Dashboard (Today + Yesterday),
+     * enriched with exact quantity and unit price/cost breakdowns.
+     */
+    public function dashboardPnlPair(int $biz): array
+    {
+        $today = DhakaTime::today();
+        $yesterday = Carbon::parse($today, 'Asia/Dhaka')->subDay()->toDateString();
+
+        return [
+            'today' => $this->buildSingleDayPnl($biz, $today, 'today'),
+            'yesterday' => $this->buildSingleDayPnl($biz, $yesterday, 'yesterday'),
+        ];
+    }
+
+    private function buildSingleDayPnl(int $biz, string $dayStr, string $preset): array
+    {
+        [$fromUtc, $toUtc] = DhakaTime::dayBoundsUtc($dayStr);
+        $reporting = app(FinanceReportingService::class);
+        $fin = app(FinanceService::class);
+        $pnl = $reporting->profitAndLoss($biz, $fromUtc, $toUtc);
+        $buckets = $pnl['operating_expenses_by_category'];
+
+        $delivered = $this->base($biz)
+            ->where('status', 'Delivered')
+            ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$fromUtc, $toUtc])
+            ->with('items.product')
+            ->get();
+
+        $ordersCount = $delivered->count();
+        $unitsSold = 0;
+        $byProduct = [];
+        foreach ($delivered as $o) {
+            foreach ($o->items as $it) {
+                $qty = (int) $it->qty;
+                $unitsSold += $qty;
+                $key = ($it->product_id ?: $it->name);
+                if (! isset($byProduct[$key])) {
+                    $byProduct[$key] = [
+                        'name' => $it->name,
+                        'qty' => 0,
+                        'revenue' => 0.0,
+                        'cost' => 0.0,
+                    ];
+                }
+                $byProduct[$key]['qty'] += $qty;
+                $byProduct[$key]['revenue'] += (float) $it->price * $qty;
+                $byProduct[$key]['cost'] += $fin->itemUnitCost($it) * $qty;
+            }
+        }
+        $topItems = collect($byProduct)
+            ->sortByDesc('revenue')
+            ->take(4)
+            ->map(fn ($r) => [
+                'name' => $r['name'],
+                'qty' => $r['qty'],
+                'unit_price' => $r['qty'] > 0 ? round($r['revenue'] / $r['qty'], 2) : 0.0,
+                'revenue' => round($r['revenue'], 2),
+                'unit_cost' => $r['qty'] > 0 ? round($r['cost'] / $r['qty'], 2) : 0.0,
+                'cost' => round($r['cost'], 2),
+            ])
+            ->values()->all();
+
+        $courierParcels = $delivered->filter(fn ($o) => $o->source !== 'POS')->count();
+        $rev = (float) $pnl['revenue'];
+        $cogs = (float) $pnl['cogs'];
+
+        $tiers = [
+            [
+                'key' => 'revenue',
+                'label' => __('Delivered sales'),
+                'amount' => $rev,
+                'kind' => 'in',
+                'orders_count' => $ordersCount,
+                'units_count' => $unitsSold,
+                'avg_unit_amount' => $unitsSold > 0 ? round($rev / $unitsSold, 2) : 0.0,
+                'top_items' => $topItems,
+                'ledger_section' => 'sales',
+            ],
+            [
+                'key' => 'cogs',
+                'label' => __('Product cost (COGS)'),
+                'amount' => -$cogs,
+                'kind' => 'out',
+                'orders_count' => $ordersCount,
+                'units_count' => $unitsSold,
+                'avg_unit_amount' => $unitsSold > 0 ? round($cogs / $unitsSold, 2) : 0.0,
+                'ledger_section' => 'profit',
+            ],
+            ['key' => 'gross_profit', 'label' => __('Gross profit'), 'amount' => (float) $pnl['gross_profit'], 'kind' => 'subtotal'],
+            [
+                'key' => 'courier',
+                'label' => __('Courier charges'),
+                'amount' => -(float) $pnl['courier_charges'],
+                'kind' => 'out',
+                'orders_count' => $courierParcels,
+                'ledger_section' => 'courier',
+            ],
+            ['key' => 'rto', 'label' => __('Return loss (RTO)'), 'amount' => -(float) $pnl['rto_loss'], 'kind' => 'out', 'ledger_section' => 'orders'],
+            ['key' => 'contribution', 'label' => __('Contribution margin'), 'amount' => (float) $pnl['contribution_margin'], 'kind' => 'subtotal'],
+            ['key' => 'ads', 'label' => __('Ad cost'), 'amount' => -(float) $buckets['ads'], 'kind' => 'opex', 'ledger_section' => 'expenses'],
+            ['key' => 'salary', 'label' => __('Staff salary'), 'amount' => -(float) $buckets['salary'], 'kind' => 'opex', 'ledger_section' => 'expenses'],
+            ['key' => 'packaging', 'label' => __('Packaging'), 'amount' => -(float) $buckets['packaging'], 'kind' => 'opex', 'ledger_section' => 'expenses'],
+            ['key' => 'rent', 'label' => __('Rent & utilities'), 'amount' => -(float) $buckets['rent'], 'kind' => 'opex', 'ledger_section' => 'expenses'],
+            ['key' => 'sms', 'label' => __('SMS cost'), 'amount' => -(float) $buckets['sms'], 'kind' => 'opex', 'ledger_section' => 'expenses'],
+            ['key' => 'other_opex', 'label' => __('Other operating expenses'), 'amount' => -(float) $buckets['other'], 'kind' => 'opex', 'ledger_section' => 'expenses'],
+            ['key' => 'other_income', 'label' => __('Other income'), 'amount' => (float) $pnl['other_income'], 'kind' => 'in', 'ledger_section' => 'cash_in'],
+            ['key' => 'net_profit', 'label' => __('Net profit'), 'amount' => (float) $pnl['net_profit'], 'kind' => 'total'],
+        ];
+
+        return [
+            'day' => $dayStr,
+            'preset' => $preset,
+            'label' => $this->rangeLabel($dayStr, $dayStr),
+            'orders_count' => $ordersCount,
+            'units_count' => $unitsSold,
+            'revenue' => $rev,
+            'net_profit' => (float) $pnl['net_profit'],
+            'margin_pct' => (int) ($pnl['margin_pct'] ?? 0),
+            'tiers' => $tiers,
+        ];
+    }
+
+    // ---------------------------------------------------------------- Notes 26 & 27: Dedicated Ledger Drill-Down Data
+
+    public function ledgerDrilldown(int $biz, string $fromStr, string $toStr, string $channel = 'all'): array
+    {
+        [$fromUtc, $toUtc] = $this->rangeBounds($fromStr, $toStr);
+        $fin = app(FinanceService::class);
+        $settlements = app(SettlementService::class);
+        $summary = $this->dailySummary($biz, $fromStr, $toStr);
+
+        $ordersQuery = $this->base($biz)
+            ->where(function ($q) use ($fromUtc, $toUtc) {
+                $q->whereBetween('created_at', [$fromUtc, $toUtc])
+                    ->orWhere(fn ($w) => $w->where('status', 'Delivered')->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$fromUtc, $toUtc]));
+            })
+            ->with(['items.product', 'courierMethod'])
+            ->orderByDesc('id');
+
+        if ($channel === 'pos') {
+            $ordersQuery->where('source', 'POS');
+        } elseif ($channel === 'web') {
+            $ordersQuery->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', 'POS'));
+        }
+
+        $orders = $ordersQuery->limit(250)->get();
+        $orderIds = $orders->pluck('id')->all();
+
+        $hasFin = \Illuminate\Support\Facades\Schema::hasTable('finance_transactions');
+        $paidByOrder = ($hasFin && $orderIds !== [])
+            ? \App\Models\FinanceTransaction::where('business_id', $biz)
+                ->where('ref_type', 'order')
+                ->whereIn('ref_id', $orderIds)
+                ->where('direction', 'in')
+                ->whereNull('voided_at')
+                ->whereNull('reversal_of')
+                ->selectRaw('ref_id, SUM(amount) as paid')
+                ->groupBy('ref_id')
+                ->pluck('paid', 'ref_id')
+            : collect();
+
+        $orderRows = $orders->map(function (Order $o) use ($fin, $settlements, $paidByOrder) {
+            $gt = (float) $o->grand_total;
+            $paid = $o->source === 'POS'
+                ? min($gt, max((float) $o->advance, (float) ($paidByOrder[$o->id] ?? 0)))
+                : min($gt, max((float) ($paidByOrder[$o->id] ?? 0), (float) $o->advance));
+            $due = round(max(0.0, $gt - $paid), 2);
+            $cogs = round((float) $o->items->sum(fn ($i) => $fin->itemUnitCost($i) * (int) $i->qty), 2);
+            $courier = round((float) $settlements->committedCharge($o), 2);
+            $profit = $o->status === 'Delivered' ? round($gt - $cogs - $courier, 2) : 0.0;
+
+            return [
+                'id' => $o->id,
+                'invoice' => $o->invoice_no,
+                'date' => DhakaTime::fmt($o->delivered_at ?? $o->created_at, 'j M Y'),
+                'time' => DhakaTime::fmt($o->delivered_at ?? $o->created_at, 'g:i A'),
+                'channel' => $o->source === 'POS' ? 'POS' : 'Web',
+                'source' => $o->source ?: 'DIRECT',
+                'customer_name' => $o->customer_name ?: 'Walk-in',
+                'customer_phone' => $o->customer_phone ?: '',
+                'status' => $o->status,
+                'total_qty' => (int) $o->items->sum('qty'),
+                'items' => $o->items->map(fn ($i) => [
+                    'name' => $i->name,
+                    'sku' => $i->sku,
+                    'qty' => (int) $i->qty,
+                    'price' => round((float) $i->price, 2),
+                    'cost' => round($fin->itemUnitCost($i), 2),
+                    'line_total' => round((float) $i->price * (int) $i->qty, 2),
+                    'line_cost' => round($fin->itemUnitCost($i) * (int) $i->qty, 2),
+                ])->values()->all(),
+                'grand_total' => round($gt, 2),
+                'paid_amount' => round($paid, 2),
+                'due_amount' => $due,
+                'cogs' => $cogs,
+                'courier_charge' => $courier,
+                'profit' => $profit,
+            ];
+        })->values()->all();
+
+        $inflows = $hasFin
+            ? \App\Models\FinanceTransaction::where('business_id', $biz)
+                ->where('direction', 'in')
+                ->whereNull('voided_at')
+                ->whereNull('reversal_of')
+                ->whereNotIn('type', FinanceReportingService::INTERNAL_TRANSFER_TYPES)
+                ->whereDate('txn_date', '>=', $fromStr)
+                ->whereDate('txn_date', '<=', $toStr)
+                ->with(['account', 'category'])
+                ->orderByDesc('txn_date')->orderByDesc('id')
+                ->limit(250)->get()
+                ->map(fn ($t) => [
+                    'id' => $t->id,
+                    'date' => (string) $t->txn_date?->toDateString(),
+                    'source' => $t->source ?: $t->type,
+                    'category' => $t->category?->name ?? ucfirst((string) ($t->source ?: 'Income')),
+                    'description' => $t->note ?: ($t->category?->name ?? 'Payment received'),
+                    'account' => $t->account?->name ?? 'Cash',
+                    'order_id' => $t->ref_type === 'order' ? $t->ref_id : null,
+                    'amount' => round((float) $t->amount, 2),
+                ])->values()->all()
+            : [];
+
+        $outflows = $hasFin
+            ? \App\Models\FinanceTransaction::where('business_id', $biz)
+                ->where('direction', 'out')
+                ->whereNull('voided_at')
+                ->whereNull('reversal_of')
+                ->whereNotIn('type', FinanceReportingService::INTERNAL_TRANSFER_TYPES)
+                ->whereDate('txn_date', '>=', $fromStr)
+                ->whereDate('txn_date', '<=', $toStr)
+                ->with(['account', 'category'])
+                ->orderByDesc('txn_date')->orderByDesc('id')
+                ->limit(250)->get()
+                ->map(fn ($t) => [
+                    'id' => $t->id,
+                    'date' => (string) $t->txn_date?->toDateString(),
+                    'kind' => in_array(strtolower((string) $t->source), ['purchase', 'supplier'], true) ? 'Supplier Payment' : 'Operating Expense',
+                    'source' => $t->source ?: $t->type,
+                    'category' => $t->category?->name ?? (in_array(strtolower((string) $t->source), ['purchase', 'supplier'], true) ? 'Supplier Payment' : 'Expense'),
+                    'description' => $t->note ?: ($t->category?->name ?? 'Cash outflow'),
+                    'account' => $t->account?->name ?? 'Cash',
+                    'amount' => round((float) $t->amount, 2),
+                ])->values()->all()
+            : [];
+
+        return [
+            'summary' => $summary,
+            'orders' => $orderRows,
+            'inflows' => $inflows,
+            'outflows' => $outflows,
+        ];
+    }
 }

@@ -89,6 +89,8 @@ class DashboardController extends Controller
                 ];
             })(),
             'my' => $this->stats->myDashboard($biz, $fromStr, $basis, $toStr),
+            'dailySummary' => $this->stats->dailySummary($biz, $fromStr, $toStr),
+            'dashboardPnl' => $this->stats->dashboardPnlPair($biz),
             'history' => $this->stats->historySummary($biz),
             'ov' => $this->stats->overview($biz, $fromStr, $toStr),
             'dc' => $this->stats->decision($biz),
@@ -125,5 +127,58 @@ class DashboardController extends Controller
         })->all();
 
         return response()->json(['year' => $year, 'months' => $months]);
+    }
+
+    /**
+     * Notes 26 & 27: Dedicated unlisted drill-down page opened when clicking any
+     * card in "Today's Summary" or any Source link in Multi-tier Profit & Loss.
+     */
+    public function ledger(Request $request): Response
+    {
+        $biz = \App\Support\ShopContext::id($request);
+        $today = DhakaTime::today();
+        $nowDhaka = Carbon::parse($today, 'Asia/Dhaka');
+        $validDay = fn ($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : null;
+
+        $preset = (string) $request->query('preset', '');
+        $fromStr = $validDay($request->query('from'));
+        $toStr = $validDay($request->query('to'));
+
+        if ($fromStr && $toStr && ! in_array($preset, ['today', 'yesterday', '7d', '30d', 'month'], true)) {
+            if ($fromStr > $toStr) {
+                [$fromStr, $toStr] = [$toStr, $fromStr];
+            }
+            $preset = 'custom';
+        } else {
+            if (! in_array($preset, ['today', 'yesterday', '7d', '30d', 'month'], true)) {
+                $preset = 'today';
+            }
+            [$fromStr, $toStr] = match ($preset) {
+                'yesterday' => [$nowDhaka->copy()->subDay()->toDateString(), $nowDhaka->copy()->subDay()->toDateString()],
+                '7d' => [$nowDhaka->copy()->subDays(6)->toDateString(), $today],
+                '30d' => [$nowDhaka->copy()->subDays(29)->toDateString(), $today],
+                'month' => [$nowDhaka->copy()->startOfMonth()->toDateString(), $today],
+                default => [$today, $today],
+            };
+        }
+
+        $section = (string) $request->query('section', 'sales');
+        $allowedSections = ['sales', 'cash_in', 'customer_due', 'expenses', 'profit', 'cash_hand', 'orders', 'courier'];
+        if (! in_array($section, $allowedSections, true)) {
+            $section = 'sales';
+        }
+
+        $channel = in_array($request->query('channel'), ['all', 'pos', 'web'], true)
+            ? (string) $request->query('channel')
+            : 'all';
+
+        return Inertia::render('DashboardLedger', [
+            'section' => $section,
+            'preset' => $preset,
+            'from' => $fromStr,
+            'to' => $toStr,
+            'channel' => $channel,
+            'data' => $this->stats->ledgerDrilldown($biz, $fromStr, $toStr, $channel),
+        ]);
     }
 }

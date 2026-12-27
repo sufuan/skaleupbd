@@ -172,12 +172,46 @@ class ReportsController extends Controller
         }
         $rows[] = ['label' => __('Net profit'), 'amount' => (float) $pnl['net_profit'], 'total' => true];
 
+        // Note 27: Compute exact delivered unit quantity & courier parcel count so P&L shows qty + unit details
+        $deliveredInPeriod = Order::where('business_id', $biz)
+            ->where('is_history', false)
+            ->where('status', 'Delivered')
+            ->whereRaw('COALESCE(delivered_at, updated_at) BETWEEN ? AND ?', [$p['from'], $p['to']])
+            ->with('items')
+            ->get();
+        $unitsSold = (int) $deliveredInPeriod->sum(fn ($o) => (int) $o->items->sum('qty'));
+        $courierParcels = (int) $deliveredInPeriod->filter(fn ($o) => $o->source !== 'POS')->count();
+        $avgUnitPrice = $unitsSold > 0 ? round((float) $pnl['revenue'] / $unitsSold, 2) : 0.0;
+        $avgUnitCost = $unitsSold > 0 ? round((float) $pnl['cogs'] / $unitsSold, 2) : 0.0;
+
         // Multi-tier P&L breakdown (Revenue -> COGS -> Gross Profit -> Courier/RTO -> Contribution -> OpEx Categories -> Net Profit)
         $tiers = [
-            ['key' => 'revenue', 'label' => __('Delivered sales'), 'amount' => (float) $pnl['revenue'], 'kind' => 'in'],
-            ['key' => 'cogs', 'label' => __('Product cost (COGS)'), 'amount' => -(float) $pnl['cogs'], 'kind' => 'out'],
+            [
+                'key' => 'revenue',
+                'label' => __('Delivered sales'),
+                'amount' => (float) $pnl['revenue'],
+                'kind' => 'in',
+                'orders_count' => $deliveredCount,
+                'units_count' => $unitsSold,
+                'avg_unit_amount' => $avgUnitPrice,
+            ],
+            [
+                'key' => 'cogs',
+                'label' => __('Product cost (COGS)'),
+                'amount' => -(float) $pnl['cogs'],
+                'kind' => 'out',
+                'orders_count' => $deliveredCount,
+                'units_count' => $unitsSold,
+                'avg_unit_amount' => $avgUnitCost,
+            ],
             ['key' => 'gross_profit', 'label' => __('Gross profit'), 'amount' => (float) $pnl['gross_profit'], 'kind' => 'subtotal'],
-            ['key' => 'courier', 'label' => __('Courier charges'), 'amount' => -(float) $pnl['courier_charges'], 'kind' => 'out'],
+            [
+                'key' => 'courier',
+                'label' => __('Courier charges'),
+                'amount' => -(float) $pnl['courier_charges'],
+                'kind' => 'out',
+                'orders_count' => $courierParcels,
+            ],
             ['key' => 'rto', 'label' => __('Return loss (RTO)'), 'amount' => -(float) $pnl['rto_loss'], 'kind' => 'out'],
             ['key' => 'contribution', 'label' => __('Contribution margin'), 'amount' => (float) $pnl['contribution_margin'], 'kind' => 'subtotal'],
             ['key' => 'ads', 'label' => __('Ad cost'), 'amount' => -(float) $buckets['ads'], 'kind' => 'opex'],

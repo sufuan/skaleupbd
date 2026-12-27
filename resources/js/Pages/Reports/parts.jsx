@@ -112,15 +112,12 @@ export function ReportsShell({
 
     const navItems = useMemo(() => {
         const isAdmin = Boolean(props?.auth?.user?.is_platform_admin);
-        const sections = props?.nav?.sections || [];
-        const hasHref = (href) => sections.some((sec) =>
-            (sec.items || []).some((it) => it?.href === href || (it.children || []).some((c) => c?.href === href)),
-        );
+        const perms = Array.isArray(props?.auth?.permissions) ? props.auth.permissions : [];
         return REPORT_NAV.filter((item) => {
             if (item.href !== '/reports/call') return true;
-            return isAdmin || base === '/reports/call' || sections.length === 0 || hasHref('/reports/call');
+            return isAdmin || base === '/reports/call' || perms.includes('callcenter');
         });
-    }, [props?.auth?.user?.is_platform_admin, props?.nav?.sections, base]);
+    }, [props?.auth?.user?.is_platform_admin, props?.auth?.permissions, base]);
 
     useEffect(() => {
         try {

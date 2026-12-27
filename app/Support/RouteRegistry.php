@@ -250,6 +250,7 @@ class RouteRegistry
         // ------------------------------------------------ shop: dashboard
         'dashboard' => ['shop', 'dashboard', 'view'],
         'dashboard.earnings' => ['shop', 'dashboard', 'view'],
+        'dashboard.ledger' => ['shop', 'dashboard', 'view'],
 
         // ------------------------------------------------ shop: settings
         'settings' => ['shop', 'settings', 'view'],
@@ -1089,18 +1090,8 @@ class RouteRegistry
                 ['label' => 'Income & Expense', 'href' => '/finance/income-expense'],
                 ['label' => 'Cash Flow', 'href' => '/finance/cash-flow'],
             ]],
-            ['label' => 'Reports', 'icon' => 'report', 'href' => '/reports', 'key' => 'reports', 'children' => [
-                ['label' => 'Profit & Loss', 'href' => '/reports'],
-                ['label' => 'Financial Position', 'href' => '/reports/financial-position'],
-                ['label' => 'Receivables & Payables', 'href' => '/reports/aging'],
-                ['label' => 'Inventory Valuation', 'href' => '/reports/valuation'],
-                ['label' => 'Order Report', 'href' => '/reports/order'],
-                ['label' => 'Courier Report', 'href' => '/reports/courier'],
-                ['label' => 'Product Report', 'href' => '/reports/product'],
-                ['label' => 'Employee Report', 'href' => '/reports/employee'],
-                ['label' => 'Call Center Report', 'href' => '/reports/call'],
-                ['label' => 'Customer Report', 'href' => '/reports/customer'],
-            ]],
+            // Note 27: Single Reports menu item — clicking opens /reports with all report tabs inside
+            ['label' => 'Reports', 'icon' => 'report', 'href' => '/reports', 'key' => 'reports'],
             ['label' => 'Points & Billing', 'icon' => 'wallet', 'href' => '/billing', 'key' => 'billing'],
             ['label' => 'Settings', 'icon' => 'gear', 'href' => '/settings', 'key' => 'settings', 'settings' => true, 'children' => []],
             ['label' => 'Support', 'icon' => 'help', 'href' => '/module/support', 'children' => ['Help Center', 'Updates']],

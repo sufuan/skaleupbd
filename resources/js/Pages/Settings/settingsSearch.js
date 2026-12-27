@@ -198,10 +198,10 @@ export const ADMIN_SETTINGS_CATALOG = [
         adminOnly: true,
     },
     {
-        keywords: 'brand site name logo announcement registration open two factor 2fa totp maintenance clear cache ব্র্যান্ড লোগো টু ফ্যাক্টর মেইনটেন্যান্স ক্যাশ',
+        keywords: 'brand site name logo announcement registration open verification verify new sellers code otp two factor 2fa totp maintenance clear cache ব্র্যান্ড লোগো রেজিস্ট্রেশন ভেরিফিকেশন ওটিপি টু ফ্যাক্টর মেইনটেন্যান্স ক্যাশ',
         gid: 'home',
         tid: 'branding',
-        label: 'Brand, Access & Platform 2FA',
+        label: 'Brand, Access, Registration Verification & 2FA',
         groupLabel: 'Platform Control Studio',
         adminOnly: true,
     },

@@ -39,6 +39,7 @@ import {
     validatePackInput,
 } from '@/lib/step14Modules';
 import {
+    ArrowLeft,
     ArrowUpRight,
     Bot,
     Building2,
@@ -2481,7 +2482,6 @@ function PackagesSettings({ data, onGoLanding }) {
                     </form>
                 </div>
                 <PricingSettingsForm pricing={pricing0} />
-                <RegistrationVerificationForm registration={data?.registration || {}} />
             </div>
 
             {editing && (
@@ -2700,16 +2700,36 @@ export default function SettingsIndex({
     const [cacheBusy, setCacheBusy] = useState(false);
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [highlightTarget, setHighlightTarget] = useState(null);
+    const [navHistory, setNavHistory] = useState([]);
     const pageId = (group === 'staff' || group === 'business' || group === 'security' || group === 'home' || group === 'gateway' || group === 'pbx' || group === 'api' || group.startsWith('platform_') || group === 'packages')
         ? group
         : (tab || group);
 
-    const go = (rawGid, tid = null, targetId = null) => {
+    const resolveSectionLabel = (gid, tid) => {
+        if (gid === 'home' && scope.mode === 'platform_admin') {
+            if (tid === 'branding') return t('Brand & Access');
+            if (tid === 'landing') return t('Dynamic Landing Page');
+            if (tid === 'maintenance') return t('Maintenance');
+            return t('Platform Control Studio');
+        }
+        const grp = groups.find((x) => x.id === gid);
+        return t(grp?.label || 'Settings Home');
+    };
+
+    const go = (rawGid, tid = null, targetId = null, { recordHistory = true } = {}) => {
         const [normG, normT] = normalizeRoute(rawGid, tid);
         const gid = validGroup(normG);
-        setGroup(gid);
         const ng = groups.find((x) => x.id === gid);
         const nextTab = (normT && ng?.tabs?.some(([id]) => id === normT)) ? normT : ng?.tabs[0]?.[0];
+
+        if (recordHistory && (gid !== group || (nextTab || null) !== (tab || null))) {
+            setNavHistory((prev) => [
+                ...prev.slice(-14),
+                { gid: group, tid: tab || null, label: resolveSectionLabel(group, tab) },
+            ]);
+        }
+
+        setGroup(gid);
         setTab(nextTab);
         syncUrl(gid, nextTab || null);
         setMobileDrawerOpen(false);
@@ -2727,6 +2747,18 @@ export default function SettingsIndex({
         } else {
             setHighlightTarget(null);
             window.scrollTo(0, 0);
+        }
+    };
+
+    const showSettingsBack = group !== 'home' || (scope.mode === 'platform_admin' && Boolean(tab) && tab !== 'overview');
+    const prevSettingsEntry = navHistory.length > 0 ? navHistory[navHistory.length - 1] : null;
+    const defaultHomeLabel = scope.mode === 'platform_admin' ? t('Platform Control Studio') : t('Settings Home');
+    const handleSettingsBack = () => {
+        if (prevSettingsEntry) {
+            setNavHistory((prev) => prev.slice(0, -1));
+            go(prevSettingsEntry.gid, prevSettingsEntry.tid, null, { recordHistory: false });
+        } else {
+            go('home', scope.mode === 'platform_admin' ? 'overview' : null, null, { recordHistory: false });
         }
     };
 
@@ -2946,6 +2978,23 @@ export default function SettingsIndex({
                 <div className="setx-body">
                     <div className="setx-head">
                         <div>
+                            {/* Notes 1 & 4: Context-aware Back button across Platform Control Studio, Landing Preview & all Settings */}
+                            {showSettingsBack && (
+                                <div style={{ marginBottom: 10 }}>
+                                    <button
+                                        type="button"
+                                        className="btn"
+                                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', fontSize: 12.5, fontWeight: 600 }}
+                                        onClick={handleSettingsBack}
+                                        data-testid="settings-back-btn"
+                                    >
+                                        <ArrowLeft size={14} aria-hidden="true" />
+                                        <span>
+                                            {t('Back to')} {prevSettingsEntry ? prevSettingsEntry.label : defaultHomeLabel}
+                                        </span>
+                                    </button>
+                                </div>
+                            )}
                             <div className="setx-head-eyebrow">
                                 <ActiveNavIcon size={12} aria-hidden="true" />
                                 <span>{scope.mode === 'platform_admin' ? t('Admin Studio') : t('Settings Studio')}</span>
@@ -2971,7 +3020,7 @@ export default function SettingsIndex({
                                         aria-selected={tab === id}
                                         key={id}
                                         className={`setx-tab ${tab === id ? 'act' : ''}`}
-                                        onClick={() => { setTab(id); syncUrl(group, id); }}
+                                        onClick={() => go(group, id)}
                                     >
                                         {TabIcon && <TabIcon size={15} aria-hidden="true" />}
                                         <span>{t(label)}</span>
@@ -3000,6 +3049,10 @@ export default function SettingsIndex({
                                 {tab === 'branding' && (
                                     <>
                                         <PlatformBrandingForm platformDynamic={activeDyn} />
+                                        {/* Note 2: Registration verification moved out of Seller Packages & Pricing into Brand & Access */}
+                                        <div style={{ marginTop: 14 }} data-testid="registration-verification-section">
+                                            <RegistrationVerificationForm registration={packagesData?.registration || {}} />
+                                        </div>
                                         <div className="card setx-card" style={{ marginTop: 14 }}>
                                             <h3>{t('Platform Security (Two-Factor Login)')}</h3>
                                             <div className="card-sub">{t('Enforce 6-digit authenticator verification across every login on the platform.')}</div>

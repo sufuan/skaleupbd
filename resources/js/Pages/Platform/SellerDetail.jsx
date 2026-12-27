@@ -657,6 +657,7 @@ export default function SellerDetail({
 
     const pkgPrice = packages.find((p) => String(p.id) === String(sub.data.package_id))?.price;
     const isSuspended = seller.approval_status === 'rejected';
+    const [walletTab, setWalletTab] = useState('pack'); // 'pack' | 'payment' | 'points'
 
     return (
         <AppLayout>
@@ -742,80 +743,151 @@ export default function SellerDetail({
                         </form>
                     </div>
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <div className="pa-card pa-card-pad">
-                            <h2 className="pa-card-title" style={{ marginBottom: 10 }}>{t('Record a pack purchase')}</h2>
-                            <form onSubmit={doSubscribe}>
-                                <label className="pa-lbl">{t('Pack')}</label>
-                                <select className="pa-fld" name="package_id" value={sub.data.package_id} onChange={(e) => sub.setData('package_id', e.target.value)}>
-                                    {packages.map((p) => (
-                                        <option key={p.id} value={p.id}>
-                                            {p.name} - {tk(p.price)} · {num(p.credits)} {t('points')} · {p.validity_type === 'custom' ? `${t('Custom')} - ${toLocaleDigits(p.validity_days || 30)} ${t('days')}` : p.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
-                                        </option>
-                                    ))}
-                                </select>
-                                <label className="pa-lbl">
-                                    {t('Amount received')} ({t('blank = pack price')}{pkgPrice ? ` ${tk(pkgPrice)}` : ''})
-                                </label>
-                                <input className="pa-fld" name="amount" type="number" min="0" value={sub.data.amount} onChange={(e) => sub.setData('amount', e.target.value)} placeholder={pkgPrice || ''} />
-                                <label className="pa-lbl">{t('Payment method')}</label>
-                                <select className="pa-fld" name="method" value={sub.data.method} onChange={(e) => sub.setData('method', e.target.value)}>
-                                    <option>bKash</option>
-                                    <option>Nagad</option>
-                                    <option>Bank</option>
-                                    <option>Cash</option>
-                                </select>
-                                <label className="pa-lbl">{t('Note')}</label>
-                                <input className="pa-fld" name="note" value={sub.data.note} onChange={(e) => sub.setData('note', e.target.value)} />
-                                <button type="submit" className="btn-primary" disabled={sub.processing} style={{ marginTop: 14 }}>
-                                    {t('Credit points + record payment')}
+                    {/* Note 13: Clean shadcn/ui tabbed Points & Payment Actions card with plain-language guidance */}
+                    <div className="pa-card pa-card-pad" data-testid="seller-wallet-actions-card">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-border">
+                            <div>
+                                <h2 className="pa-card-title" style={{ margin: 0 }}>{t('Points & Payment Actions')}</h2>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                    {t('Choose one action below — each tab clearly explains whether points, money, or both are recorded.')}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-muted mb-4" role="tablist" aria-label={t('Points and payment action type')}>
+                            {[
+                                { key: 'pack', label: t('Sell a Pack') },
+                                { key: 'payment', label: t('Payment Only') },
+                                { key: 'points', label: t('Bonus Points') },
+                            ].map((tabItem) => (
+                                <button
+                                    key={tabItem.key}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={walletTab === tabItem.key}
+                                    onClick={() => setWalletTab(tabItem.key)}
+                                    data-testid={`seller-action-tab-${tabItem.key}`}
+                                    className={`rounded-lg px-2.5 py-2 text-xs font-bold transition-all cursor-pointer ${
+                                        walletTab === tabItem.key
+                                            ? 'bg-primary text-primary-foreground shadow-sm'
+                                            : 'text-muted-foreground hover:text-foreground'
+                                    }`}
+                                >
+                                    {tabItem.label}
                                 </button>
-                            </form>
-                            {wallet?.first_purchase_at && (
-                                <div className="pa-muted" style={{ marginTop: 12 }}>
-                                    {t('First purchase')}: {wallet.first_purchase_at}
-                                    {wallet.refunded_at && <> · {t('Refunded')}: {wallet.refunded_at}</>}
+                            ))}
+                        </div>
+
+                        {walletTab === 'pack' && (
+                            <div className="space-y-3">
+                                <div className="rounded-xl border border-primary/20 bg-secondary/40 px-3.5 py-2.5 text-xs text-foreground leading-relaxed">
+                                    <strong className="text-primary">{t('Record a pack purchase')}:</strong>{' '}
+                                    {t('Use when this seller buys or renews a package. Credits the pack points to their wallet AND logs the payment in Platform Finance together.')}
                                 </div>
-                            )}
-                            {wallet?.refund_eligible && (
-                                <button type="button" className="pa-btn-danger" style={{ marginTop: 10 }} onClick={doRefund}>
-                                    {t('Refund first purchase (7-day)')}
-                                </button>
-                            )}
-                        </div>
+                                <form onSubmit={doSubscribe} className="space-y-2.5">
+                                    <div>
+                                        <Label className="text-xs font-semibold">{t('Pack')}</Label>
+                                        <select className="pa-fld mt-1" name="package_id" value={sub.data.package_id} onChange={(e) => sub.setData('package_id', e.target.value)}>
+                                            {packages.map((p) => (
+                                                <option key={p.id} value={p.id}>
+                                                    {p.name} - {tk(p.price)} · {num(p.credits)} {t('points')} · {p.validity_type === 'custom' ? `${t('Custom')} - ${toLocaleDigits(p.validity_days || 30)} ${t('days')}` : p.validity_type === 'monthly' ? t('Monthly') : t('Yearly wallet')}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <div>
+                                            <Label className="text-xs font-semibold">
+                                                {t('Amount received')} ({t('blank =')} {pkgPrice ? tk(pkgPrice) : t('pack price')})
+                                            </Label>
+                                            <Input className="mt-1" name="amount" type="number" min="0" value={sub.data.amount} onChange={(e) => sub.setData('amount', e.target.value)} placeholder={pkgPrice || ''} />
+                                        </div>
+                                        <div>
+                                            <Label className="text-xs font-semibold">{t('Payment method')}</Label>
+                                            <select className="pa-fld mt-1" name="method" value={sub.data.method} onChange={(e) => sub.setData('method', e.target.value)}>
+                                                <option>bKash</option>
+                                                <option>Nagad</option>
+                                                <option>Bank</option>
+                                                <option>Cash</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <Label className="text-xs font-semibold">{t('Note')}</Label>
+                                        <Input className="mt-1" name="note" placeholder={t('Optional TrxID or reference note...')} value={sub.data.note} onChange={(e) => sub.setData('note', e.target.value)} />
+                                    </div>
+                                    <Button type="submit" className="w-full" disabled={sub.processing}>
+                                        {t('Credit points + record payment')}
+                                    </Button>
+                                </form>
+                                {wallet?.first_purchase_at && (
+                                    <div className="pa-muted pt-2 border-t border-border">
+                                        {t('First purchase')}: {wallet.first_purchase_at}
+                                        {wallet.refunded_at && <> · {t('Refunded')}: {wallet.refunded_at}</>}
+                                    </div>
+                                )}
+                                {wallet?.refund_eligible && (
+                                    <button type="button" className="pa-btn-danger" onClick={doRefund}>
+                                        {t('Refund first purchase (7-day)')}
+                                    </button>
+                                )}
+                            </div>
+                        )}
 
-                        <div className="pa-card pa-card-pad">
-                            <h2 className="pa-card-title" style={{ marginBottom: 10 }}>{t('Record a payment')}</h2>
-                            <form onSubmit={doPay}>
-                                <label className="pa-lbl">{t('Amount')}</label>
-                                <input className="pa-fld" name="amount" type="number" min="1" value={pay.data.amount} onChange={(e) => pay.setData('amount', e.target.value)} required />
-                                <label className="pa-lbl">{t('Payment method')}</label>
-                                <select className="pa-fld" name="method" value={pay.data.method} onChange={(e) => pay.setData('method', e.target.value)}>
-                                    <option>bKash</option>
-                                    <option>Nagad</option>
-                                    <option>Bank</option>
-                                    <option>Cash</option>
-                                </select>
-                                <label className="pa-lbl">{t('Note')}</label>
-                                <input className="pa-fld" name="note" value={pay.data.note} onChange={(e) => pay.setData('note', e.target.value)} />
-                                <button type="submit" className="btn-primary" disabled={pay.processing} style={{ marginTop: 14 }}>
-                                    {t('Record payment')}
-                                </button>
-                            </form>
-                        </div>
+                        {walletTab === 'payment' && (
+                            <div className="space-y-3">
+                                <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed">
+                                    <strong>{t('Record a payment (Money only)')}:</strong>{' '}
+                                    {t('Logs cash/bKash received from this seller (e.g. due payment or onboarding fee) WITHOUT adding any points to their wallet.')}
+                                </div>
+                                <form onSubmit={doPay} className="space-y-2.5">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <div>
+                                            <Label className="text-xs font-semibold">{t('Amount (৳)')} *</Label>
+                                            <Input className="mt-1" name="amount" type="number" min="1" placeholder="500" value={pay.data.amount} onChange={(e) => pay.setData('amount', e.target.value)} required />
+                                        </div>
+                                        <div>
+                                            <Label className="text-xs font-semibold">{t('Payment method')}</Label>
+                                            <select className="pa-fld mt-1" name="method" value={pay.data.method} onChange={(e) => pay.setData('method', e.target.value)}>
+                                                <option>bKash</option>
+                                                <option>Nagad</option>
+                                                <option>Bank</option>
+                                                <option>Cash</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <Label className="text-xs font-semibold">{t('Note')}</Label>
+                                        <Input className="mt-1" name="note" placeholder={t('Reason for payment...')} value={pay.data.note} onChange={(e) => pay.setData('note', e.target.value)} />
+                                    </div>
+                                    <Button type="submit" className="w-full" disabled={pay.processing || !pay.data.amount}>
+                                        {t('Record payment only')}
+                                    </Button>
+                                </form>
+                            </div>
+                        )}
 
-                        <div className="pa-card pa-card-pad">
-                            <h2 className="pa-card-title" style={{ marginBottom: 10 }}>{t('Add points')}</h2>
-                            <form onSubmit={doCredit}>
-                                <label className="pa-lbl">{t('Amount')}</label>
-                                <input className="pa-fld" name="amount" type="number" min="1" step="1" value={credit.data.amount} onChange={(e) => credit.setData('amount', e.target.value)} required />
-                                <label className="pa-lbl">{t('Note')}</label>
-                                <input className="pa-fld" name="note" value={credit.data.note} onChange={(e) => credit.setData('note', e.target.value)} required />
-                                <button type="submit" className="btn-primary" disabled={credit.processing} style={{ marginTop: 14 }}>
-                                    {t('Add points')}
-                                </button>
-                            </form>
-                        </div>
+                        {walletTab === 'points' && (
+                            <div className="space-y-3">
+                                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-950 leading-relaxed">
+                                    <strong>{t('Add free / bonus points (Points only)')}:</strong>{' '}
+                                    {t('Adds free promo, trial, or compensation points to this seller wallet WITHOUT recording any money received.')}
+                                </div>
+                                <form onSubmit={doCredit} className="space-y-2.5">
+                                    <div>
+                                        <Label className="text-xs font-semibold">{t('Points to add')} *</Label>
+                                        <Input className="mt-1" name="amount" type="number" min="1" step="1" placeholder="100" value={credit.data.amount} onChange={(e) => credit.setData('amount', e.target.value)} required />
+                                    </div>
+                                    <div>
+                                        <Label className="text-xs font-semibold">{t('Reason / Note')} *</Label>
+                                        <Input className="mt-1" name="note" placeholder={t('e.g. Launch bonus or support adjustment')} value={credit.data.note} onChange={(e) => credit.setData('note', e.target.value)} required />
+                                    </div>
+                                    <Button type="submit" className="w-full" disabled={credit.processing || !credit.data.amount || !credit.data.note.trim()}>
+                                        {t('Add bonus points')}
+                                    </Button>
+                                </form>
+                            </div>
+                        )}
                     </div>
 
                     <div className="pa-card">

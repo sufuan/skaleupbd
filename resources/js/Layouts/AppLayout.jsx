@@ -14,6 +14,7 @@ import { Link, router, usePage } from '@inertiajs/react';
 import {
     AlertCircle,
     AlertTriangle,
+    ArrowLeft,
     BarChart3,
     Bell,
     Briefcase,
@@ -917,6 +918,26 @@ export default function AppLayout({ children }) {
                     <button type="button" className="icon-btn burger" aria-label={t('Menu')} onClick={() => setSbOpen(true)}>
                         <Menu size={20} strokeWidth={1.9} />
                     </button>
+                    {/* Note 21: Global Back button beside sidebar on all sub-pages (omitted on root home/dashboard pages) */}
+                    {!firstTimeLocked && !['/dashboard', '/admin', '/storefront/setup', '/'].includes(current) && (
+                        <button
+                            type="button"
+                            className="tb-item"
+                            onClick={() => {
+                                if (typeof window !== 'undefined' && window.history.length > 1) {
+                                    window.history.back();
+                                } else {
+                                    router.visit(shellContext === 'platform' ? '/admin' : '/dashboard');
+                                }
+                            }}
+                            aria-label={t('Go back')}
+                            title={t('Back')}
+                            data-testid="global-back-btn"
+                        >
+                            <ArrowLeft size={15} strokeWidth={2} aria-hidden="true" />
+                            <span className="tb-hide-sm">{t('Back')}</span>
+                        </button>
+                    )}
                     <Link href={firstTimeLocked ? '/storefront/setup' : (shellContext === 'platform' ? '/admin' : '/dashboard')} className="tb-brand-title" title={wsName}>
                         {wsName}
                     </Link>

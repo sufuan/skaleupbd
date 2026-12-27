@@ -195,6 +195,20 @@ export default function Pl({
                                         const isSub = r.kind === 'subtotal';
                                         const isTot = r.kind === 'total';
                                         const trace = resolvePlTraceLink(r.key || r.label);
+                                        const sectionMap = {
+                                            revenue: 'sales',
+                                            cogs: 'profit',
+                                            courier: 'courier',
+                                            rto: 'orders',
+                                            other_income: 'cash_in',
+                                        };
+                                        const ledgerSection = sectionMap[r.key] || (r.kind === 'opex' ? 'expenses' : 'sales');
+                                        const ledgerQs = new URLSearchParams({
+                                            section: ledgerSection,
+                                            preset: preset || 'month',
+                                            ...(from && to ? { from, to } : {}),
+                                        }).toString();
+                                        const sourceHref = `/dashboard/ledger?${ledgerQs}`;
                                         return (
                                             <TableRow
                                                 key={r.key}
@@ -204,7 +218,24 @@ export default function Pl({
                                                 )}
                                             >
                                                 <TableCell className={cn(r.kind === 'opex' && 'pl-7 text-muted-foreground')}>
-                                                    {isTot || isSub ? <strong>{t(r.label)}</strong> : t(r.label)}
+                                                    <div>
+                                                        {isTot || isSub ? <strong>{t(r.label)}</strong> : t(r.label)}
+                                                    </div>
+                                                    {r.key === 'revenue' && Number(r.units_count || 0) > 0 && (
+                                                        <div className="text-[11px] text-muted-foreground fin-num mt-0.5">
+                                                            {fmtNum(r.orders_count)} {t('delivered orders')} · {fmtNum(r.units_count)} {t('pcs sold')} · {t('avg')} {fmt(r.avg_unit_amount || 0, precision)}/{t('pc')}
+                                                        </div>
+                                                    )}
+                                                    {r.key === 'cogs' && Number(r.units_count || 0) > 0 && (
+                                                        <div className="text-[11px] text-muted-foreground fin-num mt-0.5">
+                                                            {fmtNum(r.units_count)} {t('pcs')} · {t('avg cost')} {fmt(r.avg_unit_amount || 0, precision)}/{t('pc')}
+                                                        </div>
+                                                    )}
+                                                    {r.key === 'courier' && Number(r.orders_count || 0) > 0 && (
+                                                        <div className="text-[11px] text-muted-foreground fin-num mt-0.5">
+                                                            {fmtNum(r.orders_count)} {t('courier parcels')}
+                                                        </div>
+                                                    )}
                                                 </TableCell>
                                                 <TableCell className={cn(
                                                     'text-right font-semibold',
@@ -218,7 +249,7 @@ export default function Pl({
                                                             {isTot ? t('Reconciled total') : t('Subtotal')}
                                                         </Badge>
                                                     ) : (
-                                                        <Link href={trace.href} className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1">
+                                                        <Link href={sourceHref} className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1" data-testid={`pl-source-${r.key}`}>
                                                             <span>{t(trace.label)}</span>
                                                             <ArrowUpRight className="h-3 w-3" />
                                                         </Link>

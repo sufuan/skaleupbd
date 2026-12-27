@@ -111,7 +111,7 @@ export function PlatformControlOverview({
                 <button type="button" className="setx-group" onClick={() => onGo('platform_branding')}>
                     <div className="setx-group-ic"><Palette size={17} aria-hidden="true" /></div>
                     <h3>{t('Brand, Logo & Access')}</h3>
-                    <p>{t('Site name, logo, announcement bar, signup open/close and maintenance banner.')}</p>
+                    <p>{t('Site name, logo, signup open/close, registration verification (OTP/email) and maintenance banner.')}</p>
                     <div className="setx-summary">
                         {brand.site_name} · {brand.announcement_enabled ? t('Announcement active') : t('Announcement hidden')}
                     </div>
@@ -129,7 +129,7 @@ export function PlatformControlOverview({
                 <button type="button" className="setx-group" onClick={() => onGo('packages')}>
                     <div className="setx-group-ic"><Sparkles size={17} aria-hidden="true" /></div>
                     <h3>{t('Seller Packages & Pricing')}</h3>
-                    <p>{t('Create or hide point packs, toggle PBX Call Center, set onboarding fee and verification.')}</p>
+                    <p>{t('Create or hide point packs, toggle PBX Call Center and set the one-time onboarding fee.')}</p>
                     <div className="setx-summary">
                         {toLocaleDigits(packs.length)} {t('packs')} · {t('Onboarding fee')}: ৳{toLocaleDigits(packagesData?.pricing?.onboarding_fee_bdt ?? 1000)}
                     </div>
