@@ -238,13 +238,38 @@ class RuleBrainService
         return [$found[0][1], $found[1][1]];
     }
 
+    private function outsideHoursPolicy(int $businessId): string
+    {
+        if (\App\Services\Ai\SchemaGuard::hasTable('seller_settings')
+            && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'outside_hours_action')) {
+            $action = strtolower(trim((string) (\App\Models\SellerSetting::where('business_id', $businessId)->value('outside_hours_action') ?? '')));
+            if (in_array($action, ['auto', 'draft', 'holding_reply'], true)) {
+                return $action;
+            }
+        }
+
+        // Default is 24/7 AI reply ('auto'): AI must never refuse customers at night
+        // unless a shop explicitly opted into 'draft' or 'holding_reply'.
+        return 'auto';
+    }
+
     private function withinWorkingHours(int $businessId): bool
     {
+        if ($this->outsideHoursPolicy($businessId) === 'auto') {
+            return true;
+        }
+        $raw = strtolower(trim((string) $this->settings->bizGet($businessId, "ai.{$businessId}.working_hours", 'ai.working_hours', '')));
+        if ($raw === '' || str_contains($raw, '24/7') || str_contains($raw, '24x7') || str_contains($raw, '২৪')) {
+            return true;
+        }
         $window = $this->workingHoursWindow($businessId);
         if ($window === null || $window[0] === $window[1]) {
             return true;
         }
         [$start, $end] = $window;
+        if ($start === 0 && $end >= 1439) {
+            return true;
+        }
         $dhaka = \Carbon\Carbon::now(\App\Support\DhakaTime::TZ);
         $now = $dhaka->hour * 60 + $dhaka->minute;
 
@@ -254,12 +279,15 @@ class RuleBrainService
     }
 
     /**
-     * The Settings promise, enforced (Hunt Y2-10): outside the shop's
-     * Working Hours the AI only drafts — auto/full_auto step down to
-     * draft, every other level is untouched.
+     * AI replies 24/7 by default ('auto'). Only step down auto/full_auto to
+     * draft outside hours when a shop EXPLICITLY configured outside_hours_action
+     * as 'draft' or 'holding_reply'.
      */
     private function applyWorkingHours(int $businessId, string $mode): string
     {
+        if ($this->outsideHoursPolicy($businessId) === 'auto') {
+            return $mode;
+        }
         if (($mode === 'auto' || $mode === 'full_auto') && ! $this->withinWorkingHours($businessId)) {
             return 'draft';
         }
@@ -311,6 +339,10 @@ class RuleBrainService
             return;
         }
         $biz = (int) $conversation->business_id;
+        // Never send "shop closed" unless the shop EXPLICITLY chose holding_reply outside hours.
+        if ($this->outsideHoursPolicy($biz) !== 'holding_reply') {
+            return;
+        }
         if ($this->withinWorkingHours($biz)) {
             return;
         }

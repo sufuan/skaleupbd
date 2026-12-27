@@ -182,13 +182,16 @@ class ContextBuilder
             : 'No open order draft.';
 
         // 8. Current Time, Business Hours & WindowGuard Status (Asia/Dhaka)
-        $workingHours = (string) $this->settings->bizGet($biz, "ai.{$biz}.working_hours", 'ai.working_hours', '9 AM - 11 PM');
-        if (is_array($sellerSetting->business_hours_json) && $sellerSetting->business_hours_json !== []) {
+        $outsideAction = strtolower(trim((string) ($sellerSetting->outside_hours_action ?: 'auto')));
+        $workingHours = $outsideAction === 'auto'
+            ? '24/7 (Always Open - AI assistant replies 24 hours)'
+            : (string) $this->settings->bizGet($biz, "ai.{$biz}.working_hours", 'ai.working_hours', '24/7');
+        if ($outsideAction !== 'auto' && is_array($sellerSetting->business_hours_json) && $sellerSetting->business_hours_json !== []) {
             $dayKey = strtolower($nowDhaka->format('D'));
             $todayCfg = $sellerSetting->business_hours_json[$dayKey] ?? null;
             if (is_array($todayCfg)) {
                 $todayStr = ($todayCfg['open'] ?? true)
-                    ? (($todayCfg['start'] ?? '09:00').'-'.($todayCfg['end'] ?? '23:00'))
+                    ? (($todayCfg['start'] ?? '00:00').'-'.($todayCfg['end'] ?? '23:59'))
                     : 'Closed';
                 $workingHours = "Today ({$dayKey}): {$todayStr} (Asia/Dhaka)";
             }

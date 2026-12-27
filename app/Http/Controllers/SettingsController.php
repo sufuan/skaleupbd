@@ -286,8 +286,8 @@ class SettingsController extends Controller
                     ? (array) $this->settings->bizGet($biz, "ai.{$biz}.behavior", 'ai.behavior', [])
                     : (array) $this->settings->get('ai.behavior', []),
                 'working_hours' => $biz > 0
-                    ? (string) $this->settings->bizGet($biz, "ai.{$biz}.working_hours", 'ai.working_hours', app()->getLocale() === 'bn' ? 'সকাল ৯টা - রাত ১১টা' : '9 AM - 11 PM')
-                    : (string) $this->settings->get('ai.working_hours', app()->getLocale() === 'bn' ? 'সকাল ৯টা - রাত ১১টা' : '9 AM - 11 PM'),
+                    ? (string) $this->settings->bizGet($biz, "ai.{$biz}.working_hours", 'ai.working_hours', '24/7')
+                    : (string) $this->settings->get('ai.working_hours', '24/7'),
                 'negotiation' => app(\App\Services\NegotiationService::class)->config($biz > 0 ? $biz : null),
                 'knowledge' => \App\Models\KnowledgeEntry::where('business_id', $biz)->orderBy('id')->get(['id', 'title', 'body'])->all(),
                 'training' => $biz > 0 ? $this->trainingData($biz) : null,
@@ -1528,8 +1528,8 @@ class SettingsController extends Controller
                             $d = $data['business_hours'][$day];
                             $cleanHours[$day] = [
                                 'open' => (bool) ($d['open'] ?? true),
-                                'start' => preg_match('/^\d{1,2}:\d{2}$/', (string) ($d['start'] ?? '')) ? (string) $d['start'] : '09:00',
-                                'end' => preg_match('/^\d{1,2}:\d{2}$/', (string) ($d['end'] ?? '')) ? (string) $d['end'] : '23:00',
+                                'start' => preg_match('/^\d{1,2}:\d{2}$/', (string) ($d['start'] ?? '')) ? (string) $d['start'] : '00:00',
+                                'end' => preg_match('/^\d{1,2}:\d{2}$/', (string) ($d['end'] ?? '')) ? (string) $d['end'] : '23:59',
                             ];
                         }
                     }
@@ -1826,15 +1826,15 @@ class SettingsController extends Controller
         $s = $svc->forBusiness($biz);
         $defaultHours = [];
         foreach (['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as $day) {
-            $defaultHours[$day] = ['open' => true, 'start' => '09:00', 'end' => '23:00'];
+            $defaultHours[$day] = ['open' => true, 'start' => '00:00', 'end' => '23:59'];
         }
         $storedHours = is_array($s->business_hours_json) ? $s->business_hours_json : [];
         foreach (['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as $day) {
             if (isset($storedHours[$day]) && is_array($storedHours[$day])) {
                 $defaultHours[$day] = [
                     'open' => (bool) ($storedHours[$day]['open'] ?? true),
-                    'start' => (string) ($storedHours[$day]['start'] ?? '09:00'),
-                    'end' => (string) ($storedHours[$day]['end'] ?? '23:00'),
+                    'start' => (string) ($storedHours[$day]['start'] ?? '00:00'),
+                    'end' => (string) ($storedHours[$day]['end'] ?? '23:59'),
                 ];
             }
         }
@@ -1847,9 +1847,9 @@ class SettingsController extends Controller
             'languages' => is_array($s->languages_json) && $s->languages_json !== [] ? array_values($s->languages_json) : ['bn', 'banglish', 'en'],
             'business_hours' => $defaultHours,
             'timezone' => 'Asia/Dhaka',
-            'outside_hours_action' => in_array((string) $s->outside_hours_action, ['draft', 'holding_reply'], true)
+            'outside_hours_action' => in_array((string) $s->outside_hours_action, ['auto', 'draft', 'holding_reply'], true)
                 ? (string) $s->outside_hours_action
-                : 'draft',
+                : 'auto',
             'handoff_sla_minutes' => (int) ($s->handoff_sla_minutes ?: 15),
             'ai_disclosure_enabled' => \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'ai_disclosure_enabled')
                 ? (bool) ($s->ai_disclosure_enabled ?? false)

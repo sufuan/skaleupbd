@@ -770,7 +770,7 @@ function RuleBrainPanel({ ai }) {
 function AiReplyPanel({ ai, hasShop = true }) {
     const a = ai?.autonomy || {};
     const ss = ai?.seller_settings || {};
-    const defaultDay = { open: true, start: '09:00', end: '23:00' };
+    const defaultDay = { open: true, start: '00:00', end: '23:59' };
     const DAY_KEYS = [
         ['sun', 'Sunday'],
         ['mon', 'Monday'],
@@ -795,7 +795,7 @@ function AiReplyPanel({ ai, hasShop = true }) {
         business_hours: initHours,
         tone: ss.tone || 'friendly',
         languages: Array.isArray(ss.languages) && ss.languages.length ? ss.languages : ['bn', 'banglish', 'en'],
-        outside_hours_action: ss.outside_hours_action || 'draft',
+        outside_hours_action: ss.outside_hours_action || 'auto',
         handoff_sla_minutes: ss.handoff_sla_minutes ?? 15,
         ai_disclosure_enabled: Boolean(ss.ai_disclosure_enabled),
     });
@@ -885,6 +885,7 @@ function AiReplyPanel({ ai, hasShop = true }) {
                             <div className="frow">
                                 <label className="fl">{t('Outside Business Hours Action')}</label>
                                 <select className="inp" value={form.data.outside_hours_action} onChange={(e) => form.setData('outside_hours_action', e.target.value)}>
+                                    <option value="auto">{t('Reply normally 24/7 (Recommended)')}</option>
                                     <option value="draft">{t('Save as draft for review')}</option>
                                     <option value="holding_reply">{t('Send polite outside-hours holding reply')}</option>
                                 </select>
@@ -947,9 +948,9 @@ function AiReplyPanel({ ai, hasShop = true }) {
                                     <div className="sm mut">{t('Set open days and hours for automated replies.')}</div>
                                 </div>
                                 <div className="flex" style={{ gap: 6, flexWrap: 'wrap' }}>
+                                    <button type="button" className="btn pri" onClick={() => applyHoursPreset('24x7')}>24/7</button>
                                     <button type="button" className="btn" onClick={() => applyHoursPreset('9_23')}>9 AM - 11 PM</button>
                                     <button type="button" className="btn" onClick={() => applyHoursPreset('sat_thu')}>Sat-Thu</button>
-                                    <button type="button" className="btn" onClick={() => applyHoursPreset('24x7')}>24/7</button>
                                 </div>
                             </div>
                             <div className="setx-ai-hours-grid">

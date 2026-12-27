@@ -39,7 +39,7 @@ class SellerAiSettingsService
             'ai_mode' => null,
             'tone' => 'friendly',
             'languages_json' => ['bn', 'banglish', 'en'],
-            'outside_hours_action' => 'draft',
+            'outside_hours_action' => 'auto',
             'handoff_sla_minutes' => 15,
             'ai_disclosure_enabled' => false,
             'daily_llm_cap' => null,

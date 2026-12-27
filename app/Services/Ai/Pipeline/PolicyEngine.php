@@ -130,8 +130,8 @@ class PolicyEngine
     ): array {
         $biz = (int) $conv->business_id;
         $aiMode = $this->effectiveAiMode($biz, $sellerSetting, (string) ($conv->channel ?: 'facebook'), $conv);
-        $withinHours = $this->isWithinBusinessHours($biz, $sellerSetting);
-        $outsideAction = (string) ($sellerSetting->outside_hours_action ?: 'draft');
+        $outsideAction = (string) ($sellerSetting->outside_hours_action ?: 'auto');
+        $withinHours = $outsideAction === 'auto' ? true : $this->isWithinBusinessHours($biz, $sellerSetting);
 
         $base = [
             'ai_mode' => $aiMode,
@@ -274,6 +274,11 @@ class PolicyEngine
 
     public function isWithinBusinessHours(int $businessId, SellerSetting $sellerSetting, ?Carbon $now = null): bool
     {
+        $outsideAction = strtolower(trim((string) ($sellerSetting->outside_hours_action ?: 'auto')));
+        if ($outsideAction === 'auto') {
+            return true;
+        }
+
         $dhaka = ($now ? $now->copy() : Carbon::now('Asia/Dhaka'))->setTimezone('Asia/Dhaka');
 
         // 1. Structured JSON schedule on seller_settings.business_hours_json if present
