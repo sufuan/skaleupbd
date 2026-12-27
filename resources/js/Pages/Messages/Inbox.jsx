@@ -42,6 +42,13 @@ import {
 } from '@/Components/UI/DesignSystem';
 import { t } from '@/lib/i18n';
 import {
+    claimSoundKey,
+    initAudioUnlock,
+    isSoundEnabled,
+    playNotificationChime,
+    setSoundEnabled as persistSoundEnabled,
+} from '@/lib/notificationSound';
+import {
     buildProductReplyText,
     canCreateOrderFromChat,
     countConversationTabs,
@@ -111,25 +118,7 @@ const AI_MODE_META = {
 };
 
 function playInboxChime() {
-    try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(880, ctx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(660, ctx.currentTime + 0.14);
-        gain.gain.setValueAtTime(0.08, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.19);
-        setTimeout(() => { try { ctx.close(); } catch {} }, 250);
-    } catch {
-        // Browser autoplay policy may block until user interaction
-    }
+    playNotificationChime();
 }
 
 const refreshCounts = () => window.dispatchEvent(new Event('skaleup:counts-refresh'));
@@ -497,9 +486,10 @@ export default function Inbox({
     const [summaryEditing, setSummaryEditing] = useState(false);
     const [summaryDraft, setSummaryDraft] = useState(selected?.summary?.text || '');
     const [inspectorBusy, setInspectorBusy] = useState(false);
-    const [soundEnabled, setSoundEnabled] = useState(() => {
-        try { return localStorage.getItem('scalenow_inbox_sound') !== '0'; } catch { return true; }
-    });
+    const [soundEnabled, setSoundEnabled] = useState(() => isSoundEnabled());
+    useEffect(() => {
+        initAudioUnlock();
+    }, []);
     const [notifPerm, setNotifPerm] = useState(() => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'));
     const [liveToast, setLiveToast] = useState(null);
     const [mobilePane, setMobilePane] = useState(() => {
@@ -589,8 +579,8 @@ export default function Inbox({
     const toggleSound = () => {
         setSoundEnabled((prev) => {
             const next = !prev;
-            try { localStorage.setItem('scalenow_inbox_sound', next ? '1' : '0'); } catch {}
-            if (next) playInboxChime();
+            persistSoundEnabled(next);
+            if (next) playNotificationChime(true);
             return next;
         });
     };
@@ -761,23 +751,8 @@ export default function Inbox({
     }, [selected?.id, selected?.messages?.length]);
 
     useEffect(() => {
-        let bc = null;
-        try { bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('scalenow-inbox-notify') : null; } catch {}
-
-        const shouldPlaySound = (msgId) => {
-            try {
-                const key = `scalenow_inbox_played_${msgId}`;
-                if (localStorage.getItem(key)) return false;
-                localStorage.setItem(key, String(Date.now()));
-                if (bc) bc.postMessage({ played: msgId });
-                return true;
-            } catch {
-                return true;
-            }
-        };
-
         const runPoll = async () => {
-            if (document.hidden || pollingRef.current || sendingRef.current) return;
+            if (pollingRef.current || sendingRef.current) return;
             pollingRef.current = true;
             try {
                 const params = new URLSearchParams({
@@ -808,7 +783,7 @@ export default function Inbox({
                     const freshItems = Array.isArray(data.new_inbound) ? data.new_inbound : [];
                     if (freshItems.length > 0) {
                         const newest = freshItems[freshItems.length - 1];
-                        if (soundRef.current && shouldPlaySound(newest.id)) {
+                        if (soundRef.current && claimSoundKey(`msg:${newest.id}`)) {
                             playInboxChime();
                         }
                         setLiveToast(newest);
@@ -847,7 +822,7 @@ export default function Inbox({
         };
 
         runPoll();
-        const id = setInterval(runPoll, 6000);
+        const id = setInterval(runPoll, 5000);
         const onWake = () => { if (!document.hidden) runPoll(); };
         window.addEventListener('online', runPoll);
         document.addEventListener('visibilitychange', onWake);
@@ -856,7 +831,6 @@ export default function Inbox({
             clearInterval(id);
             window.removeEventListener('online', runPoll);
             document.removeEventListener('visibilitychange', onWake);
-            if (bc) try { bc.close(); } catch {}
         };
     }, []);
 

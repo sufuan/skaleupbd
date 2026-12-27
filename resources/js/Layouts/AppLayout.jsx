@@ -5,6 +5,13 @@ import { NotificationPanelRow } from '@/Components/PushControl';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import {
+    claimSoundKey,
+    initAudioUnlock,
+    isSoundEnabled,
+    playNotificationChime,
+    setSoundEnabled as persistSoundEnabled,
+} from '@/lib/notificationSound';
+import {
     buildAdaptiveStorefrontMenu,
     buildLockedSellerNav,
     isFirstTimeSellerLocked,
@@ -51,6 +58,8 @@ import {
     Truck,
     User,
     Users,
+    Volume2,
+    VolumeX,
     Wallet,
     X,
 } from 'lucide-react';
@@ -140,7 +149,7 @@ const ASK_TOPICS = [
     { q: 'An order is not going to the courier', a: 'Open Delivery → Ready to Ship. Approved orders wait there. Pick the courier and press Send to Courier - if a booking fails, the reason shows on the row and you can press Retry.', href: '/delivery/ready', link: 'Open Ready to Ship' },
 ];
 
-const KIND_ICON = { order: 'box', delivery: 'truck', stock: 'layers', task: 'check', info: 'bell' };
+const KIND_ICON = { message: 'chat', order: 'box', delivery: 'truck', stock: 'layers', task: 'check', info: 'bell' };
 
 // Remember at most ONE manually opened dropdown across Inertia page remounts
 // (single-accordion pattern so multiple open dropdowns never crowd the sidebar).
@@ -317,9 +326,16 @@ function SearchModal({ close, index }) {
     );
 }
 
-function NotificationsPanel({ close }) {
+function NotificationsPanel({ close, liveItems = null }) {
     const { notifications } = usePage().props;
-    const items = notifications?.items || [];
+    const items = Array.isArray(liveItems) ? liveItems : (notifications?.items || []);
+    const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
+    const toggleSound = () => {
+        const next = !soundOn;
+        setSoundOn(next);
+        persistSoundEnabled(next);
+        if (next) playNotificationChime(true);
+    };
     const countsRefresh = () => window.dispatchEvent(new Event('skaleup:counts-refresh'));
     const openItem = (n) => {
         close();
@@ -338,6 +354,17 @@ function NotificationsPanel({ close }) {
             <div className="notif-head">
                 <b>{t('Notifications')}</b>
                 <span className="spacer" />
+                <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 28, height: 28, marginRight: 6 }}
+                    onClick={toggleSound}
+                    title={soundOn ? t('Notification sound on — click to mute') : t('Notification sound muted — click to enable')}
+                    aria-label={soundOn ? t('Mute notification sound') : t('Enable notification sound')}
+                    data-testid="topbar-sound-toggle"
+                >
+                    {soundOn ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+                </button>
                 <button
                     type="button"
                     className="auth-link"
@@ -579,13 +606,31 @@ export default function AppLayout({ children }) {
     });
     const [toast, setToast] = useState(null);
     const [liveCounts, setLiveCounts] = useState(null);
+    const [liveNotifItems, setLiveNotifItems] = useState(null);
+    const [liveMsgAlert, setLiveMsgAlert] = useState(null);
+    const lastInboundIdRef = useRef(0);
+    const lastNotifIdRef = useRef(0);
+    const currentPathRef = useRef(current);
+    currentPathRef.current = current;
+
+    useEffect(() => {
+        initAudioUnlock();
+    }, []);
+
     useEffect(() => {
         if (!props.sidebarCounts) return;
         setLiveCounts({
             ...props.sidebarCounts,
             notifications_unread: props.notifications?.unread ?? props.sidebarCounts.notifications_unread ?? 0,
         });
-    }, [props.sidebarCounts, props.notifications?.unread]);
+        if (Array.isArray(props.notifications?.items)) {
+            setLiveNotifItems(props.notifications.items);
+            const topId = Number(props.notifications.items[0]?.id || 0);
+            if (topId > lastNotifIdRef.current) lastNotifIdRef.current = topId;
+        }
+        const initInId = Number(props.sidebarCounts?.latest_inbound?.id || 0);
+        if (initInId > lastInboundIdRef.current) lastInboundIdRef.current = initInId;
+    }, [props.sidebarCounts, props.notifications?.unread, props.notifications?.items]);
     const counts = {
         orders_list: liveCounts?.orders_list ?? props.sidebarCounts?.orders_list ?? 0,
         delivery_ready: liveCounts?.delivery_ready ?? props.sidebarCounts?.delivery_ready ?? 0,
@@ -619,16 +664,80 @@ export default function AppLayout({ children }) {
 
     useEffect(() => {
         let stop = false;
+        let inFlight = false;
         const poll = async () => {
+            if (inFlight || stop) return;
+            inFlight = true;
             try {
                 const res = await fetch('/sidebar-counts', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-                if (res.ok && !stop) setLiveCounts(await res.json());
-            } catch { /* keep the last known counts */ }
+                if (!res.ok || stop) return;
+                const data = await res.json();
+                setLiveCounts(data);
+                if (Array.isArray(data?.notifications_items)) {
+                    setLiveNotifItems(data.notifications_items);
+                }
+
+                // 1. Detect brand-new incoming customer message across ALL pages (5s live polling)
+                const latestIn = data?.latest_inbound || null;
+                const nextInId = Number(latestIn?.id || 0);
+                if (nextInId > 0) {
+                    if (lastInboundIdRef.current === 0) {
+                        lastInboundIdRef.current = nextInId;
+                    } else if (nextInId > lastInboundIdRef.current) {
+                        lastInboundIdRef.current = nextInId;
+                        if (claimSoundKey(`msg:${nextInId}`)) {
+                            playNotificationChime();
+                        }
+                        if (!currentPathRef.current.startsWith('/messages/inbox')) {
+                            setLiveMsgAlert(latestIn);
+                            setTimeout(() => {
+                                setLiveMsgAlert((cur) => (cur?.id === nextInId ? null : cur));
+                            }, 7000);
+                        }
+                        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+                            try {
+                                new Notification(`${latestIn.customer_name || 'Customer'} (${latestIn.channel || 'message'})`, {
+                                    body: latestIn.body || t('New message'),
+                                });
+                            } catch {}
+                        }
+                    }
+                }
+
+                // 2. Also ring on any other brand-new unread bell notification (orders, handoffs, alerts)
+                const topNotif = Array.isArray(data?.notifications_items) ? data.notifications_items[0] : null;
+                const nextNotifId = Number(topNotif?.id || 0);
+                if (nextNotifId > 0) {
+                    if (lastNotifIdRef.current === 0) {
+                        lastNotifIdRef.current = nextNotifId;
+                    } else if (nextNotifId > lastNotifIdRef.current) {
+                        lastNotifIdRef.current = nextNotifId;
+                        if (!topNotif.read && topNotif.kind !== 'message' && claimSoundKey(`notif:${nextNotifId}`)) {
+                            playNotificationChime();
+                        }
+                    }
+                }
+            } catch {
+                /* keep the last known counts */
+            } finally {
+                inFlight = false;
+            }
         };
         poll();
-        const id = setInterval(poll, 15000);
+        const id = setInterval(poll, 5000);
+        const onWake = () => { if (!document.hidden) poll(); };
         window.addEventListener('skaleup:counts-refresh', poll);
-        return () => { stop = true; clearInterval(id); window.removeEventListener('skaleup:counts-refresh', poll); };
+        window.addEventListener('focus', poll);
+        window.addEventListener('online', poll);
+        document.addEventListener('visibilitychange', onWake);
+        return () => {
+            stop = true;
+            clearInterval(id);
+            window.removeEventListener('skaleup:counts-refresh', poll);
+            window.removeEventListener('focus', poll);
+            window.removeEventListener('online', poll);
+            document.removeEventListener('visibilitychange', onWake);
+        };
     }, []);
 
     useEffect(() => { setUserMenuOpen(false); setNotifOpen(false); }, [url]);
@@ -998,7 +1107,7 @@ export default function AppLayout({ children }) {
                                 <Bell size={17} strokeWidth={1.75} aria-hidden="true" />
                                 {unread > 0 && <span className="dot-badge">{toLocaleDigits(unread)}</span>}
                             </button>
-                            {notifOpen && <NotificationsPanel close={() => setNotifOpen(false)} />}
+                            {notifOpen && <NotificationsPanel close={() => setNotifOpen(false)} liveItems={liveNotifItems} />}
                         </span>
                         <button
                             type="button"
@@ -1162,6 +1271,37 @@ export default function AppLayout({ children }) {
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+            {liveMsgAlert && (
+                <div
+                    className="toast"
+                    role="status"
+                    data-testid="global-live-message-toast"
+                    style={{ cursor: 'pointer', alignItems: 'flex-start', gap: 10 }}
+                    onClick={() => {
+                        const cid = liveMsgAlert.conversation_id;
+                        setLiveMsgAlert(null);
+                        router.visit(cid ? `/messages/inbox?c=${cid}` : '/messages/inbox');
+                    }}
+                >
+                    <MessageSquare size={17} strokeWidth={2} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                        <strong style={{ display: 'block', fontSize: 13 }}>
+                            {liveMsgAlert.customer_name || t('New message')}
+                        </strong>
+                        <span style={{ display: 'block', fontSize: 12, opacity: 0.92, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {liveMsgAlert.body || t('New incoming message')}
+                        </span>
+                    </span>
+                    <button
+                        type="button"
+                        className="toast-close"
+                        onClick={(e) => { e.stopPropagation(); setLiveMsgAlert(null); }}
+                        aria-label={t('Close')}
+                    >
+                        <X size={15} strokeWidth={2} />
+                    </button>
                 </div>
             )}
             {toast && (

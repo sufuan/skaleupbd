@@ -4748,6 +4748,39 @@ class RuleBrainService
         $conversation->last_message_at = now();
         $conversation->save();
 
+        // Surface incoming customer message in Topbar Notification Bell + live polling badge
+        // (deduplicated per conversation within 15s so multi-message bursts never spam).
+        try {
+            if (\App\Services\Ai\SchemaGuard::hasTable('app_notifications')) {
+                $link = "/messages/inbox?c={$conversation->id}";
+                $recentExists = \App\Models\AppNotification::where('business_id', (int) $conversation->business_id)
+                    ->where('kind', 'message')
+                    ->where('link', $link)
+                    ->where('created_at', '>=', now()->subSeconds(15))
+                    ->exists();
+                if (! $recentExists) {
+                    $chLabel = match (strtolower((string) ($conversation->channel ?: 'facebook'))) {
+                        'tiktok' => 'TikTok',
+                        'whatsapp' => 'WhatsApp',
+                        'instagram' => 'Instagram',
+                        default => 'Facebook',
+                    };
+                    $senderName = trim((string) ($conversation->customer_name ?: 'Customer'));
+                    $snippet = trim($text) !== ''
+                        ? mb_substr(trim($text), 0, 140, 'UTF-8')
+                        : 'Sent an attachment';
+                    \App\Models\AppNotification::create([
+                        'business_id' => (int) $conversation->business_id,
+                        'kind' => 'message',
+                        'title' => "{$senderName} ({$chLabel})",
+                        'body' => $snippet,
+                        'link' => $link,
+                    ]);
+                }
+            }
+        } catch (\Throwable) {
+        }
+
         // Sales Growth stage layer: an inbound message is stage-0
         // evidence. Insights must never break message intake.
         try {

@@ -35,6 +35,13 @@ class AppNotification extends Model
                 return $query->where('business_id', $viewAsBusinessId);
             }
 
+            $adminShopId = \App\Support\ShopContext::adminShopId();
+            if ($adminShopId !== null && $adminShopId > 0) {
+                return $query->where(function (Builder $q) use ($adminShopId) {
+                    $q->whereNull('business_id')->orWhere('business_id', $adminShopId);
+                });
+            }
+
             return $query->whereNull('business_id');
         }
 

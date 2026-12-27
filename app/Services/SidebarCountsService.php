@@ -83,6 +83,47 @@ class SidebarCountsService
             : collect();
 
         $hasOrders = $biz && Schema::hasTable('orders');
+        $notifViewAsBiz = ($user?->is_platform_admin && $bizOverride && ! \App\Support\ShopContext::isAdminShop((int) $bizOverride))
+            ? (int) $bizOverride
+            : null;
+        $hasNotifs = $user && Schema::hasTable('app_notifications') && Schema::hasColumn('app_notifications', 'business_id');
+        $notifItems = $hasNotifs
+            ? AppNotification::visibleTo($user, $notifViewAsBiz)
+                ->latest('id')
+                ->limit(8)
+                ->get()
+                ->map(fn ($n) => [
+                    'id' => $n->id,
+                    'kind' => $n->kind,
+                    'title' => $n->title,
+                    'body' => $n->body,
+                    'link' => $n->link,
+                    'read' => $n->read_at !== null,
+                    'time' => $n->created_at?->diffForHumans(),
+                ])->all()
+            : [];
+
+        $adminAll = $user?->is_platform_admin
+            && (! $biz || \App\Support\ShopContext::isAdminShop((int) $biz));
+
+        $latestInbound = null;
+        if (Schema::hasTable('chat_messages') && Schema::hasTable('conversations') && ($adminAll || $biz)) {
+            $m = ChatMessage::where('direction', 'in')
+                ->when(! $adminAll, fn ($q) => $q->where('business_id', $biz))
+                ->latest('id')
+                ->first(['id', 'conversation_id', 'body', 'created_at']);
+            if ($m) {
+                $conv = Conversation::find($m->conversation_id, ['id', 'customer_name', 'channel']);
+                $latestInbound = [
+                    'id' => (int) $m->id,
+                    'conversation_id' => (int) $m->conversation_id,
+                    'customer_name' => (string) ($conv?->customer_name ?: 'Customer'),
+                    'channel' => (string) ($conv?->channel ?: 'facebook'),
+                    'body' => mb_substr(trim((string) ($m->body ?? '')), 0, 120, 'UTF-8'),
+                    'created_at' => $m->created_at?->toIso8601String(),
+                ];
+            }
+        }
 
         return [
             'orders_list' => $hasOrders
@@ -95,29 +136,20 @@ class SidebarCountsService
             'delivery_ready' => $hasOrders
                 ? $this->afterWatermark(Order::where('business_id', $biz)->whereIn('status', ['Ready to Ship', 'Processing']), $seen['delivery_ready'] ?? null, 'updated_at')->count()
                 : 0,
-            'notifications_unread' => $user && Schema::hasTable('app_notifications') && Schema::hasColumn('app_notifications', 'business_id')
-                ? AppNotification::visibleTo(
-                    $user,
-                    ($user->is_platform_admin && $bizOverride && ! \App\Support\ShopContext::isAdminShop((int) $bizOverride))
-                        ? (int) $bizOverride
-                        : null
-                )->whereNull('read_at')->count()
+            'notifications_unread' => $hasNotifs
+                ? AppNotification::visibleTo($user, $notifViewAsBiz)->whereNull('read_at')->count()
                 : 0,
+            'notifications_items' => $notifItems,
+            'latest_inbound' => $latestInbound,
             // ONE shared definition (Inbox Phase 1): count of distinct
             // conversations that have unread customer messages (unread_count > 0).
             // Matches the Inbox "Unread" filter 1:1; 1 customer sending 10
             // messages still counts as 1 unread conversation.
             // Platform admin outside view-as-seller sees unread across ALL shops.
             'messages_inbox' => Schema::hasTable('conversations')
-                ? (function () use ($biz, $user) {
-                    $adminAll = $user?->is_platform_admin
-                        && (! $biz || \App\Support\ShopContext::isAdminShop((int) $biz));
-                    if ($adminAll) {
-                        return Conversation::where('unread_count', '>', 0)->count();
-                    }
-
-                    return $biz ? Conversation::where('business_id', $biz)->where('unread_count', '>', 0)->count() : 0;
-                })()
+                ? ($adminAll
+                    ? Conversation::where('unread_count', '>', 0)->count()
+                    : ($biz ? Conversation::where('business_id', $biz)->where('unread_count', '>', 0)->count() : 0))
                 : 0,
             'purchases_toreceive' => $biz && Schema::hasTable('purchases')
                 ? $this->afterWatermark(
