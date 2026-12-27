@@ -2,8 +2,8 @@
 <div class="sf-orderbox" id="order-form-{{ $product['id'] }}">
   <h2>অর্ডার করুন</h2>
   <p class="sf-sub">{{ $product['name'] }} - ক্যাশ অন ডেলিভারি। অর্ডারের পর আমরা কল করে নিশ্চিত করব।</p>
-  <div class="sf-err-slot" style="display:none"></div>
-  <form method="POST" action="/order" class="sf-order-form" data-inside="{{ $sf->deliveryInside() }}" data-outside="{{ $sf->deliveryOutside() }}" data-price="{{ $product['effective'] }}">
+  <div class="sf-err-slot" style="display:none" role="alert"></div>
+  <form method="POST" action="/order" class="sf-order-form" data-inside="{{ $sf->deliveryInside() }}" data-outside="{{ $sf->deliveryOutside() }}" data-price="{{ $product['effective'] }}"@if(!empty($preview)) data-preview="1"@endif novalidate>
     <input type="hidden" name="_token" value="%%SF_CSRF%%">
     <input type="hidden" name="idem" value="%%SF_IDEM%%">
     @isset($pageId)<input type="hidden" name="page_id" value="{{ $pageId }}">@endisset

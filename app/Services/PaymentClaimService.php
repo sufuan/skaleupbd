@@ -117,7 +117,13 @@ class PaymentClaimService
             }
 
             $wallet = $this->tokens->ensureWallet($businessId);
-            $fee = $wallet->first_purchase_at === null ? $this->tokens->onboardingFee() : 0.0;
+            $hasApprovedPack = SellerPaymentClaim::where('business_id', $businessId)
+                ->where('kind', SellerPaymentClaim::KIND_PACK)
+                ->where('status', SellerPaymentClaim::APPROVED)
+                ->exists();
+            $fee = ($wallet->first_purchase_at === null && ! $hasApprovedPack)
+                ? $this->tokens->onboardingFee()
+                : 0.0;
 
             return SellerPaymentClaim::create([
                 'business_id' => $businessId,
@@ -161,8 +167,8 @@ class PaymentClaimService
         // its violation is translated back to the same refusal.
         return DB::transaction(function () use ($claim, $method, $senderNumber, $trxId) {
             $claim = SellerPaymentClaim::where('id', $claim->id)->lockForUpdate()->firstOrFail();
-            if ($claim->status !== SellerPaymentClaim::PENDING_PAYMENT) {
-                throw new DomainException('This payment request is not waiting for payment details.');
+            if ($claim->status !== SellerPaymentClaim::PENDING_PAYMENT || ! empty($claim->trx_id)) {
+                throw new DomainException('Payment details have already been submitted and cannot be edited.');
             }
             $taken = SellerPaymentClaim::where('method', $method)->where('trx_id', $trxId)
                 ->where('id', '!=', $claim->id)->lockForUpdate()->exists()

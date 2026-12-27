@@ -20,7 +20,7 @@ import { Footer } from '../Landing/components/Footer';
 import { RegisterStudio } from '../Landing/components/RegisterStudio';
 import { RouteNotice } from '../Landing/components/RouteNotice';
 
-export default function Landing({packs=[],onboardingFee,pointsPerOrder}) {
+export default function Landing({packs=[],onboardingFee,pointsPerOrder,platformPayment=[],paymentInstructions=''}) {
   configureLandingData(packs,onboardingFee,pointsPerOrder);
   const [locale, setLocale] = useState('bn');
   const [routeNotice, setRouteNotice] = useState(null);
@@ -104,6 +104,9 @@ export default function Landing({packs=[],onboardingFee,pointsPerOrder}) {
         locale={locale}
         initialPackId={selectedPackId}
         initialShopName={prefillShopName}
+        onboardingFee={typeof onboardingFee === 'number' ? onboardingFee : undefined}
+        platformPayment={platformPayment}
+        paymentInstructions={paymentInstructions}
         onClose={() => setRegisterOpen(false)}
         onPackSync={setSelectedPackId}
       />

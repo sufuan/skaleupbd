@@ -39,6 +39,12 @@ class AuthenticatedSessionController extends Controller
      */
     public function store(LoginRequest $request): RedirectResponse
     {
+        $remember = $request->boolean('remember');
+        if ($remember) {
+            // Keep remembered logins valid for 30 days across browser restarts (Note 10).
+            Auth::guard('web')->setRememberDuration(60 * 24 * 30);
+        }
+
         $request->authenticate();
 
         // Device Approvals: record the device this login came from.
@@ -61,6 +67,12 @@ class AuthenticatedSessionController extends Controller
                 ->onlyInput('email');
         } else {
             $request->session()->regenerate();
+            if ($remember && $request->user()) {
+                // Re-authenticate into the regenerated session with remember=true so the
+                // persistent remember_web_* recaller cookie is guaranteed on the response.
+                Auth::guard('web')->setRememberDuration(60 * 24 * 30);
+                Auth::guard('web')->login($request->user(), true);
+            }
             $response = redirect()->intended(route('dashboard', absolute: false));
         }
 

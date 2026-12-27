@@ -11,7 +11,9 @@ export interface RegisterFormState {
   websiteMode: 'has_website' | 'need_storefront';
   websiteUrl: string;
   couriers: string[];
-  paymentMethod: 'bkash' | 'nagad';
+  paymentMethod: string;
+  senderNumber: string;
+  trxId: string;
 }
 
 export interface RegisterValidationErrors {
@@ -21,6 +23,9 @@ export interface RegisterValidationErrors {
   phone?: string;
   password?: string;
   passwordConfirmation?: string;
+  paymentMethod?: string;
+  senderNumber?: string;
+  trxId?: string;
 }
 
 export function normalizeBdPhone(raw: string): string {

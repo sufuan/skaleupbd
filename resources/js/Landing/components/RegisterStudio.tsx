@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Copy,
   Globe,
   Lock,
   PhoneCall,
@@ -32,17 +33,27 @@ import {
 } from '../utils/pricing';
 import {
   computeFirstPaymentTotal,
+  isValidBangladeshPhone,
   normalizeBdPhone,
   validateRegisterAccount,
   type RegisterFormState,
   type RegisterValidationErrors,
 } from '../utils/registerFlow';
 
+export interface PlatformPaymentNumber {
+  method: string;
+  label: string;
+  number: string;
+}
+
 interface RegisterStudioProps {
   open: boolean;
   locale: Locale;
   initialPackId: string;
   initialShopName?: string;
+  onboardingFee?: number;
+  platformPayment?: PlatformPaymentNumber[];
+  paymentInstructions?: string;
   onClose: () => void;
   onPackSync: (packId: string) => void;
 }
@@ -61,10 +72,20 @@ export function RegisterStudio({
   locale,
   initialPackId,
   initialShopName = '',
+  onboardingFee,
+  platformPayment = [],
+  paymentInstructions = '',
   onClose,
   onPackSync,
 }: RegisterStudioProps) {
+  const enabledPayments = Array.isArray(platformPayment)
+    ? platformPayment.filter((p) => p && p.method && p.number)
+    : [];
+  const defaultPaymentMethod = enabledPayments[0]?.method || '';
+
   const [step, setStep] = useState<StudioStep>(1);
+  const [packFilter, setPackFilter] = useState<'all' | 'monthly' | 'yearly'>('all');
+  const [copiedNumber, setCopiedNumber] = useState(false);
   const [errors, setErrors] = useState<RegisterValidationErrors>({});
   const [estimatedOrders, setEstimatedOrders] = useState<number>(1500);
   const [form, setForm] = useState<RegisterFormState>({
@@ -78,13 +99,15 @@ export function RegisterStudio({
     websiteMode: 'need_storefront',
     websiteUrl: '',
     couriers: ['Pathao', 'Steadfast'],
-    paymentMethod: 'bkash',
+    paymentMethod: defaultPaymentMethod,
+    senderNumber: '',
+    trxId: '',
   });
 
-  const [processing,setProcessing]=useState(false);
+  const [processing, setProcessing] = useState(false);
   const wasOpenRef = useRef(false);
 
-  // Sync pack, slider estimate & shop name only when studio transitions from closed to open
+  // Sync pack, slider estimate, payment method & shop name when studio transitions from closed to open
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false;
@@ -93,6 +116,7 @@ export function RegisterStudio({
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
     setStep(1);
+    setPackFilter('all');
     setErrors({});
     const matchedPack =
       PACKAGES.find((p) => p.id === initialPackId) ?? PACKAGES[2] ?? PACKAGES[0];
@@ -101,6 +125,10 @@ export function RegisterStudio({
       ...prev,
       packId: initialPackId || prev.packId,
       shopName: initialShopName || prev.shopName,
+      paymentMethod:
+        enabledPayments.some((m) => m.method === prev.paymentMethod)
+          ? prev.paymentMethod
+          : enabledPayments[0]?.method || '',
     }));
   }, [open, initialPackId, initialShopName]);
 
@@ -124,10 +152,31 @@ export function RegisterStudio({
 
   const selectedPack =
     PACKAGES.find((p) => p.id === form.packId) ?? PACKAGES[2] ?? PACKAGES[0];
+  const effectiveOnboardingFee =
+    typeof onboardingFee === 'number' ? Math.max(0, onboardingFee) : ONBOARDING_FEE_BDT;
   const firstTotal = computeFirstPaymentTotal(
     selectedPack.priceBdt,
-    ONBOARDING_FEE_BDT,
+    effectiveOnboardingFee,
   );
+  const activePayment =
+    enabledPayments.find((m) => m.method === form.paymentMethod) ?? enabledPayments[0] ?? null;
+  const activePaymentLabel = activePayment?.label || (locale === 'bn' ? 'ম্যানুয়াল পেমেন্ট' : 'Manual payment');
+
+  const monthlyPacks = PACKAGES.filter((p) => p.validityType !== 'yearly');
+  const yearlyPacks = PACKAGES.filter((p) => p.validityType === 'yearly');
+  const hasBothBillingCycles = monthlyPacks.length > 0 && yearlyPacks.length > 0;
+
+  const copyPaymentNumber = async (numText: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(numText);
+      }
+      setCopiedNumber(true);
+      window.setTimeout(() => setCopiedNumber(false), 1800);
+    } catch {
+      setCopiedNumber(false);
+    }
+  };
   const customWooUrl =
     form.websiteMode === 'has_website' && form.websiteUrl.trim()
       ? form.websiteUrl.trim().replace(/^https?:\/\//, '')
@@ -175,10 +224,74 @@ export function RegisterStudio({
     setStep(3);
   };
 
-  const submitRegistration=()=>{ if(processing||!selectedPack.dbId) return; router.post('/register',{name:form.ownerName.trim(),shop_name:form.shopName.trim(),email:form.email.trim().toLowerCase(),mobile:normalizeBdPhone(form.phone),password:form.password,password_confirmation:form.passwordConfirmation,pack_id:selectedPack.dbId},{preserveState:true,preserveScroll:true,onStart:()=>setProcessing(true),onFinish:()=>setProcessing(false),onError:(e:any)=>{setErrors({ownerName:e.name,shopName:e.shop_name,email:e.email,phone:e.mobile,password:e.password}); setStep(e.pack_id&&!e.name&&!e.email?1:2);}}); };
+  const submitRegistration = () => {
+    if (processing || !selectedPack.dbId) return;
+
+    const paymentErrors: RegisterValidationErrors = {};
+    if (enabledPayments.length > 0) {
+      if (!activePayment) {
+        paymentErrors.paymentMethod = 'paymentMethod';
+      }
+      if (!isValidBangladeshPhone(form.senderNumber)) {
+        paymentErrors.senderNumber = 'senderNumber';
+      }
+      const cleanedTrx = form.trxId.replace(/[^A-Za-z0-9]/g, '').trim();
+      if (cleanedTrx.length < 4) {
+        paymentErrors.trxId = 'trxId';
+      }
+      if (Object.keys(paymentErrors).length > 0) {
+        setErrors((prev) => ({ ...prev, ...paymentErrors }));
+        return;
+      }
+    }
+
+    const payload: Record<string, any> = {
+      name: form.ownerName.trim(),
+      shop_name: form.shopName.trim(),
+      email: form.email.trim().toLowerCase(),
+      mobile: normalizeBdPhone(form.phone),
+      password: form.password,
+      password_confirmation: form.passwordConfirmation,
+      pack_id: selectedPack.dbId,
+    };
+    if (enabledPayments.length > 0 && activePayment) {
+      payload.payment_method = activePayment.label;
+      payload.sender_number = normalizeBdPhone(form.senderNumber);
+      payload.trx_id = form.trxId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    }
+
+    router.post('/register', payload, {
+      preserveState: true,
+      preserveScroll: true,
+      onStart: () => setProcessing(true),
+      onFinish: () => setProcessing(false),
+      onError: (e: any) => {
+        setErrors({
+          ownerName: e.name,
+          shopName: e.shop_name,
+          email: e.email,
+          phone: e.mobile,
+          password: e.password,
+          paymentMethod: e.payment_method,
+          senderNumber: e.sender_number,
+          trxId: e.trx_id,
+        });
+        if (e.name || e.shop_name || e.email || e.mobile || e.password) {
+          setStep(2);
+        } else if (e.pack_id) {
+          setStep(1);
+        } else if (e.payment_method || e.sender_number || e.trx_id) {
+          setStep(4);
+        }
+      },
+    });
+  };
+
   const errorText = (field: keyof RegisterValidationErrors): string => {
-    if(errors[field] && errors[field]!==field) return errors[field] as string;
-    if(field==='passwordConfirmation') return locale==='bn'?'Password দুটো মিলছে না':'Passwords do not match';
+    if (errors[field] && errors[field] !== field) return errors[field] as string;
+    if (field === 'passwordConfirmation') {
+      return locale === 'bn' ? 'Password দুটো মিলছে না' : 'Passwords do not match';
+    }
     switch (field) {
       case 'ownerName':
         return locale === 'bn' ? 'আপনার পুরো নাম লিখুন' : 'Please enter your name';
@@ -194,7 +307,77 @@ export function RegisterStudio({
         return locale === 'bn'
           ? 'কমপক্ষে ৮ অক্ষরের password দিন'
           : 'Password must be at least 8 characters';
+      case 'paymentMethod':
+        return locale === 'bn'
+          ? 'একটি পেমেন্ট মাধ্যম বাছাই করুন'
+          : 'Please select a payment method';
+      case 'senderNumber':
+        return locale === 'bn'
+          ? 'যে ১১ ডিজিটের মোবাইল নম্বর থেকে টাকা পাঠিয়েছেন সেটি দিন (01XXXXXXXXX)'
+          : 'Enter the 11-digit BD mobile number you paid from (01XXXXXXXXX)';
+      case 'trxId':
+        return locale === 'bn'
+          ? 'কমপক্ষে ৪ অক্ষরের সঠিক Transaction ID (TrxID) লিখুন'
+          : 'Enter a valid Transaction ID (at least 4 characters)';
     }
+  };
+
+  const fieldInputClass = (hasErr?: string, mono = false) =>
+    `mt-1.5 w-full rounded-xl border bg-white px-3.5 py-2.5 ${mono ? 'font-mono ' : ''}text-[14px] focus:outline-none transition-colors ${
+      hasErr
+        ? 'border-red-500 ring-1 ring-red-500/25 focus:border-red-600'
+        : 'border-[#411550]/22 focus:border-[#411550]'
+    }`;
+
+  const renderPackCard = (pack: (typeof PACKAGES)[number]) => {
+    const active = form.packId === pack.id;
+    return (
+      <button
+        key={pack.id}
+        type="button"
+        onClick={() => selectPack(pack.id, true)}
+        aria-pressed={active}
+        className={`rounded-xl border p-3.5 text-left transition-all ${
+          active
+            ? 'border-[#411550] bg-[#F4EEF8] ring-1 ring-[#411550]'
+            : 'border-[#411550]/16 bg-white hover:border-[#411550]/45'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-[14px] text-[#1C0823]">
+            {pack.name}
+          </span>
+          <span className="font-mono text-[14.5px] font-bold text-[#411550] tabular-nums">
+            {formatBdt(pack.priceBdt, locale)}
+          </span>
+        </div>
+        <div className="mt-1 flex items-center justify-between text-[12px] text-[#5B4566]">
+          <span>
+            {formatNumber(pack.points, locale)} pts · {pack.validityLabel[locale]}
+          </span>
+          <span className="font-mono font-semibold text-[#0B6E4B]">
+            {formatPerOrderCost(pack, locale)}/ord
+          </span>
+        </div>
+        <div className="mt-1.5 flex items-center justify-between text-[11.5px] font-medium">
+          <span className={pack.hasCallCenter ? 'text-[#0B6E4B]' : 'text-[#6A5675]'}>
+            {pack.hasCallCenter
+              ? locale === 'bn'
+                ? 'Call Center আছে'
+                : 'Includes Call Center'
+              : locale === 'bn'
+                ? 'Call Center নাই'
+                : 'No Call Center'}
+          </span>
+          {active && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#411550]">
+              <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+              {locale === 'bn' ? 'বাছাইকৃত' : 'Selected'}
+            </span>
+          )}
+        </div>
+      </button>
+    );
   };
 
   return (
@@ -303,71 +486,99 @@ export function RegisterStudio({
             {/* STEP 1: Pack Selection + Interactive Order Volume Slider */}
             {step === 1 && (
               <div className="animate-card-in space-y-4">
-                <div>
-                  <h3 className="text-[16.5px] sm:text-[17.5px] font-bold text-[#1C0823]">
-                    {locale === 'bn'
-                      ? '১ · কোন Point Pack দিয়ে শুরু করবেন?'
-                      : '1 · Which Point Pack fits your shop?'}
-                  </h3>
-                  <p className="mt-1 text-[13px] sm:text-[13.5px] text-[#5B4566]">
-                    {locale === 'bn'
-                      ? 'এখনই কোনো টাকা দিতে হয় না, টিম approve করার পর bKash বা Nagad-এ দেবেন।'
-                      : 'No payment today, you pay via bKash or Nagad only after team approval.'}
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-[16.5px] sm:text-[17.5px] font-bold text-[#1C0823]">
+                      {locale === 'bn'
+                        ? '১ · কোন Point Pack দিয়ে শুরু করবেন?'
+                        : '1 · Which Point Pack fits your shop?'}
+                    </h3>
+                    <p className="mt-1 text-[13px] sm:text-[13.5px] text-[#5B4566]">
+                      {locale === 'bn'
+                        ? 'পছন্দের মাসিক বা বাৎসরিক প্যাক বেছে নিয়ে পরের ধাপে যান।'
+                        : 'Pick your monthly or yearly pack and continue to the next step.'}
+                    </p>
+                  </div>
+
+                  {/* Desktop/Laptop top Next button (Note 6 — always visible without scrolling; mobile keeps bottom button) */}
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    data-testid="register-step1-next-desktop"
+                    className="btn-plum-sweep hidden sm:inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#411550] px-4 py-2 text-[13.5px] font-semibold text-white hover:bg-[#571D6B] shadow-sm"
+                  >
+                    <span>{locale === 'bn' ? 'পরের ধাপ: Account তথ্য' : 'Next: Account details'}</span>
+                    <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                  </button>
                 </div>
 
-                {/* 6 Pack Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {PACKAGES.map((pack) => {
-                    const active = form.packId === pack.id;
-                    return (
-                      <button
-                        key={pack.id}
-                        type="button"
-                        onClick={() => selectPack(pack.id, true)}
-                        aria-pressed={active}
-                        className={`rounded-xl border p-3.5 text-left transition-all ${
-                          active
-                            ? 'border-[#411550] bg-[#F4EEF8] ring-1 ring-[#411550]'
-                            : 'border-[#411550]/16 bg-white hover:border-[#411550]/45'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-[14px] text-[#1C0823]">
-                            {pack.name}
+                {/* Note 7: Separate Monthly vs Yearly switcher + clearly grouped sections while preserving card design */}
+                {hasBothBillingCycles && (
+                  <div
+                    role="tablist"
+                    aria-label={locale === 'bn' ? 'প্যাকের ধরন' : 'Pack billing cycle'}
+                    className="inline-flex items-center gap-1 rounded-xl border border-[#411550]/16 bg-[#F4EEF8]/80 p-1"
+                  >
+                    {(
+                      [
+                        { id: 'all', bn: 'সব প্যাক', en: 'All Packs' },
+                        { id: 'monthly', bn: 'মাসিক প্যাক', en: 'Monthly Packs' },
+                        { id: 'yearly', bn: 'বাৎসরিক প্যাক', en: 'Yearly Packs' },
+                      ] as const
+                    ).map((tab) => {
+                      const activeTab = packFilter === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={activeTab}
+                          onClick={() => setPackFilter(tab.id)}
+                          className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                            activeTab
+                              ? 'bg-[#411550] text-white shadow-sm'
+                              : 'text-[#5B4566] hover:text-[#1C0823]'
+                          }`}
+                        >
+                          {locale === 'bn' ? tab.bn : tab.en}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="space-y-4">
+                  {(packFilter === 'all' || packFilter === 'monthly') && monthlyPacks.length > 0 && (
+                    <div className="space-y-2.5">
+                      {hasBothBillingCycles && (
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center rounded-md bg-[#F4EEF8] px-2.5 py-0.5 text-[11.5px] font-bold text-[#411550] border border-[#411550]/15">
+                            {locale === 'bn' ? 'মাসিক প্যাক (৩০ দিন মেয়াদ)' : 'Monthly Packs (30-day cycle)'}
                           </span>
-                          <span className="font-mono text-[14.5px] font-bold text-[#411550] tabular-nums">
-                            {formatBdt(pack.priceBdt, locale)}
-                          </span>
+                          <span className="h-px flex-1 bg-[#411550]/12" aria-hidden="true" />
                         </div>
-                        <div className="mt-1 flex items-center justify-between text-[12px] text-[#5B4566]">
-                          <span>
-                            {formatNumber(pack.points, locale)} pts · {pack.validityLabel[locale]}
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {monthlyPacks.map(renderPackCard)}
+                      </div>
+                    </div>
+                  )}
+
+                  {(packFilter === 'all' || packFilter === 'yearly') && yearlyPacks.length > 0 && (
+                    <div className="space-y-2.5">
+                      {hasBothBillingCycles && (
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center rounded-md bg-[#E5F6EE] px-2.5 py-0.5 text-[11.5px] font-bold text-[#0B6E4B] border border-[#0F8A5F]/20">
+                            {locale === 'bn' ? 'বাৎসরিক ওয়ালেট (১২ মাস মেয়াদ)' : 'Yearly Wallet (12-month validity)'}
                           </span>
-                          <span className="font-mono font-semibold text-[#0B6E4B]">
-                            {formatPerOrderCost(pack, locale)}/ord
-                          </span>
+                          <span className="h-px flex-1 bg-[#0F8A5F]/20" aria-hidden="true" />
                         </div>
-                        <div className="mt-1.5 flex items-center justify-between text-[11.5px] font-medium">
-                          <span className={pack.hasCallCenter ? 'text-[#0B6E4B]' : 'text-[#6A5675]'}>
-                            {pack.hasCallCenter
-                              ? locale === 'bn'
-                                ? 'Call Center আছে'
-                                : 'Includes Call Center'
-                              : locale === 'bn'
-                                ? 'Call Center নাই'
-                                : 'No Call Center'}
-                          </span>
-                          {active && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#411550]">
-                              <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
-                              {locale === 'bn' ? 'বাছাইকৃত' : 'Selected'}
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {yearlyPacks.map(renderPackCard)}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Interactive Monthly Order Volume Slider inside Register Studio */}
@@ -422,11 +633,13 @@ export function RegisterStudio({
                   </div>
                 </div>
 
-                <div className="flex justify-end pt-1">
+                {/* Mobile bottom Next button (Note 6 — untouched on mobile) */}
+                <div className="flex sm:hidden justify-end pt-1">
                   <button
                     type="button"
                     onClick={() => setStep(2)}
-                    className="btn-plum-sweep inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#411550] px-5 py-2.5 text-[14.5px] font-semibold text-white hover:bg-[#571D6B]"
+                    data-testid="register-step1-next-mobile"
+                    className="btn-plum-sweep inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#411550] px-5 py-2.5 text-[14.5px] font-semibold text-white hover:bg-[#571D6B]"
                   >
                     <span>{locale === 'bn' ? 'পরের ধাপ: Account তথ্য' : 'Next: Account details'}</span>
                     <ArrowRight className="h-4 w-4" strokeWidth={2} />
@@ -464,11 +677,11 @@ export function RegisterStudio({
                         setForm((p) => ({ ...p, ownerName: e.target.value }));
                         if (errors.ownerName) setErrors((er) => ({ ...er, ownerName: undefined }));
                       }}
-                      placeholder={locale === 'bn' ? 'যেমন: আবু সুফিয়ান' : 'e.g. Abu Sufian'}
-                      className="mt-1.5 w-full rounded-xl border border-[#411550]/22 bg-white px-3.5 py-2.5 text-[14px] focus:border-[#411550] focus:outline-none"
+                      placeholder={locale === 'bn' ? 'যেমন: আপনার পূর্ণ নাম' : 'e.g. Your full name'}
+                      className={fieldInputClass(errors.ownerName)}
                     />
                     {errors.ownerName && (
-                      <p className="mt-1 text-[12px] font-medium text-[#411550]">{errorText('ownerName')}</p>
+                      <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">{errorText('ownerName')}</p>
                     )}
                   </div>
 
@@ -485,10 +698,10 @@ export function RegisterStudio({
                         if (errors.shopName) setErrors((er) => ({ ...er, shopName: undefined }));
                       }}
                       placeholder={locale === 'bn' ? 'যেমন: Dhaka Loom' : 'e.g. Dhaka Loom'}
-                      className="mt-1.5 w-full rounded-xl border border-[#411550]/22 bg-white px-3.5 py-2.5 text-[14px] focus:border-[#411550] focus:outline-none"
+                      className={fieldInputClass(errors.shopName)}
                     />
                     {errors.shopName && (
-                      <p className="mt-1 text-[12px] font-medium text-[#411550]">{errorText('shopName')}</p>
+                      <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">{errorText('shopName')}</p>
                     )}
                   </div>
 
@@ -505,10 +718,10 @@ export function RegisterStudio({
                         if (errors.phone) setErrors((er) => ({ ...er, phone: undefined }));
                       }}
                       placeholder="017XXXXXXXX"
-                      className="mt-1.5 w-full rounded-xl border border-[#411550]/22 bg-white px-3.5 py-2.5 font-mono text-[14px] focus:border-[#411550] focus:outline-none"
+                      className={fieldInputClass(errors.phone, true)}
                     />
                     {errors.phone && (
-                      <p className="mt-1 text-[12px] font-medium text-[#411550]">{errorText('phone')}</p>
+                      <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">{errorText('phone')}</p>
                     )}
                   </div>
 
@@ -525,10 +738,10 @@ export function RegisterStudio({
                         if (errors.email) setErrors((er) => ({ ...er, email: undefined }));
                       }}
                       placeholder="owner@shop.com"
-                      className="mt-1.5 w-full rounded-xl border border-[#411550]/22 bg-white px-3.5 py-2.5 text-[14px] focus:border-[#411550] focus:outline-none"
+                      className={fieldInputClass(errors.email)}
                     />
                     {errors.email && (
-                      <p className="mt-1 text-[12px] font-medium text-[#411550]">{errorText('email')}</p>
+                      <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">{errorText('email')}</p>
                     )}
                   </div>
                 </div>
@@ -546,17 +759,31 @@ export function RegisterStudio({
                       if (errors.password) setErrors((er) => ({ ...er, password: undefined }));
                     }}
                     placeholder={locale === 'bn' ? 'কমপক্ষে ৮ অক্ষর' : 'At least 8 characters'}
-                    className="mt-1.5 w-full rounded-xl border border-[#411550]/22 bg-white px-3.5 py-2.5 text-[14px] focus:border-[#411550] focus:outline-none"
+                    className={fieldInputClass(errors.password)}
                   />
                   {errors.password && (
-                    <p className="mt-1 text-[12px] font-medium text-[#411550]">{errorText('password')}</p>
+                    <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">{errorText('password')}</p>
                   )}
                 </div>
-                  <div>
-                    <label htmlFor="reg-password-confirm" className="block text-[12.5px] font-semibold text-[#1C0823]">{locale === 'bn' ? 'Password আবার লিখুন' : 'Confirm password'}</label>
-                    <input id="reg-password-confirm" type="password" value={form.passwordConfirmation} onChange={(e)=>{setForm((p)=>({...p,passwordConfirmation:e.target.value})); if(errors.passwordConfirmation) setErrors((er)=>({...er,passwordConfirmation:undefined}));}} placeholder={locale==='bn'?'কমপক্ষে ৮ অক্ষর':'At least 8 characters'} className="mt-1.5 w-full rounded-xl border border-[#411550]/22 bg-white px-3.5 py-2.5 text-[14px] focus:border-[#411550] focus:outline-none" />
-                    {errors.passwordConfirmation && <p className="mt-1 text-[12px] font-medium text-[#411550]">{errorText('passwordConfirmation')}</p>}
-                  </div>
+                <div>
+                  <label htmlFor="reg-password-confirm" className="block text-[12.5px] font-semibold text-[#1C0823]">
+                    {locale === 'bn' ? 'Password আবার লিখুন' : 'Confirm password'}
+                  </label>
+                  <input
+                    id="reg-password-confirm"
+                    type="password"
+                    value={form.passwordConfirmation}
+                    onChange={(e) => {
+                      setForm((p) => ({ ...p, passwordConfirmation: e.target.value }));
+                      if (errors.passwordConfirmation) setErrors((er) => ({ ...er, passwordConfirmation: undefined }));
+                    }}
+                    placeholder={locale === 'bn' ? 'কমপক্ষে ৮ অক্ষর' : 'At least 8 characters'}
+                    className={fieldInputClass(errors.passwordConfirmation)}
+                  />
+                  {errors.passwordConfirmation && (
+                    <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">{errorText('passwordConfirmation')}</p>
+                  )}
+                </div>
 
                 <div className="flex items-center justify-between gap-3 pt-2">
                   <button
@@ -701,47 +928,31 @@ export function RegisterStudio({
               </div>
             )}
 
-            {/* STEP 4: Honest Payment Summary + Post-Approval bKash/Nagad Flow */}
+            {/* STEP 4: Dynamic Enabled Payment Methods + Account Number + TrxID Submission (Note 11 & 14) */}
             {step === 4 && (
               <div className="animate-card-in space-y-4">
                 <div>
                   <h3 className="text-[16.5px] sm:text-[17.5px] font-bold text-[#1C0823]">
-                    {locale === 'bn'
-                      ? '৪ · Approve হওয়ার পর bKash বা Nagad-এ পরিশোধ'
-                      : '4 · Pay via bKash or Nagad after approval'}
+                    {enabledPayments.length > 0
+                      ? locale === 'bn'
+                        ? '৪ · পেমেন্ট পাঠিয়ে TrxID জমা দিন'
+                        : '4 · Send payment & submit your TrxID'
+                      : locale === 'bn'
+                        ? '৪ · স্বচ্ছ হিসাব ও আবেদন জমা'
+                        : '4 · Payment summary & application'}
                   </h3>
                   <p className="mt-1 text-[13px] sm:text-[13.5px] text-[#5B4566]">
-                    {locale === 'bn'
-                      ? 'এখন কোনো টাকা কাটবে না। টিম যাচাই করে approve করলে TrxID দিয়ে point চালু করবেন।'
-                      : 'Zero charge today. Once our team approves your shop, submit your TrxID to credit points.'}
+                    {enabledPayments.length > 0
+                      ? locale === 'bn'
+                        ? 'নিচের নম্বরে মোট টাকা পাঠিয়ে আপনার মোবাইল নম্বর ও TrxID দিন। অ্যাডমিন যাচাই করলেই পয়েন্ট চালু হবে।'
+                        : 'Send the exact total to the number below and enter your sender number & TrxID. Admin will verify and activate your points.'
+                      : locale === 'bn'
+                        ? 'আবেদন জমা দিন — অ্যাডমিন যাচাই করার পর Points & Billing পেজ থেকে পেমেন্ট সম্পন্ন করতে পারবেন।'
+                        : 'Submit your application — you can complete payment from Points & Billing after review.'}
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  {(
-                    [
-                      { id: 'bkash', label: 'bKash' },
-                      { id: 'nagad', label: 'Nagad' },
-                    ] as const
-                  ).map((method) => (
-                    <button
-                      key={method.id}
-                      type="button"
-                      onClick={() => setForm((p) => ({ ...p, paymentMethod: method.id }))}
-                      aria-pressed={form.paymentMethod === method.id}
-                      className={`flex min-h-12 items-center justify-center gap-2 rounded-xl border text-[15px] font-bold transition-colors ${
-                        form.paymentMethod === method.id
-                          ? 'border-[#411550] bg-[#411550] text-white'
-                          : 'border-[#411550]/18 bg-white text-[#1C0823] hover:border-[#411550]/45'
-                      }`}
-                    >
-                      <Smartphone className="h-4.5 w-4.5" strokeWidth={2} />
-                      <span>{method.label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                {/* Transparent Payment Ledger */}
+                {/* Transparent Payment Ledger (Dynamic Onboarding Fee — Note 14) */}
                 <div className="rounded-xl border border-[#411550]/16 bg-white p-4 space-y-2 text-[13.5px]">
                   <div className="flex items-center justify-between">
                     <span className="text-[#4E3A59]">{selectedPack.name}</span>
@@ -749,54 +960,165 @@ export function RegisterStudio({
                       {formatBdt(selectedPack.priceBdt, locale)}
                     </span>
                   </div>
-                  {ONBOARDING_FEE_BDT > 0 && (
+                  {effectiveOnboardingFee > 0 && (
                     <div className="flex items-center justify-between">
                       <span className="text-[#4E3A59]">
                         {locale === 'bn' ? 'প্রথমবার এককালীন Onboarding Fee' : 'One-time Onboarding Fee'}
                       </span>
                       <span className="font-mono font-semibold tabular-nums">
-                        {formatBdt(ONBOARDING_FEE_BDT, locale)}
+                        {formatBdt(effectiveOnboardingFee, locale)}
                       </span>
                     </div>
                   )}
                   <div className="flex items-center justify-between border-t border-[#EFE8F4] pt-2.5 text-[15px] font-bold text-[#1C0823]">
-                    <span>{locale === 'bn' ? 'Approve-এর পর মোট পরিশোধ' : 'Total due after approval'}</span>
+                    <span>{locale === 'bn' ? 'মোট পরিশোধযোগ্য' : 'Total payable'}</span>
                     <span className="font-mono text-[#0B6E4B] tabular-nums">
                       {formatBdt(firstTotal, locale)}
                     </span>
                   </div>
                 </div>
 
-                {/* Exact Post-Approval Flow Preview */}
-                <div className="rounded-xl border border-[#411550]/12 bg-[#FAF7FC] p-3.5 text-[12.5px] text-[#4E3A59] space-y-1.5">
-                  <div className="font-semibold text-[#1C0823]">
-                    {locale === 'bn'
-                      ? `${form.paymentMethod === 'bkash' ? 'bKash' : 'Nagad'}-এ পরবর্তীতে যেভাবে দেবেন:`
-                      : `How ${form.paymentMethod === 'bkash' ? 'bKash' : 'Nagad'} works after approval:`}
-                  </div>
-                  <div>
-                    {locale === 'bn'
-                      ? '১. আমাদের টিম আসল দোকান যাচাই করে approve জানাবে'
-                      : '1. Our team verifies your shop and approves your account'}
-                  </div>
-                  <div>
-                    {locale === 'bn'
-                      ? `২. ${form.paymentMethod === 'bkash' ? 'bKash' : 'Nagad'}-এ ${formatBdt(firstTotal, 'bn')} পাঠিয়ে TrxID সাবমিট করবেন`
-                      : `2. Send ${formatBdt(firstTotal, 'en')} via ${form.paymentMethod === 'bkash' ? 'bKash' : 'Nagad'} and enter your TrxID`}
-                  </div>
-                  <div>
-                    {locale === 'bn'
-                      ? `৩. Verify হলেই ${formatNumber(selectedPack.points, 'bn')} point সাথে সাথে জমা হবে`
-                      : `3. ${formatNumber(selectedPack.points, 'en')} points are credited right after verification`}
-                  </div>
-                </div>
+                {enabledPayments.length > 0 && (
+                  <>
+                    <div>
+                      <div className="text-[12.5px] font-semibold text-[#1C0823] mb-2">
+                        {locale === 'bn' ? 'পেমেন্ট মাধ্যম বাছাই করুন' : 'Select payment method'}
+                      </div>
+                      <div
+                        className={`grid gap-2.5 ${
+                          enabledPayments.length === 1
+                            ? 'grid-cols-1'
+                            : enabledPayments.length === 2
+                              ? 'grid-cols-2'
+                              : 'grid-cols-3'
+                        }`}
+                      >
+                        {enabledPayments.map((method) => {
+                          const isSelected = activePayment?.method === method.method;
+                          return (
+                            <button
+                              key={method.method}
+                              type="button"
+                              onClick={() => {
+                                setForm((p) => ({ ...p, paymentMethod: method.method }));
+                                if (errors.paymentMethod) setErrors((er) => ({ ...er, paymentMethod: undefined }));
+                              }}
+                              aria-pressed={isSelected}
+                              className={`flex min-h-12 items-center justify-center gap-2 rounded-xl border text-[14.5px] font-bold transition-colors ${
+                                isSelected
+                                  ? 'border-[#411550] bg-[#411550] text-white'
+                                  : 'border-[#411550]/18 bg-white text-[#1C0823] hover:border-[#411550]/45'
+                              }`}
+                            >
+                              <Smartphone className="h-4 w-4" strokeWidth={2} />
+                              <span>{method.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {errors.paymentMethod && (
+                        <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">
+                          {errorText('paymentMethod')}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Selected Payment Account Number Card */}
+                    {activePayment && (
+                      <div className="rounded-xl border border-[#411550]/20 bg-[#FAF7FC] p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[11.5px] font-semibold text-[#5B4566]">
+                              {locale === 'bn'
+                                ? `${activePayment.label} নম্বর (Send Money / Payment)`
+                                : `${activePayment.label} account number`}
+                            </div>
+                            <div className="mt-0.5 font-mono text-[17px] font-bold text-[#411550] tracking-wide tabular-nums">
+                              {activePayment.number}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyPaymentNumber(activePayment.number)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#411550]/25 bg-white px-3 py-1.5 text-[12.5px] font-semibold text-[#411550] hover:bg-[#F4EEF8]"
+                          >
+                            {copiedNumber ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-[#0F8A5F]" strokeWidth={2.5} />
+                                <span>{locale === 'bn' ? 'কপি হয়েছে' : 'Copied'}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" strokeWidth={2} />
+                                <span>{locale === 'bn' ? 'নম্বর কপি করুন' : 'Copy number'}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        {paymentInstructions ? (
+                          <div className="border-t border-[#411550]/10 pt-2 text-[12px] text-[#4E3A59] leading-relaxed whitespace-pre-line">
+                            {paymentInstructions}
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+
+                    {/* Sender Number + TrxID Fields */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="reg-sender-number" className="block text-[12.5px] font-semibold text-[#1C0823]">
+                          {locale === 'bn' ? 'যে নম্বর থেকে টাকা পাঠিয়েছেন' : 'Sender mobile number'}
+                        </label>
+                        <input
+                          id="reg-sender-number"
+                          type="tel"
+                          inputMode="numeric"
+                          value={form.senderNumber}
+                          onChange={(e) => {
+                            setForm((p) => ({ ...p, senderNumber: e.target.value }));
+                            if (errors.senderNumber) setErrors((er) => ({ ...er, senderNumber: undefined }));
+                          }}
+                          placeholder="01XXXXXXXXX"
+                          className={fieldInputClass(errors.senderNumber, true)}
+                        />
+                        {errors.senderNumber && (
+                          <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">
+                            {errorText('senderNumber')}
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label htmlFor="reg-trx-id" className="block text-[12.5px] font-semibold text-[#1C0823]">
+                          {locale === 'bn' ? 'Transaction ID (TrxID)' : 'Transaction ID (TrxID)'}
+                        </label>
+                        <input
+                          id="reg-trx-id"
+                          type="text"
+                          value={form.trxId}
+                          onChange={(e) => {
+                            setForm((p) => ({ ...p, trxId: e.target.value.toUpperCase() }));
+                            if (errors.trxId) setErrors((er) => ({ ...er, trxId: undefined }));
+                          }}
+                          placeholder="e.g. BK8X94M2Q1"
+                          className={fieldInputClass(errors.trxId, true)}
+                        />
+                        {errors.trxId && (
+                          <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">
+                            {errorText('trxId')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
 
                 <div className="flex items-start gap-2.5 text-[12.5px] text-[#4E3A59]">
                   <ShieldCheck className="h-4.5 w-4.5 text-[#0F8A5F] shrink-0 mt-0.5" strokeWidth={2} />
                   <span>
                     {locale === 'bn'
-                      ? 'প্রথম কেনাকাটা কাজে না লাগলে ৭ দিনের মধ্যে refund সুবিধা আছে। Card লাগে না।'
-                      : '7-day refund guarantee on your first purchase if it does not work for your shop. No card needed.'}
+                      ? 'প্রথম কেনাকাটা কাজে না লাগলে ৭ দিনের মধ্যে refund সুবিধা আছে। TrxID একবার জমা দিলে পরিবর্তন করা যাবে না।'
+                      : '7-day refund guarantee on your first purchase. Once submitted, TrxID is locked for admin verification.'}
                   </span>
                 </div>
 
@@ -812,12 +1134,19 @@ export function RegisterStudio({
 
                   <button
                     type="button"
-                    onClick={submitRegistration} disabled={processing}
-                    className="btn-plum-sweep inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#0F8A5F] px-5 sm:px-6 py-3 text-[14px] sm:text-[14.5px] font-semibold text-white hover:bg-[#0B6E4B]"
+                    onClick={submitRegistration}
+                    disabled={processing}
+                    className="btn-plum-sweep inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#0F8A5F] px-5 sm:px-6 py-3 text-[14px] sm:text-[14.5px] font-semibold text-white hover:bg-[#0B6E4B] disabled:opacity-60"
                   >
                     <CheckCircle2 className="h-4.5 w-4.5 shrink-0" strokeWidth={2} />
                     <span>
-                      {locale === 'bn' ? 'দোকান খোলার আবেদন জমা দিন' : 'Submit shop application'}
+                      {processing
+                        ? locale === 'bn'
+                          ? 'জমা হচ্ছে...'
+                          : 'Submitting...'
+                        : locale === 'bn'
+                          ? 'দোকান খোলার আবেদন জমা দিন'
+                          : 'Submit shop application'}
                     </span>
                   </button>
                 </div>
@@ -1028,16 +1357,25 @@ export function RegisterStudio({
                 <div className="flex items-center justify-between border-b border-white/10 pb-2">
                   <span className="text-white/65">{locale === 'bn' ? 'পেমেন্ট মাধ্যম' : 'Payment'}</span>
                   <span className="font-semibold text-white">
-                    {form.paymentMethod === 'bkash' ? 'bKash' : 'Nagad'} ·{' '}
-                    <span className="text-[#C9A6DF] font-normal">
-                      {locale === 'bn' ? 'Approve-এর পর' : 'Post-approval'}
-                    </span>
+                    {activePaymentLabel}
+                    {form.trxId.trim() ? (
+                      <>
+                        {' · '}
+                        <span className="font-mono text-[#8CE2BF]">{form.trxId.trim()}</span>
+                      </>
+                    ) : null}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-white/85 font-medium">
-                    {locale === 'bn' ? 'মোট (Onboarding সহ)' : 'Total (incl. Onboarding)'}
+                    {effectiveOnboardingFee > 0
+                      ? locale === 'bn'
+                        ? 'মোট (Onboarding সহ)'
+                        : 'Total (incl. Onboarding)'
+                      : locale === 'bn'
+                        ? 'মোট পরিশোধযোগ্য'
+                        : 'Total payable'}
                   </span>
                   <span className="font-mono text-[18px] font-bold text-[#8CE2BF] tabular-nums">
                     {formatBdt(firstTotal, locale)}

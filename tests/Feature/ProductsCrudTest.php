@@ -588,9 +588,20 @@ class ProductsCrudTest extends TestCase
         Storage::fake('public');
         [$biz, $seller] = $this->shop();
 
-        // Stock history (opening stock) -> deactivate instead.
+        // Note 15: A brand-new product with ONLY its creation opening stock and
+        // zero orders/subsequent movements CAN be cleanly deleted along with its opening row.
         $this->actingAs($seller)->post('/inventory/products', $this->createPayload())->assertSessionHasNoErrors();
-        $stocked = Product::firstOrFail();
+        $freshProduct = Product::firstOrFail();
+        $this->actingAs($seller)->delete("/inventory/products/{$freshProduct->id}")->assertSessionHas('success');
+        $this->assertNull($freshProduct->fresh());
+        $this->assertSame(0, StockLedger::where('product_id', $freshProduct->id)->count());
+
+        // Real operational stock history (subsequent manual adjust / purchase / order) -> deactivate instead.
+        $this->actingAs($seller)->post('/inventory/products', $this->createPayload(['sku' => 'SF-HIST-01']))->assertSessionHasNoErrors();
+        $stocked = Product::where('sku', 'SF-HIST-01')->firstOrFail();
+        $this->actingAs($seller)->post("/inventory/products/{$stocked->id}/adjust", [
+            'delta' => 5, 'reason' => 'Manual Adjustment', 'note' => 'Added lot',
+        ])->assertSessionHas('success');
         $this->actingAs($seller)->delete("/inventory/products/{$stocked->id}")->assertSessionHas('error');
         $this->assertNotNull($stocked->fresh());
 

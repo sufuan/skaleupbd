@@ -148,6 +148,7 @@ class RouteRegistry
         'platform.seller.approve' => ['platform', null, 'edit'],
         'platform.seller.reject' => ['platform', null, 'edit'],
         'platform.seller.resetData' => ['platform', null, 'edit'],
+        'platform.seller.resetPassword' => ['platform', null, 'edit'],
         // View-as-seller (ধাপ ৩): enter/exit are platform actions;
         // inside the view the admin has full power (owner rule
         // 2026-12-10) - ViewAsReadOnly only guards session hygiene.

@@ -18,6 +18,8 @@ class LandingController extends Controller
             ])->values()->all(),
             'onboardingFee' => $this->tokens->onboardingFee(),
             'pointsPerOrder' => $this->tokens->pointsPerOrder(),
+            'platformPayment' => app(\App\Services\PaymentGatewayService::class)->enabledNumbers(null),
+            'paymentInstructions' => $this->tokens->paymentInstructions(),
             // Platform-dynamic branding + landing copy (2026-12-19),
             // public-safe sections only - SMS/courier/call-pricing/AI
             // settings never leave the admin surface. Defaults are the

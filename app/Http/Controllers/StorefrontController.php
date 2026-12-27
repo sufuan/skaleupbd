@@ -1065,6 +1065,7 @@ class StorefrontController extends Controller
         $p = $this->ownPage($request, $page);
         $sf = $p->storefront;
         $html = app(StorefrontPublicController::class)->renderPageHtml($request, $sf, $p, (array) $p->draft_blocks, true);
+        $html = str_replace(['%%SF_CSRF%%', '%%SF_IDEM%%'], [csrf_token(), 'preview'], $html);
 
         // Editor bridge (preview only, never on the public page):
         // clicking a section tells the editor to select it; the editor

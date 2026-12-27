@@ -212,9 +212,15 @@ function PendingClaimCard({ claim, paymentInstructions, platformPayment }) {
                 </CardHeader>
                 <CardContent className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <ClaimBreakdown claim={claim} />
-                    <div className="rounded-xl border border-border bg-card p-3.5 space-y-2 text-sm">
-                        <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                            {t('Submitted payment details')}
+                    <div className="rounded-xl border border-border bg-card p-3.5 space-y-2.5 text-sm">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                {t('Submitted payment details')}
+                            </span>
+                            <Badge variant="secondary" className="gap-1 text-[11px]">
+                                <Lock className="h-3 w-3" />
+                                <span>{t('Locked')}</span>
+                            </Badge>
                         </div>
                         <div className="flex items-center justify-between gap-2">
                             <span className="text-muted-foreground">{t('Payment method')}</span>
@@ -230,6 +236,9 @@ function PendingClaimCard({ claim, paymentInstructions, platformPayment }) {
                                 {claim.trx_id || '-'}
                             </code>
                         </div>
+                        <p className="border-t border-border pt-2 text-xs text-muted-foreground leading-relaxed">
+                            {t('Your TrxID has been submitted and locked for review. Contact support if you need help.')}
+                        </p>
                     </div>
                 </CardContent>
             </Card>

@@ -636,6 +636,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/sellers/{business}/approve', [\App\Http\Controllers\PlatformController::class, 'approveSeller'])->middleware('throttle:30,1')->name('platform.seller.approve');
     Route::post('/admin/sellers/{business}/reject', [\App\Http\Controllers\PlatformController::class, 'rejectSeller'])->middleware('throttle:30,1')->name('platform.seller.reject');
     Route::post('/admin/sellers/{business}/reset-data', [\App\Http\Controllers\PlatformController::class, 'resetShopData'])->middleware('throttle:10,1')->name('platform.seller.resetData');
+    Route::post('/admin/sellers/{business}/reset-password', [\App\Http\Controllers\PlatformController::class, 'resetSellerPassword'])->middleware('throttle:10,1')->name('platform.seller.resetPassword');
     Route::get('/admin/packages', [\App\Http\Controllers\PlatformController::class, 'packages'])->name('platform.packages');
     Route::get('/admin/audit-log', [\App\Http\Controllers\PlatformController::class, 'auditLog'])->name('platform.auditLog');
     Route::get('/admin/claims', [\App\Http\Controllers\PlatformController::class, 'claims'])->name('platform.claims');

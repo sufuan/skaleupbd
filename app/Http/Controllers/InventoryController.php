@@ -1179,14 +1179,24 @@ class InventoryController extends Controller
     public function destroyProduct(Request $request, Product $product)
     {
         abort_unless($product->business_id === $this->biz($request), 403);
-        // Guard (Hunt G-1): deleting a product cascades away its whole
-        // stock ledger and nulls its order items, so a product with any
-        // history - or stock still reserved on a live order - must never
-        // be hard-deleted. Same honesty as the purchase delete guard:
-        // refuse and point the seller to deactivate instead.
+        // Guard (Hunt G-1 + Note 15): a product with real operational
+        // history (orders, purchases, reserved stock, non-opening stock
+        // movements, stocked variants, or combo references) must never
+        // be hard-deleted. A brand-new product that ONLY has its own
+        // creation opening stock row and zero operational activity CAN
+        // be cleanly deleted along with that opening row.
+        $hasOperationalLedger = StockLedger::where('product_id', $product->id)
+            ->where(function ($q) {
+                $q->where('type', '!=', 'adjust_in')
+                    ->orWhere('reason', '!=', 'Initial Stock');
+            })
+            ->exists();
+        $hasPurchases = \Illuminate\Support\Facades\Schema::hasTable('purchase_items')
+            && DB::table('purchase_items')->where('product_id', $product->id)->exists();
         $hasHistory = (int) $product->reserved_qty > 0
             || \App\Models\OrderItem::where('product_id', $product->id)->exists()
-            || StockLedger::where('product_id', $product->id)->exists()
+            || $hasPurchases
+            || $hasOperationalLedger
             // CRUD gate 2026-12-20: variant stock created on the product
             // form carries no ledger row of its own, so a stocked
             // variant product passed this guard and its units vanished;
@@ -1199,13 +1209,15 @@ class InventoryController extends Controller
             return back()->with('error', __('This product cannot be deleted - it has orders, stock history, reserved stock, variant stock, or a combo uses it. Deactivate it instead.'));
         }
         $image = $product->image;
-        // No foreign keys on these tables: the rows go with the product
-        // instead of orphaning (empty variants, its own combo recipe,
-        // branch stock rows).
-        ProductVariant::where('product_id', $product->id)->delete();
-        ComboComponent::where('combo_product_id', $product->id)->delete();
-        BranchStock::where('product_id', $product->id)->delete();
-        $product->delete();
+        // Clean up the opening stock ledger row (if any) and related
+        // unreferenced child rows atomically with the product delete.
+        DB::transaction(function () use ($product) {
+            StockLedger::where('product_id', $product->id)->delete();
+            ProductVariant::where('product_id', $product->id)->delete();
+            ComboComponent::where('combo_product_id', $product->id)->delete();
+            BranchStock::where('product_id', $product->id)->delete();
+            $product->delete();
+        });
         // The photo file goes with the product (Hunt Y4 F5).
         $this->deleteStoredProductImage($image);
 

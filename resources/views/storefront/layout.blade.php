@@ -20,6 +20,14 @@
 .sf-card,.sf-pcard,.sf-offerbox{border-radius:var(--sf-card-radius, 12px)}
 .sf-hero h1{font-size:calc(2rem * var(--sf-headline-scale, 1));text-align:var(--sf-text-align, inherit)}
 </style>
+<script>
+// Event ids are needed by the order forms AND the pixel block below.
+window.sfEventId=function(){return 'sf.'+Date.now()+'.'+Math.random().toString(36).slice(2,12)};
+window.sfTrack=function(ev,params,eventID){
+  if(window.fbq) fbq('track',ev,params||{},{eventID:eventID||window.sfEventId()});
+  if(window.gtag) gtag('event',ev.toLowerCase(),params||{});
+};
+</script>
 @if($brand['ga4'])
 <script async src="https://www.googletagmanager.com/gtag/js?id={{ urlencode($brand['ga4']) }}"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config',@js($brand['ga4']));</script>
@@ -32,17 +40,6 @@ fbq('track','PageView',{},{eventID:window.sfEventId()});
 </script>
 <noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id={{ urlencode($brand['pixel']) }}&ev=PageView&noscript=1"></noscript>
 @endif
-<script>
-// Event ids are needed by the order forms even when the shop has no
-// Meta Pixel configured (sfEventId used to live inside the pixel
-// block, so pixel-less shops threw "sfEventId is not a function" and
-// the order-form totals/qty handlers never attached).
-window.sfEventId=function(){return 'sf.'+Date.now()+'.'+Math.random().toString(36).slice(2,12)};
-window.sfTrack=function(ev,params,eventID){
-  if(window.fbq) fbq('track',ev,params||{},{eventID:eventID||window.sfEventId()});
-  if(window.gtag) gtag('event',ev.toLowerCase(),params||{});
-};
-</script>
 </head>
 <body class="{{ $sfTheme['classes'] }}"@if($sfTheme['theme']) data-sf-theme="{{ $sfTheme['theme'] }}"@endif>
 <header class="sf-header">
@@ -76,8 +73,19 @@ window.sfTrack=function(ev,params,eventID){
   var m=document.cookie.match(/(?:^|; )sf_err=([^;]*)/);
   if(m){
     var msg=decodeURIComponent(m[1].replace(/\+/g,' '));
-    document.querySelectorAll('.sf-err-slot').forEach(function(el){ el.textContent=msg; el.className='sf-err'; el.style.display='block'; });
+    var firstErr=null;
+    document.querySelectorAll('.sf-err-slot').forEach(function(el){ el.textContent=msg; el.className='sf-err'; el.style.display='block'; if(!firstErr) firstErr=el; });
     document.cookie='sf_err=; Max-Age=0; path=/';
+    if(firstErr){ try{ firstErr.scrollIntoView({behavior:'smooth',block:'center'}); }catch(e){} }
+  }
+  function bnToEnDigits(str){
+    return String(str||'').replace(/[০-৯]/g, function(ch){ return String('০১২৩৪৫৬৭৮৯'.indexOf(ch)); });
+  }
+  function normalizeBdMobile(raw){
+    var d=bnToEnDigits(raw).replace(/[^\d+]/g,'');
+    if(d.indexOf('+880')===0) return '0'+d.slice(4);
+    if(d.indexOf('880')===0 && d.length===13) return '0'+d.slice(3);
+    return d.replace(/^\+/,'');
   }
   // --- attribution: URL params -> session -> hidden fields ---
   var keys=['utm_source','utm_medium','utm_campaign','fbclid'];
@@ -108,7 +116,65 @@ window.sfTrack=function(ev,params,eventID){
     var vsel=form.querySelector('select[name="variant_id"]');
     if(vsel){ vsel.addEventListener('change', function(){ var o=vsel.selectedOptions[0]; if(o&&o.dataset.price){ price=parseFloat(o.dataset.price); } totals(); }); }
     totals();
-    form.addEventListener('submit', function(){
+    form.addEventListener('submit', function(ev){
+      var box=form.closest('.sf-orderbox');
+      var errEl=box ? box.querySelector('.sf-err-slot, .sf-err') : null;
+      function showErr(text){
+        ev.preventDefault();
+        if(errEl){
+          errEl.textContent=text;
+          errEl.className='sf-err';
+          errEl.style.display='block';
+          try{ errEl.scrollIntoView({behavior:'smooth',block:'center'}); }catch(e){}
+        }
+      }
+      if(form.dataset.preview==='1'){
+        showErr('এটি প্রিভিউ মোড। আসল অর্ডার নিতে পেজটি পাবলিশ করে আপনার স্টোরফ্রন্ট লিংক থেকে অর্ডার করুন।');
+        return;
+      }
+      var nameInp=form.querySelector('input[name="customer_name"]');
+      var phoneInp=form.querySelector('input[name="customer_phone"]');
+      var addrInp=form.querySelector('textarea[name="customer_address"]');
+      var distSel=form.querySelector('select[name="district"]');
+      var varSel=form.querySelector('select[name="variant_id"]');
+
+      if(!nameInp || !nameInp.value.trim()){
+        showErr('অনুগ্রহ করে আপনার নাম লিখুন।');
+        if(nameInp) nameInp.focus();
+        return;
+      }
+      var normPhone=normalizeBdMobile(phoneInp ? phoneInp.value : '');
+      if(!/^01[3-9]\d{8}$/.test(normPhone)){
+        showErr('অনুগ্রহ করে ১১ ডিজিটের সঠিক বাংলাদেশি মোবাইল নম্বর দিন (যেমন: 01712345678)।');
+        if(phoneInp) phoneInp.focus();
+        return;
+      }
+      if(phoneInp) phoneInp.value=normPhone;
+      if(!addrInp || addrInp.value.trim().length<5){
+        showErr('অনুগ্রহ করে আপনার সম্পূর্ণ ডেলিভারি ঠিকানা লিখুন।');
+        if(addrInp) addrInp.focus();
+        return;
+      }
+      if(varSel && !varSel.value){
+        showErr('অনুগ্রহ করে পণ্যের ধরন/ভ্যারিয়েন্ট বেছে নিন।');
+        varSel.focus();
+        return;
+      }
+      if(!distSel || !distSel.value){
+        showErr('অনুগ্রহ করে আপনার জেলা বেছে নিন।');
+        if(distSel) distSel.focus();
+        return;
+      }
+      if(errEl){ errEl.style.display='none'; }
+
+      var btn=form.querySelector('button[type="submit"]');
+      if(btn && !btn.disabled){
+        var origText=btn.textContent;
+        btn.disabled=true;
+        btn.textContent='অর্ডার পাঠানো হচ্ছে...';
+        window.setTimeout(function(){ btn.disabled=false; btn.textContent=origText; }, 10000);
+      }
+
       var pe=form.querySelector('input[name="purchase_event_id"]'); if(pe) pe.value=window.sfEventId();
       var pid=form.querySelector('input[name="product_id"]').value;
       window.sfTrack('InitiateCheckout',{currency:'BDT',value:price*(parseInt(qty&&qty.value||'1',10)||1),content_ids:[pid],content_type:'product'}, ic?ic.value:undefined);

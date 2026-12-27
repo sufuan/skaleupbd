@@ -73,6 +73,7 @@ class RegisteredUserController extends Controller
                 'favicon_url' => (string) ($branding['favicon_url'] ?? ''),
             ],
             'paymentInstructions' => app(TokenService::class)->paymentInstructions(),
+            'platformPayment' => app(\App\Services\PaymentGatewayService::class)->enabledNumbers(null),
         ]);
     }
 
@@ -105,10 +106,64 @@ class RegisteredUserController extends Controller
             // A pack is mandatory (owner rule): no pack, no signup —
             // and the pack must be a real, active one, never ignored.
             'pack_id' => ['required', 'integer', Rule::exists('point_packs', 'id')->where('is_active', true)],
+            // Optional on legacy/API posts, required on the registration UI
+            // when platform manual payment numbers are configured (Note 11).
+            'payment_method' => ['nullable', 'string', Rule::in(['bKash', 'Nagad', 'Rocket', 'Bank', 'bkash', 'nagad', 'rocket', 'bank'])],
+            'sender_number' => ['nullable', 'required_with:trx_id', 'string', 'max:30',
+                function (string $attribute, mixed $value, \Closure $fail) {
+                    if (trim((string) $value) !== '' && ! PhoneNormalizer::isValidBdMobile((string) $value)) {
+                        $fail(__('Enter a valid Bangladeshi mobile number (01XXXXXXXXX).'));
+                    }
+                }],
+            'trx_id' => ['nullable', 'required_with:sender_number', 'string', 'min:4', 'max:60'],
         ], [
             'pack_id.required' => __('Please choose a pack to continue.'),
             'pack_id.exists' => __('That pack is not available. Please choose another pack.'),
+            'sender_number.required_with' => __('Enter the mobile number you paid from.'),
+            'trx_id.required_with' => __('Enter your payment Transaction ID (TrxID).'),
+            'trx_id.min' => __('Transaction ID must be at least 4 characters.'),
         ]);
+
+        // Pre-validate payment submission before creating the user so a
+        // duplicate TrxID never leaves an orphan account behind.
+        $rawTrxId = trim((string) $request->input('trx_id', ''));
+        $rawSender = trim((string) $request->input('sender_number', ''));
+        $cleanTrxId = $rawTrxId !== '' ? preg_replace('/[^A-Z0-9]/', '', strtoupper($rawTrxId)) : '';
+        $canonicalMethod = null;
+        if ($cleanTrxId !== '' || $rawSender !== '') {
+            if ($cleanTrxId === '' || strlen($cleanTrxId) < 4) {
+                throw ValidationException::withMessages([
+                    'trx_id' => __('Enter a valid Transaction ID (at least 4 letters or numbers).'),
+                ]);
+            }
+            $methodMap = ['bkash' => 'bKash', 'nagad' => 'Nagad', 'rocket' => 'Rocket', 'bank' => 'Bank'];
+            $rawMethod = strtolower(trim((string) $request->input('payment_method', '')));
+            $enabledMethods = app(\App\Services\PaymentGatewayService::class)->enabledNumbers(null);
+            if ($rawMethod === '' && $enabledMethods !== []) {
+                $rawMethod = strtolower((string) ($enabledMethods[0]['method'] ?? 'bkash'));
+            }
+            $canonicalMethod = $methodMap[$rawMethod] ?? 'bKash';
+            if ($enabledMethods !== []) {
+                $allowedKeys = array_map(fn ($m) => strtolower((string) ($m['method'] ?? '')), $enabledMethods);
+                if (! in_array(strtolower($canonicalMethod), $allowedKeys, true)) {
+                    throw ValidationException::withMessages([
+                        'payment_method' => __('The selected payment method is not currently available.'),
+                    ]);
+                }
+            }
+            $trxTaken = \App\Models\SellerPaymentClaim::where('method', $canonicalMethod)
+                ->where('trx_id', $cleanTrxId)
+                ->exists()
+                || (\Illuminate\Support\Facades\Schema::hasTable('call_payments')
+                    && \App\Models\CallPayment::where('method', $canonicalMethod)
+                        ->where('trx_id', $cleanTrxId)
+                        ->exists());
+            if ($trxTaken) {
+                throw ValidationException::withMessages([
+                    'trx_id' => __('This transaction ID has already been submitted.'),
+                ]);
+            }
+        }
 
         $user = User::create([
             'name' => $request->name,
@@ -131,11 +186,22 @@ class RegisteredUserController extends Controller
 
         // M19 purchase flow: the chosen pack (validated above, always
         // present) becomes a pending payment claim, so Billing shows
-        // exactly what to pay.
+        // exactly what to pay. When the seller already sent payment
+        // details during registration (Note 11), submit them immediately
+        // so the claim lands in pending_review and is locked read-only.
         $pack = $this->chosenPack($request->input('pack_id'));
         if ($pack && $user->business_id) {
             try {
-                app(PaymentClaimService::class)->createClaim((int) $user->business_id, $pack);
+                $claimService = app(PaymentClaimService::class);
+                $claim = $claimService->createClaim((int) $user->business_id, $pack);
+                if ($cleanTrxId !== '' && $rawSender !== '' && $canonicalMethod !== null) {
+                    $claimService->submitPayment(
+                        $claim,
+                        $canonicalMethod,
+                        PhoneNormalizer::normalize($rawSender),
+                        $cleanTrxId,
+                    );
+                }
             } catch (\Throwable $e) {
                 report($e); // a claim hiccup must never break registration
             }

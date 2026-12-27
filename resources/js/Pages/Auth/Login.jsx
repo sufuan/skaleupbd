@@ -109,11 +109,12 @@ export default function Login({
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, margin: '4px 0 18px', flexWrap: 'wrap' }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, color: 'var(--ink)' }}>
+                    <label htmlFor="remember" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, color: 'var(--ink)' }}>
                         <input
+                            id="remember"
                             type="checkbox"
                             name="remember"
-                            checked={data.remember}
+                            checked={Boolean(data.remember)}
                             onChange={(e) => setData('remember', e.target.checked)}
                         />
                         <span>{t('Remember me')}</span>

@@ -344,7 +344,7 @@ class StorefrontPublicController extends Controller
             $data = $request->validate([
                 'customer_name' => ['required', 'string', 'max:120'],
                 'customer_phone' => ['required', 'string', 'max:20'],
-                'customer_address' => ['required', 'string', 'min:10', 'max:500'],
+                'customer_address' => ['required', 'string', 'min:5', 'max:500'],
                 'district' => ['required', 'string', 'max:60'],
                 'product_id' => ['required', 'integer'],
                 'variant_id' => ['nullable', 'integer'],
@@ -503,6 +503,8 @@ class StorefrontPublicController extends Controller
             }
         } catch (InsufficientTokensException) {
             return response()->view('storefront.unable', ['sf' => $sf, 'brand' => $this->brand($sf)], 200);
+        } catch (\DomainException $e) {
+            return $this->orderError($request, $e->getMessage());
         } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
             return $this->orderError($request, __('Your order is being placed. Please wait a moment and check again.'));
         }
@@ -559,7 +561,9 @@ class StorefrontPublicController extends Controller
         $path = $referer !== '' ? (parse_url($referer, PHP_URL_PATH) ?: '/') : '/';
         $target = $path.($pid > 0 ? '#order-form-'.$pid : '');
 
-        return redirect($target)->withCookie(cookie('sf_err', $message, 2, '/', null, false, false));
+        return redirect($target)
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate')
+            ->withCookie(cookie('sf_err', $message, 2, '/', null, $request->isSecure(), false, false, 'lax'));
     }
 
     private function unavailable(Storefront $sf)

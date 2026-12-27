@@ -1,5 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-.scalenow-landing{--color-plum-950:#1C0823;--color-plum-900:#2A0D35;--color-plum-800:#411550;--color-plum-700:#571D6B;--color-plum-600:#6F2A87;--color-plum-200:#E5D7EE;--color-plum-100:#F4EEF8;--color-plum-50:#FAF7FC;--color-mint-700:#0B6E4B;--color-mint-600:#0F8A5F;--color-mint-100:#E5F6EE;--font-bn:"Hind Siliguri","Plus Jakarta Sans",system-ui,sans-serif;--font-en:"Plus Jakarta Sans","Hind Siliguri",system-ui,sans-serif;--font-mono:"IBM Plex Mono",ui-monospace,monospace;}
+@import url('https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+.scalenow-landing{--color-plum-950:#1C0823;--color-plum-900:#2A0D35;--color-plum-800:#411550;--color-plum-700:#571D6B;--color-plum-600:#6F2A87;--color-plum-200:#E5D7EE;--color-plum-100:#F4EEF8;--color-plum-50:#FAF7FC;--color-mint-700:#0B6E4B;--color-mint-600:#0F8A5F;--color-mint-100:#E5F6EE;--font-bn:"Hind Siliguri","Noto Sans Bengali","Plus Jakarta Sans",system-ui,sans-serif;--font-en:"Plus Jakarta Sans","Hind Siliguri","Noto Sans Bengali",system-ui,sans-serif;--font-mono:"IBM Plex Mono",ui-monospace,monospace;}
 
   .scalenow-landing {
     scroll-behavior: smooth;

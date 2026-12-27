@@ -604,11 +604,19 @@ class PlatformController extends Controller
         abort_unless((bool) ($request->user()?->is_platform_admin), 403);
         $this->guardSellerBusiness($business);
 
+        if ($business->status === 'pending') {
+            return back()->with('error', __('Only approved sellers can have shop data reset.'));
+        }
+
         $data = $request->validate([
             'mode' => ['required', 'string', 'in:full,selective'],
             'categories' => ['nullable', 'array'],
             'categories.*' => ['string', 'in:orders,products,customers,messages,finance'],
-            'confirm_text' => ['required', 'string', 'in:RESET'],
+            'confirm_text' => ['required', 'string', function (string $attribute, mixed $value, \Closure $fail) {
+                if (strtoupper(trim((string) $value)) !== 'RESET') {
+                    $fail(__('Please type RESET to confirm.'));
+                }
+            }],
         ]);
 
         $categories = $data['mode'] === 'full'
@@ -658,7 +666,10 @@ class PlatformController extends Controller
                     ? \Illuminate\Support\Facades\DB::table('products')->where('business_id', $bizId)->pluck('id')->all()
                     : [];
                 $safeDelete('product_variants', 'product_id', $prodIds);
+                $safeDelete('combo_components', 'business_id');
+                $safeDelete('branch_stock', 'business_id');
                 $safeDelete('branch_stocks', 'business_id');
+                $safeDelete('stock_ledger', 'business_id');
                 $safeDelete('stock_movements', 'business_id');
                 $deleted['products'] = $safeDelete('products');
             }
@@ -712,5 +723,53 @@ class PlatformController extends Controller
         return back()->with('success', $data['mode'] === 'full'
             ? __('Shop operational data has been fully reset.')
             : __('Selected shop data categories have been reset.'));
+    }
+
+    /**
+     * Platform Admin password reset for a seller shop owner (Note 25).
+     * Rotates the remember token and terminates active DB sessions so the
+     * seller must sign in fresh with the new password.
+     */
+    public function resetSellerPassword(Request $request, Business $business): RedirectResponse
+    {
+        abort_unless((bool) ($request->user()?->is_platform_admin), 403);
+        $this->guardSellerBusiness($business);
+
+        $data = $request->validate([
+            'password' => ['required', 'string', 'min:8', 'max:128', 'confirmed'],
+        ]);
+
+        $owner = \App\Models\User::shopOwner((int) $business->id);
+        if (! $owner) {
+            return back()->with('error', __('No owner login account found for this seller.'));
+        }
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($owner, $data) {
+            $owner->password = \Illuminate\Support\Facades\Hash::make($data['password']);
+            $owner->setRememberToken(\Illuminate\Support\Str::random(60));
+            $owner->save();
+
+            if (\Illuminate\Support\Facades\Schema::hasTable('sessions')) {
+                \Illuminate\Support\Facades\DB::table('sessions')
+                    ->where('user_id', $owner->id)
+                    ->delete();
+            }
+        });
+
+        try {
+            app(\App\Services\Ai\AiAuditService::class)->record(
+                action: 'reset_seller_password',
+                actor: $request->user(),
+                businessId: (int) $business->id,
+                targetType: 'user',
+                targetId: (int) $owner->id,
+                from: null,
+                to: 'password_reset',
+            );
+        } catch (\Throwable) {
+            // Audit log must never block a completed password reset.
+        }
+
+        return back()->with('success', __('Seller password has been reset. All active sessions for this seller were signed out.'));
     }
 }

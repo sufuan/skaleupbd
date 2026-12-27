@@ -1,7 +1,30 @@
 import { useMemo, useState } from 'react';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { AlertTriangle, CheckCircle2, Eye, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react';
+import {
+    AlertTriangle,
+    Check,
+    CheckCircle2,
+    Copy,
+    Eye,
+    EyeOff,
+    KeyRound,
+    RotateCcw,
+    ShieldCheck,
+    Sparkles,
+    Wallet,
+} from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
+import { Button } from '@/Components/shadcn/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/Components/shadcn/dialog';
+import { Input } from '@/Components/shadcn/input';
+import { Label } from '@/Components/shadcn/label';
 import { confirmDialog } from '@/lib/confirm';
 import {
     canApproveClaim,
@@ -97,15 +120,24 @@ function ClaimActions({ c, allClaims }) {
     );
 }
 
-function ApprovalCard({ seller, regCredit }) {
+function ApprovalCard({ seller, regCredit, claims = [] }) {
     const reject = useForm({ status_note: '' });
+    const pwdForm = useForm({ password: '', password_confirmation: '' });
     const [showReject, setShowReject] = useState(false);
     const [showReset, setShowReset] = useState(false);
+    const [showResetPwd, setShowResetPwd] = useState(false);
+    const [showPwdText, setShowPwdText] = useState(false);
+    const [copiedTrx, setCopiedTrx] = useState(false);
     const [resetMode, setResetMode] = useState('selective');
     const [resetCats, setResetCats] = useState(['orders']);
     const [resetConfirm, setResetConfirm] = useState('');
     const [resetBusy, setResetBusy] = useState(false);
     const st = seller.approval_status || 'approved';
+
+    const openClaim = useMemo(
+        () => (claims || []).find((c) => c.status === 'pending_review' || c.status === 'pending_payment') || null,
+        [claims],
+    );
 
     const RESET_CATEGORIES = [
         { key: 'orders', label: 'Orders & Invoices' },
@@ -119,17 +151,20 @@ function ApprovalCard({ seller, regCredit }) {
         setResetCats((cur) => (cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key]));
     };
 
+    const resetConfirmValid = resetConfirm.trim().toUpperCase() === 'RESET';
+    const resetCatsValid = resetMode === 'full' || resetCats.length > 0;
+    const canConfirmReset = !resetBusy && resetConfirmValid && resetCatsValid;
+
     const doReset = (e) => {
         e.preventDefault();
-        if (resetConfirm.trim() !== 'RESET') return;
-        if (resetMode === 'selective' && resetCats.length === 0) return;
+        if (!canConfirmReset) return;
         setResetBusy(true);
         router.post(
             `/admin/sellers/${seller.id}/reset-data`,
             {
                 mode: resetMode,
                 categories: resetMode === 'full' ? ['orders', 'products', 'customers', 'messages', 'finance'] : resetCats,
-                confirm_text: resetConfirm.trim(),
+                confirm_text: 'RESET',
             },
             {
                 preserveScroll: true,
@@ -140,6 +175,28 @@ function ApprovalCard({ seller, regCredit }) {
                 onFinish: () => setResetBusy(false),
             },
         );
+    };
+
+    const doResetPassword = (e) => {
+        e.preventDefault();
+        pwdForm.post(`/admin/sellers/${seller.id}/reset-password`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                pwdForm.reset();
+                setShowResetPwd(false);
+                setShowPwdText(false);
+            },
+        });
+    };
+
+    const copyTrx = async (val) => {
+        try {
+            if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(val);
+            setCopiedTrx(true);
+            setTimeout(() => setCopiedTrx(false), 1800);
+        } catch {
+            setCopiedTrx(false);
+        }
     };
 
     const approve = async () => {
@@ -214,6 +271,60 @@ function ApprovalCard({ seller, regCredit }) {
                 </div>
             </div>
 
+            {/* Note 11: Show submitted registration/pending payment proof prominently in Approval Card */}
+            {openClaim && (
+                <div className="mt-3 rounded-xl border border-primary/25 bg-secondary/25 p-3.5 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <div className="flex items-center gap-2 font-bold text-foreground">
+                            <Wallet size={15} className="text-primary" aria-hidden="true" />
+                            <span>{t('Submitted payment details')}</span>
+                        </div>
+                        <span className={`pill ${openClaim.status === 'pending_review' ? 'green' : 'amber'}`}>
+                            {openClaim.status === 'pending_review' ? t('TrxID Submitted') : t('Waiting for payment')}
+                        </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                        <div className="rounded-lg border border-border bg-card p-2.5">
+                            <div className="text-muted-foreground">{t('Pack')}</div>
+                            <div className="mt-0.5 font-bold text-foreground">{openClaim.pack_name}</div>
+                            <div className="text-muted-foreground sn-num">{num(openClaim.pack_credits)} {t('points')}</div>
+                        </div>
+                        <div className="rounded-lg border border-border bg-card p-2.5">
+                            <div className="text-muted-foreground">{t('Total')}</div>
+                            <div className="mt-0.5 font-bold text-primary sn-num">{tk(openClaim.total_bdt)}</div>
+                            {Number(openClaim.onboarding_fee_bdt) > 0 && (
+                                <div className="text-muted-foreground sn-num">
+                                    {tk(openClaim.amount_bdt)} + {tk(openClaim.onboarding_fee_bdt)} {t('onboarding')}
+                                </div>
+                            )}
+                        </div>
+                        <div className="rounded-lg border border-border bg-card p-2.5">
+                            <div className="text-muted-foreground">{t('Method & Sender')}</div>
+                            <div className="mt-0.5 font-bold text-foreground">{openClaim.method || '—'}</div>
+                            <div className="text-muted-foreground sn-num" dir="ltr">{openClaim.sender_number || '—'}</div>
+                        </div>
+                        <div className="rounded-lg border border-border bg-card p-2.5">
+                            <div className="text-muted-foreground">{t('Transaction ID (TrxID)')}</div>
+                            <div className="mt-0.5 flex items-center justify-between gap-1.5">
+                                <code className="font-mono font-bold text-foreground text-xs">
+                                    {openClaim.trx_id || '—'}
+                                </code>
+                                {openClaim.trx_id && (
+                                    <button
+                                        type="button"
+                                        onClick={() => copyTrx(openClaim.trx_id)}
+                                        className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] font-semibold text-foreground hover:bg-muted"
+                                    >
+                                        {copiedTrx ? <Check size={11} /> : <Copy size={11} />}
+                                        <span>{copiedTrx ? t('Copied') : t('Copy')}</span>
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             <div style={{ marginTop: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 {st !== 'approved' && (
                     <button type="button" className="btn pri" onClick={approve}>
@@ -230,109 +341,218 @@ function ApprovalCard({ seller, regCredit }) {
                 <button
                     type="button"
                     className="pa-btn-danger"
-                    onClick={() => { setShowReject((s) => !s); setShowReset(false); }}
+                    onClick={() => { setShowReject((s) => !s); }}
                 >
                     {st === 'approved' ? t('Suspend seller') : st === 'rejected' ? t('Update suspension note') : t('Reject')}
                 </button>
+                {/* Note 25: Admin can reset seller login password */}
                 <button
                     type="button"
                     className="btn"
-                    style={{ borderColor: 'var(--bad-line, #fecaca)', color: 'var(--bad, #b91c1c)' }}
-                    onClick={() => { setShowReset((s) => !s); setShowReject(false); }}
-                >
-                    <RotateCcw size={14} aria-hidden="true" />
-                    <span>{t('Reset Shop Data')}</span>
-                </button>
-            </div>
-
-            {showReset && (
-                <form
-                    onSubmit={doReset}
-                    style={{
-                        marginTop: 12,
-                        padding: 16,
-                        borderRadius: 10,
-                        border: '1px solid var(--bad-line, #fecaca)',
-                        background: 'var(--bad-bg, rgba(220, 38, 38, 0.06))',
+                    onClick={() => {
+                        pwdForm.reset();
+                        pwdForm.clearErrors();
+                        setShowResetPwd(true);
                     }}
                 >
-                    <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--bad, #b91c1c)', marginBottom: 4 }}>
-                        {t('Reset Shop Data')} ({seller.name})
-                    </div>
-                    <div className="pa-muted" style={{ marginBottom: 12 }}>
-                        {t('This removes operational records for this shop only. Login accounts, wallet balance and other sellers are never affected.')}
-                    </div>
+                    <KeyRound size={14} aria-hidden="true" />
+                    <span>{t('Reset Password')}</span>
+                </button>
+                {/* Note 12: Reset Shop Data is ONLY visible for approved sellers (never pending sellers) */}
+                {st === 'approved' && (
+                    <button
+                        type="button"
+                        className="btn"
+                        style={{ borderColor: 'var(--bad-line, #fecaca)', color: 'var(--bad, #b91c1c)' }}
+                        onClick={() => {
+                            setResetConfirm('');
+                            setShowReset(true);
+                        }}
+                    >
+                        <RotateCcw size={14} aria-hidden="true" />
+                        <span>{t('Reset Shop Data')}</span>
+                    </button>
+                )}
+            </div>
 
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                        <button
-                            type="button"
-                            className={`btn ${resetMode === 'selective' ? 'pri' : ''}`}
-                            onClick={() => setResetMode('selective')}
-                        >
-                            {t('Selective Reset')}
-                        </button>
-                        <button
-                            type="button"
-                            className={`btn ${resetMode === 'full' ? 'pri' : ''}`}
-                            onClick={() => setResetMode('full')}
-                        >
-                            {t('Full Reset (Start from zero)')}
-                        </button>
-                    </div>
+            {/* Note 18: shadcn/ui Reset Shop Data Dialog with case-insensitive RESET & clear status feedback */}
+            <Dialog open={showReset} onOpenChange={(open) => { setShowReset(open); if (!open) setResetConfirm(''); }}>
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2 text-destructive">
+                            <RotateCcw className="h-4 w-4" />
+                            <span>{t('Reset Shop Data')} ({seller.name})</span>
+                        </DialogTitle>
+                        <DialogDescription>
+                            {t('This removes operational records for this shop only. Login accounts, wallet balance and other sellers are never affected.')}
+                        </DialogDescription>
+                    </DialogHeader>
 
-                    {resetMode === 'selective' && (
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                            {RESET_CATEGORIES.map((cat) => {
-                                const on = resetCats.includes(cat.key);
-                                return (
-                                    <label
-                                        key={cat.key}
-                                        style={{
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 6,
-                                            padding: '6px 10px',
-                                            borderRadius: 8,
-                                            border: `1px solid ${on ? 'var(--bad, #dc2626)' : 'var(--line)'}`,
-                                            background: on ? 'var(--bad-bg, rgba(220, 38, 38, 0.08))' : 'var(--card)',
-                                            fontSize: 12.5,
-                                            fontWeight: 600,
-                                            cursor: 'pointer',
-                                        }}
-                                    >
-                                        <input
-                                            type="checkbox"
-                                            checked={on}
-                                            onChange={() => toggleResetCat(cat.key)}
-                                        />
-                                        <span>{t(cat.label)}</span>
-                                    </label>
-                                );
-                            })}
+                    <form onSubmit={doReset} className="space-y-4">
+                        <div className="flex gap-2 flex-wrap">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={resetMode === 'selective' ? 'default' : 'outline'}
+                                onClick={() => setResetMode('selective')}
+                            >
+                                {t('Selective Reset')}
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={resetMode === 'full' ? 'destructive' : 'outline'}
+                                onClick={() => setResetMode('full')}
+                            >
+                                {t('Full Reset (Start from zero)')}
+                            </Button>
                         </div>
-                    )}
 
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <input
-                            className="pa-fld pa-fld-sm"
-                            placeholder={t('Type RESET to confirm')}
-                            value={resetConfirm}
-                            onChange={(e) => setResetConfirm(e.target.value)}
-                            required
-                        />
-                        <button
-                            type="submit"
-                            className="pa-btn-danger"
-                            disabled={resetBusy || resetConfirm.trim() !== 'RESET' || (resetMode === 'selective' && resetCats.length === 0)}
-                        >
-                            {resetBusy ? t('Resetting...') : t('Confirm Reset')}
-                        </button>
-                        <button type="button" className="btn" onClick={() => { setShowReset(false); setResetConfirm(''); }}>
-                            {t('Cancel')}
-                        </button>
-                    </div>
-                </form>
-            )}
+                        {resetMode === 'selective' && (
+                            <div className="space-y-2">
+                                <Label>{t('Select categories to clear')}</Label>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    {RESET_CATEGORIES.map((cat) => {
+                                        const on = resetCats.includes(cat.key);
+                                        return (
+                                            <label
+                                                key={cat.key}
+                                                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors ${
+                                                    on
+                                                        ? 'border-destructive bg-destructive/10 text-destructive'
+                                                        : 'border-border bg-card text-foreground'
+                                                }`}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={on}
+                                                    onChange={() => toggleResetCat(cat.key)}
+                                                />
+                                                <span>{t(cat.label)}</span>
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                                {!resetCatsValid && (
+                                    <p className="text-xs font-medium text-destructive">
+                                        {t('Select at least one category to continue.')}
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                            <Label htmlFor="reset-confirm-input">{t('Type RESET to confirm')}</Label>
+                            <Input
+                                id="reset-confirm-input"
+                                value={resetConfirm}
+                                onChange={(e) => setResetConfirm(e.target.value)}
+                                placeholder="RESET"
+                                autoComplete="off"
+                                required
+                            />
+                            <p className={`text-xs font-medium ${resetConfirmValid ? 'text-emerald-600' : 'text-muted-foreground'}`}>
+                                {resetConfirmValid
+                                    ? t('Confirmation matched. Click Confirm Reset to proceed.')
+                                    : t('Type the word RESET above to enable the Confirm Reset button.')}
+                            </p>
+                        </div>
+
+                        <DialogFooter>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => { setShowReset(false); setResetConfirm(''); }}
+                            >
+                                {t('Cancel')}
+                            </Button>
+                            <Button
+                                type="submit"
+                                variant="destructive"
+                                disabled={!canConfirmReset}
+                            >
+                                {resetBusy ? t('Resetting...') : t('Confirm Reset')}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Note 25: shadcn/ui Reset Seller Password Dialog */}
+            <Dialog open={showResetPwd} onOpenChange={setShowResetPwd}>
+                <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <KeyRound className="h-4 w-4 text-primary" />
+                            <span>{t('Reset Seller Password')}</span>
+                        </DialogTitle>
+                        <DialogDescription>
+                            {t('Set a new password for')} <strong>{seller.name}</strong> ({seller.email || seller.owner_name || '—'}). {t('All active sessions for this seller will be signed out immediately.')}
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <form onSubmit={doResetPassword} className="space-y-4">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="seller-new-password">{t('New password')}</Label>
+                            <div className="relative">
+                                <Input
+                                    id="seller-new-password"
+                                    type={showPwdText ? 'text' : 'password'}
+                                    value={pwdForm.data.password}
+                                    onChange={(e) => pwdForm.setData('password', e.target.value)}
+                                    placeholder={t('At least 8 characters')}
+                                    minLength={8}
+                                    required
+                                    className="pr-10"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPwdText((v) => !v)}
+                                    aria-label={showPwdText ? t('Hide password') : t('Show password')}
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                >
+                                    {showPwdText ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </button>
+                            </div>
+                            {pwdForm.errors.password && (
+                                <p className="text-xs font-medium text-destructive">{pwdForm.errors.password}</p>
+                            )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <Label htmlFor="seller-confirm-password">{t('Confirm new password')}</Label>
+                            <Input
+                                id="seller-confirm-password"
+                                type={showPwdText ? 'text' : 'password'}
+                                value={pwdForm.data.password_confirmation}
+                                onChange={(e) => pwdForm.setData('password_confirmation', e.target.value)}
+                                placeholder={t('Repeat new password')}
+                                minLength={8}
+                                required
+                            />
+                            {pwdForm.data.password_confirmation && pwdForm.data.password !== pwdForm.data.password_confirmation && (
+                                <p className="text-xs font-medium text-destructive">{t('Passwords do not match.')}</p>
+                            )}
+                        </div>
+
+                        <DialogFooter>
+                            <Button type="button" variant="outline" onClick={() => setShowResetPwd(false)}>
+                                {t('Cancel')}
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={
+                                    pwdForm.processing
+                                    || pwdForm.data.password.length < 8
+                                    || pwdForm.data.password !== pwdForm.data.password_confirmation
+                                }
+                            >
+                                {pwdForm.processing ? t('Updating...') : t('Update Password')}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             {showReject && (
                 <form onSubmit={doReject} className="pa-reject-form">
@@ -500,7 +720,7 @@ export default function SellerDetail({
                     </div>
                 </div>
 
-                <ApprovalCard seller={seller} regCredit={regCredit} />
+                <ApprovalCard seller={seller} regCredit={regCredit} claims={claims} />
 
                 <div className="pa-2col">
                     <div className="pa-card pa-card-pad">
