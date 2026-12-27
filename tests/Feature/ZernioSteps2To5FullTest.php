@@ -335,4 +335,84 @@ class ZernioSteps2To5FullTest extends TestCase
         // Zero leak to Shop B
         $this->assertDatabaseMissing('conversations', ['business_id' => $shopB->id]);
     }
+
+    public function test_message_sent_and_read_webhooks_never_mark_delivered_messages_as_failed(): void
+    {
+        [, $shopA] = $this->makeActors();
+        $secret = 'whsec_status_bug_regression_999';
+        app(SettingsService::class)->set('zernio.webhook_secret_enc', MetaGraphService::encrypt($secret));
+
+        $conn = ChannelConnection::create([
+            'business_id' => $shopA->id,
+            'channel' => ZernioService::CHANNEL,
+            'external_id' => 'tt_status_acc_1',
+            'display_name' => 'AMIRA FABRICS',
+            'status' => 'connected',
+            'meta' => ['platform' => 'tiktok', 'username' => 'amira.fabrics4'],
+        ]);
+
+        $conv = Conversation::create([
+            'business_id' => $shopA->id,
+            'channel' => 'tiktok',
+            'channel_connection_id' => $conn->id,
+            'external_id' => 'tt_user_1',
+            'customer_name' => 'Sitara',
+        ]);
+
+        $outMsg = ChatMessage::create([
+            'business_id' => $shopA->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'out',
+            'sender' => 'ai',
+            'body' => 'স্বাগতম!',
+            'status' => 'sent',
+            'external_id' => 'zout_msg_777',
+            'meta' => ['send_status' => 'delivered_to_zernio', 'transport' => 'zernio'],
+        ]);
+
+        $fire = function (string $event, string $evId, array $extra = []) use ($secret) {
+            $payload = json_encode(array_merge([
+                'event' => $event,
+                'id' => $evId,
+                'account' => ['accountId' => 'tt_status_acc_1', 'platform' => 'tiktok'],
+                'message' => ['id' => 'zout_msg_777'],
+            ], $extra));
+            $this->call('POST', '/api/webhooks/zernio', [], [], [], [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_ZERNIO_SIGNATURE' => hash_hmac('sha256', $payload, $secret),
+            ], $payload)->assertOk();
+        };
+
+        // 1. message.sent MUST NOT mark failed
+        $fire('message.sent', 'evt_s_1');
+        $outMsg->refresh();
+        $this->assertSame('sent', $outMsg->delivery_status);
+        $this->assertSame('sent', $outMsg->meta['send_status'] ?? null);
+        $this->assertArrayNotHasKey('send_error', $outMsg->meta ?? []);
+
+        // 2. message.delivered marks delivered
+        $fire('message.delivered', 'evt_s_2');
+        $outMsg->refresh();
+        $this->assertSame('delivered', $outMsg->delivery_status);
+        $this->assertSame('delivered', $outMsg->meta['send_status'] ?? null);
+
+        // 3. message.read marks read & stays delivered (NEVER failed!)
+        $fire('message.read', 'evt_s_3');
+        $outMsg->refresh();
+        $this->assertSame('read', $outMsg->delivery_status);
+        $this->assertSame('delivered', $outMsg->meta['send_status'] ?? null);
+        $this->assertArrayNotHasKey('send_error', $outMsg->meta ?? []);
+
+        // 4. Out-of-order late message.sent does NOT downgrade read
+        $fire('message.sent', 'evt_s_4');
+        $outMsg->refresh();
+        $this->assertSame('read', $outMsg->delivery_status);
+
+        // 5. Only actual message.failed marks failed with TikTok channel name
+        $fire('message.failed', 'evt_s_5', ['error' => ['code' => '400', 'message' => 'Window expired']]);
+        $outMsg->refresh();
+        $this->assertSame('failed', $outMsg->delivery_status);
+        $this->assertSame('failed', $outMsg->meta['send_status'] ?? null);
+        $this->assertStringContainsString('Window expired', (string) ($outMsg->meta['send_error'] ?? ''));
+    }
 }

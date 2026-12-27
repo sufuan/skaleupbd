@@ -311,25 +311,44 @@ class ZernioWebhookProcessor
         }
 
         $meta = (array) ($chatMessage->meta ?? []);
-        if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
-            $chatMessage->delivery_status = $status;
-        }
-        $meta['delivery_status'] = $status;
+        $rank = ['sent' => 1, 'delivered' => 2, 'read' => 3];
+        $curDelivery = strtolower((string) ($chatMessage->delivery_status ?? ($meta['delivery_status'] ?? '')));
 
-        if ($status === 'delivered') {
-            $meta['send_status'] = 'delivered';
-            $meta['delivered_at'] = (string) ($payload['statusAt'] ?? now()->toIso8601String());
-            unset($meta['send_error']);
-        } else {
+        if ($status === 'failed') {
+            if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+                $chatMessage->delivery_status = 'failed';
+            }
+            $meta['delivery_status'] = 'failed';
             $err = (array) ($payload['error'] ?? []);
             $parts = array_filter([
                 isset($err['code']) ? (string) $err['code'] : '',
                 isset($err['title']) ? (string) $err['title'] : '',
                 isset($err['message']) ? (string) $err['message'] : '',
             ]);
-            $errorText = $parts !== [] ? implode(' — ', $parts) : 'Delivery failed on Messenger';
+            $chName = match ($this->channel($payload)) {
+                'tiktok' => 'TikTok',
+                'instagram' => 'Instagram',
+                'whatsapp' => 'WhatsApp',
+                default => 'Messenger',
+            };
+            $errorText = $parts !== [] ? implode(' - ', $parts) : "Delivery failed on {$chName}";
             $meta['send_status'] = 'failed';
             $meta['send_error'] = substr($errorText, 0, 240);
+        } else {
+            // Monotonic progression: sent -> delivered -> read (never downgrade read/delivered to sent,
+            // and NEVER mark sent/delivered/read as failed!).
+            $effectiveStatus = (($rank[$status] ?? 0) >= ($rank[$curDelivery] ?? 0)) ? $status : $curDelivery;
+            if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+                $chatMessage->delivery_status = $effectiveStatus;
+            }
+            $meta['delivery_status'] = $effectiveStatus;
+            $meta['send_status'] = $effectiveStatus === 'sent' ? 'sent' : 'delivered';
+            if ($status === 'delivered') {
+                $meta['delivered_at'] = (string) ($payload['statusAt'] ?? now()->toIso8601String());
+            } elseif ($status === 'read') {
+                $meta['read_at'] = (string) ($payload['statusAt'] ?? now()->toIso8601String());
+            }
+            unset($meta['send_error']);
         }
 
         $chatMessage->meta = $meta;
