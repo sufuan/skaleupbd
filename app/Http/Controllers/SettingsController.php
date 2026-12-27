@@ -55,7 +55,7 @@ class SettingsController extends Controller
         $activeChannelConns = $biz > 0
             ? \App\Models\ChannelConnection::where('business_id', $biz)
                 ->where('status', '!=', 'disconnected')
-                ->get(['channel', 'status', 'token_enc'])
+                ->get(['channel', 'status', 'token_enc', 'meta'])
             : collect();
         $ownRow = fn (string $ch) => $activeChannelConns->contains(
             fn ($c) => $c->channel === $ch && $c->token_enc !== null
@@ -68,8 +68,14 @@ class SettingsController extends Controller
         $waDirectOn = $waAccLatest !== null && $waAccLatest->status === 'connected';
         $fbZernioOn = $activeChannelConns->contains(
             fn ($c) => $c->channel === \App\Services\ZernioService::CHANNEL
+                && strtolower((string) (($c->meta ?? [])['platform'] ?? 'facebook')) !== 'tiktok'
+                && strtolower((string) (($c->meta ?? [])['platform'] ?? 'facebook')) !== 'instagram'
         );
-        $tiktokOn = $activeChannelConns->contains(fn ($c) => $c->channel === 'tiktok');
+        $tiktokOn = $activeChannelConns->contains(
+            fn ($c) => $c->channel === 'tiktok'
+                || ($c->channel === \App\Services\ZernioService::CHANNEL
+                    && strtolower((string) (($c->meta ?? [])['platform'] ?? '')) === 'tiktok')
+        );
         $fbOn = $ownRow('facebook') || $legacyOn('facebook') || $fbZernioOn;
         $waOn = $ownRow('whatsapp') || $legacyOn('whatsapp') || $waDirectOn;
         $igOn = $ownRow('instagram') || $legacyOn('instagram');

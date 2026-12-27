@@ -219,6 +219,8 @@ class RouteRegistry
         'platform.settings.aiIntegration.testMessage' => ['platform', 'settings', 'edit'],
         'platform.settings.zernio.status' => ['platform', 'settings', 'view'],
         'platform.settings.zernio.accounts' => ['platform', 'settings', 'view'],
+        'platform.settings.zernio.webhookStatus' => ['platform', 'settings', 'view'],
+        'platform.settings.zernio.webhookFix' => ['platform', 'settings', 'edit'],
         'platform.settings.zernio' => ['platform', 'settings', 'edit'],
         'platform.settings.zernio.mapping' => ['platform', 'settings', 'edit'],
         'platform.settings.zernio.unmap' => ['platform', 'settings', 'delete'],

@@ -29,10 +29,12 @@ class ZernioDisconnectService
 
     /**
      * Seller explicitly clicks Disconnect for their own shop.
+     * Optional $platform ('facebook', 'tiktok', 'instagram') ensures disconnecting
+     * one channel never accidentally disconnects another channel on the same shop.
      *
      * @return array{ok: bool, count: int, delete_after_at: ?string}
      */
-    public function disconnectBySeller(int $businessId, ?int $connectionId = null, ?int $actorId = null): array
+    public function disconnectBySeller(int $businessId, ?int $connectionId = null, ?int $actorId = null, ?string $platform = null): array
     {
         $query = ChannelConnection::where('business_id', $businessId)
             ->where('channel', ZernioService::CHANNEL);
@@ -42,6 +44,17 @@ class ZernioDisconnectService
         }
 
         $connections = $query->get();
+        if ($connectionId === null && $platform !== null && trim($platform) !== '') {
+            $wanted = strtolower(trim($platform));
+            $connections = $connections->filter(function (ChannelConnection $c) use ($wanted) {
+                $p = strtolower((string) (($c->meta ?? [])['platform'] ?? 'facebook'));
+                if ($wanted === 'facebook') {
+                    return ! in_array($p, ['tiktok', 'instagram'], true);
+                }
+
+                return $p === $wanted;
+            })->values();
+        }
         if ($connections->isEmpty()) {
             return ['ok' => false, 'count' => 0, 'delete_after_at' => null];
         }

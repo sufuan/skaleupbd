@@ -34,28 +34,47 @@ class TikTokChannelController extends Controller
         abort_unless((bool) $request->user()?->is_platform_admin, 403);
         $data = $request->validate(['tiktok_enabled' => ['required', 'boolean']]);
 
-        if (SchemaGuard::hasTable('seller_settings') && SchemaGuard::hasColumn('seller_settings', 'tiktok_enabled')) {
-            $prev = (bool) (SellerSetting::where('business_id', $business->id)->value('tiktok_enabled') ?? false);
-            SellerSetting::updateOrCreate(
-                ['business_id' => $business->id],
-                ['tiktok_enabled' => (bool) $data['tiktok_enabled']]
-            );
-            $this->audit->record(
-                action: 'tiktok_enabled_changed',
-                actor: $request->user(),
-                businessId: (int) $business->id,
-                targetType: 'seller_setting',
-                targetId: (int) $business->id,
-                from: $prev ? 'enabled' : 'disabled',
-                to: $data['tiktok_enabled'] ? 'enabled' : 'disabled',
-            );
+        if (! SchemaGuard::hasTable('seller_settings') || ! SchemaGuard::hasColumn('seller_settings', 'tiktok_enabled')) {
+            $err = 'Pending migrations required before changing TikTok access. Run php artisan migrate.';
+            if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                return response()->json(['ok' => false, 'error' => $err], 503);
+            }
+
+            return back()->with('error', $err);
         }
+
+        $next = (bool) $data['tiktok_enabled'];
+        $prev = (bool) (SellerSetting::where('business_id', $business->id)->value('tiktok_enabled') ?? false);
+        $setting = SellerSetting::updateOrCreate(
+            ['business_id' => $business->id],
+            ['tiktok_enabled' => $next]
+        );
+        $saved = (bool) ($setting->fresh()?->tiktok_enabled ?? $next);
+
+        $this->audit->record(
+            action: 'tiktok_enabled_changed',
+            actor: $request->user(),
+            businessId: (int) $business->id,
+            targetType: 'seller_setting',
+            targetId: (int) $business->id,
+            from: $prev ? 'enabled' : 'disabled',
+            to: $saved ? 'enabled' : 'disabled',
+        );
+
+        $message = $saved
+            ? __('TikTok enabled for :shop', ['shop' => $business->name])
+            : __('TikTok disabled for :shop', ['shop' => $business->name]);
 
         if ($request->expectsJson() && ! $request->header('X-Inertia')) {
-            return response()->json(['ok' => true, 'tiktok_enabled' => (bool) $data['tiktok_enabled']]);
+            return response()->json([
+                'ok' => true,
+                'business_id' => (int) $business->id,
+                'tiktok_enabled' => $saved,
+                'message' => $message,
+            ]);
         }
 
-        return back()->with('success', __('TikTok setting updated.'));
+        return back()->with('success', $message);
     }
 
     /** Seller: update TikTok comment auto-reply preferences. */

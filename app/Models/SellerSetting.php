@@ -33,6 +33,9 @@ class SellerSetting extends Model
     protected $casts = [
         'business_id' => 'integer',
         'zernio_connect_enabled' => 'boolean',
+        'tiktok_enabled' => 'boolean',
+        'tiktok_comment_auto_reply' => 'boolean',
+        'tiktok_public_reply_allow_price' => 'boolean',
         'whatsapp_direct_enabled' => 'boolean',
         'whatsapp_order_updates_enabled' => 'boolean',
         'shadow_generate_replies' => 'boolean',

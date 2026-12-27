@@ -168,7 +168,12 @@ class ZernioConnectService
         $platform = strtolower(trim($platform)) === 'tiktok' ? 'tiktok' : 'facebook';
         $channelLabel = $platform === 'tiktok' ? 'TikTok' : 'Facebook Page Messenger';
 
-        if (! $this->isEnabledForBusiness($businessId)) {
+        $tiktokAllowed = $platform === 'tiktok'
+            && SchemaGuard::hasTable('seller_settings')
+            && SchemaGuard::hasColumn('seller_settings', 'tiktok_enabled')
+            && (bool) (SellerSetting::forBusiness($businessId)->value('tiktok_enabled') ?? false);
+
+        if (! $this->isEnabledForBusiness($businessId) && ! $tiktokAllowed) {
             return [
                 'ok' => false,
                 'auth_url' => null,
@@ -243,10 +248,14 @@ class ZernioConnectService
         // 1. Ensure 1 seller = 1 Zernio profile (idempotent).
         $profileRes = $this->profiles->ensureProfileForBusiness($businessId);
         if (! $profileRes['ok'] || ! $profileRes['profile_id']) {
+            $safeErr = $profileRes['error']
+                ? trim((string) preg_replace('/zernio/i', $channelLabel, (string) $profileRes['error']))
+                : "Could not prepare {$channelLabel} connection profile.";
+
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => $profileRes['error'] ?? "Could not prepare {$channelLabel} connection profile.",
+                'error' => $safeErr,
                 'error_code' => $profileRes['error_code'] ?? 'profile_error',
                 'status' => 502,
             ];
@@ -290,10 +299,14 @@ class ZernioConnectService
         }
 
         if (! $res['ok']) {
+            $safeErr = $res['error']
+                ? trim((string) preg_replace('/zernio/i', $channelLabel, (string) $res['error']))
+                : "Could not get {$channelLabel} connect link.";
+
             return [
                 'ok' => false,
                 'auth_url' => null,
-                'error' => $res['error'] ?? "Could not get {$channelLabel} connect link.",
+                'error' => $safeErr,
                 'error_code' => $res['error_code'] ?? 'connect_failed',
                 'status' => $res['status'] === 402 ? 503 : 502,
             ];
@@ -398,11 +411,11 @@ class ZernioConnectService
             ];
         }
 
-        // Prevent hijacking an account already linked to another business.
+        // Prevent hijacking an account actively linked to another business (disconnected rows can be cleanly re-linked).
         $existingOwner = ChannelConnection::where('channel', ZernioService::CHANNEL)
             ->where('external_id', $accountId)
             ->first();
-        if ($existingOwner && (int) $existingOwner->business_id !== $authenticatedBusinessId) {
+        if ($existingOwner && $existingOwner->status !== 'disconnected' && (int) $existingOwner->business_id !== $authenticatedBusinessId) {
             return [
                 'ok' => false,
                 'connection' => null,

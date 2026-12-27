@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, router } from '@inertiajs/react';
 import { t } from '@/lib/i18n';
 import { confirmDialog } from '@/lib/confirm';
@@ -14,6 +14,10 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
     const [err, setErr] = useState('');
     const [autoReply, setAutoReply] = useState(Boolean(tiktok?.comment_auto_reply));
 
+    useEffect(() => {
+        setAutoReply(Boolean(tiktok?.comment_auto_reply));
+    }, [tiktok?.comment_auto_reply]);
+
     if (!tiktok || (!tiktok.enabled && !tiktok.connection && !tiktok.connect_enabled)) {
         return null;
     }
@@ -23,7 +27,7 @@ export default function TikTokChannelCard({ tiktok = null, readOnly = false }) {
     const isExpiringSoon = Boolean(conn?.is_expiring_soon);
     const isConnected = Boolean(conn?.is_connected) && !isExpired;
     const needsReconnect = Boolean(conn?.needs_reconnect) || isExpired;
-    const connectEnabled = Boolean(tiktok?.connect_enabled);
+    const connectEnabled = Boolean(tiktok?.connect_enabled || tiktok?.enabled);
     const blocked = Boolean(tiktok?.billing_blocked) || (Boolean(tiktok?.cap_reached) && !isConnected);
 
     const startConnect = async () => {

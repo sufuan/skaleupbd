@@ -181,7 +181,7 @@ class ZernioConnectController extends Controller
             }
         }
 
-        $res = $this->disconnect->disconnectBySeller($biz, $connId, (int) $request->user()->id);
+        $res = $this->disconnect->disconnectBySeller($biz, $connId, (int) $request->user()->id, $connId === null ? 'facebook' : null);
         if (! $res['ok']) {
             if ($request->expectsJson() && ! $request->header('X-Inertia')) {
                 return response()->json(['ok' => false, 'error' => 'No connected Facebook Page found.'], 404);

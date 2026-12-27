@@ -87,6 +87,12 @@ class ZernioClient
     }
 
     /** @return array{ok: bool, status: int, data: array<string, mixed>, error: ?string, error_code: ?string, retryable: bool} */
+    public function put(string $path, array $body = [], ?string $idempotencyKey = null, bool $v2 = false): array
+    {
+        return $this->request('PUT', $path, [], $body, $idempotencyKey, $v2);
+    }
+
+    /** @return array{ok: bool, status: int, data: array<string, mixed>, error: ?string, error_code: ?string, retryable: bool} */
     public function delete(string $path, array $query = [], ?string $idempotencyKey = null, bool $v2 = false): array
     {
         return $this->request('DELETE', $path, $query, null, $idempotencyKey, $v2);
@@ -209,6 +215,7 @@ class ZernioClient
                 $res = match ($method) {
                     'GET' => $pending->get($url, $query),
                     'POST' => $pending->post($url, $body ?? []),
+                    'PUT' => $pending->put($url, $body ?? []),
                     'DELETE' => $query !== [] ? $pending->delete($url.'?'.http_build_query($query)) : $pending->delete($url),
                     default => throw new \InvalidArgumentException("Unsupported Zernio HTTP method: {$method}"),
                 };

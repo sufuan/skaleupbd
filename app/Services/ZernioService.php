@@ -289,6 +289,7 @@ class ZernioService
             'webhook_url' => url('/api/webhooks/zernio'),
             'api_key_set' => $key !== null,
             'api_key_last4' => $key ? substr($key, -4) : null,
+            'api_key_label' => (string) $this->settings->get('zernio.api_key_label', ''),
             'webhook_secret_set' => $secret !== null,
             'webhook_secret_last4' => $secret ? substr($secret, -4) : null,
             'webhook_last_received_at' => $webhookLastAt instanceof \Carbon\CarbonInterface ? $webhookLastAt->toIso8601String() : ($webhookLastAt ? (string) $webhookLastAt : null),

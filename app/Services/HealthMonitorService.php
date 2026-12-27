@@ -344,6 +344,8 @@ class HealthMonitorService
             $this->flag('WARN', 'ai_messaging', 'WHATSAPP_TOKEN_ISSUE', "{$waBad} WhatsApp account(s) have invalid/expired tokens.", $waBad);
         }
 
+        $zernioWebhook = $this->checkZernioWebhookHealth();
+
         return [
             'scheduler_heartbeat' => $heartbeat,
             'scheduler_heartbeat_age_min' => $heartbeatAgeMin,
@@ -354,7 +356,86 @@ class HealthMonitorService
             'sla_breached_handoffs' => $slaBreached,
             'channel_errors' => $chErrors,
             'whatsapp_token_issues' => $waBad,
+            'zernio_webhook' => $zernioWebhook,
         ];
+    }
+
+    /**
+     * Step 4: Verify live Zernio production webhook health when Zernio is configured.
+     * Never leaks API keys or webhook secrets.
+     *
+     * @return array<string, mixed>
+     */
+    private function checkZernioWebhookHealth(): array
+    {
+        try {
+            $zernioSvc = app(\App\Services\ZernioService::class);
+            if ($zernioSvc->apiKey() === null) {
+                return ['configured' => false, 'healthy' => true, 'skipped' => 'api_key_not_set'];
+            }
+
+            $activeZernioCount = Schema::hasTable('channel_connections')
+                ? DB::table('channel_connections')
+                    ->where('channel', \App\Services\ZernioService::CHANNEL)
+                    ->where('status', '!=', 'disconnected')
+                    ->count()
+                : 0;
+
+            $wh = app(\App\Services\Zernio\ZernioWebhookManagerService::class)->status();
+            $status = (int) ($wh['status'] ?? 0);
+            $last = is_array($wh['last_delivery'] ?? null) ? $wh['last_delivery'] : null;
+            $staleCount = count((array) ($wh['stale_webhooks'] ?? []));
+            $issues = array_values((array) ($wh['issues'] ?? []));
+
+            if (! ($wh['ok'] ?? false)) {
+                if ($status === 401) {
+                    $this->flag('CRITICAL', 'ai_messaging', 'ZERNIO_API_KEY_INVALID', 'Zernio API key rejected (HTTP 401). Replace key in Settings -> Meta App Webhook & Channels.', 1);
+                } elseif (! empty($wh['permission_error'])) {
+                    $sev = $activeZernioCount > 0 ? 'CRITICAL' : 'WARN';
+                    $this->flag($sev, 'ai_messaging', 'ZERNIO_WEBHOOK_KEY_SCOPED', 'Zernio API key is profile-scoped (HTTP 403) and cannot manage production webhooks. Switch to an Account-wide Read & Write key.', 1);
+                } else {
+                    $this->flag('WARN', 'ai_messaging', 'ZERNIO_WEBHOOK_API_ERROR', (string) ($wh['error'] ?? "Zernio webhook API check failed (HTTP {$status})."), 1);
+                }
+            } elseif (! ($wh['healthy'] ?? false)) {
+                $matched = $wh['webhook'] ?? null;
+                $lastFailed = $last !== null && strtolower((string) ($last['status'] ?? '')) === 'failed';
+
+                if ($matched === null || empty($matched['is_active'])) {
+                    $sev = $activeZernioCount > 0 ? 'CRITICAL' : 'WARN';
+                    $this->flag($sev, 'ai_messaging', 'ZERNIO_WEBHOOK_MISSING_OR_INACTIVE', 'Production Zernio webhook is missing or inactive for '.($wh['expected_url'] ?? 'production').'. Click Fix Webhook Now in Admin Settings.', 1);
+                }
+                if ($lastFailed) {
+                    $code = $last['status_code'] ?? 'unknown';
+                    $when = $last['created_at'] ?? '';
+                    $sev = $activeZernioCount > 0 ? 'CRITICAL' : 'WARN';
+                    $this->flag($sev, 'ai_messaging', 'ZERNIO_WEBHOOK_DELIVERY_FAILED', "Last Zernio webhook delivery failed (HTTP {$code}".($when ? " at {$when}" : '').').', 1);
+                }
+                if ($matched !== null && ! empty($matched['is_active']) && ! $lastFailed) {
+                    $this->flag('WARN', 'ai_messaging', 'ZERNIO_WEBHOOK_MISCONFIGURED', implode(' ', $issues), max(1, count($issues)));
+                }
+            }
+
+            return [
+                'configured' => true,
+                'ok' => (bool) ($wh['ok'] ?? false),
+                'healthy' => (bool) ($wh['healthy'] ?? false),
+                'http_status' => $status,
+                'permission_error' => (bool) ($wh['permission_error'] ?? false),
+                'expected_url' => (string) ($wh['expected_url'] ?? ''),
+                'webhook_active' => (bool) ($wh['webhook']['is_active'] ?? false),
+                'secret_synced' => (bool) ($wh['webhook']['secret_synced'] ?? false),
+                'stale_webhooks' => $staleCount,
+                'last_delivery_status' => $last['status'] ?? null,
+                'last_delivery_code' => $last['status_code'] ?? null,
+                'last_delivery_at' => $last['created_at'] ?? null,
+                'active_linked_accounts' => $activeZernioCount,
+                'issues' => $issues,
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('HealthMonitor Zernio webhook check failed: '.$e->getMessage());
+
+            return ['configured' => true, 'ok' => false, 'healthy' => false, 'error' => 'exception'];
+        }
     }
 
     private function checkCommsAndPbx(): array

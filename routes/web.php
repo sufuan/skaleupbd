@@ -734,6 +734,8 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     // Zernio transport (platform admin only): encrypted key/secret + account-to-shop mapping.
     Route::get('/admin/settings/zernio/status', [\App\Http\Controllers\ZernioSettingsController::class, 'status'])->middleware('throttle:30,1')->name('platform.settings.zernio.status');
     Route::get('/admin/settings/zernio/accounts', [\App\Http\Controllers\ZernioSettingsController::class, 'accounts'])->middleware('throttle:30,1')->name('platform.settings.zernio.accounts');
+    Route::get('/admin/settings/zernio/webhook-status', [\App\Http\Controllers\ZernioSettingsController::class, 'webhookStatus'])->middleware('throttle:30,1')->name('platform.settings.zernio.webhookStatus');
+    Route::post('/admin/settings/zernio/webhook-fix', [\App\Http\Controllers\ZernioSettingsController::class, 'fixWebhook'])->middleware('throttle:20,1')->name('platform.settings.zernio.webhookFix');
     Route::post('/admin/settings/zernio', [\App\Http\Controllers\ZernioSettingsController::class, 'save'])->middleware('throttle:30,1')->name('platform.settings.zernio');
     Route::post('/admin/settings/zernio/mapping', [\App\Http\Controllers\ZernioSettingsController::class, 'mapping'])->middleware('throttle:30,1')->name('platform.settings.zernio.mapping');
     Route::delete('/admin/settings/zernio/mapping/{connection}', [\App\Http\Controllers\ZernioSettingsController::class, 'unmap'])->middleware('throttle:30,1')->name('platform.settings.zernio.unmap');

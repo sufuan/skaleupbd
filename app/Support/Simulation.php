@@ -31,7 +31,7 @@ class Simulation
         $pages = ['admin' => [], 'seller' => []];
         $skip = ['api/', 'login', 'logout', 'register', 'forgot-password', 'reset-password',
             'verify-email', 'confirm-password', 'two-factor', 'sanctum', 'storage',
-            'simulation/', 'webhooks', 'download', 'export', 'print', 'poll'];
+            'simulation/', 'webhooks', 'download', 'export', 'print', 'poll', 'zernio'];
         // Exact non-page endpoints (JSON, files, actions, health).
         $skipExact = ['up', 'report', 'sidebar-counts', 'call-center/incoming/pending',
             'call-center/phone-config', 'call-center/recent', 'marketing/growth/summary',
