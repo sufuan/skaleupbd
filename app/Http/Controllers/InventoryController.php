@@ -93,6 +93,7 @@ class InventoryController extends Controller
             'gallery' => $p->gallery ?? [],
             'category_id' => $p->category_id,
             'brand_id' => $p->brand_id,
+            'supplier_id' => $p->supplier_id,
             'weight' => $p->weight,
             'weight_unit' => $p->weight_unit,
             'short_description' => $p->short_description,
@@ -284,6 +285,7 @@ class InventoryController extends Controller
             'variants' => $variants,
             'categories' => $categories,
             'brands' => $brands,
+            'suppliers' => \App\Models\Supplier::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'phone']),
             // Full catalogue (id/name/sku) for the Edit form's combo
             // components picker - the paginated table rows are not all
             // products, and the picker must offer every one of them.
@@ -304,6 +306,7 @@ class InventoryController extends Controller
         return Inertia::render('Inventory/AddProduct', [
             'categories' => ProductCategory::where('business_id', $biz)->orderBy('name')->get(),
             'brands' => ProductBrand::where('business_id', $biz)->orderBy('name')->get(),
+            'suppliers' => \App\Models\Supplier::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'phone']),
             'allProducts' => Product::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'sku'])
                 ->map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'sku' => $p->sku, 'has_variants' => in_array($p->id, $variantProductIds, true)]),
             // The shop IN SCOPE, not the signed-in user: in view-as the
@@ -338,6 +341,7 @@ class InventoryController extends Controller
             // leaving a dangling reference that renders blank.
             'category_id' => ['nullable', 'integer', Rule::exists('product_categories', 'id')->where('business_id', $biz)],
             'brand_id' => ['nullable', 'integer', Rule::exists('product_brands', 'id')->where('business_id', $biz)],
+            'supplier_id' => ['nullable', 'integer', Rule::exists('suppliers', 'id')->where('business_id', $biz)],
             'weight' => ['nullable', 'numeric', 'min:0'],
             'weight_unit' => ['nullable', 'string', 'in:kg,g'],
             'short_description' => ['nullable', 'string'],
@@ -582,6 +586,23 @@ class InventoryController extends Controller
                         'component_product_id' => (int) $c['product_id'], 'qty' => max(1, (int) ($c['qty'] ?? 1))]);
                 }
             }
+        }
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => __('Product created'),
+                'product' => [
+                    'id' => $product->id,
+                    'name' => $product->name,
+                    'sku' => $product->sku,
+                    'price' => (float) $product->price,
+                    'cost' => (float) $product->cost,
+                    'stock' => $product->available(),
+                    'alert_qty' => (int) $product->alert_qty,
+                    'supplier_id' => $product->supplier_id,
+                    'image' => $product->imageUrl(),
+                ],
+            ], 201);
         }
 
         return redirect()->route('inventory.products')->with('success', __('Product created'));
@@ -1321,10 +1342,14 @@ class InventoryController extends Controller
         // inline add pressed again - any case, stray spaces - made twins
         // the seller then had to guess between.
         $data['name'] = trim($data['name']);
-        $exists = ProductCategory::where('business_id', $this->biz($request))
-            ->whereRaw('LOWER(name) = ?', [mb_strtolower($data['name'])])->exists();
-        if (! $exists) {
-            ProductCategory::create(['business_id' => $this->biz($request)] + $data);
+        $cat = ProductCategory::where('business_id', $this->biz($request))
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($data['name'])])->first();
+        if (! $cat) {
+            $cat = ProductCategory::create(['business_id' => $this->biz($request)] + $data);
+        }
+
+        if ($request->wantsJson()) {
+            return response()->json(['category' => ['id' => $cat->id, 'name' => $cat->name]], 201);
         }
 
         return back()->with('success', __('Category created'));
@@ -1344,10 +1369,14 @@ class InventoryController extends Controller
     {
         $data = $request->validate(['name' => ['required', 'string', 'max:120']]);
         $data['name'] = trim($data['name']);
-        $exists = ProductBrand::where('business_id', $this->biz($request))
-            ->whereRaw('LOWER(name) = ?', [mb_strtolower($data['name'])])->exists();
-        if (! $exists) {
-            ProductBrand::create(['business_id' => $this->biz($request)] + $data);
+        $brand = ProductBrand::where('business_id', $this->biz($request))
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($data['name'])])->first();
+        if (! $brand) {
+            $brand = ProductBrand::create(['business_id' => $this->biz($request)] + $data);
+        }
+
+        if ($request->wantsJson()) {
+            return response()->json(['brand' => ['id' => $brand->id, 'name' => $brand->name]], 201);
         }
 
         return back()->with('success', __('Brand created'));

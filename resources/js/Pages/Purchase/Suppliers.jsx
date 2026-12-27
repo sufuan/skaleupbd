@@ -12,6 +12,13 @@ import { PageHead, PayModal, fmt, fmtDate } from './shared';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 
+function isValidBdPhone(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return true;
+    const norm = trimmed.replace(/[\s\-()]/g, '').replace(/^\+?880/, '0');
+    return /^01[3-9]\d{8}$/.test(norm);
+}
+
 function SupplierFormModal({ supplier, onClose }) {
     const form = useForm({
         name: supplier?.name || '',
@@ -21,8 +28,10 @@ function SupplierFormModal({ supplier, onClose }) {
         terms_days: supplier?.terms_days ?? 30,
         note: supplier?.note || '',
     });
+    const phoneInvalid = form.data.phone.trim() !== '' && !isValidBdPhone(form.data.phone);
     const submit = (e) => {
         e.preventDefault();
+        if (phoneInvalid) return;
         if (supplier) form.patch(`/suppliers/${supplier.id}`, { onSuccess: onClose });
         else form.post('/suppliers', { onSuccess: onClose });
     };
@@ -41,11 +50,24 @@ function SupplierFormModal({ supplier, onClose }) {
                         <div className="inv-field">
                             <label className="inv-label">{t('Name')} *</label>
                             <input className="sn-input" value={form.data.name} onChange={(e) => form.setData('name', e.target.value)} required />
+                            {form.errors.name && <div className="text-xs font-semibold" style={{ color: '#dc2626' }}>{form.errors.name}</div>}
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div className="inv-field">
                                 <label className="inv-label">{t('Phone')}</label>
-                                <input className="sn-input" value={form.data.phone} onChange={(e) => form.setData('phone', e.target.value)} />
+                                <input
+                                    className="sn-input sn-mono"
+                                    placeholder="017XXXXXXXX"
+                                    style={phoneInvalid ? { borderColor: '#dc2626', background: '#fef2f2' } : undefined}
+                                    value={form.data.phone}
+                                    onChange={(e) => form.setData('phone', e.target.value)}
+                                />
+                                {phoneInvalid && (
+                                    <div className="text-xs font-semibold" role="alert" style={{ color: '#dc2626' }}>
+                                        {t('Enter a valid 11-digit Bangladesh mobile number (e.g. 017XXXXXXXX).')}
+                                    </div>
+                                )}
+                                {form.errors.phone && <div className="text-xs font-semibold" style={{ color: '#dc2626' }}>{form.errors.phone}</div>}
                             </div>
                             <div className="inv-field">
                                 <label className="inv-label">{t('Terms (days)')}</label>
@@ -55,6 +77,7 @@ function SupplierFormModal({ supplier, onClose }) {
                         <div className="inv-field">
                             <label className="inv-label">{t('Email')}</label>
                             <input className="sn-input" type="email" value={form.data.email} onChange={(e) => form.setData('email', e.target.value)} />
+                            {form.errors.email && <div className="text-xs font-semibold" style={{ color: '#dc2626' }}>{form.errors.email}</div>}
                         </div>
                         <div className="inv-field">
                             <label className="inv-label">{t('Address')}</label>
@@ -67,7 +90,7 @@ function SupplierFormModal({ supplier, onClose }) {
                     </div>
                     <div className="sn-modal-foot">
                         <button type="button" className="sn-btn" onClick={onClose}>{t('Cancel')}</button>
-                        <button type="submit" className="sn-btn sn-btn-pri" disabled={form.processing}>{t('Save')}</button>
+                        <button type="submit" className="sn-btn sn-btn-pri" disabled={form.processing || phoneInvalid || !form.data.name.trim()}>{t('Save')}</button>
                     </div>
                 </form>
             </div>

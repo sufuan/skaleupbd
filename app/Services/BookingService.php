@@ -25,16 +25,16 @@ class BookingService
             return ['ok' => false, 'error' => 'This order is archived - unarchive it before sending it to a courier'];
         }
         // Idempotent refusal, said plainly: an order that already left
-        // (or already carries a booking/CN while still Processing) is
+        // (or already carries a booking/CN while still Ready to Ship / Processing) is
         // never booked a second time, however stale the page that
         // asked. The atomic claim below still settles true overlaps.
-        if ($order->status !== 'Processing' || $order->tracking_id || $order->consignment_id || $order->booking_status === 'booked') {
+        if (! in_array($order->status, ['Ready to Ship', 'Processing'], true) || $order->tracking_id || $order->consignment_id || $order->booking_status === 'booked') {
             if ($order->tracking_id || $order->consignment_id || $order->booking_status === 'booked'
                 || in_array($order->status, ['Shipped', 'Delivered', 'Returned'], true)) {
                 return ['ok' => false, 'error' => 'This order has already been sent to a courier (status: ' . $order->status . ') - it cannot be sent again'];
             }
 
-            return ['ok' => false, 'error' => 'Only Processing orders can be sent to a courier'];
+            return ['ok' => false, 'error' => 'Only Processing or Ready to Ship orders can be sent to a courier'];
         }
         // Atomic claim: courier APIs can take ~60s, and a second overlapping
         // send (double click, two tabs, bulk + single) used to pass the
@@ -44,7 +44,7 @@ class BookingService
         // the winner talks to the courier. Failure paths below release the
         // claim by writing 'failed'/'booked' as before.
         $claimed = Order::where('id', $order->id)
-            ->where('status', 'Processing')
+            ->whereIn('status', ['Ready to Ship', 'Processing'])
             ->whereNull('tracking_id')->whereNull('consignment_id')
             ->where(fn ($q) => $q->whereNull('booking_status')
                 ->orWhereIn('booking_status', ['queued', 'failed', 'retrying', 'fallback', 'cancelled']))
@@ -171,7 +171,7 @@ class BookingService
     /** Change courier before pickup: clears the pickup store and any tracking (§10.7b). */
     public function changeCourier(Order $order, int $methodId, User $actor): array
     {
-        if ($order->status !== 'Processing') {
+        if (! in_array($order->status, ['Ready to Ship', 'Processing'], true)) {
             return ['ok' => false, 'error' => 'The courier can only be changed before the parcel is shipped'];
         }
         $method = CourierMethod::where('business_id', $order->business_id)->where('is_active', true)->find($methodId);
@@ -204,7 +204,7 @@ class BookingService
         if (! $order->courier_method_id || (! $order->tracking_id && ! $order->consignment_id)) {
             return ['ok' => false, 'error' => 'This order has no courier booking to cancel'];
         }
-        if (! in_array($order->status, ['Processing', 'Shipped'], true)) {
+        if (! in_array($order->status, ['Ready to Ship', 'Processing', 'Shipped'], true)) {
             return ['ok' => false, 'error' => 'A ' . strtolower($order->status) . ' parcel cannot have its booking cancelled'];
         }
         $cancelNote = null;

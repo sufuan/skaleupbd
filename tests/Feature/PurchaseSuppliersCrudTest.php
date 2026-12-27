@@ -126,7 +126,7 @@ class PurchaseSuppliersCrudTest extends TestCase {
   $admin=User::factory()->platformAdmin()->create(); $own=ShopContext::adminShopId();
   $p=$this->product($own); $a=$this->account($own);
   foreach(['/purchase','/purchases','/purchases/create','/purchases/quick','/suppliers'] as $url) $this->actingAs($admin)->get($url)->assertOk();
-  $this->actingAs($admin)->post('/suppliers',['name'=>'Admin Supplier','phone'=>'017','terms_days'=>30])->assertSessionHas('success');
+  $this->actingAs($admin)->post('/suppliers',['name'=>'Admin Supplier','phone'=>'01700000001','terms_days'=>30])->assertSessionHas('success');
   $s=Supplier::where('business_id',$own)->first();
   $pur=$this->bill($admin,$s,$p,4,'250');
   $item=$pur->items->first();
@@ -135,7 +135,7 @@ class PurchaseSuppliersCrudTest extends TestCase {
   // view-as seller
   [$b,$u]=$this->shop(); $sp=$this->product($b->id);
   $this->actingAs($admin)->post(route('platform.viewAs.enter',$b))->assertRedirect('/dashboard');
-  $this->actingAs($admin)->post('/suppliers',['name'=>'For Seller','phone'=>'019','terms_days'=>30])->assertSessionHas('success');
+  $this->actingAs($admin)->post('/suppliers',['name'=>'For Seller','phone'=>'01900000001','terms_days'=>30])->assertSessionHas('success');
   $this->assertDatabaseHas('suppliers',['business_id'=>$b->id,'name'=>'For Seller']);
   $this->actingAs($admin)->post('/purchases/quick',['date'=>'2026-12-20','note'=>'','items'=>[['product_id'=>$sp->id,'qty'=>3,'unit_cost'=>300]]])->assertSessionHas('success');
   $this->assertSame(13,$sp->fresh()->stock_qty);

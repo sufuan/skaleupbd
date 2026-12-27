@@ -19967,8 +19967,10 @@ a.pur-sh-kpi:hover {
 }
 
 .pur-sh-stepper input {
-  width: 48px;
+  min-width: 82px;
+  width: 84px;
   height: 100%;
+  padding: 0 6px;
   border: none;
   border-left: 1px solid var(--line, #e4e4e7);
   border-right: 1px solid var(--line, #e4e4e7);
@@ -19978,6 +19980,13 @@ a.pur-sh-kpi:hover {
   background: transparent;
   color: var(--ink, #09090b);
   outline: none;
+  -moz-appearance: textfield;
+}
+
+.pur-sh-stepper input::-webkit-outer-spin-button,
+.pur-sh-stepper input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 /* Consistent #411550 shadcn Segmented Control */

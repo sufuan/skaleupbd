@@ -8,15 +8,24 @@ export const ORDER_STATUS_TABS = [
     'All',
     'Pending',
     'Processing',
+    'Ready to Ship',
     'Shipped',
     'Delivered',
     'Returned',
     'Cancelled',
     'Incomplete',
-    'Pending Return',
-    'Pending Cancel',
-    'Lost',
     'Archived',
+];
+
+export const CLEAN_ORDER_STATUSES = [
+    'Pending',
+    'Processing',
+    'Ready to Ship',
+    'Shipped',
+    'Delivered',
+    'Returned',
+    'Cancelled',
+    'Incomplete',
 ];
 
 export const TERMINAL_COURIER_STATUSES = ['Shipped', 'Delivered', 'Returned', 'Cancelled', 'Lost'];
@@ -77,7 +86,7 @@ export function mergeOrderItem(items = [], incoming) {
  */
 export function getSendCourierState(order) {
     if (!order) return { visible: false, isRetry: false, queued: false, booked: false };
-    const isProcessing = order.status === 'Processing';
+    const isDispatchable = order.status === 'Processing' || order.status === 'Ready to Ship';
     const failed = order.booking_status === 'failed';
     const queued = order.booking_status === 'queued';
     const booked = !failed && Boolean(
@@ -86,11 +95,11 @@ export function getSendCourierState(order) {
         order.tracking_id ||
         order.courier_cn,
     );
-    const visible = isProcessing && !booked && !queued;
+    const visible = isDispatchable && !booked && !queued;
     return {
         visible,
         isRetry: visible && failed,
-        queued: isProcessing && !booked && queued,
+        queued: isDispatchable && !booked && queued,
         booked,
     };
 }

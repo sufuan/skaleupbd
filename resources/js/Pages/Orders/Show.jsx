@@ -43,6 +43,7 @@ import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import { CopyButton, fmt, fmtInt } from './ui';
 import {
+    CLEAN_ORDER_STATUSES,
     calcOrderTotals,
     formatWaUrl,
     getOrderActionRules,
@@ -79,7 +80,7 @@ function rateToneClass(rate, total, verdict = null) {
 function statusPillTone(status) {
     const s = String(status || '').toLowerCase();
     if (s === 'delivered') return 'is-status-green';
-    if (s === 'shipped') return 'is-status-purple';
+    if (s === 'shipped' || s === 'ready to ship') return 'is-status-purple';
     if (s === 'pending' || s === 'incomplete' || s === 'pending return' || s === 'pending cancel') return 'is-status-amber';
     if (s === 'cancelled' || s === 'returned' || s === 'lost') return 'is-status-red';
     return 'is-status-blue';
@@ -88,10 +89,19 @@ function statusPillTone(status) {
 function dotToneForStatus(status) {
     const s = String(status || '').toLowerCase();
     if (s === 'delivered') return 'is-green';
-    if (s === 'shipped') return 'is-purple';
+    if (s === 'shipped' || s === 'ready to ship') return 'is-purple';
     if (s === 'pending' || s === 'incomplete') return 'is-amber';
     if (s === 'returned' || s === 'cancelled' || s === 'lost') return 'is-red';
     return 'is-blue';
+}
+
+function sanitizeNumericInput(raw) {
+    const str = String(raw ?? '').replace(/[^\d.]/g, '');
+    if (str === '') return '';
+    if (str.startsWith('0') && str.length > 1 && str[1] !== '.') {
+        return str.replace(/^0+/, '') || '0';
+    }
+    return str;
 }
 
 function sourceShortCode(source, sources) {
@@ -124,20 +134,14 @@ export default function Show({
     cancelReasons = [],
     pendingCount = 0,
 }) {
-    // Change Status opens on where the order really is. Inside the
-    // Pending/Processing flow that is the processing sub-status; outside
-    // it the stored sub-status is stale (a Shipped order still carries
-    // processing_status 'Processing', so the dropdown used to claim
-    // Processing) and the current status itself leads the server's
-    // option set. Saving it back unchanged is a server-side no-op.
-    const currentStatusValue =
-        !order.status || ['Pending', 'Processing'].includes(order.status)
-            ? order.processing_status || 'Processing'
-            : order.status;
+    // Unified clean lifecycle status (Notes 23 & 24): Order Details always
+    // shows and updates the order's actual status, matching Order List.
+    const currentStatusValue = order.status || 'Pending';
 
-    // Exact 13 contract useForm fields from docs/frontend-contract.md
+    // Exact 13 contract useForm fields + unified `status`
     const form = useForm({
         source: order.source || '',
+        status: currentStatusValue,
         processing_status: currentStatusValue,
         cancellation_reason: order.cancellation_reason || '',
         delivery_method: order.delivery_method_select || order.delivery_method || '',
@@ -145,9 +149,9 @@ export default function Show({
         shipping_note: order.shipping_note || '',
         tags: Array.isArray(order.tags) ? order.tags : [],
         note: order.note || '',
-        advance_payment: Number(order.advance_amount ?? order.advance ?? 0),
-        discount: Number(order.discount ?? 0),
-        delivery_charge: Number(order.delivery_charge ?? 0),
+        advance_payment: Number(order.advance_amount ?? order.advance ?? 0) > 0 ? String(Number(order.advance_amount ?? order.advance ?? 0)) : '',
+        discount: Number(order.discount ?? 0) > 0 ? String(Number(order.discount ?? 0)) : '',
+        delivery_charge: Number(order.delivery_charge ?? 0) > 0 ? String(Number(order.delivery_charge ?? 0)) : '',
         cross_sale: Boolean(order.cross_sale),
         is_preorder: Boolean(order.is_preorder),
     });
@@ -157,7 +161,11 @@ export default function Show({
     // Keep local form status & items in sync when Inertia reloads the order (e.g. Mark Hand Delivered)
     useEffect(() => {
         setItems(Array.isArray(order.items) ? order.items : []);
-        form.setData('processing_status', currentStatusValue);
+        form.setData((prev) => ({
+            ...prev,
+            status: currentStatusValue,
+            processing_status: currentStatusValue,
+        }));
     }, [order.id, order.status, order.processing_status, order.updated_at]);
     const [prodQuery, setProdQuery] = useState('');
     const [prodDropOpen, setProdDropOpen] = useState(false);
@@ -219,9 +227,9 @@ export default function Show({
         const list =
             Array.isArray(changeStatusOptions) && changeStatusOptions.length
                 ? changeStatusOptions
-                : processingStatuses;
-        return Array.from(new Set([form.data.processing_status, ...(list || [])].filter(Boolean)));
-    }, [changeStatusOptions, processingStatuses, form.data.processing_status]);
+                : CLEAN_ORDER_STATUSES;
+        return Array.from(new Set([form.data.status || form.data.processing_status, ...(list || [])].filter(Boolean)));
+    }, [changeStatusOptions, form.data.status, form.data.processing_status]);
 
     const totals = useMemo(
         () =>
@@ -326,13 +334,10 @@ export default function Show({
     }, [customer, order.status]);
 
     const courierState = getSendCourierState(order);
-    // Send is offered only for an order the server would actually book:
-    // Processing, not archived, no booking/CN yet (a merely queued order
-    // still counts). The CTA's fallback branch used to render Send for
-    // Shipped/Delivered/Returned/Cancelled too - a double-booking
-    // invitation the list page never made (it hides the button).
+    // Send is offered for dispatchable orders (Ready to Ship or Processing),
+    // not archived, no booking/CN yet.
     const canSendCourier =
-        order.status === 'Processing' && !order.archived && !courierState.booked;
+        (order.status === 'Ready to Ship' || order.status === 'Processing') && !order.archived && !courierState.booked;
     const rules = getOrderActionRules(order);
     const isWoo = order.source === 'WooCommerce' || Boolean(order.woo_status_label);
     const waUrl = formatWaUrl(order.phone);
@@ -342,10 +347,19 @@ export default function Show({
 
     const submitOrderUpdate = (e) => {
         if (e) e.preventDefault();
-        if (form.data.processing_status === 'Cancel' && !form.data.cancellation_reason) {
+        const chosenStatus = form.data.status || form.data.processing_status;
+        if ((chosenStatus === 'Cancelled' || chosenStatus === 'Cancel') && !form.data.cancellation_reason) {
             setCancelOpen(true);
             return;
         }
+        form.transform((d) => ({
+            ...d,
+            status: d.status || d.processing_status,
+            processing_status: d.status || d.processing_status,
+            discount: Math.max(0, Number(d.discount) || 0),
+            advance_payment: Math.max(0, Number(d.advance_payment) || 0),
+            delivery_charge: Math.max(0, Number(d.delivery_charge) || 0),
+        }));
         form.patch(`/orders/${order.id}`, { preserveScroll: true });
     };
 
@@ -1306,12 +1320,13 @@ export default function Show({
                                         <label htmlFor="osh-disc">{t('Discount')}</label>
                                         <input
                                             id="osh-disc"
-                                            type="number"
-                                            min={0}
+                                            type="text"
+                                            inputMode="decimal"
+                                            placeholder="0"
                                             className="sn-input sn-num"
                                             style={{ background: 'var(--card)' }}
                                             value={form.data.discount}
-                                            onChange={(e) => form.setData('discount', Math.max(0, Number(e.target.value) || 0))}
+                                            onChange={(e) => form.setData('discount', sanitizeNumericInput(e.target.value))}
                                         />
                                     </div>
 
@@ -1319,13 +1334,14 @@ export default function Show({
                                         <label htmlFor="osh-adv">{t('Advance')}</label>
                                         <input
                                             id="osh-adv"
-                                            type="number"
-                                            min={0}
+                                            type="text"
+                                            inputMode="decimal"
+                                            placeholder="0"
                                             className="sn-input sn-num"
                                             style={{ background: 'var(--card)' }}
                                             value={form.data.advance_payment}
                                             onChange={(e) =>
-                                                form.setData('advance_payment', Math.max(0, Number(e.target.value) || 0))
+                                                form.setData('advance_payment', sanitizeNumericInput(e.target.value))
                                             }
                                         />
                                     </div>
@@ -1339,13 +1355,14 @@ export default function Show({
                                         <label htmlFor="osh-dc">{t('Delivery Charge')}</label>
                                         <input
                                             id="osh-dc"
-                                            type="number"
-                                            min={0}
+                                            type="text"
+                                            inputMode="decimal"
+                                            placeholder="0"
                                             className="sn-input sn-num"
                                             style={{ background: 'var(--card)' }}
                                             value={form.data.delivery_charge}
                                             onChange={(e) =>
-                                                form.setData('delivery_charge', Math.max(0, Number(e.target.value) || 0))
+                                                form.setData('delivery_charge', sanitizeNumericInput(e.target.value))
                                             }
                                         />
                                     </div>
@@ -1722,12 +1739,13 @@ export default function Show({
                                 <select
                                     aria-label={t('Change status')}
                                     className="sn-select"
-                                    value={form.data.processing_status}
+                                    value={form.data.status || form.data.processing_status}
                                     onChange={(e) => {
                                         const v = e.target.value;
-                                        form.setData('processing_status', v);
-                                        if (v === 'Cancel') setCancelOpen(true);
+                                        form.setData((prev) => ({ ...prev, status: v, processing_status: v }));
+                                        if (v === 'Cancelled' || v === 'Cancel') setCancelOpen(true);
                                     }}
+                                    data-testid="osh-status-select"
                                 >
                                     {statusChoices.map((st) => (
                                         <option key={st} value={st}>

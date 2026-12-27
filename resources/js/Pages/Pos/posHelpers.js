@@ -450,11 +450,12 @@ export function canCompletePosSale({
     customerName = '',
     customerPhone = '',
     paymentValid = true,
+    paymentError = null,
 }) {
     if (tokenGateBlocked) return { ok: false, reason: 'points_blocked' };
     if (processing) return { ok: false, reason: 'processing' };
     if (!Array.isArray(cart) || cart.length === 0) return { ok: false, reason: 'empty_cart' };
-    if (!paymentValid) return { ok: false, reason: 'payment_short' };
+    if (!paymentValid) return { ok: false, reason: paymentError || 'payment_short' };
     const cleanDue = Math.max(0, Number(dueAmount) || 0);
     if (cleanDue > 0) {
         const hasName = String(customerName || '').trim().length > 0;
@@ -544,22 +545,48 @@ export function computePosPaymentState({
 
     if (paymentMode === 'partially_paid') {
         if (splitMode) {
+            const summary = calcSplitPaymentSummary({
+                grandTotal: cleanTotal,
+                payments: splitLines,
+                allowPartial: true,
+            });
+            let valid = summary.valid;
+            let error = summary.error;
+            if (cleanTotal > 0 && summary.totalPaid > cleanTotal + 0.005) {
+                valid = false;
+                error = 'payment_overpaid';
+            } else if (cleanTotal > 0 && summary.totalPaid <= 0) {
+                valid = false;
+                error = 'partial_requires_amount';
+            }
             return {
-                ...calcSplitPaymentSummary({
-                    grandTotal: cleanTotal,
-                    payments: splitLines,
-                    allowPartial: true,
-                }),
+                ...summary,
+                valid,
+                error,
                 paymentMode: 'partially_paid',
             };
         }
-        const paidNow = partialPaidInput === '' ? 0 : Math.max(0, Number(partialPaidInput) || 0);
+        const isEmpty = partialPaidInput === '' || partialPaidInput === null || partialPaidInput === undefined;
+        const rawPaid = isEmpty ? 0 : Number(partialPaidInput);
+        const paidNow = Number.isFinite(rawPaid) && rawPaid > 0 ? rawPaid : 0;
+        const summary = calcSplitPaymentSummary({
+            grandTotal: cleanTotal,
+            payments: [{ method: selectedMethod, amount: paidNow, reference: singleRef }],
+            allowPartial: true,
+        });
+        let valid = summary.valid;
+        let error = summary.error;
+        if (cleanTotal > 0 && Number.isFinite(rawPaid) && rawPaid > cleanTotal + 0.005) {
+            valid = false;
+            error = 'payment_overpaid';
+        } else if (cleanTotal > 0 && (isEmpty || !Number.isFinite(rawPaid) || rawPaid <= 0)) {
+            valid = false;
+            error = 'partial_requires_amount';
+        }
         return {
-            ...calcSplitPaymentSummary({
-                grandTotal: cleanTotal,
-                payments: [{ method: selectedMethod, amount: paidNow, reference: singleRef }],
-                allowPartial: true,
-            }),
+            ...summary,
+            valid,
+            error,
             paymentMode: 'partially_paid',
         };
     }

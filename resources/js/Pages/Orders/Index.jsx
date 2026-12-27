@@ -31,6 +31,7 @@ import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
 import { CopyButton, StatusPill, SuccessCell, fmt, fmtInt } from './ui';
 import {
+    CLEAN_ORDER_STATUSES,
     ORDER_STATUS_TABS,
     formatWaUrl,
     getOrderActionRules,
@@ -45,26 +46,9 @@ const PBX_CHIPS = [
     { key: 'talked', label: 'Talked' },
 ];
 
-const ALL_STATUS_OPTIONS = [
-    'Pending',
-    'Processing',
-    'Shipped',
-    'Delivered',
-    'Returned',
-    'Cancelled',
-    'Incomplete',
-    'Pending Return',
-    'Pending Cancel',
-    'Lost',
-];
+const ALL_STATUS_OPTIONS = CLEAN_ORDER_STATUSES;
 
-const BULK_STATUS_OPTIONS = [
-    'Processing',
-    'Shipped',
-    'Delivered',
-    'Returned',
-    'Cancelled',
-];
+const BULK_STATUS_OPTIONS = CLEAN_ORDER_STATUSES;
 
 function autoCallInfo(val) {
     const raw = String(val || '').trim();

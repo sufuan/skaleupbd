@@ -31,32 +31,28 @@ class Order extends Model
         'grand_total' => 'decimal:2',
     ];
 
-    public const STATUSES = ['Pending', 'Processing', 'Shipped', 'Delivered', 'Returned', 'Cancelled'];
+    public const STATUSES = ['Pending', 'Processing', 'Ready to Ship', 'Shipped', 'Delivered', 'Returned', 'Cancelled'];
     public const EXTRA_STATUSES = ['Incomplete', 'Pending Return', 'Pending Cancel', 'Lost'];
+    public const LIFECYCLE_STATUSES = ['Pending', 'Processing', 'Ready to Ship', 'Shipped', 'Delivered', 'Returned', 'Cancelled', 'Incomplete'];
     public const PROCESSING_STATUSES = ['Processing', 'Good But No Response', 'No Response', 'Advance Payment', 'On Hold', 'Stock Out', 'Cancel'];
     public const CANCEL_REASONS = ['Customer Request', 'Wrong Number', 'Phone Off', 'No Answer', 'Out of Stock', 'Duplicate Order', 'Fraud', 'Price Issue', 'Advance Payment Issue', 'Other'];
 
     /**
-     * The Change Status dropdown options for this order — a pure
-     * function of the order's current status (Round 2 finding 9: the
-     * same order must never show a different set on a later load).
-     * Inside the Pending/Processing flow the dropdown works on the
-     * processing sub-statuses; outside it, the current status leads,
-     * followed by the sub-statuses it can still move to (Cancel is not
-     * offered there — a shipped/delivered order cannot be cancelled).
+     * The unified Change Status dropdown options for this order (Notes 23 & 24):
+     * pure function of the order's current status, matching the clean lifecycle
+     * statuses used on the Order List without clutter sub-statuses.
      *
      * @return list<string>
      */
     public function changeStatusOptions(): array
     {
-        if (in_array($this->status, ['Pending', 'Processing'], true)) {
-            return self::PROCESSING_STATUSES;
-        }
-
-        return array_values(array_unique([
-            $this->status,
-            ...array_filter(self::PROCESSING_STATUSES, fn (string $s) => $s !== $this->status && $s !== 'Cancel'),
-        ]));
+        return match ($this->status) {
+            'Delivered' => ['Delivered', 'Returned'],
+            'Returned' => ['Returned'],
+            'Cancelled' => ['Cancelled', 'Pending', 'Processing', 'Ready to Ship'],
+            'Shipped' => ['Shipped', 'Delivered', 'Returned', 'Cancelled', 'Ready to Ship'],
+            default => self::LIFECYCLE_STATUSES,
+        };
     }
 
     /**

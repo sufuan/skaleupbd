@@ -86,10 +86,10 @@ export default function SendCourierModal({
     const customerPhone = order.phone || order.customer_phone || '';
     const stores = Array.isArray(activeMethod?.stores) ? activeMethod.stores : [];
     // Stale-page defence (the server refuses too): an order that is no
-    // longer Processing, or already carries a booking/CN, must never
-    // be bookable a second time from this modal.
+    // longer Ready to Ship / Processing, or already carries a booking/CN,
+    // must never be bookable a second time from this modal.
     const alreadySent =
-        (order.status && order.status !== 'Processing') ||
+        (order.status && order.status !== 'Processing' && order.status !== 'Ready to Ship') ||
         order.booking_status === 'booked' ||
         Boolean(order.tracking_id || order.consignment_id);
 

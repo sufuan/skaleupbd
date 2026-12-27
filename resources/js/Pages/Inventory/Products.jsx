@@ -57,6 +57,7 @@ export default function Products({
     variants = {},
     categories = [],
     brands = [],
+    suppliers = [],
     filters = {},
     allProducts = [],
 }) {
@@ -832,6 +833,7 @@ export default function Products({
                     product={editFor}
                     categories={categories}
                     brands={brands}
+                    suppliers={suppliers}
                     allProducts={allProducts}
                     productVariants={variants[editFor.id] || []}
                     initialComponents={(combos.find((c) => c.id === editFor.id) || {}).components || []}
@@ -1095,13 +1097,13 @@ function VariantPriceRow({ v }) {
     );
 }
 
-function EditModal({ product, categories, brands, close, allProducts = [], initialComponents = [], productVariants = [] }) {
+function EditModal({ product, categories, brands, suppliers = [], close, allProducts = [], initialComponents = [], productVariants = [] }) {
     const { data, setData, post, processing, errors } = useForm({
         _method: 'PATCH',
         name: product.name, sku: product.sku, barcode: product.barcode || '', price: product.price, cost: product.cost || '',
         original_price: product.original_price || '', offer_price: product.offer_price || '', offer_starts_at: product.offer_starts_at || '', offer_ends_at: product.offer_ends_at || '', aliases: product.aliases || '', max_discount_pct: product.max_discount_pct ?? '', stock_qty: product.stock_qty, alert_qty: product.alert_qty,
         manage_stock: product.manage_stock, featured: product.featured, is_active: product.is_active,
-        type: product.type, category_id: product.category_id || '', brand_id: product.brand_id || '',
+        type: product.type, category_id: product.category_id || '', brand_id: product.brand_id || '', supplier_id: product.supplier_id || '',
         weight: product.weight || '', weight_unit: product.weight_unit || 'kg',
         short_description: product.short_description || '', long_description: product.long_description || '',
         shipping_note: product.shipping_note || '', admin_note: product.admin_note || '',
@@ -1135,6 +1137,7 @@ function EditModal({ product, categories, brands, close, allProducts = [], initi
                         setData={setData}
                         categories={categories}
                         brands={brands}
+                        suppliers={suppliers}
                         forEdit
                         readiness={{ score: product.ai_score, missing: product.ai_missing }}
                         allProducts={allProducts}

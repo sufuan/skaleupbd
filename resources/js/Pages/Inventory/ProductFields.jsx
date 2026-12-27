@@ -1,7 +1,14 @@
-import { useRef, useState } from 'react';
-import { router } from '@inertiajs/react';
-import { Plus, QrCode, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Building2, Calculator, Plus, QrCode, Sparkles, Trash2 } from 'lucide-react';
 import { Card } from '@/Components/UI/DesignSystem';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/Components/shadcn/dialog';
 import Barcode128 from '@/Components/Barcode128';
 import PhotoUploadField from '@/Components/Inventory/PhotoUploadField';
 import { calcMarginSummary, generateEan13Candidate, normalizeBarcodeValue } from './inventoryHelpers';
@@ -20,6 +27,43 @@ export const TEXTAREA = 'sn-input';
 export const BTN_PRIMARY = 'sn-btn sn-btn-pri';
 export const BTN_OUTLINE = 'sn-btn';
 
+function getCsrfHeaders() {
+    const headers = {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+    };
+    const meta = typeof document !== 'undefined' ? document.querySelector('meta[name="csrf-token"]')?.content : '';
+    if (meta) headers['X-CSRF-TOKEN'] = meta;
+    if (typeof document !== 'undefined' && document.cookie) {
+        const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+        if (match) headers['X-XSRF-TOKEN'] = decodeURIComponent(match[1]);
+    }
+    return headers;
+}
+
+function cleanDecimal(raw) {
+    const str = String(raw ?? '').replace(/[^\d.]/g, '');
+    if (str === '') return '';
+    if (str.startsWith('0') && str.length > 1 && str[1] !== '.') {
+        return str.replace(/^0+/, '') || '0';
+    }
+    return str;
+}
+
+function cleanInt(raw) {
+    const str = String(raw ?? '').replace(/\D/g, '');
+    if (str === '') return '';
+    return str.replace(/^0+/, '') || '0';
+}
+
+function isValidBdPhone(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return true;
+    const norm = trimmed.replace(/[\s\-()]/g, '').replace(/^\+?880/, '0');
+    return /^01[3-9]\d{8}$/.test(norm);
+}
+
 function Section({ title, desc, action = null, children }) {
     return (
         <Card className="p-4 sm:p-5">
@@ -35,12 +79,13 @@ function Section({ title, desc, action = null, children }) {
     );
 }
 
-function Field({ label, hint = '', children }) {
+function Field({ label, hint = '', error = '', children }) {
     return (
         <div className="inv-field">
             <label className="inv-label">{label}</label>
             {children}
-            {hint && <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--mut)', lineHeight: 1.4 }}>{hint}</p>}
+            {error && <p role="alert" style={{ margin: '3px 0 0', fontSize: 11.5, fontWeight: 600, color: '#dc2626' }}>{error}</p>}
+            {hint && !error && <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--mut)', lineHeight: 1.4 }}>{hint}</p>}
         </div>
     );
 }
@@ -71,6 +116,7 @@ export default function ProductFields({
     setData,
     categories = [],
     brands = [],
+    suppliers = [],
     businessName = '',
     forEdit = false,
     mode,
@@ -83,24 +129,164 @@ export default function ProductFields({
     setComponents,
     selfId = null,
     currentImage = null,
+    inlineErrors = {},
 }) {
+    const [categoryList, setCategoryList] = useState(categories);
+    const [brandList, setBrandList] = useState(brands);
+    const [supplierList, setSupplierList] = useState(suppliers);
+
+    useEffect(() => { setCategoryList(categories); }, [categories]);
+    useEffect(() => { setBrandList(brands); }, [brands]);
+    useEffect(() => { setSupplierList(suppliers); }, [suppliers]);
+
     const [newCategory, setNewCategory] = useState('');
+    const [catBusy, setCatBusy] = useState(false);
     const catInputRef = useRef(null);
 
-    const addCategory = () => {
+    const [newBrand, setNewBrand] = useState('');
+    const [brandBusy, setBrandBusy] = useState(false);
+    const brandInputRef = useRef(null);
+
+    // Inline Add Supplier dialog state
+    const [supModalOpen, setSupModalOpen] = useState(false);
+    const [supForm, setSupForm] = useState({ name: '', phone: '', address: '', note: '' });
+    const [supBusy, setSupBusy] = useState(false);
+    const [supError, setSupError] = useState('');
+
+    // Opening Stock Total Purchase Cost helper (Note 16: auto-calculates Average Cost)
+    const [totalPurchaseCost, setTotalPurchaseCost] = useState('');
+
+    const openingQtyNum = Math.max(0, Number(data.stock_qty) || 0);
+    const unitCostNum = Math.max(0, Number(data.cost) || 0);
+    const openingValue = openingQtyNum > 0 && unitCostNum > 0
+        ? Math.round(openingQtyNum * unitCostNum * 100) / 100
+        : (Number(totalPurchaseCost) || 0);
+
+    const handleOpeningQtyChange = (raw) => {
+        const clean = cleanInt(raw);
+        setData('stock_qty', clean);
+        const qty = Number(clean) || 0;
+        const tot = Number(totalPurchaseCost) || 0;
+        if (qty > 0 && tot > 0) {
+            setData('cost', String(Math.round((tot / qty) * 100) / 100));
+        }
+    };
+
+    const handleTotalPurchaseCostChange = (raw) => {
+        const clean = cleanDecimal(raw);
+        setTotalPurchaseCost(clean);
+        const tot = Number(clean) || 0;
+        const qty = Number(data.stock_qty) || 0;
+        if (qty > 0 && clean !== '') {
+            setData('cost', String(Math.round((tot / qty) * 100) / 100));
+        } else if (clean === '') {
+            setData('cost', '');
+        }
+    };
+
+    const handleUnitCostChange = (raw) => {
+        const clean = cleanDecimal(raw);
+        setData('cost', clean);
+        const qty = Number(data.stock_qty) || 0;
+        const unit = Number(clean) || 0;
+        if (qty > 0 && clean !== '') {
+            setTotalPurchaseCost(String(Math.round(qty * unit * 100) / 100));
+        } else {
+            setTotalPurchaseCost('');
+        }
+    };
+
+    const addCategory = async () => {
         const name = newCategory.trim();
         if (!name) {
             catInputRef.current?.focus();
             return;
         }
-        router.post('/inventory/categories', { name }, {
-            preserveScroll: true,
-            onSuccess: (page) => {
-                const created = (page.props.categories || []).find((c) => c.name === name);
-                if (created) setData('category_id', created.id);
+        setCatBusy(true);
+        try {
+            const res = await fetch('/inventory/categories', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: getCsrfHeaders(),
+                body: JSON.stringify({ name }),
+            });
+            if (res.ok) {
+                const json = await res.json();
+                const created = json?.category;
+                if (created) {
+                    setCategoryList((prev) => (prev.some((c) => c.id === created.id) ? prev : [...prev, created].sort((a, b) => a.name.localeCompare(b.name))));
+                    setData('category_id', created.id);
+                }
                 setNewCategory('');
-            },
-        });
+            }
+        } finally {
+            setCatBusy(false);
+        }
+    };
+
+    const addBrand = async () => {
+        const name = newBrand.trim();
+        if (!name) {
+            brandInputRef.current?.focus();
+            return;
+        }
+        setBrandBusy(true);
+        try {
+            const res = await fetch('/inventory/brands', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: getCsrfHeaders(),
+                body: JSON.stringify({ name }),
+            });
+            if (res.ok) {
+                const json = await res.json();
+                const created = json?.brand;
+                if (created) {
+                    setBrandList((prev) => (prev.some((b) => b.id === created.id) ? prev : [...prev, created].sort((a, b) => a.name.localeCompare(b.name))));
+                    setData('brand_id', created.id);
+                }
+                setNewBrand('');
+            }
+        } finally {
+            setBrandBusy(false);
+        }
+    };
+
+    const supPhoneInvalid = supForm.phone.trim() !== '' && !isValidBdPhone(supForm.phone);
+
+    const saveInlineSupplier = async (e) => {
+        e.preventDefault();
+        if (!supForm.name.trim() || supPhoneInvalid) return;
+        setSupBusy(true);
+        setSupError('');
+        try {
+            const res = await fetch('/suppliers', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: getCsrfHeaders(),
+                body: JSON.stringify({
+                    name: supForm.name.trim(),
+                    phone: supForm.phone.trim() || null,
+                    address: supForm.address.trim() || null,
+                    note: supForm.note.trim() || null,
+                }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const firstErr = json?.errors ? Object.values(json.errors).flat()[0] : null;
+                setSupError(firstErr || json?.message || t('Could not save supplier.'));
+                return;
+            }
+            const created = json?.supplier;
+            if (created) {
+                setSupplierList((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+                setData('supplier_id', created.id);
+            }
+            setSupForm({ name: '', phone: '', address: '', note: '' });
+            setSupModalOpen(false);
+        } finally {
+            setSupBusy(false);
+        }
     };
 
     const marginInfo = calcMarginSummary(data.price, data.cost);
@@ -113,7 +299,7 @@ export default function ProductFields({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-5 items-start">
             <div className="lg:col-span-2 space-y-4 lg:space-y-5">
                 <Section title={t('Product Basics')} desc={t('Provide essential details for this item.')}>
-                    <Field label={t('Product Name')}>
+                    <Field label={`${t('Product Name')} *`}>
                         <input
                             className="sn-input"
                             name="name"
@@ -185,14 +371,207 @@ export default function ProductFields({
                             </div>
                         </div>
                     )}
+                </Section>
 
-                    <p style={{ margin: 0, fontSize: 11.5, color: 'var(--mut)', lineHeight: 1.4 }}>
-                        {t('The barcode printed on the product packet. At the POS counter, scanning it adds the product to the bill. Leave blank if there is none - the Product Code above can also be scanned.')}
-                    </p>
+                {/* Pricing & Opening Stock Costing (Note 16: clean layout + auto-calculated Average Cost) */}
+                <Section
+                    title={t('Pricing & Opening Stock Costing')}
+                    desc={forEdit ? t('Manage selling rates and review weighted average cost.') : t('Set your selling price and opening purchase batch so Average Cost is calculated automatically.')}
+                >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <Field
+                            label={`${t('Sell Price')} *`}
+                            error={inlineErrors.priceInvalid ? t('Enter a valid non-negative selling price.') : ''}
+                        >
+                            <input
+                                className="sn-input sn-num"
+                                type="text"
+                                inputMode="decimal"
+                                name="price"
+                                placeholder="0.00"
+                                style={inlineErrors.priceInvalid ? { borderColor: '#dc2626', background: '#fef2f2' } : undefined}
+                                value={data.price}
+                                onChange={(e) => setData('price', cleanDecimal(e.target.value))}
+                                required
+                            />
+                        </Field>
+                        <Field label={t('Website Regular Price')}>
+                            <input
+                                className="sn-input sn-num"
+                                type="text"
+                                inputMode="decimal"
+                                name="originalPrice"
+                                placeholder="0.00"
+                                value={data.original_price}
+                                onChange={(e) => setData('original_price', cleanDecimal(e.target.value))}
+                            />
+                        </Field>
+                        <Field label={t('Low Stock Alert Qty')} hint={t('Amber badge when available <= this count.')}>
+                            <input
+                                className="sn-input sn-num"
+                                type="text"
+                                inputMode="numeric"
+                                name="stockOutAlertQty"
+                                placeholder="5"
+                                value={data.alert_qty}
+                                onChange={(e) => setData('alert_qty', cleanInt(e.target.value))}
+                            />
+                        </Field>
+                    </div>
+
+                    {!forEdit ? (
+                        <div
+                            className="rounded-xl border p-4 space-y-3"
+                            style={{ borderColor: 'var(--line)', background: 'var(--track-bg)' }}
+                            data-testid="opening-stock-costing-box"
+                        >
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-2">
+                                    <Calculator size={15} style={{ color: '#411550' }} aria-hidden="true" />
+                                    <span className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--ink)' }}>
+                                        {t('Opening Stock & Auto Average Cost')}
+                                    </span>
+                                </div>
+                                <span className="text-[11.5px]" style={{ color: 'var(--mut)' }}>
+                                    {t('Enter Opening Qty + Total Cost (or Unit Cost)')}
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <Field label={t('Opening Quantity')}>
+                                    <input
+                                        className="sn-input sn-num"
+                                        style={{ background: 'var(--card)' }}
+                                        type="text"
+                                        inputMode="numeric"
+                                        name="stockQty"
+                                        placeholder="0"
+                                        value={data.stock_qty}
+                                        onChange={(e) => handleOpeningQtyChange(e.target.value)}
+                                        data-testid="add-product-opening-qty"
+                                    />
+                                </Field>
+                                <Field label={t('Total Purchase Cost')}>
+                                    <input
+                                        className="sn-input sn-num"
+                                        style={{ background: 'var(--card)' }}
+                                        type="text"
+                                        inputMode="decimal"
+                                        name="totalPurchaseCost"
+                                        placeholder="e.g. 25000"
+                                        value={totalPurchaseCost}
+                                        onChange={(e) => handleTotalPurchaseCostChange(e.target.value)}
+                                        data-testid="add-product-total-cost"
+                                    />
+                                </Field>
+                                <Field label={t('Unit Cost (Auto Avg)')}>
+                                    <input
+                                        className="sn-input sn-num"
+                                        style={{ background: 'var(--card)' }}
+                                        type="text"
+                                        inputMode="decimal"
+                                        name="costPrice"
+                                        placeholder="0.00"
+                                        value={data.cost}
+                                        onChange={(e) => handleUnitCostChange(e.target.value)}
+                                        data-testid="add-product-avg-cost"
+                                    />
+                                </Field>
+                            </div>
+
+                            <div
+                                className="rounded-lg border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                                style={{ borderColor: 'var(--line)', background: 'var(--card)' }}
+                            >
+                                <span>
+                                    {t('Auto Average Cost / Unit')}:{' '}
+                                    <strong className="sn-num text-sm" style={{ color: '#411550' }} data-testid="auto-avg-cost-preview">
+                                        {unitCostNum > 0 ? tk(unitCostNum) : '—'}
+                                    </strong>
+                                </span>
+                                {openingQtyNum > 0 && openingValue > 0 && (
+                                    <span>
+                                        {t('Opening Value')}:{' '}
+                                        <strong className="sn-num" style={{ color: 'var(--ink)' }}>{tk(openingValue)}</strong>
+                                    </span>
+                                )}
+                                {marginInfo.profit !== null && (
+                                    <span>
+                                        {t('Profit / Unit')}:{' '}
+                                        <strong className="sn-num" style={{ color: marginInfo.profit >= 0 ? 'var(--ok)' : 'var(--bad)' }}>
+                                            {tk(marginInfo.profit)} ({toLocaleDigits(marginInfo.marginPct)}%)
+                                        </strong>
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+                    ) : (
+                        <>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <Field label={t('Weighted Avg Cost')}>
+                                    <input
+                                        className="sn-input sn-num"
+                                        type="text"
+                                        inputMode="decimal"
+                                        name="costPrice"
+                                        placeholder="0.00"
+                                        value={data.cost}
+                                        onChange={(e) => setData('cost', cleanDecimal(e.target.value))}
+                                    />
+                                </Field>
+                                <Field label={t('Current Stock Qty')} hint={t('Edit stock via quick stepper or Stock Ledger adjustment.')}>
+                                    <input
+                                        className="sn-input sn-num"
+                                        type="number"
+                                        name="stockQty"
+                                        value={data.stock_qty}
+                                        disabled
+                                    />
+                                </Field>
+                            </div>
+                            <div className="rounded-lg border p-3 flex flex-wrap items-center justify-between gap-3 text-sm" style={{ borderColor: 'var(--line)', background: 'var(--track-bg)' }}>
+                                {marginInfo.profit !== null ? (
+                                    <>
+                                        <span>
+                                            {t('Real Profit / Unit')}:{' '}
+                                            <b className="sn-num" style={{ color: marginInfo.profit >= 0 ? 'var(--ok)' : 'var(--bad)' }}>
+                                                {tk(marginInfo.profit)}
+                                            </b>
+                                        </span>
+                                        <span>
+                                            {t('Gross Margin')}:{' '}
+                                            <b className="sn-num" style={{ color: marginInfo.marginPct >= 15 ? 'var(--ok)' : 'var(--warn)' }}>
+                                                {toLocaleDigits(marginInfo.marginPct)}%
+                                            </b>
+                                        </span>
+                                    </>
+                                ) : (
+                                    <span style={{ fontSize: 12, color: 'var(--mut)' }}>
+                                        {t('Enter both Cost Price and Sell Price to calculate true margin.')}
+                                    </span>
+                                )}
+                            </div>
+                        </>
+                    )}
+
+                    <div className="border-t pt-3 space-y-2" style={{ borderColor: 'var(--line)' }}>
+                        <SwitchRow
+                            checked={!!data.manage_stock}
+                            onChange={(v) => setData('manage_stock', v)}
+                            label={t('Manage Stock')}
+                            hint={t('Track current inventory count and block oversell.')}
+                        />
+                        <SwitchRow
+                            checked={!!data.featured}
+                            onChange={(v) => setData('featured', v)}
+                            label={t('Featured Product')}
+                            hint={t('Display this product prominently on your website store.')}
+                        />
+                    </div>
                 </Section>
 
                 {setMode && (
-                    <Section title={t('Product Mode')} desc={t('Choose listing model')}>
+                    <Section title={t('Product Mode')} desc={t('Choose whether this item has size/color variants.')}>
                         <div className="flex flex-wrap gap-2">
                             <button
                                 type="button"
@@ -321,151 +700,9 @@ export default function ProductFields({
                                 <span>{t('Add Component')}</span>
                             </button>
                             <div style={{ fontSize: 11.5, color: 'var(--mut)' }}>{t('Products with variants cannot be used as combo components.')}</div>
-                            {(components || []).some((c) => {
-                                const p = allProducts.find((x) => String(x.id) === String(c.product_id));
-                                return p && p.has_variants;
-                            }) && (
-                                <div className="dlv-alert is-warn">
-                                    {t('This combo includes a product with variants, so it cannot be sold as a combo. Replace that component with a plain product.')}
-                                </div>
-                            )}
-                            {(components || []).length === 0 && (
-                                <div style={{ fontSize: 12, color: 'var(--mut)' }}>
-                                    {t('No components yet - a combo needs at least one component before it can be saved.')}
-                                </div>
-                            )}
                         </div>
                     </Section>
                 )}
-
-                <Section title={t('Pricing')} desc={t('Manage catalog rates and real inventory cost margins.')}>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <Field label={t('Weighted Avg Cost')}>
-                            <input
-                                className="sn-input sn-num"
-                                type="number"
-                                step="0.01"
-                                name="costPrice"
-                                placeholder="0.00"
-                                value={data.cost}
-                                onChange={(e) => setData('cost', e.target.value)}
-                            />
-                        </Field>
-                        <Field label={t('Sell Price')}>
-                            <input
-                                className="sn-input sn-num"
-                                type="number"
-                                step="0.01"
-                                name="price"
-                                placeholder="0.00"
-                                value={data.price}
-                                onChange={(e) => setData('price', e.target.value)}
-                                required
-                            />
-                        </Field>
-                        <Field label={t('Website Regular Price')}>
-                            <input
-                                className="sn-input sn-num"
-                                type="number"
-                                step="0.01"
-                                name="originalPrice"
-                                placeholder="0.00"
-                                value={data.original_price}
-                                onChange={(e) => setData('original_price', e.target.value)}
-                            />
-                        </Field>
-                    </div>
-
-                    <div className="rounded-lg border p-3 flex flex-wrap items-center justify-between gap-3 text-sm" style={{ borderColor: 'var(--line)', background: 'var(--track-bg)' }}>
-                        {marginInfo.profit !== null ? (
-                            <>
-                                <span>
-                                    {t('Real Profit / Unit')}:{' '}
-                                    <b className="sn-num" style={{ color: marginInfo.profit >= 0 ? 'var(--ok)' : 'var(--bad)' }}>
-                                        {tk(marginInfo.profit)}
-                                    </b>
-                                </span>
-                                <span>
-                                    {t('Gross Margin')}:{' '}
-                                    <b className="sn-num" style={{ color: marginInfo.marginPct >= 15 ? 'var(--ok)' : 'var(--warn)' }}>
-                                        {toLocaleDigits(marginInfo.marginPct)}%
-                                    </b>
-                                </span>
-                            </>
-                        ) : (
-                            <span style={{ fontSize: 12, color: 'var(--mut)' }}>
-                                {t('Enter both Cost Price and Sell Price to calculate true margin (cost is never guessed).')}
-                            </span>
-                        )}
-                    </div>
-                </Section>
-
-                <Section title={t('Offer & Catalog Aliases')} desc={t('Campaign pricing window, alternate search names, and product discount ceiling.')}>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <Field label={t('Offer Price')}>
-                            <input className="sn-input sn-num" type="number" step="0.01" placeholder="0.00" value={data.offer_price} onChange={(e) => setData('offer_price', e.target.value)} />
-                        </Field>
-                        <Field label={t('Offer Starts')}>
-                            <input className="sn-input" type="date" value={data.offer_starts_at} onChange={(e) => setData('offer_starts_at', e.target.value)} />
-                        </Field>
-                        <Field label={t('Offer Ends')}>
-                            <input className="sn-input" type="date" value={data.offer_ends_at} onChange={(e) => setData('offer_ends_at', e.target.value)} />
-                        </Field>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <Field label={t('Other Names (comma separated)')}>
-                            <input className="sn-input" type="text" placeholder={t('e.g. sada panjabi, eid panjabi')} value={data.aliases} onChange={(e) => setData('aliases', e.target.value)} />
-                        </Field>
-                        <Field label={t('Max Discount % for this product')}>
-                            <input className="sn-input sn-num" type="number" min="0" max="90" placeholder={t('Shop default')} value={data.max_discount_pct} onChange={(e) => setData('max_discount_pct', e.target.value)} />
-                        </Field>
-                    </div>
-                    {readiness?.missing?.length > 0 && (
-                        <div className="text-xs" style={{ color: 'var(--mut)' }}>
-                            {t('Catalog completeness missing')}: {readiness.missing.map((x) => t(x)).join(', ')}
-                        </div>
-                    )}
-                </Section>
-
-                <Section title={t('Inventory')} desc={t('Configure stock counts, low-stock threshold alerts, and tracking switches.')}>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <Field label={t('Stock Qty')} hint={forEdit ? t('Edit stock via quick stepper or Stock Ledger adjustment.') : ''}>
-                            <input
-                                className="sn-input sn-num"
-                                type="number"
-                                name="stockQty"
-                                placeholder="0"
-                                value={data.stock_qty}
-                                onChange={(e) => setData('stock_qty', e.target.value)}
-                                disabled={forEdit}
-                            />
-                        </Field>
-                        <Field label={t('Alert Quantity')} hint={t('Stock badge turns Amber when available drops to or below this count.')}>
-                            <input
-                                className="sn-input sn-num"
-                                type="number"
-                                name="stockOutAlertQty"
-                                placeholder="5"
-                                value={data.alert_qty}
-                                onChange={(e) => setData('alert_qty', e.target.value)}
-                            />
-                        </Field>
-                    </div>
-                    <div className="border-t pt-3 space-y-2" style={{ borderColor: 'var(--line)' }}>
-                        <SwitchRow
-                            checked={!!data.manage_stock}
-                            onChange={(v) => setData('manage_stock', v)}
-                            label={t('Manage Stock')}
-                            hint={t('Track current inventory count and block oversell.')}
-                        />
-                        <SwitchRow
-                            checked={!!data.featured}
-                            onChange={(v) => setData('featured', v)}
-                            label={t('Featured Product')}
-                            hint={t('Display this product prominently on your website store.')}
-                        />
-                    </div>
-                </Section>
 
                 <Section title={t('Media & Images')} desc={t('Drag and drop product photo with instant preview or add extra gallery links.')}>
                     <PhotoUploadField
@@ -480,7 +717,46 @@ export default function ProductFields({
                     />
                 </Section>
 
-                <Section title={t('Catalog Info')} desc={t('Manage product descriptions for order staff and storefront.')}>
+                <Section title={t('Offer & Catalog Info')} desc={t('Optional campaign pricing, search aliases, and storefront descriptions.')}>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <Field
+                            label={t('Offer Price')}
+                            error={inlineErrors.offerPriceInvalid ? t('Offer price cannot be higher than selling price.') : ''}
+                        >
+                            <input
+                                className="sn-input sn-num"
+                                type="text"
+                                inputMode="decimal"
+                                placeholder="0.00"
+                                style={inlineErrors.offerPriceInvalid ? { borderColor: '#dc2626', background: '#fef2f2' } : undefined}
+                                value={data.offer_price}
+                                onChange={(e) => setData('offer_price', cleanDecimal(e.target.value))}
+                            />
+                        </Field>
+                        <Field label={t('Offer Starts')}>
+                            <input className="sn-input" type="date" value={data.offer_starts_at} onChange={(e) => setData('offer_starts_at', e.target.value)} />
+                        </Field>
+                        <Field
+                            label={t('Offer Ends')}
+                            error={inlineErrors.offerDateInvalid ? t('Offer end date cannot be before start date.') : ''}
+                        >
+                            <input
+                                className="sn-input"
+                                type="date"
+                                style={inlineErrors.offerDateInvalid ? { borderColor: '#dc2626', background: '#fef2f2' } : undefined}
+                                value={data.offer_ends_at}
+                                onChange={(e) => setData('offer_ends_at', e.target.value)}
+                            />
+                        </Field>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <Field label={t('Other Names (comma separated)')}>
+                            <input className="sn-input" type="text" placeholder={t('e.g. sada panjabi, eid panjabi')} value={data.aliases} onChange={(e) => setData('aliases', e.target.value)} />
+                        </Field>
+                        <Field label={t('Max Discount % for this product')}>
+                            <input className="sn-input sn-num" type="number" min="0" max="90" placeholder={t('Shop default')} value={data.max_discount_pct} onChange={(e) => setData('max_discount_pct', e.target.value)} />
+                        </Field>
+                    </div>
                     <Field label={t('Short Description')}>
                         <textarea
                             className="sn-input"
@@ -499,15 +775,20 @@ export default function ProductFields({
                             onChange={(e) => setData('long_description', e.target.value)}
                         />
                     </Field>
+                    {readiness?.missing?.length > 0 && (
+                        <div className="text-xs" style={{ color: 'var(--mut)' }}>
+                            {t('Catalog completeness missing')}: {readiness.missing.map((x) => t(x)).join(', ')}
+                        </div>
+                    )}
                 </Section>
             </div>
 
             <div className="space-y-4 lg:space-y-5">
-                <Section title={t('Organization')} desc="">
+                <Section title={t('Organization')} desc={t('Category, brand, and default supplier for purchases.')}>
                     <Field label={t('Primary Category')}>
                         <select className="sn-select" value={data.category_id || ''} onChange={(e) => setData('category_id', e.target.value)}>
                             <option value="">{t('Select')}</option>
-                            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                            {categoryList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                         </select>
                     </Field>
                     <div className="flex gap-2">
@@ -524,16 +805,69 @@ export default function ProductFields({
                                 }
                             }}
                         />
-                        <button type="button" className="sn-btn" onClick={addCategory} aria-label={t('Add category')}>
+                        <button type="button" className="sn-btn" disabled={catBusy} onClick={addCategory} aria-label={t('Add category')}>
                             <Plus size={14} aria-hidden="true" />
                         </button>
                     </div>
+
                     <Field label={t('Product Brand')}>
-                        <select className="sn-select" value={data.brand_id || ''} onChange={(e) => setData('brand_id', e.target.value)}>
+                        <select className="sn-select" value={data.brand_id || ''} onChange={(e) => setData('brand_id', e.target.value)} data-testid="product-brand-select">
                             <option value="">{t('Select')}</option>
-                            {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                            {brandList.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                         </select>
                     </Field>
+                    <div className="flex gap-2">
+                        <input
+                            ref={brandInputRef}
+                            className="sn-input flex-1"
+                            placeholder={t('Create Brand')}
+                            value={newBrand}
+                            onChange={(e) => setNewBrand(e.target.value)}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    addBrand();
+                                }
+                            }}
+                            data-testid="inline-brand-input"
+                        />
+                        <button type="button" className="sn-btn" disabled={brandBusy} onClick={addBrand} aria-label={t('Add brand')} data-testid="inline-brand-add-btn">
+                            <Plus size={14} aria-hidden="true" />
+                        </button>
+                    </div>
+
+                    <div className="inv-field">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="inv-label" style={{ margin: 0 }}>{t('Default Supplier')}</label>
+                            <button
+                                type="button"
+                                onClick={() => { setSupError(''); setSupModalOpen(true); }}
+                                className="inline-flex items-center gap-1 text-xs font-bold cursor-pointer"
+                                style={{ color: '#411550', background: 'none', border: 'none', padding: 0 }}
+                                data-testid="product-add-supplier-btn"
+                            >
+                                <Plus size={12} aria-hidden="true" />
+                                <span>{t('Add Supplier')}</span>
+                            </button>
+                        </div>
+                        <select
+                            className="sn-select"
+                            value={data.supplier_id || ''}
+                            onChange={(e) => setData('supplier_id', e.target.value)}
+                            data-testid="product-supplier-select"
+                        >
+                            <option value="">{t('Optional - select supplier')}</option>
+                            {supplierList.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                    {s.name}{s.phone ? ` (${s.phone})` : ''}
+                                </option>
+                            ))}
+                        </select>
+                        <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--mut)', lineHeight: 1.4 }}>
+                            {t('Auto-selected when creating a New Purchase Bill for this product.')}
+                        </p>
+                    </div>
+
                     <Field label={t('Product Type')}>
                         <select className="sn-select" value={data.type || 'single'} onChange={(e) => setData('type', e.target.value)}>
                             <option value="single">{t('Single')}</option>
@@ -590,6 +924,81 @@ export default function ProductFields({
                     </Field>
                 </Section>
             </div>
+
+            {/* Inline Add Supplier Dialog */}
+            <Dialog open={supModalOpen} onOpenChange={setSupModalOpen}>
+                <DialogContent className="max-w-md">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Building2 className="h-4 w-4 text-[#411550]" aria-hidden="true" />
+                            <span>{t('Add Supplier')}</span>
+                        </DialogTitle>
+                        <DialogDescription>
+                            {t('Create a supplier right here and set them as default for this product.')}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={saveInlineSupplier} className="space-y-3">
+                        {supError && (
+                            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700" role="alert">
+                                {supError}
+                            </div>
+                        )}
+                        <div className="inv-field">
+                            <label className="inv-label">{t('Supplier Name')} *</label>
+                            <input
+                                className="sn-input"
+                                placeholder={t('e.g. Dhaka Textile Mill')}
+                                value={supForm.name}
+                                onChange={(e) => setSupForm((p) => ({ ...p, name: e.target.value }))}
+                                required
+                            />
+                        </div>
+                        <div className="inv-field">
+                            <label className="inv-label">{t('Phone')}</label>
+                            <input
+                                className="sn-input sn-mono"
+                                placeholder="017XXXXXXXX"
+                                style={supPhoneInvalid ? { borderColor: '#dc2626', background: '#fef2f2' } : undefined}
+                                value={supForm.phone}
+                                onChange={(e) => setSupForm((p) => ({ ...p, phone: e.target.value }))}
+                            />
+                            {supPhoneInvalid && (
+                                <div className="text-xs font-semibold" role="alert" style={{ color: '#dc2626' }}>
+                                    {t('Enter a valid 11-digit Bangladesh mobile number (e.g. 017XXXXXXXX).')}
+                                </div>
+                            )}
+                        </div>
+                        <div className="inv-field">
+                            <label className="inv-label">{t('Address')}</label>
+                            <input
+                                className="sn-input"
+                                placeholder={t('Market, road, city...')}
+                                value={supForm.address}
+                                onChange={(e) => setSupForm((p) => ({ ...p, address: e.target.value }))}
+                            />
+                        </div>
+                        <div className="inv-field">
+                            <label className="inv-label">{t('Note')}</label>
+                            <input
+                                className="sn-input"
+                                placeholder={t('Optional payment or delivery note...')}
+                                value={supForm.note}
+                                onChange={(e) => setSupForm((p) => ({ ...p, note: e.target.value }))}
+                            />
+                        </div>
+                        <DialogFooter>
+                            <button type="button" className="sn-btn" onClick={() => setSupModalOpen(false)}>{t('Cancel')}</button>
+                            <button
+                                type="submit"
+                                className="sn-btn sn-btn-pri"
+                                disabled={supBusy || !supForm.name.trim() || supPhoneInvalid}
+                            >
+                                {supBusy ? t('Saving...') : t('Save Supplier')}
+                            </button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

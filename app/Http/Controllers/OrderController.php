@@ -292,7 +292,7 @@ class OrderController extends Controller
         $activeMethods = \App\Models\CourierMethod::activeFor($biz);
         $rows = collect($page->items())->map(function ($o) use ($sourceLabels, $fraudCounts, $callStates, $noteTexts, $activeMethods, $wooRawStatuses) {
             $row = $this->row($o, null, $sourceLabels, $fraudCounts[$o->customer_phone] ?? ['orders' => 0, 'delivered' => 0], $callStates[$o->id] ?? null, $noteTexts[$o->id] ?? null, $wooRawStatuses[$o->id] ?? null);
-            if ($o->status === 'Processing') {
+            if (in_array($o->status, ['Processing', 'Ready to Ship'], true)) {
                 $suggestion = $this->suggester->suggest($o, $activeMethods) ?? ['method' => null, 'reason' => null];
                 $row['suggested_method_id'] = $suggestion['method']->id ?? null;
                 $row['suggested_reason'] = $suggestion['reason'] ?? null;
@@ -729,7 +729,7 @@ class OrderController extends Controller
             'couriers' => app(\App\Services\DeliveryMethodList::class)->forBusiness($biz),
             'allTags' => Order::where('business_id', $biz)->pluck('tags')->filter()
                 ->flatMap(fn ($t) => is_array($t) ? $t : [])->unique()->values(),
-            'paymentMethods' => ['bKash', 'Nagad', 'Rocket', 'Bank', 'Cash on Delivery'],
+            'paymentMethods' => ['Cash on Delivery', 'bKash', 'Nagad', 'Rocket', 'Bank'],
             'defaults' => [
                 'source' => (string) $this->settings->bizGet($biz, "orders.{$biz}.default_source", 'orders.default_source', ''),
                 'delivery_charge' => (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', 60),
@@ -1136,7 +1136,7 @@ class OrderController extends Controller
             // not finished/archived): the button used to sit on Pending
             // and Delivered orders too, where every click was refused.
             'deliverableByHand' => $order->deliverableByHand()
-                && in_array($order->status, ['Processing', 'Shipped'], true)
+                && in_array($order->status, ['Processing', 'Ready to Ship', 'Shipped'], true)
                 && $order->archived_at === null,
             'cancelReasons' => Order::CANCEL_REASONS,
             'pendingCount' => Order::where('business_id', $biz)->where('status', 'Pending')->count(),
@@ -1148,6 +1148,7 @@ class OrderController extends Controller
         $this->own($request, $order);
         $data = $request->validate([
             'source' => ['nullable', 'string', 'max:40'],
+            'status' => ['nullable', 'string', 'max:60'],
             'processing_status' => ['nullable', 'string', 'max:60'],
             'cancellation_reason' => ['nullable', 'in:'.implode(',', Order::CANCEL_REASONS)],
             'delivery_method' => ['nullable', 'string', 'max:120'],
@@ -1162,22 +1163,42 @@ class OrderController extends Controller
             'is_preorder' => ['nullable', 'boolean'],
         ]);
 
-        // The Change Status select also offers the order's own current
-        // status (Delivered/Shipped/...) beside the sub-statuses.
-        // Picking what it already is changes nothing - it must not
-        // bounce the whole save on a validation rule. Anything else
-        // outside the sub-status set is still refused.
-        if (($data['processing_status'] ?? null) === $order->status) {
-            $data['processing_status'] = null;
-        } elseif (! empty($data['processing_status'])
-            && ! in_array($data['processing_status'], Order::PROCESSING_STATUSES, true)) {
-            return back()->with('error', __('That is not a valid order status.'));
+        // Unified status handling (Notes 23 & 24): accept real lifecycle
+        // statuses via `status` or `processing_status` so Order Details and
+        // Order List share the exact same clean transitions & stock rules,
+        // while still keeping legacy processing_status callers compatible.
+        $requestedLifecycle = null;
+        $rawStatus = $data['status'] ?? null;
+        $rawProc = $data['processing_status'] ?? null;
+        $lifecycleAllowed = array_merge(Order::STATUSES, Order::EXTRA_STATUSES);
+
+        if ($rawStatus !== null && $rawStatus !== '') {
+            if ($rawStatus === 'Cancel') {
+                $rawStatus = 'Cancelled';
+            }
+            if (! in_array($rawStatus, $lifecycleAllowed, true)) {
+                return back()->with('error', __('That is not a valid order status.'));
+            }
+            $requestedLifecycle = $rawStatus;
+            $data['processing_status'] = in_array($rawStatus, ['Processing', 'Ready to Ship'], true) ? $rawStatus : null;
+        } elseif ($rawProc !== null && $rawProc !== '') {
+            if ($rawProc === $order->status) {
+                $data['processing_status'] = null;
+            } elseif ($rawProc === 'Cancel' || $rawProc === 'Cancelled') {
+                $requestedLifecycle = 'Cancelled';
+                $data['processing_status'] = null;
+            } elseif (in_array($rawProc, $lifecycleAllowed, true)) {
+                $requestedLifecycle = $rawProc;
+                $data['processing_status'] = in_array($rawProc, ['Processing', 'Ready to Ship'], true) ? $rawProc : null;
+            } elseif (! in_array($rawProc, Order::PROCESSING_STATUSES, true)) {
+                return back()->with('error', __('That is not a valid order status.'));
+            }
         }
         if (array_key_exists('source', $data)) {
             $data['source'] = $this->sourceCode($order->business_id, $data['source']);
         }
 
-        if (($data['processing_status'] ?? null) === 'Cancel') {
+        if ($requestedLifecycle === 'Cancelled' && $order->status !== 'Cancelled') {
             try {
                 $this->orders->changeStatus($order, 'Cancelled', $request->user(), $data['cancellation_reason'] ?? 'Customer Request');
             } catch (\Illuminate\Validation\ValidationException $e) {
@@ -1186,6 +1207,15 @@ class OrderController extends Controller
             }
 
             return back()->with('success', __('Order :invoice cancelled', ['invoice' => $order->invoice_no]));
+        }
+
+        if ($requestedLifecycle !== null && $requestedLifecycle !== $order->status) {
+            try {
+                $this->orders->changeStatus($order, $requestedLifecycle, $request->user(), 'Status updated from order details');
+                $order->refresh();
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return back()->with('error', collect($e->errors())->flatten()->first());
+            }
         }
 
         // Money edits are judged as ONE unit against the NEW totals,
@@ -1406,8 +1436,8 @@ class OrderController extends Controller
     public function addItem(Request $request, Order $order): RedirectResponse
     {
         $this->own($request, $order);
-        if (! in_array($order->status, ['Pending', 'Processing'], true)) {
-            return back()->withErrors(['items' => 'Products can only be added while the order is Pending or Processing']);
+        if (! in_array($order->status, ['Pending', 'Processing', 'Ready to Ship'], true)) {
+            return back()->withErrors(['items' => 'Products can only be added while the order is Pending, Processing, or Ready to Ship']);
         }
         $data = $request->validate([
             'product_id' => ['required', 'integer'],
@@ -1426,16 +1456,16 @@ class OrderController extends Controller
         try {
             \Illuminate\Support\Facades\DB::transaction(function () use ($request, $order, $product, $variant, $data) {
                 $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
-                if (! in_array($locked->status, ['Pending', 'Processing'], true)) {
+                if (! in_array($locked->status, ['Pending', 'Processing', 'Ready to Ship'], true)) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
-                        'items' => 'Products can only be added while the order is Pending or Processing',
+                        'items' => 'Products can only be added while the order is Pending, Processing, or Ready to Ship',
                     ]);
                 }
-                // R5 + PREPROD-P0-01: on a Processing order the shortage check,
-                // item write, and ensureReserved() run inside one transaction so
-                // shortagesForTargets() holds row locks (lockForUpdate) and
-                // concurrent sessions cannot over-reserve the last unit.
-                if ($locked->status === 'Processing') {
+                // R5 + PREPROD-P0-01 + Note 24: on a reserved order (Processing / Ready to Ship),
+                // shortage check, item write, and ensureReserved() run inside one transaction so
+                // shortagesForTargets() holds row locks (lockForUpdate).
+                $isReservedState = in_array($locked->status, ['Processing', 'Ready to Ship'], true);
+                if ($isReservedState) {
                     $short = $this->orders->shortagesForAdditionalItems($locked, [
                         ['product_id' => $product->id, 'variant_id' => $variant?->id, 'qty' => (int) $data['qty']],
                     ]);
@@ -1448,15 +1478,11 @@ class OrderController extends Controller
 
                 $locked->items()->create([
                     'product_id' => $product->id, 'name' => $product->name, 'sku' => $product->sku,
-                    // The one cost definition (Round 6, P7/P8): a combo added here
-                    // books its component sum, not its own (usually 0) cost field.
                     'variant_id' => $variant?->id, 'variant_name' => $variant?->name,
                     'qty' => $data['qty'], 'price' => $variant ? $variant->effectivePrice() : $product->effectivePrice(),
                     'cost' => $this->orders->lineUnitCost($product, $variant),
                 ]);
-                if ($locked->status === 'Processing') {
-                    // Through the shared exactly-once routine (Round 3, H1): it
-                    // reserves only the newly added item's shortfall.
+                if ($isReservedState) {
                     $this->orders->ensureReserved($locked->fresh(['items']), $request->user(), "Reserved for product added to {$locked->invoice_no}");
                 }
                 $this->recomputeTotals($locked->fresh());
@@ -1506,8 +1532,8 @@ class OrderController extends Controller
     {
         $this->own($request, $order);
         abort_unless($item->order_id === $order->id, 404);
-        if (! in_array($order->status, ['Pending', 'Processing'], true)) {
-            return back()->withErrors(['items' => 'Products can only be changed while the order is Pending or Processing']);
+        if (! in_array($order->status, ['Pending', 'Processing', 'Ready to Ship'], true)) {
+            return back()->withErrors(['items' => 'Products can only be changed while the order is Pending, Processing, or Ready to Ship']);
         }
         $data = $request->validate([
             'qty' => ['required', 'integer', 'min:1', 'max:999'],
@@ -1518,13 +1544,14 @@ class OrderController extends Controller
             \Illuminate\Support\Facades\DB::transaction(function () use ($request, $order, $item, $data) {
                 $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
                 $lockedItem = OrderItem::whereKey($item->id)->where('order_id', $locked->id)->lockForUpdate()->firstOrFail();
-                if (! in_array($locked->status, ['Pending', 'Processing'], true)) {
+                if (! in_array($locked->status, ['Pending', 'Processing', 'Ready to Ship'], true)) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
-                        'items' => 'Products can only be changed while the order is Pending or Processing',
+                        'items' => 'Products can only be changed while the order is Pending, Processing, or Ready to Ship',
                     ]);
                 }
+                $isReservedState = in_array($locked->status, ['Processing', 'Ready to Ship'], true);
                 $delta = (int) $data['qty'] - (int) $lockedItem->qty;
-                if ($locked->status === 'Processing' && $delta > 0 && $lockedItem->product_id) {
+                if ($isReservedState && $delta > 0 && $lockedItem->product_id) {
                     $short = $this->orders->shortagesForAdditionalItems($locked, [
                         ['product_id' => $lockedItem->product_id, 'variant_id' => $lockedItem->variant_id, 'variant_name' => $lockedItem->variant_name, 'qty' => $delta],
                     ]);
@@ -1534,7 +1561,7 @@ class OrderController extends Controller
                         ]);
                     }
                 }
-                if ($locked->status === 'Processing' && $delta !== 0) {
+                if ($isReservedState && $delta !== 0) {
                     $this->orders->releaseHeldReservations($locked, 'Released for item edit', $request->user());
                     $lockedItem->update(['qty' => (int) $data['qty'], 'price' => (float) $data['price']]);
                     $this->orders->ensureReserved($locked->fresh(['items']), $request->user(), "Reserved after item edit on {$locked->invoice_no}");
@@ -1556,8 +1583,8 @@ class OrderController extends Controller
     {
         $this->own($request, $order);
         abort_unless($item->order_id === $order->id, 404);
-        if (! in_array($order->status, ['Pending', 'Processing'], true)) {
-            return back()->withErrors(['items' => 'Products can only be removed while the order is Pending or Processing']);
+        if (! in_array($order->status, ['Pending', 'Processing', 'Ready to Ship'], true)) {
+            return back()->withErrors(['items' => 'Products can only be removed while the order is Pending, Processing, or Ready to Ship']);
         }
         if ($order->items()->count() <= 1) {
             return back()->withErrors(['items' => 'An order must keep at least one product']);
@@ -1566,9 +1593,9 @@ class OrderController extends Controller
         try {
             \Illuminate\Support\Facades\DB::transaction(function () use ($request, $order, $item) {
                 $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
-                if (! in_array($locked->status, ['Pending', 'Processing'], true)) {
+                if (! in_array($locked->status, ['Pending', 'Processing', 'Ready to Ship'], true)) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
-                        'items' => 'Products can only be removed while the order is Pending or Processing',
+                        'items' => 'Products can only be removed while the order is Pending, Processing, or Ready to Ship',
                     ]);
                 }
                 if ($locked->items()->count() <= 1) {
@@ -1578,7 +1605,8 @@ class OrderController extends Controller
                 }
                 $lockedItem = OrderItem::whereKey($item->id)->where('order_id', $locked->id)->lockForUpdate()->firstOrFail();
                 $name = $lockedItem->name;
-                if ($locked->status === 'Processing') {
+                $isReservedState = in_array($locked->status, ['Processing', 'Ready to Ship'], true);
+                if ($isReservedState) {
                     $this->orders->releaseHeldReservations($locked, 'Released for item removal', $request->user());
                     $lockedItem->delete();
                     $this->orders->ensureReserved($locked->fresh(['items']), $request->user(), "Reserved after item removal on {$locked->invoice_no}");
@@ -1646,7 +1674,7 @@ class OrderController extends Controller
         // validation bounce and never a silent success. (Pending /
         // Incomplete / Pending Return / Pending Cancel / Lost from
         // the list need the owner's transition rules first.)
-        if (! in_array($to, ['Processing', 'Shipped', 'Delivered', 'Returned', 'Cancelled'], true)) {
+        if (! in_array($to, Order::LIFECYCLE_STATUSES, true)) {
             return back()->with('error', __('Orders cannot be moved to :status from the order list yet.', ['status' => $to]));
         }
         $orders = Order::where('business_id', $biz)->whereIn('id', $data['ids'])->get();
@@ -1661,21 +1689,19 @@ class OrderController extends Controller
                 continue;
             }
             try {
-                if ($to === 'Processing') {
-                    // Confirm is the Approve button: only a Pending or
-                    // Incomplete order can be confirmed.
-                    if (! in_array($from, ['Pending', 'Incomplete'], true)) {
-                        $skipped++;
-                        continue;
-                    }
+                if ($to === 'Processing' && in_array($from, ['Pending', 'Incomplete'], true)) {
                     $this->orders->approve($order, $request->user());
                 } else {
                     $allowedFrom = [
-                        'Shipped' => ['Processing'],
-                        'Delivered' => ['Processing', 'Shipped'],
+                        'Pending' => ['Processing', 'Ready to Ship', 'Incomplete', 'Cancelled'],
+                        'Incomplete' => ['Pending', 'Processing', 'Ready to Ship', 'Cancelled'],
+                        'Processing' => ['Ready to Ship', 'Cancelled'],
+                        'Ready to Ship' => ['Pending', 'Incomplete', 'Processing', 'Cancelled'],
+                        'Shipped' => ['Processing', 'Ready to Ship'],
+                        'Delivered' => ['Processing', 'Ready to Ship', 'Shipped'],
                         'Returned' => ['Shipped', 'Delivered'],
-                        'Cancelled' => ['Pending', 'Incomplete', 'Processing', 'Shipped'],
-                    ][$to];
+                        'Cancelled' => ['Pending', 'Incomplete', 'Processing', 'Ready to Ship', 'Shipped'],
+                    ][$to] ?? [];
                     if (! in_array($from, $allowedFrom, true)) {
                         $skipped++;
                         continue;

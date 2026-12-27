@@ -462,8 +462,9 @@ export default function Index({
                 customerName: form.data.customer_name,
                 customerPhone: form.data.customer_phone,
                 paymentValid: paymentSummary.valid,
+                paymentError: paymentSummary.error,
             }),
-        [cart, tokenGateBlocked, form.processing, paymentSummary.remainingDue, paymentSummary.valid, form.data.customer_name, form.data.customer_phone],
+        [cart, tokenGateBlocked, form.processing, paymentSummary.remainingDue, paymentSummary.valid, paymentSummary.error, form.data.customer_name, form.data.customer_phone],
     );
 
     const toggleSplitMode = () => {
@@ -485,9 +486,8 @@ export default function Index({
         if (nextMode === 'full_paid') {
             setPartialPaidInput('');
         } else if (nextMode === 'partially_paid') {
-            if (!splitMode && partialPaidInput === '' && totals.total > 0) {
-                setPartialPaidInput(String(Math.floor(totals.total / 2)));
-            }
+            // Note 21: Partially Paid must ALWAYS start empty — never auto-fill half the bill.
+            setPartialPaidInput('');
         } else if (nextMode === 'unpaid') {
             setSplitMode(false);
             setPartialPaidInput('0');
@@ -1543,14 +1543,45 @@ export default function Index({
                                                     </label>
                                                     <input
                                                         id="pos-partial-in"
-                                                        type="number"
-                                                        min="0"
-                                                        max={totals.total}
+                                                        type="text"
+                                                        inputMode="decimal"
+                                                        placeholder="0"
                                                         className="sn-input sn-num pos-cash-inp"
+                                                        style={
+                                                            paymentSummary.error === 'payment_overpaid'
+                                                                ? { borderColor: '#dc2626', background: '#fef2f2', color: '#991b1b' }
+                                                                : undefined
+                                                        }
                                                         value={partialPaidInput}
-                                                        onChange={(e) => setPartialPaidInput(e.target.value)}
+                                                        onChange={(e) => {
+                                                            const raw = String(e.target.value || '').replace(/[^\d.]/g, '');
+                                                            const clean = raw.startsWith('0') && raw.length > 1 && raw[1] !== '.'
+                                                                ? raw.replace(/^0+/, '') || '0'
+                                                                : raw;
+                                                            setPartialPaidInput(clean);
+                                                        }}
                                                     />
                                                 </div>
+                                                {paymentSummary.error === 'payment_overpaid' && (
+                                                    <div
+                                                        className="text-xs font-semibold mt-1"
+                                                        role="alert"
+                                                        data-testid="pos-overpaid-error"
+                                                        style={{ color: '#dc2626' }}
+                                                    >
+                                                        {t('Paid amount cannot exceed the bill total')} ({tk(totals.total)}).
+                                                    </div>
+                                                )}
+                                                {paymentSummary.error === 'partial_requires_amount' && (
+                                                    <div
+                                                        className="text-xs font-medium mt-1"
+                                                        role="status"
+                                                        data-testid="pos-partial-empty-hint"
+                                                        style={{ color: '#b45309' }}
+                                                    >
+                                                        {t('Enter an amount greater than 0 (up to')} {tk(totals.total)}).
+                                                    </div>
+                                                )}
                                                 <div className="pos-cash-quick">
                                                     <button
                                                         type="button"
@@ -1773,6 +1804,20 @@ export default function Index({
                                 <div className="pos-due-warn" role="alert" data-testid="pos-due-customer-guard">
                                     <AlertTriangle size={15} aria-hidden="true" />
                                     <span>{t('Enter customer phone and name to leave a due balance.')}</span>
+                                </div>
+                            )}
+
+                            {!tokenGateBlocked && submitGuard.reason === 'payment_overpaid' && (
+                                <div className="pos-due-warn" role="alert" data-testid="pos-overpaid-guard" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#991b1b' }}>
+                                    <AlertCircle size={15} aria-hidden="true" />
+                                    <span>{t('Paid amount cannot exceed the bill total')} ({tk(totals.total)}).</span>
+                                </div>
+                            )}
+
+                            {!tokenGateBlocked && submitGuard.reason === 'partial_requires_amount' && (
+                                <div className="pos-due-warn" role="alert" data-testid="pos-partial-amount-guard">
+                                    <AlertCircle size={15} aria-hidden="true" />
+                                    <span>{t('Enter the partial amount paid now before completing the sale.')}</span>
                                 </div>
                             )}
 

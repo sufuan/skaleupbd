@@ -93,7 +93,7 @@ class SidebarCountsService
             // after the watermark re-surfaces the badge. Accepted: the
             // badge means "something changed here since you looked".
             'delivery_ready' => $hasOrders
-                ? $this->afterWatermark(Order::where('business_id', $biz)->where('status', 'Processing'), $seen['delivery_ready'] ?? null, 'updated_at')->count()
+                ? $this->afterWatermark(Order::where('business_id', $biz)->whereIn('status', ['Ready to Ship', 'Processing']), $seen['delivery_ready'] ?? null, 'updated_at')->count()
                 : 0,
             'notifications_unread' => $user && Schema::hasTable('app_notifications') && Schema::hasColumn('app_notifications', 'business_id')
                 ? AppNotification::visibleTo(

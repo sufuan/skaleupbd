@@ -26,7 +26,7 @@ class OrderService
      * WooCommerce importer, the external API, a direct service create)
      * would silently vanish from the headline numbers.
      */
-    private const APPROVED_STATUSES = ['Processing', 'Shipped', 'Delivered', 'Returned'];
+    private const APPROVED_STATUSES = ['Processing', 'Ready to Ship', 'Shipped', 'Delivered', 'Returned'];
 
     public function __construct(
         private readonly SettingsService $settings,
@@ -184,7 +184,7 @@ class OrderService
             // nothing is reserved until approval, and intake must never
             // fail before that point. Throwing here rolls the whole
             // create back - no order, no point spent, no stock moved.
-            if (($data['status'] ?? 'Pending') === 'Processing') {
+            if (in_array($data['status'] ?? 'Pending', ['Processing', 'Ready to Ship'], true)) {
                 $short = $this->shortagesForItems($businessId, $items->map(fn ($i) => [
                     'product_id' => $i['product_id'], 'qty' => $i['qty'],
                     'variant_id' => $i['variant_id'] ?? null, 'variant_name' => $i['variant_name'] ?? null,
@@ -309,7 +309,7 @@ class OrderService
             // intake must never fail - the order already exists on the
             // seller's own website - so reserve in full and let
             // availability tell the truth, even when it goes negative.
-            if ($order->status === 'Processing') {
+            if (in_array($order->status, ['Processing', 'Ready to Ship'], true)) {
                 $this->ensureReserved($order, $actor, "Reserved on create of {$order->invoice_no}");
             }
 
@@ -405,7 +405,7 @@ class OrderService
      */
     public function isModifiableBeforeCourier(Order $order): bool
     {
-        return in_array($order->status, ['Pending', 'Processing'], true)
+        return in_array($order->status, ['Pending', 'Processing', 'Ready to Ship'], true)
             && empty($order->consignment_id)
             && empty($order->tracking_id)
             && $order->booking_status !== 'booked'
@@ -1040,36 +1040,28 @@ class OrderService
                 throw ValidationException::withMessages(['status' => __('A delivered order cannot be cancelled. If the goods came back, use Return instead.')]);
             }
 
-            // M3: a status move INTO Processing (Super Edit, or any other
-            // caller) must hold the same reservation the normal approve
-            // flow holds - exactly once, via the shared routine. Moves
-            // from Shipped/Delivered/Returned are excluded: that stock
-            // already left or came back and must not be reserved again.
-            if ($to === 'Processing' && $from !== 'Processing'
+            // M3 + Note 24: moving INTO Processing or Ready to Ship reserves
+            // stock (NEVER deducts stock_qty). Physical stock only deducts when
+            // the parcel actually leaves (Shipped / Delivered). Moving between
+            // Processing and Ready to Ship preserves the existing reservation.
+            if (in_array($to, ['Processing', 'Ready to Ship'], true)
                 && in_array($from, ['Pending', 'Incomplete', 'Cancelled', 'Partial', 'Pending Cancel', 'Pending Return'], true)) {
-                // S-F1: the move must pass the SAME shortage discipline
-                // approve() applies before it reserves anything - the old
-                // code reserved in full with no check, so an oversize
-                // order (stock 2, qty 10) reserved 10 and the later ship
-                // drove stock_qty to -8. Only the units this order does
-                // not already hold and has not already shipped can be
-                // short (the exact coverage ensureReserved() uses), and
-                // refusing here rolls the whole move back: status,
-                // reservation and ledger stay untouched.
                 $short = $this->shortagesForReserveMove($order);
                 if ($short) {
                     throw ValidationException::withMessages(['status' => __('Not enough stock - ').implode('; ', $short)]);
                 }
-                $this->ensureReserved($order, $actor, "Reserved on approve of {$order->invoice_no}");
+                $this->ensureReserved($order, $actor, "Reserved on {$to} of {$order->invoice_no}");
+            } elseif (in_array($to, ['Processing', 'Ready to Ship'], true) && in_array($from, ['Processing', 'Ready to Ship'], true)) {
+                // Keep reservation exact when switching between Processing and Ready to Ship
+                $short = $this->shortagesForReserveMove($order);
+                if ($short) {
+                    throw ValidationException::withMessages(['status' => __('Not enough stock - ').implode('; ', $short)]);
+                }
+                $this->ensureReserved($order, $actor, "Reserved on {$to} of {$order->invoice_no}");
             }
-            // M3: leaving a reserved state back to Pending releases the
-            // hold - the goods never left. S-F2: the same release applies
-            // to Incomplete, and to orders leaving legacy Partial (the
-            // status is no longer selectable; these from-guards only keep
-            // a pre-removal row's reservation accounting exact): a
-            // reservation may only live in Processing/Partial (and the
-            // Pending Cancel/Pending Return on-ramps, which keep it).
-            if (in_array($from, ['Processing', 'Partial'], true) && in_array($to, ['Pending', 'Incomplete'], true)) {
+            // M3 + Note 24: leaving a reserved state (Processing / Ready to Ship)
+            // back to Pending or Incomplete releases the hold - goods never left.
+            if (in_array($from, ['Processing', 'Ready to Ship', 'Partial'], true) && in_array($to, ['Pending', 'Incomplete'], true)) {
                 $this->releaseReservations($order, 'release_reserve', 'Released on status change');
             }
             // Cancelled (R1a): goods that already shipped come back onto
@@ -1187,6 +1179,12 @@ class OrderService
                 }
             }
             $order->status = $to;
+            if (in_array($to, ['Processing', 'Ready to Ship'], true)) {
+                $order->processing_status = $to;
+                if ($order->processed_by === null) {
+                    $order->processed_by = $actor->id;
+                }
+            }
             if ($to === 'Cancelled') {
                 $order->cancellation_reason = $reason;
             }

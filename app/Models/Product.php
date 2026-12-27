@@ -65,6 +65,12 @@ class Product extends Model
         return $this->hasMany(ComboComponent::class, 'combo_product_id');
     }
 
+    /** Optional default supplier saved on this product for auto-selection in New Purchase (Note 20). */
+    public function supplier(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Supplier::class);
+    }
+
     /**
      * Stock that can still be promised. The one definition behind the
      * Inventory list's "available" and every product picker's Stock

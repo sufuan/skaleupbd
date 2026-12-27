@@ -141,6 +141,10 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     // them onto a collapsed parent. Watermarked keys clear when the user
     // visits the owning page (POST /sidebar-counts/seen).
     Route::get('/sidebar-counts', function (\Illuminate\Http\Request $request) {
+        // Background badge polling must never consume one-shot flash messages
+        // (success / error banners) intended for the page currently rendering.
+        $request->session()->reflash();
+
         // The shop in context (viewed shop / own shop / the admin's own
         // shop), exactly as the shared prop resolves it - the poll used
         // to pass only the viewed shop, so the admin's badges reset to

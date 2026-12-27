@@ -46,9 +46,10 @@ class PurchaseController extends Controller
     private function productOptions(int $biz): array
     {
         return Product::where('business_id', $biz)->where('is_active', true)
-            ->orderBy('name')->get(['id', 'name', 'sku', 'cost', 'stock_qty', 'reserved_qty', 'image', 'alert_qty'])
+            ->orderBy('name')->get(['id', 'name', 'sku', 'price', 'cost', 'stock_qty', 'reserved_qty', 'image', 'alert_qty', 'supplier_id'])
             ->map(fn (Product $p) => [
                 'id' => $p->id, 'name' => $p->name, 'sku' => $p->sku,
+                'price' => (float) $p->price,
                 // Stock is AVAILABLE (on hand minus reserved), the same
                 // figure the New Order picker shows - raw stock_qty here
                 // made the two pickers disagree by the reserved amount.
@@ -57,6 +58,7 @@ class PurchaseController extends Controller
                 // APP_URL absolute URL that broke off-origin.
                 'image' => $p->imageUrl(),
                 'alert_qty' => (int) $p->alert_qty,
+                'supplier_id' => $p->supplier_id,
             ])->all();
     }
 
@@ -275,6 +277,8 @@ class PurchaseController extends Controller
         return Inertia::render('Purchase/Create', [
             'products' => $this->productOptions($biz),
             'suppliers' => $this->supplierOptions($biz),
+            'categories' => \App\Models\ProductCategory::where('business_id', $biz)->orderBy('name')->get(['id', 'name']),
+            'brands' => \App\Models\ProductBrand::where('business_id', $biz)->orderBy('name')->get(['id', 'name']),
             'accounts' => \App\Models\FinanceAccount::where('business_id', $biz)
                 ->where('active', true)
                 ->orderBy('id')
@@ -789,7 +793,28 @@ class PurchaseController extends Controller
                 && $norm($s->phone ?? '') === $phone);
     }
 
-    public function storeSupplier(Request $request): RedirectResponse
+    /**
+     * Validate and normalize an optional Bangladesh mobile number (Note 20).
+     * Accepts 01[3-9]XXXXXXXX (with optional +880/880 prefix and spaces/dashes).
+     */
+    private function normalizeSupplierPhone(?string $raw): ?string
+    {
+        $trimmed = trim((string) ($raw ?? ''));
+        if ($trimmed === '') {
+            return null;
+        }
+        $clean = preg_replace('/[\s\-()]/', '', $trimmed) ?? $trimmed;
+        $norm = preg_replace('/^\+?880/', '0', $clean) ?? $clean;
+        if (! preg_match('/^01[3-9]\d{8}$/', $norm)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'phone' => [__('Please enter a valid 11-digit Bangladesh mobile number (e.g. 017XXXXXXXX).')],
+            ]);
+        }
+
+        return $norm;
+    }
+
+    public function storeSupplier(Request $request): RedirectResponse|\Illuminate\Http\JsonResponse
     {
         $biz = $this->biz($request);
         $data = $request->validate([
@@ -800,15 +825,33 @@ class PurchaseController extends Controller
             'terms_days' => 'nullable|integer|min:0|max:365',
             'note' => 'nullable|string|max:1000',
         ]);
-        if ($dupe = $this->duplicateSupplier($biz, $data['name'], $data['phone'] ?? null)) {
-            return back()->withInput()->with('error', __('A supplier named :name with this phone number already exists.', ['name' => $dupe->name]));
+        $phone = $this->normalizeSupplierPhone($data['phone'] ?? null);
+        if ($dupe = $this->duplicateSupplier($biz, $data['name'], $phone)) {
+            $msg = __('A supplier named :name with this phone number already exists.', ['name' => $dupe->name]);
+            if ($request->wantsJson()) {
+                return response()->json(['message' => $msg, 'errors' => ['name' => [$msg]]], 422);
+            }
+
+            return back()->withInput()->with('error', $msg);
         }
-        Supplier::create([
-            'business_id' => $biz, 'name' => $data['name'],
-            'phone' => $data['phone'] ?? null, 'email' => $data['email'] ?? null,
+        $supplier = Supplier::create([
+            'business_id' => $biz, 'name' => trim($data['name']),
+            'phone' => $phone, 'email' => $data['email'] ?? null,
             'address' => $data['address'] ?? null,
             'terms_days' => $data['terms_days'] ?? 30, 'note' => $data['note'] ?? null,
         ]);
+
+        if ($request->wantsJson()) {
+            return response()->json([
+                'message' => __('Supplier added.'),
+                'supplier' => [
+                    'id' => $supplier->id,
+                    'name' => $supplier->name,
+                    'phone' => $supplier->phone,
+                    'address' => $supplier->address,
+                ],
+            ], 201);
+        }
 
         return back()->with('success', __('Supplier added.'));
     }
@@ -825,13 +868,14 @@ class PurchaseController extends Controller
             'terms_days' => 'nullable|integer|min:0|max:365',
             'note' => 'nullable|string|max:1000',
         ]);
+        $phone = $this->normalizeSupplierPhone($data['phone'] ?? null);
         // Z4-L4, same guard on the edit path: renaming a supplier onto
         // another supplier's name + phone splits the dues just the same.
-        if ($dupe = $this->duplicateSupplier($biz, $data['name'], $data['phone'] ?? null, $supplier->id)) {
+        if ($dupe = $this->duplicateSupplier($biz, $data['name'], $phone, $supplier->id)) {
             return back()->withInput()->with('error', __('A supplier named :name with this phone number already exists.', ['name' => $dupe->name]));
         }
         $supplier->update([
-            'name' => $data['name'], 'phone' => $data['phone'] ?? null,
+            'name' => trim($data['name']), 'phone' => $phone,
             'email' => $data['email'] ?? null, 'address' => $data['address'] ?? null,
             'terms_days' => $data['terms_days'] ?? 30, 'note' => $data['note'] ?? null,
         ]);

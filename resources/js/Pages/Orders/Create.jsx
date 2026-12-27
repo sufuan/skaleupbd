@@ -35,6 +35,24 @@ const OPTIONAL_FIELDS = [
     { key: 'attachment', label: 'Attachment' },
 ];
 
+function sanitizeNumericDraft(raw) {
+    const str = String(raw ?? '').replace(/[^\d.]/g, '');
+    if (str === '') return '';
+    if (str.startsWith('0') && str.length > 1 && str[1] !== '.') {
+        return str.replace(/^0+/, '') || '0';
+    }
+    return str;
+}
+
+function isValidBdPhone(raw) {
+    const digits = String(raw || '').replace(/[\s\-()]/g, '');
+    if (!digits) return true;
+    const norm = digits.replace(/^\+?880/, '0');
+    return /^01[3-9]\d{8}$/.test(norm);
+}
+
+const FALLBACK_COURIER_LABELS = new Set(['manual / other', 'manual/other', 'manual', 'other', 'assign later']);
+
 export default function Create({
     prefill = {},
     sources = [],
@@ -69,7 +87,10 @@ export default function Create({
 
     const safeCouriers = useMemo(() => {
         const list = Array.isArray(couriers) ? couriers : [];
-        return list.map((c) => (typeof c === 'string' ? c : c?.label || c?.name || '')).filter(Boolean);
+        return list
+            .map((c) => (typeof c === 'string' ? c : c?.label || c?.name || ''))
+            .map((c) => c.trim())
+            .filter((c) => c && !FALLBACK_COURIER_LABELS.has(c.toLowerCase()));
     }, [couriers]);
 
     const safePaymentMethods = useMemo(() => {
@@ -117,6 +138,8 @@ export default function Create({
     const [hidden, setHidden] = useState(() => (toggles?.show_email === false ? ['customer_email'] : []));
 
     // Exact 22 contract useForm fields from docs/frontend-contract.md
+    // Keep numeric charge inputs as clean string drafts ('' = empty) so typing
+    // "120" never produces a sticky leading zero ("0120") — Note 22.
     const form = useForm({
         customer_name: prefill?.customer_name || '',
         customer_phone: prefill?.customer_phone || '',
@@ -125,14 +148,14 @@ export default function Create({
         district: resolvedPrefillDistrict,
         area: '',
         source: resolvedPrefillSource,
-        delivery_method: safeCouriers[0] || 'Pathao',
+        delivery_method: '',
         shipping_note: '',
         delivery_note: '',
         preorder_reason: '',
         notify_date: '',
-        discount: 0,
-        delivery_charge: resolvedPrefillDelivery,
-        advance: 0,
+        discount: '',
+        delivery_charge: resolvedPrefillDelivery > 0 ? String(resolvedPrefillDelivery) : '',
+        advance: '',
         txn_id: '',
         tags: [],
         payment_method: safePaymentMethods[0] || 'Cash on Delivery',
@@ -186,12 +209,27 @@ export default function Create({
         () =>
             calcOrderTotals({
                 items: form.data.items,
-                shipping: form.data.delivery_charge,
-                discount: form.data.discount,
-                advance: form.data.advance,
+                shipping: Number(form.data.delivery_charge) || 0,
+                discount: Number(form.data.discount) || 0,
+                advance: Number(form.data.advance) || 0,
             }),
         [form.data.items, form.data.delivery_charge, form.data.discount, form.data.advance],
     );
+
+    const isCodPayment = useMemo(() => {
+        const pm = String(form.data.payment_method || '').trim().toLowerCase();
+        return pm === '' || pm === 'cod' || pm.includes('cash on delivery');
+    }, [form.data.payment_method]);
+
+    const requiresTxnId = !isCodPayment && Boolean(toggles?.mandatory_advance_txn) && (Number(form.data.advance) || 0) > 0;
+    const showTxnIdField = !isCodPayment || (Number(form.data.advance) || 0) > 0;
+
+    // Real-time inline validation (Notes 21 & 22)
+    const phoneInvalid = form.data.customer_phone.trim().length >= 5 && !isValidBdPhone(form.data.customer_phone);
+    const discountTooHigh = totals.sub > 0 && (Number(form.data.discount) || 0) > totals.sub;
+    const advanceTooHigh = totals.overpaid > 0;
+    const missingTxnId = requiresTxnId && !String(form.data.txn_id || '').trim();
+    const hasInlineErrors = phoneInvalid || discountTooHigh || advanceTooHigh || missingTxnId;
 
     const handleProductClick = (p) => {
         const variants = Array.isArray(p.variants) ? p.variants : [];
@@ -306,8 +344,12 @@ export default function Create({
 
     const handleSubmit = (e) => {
         e.preventDefault();
+        if (hasInlineErrors) return;
         form.transform((d) => ({
             ...d,
+            discount: Math.max(0, Number(d.discount) || 0),
+            delivery_charge: Math.max(0, Number(d.delivery_charge) || 0),
+            advance: Math.max(0, Number(d.advance) || 0),
             mode,
             approve_now: mode === 'approved',
         }));
@@ -391,6 +433,7 @@ export default function Create({
                                             id="ord-phone"
                                             type="tel"
                                             className="sn-input sn-mono"
+                                            style={phoneInvalid ? { borderColor: '#dc2626' } : undefined}
                                             required
                                             value={form.data.customer_phone}
                                             onChange={(e) => form.setData('customer_phone', e.target.value)}
@@ -406,6 +449,11 @@ export default function Create({
                                             {lookupBusy ? t('Checking...') : t('Check')}
                                         </button>
                                     </div>
+                                    {phoneInvalid && (
+                                        <span className="ord-sub" role="alert" style={{ color: '#dc2626', fontWeight: 600 }}>
+                                            {t('Enter a valid 11-digit Bangladesh mobile number (e.g. 017XXXXXXXX).')}
+                                        </span>
+                                    )}
                                     {form.errors.customer_phone && <span className="ord-sub" style={{ color: 'var(--bad)' }}>{form.errors.customer_phone}</span>}
                                 </div>
 
@@ -490,7 +538,7 @@ export default function Create({
                                             value={form.data.delivery_method}
                                             onChange={(e) => form.setData('delivery_method', e.target.value)}
                                         >
-                                            <option value="">{t('Assign later')}</option>
+                                            <option value="">{t('Assign Later')}</option>
                                             {safeCouriers.map((c) => (
                                                 <option key={c} value={c}>
                                                     {c}
@@ -511,24 +559,6 @@ export default function Create({
                                             onChange={(e) => form.setData('customer_email', e.target.value)}
                                             placeholder="buyer@example.com"
                                         />
-                                    </div>
-                                )}
-
-                                {isShown('payment_method') && (
-                                    <div className="ord-field">
-                                        <label htmlFor="ord-pay">{t('Payment Method')}</label>
-                                        <select
-                                            id="ord-pay"
-                                            className="sn-select"
-                                            value={form.data.payment_method}
-                                            onChange={(e) => form.setData('payment_method', e.target.value)}
-                                        >
-                                            {safePaymentMethods.map((pm) => (
-                                                <option key={pm} value={pm}>
-                                                    {pm}
-                                                </option>
-                                            ))}
-                                        </select>
                                     </div>
                                 )}
 
@@ -806,53 +836,108 @@ export default function Create({
                                 </div>
                             )}
 
-                            {/* Financial Controls */}
-                            <div className="ord-form-grid" style={{ marginBottom: 14 }}>
-                                <div className="ord-field">
-                                    <label htmlFor="ord-ship">{t('Delivery Charge')}</label>
-                                    <input
-                                        id="ord-ship"
-                                        type="number"
-                                        min={0}
-                                        className="sn-input sn-num"
-                                        value={form.data.delivery_charge}
-                                        onChange={(e) => form.setData('delivery_charge', Math.max(0, Number(e.target.value) || 0))}
-                                    />
+                            {/* Payment & Charges — cleanly grouped inside Order Summary (Note 22) */}
+                            <div
+                                style={{
+                                    border: '1px solid var(--line)',
+                                    borderRadius: 10,
+                                    padding: 12,
+                                    marginBottom: 14,
+                                    background: 'var(--track-bg)',
+                                }}
+                            >
+                                <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--mut)', marginBottom: 10 }}>
+                                    {t('Payment & Charges')}
                                 </div>
-                                <div className="ord-field">
-                                    <label htmlFor="ord-disc">{t('Discount')}</label>
-                                    <input
-                                        id="ord-disc"
-                                        type="number"
-                                        min={0}
-                                        className="sn-input sn-num"
-                                        value={form.data.discount}
-                                        onChange={(e) => form.setData('discount', Math.max(0, Number(e.target.value) || 0))}
-                                    />
-                                </div>
-                                <div className="ord-field">
-                                    <label htmlFor="ord-adv">{t('Advance Paid')}</label>
-                                    <input
-                                        id="ord-adv"
-                                        type="number"
-                                        min={0}
-                                        className="sn-input sn-num"
-                                        value={form.data.advance}
-                                        onChange={(e) => form.setData('advance', Math.max(0, Number(e.target.value) || 0))}
-                                    />
-                                </div>
-                                <div className="ord-field">
-                                    <label htmlFor="ord-txn">
-                                        {t('Transaction ID')}{toggles?.mandatory_advance_txn && Number(form.data.advance) > 0 ? ' *' : ''}
-                                    </label>
-                                    <input
-                                        id="ord-txn"
-                                        className="sn-input sn-mono"
-                                        required={Boolean(toggles?.mandatory_advance_txn && Number(form.data.advance) > 0)}
-                                        value={form.data.txn_id}
-                                        onChange={(e) => form.setData('txn_id', e.target.value)}
-                                        placeholder="TXN8A29..."
-                                    />
+                                {isShown('payment_method') && (
+                                    <div className="ord-field" style={{ marginBottom: 10 }}>
+                                        <label htmlFor="ord-pay">{t('Payment Method')}</label>
+                                        <select
+                                            id="ord-pay"
+                                            className="sn-select"
+                                            style={{ background: 'var(--card)' }}
+                                            value={form.data.payment_method}
+                                            onChange={(e) => form.setData('payment_method', e.target.value)}
+                                        >
+                                            {safePaymentMethods.map((pm) => (
+                                                <option key={pm} value={pm}>
+                                                    {pm}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+                                <div className="ord-form-grid">
+                                    <div className="ord-field">
+                                        <label htmlFor="ord-ship">{t('Delivery Charge')}</label>
+                                        <input
+                                            id="ord-ship"
+                                            type="text"
+                                            inputMode="decimal"
+                                            placeholder="0"
+                                            className="sn-input sn-num"
+                                            style={{ background: 'var(--card)' }}
+                                            value={form.data.delivery_charge}
+                                            onChange={(e) => form.setData('delivery_charge', sanitizeNumericDraft(e.target.value))}
+                                        />
+                                    </div>
+                                    <div className="ord-field">
+                                        <label htmlFor="ord-disc">{t('Discount')}</label>
+                                        <input
+                                            id="ord-disc"
+                                            type="text"
+                                            inputMode="decimal"
+                                            placeholder="0"
+                                            className="sn-input sn-num"
+                                            style={{ background: 'var(--card)', ...(discountTooHigh ? { borderColor: '#dc2626' } : {}) }}
+                                            value={form.data.discount}
+                                            onChange={(e) => form.setData('discount', sanitizeNumericDraft(e.target.value))}
+                                        />
+                                        {discountTooHigh && (
+                                            <span className="ord-sub" role="alert" style={{ color: '#dc2626', fontWeight: 600 }}>
+                                                {t('Discount cannot exceed subtotal.')}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="ord-field" style={!showTxnIdField ? { gridColumn: '1 / -1' } : undefined}>
+                                        <label htmlFor="ord-adv">{t('Advance Paid')}</label>
+                                        <input
+                                            id="ord-adv"
+                                            type="text"
+                                            inputMode="decimal"
+                                            placeholder="0"
+                                            className="sn-input sn-num"
+                                            style={{ background: 'var(--card)', ...(advanceTooHigh ? { borderColor: '#dc2626' } : {}) }}
+                                            value={form.data.advance}
+                                            onChange={(e) => form.setData('advance', sanitizeNumericDraft(e.target.value))}
+                                        />
+                                        {advanceTooHigh && (
+                                            <span className="ord-sub" role="alert" style={{ color: '#dc2626', fontWeight: 600 }}>
+                                                {t('Advance cannot exceed grand total.')}
+                                            </span>
+                                        )}
+                                    </div>
+                                    {showTxnIdField && (
+                                        <div className="ord-field">
+                                            <label htmlFor="ord-txn">
+                                                {t('Transaction ID')}{requiresTxnId ? ' *' : ` (${t('Optional')})`}
+                                            </label>
+                                            <input
+                                                id="ord-txn"
+                                                className="sn-input sn-mono"
+                                                style={{ background: 'var(--card)', ...(missingTxnId ? { borderColor: '#dc2626' } : {}) }}
+                                                required={requiresTxnId}
+                                                value={form.data.txn_id}
+                                                onChange={(e) => form.setData('txn_id', e.target.value)}
+                                                placeholder="TXN8A29..."
+                                            />
+                                            {missingTxnId && (
+                                                <span className="ord-sub" role="alert" style={{ color: '#dc2626', fontWeight: 600 }}>
+                                                    {t('Transaction ID is required for digital advance payment.')}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -900,7 +985,7 @@ export default function Create({
                                 type="submit"
                                 className="sn-btn sn-btn-pri"
                                 style={{ width: '100%', justifyContent: 'center', marginTop: 14, padding: '10px 14px' }}
-                                disabled={form.processing || form.data.items.length === 0}
+                                disabled={form.processing || form.data.items.length === 0 || hasInlineErrors}
                             >
                                 <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />
                                 <span>

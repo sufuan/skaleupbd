@@ -503,7 +503,7 @@ class OrdersCrudPartATest extends TestCase
         $this->assertSame(1, (int) $this->shirt->fresh()->reserved_qty, 'no second reservation');
 
         // Unsupported list statuses answer plainly, change nothing.
-        foreach (['Pending', 'Incomplete', 'Pending Return', 'Pending Cancel', 'Lost'] as $st) {
+        foreach (['Pending Return', 'Pending Cancel', 'Lost'] as $st) {
             $this->actingAs($this->owner)->post('/orders/bulk-status', ['ids' => [$b->id], 'status' => $st])
                 ->assertSessionHas('error');
             $this->assertSame('Pending', $b->fresh()->status);

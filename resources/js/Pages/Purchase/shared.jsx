@@ -88,7 +88,7 @@ export function PageHead({ title, subtitle = '', crumb = null, children }) {
  * Unified shadcn command-style product picker:
  * ONE clean search input (Name, SKU, or code) + stock filter pills + 2-column compact tile grid.
  */
-export function ProductPicker({ products = [], onPick, pickedIds = [] }) {
+export function ProductPicker({ products = [], onPick, pickedIds = [], headerAction = null }) {
     const [q, setQ] = useState('');
     const [filter, setFilter] = useState('all'); // 'all' | 'low' | 'out'
 
@@ -127,9 +127,12 @@ export function ProductPicker({ products = [], onPick, pickedIds = [] }) {
                         {t('Search by product name or SKU, then click any item to add it to the bill below.')}
                     </div>
                 </div>
-                <span className="text-xs font-semibold sn-num" style={{ color: 'var(--mut)' }}>
-                    {toLocaleDigits(rows.length)} / {toLocaleDigits(products.length)} {t('products')}
-                </span>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="text-xs font-semibold sn-num" style={{ color: 'var(--mut)' }}>
+                        {toLocaleDigits(rows.length)} / {toLocaleDigits(products.length)} {t('products')}
+                    </span>
+                    {headerAction}
+                </div>
             </div>
 
             <div className="pur-sh-card-body space-y-3">

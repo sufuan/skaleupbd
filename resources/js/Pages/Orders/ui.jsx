@@ -7,6 +7,7 @@ import { evaluateSuccessRate } from './orderHelpers';
 export const STATUS_COLORS = {
     Pending:        { bg: '#FEF3C7', fg: '#92400E', line: '#FDE68A', dot: '#D97706' },
     Processing:     { bg: '#E0F2FE', fg: '#0369A1', line: '#BAE6FD', dot: '#0284C7' },
+    'Ready to Ship': { bg: '#E0E7FF', fg: '#3730A3', line: '#C7D2FE', dot: '#4F46E5' },
     Shipped:        { bg: '#EDE9FE', fg: '#5B21B6', line: '#DDD6FE', dot: '#7C3AED' },
     Delivered:      { bg: '#DCFCE7', fg: '#166534', line: '#BBF7D0', dot: '#16A34A' },
     Returned:       { bg: '#FEE2E2', fg: '#991B1B', line: '#FECACA', dot: '#DC2626' },

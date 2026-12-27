@@ -56,10 +56,11 @@ class DeliveryController extends Controller
         $biz = $this->biz($request);
         $search = trim((string) $request->query('search', ''));
         $orders = Order::with(['items', 'customer'])
-            ->where('business_id', $biz)->where('status', 'Processing')
+            ->where('business_id', $biz)->whereIn('status', ['Ready to Ship', 'Processing'])
             ->when($search, function ($q) use ($search) {
                 $q->where(fn ($w) => $w->where('invoice_no', 'like', "%{$search}%")->orWhere('customer_phone', 'like', '%' . preg_replace('/\D/', '', $search) . '%'));
             })
+            ->orderByRaw("CASE WHEN status = 'Ready to Ship' THEN 0 ELSE 1 END")
             ->orderBy('approved_at')->get();
 
         $activeMethods = $this->methods($biz);
@@ -173,9 +174,9 @@ class DeliveryController extends Controller
         $failed = 0;
         $skipped = 0;
         foreach ($data['order_ids'] as $id) {
-            $order = Order::where('business_id', $this->biz($request))->where('status', 'Processing')->find($id);
+            $order = Order::where('business_id', $this->biz($request))->whereIn('status', ['Ready to Ship', 'Processing'])->find($id);
             if (! $order) {
-                // S-F7: ids that are not Processing (already shipped,
+                // S-F7: ids that are not Ready to Ship / Processing (already shipped,
                 // another shop's, deleted) were silently dropped and the
                 // flash still claimed success - "Sent 0 order(s)" for a
                 // batch where nothing moved. Count them and say so.

@@ -76,6 +76,37 @@ test('classifyPosPaymentStatus accurately labels full_paid, partially_paid, and 
     assert.equal(classifyPosPaymentStatus(1000, 0), 'unpaid');
 });
 
+test('Note 21: Partially Paid blocks overpay and empty/zero paid amount inline before submit', () => {
+    const emptyPartial = computePosPaymentState({
+        paymentMode: 'partially_paid',
+        grandTotal: 400,
+        selectedMethod: 'Cash',
+        partialPaidInput: '',
+    });
+    assert.equal(emptyPartial.valid, false);
+    assert.equal(emptyPartial.error, 'partial_requires_amount');
+
+    const overpaid = computePosPaymentState({
+        paymentMode: 'partially_paid',
+        grandTotal: 400,
+        selectedMethod: 'Cash',
+        partialPaidInput: '2000',
+    });
+    assert.equal(overpaid.valid, false);
+    assert.equal(overpaid.error, 'payment_overpaid');
+
+    const guardOverpay = canCompletePosSale({
+        cart: [{ product_id: 1, qty: 1 }],
+        dueAmount: overpaid.remainingDue,
+        customerName: 'Rahim',
+        customerPhone: '01712345678',
+        paymentValid: overpaid.valid,
+        paymentError: overpaid.error,
+    });
+    assert.equal(guardOverpay.ok, false);
+    assert.equal(guardOverpay.reason, 'payment_overpaid');
+});
+
 test('POS search & suggestions match by name, SKU, barcode, tag/alias, category, brand, and multi-word queries', () => {
     const sample = [
         {
