@@ -1,5 +1,6 @@
 @import './skaleup.css';
 @import './design-system.css';
+@import './finance-ui.css';
 
 @tailwind base;
 @tailwind components;

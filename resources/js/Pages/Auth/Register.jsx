@@ -164,7 +164,7 @@ export default function Register({
                 <>
                     <Stepper current={step} />
                     {step === 1 && (
-                        <div>
+                        <div className="fin-ui">
                             {/* Desktop/Laptop top Continue action + Monthly/Yearly filter (Notes 6 & 7) */}
                             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                                 {hasBothCycles ? (
@@ -340,7 +340,7 @@ export default function Register({
                                 </div>
 
                                 {enabledPayments.length > 0 && (
-                                    <div className="rounded-xl border border-border bg-muted/30 p-3.5 mb-4 space-y-3">
+                                    <div className="fin-ui rounded-xl border border-border bg-muted/30 p-3.5 mb-4 space-y-3">
                                         <div className="text-xs font-bold uppercase tracking-wide text-primary">
                                             {t('Payment details')}
                                         </div>

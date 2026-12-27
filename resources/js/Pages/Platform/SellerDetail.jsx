@@ -447,7 +447,7 @@ function ApprovalCard({ seller, regCredit, claims = [] }) {
                                 id="reset-confirm-input"
                                 value={resetConfirm}
                                 onChange={(e) => setResetConfirm(e.target.value)}
-                                placeholder="RESET"
+                                placeholder={t('Type RESET here...')}
                                 autoComplete="off"
                                 required
                             />
@@ -661,7 +661,7 @@ export default function SellerDetail({
     return (
         <AppLayout>
             <Head title={seller.name || t('Seller')} />
-            <div className="pa-page">
+            <div className="pa-page fin-ui">
                 <div className="pa-head">
                     <div className="pa-head-left">
                         <div className="pa-title-row">
