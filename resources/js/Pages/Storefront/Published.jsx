@@ -5,7 +5,7 @@ import { CustomerShopModal } from '@/Components/Storefront/StorefrontBuilderFram
 import AppLayout from '@/Layouts/AppLayout';
 import { t } from '@/lib/i18n';
 
-export default function Published({ sf = {}, url = '', rootEditUrl = null, shopName = '', themeColor = '', products = [], design = null, setup = null }) {
+export default function Published({ sf = {}, url = '', rootEditUrl = null, previewUrl = null, shopName = '', themeColor = '', products = [], design = null, setup = null }) {
     const [copied, setCopied] = useState(false);
     const [shopPreviewOpen, setShopPreviewOpen] = useState(false);
 
@@ -85,6 +85,7 @@ export default function Published({ sf = {}, url = '', rootEditUrl = null, shopN
                 products={products}
                 design={design}
                 setup={setup}
+                previewUrl={previewUrl}
             />
         </AppLayout>
     );

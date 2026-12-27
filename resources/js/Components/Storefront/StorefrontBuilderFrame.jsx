@@ -151,7 +151,7 @@ export default StorefrontBuilderFrame;
  * Product Detail with Variants & Stock-0 block, Cart, COD Checkout, Order Tracking)
  * in Desktop or Mobile viewport right inside the dashboard.
  */
-export function CustomerShopModal({ open, onClose, storeName, storeUrl, slug, themeColor, products, setup, design }) {
+export function CustomerShopModal({ open, onClose, storeName, storeUrl, slug, themeColor, products, setup, design, previewUrl = null }) {
     const [device, setDevice] = useState('desktop');
 
     useEffect(() => {
@@ -235,13 +235,22 @@ export function CustomerShopModal({ open, onClose, storeName, storeUrl, slug, th
                 </div>
                 <div className={`sf-shop-modal-body ${device === 'mobile' ? 'is-mobile' : ''}`}>
                     <div className={`sf-shop-device-shell ${device === 'mobile' ? 'is-mobile' : ''}`}>
-                        <StorefrontBuilderFrame
-                            initialScreen="customer"
-                            hideReturn
-                            hydration={hydration}
-                            minHeight={device === 'mobile' ? '680px' : 'calc(88vh - 64px)'}
-                            title={`${storeName || 'Store'} Customer Preview`}
-                        />
+                        {previewUrl ? (
+                            <iframe
+                                src={previewUrl}
+                                title={`${storeName || 'Store'} Customer Preview`}
+                                className="sf-builder-iframe"
+                                style={{ minHeight: device === 'mobile' ? '680px' : 'calc(88vh - 64px)', width: '100%', border: 0 }}
+                            />
+                        ) : (
+                            <StorefrontBuilderFrame
+                                initialScreen="customer"
+                                hideReturn
+                                hydration={hydration}
+                                minHeight={device === 'mobile' ? '680px' : 'calc(88vh - 64px)'}
+                                title={`${storeName || 'Store'} Customer Preview`}
+                            />
+                        )}
                     </div>
                 </div>
             </div>

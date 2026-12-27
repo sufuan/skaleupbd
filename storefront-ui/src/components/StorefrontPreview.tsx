@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   ArrowRight,
   Check,
@@ -40,6 +40,7 @@ import type {
 interface CartEntry {
   key: string;
   product: ProductItem;
+  variantId?: number;
   size?: string;
   color?: string;
   qty: number;
@@ -57,10 +58,14 @@ interface StorefrontPreviewProps {
   onSelectPage?: (pageId: PageId | null) => void;
   interactiveStandalone?: boolean;
   refreshKey?: number;
-  /** Live storefront: "Add" becomes a real order (COD checkout) for that product. */
-  onOrderProduct?: (product: ProductItem) => void;
-  /** Live storefront: hide the demo cart until multi-item checkout ships. */
-  hideCart?: boolean;
+  /** Live storefront: checkout all items in the Cart Drawer via real /order COD form. */
+  onCheckoutCart?: (items: CartEntry[]) => void;
+  /** Live storefront: click product image/title to inspect details & variants. */
+  onViewProduct?: (product: ProductItem) => void;
+  /** Live storefront: open public Order Tracking modal (/track). */
+  onTrackOrder?: () => void;
+  /** Live storefront: external item push (e.g. from ProductDetailModal). */
+  externalCartAdd?: { product: ProductItem; variantId?: number; size?: string; nonce: number } | null;
 }
 
 function formatTaka(amount: number): string {
@@ -79,8 +84,10 @@ export function StorefrontPreview({
   onSelectPage,
   interactiveStandalone = false,
   refreshKey = 0,
-  onOrderProduct,
-  hideCart = false,
+  onCheckoutCart,
+  onViewProduct,
+  onTrackOrder,
+  externalCartAdd = null,
 }: StorefrontPreviewProps) {
   const lang: Language = config.storeLanguage;
   const isBn = lang === 'bn';
@@ -141,29 +148,50 @@ export function StorefrontPreview({
     );
   };
 
-  const addToCart = (product: ProductItem) => {
-    if (onOrderProduct) {
-      onOrderProduct(product);
-      return;
-    }
+  const addToCart = (product: ProductItem, overrideVariantId?: number, overrideSize?: string) => {
     const variant = selectedVariants[product.id];
-    const size = variant?.size ?? product.sizes?.[0];
+    const size = overrideSize ?? variant?.size ?? product.sizes?.[0];
     const color = variant?.color ?? product.colors?.[0]?.name;
-    const key = `${product.id}-${size ?? 'default'}-${color ?? 'default'}`;
+    const matchedVariant =
+      overrideVariantId ??
+      (product.variants?.find((v) => v.name === size && v.available)?.id ??
+        product.variants?.find((v) => v.available)?.id);
+    const key = `${product.id}-${matchedVariant ?? size ?? 'default'}-${color ?? 'default'}`;
 
     setCart((prev) => {
       const existing = prev.find((item) => item.key === key);
       if (existing) {
         return prev.map((item) =>
-          item.key === key ? { ...item, qty: item.qty + 1 } : item
+          item.key === key ? { ...item, qty: Math.min(20, item.qty + 1) } : item
         );
       }
-      return [...prev, { key, product, size, color, qty: 1 }];
+      return [...prev, { key, product, variantId: matchedVariant, size, color, qty: 1 }];
     });
     setOrderPlaced(false);
     setAddedToast(product.name[lang]);
     window.setTimeout(() => setAddedToast(null), 1600);
+
+    // Fire browser AddToCart Pixel/GA4 event on live storefront.
+    if (interactiveStandalone) {
+      const w = window as unknown as {
+        sfTrack?: (ev: string, params?: Record<string, unknown>) => void;
+      };
+      w.sfTrack?.('AddToCart', {
+        currency: 'BDT',
+        value: product.price,
+        content_ids: [String(product.id)],
+        content_type: 'product',
+      });
+    }
   };
+
+  useEffect(() => {
+    if (externalCartAdd?.product) {
+      addToCart(externalCartAdd.product, externalCartAdd.variantId, externalCartAdd.size);
+      setCartOpen(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalCartAdd?.nonce]);
 
   const updateCartQty = (key: string, delta: number) => {
     setCart((prev) =>
@@ -405,7 +433,10 @@ export function StorefrontPreview({
               src={product.image}
               alt={product.name[lang]}
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+              onClick={onViewProduct ? () => onViewProduct(product) : undefined}
+              className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 ${
+                onViewProduct ? 'cursor-pointer' : ''
+              }`}
               style={{ objectPosition: product.objectPosition ?? 'center' }}
             />
             {product.discountPercent && (
@@ -442,7 +473,12 @@ export function StorefrontPreview({
               )}
             </div>
 
-            <h3 className="text-sm font-semibold text-slate-900 leading-snug line-clamp-2 min-h-[2.4rem]">
+            <h3
+              onClick={onViewProduct ? () => onViewProduct(product) : undefined}
+              className={`text-sm font-semibold text-slate-900 leading-snug line-clamp-2 min-h-[2.4rem] ${
+                onViewProduct ? 'cursor-pointer hover:underline' : ''
+              }`}
+            >
               {product.name[lang]}
             </h3>
 
@@ -520,9 +556,7 @@ export function StorefrontPreview({
             style={{ backgroundColor: primary }}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>
-              {onOrderProduct ? (isBn ? 'অর্ডার করুন' : 'Order now') : isBn ? 'যোগ করুন' : 'Add'}
-            </span>
+            <span>{isBn ? 'যোগ করুন' : 'Add'}</span>
           </button>
         </div>
       </article>
@@ -1908,7 +1942,7 @@ export function StorefrontPreview({
               </button>
             )}
 
-            {config.header.showCart && !hideCart && (
+            {config.header.showCart && (
               <button
                 type="button"
                 aria-label="Open shopping cart"
@@ -1929,11 +1963,19 @@ export function StorefrontPreview({
 
             <button
               type="button"
-              aria-label="Customer account"
-              onClick={() => setMobileTab('profile')}
-              className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 inline-flex items-center justify-center hover:bg-slate-200/70"
+              aria-label={onTrackOrder ? (isBn ? 'অর্ডার ট্র্যাক করুন' : 'Track order') : 'Customer account'}
+              title={onTrackOrder ? (isBn ? 'অর্ডার ট্র্যাক করুন' : 'Track order') : undefined}
+              onClick={() => (onTrackOrder ? onTrackOrder() : setMobileTab('profile'))}
+              className={
+                onTrackOrder
+                  ? 'h-8 px-2.5 rounded-lg bg-slate-100 text-slate-700 inline-flex items-center gap-1.5 text-[11px] font-semibold hover:bg-slate-200/70'
+                  : 'w-8 h-8 rounded-lg bg-slate-100 text-slate-700 inline-flex items-center justify-center hover:bg-slate-200/70'
+              }
             >
               <User className="w-4 h-4" />
+              {onTrackOrder && !isMobile && (
+                <span>{isBn ? 'ট্র্যাক অর্ডার' : 'Track'}</span>
+              )}
             </button>
           </div>
         </div>
@@ -2058,13 +2100,24 @@ export function StorefrontPreview({
                     <button
                       type="button"
                       onClick={() => {
-                        setCart([]);
-                        setOrderPlaced(true);
+                        if (onCheckoutCart) {
+                          setCartOpen(false);
+                          onCheckoutCart(cart);
+                        } else {
+                          setCart([]);
+                          setOrderPlaced(true);
+                        }
                       }}
                       className="w-full py-2.5 rounded-xl text-xs font-bold text-white"
                       style={{ backgroundColor: primary }}
                     >
-                      {isBn ? 'ডেমো অর্ডার কনফার্ম করুন' : 'Place Demo Order'}
+                      {onCheckoutCart
+                        ? isBn
+                          ? 'অর্ডার কনফার্ম করুন (COD)'
+                          : 'Proceed to COD Checkout'
+                        : isBn
+                        ? 'ডেমো অর্ডার কনফার্ম করুন'
+                        : 'Place Demo Order'}
                     </button>
                   </div>
                 )}
@@ -2101,6 +2154,8 @@ export function StorefrontPreview({
                       onSelectPage?.(null);
                       const el = document.querySelector('[data-section-id="categories"]');
                       el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    } else if (tab.id === 'profile' && onTrackOrder) {
+                      onTrackOrder();
                     }
                   }}
                   className="flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold transition-colors"

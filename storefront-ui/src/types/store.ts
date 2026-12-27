@@ -117,6 +117,8 @@ export interface ProductItem {
   /** Live storefront only: real DB variants and availability. */
   variants?: Array<{ id: number; name: string; price: number; available: boolean }>;
   inStock?: boolean;
+  description?: string;
+  gallery?: string[];
 }
 
 export interface PromoBannerItem {

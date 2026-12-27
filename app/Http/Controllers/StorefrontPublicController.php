@@ -218,6 +218,8 @@ class StorefrontPublicController extends Controller
                 'discount' => $vm['has_offer'] ? $vm['effective'] : '',
                 'images' => (array) $vm['gallery'],
                 'available' => (bool) $vm['available'],
+                'featured' => (bool) ($m->storefront_featured ?? false),
+                'description' => mb_substr(trim(strip_tags((string) ($vm['short'] ?: $vm['long']))), 0, 500),
                 'variants' => $vm['variants'],
             ];
             if (count($ld) < 20) {
@@ -295,6 +297,8 @@ class StorefrontPublicController extends Controller
                     'districts' => StorefrontService::districts(),
                     'deliveryInside' => $sf->deliveryInside(),
                     'deliveryOutside' => $sf->deliveryOutside(),
+                    'phone' => trim((string) ($b['contact_phone'] ?? '')),
+                    'whatsapp' => trim((string) ($b['whatsapp'] ?? '')),
                 ],
             ],
         ];
@@ -476,6 +480,91 @@ class StorefrontPublicController extends Controller
         return view('storefront.report', ['sf' => $sf, 'brand' => $this->brand($sf)]);
     }
 
+    /** Public order tracking page (GET /track). */
+    public function trackForm(Request $request)
+    {
+        $sf = $this->sf($request);
+        if ($this->businessClosed($sf) || ! $sf->isPublished()) {
+            return $this->unavailable($sf);
+        }
+
+        return view('storefront.track', [
+            'sf' => $sf,
+            'brand' => $this->brand($sf),
+            'result' => null,
+            'error' => null,
+            'invoice' => trim((string) $request->query('invoice', '')),
+            'phone' => '',
+        ]);
+    }
+
+    /** Public order tracking lookup (POST /track): requires BOTH invoice no and matching BD mobile. */
+    public function trackOrder(Request $request)
+    {
+        $sf = $this->sf($request);
+        if ($this->businessClosed($sf) || ! $sf->isPublished()) {
+            return $request->expectsJson()
+                ? response()->json(['found' => false, 'message' => 'Store unavailable.'], 404)
+                : $this->unavailable($sf);
+        }
+
+        $invoice = trim((string) $request->input('invoice_no', ''));
+        $rawPhone = trim((string) $request->input('phone', ''));
+        if ($invoice === '' || ! PhoneNormalizer::isValidBdMobile($rawPhone)) {
+            $msg = 'অনুগ্রহ করে সঠিক ইনভয়েস নম্বর এবং ১১ ডিজিটের মোবাইল নম্বর দিন।';
+
+            return $request->expectsJson()
+                ? response()->json(['found' => false, 'message' => $msg], 422)
+                : view('storefront.track', ['sf' => $sf, 'brand' => $this->brand($sf), 'result' => null, 'error' => $msg, 'invoice' => $invoice, 'phone' => $rawPhone]);
+        }
+
+        $phone = PhoneNormalizer::normalize($rawPhone);
+        $order = Order::with('items')
+            ->where('business_id', $sf->business_id)
+            ->where('invoice_no', $invoice)
+            ->first();
+
+        $orderPhone = $order ? PhoneNormalizer::normalize((string) $order->customer_phone) : '';
+        if (! $order || $orderPhone !== $phone) {
+            $msg = 'এই ইনভয়েস ও মোবাইল নম্বরে কোনো অর্ডার পাওয়া যায়নি।';
+
+            return $request->expectsJson()
+                ? response()->json(['found' => false, 'message' => $msg], 404)
+                : view('storefront.track', ['sf' => $sf, 'brand' => $this->brand($sf), 'result' => null, 'error' => $msg, 'invoice' => $invoice, 'phone' => $rawPhone]);
+        }
+
+        $payload = [
+            'found' => true,
+            'invoice_no' => $order->invoice_no,
+            'status' => (string) $order->status,
+            'created_at' => $order->created_at?->timezone('Asia/Dhaka')->format('d M Y, h:i A'),
+            'grand_total' => (float) $order->grand_total,
+            'delivery_charge' => (float) $order->delivery_charge,
+            'district' => (string) ($order->district ?? ''),
+            'courier' => (string) ($order->delivery_method ?: $order->courierMethod?->label() ?: ''),
+            'tracking_id' => (string) ($order->consignment_id ?: $order->tracking_id ?: ''),
+            'items' => $order->items->map(fn ($it) => [
+                'name' => (string) $it->name,
+                'variant' => (string) ($it->variant_name ?? ''),
+                'qty' => (int) $it->qty,
+                'price' => (float) $it->price,
+            ])->all(),
+        ];
+
+        if ($request->expectsJson()) {
+            return response()->json($payload);
+        }
+
+        return view('storefront.track', [
+            'sf' => $sf,
+            'brand' => $this->brand($sf),
+            'result' => $payload,
+            'error' => null,
+            'invoice' => $invoice,
+            'phone' => $rawPhone,
+        ]);
+    }
+
     public function reportStore(Request $request)
     {
         $sf = $this->sf($request);
@@ -526,8 +615,12 @@ class StorefrontPublicController extends Controller
                 'customer_phone' => ['required', 'string', 'max:20'],
                 'customer_address' => ['required', 'string', 'min:5', 'max:500'],
                 'district' => ['required', 'string', 'max:60'],
-                'product_id' => ['required', 'integer'],
+                'product_id' => ['required_without:items', 'nullable', 'integer'],
                 'variant_id' => ['nullable', 'integer'],
+                'items' => ['nullable', 'array', 'min:1', 'max:20'],
+                'items.*.product_id' => ['required_with:items', 'integer'],
+                'items.*.variant_id' => ['nullable', 'integer'],
+                'items.*.qty' => ['required_with:items', 'integer', 'min:1', 'max:20'],
                 'page_id' => ['nullable', 'integer'],
                 'idem' => ['nullable', 'string', 'max:80'],
                 'qty' => ['nullable', 'integer', 'min:1', 'max:20'],
@@ -564,45 +657,78 @@ class StorefrontPublicController extends Controller
             return $this->orderError($request, __('Too many orders from this phone number. Please try again later.'));
         }
 
-        // Cross-shop guard + live price/stock: the product must be THIS
-        // shop's, and the price is always recomputed from the database.
-        $product = Product::where('business_id', $sf->business_id)->where('is_active', true)->find($data['product_id']);
-        if (! $product) {
-            return $this->orderError($request, __('This product is not available in this shop.'));
-        }
-        $qty = (int) ($data['qty'] ?? 1);
-        // Variant: must belong to this product; its own stock + price rule.
-        // A variant line is judged on the VARIANT's pool alone - the
-        // parent product's stock is a different pool and must not block
-        // (or allow) the sale.
-        $variant = null;
-        if (empty($data['variant_id']) && $product->variants()->exists()) {
-            // The form's variant select is required; a hand-made post
-            // without it must not sell a sized product at the parent
-            // price with no variant on the line.
-            return $this->orderError($request, __('Please choose a variant.'));
-        }
-        if (! empty($data['variant_id'])) {
-            $variant = $product->variants()->find((int) $data['variant_id']);
-            if (! $variant) {
-                return $this->orderError($request, __('That variant is not available. Please choose another.'));
-            }
-            if ($product->manage_stock && $variant->available() < $qty) {
-                return $this->orderError($request, $variant->available() <= 0
-                    ? __('Sorry, this variant is out of stock right now.')
-                    : __('Only :count left for this variant. Please lower the quantity.', ['count' => $variant->available()]));
-            }
-        } elseif ($product->manage_stock && $product->available() < $qty) {
-            // available() is the one definition: for a combo it counts
-            // how many full combos the components can still make, else
-            // the product's own stock minus reservations.
-            return $this->orderError($request, $product->available() <= 0
-                ? __('Sorry, this product is out of stock right now.')
-                : __('Only :count left in stock. Please lower the quantity.', ['count' => $product->available()]));
-        }
-        RateLimiter::hit($phoneKey, 3600);
+        // Normalize into line items (supports both single-product forms and multi-item cart checkout).
+        $rawItems = ! empty($data['items'])
+            ? $data['items']
+            : [[
+                'product_id' => (int) ($data['product_id'] ?? 0),
+                'variant_id' => ! empty($data['variant_id']) ? (int) $data['variant_id'] : null,
+                'qty' => (int) ($data['qty'] ?? 1),
+            ]];
 
-        $price = $variant ? $variant->effectivePrice() : $product->effectivePrice();
+        // Merge duplicate (product_id, variant_id) lines so stock limits cannot be bypassed by splitting lines.
+        $merged = [];
+        foreach ($rawItems as $line) {
+            $pid = (int) ($line['product_id'] ?? 0);
+            $vid = ! empty($line['variant_id']) ? (int) $line['variant_id'] : null;
+            $q = max(1, min(20, (int) ($line['qty'] ?? 1)));
+            $k = $pid.':'.($vid ?? 0);
+            if (isset($merged[$k])) {
+                $merged[$k]['qty'] = min(20, $merged[$k]['qty'] + $q);
+            } else {
+                $merged[$k] = ['product_id' => $pid, 'variant_id' => $vid, 'qty' => $q];
+            }
+        }
+
+        // Cross-shop guard + live price/stock: every product must be THIS
+        // shop's, and every price is always recomputed from the database.
+        $orderItems = [];
+        $itemsSubtotal = 0.0;
+        $contentIds = [];
+        $firstProductId = 0;
+        foreach ($merged as $line) {
+            $product = Product::where('business_id', $sf->business_id)->where('is_active', true)->find($line['product_id']);
+            if (! $product) {
+                return $this->orderError($request, __('This product is not available in this shop.'));
+            }
+            if ($firstProductId === 0) {
+                $firstProductId = $product->id;
+            }
+            $qty = $line['qty'];
+            // Variant: must belong to this product; its own stock + price rule.
+            $variant = null;
+            if (empty($line['variant_id']) && $product->variants()->exists()) {
+                return $this->orderError($request, __('Please choose a variant.'));
+            }
+            if (! empty($line['variant_id'])) {
+                $variant = $product->variants()->find((int) $line['variant_id']);
+                if (! $variant) {
+                    return $this->orderError($request, __('That variant is not available. Please choose another.'));
+                }
+                if ($product->manage_stock && $variant->available() < $qty) {
+                    return $this->orderError($request, $variant->available() <= 0
+                        ? __('Sorry, this variant is out of stock right now.')
+                        : __('Only :count left for this variant. Please lower the quantity.', ['count' => $variant->available()]));
+                }
+            } elseif ($product->manage_stock && $product->available() < $qty) {
+                return $this->orderError($request, $product->available() <= 0
+                    ? __('Sorry, this product is out of stock right now.')
+                    : __('Only :count left in stock. Please lower the quantity.', ['count' => $product->available()]));
+            }
+            $price = $variant ? $variant->effectivePrice() : $product->effectivePrice();
+            $itemsSubtotal += $price * $qty;
+            $contentIds[] = (string) $product->id;
+            $orderItems[] = [
+                'product_id' => $product->id,
+                'name' => $product->name,
+                'variant_id' => $variant?->id,
+                'variant_name' => $variant?->name,
+                'qty' => $qty,
+                'price' => $price,
+            ];
+        }
+        $contentIds = array_values(array_unique($contentIds));
+        RateLimiter::hit($phoneKey, 3600);
 
         // Page attribution: the page the form lives on (validated as
         // this shop's), else the store root page.
@@ -625,13 +751,13 @@ class StorefrontPublicController extends Controller
         }
         $delivery = $data['district'] === 'Dhaka' ? $sf->deliveryInside() : $sf->deliveryOutside();
         $host = $this->svc->normalizeHost($request->getHost());
-        $pageUrl = $request->getScheme().'://'.$host.'/p/'.$product->id;
+        $pageUrl = $request->getScheme().'://'.$host.($firstProductId ? '/p/'.$firstProductId : '/');
 
         // Server InitiateCheckout — same event_id the browser fired.
         if (! empty($data['ic_event_id'])) {
             $this->tracking->send($sf, 'InitiateCheckout', $data['ic_event_id'], [
-                'currency' => 'BDT', 'value' => $price * $qty,
-                'content_ids' => [(string) $product->id], 'content_type' => 'product',
+                'currency' => 'BDT', 'value' => $itemsSubtotal,
+                'content_ids' => $contentIds, 'content_type' => 'product',
             ], $pageUrl, $request->ip(), $request->userAgent());
         }
 
@@ -652,14 +778,7 @@ class StorefrontPublicController extends Controller
             'utm_medium' => $data['utm_medium'] ?? null,
             'utm_campaign' => $data['utm_campaign'] ?? null,
             'fbclid' => $data['fbclid'] ?? null,
-            'items' => [[
-                'product_id' => $product->id,
-                'name' => $product->name,
-                'variant_id' => $variant?->id,
-                'variant_name' => $variant?->name,
-                'qty' => $qty,
-                'price' => $price,
-            ]],
+            'items' => $orderItems,
         ], null, 'Storefront');
 
         $isDuplicate = false;
@@ -706,7 +825,7 @@ class StorefrontPublicController extends Controller
         if (! $isDuplicate && ! empty($data['purchase_event_id'])) {
             $this->tracking->send($sf, 'Purchase', $data['purchase_event_id'], [
                 'currency' => 'BDT', 'value' => (float) $order->grand_total,
-                'content_ids' => [(string) $product->id], 'content_type' => 'product',
+                'content_ids' => $contentIds, 'content_type' => 'product',
                 'order_id' => $order->invoice_no,
             ], $pageUrl, $request->ip(), $request->userAgent());
         }

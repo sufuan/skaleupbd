@@ -40,6 +40,7 @@ export default function Overview({
     wooSummary = null,
     apiSummary = null,
     rootEditUrl = null,
+    previewUrl = null,
     shopName = '',
     themeColor = '',
     design = null,
@@ -604,6 +605,7 @@ export default function Overview({
                 design={design}
                 setup={setup}
                 products={products}
+                previewUrl={previewUrl}
             />
         </AppLayout>
     );

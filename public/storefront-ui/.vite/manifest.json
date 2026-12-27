@@ -1,31 +1,31 @@
 {
-  "_index-BBuQ5HOM.js": {
-    "file": "assets/index-BBuQ5HOM.js",
+  "_index-D1cqBLla.js": {
+    "file": "assets/index-D1cqBLla.js",
     "name": "index",
     "css": [
-      "assets/index-TKA_po7Q.css"
+      "assets/index-DcQmrigL.css"
     ]
   },
-  "_index-TKA_po7Q.css": {
-    "file": "assets/index-TKA_po7Q.css",
-    "src": "_index-TKA_po7Q.css"
+  "_index-DcQmrigL.css": {
+    "file": "assets/index-DcQmrigL.css",
+    "src": "_index-DcQmrigL.css"
   },
   "builder.html": {
-    "file": "assets/builder-ziwa5Frb.js",
+    "file": "assets/builder-D4iWU4YF.js",
     "name": "builder",
     "src": "builder.html",
     "isEntry": true,
     "imports": [
-      "_index-BBuQ5HOM.js"
+      "_index-D1cqBLla.js"
     ]
   },
   "src/live.tsx": {
-    "file": "assets/live-DlbTU3O5.js",
+    "file": "assets/live-lKwOpQjN.js",
     "name": "live",
     "src": "src/live.tsx",
     "isEntry": true,
     "imports": [
-      "_index-BBuQ5HOM.js"
+      "_index-D1cqBLla.js"
     ]
   }
 }

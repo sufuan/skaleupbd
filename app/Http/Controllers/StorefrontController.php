@@ -88,6 +88,9 @@ class StorefrontController extends Controller
                     'price' => $vm['effective'], 'retail' => $vm['price'],
                     'discount' => $vm['has_offer'] ? $vm['effective'] : '',
                     'stock' => $vm['available_qty'] ?? (int) $pr->stock_qty,
+                    'available' => (bool) $vm['available'],
+                    'featured' => (bool) ($pr->storefront_featured ?? false),
+                    'variants' => $vm['variants'],
                     'images' => $vm['gallery'],
                     'descriptionHtml' => (string) ($vm['long'] ?: $vm['short'])];
             })->all();
@@ -165,6 +168,7 @@ class StorefrontController extends Controller
             'viewsTotal' => $viewsTotal,
             'shopUrl' => $root?->publicUrl($sf) ?? $sf->subdomainUrl(),
             'rootEditUrl' => $this->rootEditUrl($sf),
+            'previewUrl' => $root ? '/storefront/pages/'.$root->id.'/preview' : null,
             'shopName' => $this->shopName($sf),
             'themeColor' => (string) ($sf->branding['theme_color'] ?? '#411550'),
             'products' => $this->builderProducts($sf),
@@ -628,6 +632,7 @@ class StorefrontController extends Controller
             'sf' => $this->view($request, $sf),
             'url' => $page->publicUrl($sf) ?? $sf->subdomainUrl(),
             'rootEditUrl' => $this->rootEditUrl($sf),
+            'previewUrl' => '/storefront/pages/'.$page->id.'/preview',
             'shopName' => $this->shopName($sf),
             'themeColor' => (string) ($sf->branding['theme_color'] ?? '#411550'),
             'products' => $this->builderProducts($sf),

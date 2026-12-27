@@ -699,6 +699,7 @@ export default function Pages({ sf = {}, pages = [], shopName = '', themeColor =
                     products={products}
                     setup={setup}
                     design={previewPage?.design || null}
+                    previewUrl={previewPage?.id ? `/storefront/pages/${previewPage.id}/preview` : null}
                 />
             </div>
         </AppLayout>

@@ -111,6 +111,8 @@ Route::get('/privacy-policy', fn () => Inertia::render('PrivacyPolicy'))->name('
 Route::get('/p/{product}', [\App\Http\Controllers\StorefrontPublicController::class, 'product'])->whereNumber('product')->name('sf.product');
 Route::post('/order', [\App\Http\Controllers\StorefrontPublicController::class, 'order'])->middleware('throttle:30,1')->name('sf.order');
 Route::get('/order-success/{invoice}', [\App\Http\Controllers\StorefrontPublicController::class, 'success'])->name('sf.success');
+Route::get('/track', [\App\Http\Controllers\StorefrontPublicController::class, 'trackForm'])->name('sf.track');
+Route::post('/track', [\App\Http\Controllers\StorefrontPublicController::class, 'trackOrder'])->middleware('throttle:20,1')->name('sf.track.lookup');
 Route::get('/report', [\App\Http\Controllers\StorefrontPublicController::class, 'reportForm'])->name('sf.report');
 Route::post('/report', [\App\Http\Controllers\StorefrontPublicController::class, 'reportStore'])->middleware('throttle:5,1')->name('sf.report.store');
 

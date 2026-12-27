@@ -7,6 +7,7 @@ import {
   deserializeStoreConfig,
   pushHistory,
   redoHistory,
+  sanitizeSubdomain,
   serializeStoreConfig,
   undoHistory,
 } from './utils/storeConfigEngine';
@@ -86,23 +87,29 @@ export default function App() {
   const [ackMessage, setAckMessage] = useState<string | null>(null);
 
   /** Put the seller's real catalogue + chosen name/link into a config. */
-  const applyHost = useCallback((cfg: StoreConfig): StoreConfig => {
+  const applyHost = useCallback((cfg: StoreConfig, isFresh = false): StoreConfig => {
     const host = hostRef.current;
     let next = cfg;
     if (host.products.length > 0) {
       const mapped = mapHostProducts(host.products);
       next = { ...next, products: mapped.products, categories: mapped.categories };
     }
-    if (host.storeName && !next.header.logoText.en.trim()) {
+    if (host.storeName && (isFresh || !next.header.logoText.en.trim())) {
       next = {
         ...next,
         header: { ...next.header, logoText: { en: host.storeName, bn: host.storeName } },
       };
     }
-    if (host.slug) {
+    const derivedSlug = host.slug || (isFresh && host.storeName ? sanitizeSubdomain(host.storeName) : '');
+    if (derivedSlug) {
       next = {
         ...next,
-        domain: { ...next.domain, subdomain: host.slug, baseDomain: host.platformDomain },
+        domain: { ...next.domain, subdomain: derivedSlug, baseDomain: host.platformDomain },
+      };
+    } else if (host.platformDomain) {
+      next = {
+        ...next,
+        domain: { ...next.domain, baseDomain: host.platformDomain },
       };
     }
     return next;
@@ -155,7 +162,7 @@ export default function App() {
   }, [started, storeConfig]);
 
   const handleSelectBusinessType = (businessType: ActiveBusinessTypeId) => {
-    const fresh = applyHost(createInitialStoreConfig(businessType));
+    const fresh = applyHost(createInitialStoreConfig(businessType), true);
     fresh.storeLanguage = uiLanguage;
     setHistory(createHistory(fresh));
     setTarget({ kind: 'section', sectionId: 'intro' });

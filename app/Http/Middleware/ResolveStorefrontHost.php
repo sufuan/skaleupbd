@@ -43,7 +43,7 @@ class ResolveStorefrontHost
         // served by the web server when they exist; let them pass so a
         // missing file 404s naturally instead of redirecting to the shop.
         $path = '/'.trim($request->path(), '/');
-        if (preg_match('#^/(storage|build|css|js)/#', $path) || $path === '/favicon.ico') {
+        if (preg_match('#^/(storage|build|storefront-ui|css|js)/#', $path) || $path === '/favicon.ico') {
             return $next($request);
         }
 
@@ -52,9 +52,9 @@ class ResolveStorefrontHost
         $request->attributes->set('storefront_kind', $resolved['kind']);
 
         $isPublic = ($request->isMethod('GET') && ($path === '/' || preg_match('#^/p/\d+$#', $path)
-                || preg_match('#^/order-success/[^/]+$#', $path) || $path === '/report'
+                || preg_match('#^/order-success/[^/]+$#', $path) || $path === '/report' || $path === '/track'
                 || preg_match('#^/[a-z0-9][a-z0-9-]*$#', $path)))
-            || ($request->isMethod('POST') && ($path === '/order' || $path === '/report'));
+            || ($request->isMethod('POST') && ($path === '/order' || $path === '/report' || $path === '/track'));
         if (! $isPublic) {
             return redirect()->to($request->getScheme().'://'.$host.'/');
         }
@@ -62,7 +62,7 @@ class ResolveStorefrontHost
             return app(StorefrontPublicController::class)->home($request);
         }
         if ($request->isMethod('GET') && preg_match('#^/([a-z0-9][a-z0-9-]*)$#', $path, $m)
-            && ! in_array($m[1], ['report'], true)) {
+            && ! in_array($m[1], ['report', 'track'], true)) {
             return app(StorefrontPublicController::class)->page($request, $m[1]);
         }
 
