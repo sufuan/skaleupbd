@@ -132,7 +132,9 @@ export function RegisterStudio({
     }));
   }, [open, initialPackId, initialShopName]);
 
-  useEffect(()=>{document.querySelector('[data-testid="register-studio"] .overflow-y-auto')?.scrollTo({top:0});},[step]);
+  useEffect(() => {
+    document.querySelector('[data-testid="register-studio-scroll"]')?.scrollTo({ top: 0 });
+  }, [step]);
   // Close on Escape and lock background body scroll while open
   useEffect(() => {
     if (!open) return;
@@ -441,10 +443,11 @@ export function RegisterStudio({
           </div>
         </div>
 
-        {/* Split Studio Body: Single clean scroll on mobile, dual-pane on desktop */}
-        <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-12 overflow-y-auto lg:overflow-hidden">
-          {/* Left Guided Steps Canvas (7 cols) */}
-          <div className="lg:col-span-7 p-4 sm:p-7 lg:overflow-y-auto">
+        {/* Split Studio Body: Pinned height with independent scroll panes so buttons NEVER clip */}
+        <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] overflow-hidden">
+          {/* Left Guided Steps Canvas (7 cols) — flex column with scrollable body + pinned action bar */}
+          <div className="lg:col-span-7 flex flex-col min-h-0 overflow-hidden">
+            <div data-testid="register-studio-scroll" className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
             {/* Named Interactive Step Rail */}
             {step < 5 && (
               <div className="mb-5 grid grid-cols-4 gap-1.5 sm:gap-2">
@@ -633,18 +636,7 @@ export function RegisterStudio({
                   </div>
                 </div>
 
-                {/* Mobile bottom Next button (Note 6 — untouched on mobile) */}
-                <div className="flex sm:hidden justify-end pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setStep(2)}
-                    data-testid="register-step1-next-mobile"
-                    className="btn-plum-sweep inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#411550] px-5 py-2.5 text-[14.5px] font-semibold text-white hover:bg-[#571D6B]"
-                  >
-                    <span>{locale === 'bn' ? 'পরের ধাপ: Account তথ্য' : 'Next: Account details'}</span>
-                    <ArrowRight className="h-4 w-4" strokeWidth={2} />
-                  </button>
-                </div>
+                {/* Mobile bottom Next button lives in the pinned footer bar below */}
               </div>
             )}
 
@@ -784,26 +776,6 @@ export function RegisterStudio({
                     <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">{errorText('passwordConfirmation')}</p>
                   )}
                 </div>
-
-                <div className="flex items-center justify-between gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setStep(1)}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#411550]/20 px-4 py-2 text-[14px] font-semibold text-[#411550]"
-                  >
-                    <ArrowLeft className="h-4 w-4" strokeWidth={2} />
-                    <span>{locale === 'bn' ? 'আগের ধাপ' : 'Back'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleStep2Next}
-                    className="btn-plum-sweep inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#411550] px-5 py-2.5 text-[14.5px] font-semibold text-white hover:bg-[#571D6B]"
-                  >
-                    <span>{locale === 'bn' ? 'পরের ধাপ: দোকান সাজানো' : 'Next: Shop setup'}</span>
-                    <ArrowRight className="h-4 w-4" strokeWidth={2} />
-                  </button>
-                </div>
               </div>
             )}
 
@@ -904,26 +876,6 @@ export function RegisterStudio({
                       );
                     })}
                   </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setStep(2)}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#411550]/20 px-4 py-2 text-[14px] font-semibold text-[#411550]"
-                  >
-                    <ArrowLeft className="h-4 w-4" strokeWidth={2} />
-                    <span>{locale === 'bn' ? 'আগের ধাপ' : 'Back'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setStep(4)}
-                    className="btn-plum-sweep inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#411550] px-5 py-2.5 text-[14.5px] font-semibold text-white hover:bg-[#571D6B]"
-                  >
-                    <span>{locale === 'bn' ? 'পরের ধাপ: স্বচ্ছ হিসাব' : 'Next: Transparent summary'}</span>
-                    <ArrowRight className="h-4 w-4" strokeWidth={2} />
-                  </button>
                 </div>
               </div>
             )}
@@ -1121,35 +1073,6 @@ export function RegisterStudio({
                       : '7-day refund guarantee on your first purchase. Once submitted, TrxID is locked for admin verification.'}
                   </span>
                 </div>
-
-                <div className="flex items-center justify-between gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setStep(3)}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#411550]/20 px-4 py-2 text-[14px] font-semibold text-[#411550]"
-                  >
-                    <ArrowLeft className="h-4 w-4" strokeWidth={2} />
-                    <span>{locale === 'bn' ? 'আগের ধাপ' : 'Back'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={submitRegistration}
-                    disabled={processing}
-                    className="btn-plum-sweep inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#0F8A5F] px-5 sm:px-6 py-3 text-[14px] sm:text-[14.5px] font-semibold text-white hover:bg-[#0B6E4B] disabled:opacity-60"
-                  >
-                    <CheckCircle2 className="h-4.5 w-4.5 shrink-0" strokeWidth={2} />
-                    <span>
-                      {processing
-                        ? locale === 'bn'
-                          ? 'জমা হচ্ছে...'
-                          : 'Submitting...'
-                        : locale === 'bn'
-                          ? 'দোকান খোলার আবেদন জমা দিন'
-                          : 'Submit shop application'}
-                    </span>
-                  </button>
-                </div>
               </div>
             )}
 
@@ -1245,13 +1168,110 @@ export function RegisterStudio({
                 </div>
               </div>
             )}
+            </div>
+
+            {/* Pinned Bottom Action Bar: always visible (never clipped on laptops/mobile) */}
+            {step === 1 && (
+              <div className="flex sm:hidden shrink-0 border-t border-[#411550]/12 bg-white px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  data-testid="register-step1-next-mobile"
+                  className="btn-plum-sweep inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#411550] px-5 py-2.5 text-[14.5px] font-semibold text-white hover:bg-[#571D6B]"
+                >
+                  <span>{locale === 'bn' ? 'পরের ধাপ: Account তথ্য' : 'Next: Account details'}</span>
+                  <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </div>
+            )}
+
+            {step === 2 && (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#411550]/12 bg-white px-4 sm:px-6 py-3.5">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  data-testid="register-back-btn"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#411550]/25 bg-white px-4 py-2 text-[14px] font-semibold text-[#411550] hover:bg-[#F4EEF8]"
+                >
+                  <ArrowLeft className="h-4 w-4" strokeWidth={2} />
+                  <span>{locale === 'bn' ? 'আগের ধাপ' : 'Back'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleStep2Next}
+                  data-testid="register-step2-next-btn"
+                  className="btn-plum-sweep inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#411550] px-5 py-2.5 text-[14.5px] font-semibold text-white hover:bg-[#571D6B]"
+                >
+                  <span>{locale === 'bn' ? 'পরের ধাপ: দোকান সাজানো' : 'Next: Shop setup'}</span>
+                  <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#411550]/12 bg-white px-4 sm:px-6 py-3.5">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  data-testid="register-back-btn"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#411550]/25 bg-white px-4 py-2 text-[14px] font-semibold text-[#411550] hover:bg-[#F4EEF8]"
+                >
+                  <ArrowLeft className="h-4 w-4" strokeWidth={2} />
+                  <span>{locale === 'bn' ? 'আগের ধাপ' : 'Back'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStep(4)}
+                  data-testid="register-step3-next-btn"
+                  className="btn-plum-sweep inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#411550] px-5 py-2.5 text-[14.5px] font-semibold text-white hover:bg-[#571D6B]"
+                >
+                  <span>{locale === 'bn' ? 'পরের ধাপ: পেমেন্ট' : 'Next: Payment'}</span>
+                  <ArrowRight className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </div>
+            )}
+
+            {step === 4 && (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#411550]/12 bg-white px-4 sm:px-6 py-3.5">
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  data-testid="register-back-btn"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-[#411550]/25 bg-white px-4 py-2 text-[14px] font-semibold text-[#411550] hover:bg-[#F4EEF8]"
+                >
+                  <ArrowLeft className="h-4 w-4" strokeWidth={2} />
+                  <span>{locale === 'bn' ? 'আগের ধাপ' : 'Back'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={submitRegistration}
+                  disabled={processing}
+                  data-testid="register-submit-btn"
+                  className="btn-plum-sweep inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#0F8A5F] px-5 sm:px-6 py-2.5 text-[14px] sm:text-[14.5px] font-semibold text-white hover:bg-[#0B6E4B] disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-4.5 w-4.5 shrink-0" strokeWidth={2} />
+                  <span>
+                    {processing
+                      ? locale === 'bn'
+                        ? 'জমা হচ্ছে...'
+                        : 'Submitting...'
+                      : locale === 'bn'
+                        ? 'দোকান খোলার আবেদন জমা দিন'
+                        : 'Submit shop application'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Right Live Engraved "Shop Activation Passport" (Desktop split-screen, & Step 5 footer on mobile) */}
           <div
             className={`${
               step === 5 ? 'flex' : 'hidden lg:flex'
-            } lg:col-span-5 bg-[#1C0823] p-5 sm:p-7 text-white flex-col justify-between border-t lg:border-t-0 lg:border-l border-white/10`}
+            } lg:col-span-5 min-h-0 lg:overflow-y-auto bg-[#1C0823] p-5 sm:p-6 text-white flex-col justify-between border-t lg:border-t-0 lg:border-l border-white/10`}
           >
             <div>
               <div className="flex items-center justify-between text-[11px] font-mono text-[#C9A6DF]">
