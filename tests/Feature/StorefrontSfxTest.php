@@ -136,19 +136,37 @@ class StorefrontSfxTest extends TestCase
 
         $order = \App\Models\Order::with('items')->first();
         $this->assertNotNull($order);
+        $this->assertMatchesRegularExpression('/^ORD-\d{4}-\d{4}$/', (string) $order->invoice_no);
         $this->assertCount(2, $order->items);
         $this->assertSame(1300.0, (float) $order->subtotal);
         $this->assertSame('Call after 5 PM please', $order->delivery_note);
 
-        // Public order tracking: matching invoice + phone succeeds.
+        // Public order confirmation + downloadable customer invoice (token-protected).
+        $successLoc = (string) $res->headers->get('Location');
+        $successUrl = str_starts_with($successLoc, 'http') ? $successLoc : 'https://sfx-shop.scalenowbd.com'.$successLoc;
+        $this->get($successUrl)
+            ->assertOk()
+            ->assertSee($order->invoice_no)
+            ->assertSee('/order-invoice/'.$order->invoice_no);
+
+        $this->get('https://sfx-shop.scalenowbd.com/order-invoice/'.$order->invoice_no.'?t='.$order->success_token)
+            ->assertOk()
+            ->assertSee($order->invoice_no)
+            ->assertSee('Kurti A')
+            ->assertSee('Call after 5 PM please');
+
+        $this->get('https://sfx-shop.scalenowbd.com/order-invoice/'.$order->invoice_no.'?t=wrong')
+            ->assertNotFound();
+
+        // Public order tracking: matching invoice (case-insensitive) + Bangla/English phone succeeds and includes invoice_url.
         $this->postJson('https://sfx-shop.scalenowbd.com/track', [
-            'invoice_no' => $order->invoice_no,
-            'phone' => '01712345678',
+            'invoice_no' => strtolower((string) $order->invoice_no),
+            'phone' => '০১৭১২৩৪৫৬৭৮',
         ])->assertOk()->assertJson([
             'found' => true,
             'invoice_no' => $order->invoice_no,
             'status' => 'Pending',
-        ]);
+        ])->assertJsonPath('invoice_url', '/order-invoice/'.urlencode((string) $order->invoice_no).'?t='.urlencode((string) $order->success_token));
 
         // Wrong phone must NOT reveal order info.
         $this->postJson('https://sfx-shop.scalenowbd.com/track', [

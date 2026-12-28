@@ -41,12 +41,17 @@ class OrderService
             $businessId,
             "business.{$businessId}.invoice_slug",
             'business.invoice_slug',
-            'OB'
+            'ORD'
         );
-        $slug = ($prefix !== null && trim($prefix) !== '') ? trim($prefix) : $defaultSlug;
+        $rawSlug = ($prefix !== null && trim($prefix) !== '') ? trim($prefix) : $defaultSlug;
+        $slug = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $rawSlug) ?: 'ORD');
+        if ($slug === 'OB' && ($prefix === null || trim($prefix) === '')) {
+            $slug = 'ORD';
+        }
         $seqKey = "business.{$businessId}.invoice_seq";
+        $ym = \App\Support\DhakaTime::now()->format('ym');
 
-        return DB::transaction(function () use ($businessId, $slug, $defaultSlug, $seqKey) {
+        return DB::transaction(function () use ($businessId, $slug, $defaultSlug, $seqKey, $ym) {
             $row = Setting::where('key', $seqKey)->lockForUpdate()->first();
 
             if (! $row) {
@@ -65,7 +70,7 @@ class OrderService
             $n = max(0, (int) $row->decodedValue());
             do {
                 $n++;
-                $invoice = $slug.$n;
+                $invoice = sprintf('%s-%s-%04d', $slug, $ym, $n);
             } while (Order::where('business_id', $businessId)->where('invoice_no', $invoice)->exists());
 
             $row->value = (string) $n;
@@ -86,16 +91,16 @@ class OrderService
      */
     private function seedInvoiceSequence(int $businessId, string $slug, string $defaultSlug): int
     {
-        $prefixes = array_values(array_unique(array_filter([$slug, $defaultSlug])));
+        $prefixes = array_values(array_unique(array_filter([$slug, $defaultSlug, 'OB', 'ORD'])));
         $max = 0;
 
         foreach ($prefixes as $p) {
-            $pattern = '/^'.preg_quote($p, '/').'(\d+)$/';
+            $quoted = preg_quote($p, '/');
             $existing = Order::where('business_id', $businessId)
                 ->where('invoice_no', 'like', $p.'%')
                 ->pluck('invoice_no');
             foreach ($existing as $inv) {
-                if (preg_match($pattern, (string) $inv, $m)) {
+                if (preg_match('/^'.$quoted.'(?:-?\d{4}-)?(\d+)$/i', (string) $inv, $m)) {
                     $num = (int) $m[1];
                     if ($num > $max) {
                         $max = $num;

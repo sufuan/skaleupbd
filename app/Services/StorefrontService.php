@@ -763,7 +763,7 @@ class StorefrontService
 
     /** System paths that a seller page slug must never shadow. */
     public const RESERVED_PAGE_SLUGS = [
-        'report', 'order', 'order-success', 'checkout', 'cart', 'track', 'p', 'api', 'admin', 'login', 'register',
+        'report', 'order', 'order-success', 'order-invoice', 'checkout', 'cart', 'track', 'p', 'api', 'admin', 'login', 'register',
         'dashboard', 'settings', 'build', 'storage', 'css', 'js', 'images', 'shop', 'up',
     ];
 

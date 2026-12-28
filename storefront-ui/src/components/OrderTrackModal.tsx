@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { PackageSearch, Truck, X } from 'lucide-react';
+import { FileDown, PackageSearch, Truck, X } from 'lucide-react';
 import type { Language } from '../types/store';
 
 interface TrackResult {
@@ -12,6 +12,7 @@ interface TrackResult {
   district?: string;
   courier?: string;
   tracking_id?: string;
+  invoice_url?: string;
   items?: Array<{ name: string; variant: string; qty: number; price: number }>;
   message?: string;
 }
@@ -111,7 +112,7 @@ export function OrderTrackModal({ csrf, lang, primary, onClose }: Props) {
                 value={invoiceNo}
                 onChange={(e) => setInvoiceNo(e.target.value)}
                 required
-                placeholder="e.g. INV-1001"
+                placeholder="e.g. ORD-2612-0001"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-900"
               />
             </div>
@@ -191,6 +192,17 @@ export function OrderTrackModal({ csrf, lang, primary, onClose }: Props) {
                 <span>{isBn ? 'সর্বমোট (COD)' : 'Total (COD)'}</span>
                 <span>{fmt(result.grand_total ?? 0)}</span>
               </div>
+              {result.invoice_url && (
+                <a
+                  href={result.invoice_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full py-2 px-3 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-slate-50 transition-colors"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'ইনভয়েস ডাউনলোড করুন' : 'Download Invoice'}</span>
+                </a>
+              )}
             </div>
           )}
         </div>

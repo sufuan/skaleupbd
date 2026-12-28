@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   Headphones,
@@ -120,9 +121,12 @@ export function StorefrontPreview({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
+  const [categorySort, setCategorySort] = useState<'default' | 'price-asc' | 'price-desc'>('default');
   const [wishlistIds, setWishlistIds] = useState<string[]>([]);
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [cartBump, setCartBump] = useState(false);
   const [previewCheckoutOpen, setPreviewCheckoutOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<'home' | 'categories' | 'wishlist' | 'profile'>('home');
   const [selectedVariants, setSelectedVariants] = useState<
@@ -196,19 +200,35 @@ export function StorefrontPreview({
       return [...prev, { key, product, variantId, size, color, qty: 1 }];
     });
     setAddedToast(product.name[lang]);
-    window.setTimeout(() => setAddedToast(null), 1600);
+    setCartBump(true);
+    window.setTimeout(() => setCartBump(false), 450);
+    window.setTimeout(() => setAddedToast(null), 1800);
   };
 
   useEffect(() => {
     if (externalCartAdd?.product) {
+      // Silently add to cart and highlight badge — NEVER auto-open the cart sidebar drawer.
       addToCart(externalCartAdd.product, externalCartAdd.variantId, externalCartAdd.size);
-      setCartOpen(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalCartAdd?.nonce]);
 
+  const openCategoryPage = (categoryId: string) => {
+    onSelectPage?.(null);
+    setActiveCategoryId(categoryId);
+    setSelectedCategoryId(categoryId);
+    setCategorySort('default');
+    if (interactiveStandalone) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      const scroller = previewRootRef.current?.querySelector('[data-storefront-scroll]');
+      if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const scrollToSection = (sectionId: SectionId) => {
     onSelectPage?.(null);
+    setActiveCategoryId(null);
     window.setTimeout(() => {
       const el = previewRootRef.current?.querySelector(`[data-section-id="${sectionId}"]`);
       if (el && typeof el.scrollIntoView === 'function') {
@@ -1148,9 +1168,9 @@ export function StorefrontPreview({
     const btnOverride = getStyleOverride('categories', 'button');
 
     return (
-      <section className="px-4 sm:px-6 py-6">
+      <section className="px-4 sm:px-6 py-4">
         {sec.showHeader && (
-          <div className="flex items-end justify-between gap-4 mb-5">
+          <div className="flex items-end justify-between gap-3 mb-3">
             <div>
               {wrapElement(
                 {
@@ -1212,13 +1232,13 @@ export function StorefrontPreview({
           </div>
         ) : (
         <div
-          className={`grid gap-3 ${
+          className={`grid gap-2 ${
             isMobile
               ? 'grid-cols-3'
               : isTablet
-              ? 'grid-cols-5'
-              : config.categories.length > 6
-              ? 'grid-cols-9'
+              ? 'grid-cols-4'
+              : config.categories.length <= 4
+              ? 'grid-cols-4'
               : 'grid-cols-6'
           }`}
         >
@@ -1228,16 +1248,17 @@ export function StorefrontPreview({
               <button
                 key={cat.id}
                 type="button"
-                onClick={() => {
-                  setSelectedCategoryId((prev) => (prev === cat.id ? 'all' : cat.id));
-                }}
-                className={`group flex flex-col items-center text-center p-2 rounded-xl transition-colors ${
-                  active ? 'bg-slate-100 ring-1 ring-slate-300' : 'hover:bg-slate-50'
+                data-category-card={cat.id}
+                onClick={() => openCategoryPage(cat.id)}
+                className={`group flex flex-col items-center text-center p-1.5 rounded-xl border transition-all ${
+                  active
+                    ? 'bg-slate-50 border-slate-300 shadow-2xs'
+                    : 'border-transparent hover:bg-slate-50 hover:border-slate-200'
                 }`}
               >
                 <div
                   className={`overflow-hidden border transition-transform group-hover:scale-105 ${
-                    isSquare ? 'w-full aspect-square rounded-xl' : 'w-14 h-14 sm:w-16 sm:h-16 rounded-full'
+                    isSquare ? 'w-full aspect-square rounded-lg' : 'w-14 h-14 rounded-full'
                   } ${active ? 'border-slate-900' : 'border-slate-200'}`}
                   style={{ backgroundColor: cat.accentBg }}
                 >
@@ -1249,10 +1270,10 @@ export function StorefrontPreview({
                     style={{ objectPosition: cat.objectPosition ?? 'center' }}
                   />
                 </div>
-                <span className="mt-2 text-xs font-semibold text-slate-800 truncate w-full">
+                <span className="mt-1.5 text-xs font-semibold text-slate-800 truncate w-full">
                   {cat.name[lang]}
                 </span>
-                <span className="text-[10px] text-slate-400 tabular-nums">
+                <span className="text-[10px] text-slate-400 tabular-nums leading-tight">
                   {cat.itemCount} {isBn ? 'টি' : 'items'}
                 </span>
               </button>
@@ -2002,6 +2023,7 @@ export function StorefrontPreview({
                 type="button"
                 onClick={() => {
                   onSelectPage?.(null);
+                  setActiveCategoryId(null);
                   if (!interactiveStandalone) onClickHeader?.();
                   else window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
@@ -2036,6 +2058,7 @@ export function StorefrontPreview({
                     type="button"
                     onClick={() => {
                       onSelectPage?.(null);
+                      setActiveCategoryId(null);
                       if (interactiveStandalone) window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
                     className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
@@ -2134,13 +2157,19 @@ export function StorefrontPreview({
                   type="button"
                   aria-label="Open shopping cart"
                   onClick={() => setCartOpen(true)}
-                  className="relative h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 transition-colors"
+                  className={`relative h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 transition-all ${
+                    cartBump ? 'ring-2 ring-offset-1 scale-105 bg-slate-200' : ''
+                  }`}
+                  style={cartBump ? { boxShadow: `0 0 0 2px ${primary}` } : undefined}
                 >
                   <ShoppingBag className="w-4 h-4" />
                   {!isMobile && <span>{isBn ? 'ব্যাগ' : 'Cart'}</span>}
                   {cartCount > 0 && (
                     <span
-                      className="min-w-4 h-4 px-1 rounded-full text-[10px] font-bold text-white inline-flex items-center justify-center tabular-nums"
+                      data-testid="cart-badge-count"
+                      className={`min-w-4 h-4 px-1 rounded-full text-[10px] font-bold text-white inline-flex items-center justify-center tabular-nums transition-transform ${
+                        cartBump ? 'scale-125' : ''
+                      }`}
                       style={{ backgroundColor: primary }}
                     >
                       {cartCount}
@@ -2189,6 +2218,7 @@ export function StorefrontPreview({
 
         {/* Scrollable Storefront Body */}
         <div
+          data-storefront-scroll
           className={`relative flex-1 bg-white ${
             interactiveStandalone ? '' : 'overflow-y-auto builder-scroll'
           }`}
@@ -2206,6 +2236,132 @@ export function StorefrontPreview({
 
           {activePageId ? (
             renderEssentialPage(activePageId)
+          ) : activeCategoryId ? (
+            (() => {
+              const activeCat = config.categories.find((c) => c.id === activeCategoryId);
+              const catItemsRaw = config.products.filter((p) => {
+                const matchCat = activeCategoryId === 'all' || p.categoryId === activeCategoryId;
+                const q = searchQuery.trim().toLowerCase();
+                const matchQ = !q || p.name.en.toLowerCase().includes(q) || p.name.bn.toLowerCase().includes(q);
+                return matchCat && matchQ;
+              });
+              const catItems = [...catItemsRaw].sort((a, b) =>
+                categorySort === 'price-asc'
+                  ? a.price - b.price
+                  : categorySort === 'price-desc'
+                  ? b.price - a.price
+                  : 0
+              );
+              return (
+                <div data-testid="category-page-view" className="min-h-[70vh] flex flex-col">
+                  <div className="bg-slate-50 border-b border-slate-200/80 px-4 sm:px-6 py-5">
+                    <div className="max-w-7xl mx-auto space-y-3">
+                      <div className="flex items-center justify-between gap-3 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setActiveCategoryId(null)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-950 transition-colors"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>{isBn ? 'হোম পেজে ফিরে যান' : 'Back to Home'}</span>
+                        </button>
+                        <div className="flex items-center gap-2">
+                          <label htmlFor="sf-cat-sort" className="text-[11px] font-semibold text-slate-500">
+                            {isBn ? 'সাজান:' : 'Sort:'}
+                          </label>
+                          <select
+                            id="sf-cat-sort"
+                            value={categorySort}
+                            onChange={(e) => setCategorySort(e.target.value as 'default' | 'price-asc' | 'price-desc')}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 outline-none"
+                          >
+                            <option value="default">{isBn ? 'ডিফল্ট' : 'Featured'}</option>
+                            <option value="price-asc">{isBn ? 'দাম: কম থেকে বেশি' : 'Price: Low to High'}</option>
+                            <option value="price-desc">{isBn ? 'দাম: বেশি থেকে কম' : 'Price: High to Low'}</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3.5">
+                        {activeCat?.image && (
+                          <img
+                            src={activeCat.image}
+                            alt={activeCat.name[lang]}
+                            className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0"
+                          />
+                        )}
+                        <div>
+                          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">
+                            {activeCat ? activeCat.name[lang] : isBn ? 'সকল পণ্য' : 'All Products'}
+                          </h1>
+                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                            {catItems.length} {isBn ? 'টি পণ্য পাওয়া গেছে' : 'products available'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                        <button
+                          type="button"
+                          onClick={() => setActiveCategoryId('all')}
+                          className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors ${
+                            activeCategoryId === 'all'
+                              ? 'text-white border-transparent'
+                              : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400'
+                          }`}
+                          style={activeCategoryId === 'all' ? { backgroundColor: primary } : undefined}
+                        >
+                          {isBn ? `সকল (${config.products.length})` : `All (${config.products.length})`}
+                        </button>
+                        {config.categories.map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setActiveCategoryId(cat.id)}
+                            className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors ${
+                              activeCategoryId === cat.id
+                                ? 'text-white border-transparent'
+                                : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400'
+                            }`}
+                            style={activeCategoryId === cat.id ? { backgroundColor: primary } : undefined}
+                          >
+                            {cat.name[lang]} ({cat.itemCount})
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+                    {catItems.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-10 text-center space-y-2">
+                        <p className="text-sm font-semibold text-slate-700">
+                          {isBn ? 'এই ক্যাটাগরিতে এখনো কোনো পণ্য নেই।' : 'No products found in this category.'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setActiveCategoryId('all')}
+                          className="text-xs font-bold underline"
+                          style={{ color: primary }}
+                        >
+                          {isBn ? 'সব পণ্য দেখুন' : 'View all products'}
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        className={`grid gap-4 ${
+                          isMobile ? 'grid-cols-1' : isTablet ? 'grid-cols-2' : 'grid-cols-4'
+                        }`}
+                      >
+                        {catItems.map(renderProductCard)}
+                      </div>
+                    )}
+                  </div>
+
+                  {renderFooterSection()}
+                </div>
+              );
+            })()
           ) : (
             <div>
               {config.sectionOrder.map((sectionId) => renderSectionById(sectionId))}

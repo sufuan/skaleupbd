@@ -476,7 +476,10 @@ class StorefrontPublicController extends Controller
     public function success(Request $request, string $invoice)
     {
         $sf = $this->sf($request);
-        $order = Order::where('business_id', $sf->business_id)->where('invoice_no', $invoice)->first();
+        $order = Order::with('items')
+            ->where('business_id', $sf->business_id)
+            ->where('invoice_no', $invoice)
+            ->first();
         abort_unless($order, 404);
         // The invoice number alone is not a credential (Hunt U3): the
         // numbers are sequential per shop, so the page opens only for
@@ -489,12 +492,40 @@ class StorefrontPublicController extends Controller
             'sf' => $sf,
             'brand' => $this->brand($sf),
             'order' => $order,
-            // The success page recaps where the order is going (Round
-            // 2 finding 26), composed without repeating the district.
             'deliveryAddress' => \App\Services\OrderService::composeAddress($order->address, $order->area, $order->district),
             'purchaseEventId' => (string) $request->query('pe', ''),
-            // Seller payment gateway is disabled until online gateway integration ships.
+            'invoiceUrl' => '/order-invoice/'.urlencode((string) $order->invoice_no).'?t='.urlencode((string) $order->success_token),
+            'trackUrl' => '/track?invoice='.urlencode((string) $order->invoice_no),
             'advanceNumbers' => [],
+        ]);
+    }
+
+    /** Public printable / downloadable customer invoice (token-protected). */
+    public function invoice(Request $request, string $invoice)
+    {
+        $sf = $this->sf($request);
+        $order = Order::with('items')
+            ->where('business_id', $sf->business_id)
+            ->where('invoice_no', $invoice)
+            ->first();
+        abort_unless($order, 404);
+        $token = (string) $request->query('t', '');
+        abort_unless(! empty($order->success_token) && $token !== '' && hash_equals((string) $order->success_token, $token), 404);
+
+        $b = (array) $sf->branding;
+
+        return view('storefront.invoice', [
+            'sf' => $sf,
+            'brand' => $this->brand($sf),
+            'contact' => [
+                'phone' => trim((string) ($b['contact_phone'] ?? '')),
+                'address' => trim((string) ($b['address'] ?? '')),
+            ],
+            'order' => $order,
+            'deliveryAddress' => \App\Services\OrderService::composeAddress($order->address, $order->area, $order->district),
+            'confirmUrl' => '/order-success/'.urlencode((string) $order->invoice_no).'?t='.urlencode((string) $order->success_token),
+            'trackUrl' => '/track?invoice='.urlencode((string) $order->invoice_no),
+            'host' => $request->getHost(),
         ]);
     }
 
@@ -534,9 +565,12 @@ class StorefrontPublicController extends Controller
         }
 
         $invoice = trim((string) $request->input('invoice_no', ''));
-        $rawPhone = trim((string) $request->input('phone', ''));
+        $rawPhone = strtr(trim((string) $request->input('phone', '')), [
+            '০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4',
+            '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9',
+        ]);
         if ($invoice === '' || ! PhoneNormalizer::isValidBdMobile($rawPhone)) {
-            $msg = 'অনুগ্রহ করে সঠিক ইনভয়েস নম্বর এবং ১১ ডিজিটের মোবাইল নম্বর দিন।';
+            $msg = 'অনুগ্রহ করে সঠিক অর্ডার/ইনভয়েস নম্বর এবং ১১ ডিজিটের মোবাইল নম্বর দিন।';
 
             return $request->expectsJson()
                 ? response()->json(['found' => false, 'message' => $msg], 422)
@@ -546,16 +580,21 @@ class StorefrontPublicController extends Controller
         $phone = PhoneNormalizer::normalize($rawPhone);
         $order = Order::with('items')
             ->where('business_id', $sf->business_id)
-            ->where('invoice_no', $invoice)
+            ->whereRaw('LOWER(invoice_no) = ?', [strtolower($invoice)])
             ->first();
 
         $orderPhone = $order ? PhoneNormalizer::normalize((string) $order->customer_phone) : '';
         if (! $order || $orderPhone !== $phone) {
-            $msg = 'এই ইনভয়েস ও মোবাইল নম্বরে কোনো অর্ডার পাওয়া যায়নি।';
+            $msg = 'এই অর্ডার নম্বর ও মোবাইল নম্বরে কোনো অর্ডার পাওয়া যায়নি।';
 
             return $request->expectsJson()
                 ? response()->json(['found' => false, 'message' => $msg], 404)
                 : view('storefront.track', ['sf' => $sf, 'brand' => $this->brand($sf), 'result' => null, 'error' => $msg, 'invoice' => $invoice, 'phone' => $rawPhone]);
+        }
+
+        if (empty($order->success_token)) {
+            $order->success_token = \Illuminate\Support\Str::random(48);
+            $order->save();
         }
 
         $payload = [
@@ -563,11 +602,17 @@ class StorefrontPublicController extends Controller
             'invoice_no' => $order->invoice_no,
             'status' => (string) $order->status,
             'created_at' => $order->created_at?->timezone('Asia/Dhaka')->format('d M Y, h:i A'),
+            'customer_name' => (string) $order->customer_name,
+            'subtotal' => (float) $order->subtotal,
+            'discount' => (float) ($order->discount ?? 0),
             'grand_total' => (float) $order->grand_total,
             'delivery_charge' => (float) $order->delivery_charge,
             'district' => (string) ($order->district ?? ''),
+            'delivery_address' => \App\Services\OrderService::composeAddress($order->address, $order->area, $order->district),
+            'delivery_note' => (string) ($order->delivery_note ?? ''),
             'courier' => (string) ($order->delivery_method ?: $order->courierMethod?->label() ?: ''),
             'tracking_id' => (string) ($order->consignment_id ?: $order->tracking_id ?: ''),
+            'invoice_url' => '/order-invoice/'.urlencode((string) $order->invoice_no).'?t='.urlencode((string) $order->success_token),
             'items' => $order->items->map(fn ($it) => [
                 'name' => (string) $it->name,
                 'variant' => (string) ($it->variant_name ?? ''),

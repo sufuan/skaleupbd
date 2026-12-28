@@ -82,11 +82,12 @@ class Module1OrdersTest extends TestCase
         $b1 = $orders->nextInvoice($shopB->id);
         $b2 = $orders->nextInvoice($shopB->id);
 
-        $this->assertSame('OB1', $a1);
-        $this->assertSame('OB2', $a2);
-        $this->assertSame('OB3', $a3);
-        $this->assertSame('OB1', $b1);
-        $this->assertSame('OB2', $b2);
+        $ym = \App\Support\DhakaTime::now()->format('ym');
+        $this->assertSame("ORD-{$ym}-0001", $a1);
+        $this->assertSame("ORD-{$ym}-0002", $a2);
+        $this->assertSame("ORD-{$ym}-0003", $a3);
+        $this->assertSame("ORD-{$ym}-0001", $b1);
+        $this->assertSame("ORD-{$ym}-0002", $b2);
 
         $this->assertNotNull(Setting::where('key', "business.{$shopA->id}.invoice_seq")->first());
         $this->assertNotNull(Setting::where('key', "business.{$shopB->id}.invoice_seq")->first());
@@ -114,18 +115,20 @@ class Module1OrdersTest extends TestCase
             'grand_total' => 1000,
         ]);
 
+        $ym = \App\Support\DhakaTime::now()->format('ym');
         $orders = app(OrderService::class);
-        $this->assertSame('OB328', $orders->nextInvoice($shop->id));
-        $this->assertSame('OB329', $orders->nextInvoice($shop->id));
+        $this->assertSame("ORD-{$ym}-0328", $orders->nextInvoice($shop->id));
+        $this->assertSame("ORD-{$ym}-0329", $orders->nextInvoice($shop->id));
     }
 
     public function test_q3_001_next_invoice_ignores_stale_cache_and_stays_unique_under_rapid_allocations(): void
     {
         [$shop] = $this->makeShop('Race Shop', 'SN');
         $orders = app(OrderService::class);
+        $ym = \App\Support\DhakaTime::now()->format('ym');
 
         $first = $orders->nextInvoice($shop->id);
-        $this->assertSame('SN1', $first);
+        $this->assertSame("SN-{$ym}-0001", $first);
 
         // Poison the cache with a stale lower counter to simulate concurrent cache race.
         Cache::forever("settings.business.{$shop->id}.invoice_seq", ['found' => true, 'value' => 0]);
@@ -136,8 +139,8 @@ class Module1OrdersTest extends TestCase
         }
 
         $this->assertCount(15, array_unique($batch));
-        $this->assertSame('SN2', $batch[0]);
-        $this->assertSame('SN16', $batch[14]);
+        $this->assertSame("SN-{$ym}-0002", $batch[0]);
+        $this->assertSame("SN-{$ym}-0016", $batch[14]);
         $this->assertSame(16, (int) app(SettingsService::class)->get("business.{$shop->id}.invoice_seq"));
     }
 
@@ -286,7 +289,7 @@ class Module1OrdersTest extends TestCase
         ]);
         $createRes->assertRedirect();
         $order = Order::where('business_id', $shop->id)->firstOrFail();
-        $this->assertSame('CR1', $order->invoice_no);
+        $this->assertSame('CR-'.\App\Support\DhakaTime::now()->format('ym').'-0001', $order->invoice_no);
         $this->assertSame('Pending', $order->status);
         $this->assertEquals(2460.0, (float) $order->grand_total);
 
@@ -364,7 +367,9 @@ class Module1OrdersTest extends TestCase
                 ['product_id' => $product->id, 'name' => $product->name, 'qty' => 1, 'price' => 1200],
             ],
         ])->assertRedirect();
-        $toDelete = Order::where('business_id', $shop->id)->where('invoice_no', 'CR2')->firstOrFail();
+        $toDelete = Order::where('business_id', $shop->id)
+            ->where('invoice_no', 'CR-'.\App\Support\DhakaTime::now()->format('ym').'-0002')
+            ->firstOrFail();
         $this->assertSame('Processing', $toDelete->status);
         $reservedBefore = (int) $product->fresh()->reserved_qty;
         $this->assertSame(1, $reservedBefore);

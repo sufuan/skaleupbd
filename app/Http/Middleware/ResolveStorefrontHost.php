@@ -53,7 +53,9 @@ class ResolveStorefrontHost
 
         $isGetOrHead = $request->isMethod('GET') || $request->isMethod('HEAD');
         $isPublic = ($isGetOrHead && ($path === '/' || preg_match('#^/p/\d+$#', $path)
-                || preg_match('#^/order-success/[^/]+$#', $path) || $path === '/report' || $path === '/track'
+                || preg_match('#^/order-success/[^/]+$#', $path)
+                || preg_match('#^/order-invoice/[^/]+$#', $path)
+                || $path === '/report' || $path === '/track'
                 || preg_match('#^/[a-z0-9][a-z0-9-]*$#', $path)))
             || ($request->isMethod('POST') && ($path === '/order' || $path === '/report' || $path === '/track'));
         if (! $isPublic) {
