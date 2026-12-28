@@ -13,14 +13,20 @@ import type {
   WhyChooseItem,
 } from '../types/store';
 import { DEFAULT_SECTION_ORDER } from './templates';
+import fashionHeroImg from '../assets/images/fashion_hero_banner_1798366458411.jpg';
+import fashionShowcaseImg from '../assets/images/fashion_product_showcase_1798366459901.jpg';
+import fashionAccessoriesImg from '../assets/images/fashion_promo_accessories_1798366461006.jpg';
+import ecomHeroImg from '../assets/images/ecommerce_hero_banner_1798366459296.jpg';
+import ecomGadgetsImg from '../assets/images/ecommerce_gadgets_showcase_1798366460102.jpg';
+import ecomHomeBeautyImg from '../assets/images/ecommerce_home_beauty_1798366460059.jpg';
 
 const IMAGES = {
-  fashionHero: '/src/assets/images/fashion_hero_banner_1798366458411.jpg',
-  fashionShowcase: '/src/assets/images/fashion_product_showcase_1798366459901.jpg',
-  fashionAccessories: '/src/assets/images/fashion_promo_accessories_1798366461006.jpg',
-  ecomHero: '/src/assets/images/ecommerce_hero_banner_1798366459296.jpg',
-  ecomGadgets: '/src/assets/images/ecommerce_gadgets_showcase_1798366460102.jpg',
-  ecomHomeBeauty: '/src/assets/images/ecommerce_home_beauty_1798366460059.jpg',
+  fashionHero: fashionHeroImg,
+  fashionShowcase: fashionShowcaseImg,
+  fashionAccessories: fashionAccessoriesImg,
+  ecomHero: ecomHeroImg,
+  ecomGadgets: ecomGadgetsImg,
+  ecomHomeBeauty: ecomHomeBeautyImg,
 };
 
 export const BUSINESS_TYPES: BusinessTypeDefinition[] = [
