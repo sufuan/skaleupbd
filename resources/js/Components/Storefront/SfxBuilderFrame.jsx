@@ -2,17 +2,16 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 
 /**
  * Mounts the storefront-ui builder (isolated bundle, own React + Tailwind,
- * built to /public/storefront-ui) in an iframe. It speaks the same
- * `scalenow:*` postMessage protocol as the old builder frame, so the Wizard
- * and Editor pages only swap this component in. The iframe is same-origin;
- * it calls /storefront/images and /storefront/ai/sfx itself.
+ * built to /public/storefront-ui) in an iframe. Speaks the `scalenow:*`
+ * postMessage protocol so Wizard & Editor share ONE unified header with zero
+ * duplicate controls.
  */
 const SfxBuilderFrame = forwardRef(function SfxBuilderFrame(
     {
         fullScreen = false,
         hydration = null,
         onEvent = null,
-        minHeight = 'calc(100vh - 136px)',
+        minHeight = 'calc(100vh - 64px)',
         title = 'Scalenow Bd Storefront Builder',
         className = '',
     },
@@ -21,8 +20,10 @@ const SfxBuilderFrame = forwardRef(function SfxBuilderFrame(
     const iframeRef = useRef(null);
     const readyRef = useRef(false);
     const hydrationRef = useRef(hydration);
+    const fullScreenRef = useRef(fullScreen);
     const onEventRef = useRef(onEvent);
     hydrationRef.current = hydration;
+    fullScreenRef.current = fullScreen;
     onEventRef.current = onEvent;
 
     const post = (message) => iframeRef.current?.contentWindow?.postMessage(message, window.location.origin);
@@ -32,7 +33,12 @@ const SfxBuilderFrame = forwardRef(function SfxBuilderFrame(
         const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
         post({
             type: 'scalenow:hydrate',
-            payload: { ...hydrationRef.current, csrf, platformDomain: hydrationRef.current.platformDomain || 'scalenowbd.com' },
+            payload: {
+                ...hydrationRef.current,
+                fullScreen: Boolean(fullScreenRef.current),
+                csrf,
+                platformDomain: hydrationRef.current.platformDomain || 'scalenowbd.com',
+            },
         });
     };
 
@@ -69,6 +75,12 @@ const SfxBuilderFrame = forwardRef(function SfxBuilderFrame(
         window.addEventListener('message', handleMessage);
         return () => window.removeEventListener('message', handleMessage);
     }, []);
+
+    useEffect(() => {
+        if (readyRef.current) {
+            post({ type: 'scalenow:fullscreen', value: Boolean(fullScreen) });
+        }
+    }, [fullScreen]);
 
     return (
         <div className={`sf-builder-frame-wrap ${className}`} style={{ minHeight }}>

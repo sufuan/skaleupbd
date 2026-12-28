@@ -1,5 +1,5 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { ArrowLeft, Check, Globe, Link2, Maximize2, Minimize2, Save, Send } from 'lucide-react';
+import { AlertTriangle, Globe, X } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import SfxBuilderFrame from '@/Components/Storefront/SfxBuilderFrame';
 import AppLayout from '@/Layouts/AppLayout';
@@ -15,15 +15,10 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
     const { flash } = page.props || {};
     const frameRef = useRef(null);
     const [publishing, setPublishing] = useState(false);
-    const [savingDraft, setSavingDraft] = useState(false);
-    const [draftSaved, setDraftSaved] = useState(false);
     const [currentStep, setCurrentStep] = useState(() => Math.min(7, Math.max(1, Number(onboarding?.step || 1))));
-    const [lastPayload, setLastPayload] = useState(() => (
-        onboarding && typeof onboarding.payload === 'object' && onboarding.payload !== null
-            ? onboarding.payload
-            : {}
-    ));
     const [fullScreen, setFullScreen] = useState(false);
+    const [switchWarnTarget, setSwitchWarnTarget] = useState(null); // '/storefront/connect' | null
+    const [resetting, setResetting] = useState(false);
 
     const payload = onboarding && typeof onboarding.payload === 'object' && onboarding.payload !== null
         ? onboarding.payload
@@ -33,6 +28,8 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
     const defaultColor = Array.isArray(presetColors) && presetColors.length > 0
         ? presetColors[0]
         : '#411550';
+
+    const hasStore = Boolean(sf.subdomain);
 
     const fromDomainCase = String(page.url || '').includes('case=domain')
         || (typeof window !== 'undefined' && window.location.search.includes('case=domain'));
@@ -45,10 +42,13 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
         ...(payload.design ? { design: payload.design } : {}),
         sfx: payload.sfx || null,
         platformDomain: sf.platformDomain || 'scalenowbd.com',
+        storeUrl: sf.subdomainUrl || '',
         ...(setup ? { setup } : {}),
         screen: 'wizard',
+        hasStore,
+        backLabel: t('Setup options'),
         step: initialStep,
-    }), [payload, shopName, sf.subdomain, themeColor, defaultColor, products, setup, initialStep]);
+    }), [payload, shopName, sf.subdomain, sf.platformDomain, sf.subdomainUrl, themeColor, defaultColor, products, setup, initialStep, hasStore]);
 
     const persistOnboarding = useCallback(async (step, nextPayload) => {
         try {
@@ -70,7 +70,7 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
                 headers: { Accept: 'application/json' },
             }).catch(() => {});
         } catch {
-            // ignore in offline preview
+            // ignore
         }
     }, []);
 
@@ -89,33 +89,38 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
         }
     }, []);
 
-    const handleSaveDraft = useCallback(() => {
-        setSavingDraft(true);
-        frameRef.current?.saveDraft();
-    }, []);
-
     const handleBuilderEvent = useCallback((event, data) => {
+        if (event === 'go-back') {
+            router.visit('/storefront/setup');
+            return;
+        }
+        if (event === 'toggle-fullscreen') {
+            setFullScreen((v) => !v);
+            return;
+        }
+        if (event === 'connect-website') {
+            if (hasStore) {
+                setSwitchWarnTarget('/storefront/connect');
+            } else {
+                router.visit('/storefront/connect');
+            }
+            return;
+        }
         if (event === 'wizard-step' && data?.step) {
             setCurrentStep(Number(data.step));
-            setLastPayload(data);
             persistOnboarding(data.step, data);
             if (data.slug) checkAvailability(data.slug);
         }
         if (event === 'save-draft') {
-            setLastPayload((prev) => ({ ...prev, ...(data || {}) }));
             persistOnboarding(currentStep, { ...(data || {}), draft: true }).then((ok) => {
-                setSavingDraft(false);
                 frameRef.current?.ack('save', ok, ok ? '' : t('Draft was not saved. Please try again.'));
-                if (ok) {
-                    setDraftSaved(true);
-                    setTimeout(() => setDraftSaved(false), 2400);
-                }
             });
         }
         if (event === 'logo-upload' && data?.file) {
             handleLogoUpload(data.file);
         }
         if (event === 'publish-store') {
+            if (publishing) return;
             setPublishing(true);
             router.post('/storefront/wizard/publish', {
                 template: 'noksha',
@@ -132,71 +137,26 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
                 onFinish: () => setPublishing(false),
             });
         }
-    }, [persistOnboarding, checkAvailability, handleLogoUpload, currentStep, shopName, defaultColor, sf.subdomain]);
+    }, [persistOnboarding, checkAvailability, handleLogoUpload, currentStep, shopName, defaultColor, sf.subdomain, hasStore, publishing]);
+
+    const confirmResetHosted = () => {
+        if (!switchWarnTarget || resetting) return;
+        setResetting(true);
+        router.post('/storefront/reset-hosted', { redirect_to: switchWarnTarget }, {
+            onFinish: () => {
+                setResetting(false);
+                setSwitchWarnTarget(null);
+            },
+        });
+    };
 
     return (
         <AppLayout>
             <Head title={t('Create Your Store')} />
 
-            <div className={`sf-builder-page ${fullScreen ? 'is-fullscreen' : ''}`}>
-                <div className="sf-builder-topbar">
-                    <div className="sf-builder-topbar-left">
-                        <Link href="/storefront/setup" className="sn-btn sn-btn-ghost sn-btn-sm">
-                            <ArrowLeft size={15} strokeWidth={2} aria-hidden="true" />
-                            <span>{t('Setup options')}</span>
-                        </Link>
-                        <div className="sf-builder-title-group">
-                            <h1 className="sf-builder-heading">{t('Create Your Store')}</h1>
-                            <span className="sf-builder-caption" dir="ltr">
-                                {sf.subdomainUrl || `${sf.subdomain || 'yourshop'}.${sf.platformDomain || 'scalenowbd.com'}`}
-                            </span>
-                        </div>
-                    </div>
-                    <div className="sf-builder-topbar-right">
-                        <button
-                            type="button"
-                            className="sn-btn sn-btn-ghost sn-btn-sm"
-                            onClick={() => router.visit('/storefront/connect')}
-                        >
-                            <Link2 size={14} strokeWidth={1.9} aria-hidden="true" />
-                            <span>{t('Already have a website?')}</span>
-                        </button>
-                        <button
-                            type="button"
-                            className="sn-btn sn-btn-secondary sn-btn-sm"
-                            disabled={savingDraft}
-                            onClick={handleSaveDraft}
-                        >
-                            {draftSaved
-                                ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
-                                : <Save size={14} strokeWidth={1.9} aria-hidden="true" />}
-                            <span>{savingDraft ? t('Saving...') : draftSaved ? t('Draft saved') : t('Save draft')}</span>
-                        </button>
-                        <button
-                            type="button"
-                            className="sn-btn sn-btn-secondary sn-btn-sm"
-                            onClick={() => setFullScreen((v) => !v)}
-                            title={fullScreen ? t('Exit full screen') : t('Full screen')}
-                        >
-                            {fullScreen
-                                ? <Minimize2 size={14} strokeWidth={1.9} aria-hidden="true" />
-                                : <Maximize2 size={14} strokeWidth={1.9} aria-hidden="true" />}
-                            <span>{fullScreen ? t('Exit full screen') : t('Full screen')}</span>
-                        </button>
-                        <button
-                            type="button"
-                            className="sn-btn sn-btn-publish sn-btn-sm"
-                            disabled={publishing}
-                            onClick={() => frameRef.current?.publish()}
-                        >
-                            <Send size={14} strokeWidth={1.9} aria-hidden="true" />
-                            <span>{publishing ? t('Publishing...') : t('Publish shop')}</span>
-                        </button>
-                    </div>
-                </div>
-
-                {fromDomainCase && (
-                    <div className="sf-alert sf-alert-info" role="status">
+            <div className={`sf-builder-page ${fullScreen ? 'is-fullscreen' : ''}`} style={{ padding: 0 }}>
+                {fromDomainCase && !fullScreen && (
+                    <div className="sf-alert sf-alert-info" role="status" style={{ margin: '8px 12px 0' }}>
                         <Globe size={16} strokeWidth={2} aria-hidden="true" />
                         <div style={{ flex: 1 }}>
                             <strong>{t('Starting on your free subdomain — attach your custom domain anytime.')}</strong>{' '}
@@ -208,10 +168,10 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
                     </div>
                 )}
 
-                {sf.domainLocked && <DomainLocked />}
+                {sf.domainLocked && !fullScreen && <div style={{ margin: '8px 12px 0' }}><DomainLocked /></div>}
 
                 {flash?.error && (
-                    <div className="sf-alert sf-alert-danger" role="alert">
+                    <div className="sf-alert sf-alert-danger" role="alert" style={{ margin: '8px 12px 0' }}>
                         {flash.error}
                     </div>
                 )}
@@ -221,10 +181,39 @@ export default function Wizard({ sf = {}, shopName = '', onboarding = {}, preset
                     fullScreen={fullScreen}
                     hydration={hydration}
                     onEvent={handleBuilderEvent}
-                    minHeight={fullScreen ? 'calc(100vh - 82px)' : 'calc(100vh - 152px)'}
+                    minHeight={fullScreen ? '100vh' : 'calc(100vh - 64px)'}
                     title={t('Scalenow Bd Storefront Builder')}
                 />
             </div>
+
+            {switchWarnTarget && (
+                <div className="sf-modal-backdrop" role="presentation" onClick={() => setSwitchWarnTarget(null)}>
+                    <div className="sf-dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+                        <div className="sf-dialog-head">
+                            <h2 className="inline-flex items-center gap-2 text-rose-700">
+                                <AlertTriangle size={18} />
+                                <span>{t('Reset existing storefront?')}</span>
+                            </h2>
+                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setSwitchWarnTarget(null)}>
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <div className="sf-dialog-body space-y-2 text-sm text-slate-600">
+                            <p>
+                                {t('You already have a hosted storefront (:sub). Switching to Connect Website / WooCommerce will permanently remove your current hosted storefront design and free your subdomain so nothing is wasted.', { sub: sf.subdomainUrl || sf.subdomain })}
+                            </p>
+                        </div>
+                        <div className="sf-dialog-foot">
+                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setSwitchWarnTarget(null)}>
+                                {t('Cancel')}
+                            </button>
+                            <button type="button" className="sn-btn sn-btn-danger" disabled={resetting} onClick={confirmResetHosted}>
+                                {resetting ? t('Resetting...') : t('Yes, Reset & Switch')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }

@@ -26,6 +26,7 @@ import {
 import { getFontCssStack } from '../data/fonts';
 import { PAGE_LABELS, PAGE_ORDER, SECTION_LABELS } from '../data/templates';
 import { getElementStyleKey } from '../utils/storeConfigEngine';
+import { isEmbedded } from '../bridge';
 import { LiveCheckout, type CheckoutContext } from './LiveCheckout';
 import type {
   EditableElementKind,
@@ -117,6 +118,7 @@ export function StorefrontPreview({
   const isTablet = viewport === 'tablet';
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [wishlistIds, setWishlistIds] = useState<string[]>([]);
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -991,8 +993,24 @@ export function StorefrontPreview({
             )}
 
             <div className="grid grid-cols-3 gap-4 pt-4 border-t border-slate-200/80">
-              {config.stats.map((stat) => (
-                <div key={stat.value}>
+              {(interactiveStandalone || isEmbedded
+                ? [
+                    {
+                      value: `${config.products.length}`,
+                      label: { en: 'Live Products', bn: 'লাইভ পণ্য' },
+                    },
+                    {
+                      value: `${config.categories.length}`,
+                      label: { en: 'Categories', bn: 'ক্যাটাগরি' },
+                    },
+                    {
+                      value: '100%',
+                      label: { en: 'Cash on Delivery', bn: 'ক্যাশ অন ডেলিভারি' },
+                    },
+                  ]
+                : config.stats
+              ).map((stat) => (
+                <div key={stat.label.en}>
                   <p className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums tracking-tight">
                     {stat.value}
                   </p>
@@ -1051,6 +1069,36 @@ export function StorefrontPreview({
   const renderBannersSection = () => {
     const sec = config.sections.banners;
     const isSplit = sec.template === 'split-wide' && !isMobile;
+    const isRealStoreEmpty = (interactiveStandalone || isEmbedded) && config.products.length === 0;
+    const storeTitle = config.header.logoText[lang] || (isBn ? 'আমাদের স্টোর' : 'Our Store');
+    const DEFAULT_BANNER_SIGNATURES = ['Handloom Panjabi', 'Full-Grain Leather', 'Bags, Scarves', 'Flagship Smartphones', 'Smart Appliances'];
+
+    const displayBanners = config.banners.map((banner, idx) => {
+      const isUntouchedSample = DEFAULT_BANNER_SIGNATURES.some((sig) =>
+        (banner.title.en || '').includes(sig)
+      );
+      if (isRealStoreEmpty && isUntouchedSample) {
+        const neutralCopy = [
+          {
+            kicker: { en: 'Welcome', bn: 'স্বাগতম' },
+            badge: { en: 'New Arrivals', bn: 'নতুন কালেকশন' },
+            title: { en: `${storeTitle} Featured Collection`, bn: `${storeTitle} নতুন কালেকশন` },
+          },
+          {
+            kicker: { en: 'Nationwide', bn: 'সারা দেশে' },
+            badge: { en: 'Cash on Delivery', bn: 'ক্যাশ অন ডেলিভারি' },
+            title: { en: 'Fast & Reliable Home Delivery', bn: 'দ্রুত ও নির্ভরযোগ্য হোম ডেলিভারি' },
+          },
+          {
+            kicker: { en: 'Quality Promise', bn: 'মানের নিশ্চয়তা' },
+            badge: { en: '100% Authentic', bn: '১০০% আসল পণ্য' },
+            title: { en: 'Shop Direct With Confidence', bn: 'নিশ্চিন্তে সরাসরি অনলাইনে অর্ডার করুন' },
+          },
+        ][idx % 3];
+        return { ...banner, ...neutralCopy };
+      }
+      return banner;
+    });
 
     return (
       <section className="px-4 sm:px-6 py-5">
@@ -1059,7 +1107,7 @@ export function StorefrontPreview({
             isMobile ? 'grid-cols-1' : isSplit ? 'grid-cols-12' : 'grid-cols-3'
           }`}
         >
-          {config.banners.map((banner, idx) => (
+          {displayBanners.map((banner, idx) => (
             <div
               key={banner.id}
               className={`relative rounded-xl overflow-hidden bg-slate-900 ${
@@ -1156,6 +1204,13 @@ export function StorefrontPreview({
           </div>
         )}
 
+        {config.categories.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-6 text-center text-xs text-slate-500">
+            {isBn
+              ? 'ইনভেন্টরিতে ক্যাটাগরিসহ পণ্য যোগ করলেই এখানে অটোমেটিক ক্যাটাগরি দেখাবে।'
+              : 'Categories sync automatically as soon as you add products with categories in Inventory.'}
+          </div>
+        ) : (
         <div
           className={`grid gap-3 ${
             isMobile
@@ -1204,6 +1259,7 @@ export function StorefrontPreview({
             );
           })}
         </div>
+        )}
       </section>
     );
   };
@@ -1275,6 +1331,15 @@ export function StorefrontPreview({
           </div>
         )}
 
+        {specialOfferProducts.length === 0 ? (
+          interactiveStandalone ? null : (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+              {isBn
+                ? 'ইনভেন্টরিতে কোনো পণ্যে অফার প্রাইস দিলে বা স্টোরফ্রন্ট প্রোডাক্টস থেকে Featured করলে এখানে অটোমেটিক দেখাবে।'
+                : 'Products with an Offer Price in Inventory or marked Featured in Storefront -> Products appear here automatically.'}
+            </div>
+          )
+        ) : (
         <div
           className={`grid gap-4 ${
             isMobile ? 'grid-cols-1' : isTablet ? 'grid-cols-2' : 'grid-cols-4'
@@ -1282,6 +1347,7 @@ export function StorefrontPreview({
         >
           {specialOfferProducts.slice(0, 4).map(renderProductCard)}
         </div>
+        )}
       </section>
     );
   };
@@ -1930,8 +1996,8 @@ export function StorefrontPreview({
               : ''
           }`}
         >
-          <div className="h-14 flex items-center justify-between gap-3 max-w-7xl mx-auto">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="h-14 flex items-center justify-between gap-2 max-w-7xl mx-auto">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={() => {
@@ -1955,16 +2021,16 @@ export function StorefrontPreview({
                     {config.header.logoText[lang].slice(0, 2).toUpperCase()}
                   </span>
                 )}
-                <span className="text-sm font-bold text-slate-900">
+                <span className="text-sm font-bold text-slate-900 truncate max-w-[125px]">
                   {config.header.logoText[lang]}
                 </span>
               </button>
 
-              {/* Standard E-Commerce Desktop Navigation */}
+              {/* Standard E-Commerce Desktop Navigation (never collides with search in Editor mode) */}
               {!isMobile && !isTablet && (
                 <nav
                   aria-label={isBn ? 'প্রধান মেনু' : 'Store navigation'}
-                  className="hidden lg:flex items-center gap-1 ml-2"
+                  className="hidden md:flex items-center gap-0.5 ml-1 shrink-0"
                 >
                   <button
                     type="button"
@@ -1972,7 +2038,7 @@ export function StorefrontPreview({
                       onSelectPage?.(null);
                       if (interactiveStandalone) window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+                    className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
                   >
                     {isBn ? 'হোম' : 'Home'}
                   </button>
@@ -1980,7 +2046,7 @@ export function StorefrontPreview({
                     <button
                       type="button"
                       onClick={() => scrollToSection('categories')}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+                      className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
                     >
                       {isBn ? 'ক্যাটাগরি' : 'Categories'}
                     </button>
@@ -1989,7 +2055,7 @@ export function StorefrontPreview({
                     <button
                       type="button"
                       onClick={() => scrollToSection('exploreProducts')}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+                      className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
                     >
                       {isBn ? 'পণ্যসমূহ' : 'Products'}
                     </button>
@@ -1998,7 +2064,7 @@ export function StorefrontPreview({
                     <button
                       type="button"
                       onClick={() => scrollToSection('specialOffers')}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+                      className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
                     >
                       {isBn ? 'অফার' : 'Offers'}
                     </button>
@@ -2006,17 +2072,17 @@ export function StorefrontPreview({
                   <button
                     type="button"
                     onClick={() => (onTrackOrder ? onTrackOrder() : onSelectPage?.('help'))}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors inline-flex items-center gap-1"
+                    className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
-                    <PackageSearch className="w-3.5 h-3.5" style={{ color: primary }} />
+                    <PackageSearch className="w-3.5 h-3.5 shrink-0" style={{ color: primary }} />
                     <span>{isBn ? 'ট্র্যাক অর্ডার' : 'Track Order'}</span>
                   </button>
                 </nav>
               )}
             </div>
 
-            {config.header.showSearch && !isMobile && (
-              <div className="flex-1 max-w-[230px] mx-2">
+            {config.header.showSearch && !isMobile && interactiveStandalone && (
+              <div className="flex-1 max-w-[220px] mx-2 hidden lg:block">
                 <div className="flex items-center rounded-lg bg-slate-100 border border-slate-200/80 px-2.5 py-1.5">
                   <Search className="w-3.5 h-3.5 text-slate-400 mr-2 shrink-0" />
                   <input
@@ -2031,7 +2097,19 @@ export function StorefrontPreview({
               </div>
             )}
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {config.header.showSearch && !isMobile && !interactiveStandalone && (
+                <button
+                  type="button"
+                  aria-label="Toggle product search"
+                  onClick={() => setSearchOpen((v) => !v)}
+                  className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition-colors ${
+                    searchOpen ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+              )}
               {config.header.showWishlist && (
                 <button
                   type="button"
@@ -2083,6 +2161,30 @@ export function StorefrontPreview({
               )}
             </div>
           </div>
+          {searchOpen && !interactiveStandalone && !isMobile && (
+            <div className="pb-2.5 max-w-7xl mx-auto">
+              <div className="flex items-center rounded-lg bg-slate-100 border border-slate-200 px-3 py-1.5 max-w-sm ml-auto">
+                <Search className="w-3.5 h-3.5 text-slate-400 mr-2 shrink-0" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={isBn ? 'পণ্য খুঁজুন...' : 'Search products...'}
+                  className="flex-1 bg-transparent text-xs text-slate-900 focus:outline-none min-w-0"
+                  autoFocus
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </header>
 
         {/* Scrollable Storefront Body */}

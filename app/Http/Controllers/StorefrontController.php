@@ -89,7 +89,7 @@ class StorefrontController extends Controller
                     'discount' => $vm['has_offer'] ? $vm['effective'] : '',
                     'stock' => $vm['available_qty'] ?? (int) $pr->stock_qty,
                     'available' => (bool) $vm['available'],
-                    'featured' => (bool) ($pr->storefront_featured ?? false),
+                    'featured' => (bool) ($pr->featured ?? $pr->storefront_featured ?? false),
                     'variants' => $vm['variants'],
                     'images' => $vm['gallery'],
                     'descriptionHtml' => (string) ($vm['long'] ?: $vm['short'])];
@@ -245,6 +245,42 @@ class StorefrontController extends Controller
         $this->svc->forgetHostCache($sf);
 
         return back()->with('success', __('Your storefront is unpublished. Visitors now see a "coming soon" page.'));
+    }
+
+    /**
+     * Reset hosted storefront cleanly when a seller explicitly confirms switching
+     * to a different mode (e.g. Connect WooCommerce / external site) or starting fresh,
+     * freeing the old subdomain so no orphan subdomain is left behind.
+     */
+    public function resetHosted(Request $request)
+    {
+        $sf = $this->sf($request);
+        if ($sf->status === 'taken_down' && ! $request->user()?->isPlatformAdmin()) {
+            return back()->with('error', __(self::TAKEN_DOWN_MESSAGE));
+        }
+        $target = (string) $request->input('redirect_to', '/storefront/connect');
+        if (! in_array($target, ['/storefront/connect', '/storefront/wizard', '/storefront/setup'], true)) {
+            $target = '/storefront/connect';
+        }
+        $oldSub = $sf->subdomain;
+        \Illuminate\Support\Facades\DB::transaction(function () use ($sf, $target) {
+            $sf->pages()->delete();
+            $settings = (array) $sf->settings;
+            $settings['mode'] = $target === '/storefront/connect' ? 'connect' : 'hosted';
+            $sf->settings = $settings;
+            $sf->subdomain = null;
+            $sf->status = 'draft';
+            $sf->published_at = null;
+            $sf->unpublished_reason = 'reset';
+            $sf->save();
+            \App\Models\StorefrontOnboarding::where('business_id', $sf->business_id)->delete();
+        });
+        if ($oldSub) {
+            \Illuminate\Support\Facades\Cache::forget('sfhost:'.$oldSub.'.'.$this->svc->platformDomain());
+        }
+        $this->svc->forgetHostCache($sf);
+
+        return redirect($target)->with('success', __('Previous hosted storefront and subdomain have been reset.'));
     }
 
     // ------------------------------------------------------------- subdomain

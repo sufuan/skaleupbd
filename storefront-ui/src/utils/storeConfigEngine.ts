@@ -916,20 +916,31 @@ export function serializeStoreConfig(config: StoreConfig): string {
 export function deserializeStoreConfig(raw: string | null): StoreConfig | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as StoreConfig;
+    const parsed = JSON.parse(raw) as Partial<StoreConfig>;
     if (
       !parsed ||
       typeof parsed !== 'object' ||
-      (parsed.businessType !== 'fashion' && parsed.businessType !== 'ecommerce') ||
       !Array.isArray(parsed.sectionOrder) ||
       !parsed.sections ||
-      !parsed.theme ||
-      !parsed.pages ||
-      !parsed.domain
+      !parsed.theme
     ) {
       return null;
     }
-    return parsed;
+    const businessType = parsed.businessType === 'ecommerce' ? 'ecommerce' : 'fashion';
+    return {
+      ...parsed,
+      businessType,
+      storeLanguage: parsed.storeLanguage === 'en' ? 'en' : 'bn',
+      domain: parsed.domain ?? {
+        visible: true,
+        subdomain: '',
+        baseDomain: 'scalenowbd.com',
+        customDomain: '',
+        customDomainVerified: false,
+      },
+      products: Array.isArray(parsed.products) ? parsed.products : [],
+      categories: Array.isArray(parsed.categories) ? parsed.categories : [],
+    } as StoreConfig;
   } catch {
     return null;
   }

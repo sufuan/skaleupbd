@@ -7,8 +7,11 @@ import {
   CheckCircle2,
   Clock,
   Globe,
+  Link2,
   Loader2,
   MapPin,
+  Maximize2,
+  Minimize2,
   Pill,
   RotateCcw,
   Shirt,
@@ -43,6 +46,12 @@ interface OnboardingScreenProps {
   platformDomain?: string;
   initialStoreName?: string;
   initialSubdomain?: string;
+  isEmbedded?: boolean;
+  backLabel?: string;
+  onBack?: () => void;
+  onConnectWebsite?: () => void;
+  fullScreen?: boolean;
+  onToggleFullScreen?: () => void;
 }
 
 function getBusinessIcon(id: BusinessTypeId) {
@@ -85,6 +94,12 @@ export function OnboardingScreen({
   platformDomain = 'scalenowbd.com',
   initialStoreName = '',
   initialSubdomain = '',
+  isEmbedded: embeddedProp = false,
+  backLabel,
+  onBack,
+  onConnectWebsite,
+  fullScreen = false,
+  onToggleFullScreen,
 }: OnboardingScreenProps) {
   const isBn = uiLanguage === 'bn';
 
@@ -222,9 +237,22 @@ export function OnboardingScreen({
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Top Header */}
-      <header className="bg-white border-b border-slate-200 px-6 lg:px-10 h-16 flex items-center justify-between gap-6 sticky top-0 z-20">
-        <ScalenowLogo />
+      {/* Top Header (Unified Single Header) */}
+      <header className="bg-white border-b border-slate-200 px-4 lg:px-8 h-14 flex items-center justify-between gap-4 sticky top-0 z-20">
+        <div className="flex items-center gap-2.5 shrink-0">
+          {embeddedProp && onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{backLabel || (isBn ? 'সেটআপ অপশন' : 'Setup options')}</span>
+            </button>
+          ) : (
+            <ScalenowLogo />
+          )}
+        </div>
 
         {/* 2-Step Progress Indicator */}
         <div
@@ -274,7 +302,17 @@ export function OnboardingScreen({
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {embeddedProp && onConnectWebsite && (
+            <button
+              type="button"
+              onClick={onConnectWebsite}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>{isBn ? 'নিজের ওয়েবসাইট আছে?' : 'Already have a website?'}</span>
+            </button>
+          )}
           {hasSavedDraft && (
             <button
               type="button"
@@ -318,6 +356,18 @@ export function OnboardingScreen({
               বাংলা
             </button>
           </div>
+          {embeddedProp && onToggleFullScreen && (
+            <button
+              type="button"
+              onClick={onToggleFullScreen}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              {fullScreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span className="hidden md:inline">
+                {fullScreen ? (isBn ? 'এক্সিট ফুল স্ক্রিন' : 'Exit full screen') : (isBn ? 'ফুল স্ক্রিন' : 'Full screen')}
+              </span>
+            </button>
+          )}
         </div>
       </header>
 

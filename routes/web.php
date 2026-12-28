@@ -760,6 +760,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/storefront/state', [\App\Http\Controllers\StorefrontController::class, 'state'])->name('storefront.state');
     Route::post('/storefront/publish', [\App\Http\Controllers\StorefrontController::class, 'publish'])->name('storefront.publish');
     Route::post('/storefront/unpublish', [\App\Http\Controllers\StorefrontController::class, 'unpublish'])->name('storefront.unpublish');
+    Route::post('/storefront/reset-hosted', [\App\Http\Controllers\StorefrontController::class, 'resetHosted'])->name('storefront.reset-hosted');
     // Wizard
     Route::get('/storefront/edit', [\App\Http\Controllers\StorefrontController::class, 'editStore'])->name('storefront.edit');
     Route::get('/storefront/wizard', [\App\Http\Controllers\StorefrontController::class, 'wizard'])->name('storefront.wizard');

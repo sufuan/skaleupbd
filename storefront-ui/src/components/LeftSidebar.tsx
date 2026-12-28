@@ -37,6 +37,7 @@ import {
   SECTION_TEMPLATES,
 } from '../data/templates';
 import type {
+  ActiveBusinessTypeId,
   EditorLeftTab,
   FontFamilyId,
   InspectorTarget,
@@ -68,6 +69,9 @@ interface LeftSidebarProps {
   publishedFeedback: boolean;
   onVisitWebsite: () => void;
   onRestartWizard: () => void;
+  onSwitchBusinessTypeDirect?: (type: ActiveBusinessTypeId) => void;
+  onConnectWebsite?: () => void;
+  hasStore?: boolean;
   uiLanguage: Language;
 }
 
@@ -99,6 +103,9 @@ export function LeftSidebar({
   publishedFeedback,
   onVisitWebsite,
   onRestartWizard,
+  onSwitchBusinessTypeDirect,
+  onConnectWebsite,
+  hasStore = false,
   uiLanguage,
 }: LeftSidebarProps) {
   const isBn = uiLanguage === 'bn';
@@ -1140,88 +1147,108 @@ export function LeftSidebar({
               </div>
             </div>
 
-            {/* Free Subdomain */}
+            {/* Free Subdomain (Locked once published; editable only during initial setup) */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <label htmlFor="settings-subdomain" className="text-xs font-bold text-slate-800">
                   {isBn ? 'ফ্রি সাবডোমেইন লিংক' : 'Free Subdomain'}
                 </label>
                 <span className="text-[10px] font-semibold text-teal-700">
-                  {isBn ? 'ফ্রি' : 'Free'}
+                  {hasStore ? (isBn ? 'সক্রিয় ও লকড' : 'Active & Locked') : isBn ? 'ফ্রি' : 'Free'}
                 </span>
               </div>
 
-              <div className="flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:border-teal-600">
-                <Globe className="w-3.5 h-3.5 text-slate-400 ml-2.5 shrink-0" />
-                <input
-                  id="settings-subdomain"
-                  type="text"
-                  value={subdomainDraft}
-                  onChange={(e) => setSubdomainDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleUpdateSubdomain();
-                  }}
-                  className="flex-1 px-2 py-2 text-xs font-mono font-semibold text-slate-900 focus:outline-none min-w-0"
-                />
-                <span className="px-2 py-2 bg-slate-50 border-l border-slate-200 text-[10px] font-mono text-slate-500 whitespace-nowrap">
-                  .{config.domain.baseDomain}
-                </span>
-              </div>
-
-              {subdomainCheck.status === 'valid' ? (
-                <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isBn ? subdomainCheck.messageBn : subdomainCheck.messageEn}</span>
-                </p>
-              ) : (
-                <div className="space-y-1.5">
-                  <p className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isBn ? subdomainCheck.messageBn : subdomainCheck.messageEn}</span>
+              {hasStore ? (
+                <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 px-3 py-2.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono font-bold text-slate-900 truncate" dir="ltr">
+                      https://{config.domain.subdomain}.{config.domain.baseDomain}
+                    </span>
+                    <span className="text-[10px] font-bold text-emerald-700 shrink-0">
+                      {isBn ? 'লাইভ' : 'Live'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    {isBn
+                      ? 'স্টোর পাবলিশ হয়ে যাওয়ায় সাবডোমেইন স্থায়ীভাবে সেট করা আছে।'
+                      : 'Your subdomain is locked once published. Connect a custom domain anytime below.'}
                   </p>
-                  {subdomainCheck.suggestions.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {subdomainCheck.suggestions.map((sug) => (
-                        <button
-                          key={sug}
-                          type="button"
-                          onClick={() => setSubdomainDraft(sug)}
-                          className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-mono font-semibold text-amber-900 hover:bg-amber-100"
-                        >
-                          {sug}
-                        </button>
-                      ))}
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:border-teal-600">
+                    <Globe className="w-3.5 h-3.5 text-slate-400 ml-2.5 shrink-0" />
+                    <input
+                      id="settings-subdomain"
+                      type="text"
+                      value={subdomainDraft}
+                      onChange={(e) => setSubdomainDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleUpdateSubdomain();
+                      }}
+                      className="flex-1 px-2 py-2 text-xs font-mono font-semibold text-slate-900 focus:outline-none min-w-0"
+                    />
+                    <span className="px-2 py-2 bg-slate-50 border-l border-slate-200 text-[10px] font-mono text-slate-500 whitespace-nowrap">
+                      .{config.domain.baseDomain}
+                    </span>
+                  </div>
+
+                  {subdomainCheck.status === 'valid' ? (
+                    <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isBn ? subdomainCheck.messageBn : subdomainCheck.messageEn}</span>
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <p className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isBn ? subdomainCheck.messageBn : subdomainCheck.messageEn}</span>
+                      </p>
+                      {subdomainCheck.suggestions.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {subdomainCheck.suggestions.map((sug) => (
+                            <button
+                              key={sug}
+                              type="button"
+                              onClick={() => setSubdomainDraft(sug)}
+                              className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-mono font-semibold text-amber-900 hover:bg-amber-100"
+                            >
+                              {sug}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
+
+                  <button
+                    type="button"
+                    disabled={subdomainCheck.status !== 'valid'}
+                    onClick={handleUpdateSubdomain}
+                    className="w-full py-2 px-3 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    {urlUpdated && <Check className="w-3.5 h-3.5" />}
+                    <span>
+                      {urlUpdated
+                        ? isBn
+                          ? 'URL আপডেট হয়েছে'
+                          : 'URL Updated'
+                        : isBn
+                        ? 'URL আপডেট করুন'
+                        : 'Update URL'}
+                    </span>
+                  </button>
+
+                  <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] flex items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-slate-800 truncate">
+                      https://{config.domain.subdomain}.{config.domain.baseDomain}
+                    </span>
+                    <span className="text-[10px] font-bold text-emerald-700 shrink-0">
+                      {config.domain.visible ? (isBn ? 'লাইভ' : 'Live') : isBn ? 'ড্রাফট' : 'Draft'}
+                    </span>
+                  </div>
+                </>
               )}
-
-              <button
-                type="button"
-                disabled={subdomainCheck.status !== 'valid'}
-                onClick={handleUpdateSubdomain}
-                className="w-full py-2 px-3 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 inline-flex items-center justify-center gap-1.5 transition-colors"
-              >
-                {urlUpdated && <Check className="w-3.5 h-3.5" />}
-                <span>
-                  {urlUpdated
-                    ? isBn
-                      ? 'URL আপডেট হয়েছে'
-                      : 'URL Updated'
-                    : isBn
-                    ? 'URL আপডেট করুন'
-                    : 'Update URL'}
-                </span>
-              </button>
-
-              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] flex items-center justify-between gap-2">
-                <span className="font-mono font-semibold text-slate-800 truncate">
-                  https://{config.domain.subdomain}.{config.domain.baseDomain}
-                </span>
-                <span className="text-[10px] font-bold text-emerald-700 shrink-0">
-                  {config.domain.visible ? (isBn ? 'লাইভ' : 'Live') : isBn ? 'ড্রাফট' : 'Draft'}
-                </span>
-              </div>
             </div>
 
             {/* Collapsible Advanced Settings (Custom Domain) */}
@@ -1294,16 +1321,66 @@ export function LeftSidebar({
               )}
             </div>
 
-            {/* Restart Setup Wizard */}
-            <div className="pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={onRestartWizard}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{isBn ? 'ব্যবসার ধরন বদলান / নতুন সেটআপ' : 'Switch Business Type / New Setup'}</span>
-              </button>
+            {/* Current Business Type (Prominent) + Compact Switch Options with Reset Warning */}
+            <div className="pt-3 border-t border-slate-100 space-y-2.5">
+              <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-3 space-y-1">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-teal-700">
+                  {isBn ? 'আপনার বর্তমান স্টোর টাইপ' : 'Active Store Type'}
+                </p>
+                <p className="text-xs font-bold text-slate-900">
+                  {config.businessType === 'fashion'
+                    ? isBn
+                      ? 'ফ্যাশন ও পোশাক (Fashion & Clothing)'
+                      : 'Fashion & Clothing'
+                    : isBn
+                    ? 'জেনারেল ই-কমার্স (General E-commerce)'
+                    : 'General E-commerce'}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-semibold text-slate-500">
+                  {isBn ? 'অন্যান্য অপশন (বদলালে বর্তমান ডিজাইন রিসেট হবে)' : 'Other options (switching resets current design)'}
+                </p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const other: ActiveBusinessTypeId =
+                        config.businessType === 'fashion' ? 'ecommerce' : 'fashion';
+                      if (onSwitchBusinessTypeDirect) onSwitchBusinessTypeDirect(other);
+                      else onRestartWizard();
+                    }}
+                    className="w-full inline-flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <span>
+                      {config.businessType === 'fashion'
+                        ? isBn
+                          ? 'জেনারেল ই-কমার্সে যান'
+                          : 'Switch to General E-commerce'
+                        : isBn
+                        ? 'ফ্যাশন স্টোরে যান'
+                        : 'Switch to Fashion & Clothing'}
+                    </span>
+                    <RotateCcw className="w-3 h-3 text-slate-400" />
+                  </button>
+
+                  {onConnectWebsite && (
+                    <button
+                      type="button"
+                      onClick={onConnectWebsite}
+                      className="w-full inline-flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50/50 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+                    >
+                      <span>
+                        {isBn
+                          ? 'WooCommerce / নিজস্ব ওয়েবসাইটে সুইচ করুন'
+                          : 'Switch to WooCommerce / Own Site'}
+                      </span>
+                      <ExternalLink className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}

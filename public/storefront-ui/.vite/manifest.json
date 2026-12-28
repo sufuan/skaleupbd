@@ -1,13 +1,13 @@
 {
-  "_index-BL8idHLO.css": {
-    "file": "assets/index-BL8idHLO.css",
-    "src": "_index-BL8idHLO.css"
+  "_index-CRmz3qz7.css": {
+    "file": "assets/index-CRmz3qz7.css",
+    "src": "_index-CRmz3qz7.css"
   },
-  "_index-D8VNiFfq.js": {
-    "file": "assets/index-D8VNiFfq.js",
+  "_index-DYh1dKKy.js": {
+    "file": "assets/index-DYh1dKKy.js",
     "name": "index",
     "css": [
-      "assets/index-BL8idHLO.css"
+      "assets/index-CRmz3qz7.css"
     ],
     "assets": [
       "assets/fashion_hero_banner_1798366458411-C4DVRP73.jpg",
@@ -19,12 +19,12 @@
     ]
   },
   "builder.html": {
-    "file": "assets/builder-CXdiKBbS.js",
+    "file": "assets/builder-Dxp5HIlv.js",
     "name": "builder",
     "src": "builder.html",
     "isEntry": true,
     "imports": [
-      "_index-D8VNiFfq.js"
+      "_index-DYh1dKKy.js"
     ]
   },
   "src/assets/images/ecommerce_gadgets_showcase_1798366460102.jpg": {
@@ -52,12 +52,12 @@
     "src": "src/assets/images/fashion_promo_accessories_1798366461006.jpg"
   },
   "src/live.tsx": {
-    "file": "assets/live-CjYaX3ni.js",
+    "file": "assets/live-8B3sxxD9.js",
     "name": "live",
     "src": "src/live.tsx",
     "isEntry": true,
     "imports": [
-      "_index-D8VNiFfq.js"
+      "_index-DYh1dKKy.js"
     ]
   }
 }

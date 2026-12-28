@@ -57,6 +57,14 @@ export interface HydratePayload {
   platformDomain?: string;
   csrf?: string;
   fullScreen?: boolean;
+  screen?: 'wizard' | 'editor';
+  hasStore?: boolean;
+  pageStatus?: string;
+  allPages?: Array<{ id: number; name: string; isRoot: boolean }>;
+  currentPageId?: number;
+  versionsCount?: number;
+  backLabel?: string;
+  storeUrl?: string;
 }
 
 const ACCENTS = ['#F1F5F9', '#FEF3C7', '#DCFCE7', '#E0F2FE', '#FCE7F3', '#EDE9FE'];

@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, Check, Clock, ExternalLink, FilePlus2, Maximize2, Minimize2, Pause, Save, Send, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, Clock, ExternalLink, FilePlus2, Maximize2, Minimize2, Pause, Save, Send, X } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import StorefrontBuilderFrame, { CustomerShopModal } from '@/Components/Storefront/StorefrontBuilderFrame';
 import SfxBuilderFrame from '@/Components/Storefront/SfxBuilderFrame';
@@ -38,10 +38,14 @@ export default function Editor({
     const [publishing, setPublishing] = useState(false);
     const [fullScreen, setFullScreen] = useState(false);
     const [statusMsg, setStatusMsg] = useState('');
+    const [resetWarnTarget, setResetWarnTarget] = useState(null);
+    const [resetting, setResetting] = useState(false);
 
     const defaultColor = brandingIn?.theme_color
         || (Array.isArray(presetColors) && presetColors[0])
         || '#411550';
+
+    const pageStatus = String(safePage.status || 'live').toLowerCase();
 
     const hydration = useMemo(() => ({
         storeName: brandingIn?.display_name || sf.subdomain || '',
@@ -55,10 +59,17 @@ export default function Editor({
         },
         products: Array.isArray(products) ? products : [],
         ...(safePage.draft?.design ? { design: safePage.draft.design } : {}),
-        sfx: safePage.draft?.sfx || null,
+        sfx: safePage.draft?.sfx || safePage.published?.sfx || null,
         platformDomain: sf.platformDomain || 'scalenowbd.com',
+        storeUrl: safePage.url || sf.subdomainUrl || '',
         screen: 'editor',
-    }), [brandingIn, sf.subdomain, defaultColor, products, setup, safePage.draft]);
+        hasStore: Boolean(sf.subdomain),
+        pageStatus,
+        allPages: pageList.map((p) => ({ id: p.id, name: p.name, isRoot: Boolean(p.isRoot) })),
+        currentPageId: pageId,
+        versionsCount: versions.length,
+        backLabel: t('Pages & Editor'),
+    }), [brandingIn, sf.subdomain, sf.platformDomain, sf.subdomainUrl, defaultColor, products, setup, safePage.draft, safePage.published, safePage.url, pageStatus, pageList, pageId, versions.length]);
 
     const saveDraftToServer = useCallback(async (payload = {}) => {
         setSaveState('saving');
@@ -105,6 +116,37 @@ export default function Editor({
     }, []);
 
     const handleBuilderEvent = useCallback((event, data) => {
+        if (event === 'go-back') {
+            router.visit('/storefront/pages');
+            return;
+        }
+        if (event === 'toggle-fullscreen') {
+            setFullScreen((v) => !v);
+            return;
+        }
+        if (event === 'open-versions') {
+            setVersionsOpen(true);
+            return;
+        }
+        if (event === 'open-publish-modal') {
+            setPublishOpen(true);
+            return;
+        }
+        if (event === 'switch-page' && data?.pageId) {
+            router.visit(`/storefront/pages/${data.pageId}/edit`);
+            return;
+        }
+        if (event === 'pause-page') {
+            router.post(`/storefront/pages/${pageId}/pause`, {}, {
+                onSuccess: (pg) => setStatusMsg(pg?.props?.flash?.error || t('Page paused')),
+                onError: () => setStatusMsg(t('Pause failed')),
+            });
+            return;
+        }
+        if (event === 'connect-website' || event === 'reset-hosted') {
+            setResetWarnTarget(data?.redirectTo || '/storefront/connect');
+            return;
+        }
         if (event === 'open-new-page') {
             if (data?.name) setNewPageName(String(data.name));
             setNewPageOpen(true);
@@ -135,6 +177,17 @@ export default function Editor({
             });
         }
     }, [saveDraftToServer, uploadImageToServer, pageId]);
+
+    const confirmResetHosted = () => {
+        if (!resetWarnTarget || resetting) return;
+        setResetting(true);
+        router.post('/storefront/reset-hosted', { redirect_to: resetWarnTarget }, {
+            onFinish: () => {
+                setResetting(false);
+                setResetWarnTarget(null);
+            },
+        });
+    };
 
     const confirmPublish = () => {
         // The frame answers with the full design; the publish event
@@ -185,14 +238,14 @@ export default function Editor({
     const useSfx = Boolean(safePage.isRoot);
     const Frame = useSfx ? SfxBuilderFrame : StorefrontBuilderFrame;
 
-    const pageStatus = String(safePage.status || 'live').toLowerCase();
     const statusLabel = pageStatus === 'live' ? t('Live') : pageStatus === 'paused' ? t('Paused') : t('Draft');
 
     return (
         <AppLayout>
             <Head title={`${t('Edit')} | ${safePage.name || t('Home')}`} />
 
-            <div className={`sf-builder-page ${fullScreen ? 'is-fullscreen' : ''}`}>
+            <div className={`sf-builder-page ${fullScreen ? 'is-fullscreen' : ''}`} style={useSfx ? { padding: 0 } : undefined}>
+                {!useSfx && (
                 <div className="sf-builder-topbar">
                     <div className="sf-builder-topbar-left">
                         <Link href="/storefront/pages" className="sn-btn sn-btn-ghost sn-btn-sm">
@@ -300,6 +353,7 @@ export default function Editor({
                         </button>
                     </div>
                 </div>
+                )}
 
                 <Frame
                     ref={frameRef}
@@ -308,7 +362,7 @@ export default function Editor({
                     fullScreen={fullScreen}
                     hydration={hydration}
                     onEvent={handleBuilderEvent}
-                    minHeight={fullScreen ? 'calc(100vh - 82px)' : 'calc(100vh - 152px)'}
+                    minHeight={useSfx ? (fullScreen ? '100vh' : 'calc(100vh - 64px)') : (fullScreen ? 'calc(100vh - 82px)' : 'calc(100vh - 152px)')}
                     title={`${safePage.name || 'Page'} | ${t('Storefront Editor')}`}
                 />
             </div>
@@ -465,6 +519,35 @@ export default function Editor({
                 setup={hydration.setup}
                 design={safePage.draft?.design || null}
             />
+
+            {resetWarnTarget && (
+                <div className="sf-modal-backdrop" role="presentation" onClick={() => setResetWarnTarget(null)}>
+                    <div className="sf-dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+                        <div className="sf-dialog-head">
+                            <h2 className="inline-flex items-center gap-2 text-rose-700">
+                                <AlertTriangle size={18} />
+                                <span>{t('Reset existing storefront?')}</span>
+                            </h2>
+                            <button type="button" className="sn-btn sn-btn-ghost sn-btn-sm" onClick={() => setResetWarnTarget(null)}>
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <div className="sf-dialog-body space-y-2 text-sm text-slate-600">
+                            <p>
+                                {t('Your storefront (:sub) is already set up. Switching to another storefront option will delete your current hosted storefront design and free your subdomain so nothing is wasted.', { sub: sf.subdomainUrl || sf.subdomain })}
+                            </p>
+                        </div>
+                        <div className="sf-dialog-foot">
+                            <button type="button" className="sn-btn sn-btn-ghost" onClick={() => setResetWarnTarget(null)}>
+                                {t('Cancel')}
+                            </button>
+                            <button type="button" className="sn-btn sn-btn-danger" disabled={resetting} onClick={confirmResetHosted}>
+                                {resetting ? t('Resetting...') : t('Yes, Reset & Switch')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </AppLayout>
     );
 }

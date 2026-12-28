@@ -243,7 +243,7 @@ class StorefrontPublicController extends Controller
                 'discount' => $vm['has_offer'] ? $vm['effective'] : '',
                 'images' => (array) $vm['gallery'],
                 'available' => (bool) $vm['available'],
-                'featured' => (bool) ($m->storefront_featured ?? false),
+                'featured' => (bool) ($m->featured ?? $m->storefront_featured ?? false),
                 'description' => mb_substr(trim(strip_tags((string) ($vm['short'] ?: $vm['long']))), 0, 500),
                 'variants' => $vm['variants'],
             ];

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Check, CheckCircle2, Palette, Rocket, Upload, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Palette, Rocket, Upload, X } from 'lucide-react';
 import { createInitialStoreConfig } from './data/businessTypes';
+import { DEFAULT_SECTION_ORDER } from './data/templates';
 import {
   DRAFT_STORAGE_KEY,
   applyTemplateSwitch,
@@ -41,7 +42,6 @@ import {
 } from './bridge';
 
 function readSavedDraft(): StoreConfig | null {
-  // Inside the seller dashboard the draft lives on the server, never in localStorage.
   if (isEmbedded) return null;
   try {
     return deserializeStoreConfig(window.localStorage.getItem(DRAFT_STORAGE_KEY));
@@ -50,10 +50,107 @@ function readSavedDraft(): StoreConfig | null {
   }
 }
 
+/**
+ * Deep-merge a persisted/sanitized SFX payload onto a full default StoreConfig
+ * so saved colors, fonts, texts, templates, and elementStyles ALWAYS persist cleanly
+ * even when backend sanitizer strips domain/products/categories.
+ */
+function mergeSavedSfx(raw: Partial<StoreConfig>): StoreConfig {
+  const bizType: ActiveBusinessTypeId = raw.businessType === 'ecommerce' ? 'ecommerce' : 'fashion';
+  const base = createInitialStoreConfig(bizType);
+
+  const mergedSections = { ...base.sections };
+  if (raw.sections && typeof raw.sections === 'object') {
+    for (const id of DEFAULT_SECTION_ORDER) {
+      const inc = raw.sections[id];
+      if (inc && typeof inc === 'object') {
+        mergedSections[id] = {
+          ...base.sections[id],
+          ...inc,
+          texts: {
+            en: { ...base.sections[id].texts.en, ...(inc.texts?.en ?? {}) },
+            bn: { ...base.sections[id].texts.bn, ...(inc.texts?.bn ?? {}) },
+          },
+          image: inc.image || base.sections[id].image,
+        };
+      }
+    }
+  }
+
+  const validOrder = Array.isArray(raw.sectionOrder)
+    ? raw.sectionOrder.filter((id): id is SectionId => DEFAULT_SECTION_ORDER.includes(id as SectionId))
+    : [];
+  const sectionOrder: SectionId[] =
+    validOrder.length > 0
+      ? [...validOrder, ...DEFAULT_SECTION_ORDER.filter((id) => !validOrder.includes(id))]
+      : base.sectionOrder;
+
+  const mergedPages = { ...base.pages };
+  if (raw.pages && typeof raw.pages === 'object') {
+    for (const pid of Object.keys(base.pages) as PageId[]) {
+      const inc = raw.pages[pid];
+      if (inc && typeof inc === 'object') {
+        mergedPages[pid] = {
+          ...base.pages[pid],
+          ...inc,
+          content: {
+            en: { ...base.pages[pid].content.en, ...(inc.content?.en ?? {}) },
+            bn: { ...base.pages[pid].content.bn, ...(inc.content?.bn ?? {}) },
+          },
+        };
+      }
+    }
+  }
+
+  const rawBanners = Array.isArray(raw.banners) && raw.banners.length > 0 ? raw.banners : base.banners;
+  const banners = rawBanners.map((b, i) => {
+    const fb = base.banners[i % base.banners.length];
+    return {
+      ...fb,
+      ...b,
+      kicker: { ...fb.kicker, ...(b?.kicker ?? {}) },
+      title: { ...fb.title, ...(b?.title ?? {}) },
+      badge: { ...fb.badge, ...(b?.badge ?? {}) },
+      image: b?.image || fb.image,
+      gradient: b?.gradient || fb.gradient,
+    };
+  });
+
+  return {
+    ...base,
+    ...raw,
+    businessType: bizType,
+    storeLanguage: raw.storeLanguage === 'en' ? 'en' : 'bn',
+    theme: { ...base.theme, ...(raw.theme ?? {}) },
+    header: {
+      ...base.header,
+      ...(raw.header ?? {}),
+      logoText: { ...base.header.logoText, ...(raw.header?.logoText ?? {}) },
+      location: { ...base.header.location, ...(raw.header?.location ?? {}) },
+    },
+    footer: {
+      ...base.footer,
+      ...(raw.footer ?? {}),
+      tagline: { ...base.footer.tagline, ...(raw.footer?.tagline ?? {}) },
+      address: { ...base.footer.address, ...(raw.footer?.address ?? {}) },
+      copyright: { ...base.footer.copyright, ...(raw.footer?.copyright ?? {}) },
+    },
+    domain: { ...base.domain, ...(raw.domain ?? {}) },
+    sectionOrder,
+    sections: mergedSections,
+    banners,
+    testimonials: Array.isArray(raw.testimonials) && raw.testimonials.length > 0 ? raw.testimonials : base.testimonials,
+    whyChooseItems: Array.isArray(raw.whyChooseItems) && raw.whyChooseItems.length > 0 ? raw.whyChooseItems : base.whyChooseItems,
+    stats: Array.isArray(raw.stats) && raw.stats.length > 0 ? raw.stats : base.stats,
+    pages: mergedPages,
+    elementStyles: raw.elementStyles && typeof raw.elementStyles === 'object' ? raw.elementStyles : {},
+  };
+}
+
 export default function App() {
   const [savedDraft] = useState<StoreConfig | null>(() => readSavedDraft());
 
-  // First visit opens the 2-step wizard; returning vendors with a saved draft go straight to the editor
+  // First visit opens the 2-step wizard; returning vendors / Edit Store go straight to editor
   const [started, setStarted] = useState<boolean>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('wizard') === '1') return false;
@@ -88,11 +185,33 @@ export default function App() {
   const [publishedFeedback, setPublishedFeedback] = useState(false);
   const [showLaunchChecklist, setShowLaunchChecklist] = useState(true);
   const [ackMessage, setAckMessage] = useState<string | null>(null);
+  const [fullScreen, setFullScreen] = useState(false);
+  const [resetConfirm, setResetConfirm] = useState<{
+    kind: 'switch-type' | 'reset-design';
+    nextType?: ActiveBusinessTypeId;
+  } | null>(null);
+
   const [hostMeta, setHostMeta] = useState<{
     storeName: string;
     slug: string;
     platformDomain: string;
-  }>({ storeName: '', slug: '', platformDomain: 'scalenowbd.com' });
+    screen: 'wizard' | 'editor';
+    hasStore: boolean;
+    backLabel?: string;
+    storeUrl?: string;
+    pageStatus?: string;
+    allPages: Array<{ id: number; name: string; isRoot: boolean }>;
+    currentPageId?: number;
+    versionsCount: number;
+  }>({
+    storeName: '',
+    slug: '',
+    platformDomain: 'scalenowbd.com',
+    screen: 'wizard',
+    hasStore: false,
+    allPages: [],
+    versionsCount: 0,
+  });
 
   const storeConfig = history.present;
   const isBn = uiLanguage === 'bn';
@@ -102,11 +221,13 @@ export default function App() {
     slug: string;
     storeName: string;
     platformDomain: string;
+    themeColor: string;
   }>({
     products: [],
     slug: '',
     storeName: '',
     platformDomain: 'scalenowbd.com',
+    themeColor: '',
   });
   const configRef = useRef<StoreConfig>(storeConfig);
   configRef.current = storeConfig;
@@ -115,7 +236,8 @@ export default function App() {
   const applyHost = useCallback((cfg: StoreConfig, isFresh = false): StoreConfig => {
     const host = hostRef.current;
     let next = cfg;
-    if (host.products.length > 0) {
+    // Inside Scalenow Bd, inventory is ALWAYS the single source of truth (even when 0 products — never leak demo items).
+    if (isEmbedded || host.products.length > 0) {
       const mapped = mapHostProducts(host.products);
       next = { ...next, products: mapped.products, categories: mapped.categories };
     }
@@ -197,7 +319,7 @@ export default function App() {
     const name = (cfg.header.logoText.en || cfg.header.logoText.bn || host.storeName || '').trim();
     return {
       name,
-      slug: cfg.domain.subdomain || host.slug,
+      slug: host.slug || cfg.domain.subdomain,
       color: cfg.theme.primaryColor,
       template: 'noksha',
       sfx: stripForSave(cfg),
@@ -219,26 +341,53 @@ export default function App() {
       if (e.source !== window.parent) return;
       const msg = e.data;
       if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'scalenow:fullscreen') {
+        setFullScreen(Boolean(msg.value));
+        return;
+      }
       if (msg.type === 'scalenow:hydrate' && msg.payload) {
         const p = msg.payload as HydratePayload;
         setCsrf(p.csrf);
         const domain = p.platformDomain || 'scalenowbd.com';
+        const hostScreen = p.screen === 'editor' ? 'editor' : 'wizard';
+        const hasStore = Boolean(p.hasStore || p.slug);
+        setFullScreen(Boolean(p.fullScreen));
+
         hostRef.current = {
           products: Array.isArray(p.products) ? p.products : [],
           slug: p.slug || '',
           storeName: p.storeName || '',
           platformDomain: domain,
+          themeColor: p.themeColor || '',
         };
         setHostMeta({
           storeName: p.storeName || '',
           slug: p.slug || '',
           platformDomain: domain,
+          screen: hostScreen,
+          hasStore,
+          backLabel: p.backLabel,
+          storeUrl: p.storeUrl,
+          pageStatus: p.pageStatus,
+          allPages: Array.isArray(p.allPages) ? p.allPages : [],
+          currentPageId: p.currentPageId,
+          versionsCount: Number(p.versionsCount || 0),
         });
-        const saved = p.sfx ? deserializeStoreConfig(JSON.stringify(p.sfx)) : null;
-        if (saved) {
-          const merged = applyHost(saved);
+
+        const parsed = p.sfx ? deserializeStoreConfig(JSON.stringify(p.sfx)) : null;
+        if (parsed) {
+          const merged = applyHost(mergeSavedSfx(parsed), false);
           setHistory((prev) => (prev.past.length === 0 ? createHistory(merged) : prev));
           setUiLanguage(merged.storeLanguage);
+          setStarted(true);
+        } else if (hostScreen === 'editor' || hasStore) {
+          // Existing store without SFX yet: open editor directly with host branding (never bounce back to 4-option onboarding!)
+          const base = createInitialStoreConfig('fashion');
+          if (p.themeColor && /^#[0-9a-fA-F]{6}$/.test(p.themeColor)) {
+            base.theme.primaryColor = p.themeColor;
+          }
+          const merged = applyHost(base, true);
+          setHistory((prev) => (prev.past.length === 0 ? createHistory(merged) : prev));
           setStarted(true);
         }
       } else if (msg.type === 'scalenow:save-draft') {
@@ -291,7 +440,7 @@ export default function App() {
     };
     base.domain = {
       ...base.domain,
-      subdomain: payload.subdomain,
+      subdomain: hostRef.current.slug || payload.subdomain,
       baseDomain: hostRef.current.platformDomain || 'scalenowbd.com',
     };
 
@@ -302,7 +451,7 @@ export default function App() {
     };
     fresh.domain = {
       ...fresh.domain,
-      subdomain: payload.subdomain,
+      subdomain: hostRef.current.slug || payload.subdomain,
       baseDomain: hostRef.current.platformDomain || 'scalenowbd.com',
     };
 
@@ -315,7 +464,7 @@ export default function App() {
     setStarted(true);
   };
 
-  const handleResetBusinessType = (businessType: ActiveBusinessTypeId) => {
+  const applyBusinessTypeReset = (businessType: ActiveBusinessTypeId) => {
     const fresh = applyHost(createInitialStoreConfig(businessType), true);
     fresh.storeLanguage = uiLanguage;
     setHistory(createHistory(fresh));
@@ -325,6 +474,26 @@ export default function App() {
     setSelectedElement(null);
     setViewport('desktop');
     setStarted(true);
+  };
+
+  const requestSwitchBusinessType = (nextType?: ActiveBusinessTypeId) => {
+    if (hostMeta.hasStore) {
+      setResetConfirm({ kind: 'switch-type', nextType });
+      return;
+    }
+    if (nextType) {
+      applyBusinessTypeReset(nextType);
+    } else {
+      setStarted(false);
+    }
+  };
+
+  const requestResetStore = () => {
+    if (hostMeta.hasStore) {
+      setResetConfirm({ kind: 'reset-design', nextType: storeConfig.businessType });
+      return;
+    }
+    applyBusinessTypeReset(storeConfig.businessType);
   };
 
   const handleResumeDraft = () => {
@@ -361,7 +530,11 @@ export default function App() {
 
   const handlePublishChanges = () => {
     if (isEmbedded) {
-      doEmbeddedPublish();
+      if (hostMeta.screen === 'editor') {
+        emit('open-publish-modal');
+      } else {
+        doEmbeddedPublish();
+      }
       return;
     }
     const now = new Date().toISOString();
@@ -378,7 +551,9 @@ export default function App() {
     commitConfig((prev) => applyTemplateSwitch(prev, { sectionId, template: templateId }).config);
   };
 
+  // Auto-sync Left Sidebar tab whenever user clicks inside Preview canvas!
   const handleSelectSection = (sectionId: SectionId, shouldScroll = false) => {
+    setActiveLeftTab('homepage');
     setTarget({ kind: 'section', sectionId });
     setRightDrawerOpen(true);
     if (selectedElement && selectedElement.sectionId !== sectionId) {
@@ -402,17 +577,20 @@ export default function App() {
       setTarget({ kind: 'page', pageId });
       setRightDrawerOpen(true);
     } else {
+      setActiveLeftTab('homepage');
       setTarget({ kind: 'section', sectionId: 'intro' });
     }
   };
 
   const handleSelectElementFromPreview = (elTarget: SelectedElementTarget) => {
+    setActiveLeftTab('homepage');
     setSelectedElement(elTarget);
     setTarget({ kind: 'section', sectionId: elTarget.sectionId });
     setRightDrawerOpen(true);
   };
 
   const handleOpenAiForTarget = (elTarget: SelectedElementTarget) => {
+    setActiveLeftTab('homepage');
     setSelectedElement(elTarget);
     setTarget({ kind: 'section', sectionId: elTarget.sectionId });
     setRightDrawerOpen(true);
@@ -431,18 +609,30 @@ export default function App() {
         platformDomain={hostMeta.platformDomain}
         initialStoreName={hostMeta.storeName}
         initialSubdomain={hostMeta.slug}
+        isEmbedded={isEmbedded}
+        backLabel={hostMeta.backLabel}
+        onBack={isEmbedded ? () => emit('go-back') : undefined}
+        onConnectWebsite={isEmbedded ? () => emit('connect-website') : undefined}
+        fullScreen={fullScreen}
+        onToggleFullScreen={isEmbedded ? () => emit('toggle-fullscreen') : undefined}
       />
     );
   }
 
   const checklistLogoDone = Boolean(storeConfig.header.logoImage);
   const checklistDesignDone = history.past.length > 0;
-  const checklistLiveDone = Boolean(storeConfig.publishedAt);
+  const checklistLiveDone = Boolean(storeConfig.publishedAt || hostMeta.hasStore);
+  const storeAddress =
+    hostMeta.storeUrl?.replace(/^https?:\/\//, '') ||
+    (storeConfig.domain.subdomain
+      ? `${storeConfig.domain.subdomain}.${storeConfig.domain.baseDomain}`
+      : '');
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-100">
       <TopBar
         storeName={storeConfig.header.logoText[uiLanguage]}
+        storeAddress={storeAddress}
         businessType={storeConfig.businessType}
         canUndo={history.past.length > 0}
         canRedo={history.future.length > 0}
@@ -454,14 +644,32 @@ export default function App() {
         onVisitWebsite={() => setVisitModalOpen(true)}
         onSaveDraft={handleSaveDraft}
         draftSavedFeedback={draftSavedFeedback}
+        onPublish={handlePublishChanges}
+        publishedFeedback={publishedFeedback}
         uiLanguage={uiLanguage}
         onChangeLanguage={handleChangeLanguage}
-        onSwitchBusinessType={() => setStarted(false)}
-        onResetStore={() => handleResetBusinessType(storeConfig.businessType)}
+        onSwitchBusinessType={() => requestSwitchBusinessType()}
+        onResetStore={requestResetStore}
+        isEmbedded={isEmbedded}
+        hostScreen={hostMeta.screen}
+        hasStore={hostMeta.hasStore}
+        backLabel={hostMeta.backLabel}
+        onBack={() => emit('go-back')}
+        onConnectWebsite={() => emit('connect-website')}
+        fullScreen={fullScreen}
+        onToggleFullScreen={() => emit('toggle-fullscreen')}
+        allPages={hostMeta.allPages}
+        currentPageId={hostMeta.currentPageId}
+        onSwitchPage={(id) => emit('switch-page', { pageId: id })}
+        onNewPage={() => emit('open-new-page')}
+        versionsCount={hostMeta.versionsCount}
+        onOpenVersions={() => emit('open-versions')}
+        pageStatus={hostMeta.pageStatus}
+        onPausePage={() => emit('pause-page')}
       />
 
       <div className="flex-1 flex overflow-hidden min-h-0">
-        {/* 4-Tab Left Workspace Panel (Design open by default) */}
+        {/* 4-Tab Left Workspace Panel (Design open by default, auto-syncs on preview click) */}
         <LeftSidebar
           config={storeConfig}
           activeTab={activeLeftTab}
@@ -492,13 +700,16 @@ export default function App() {
           onPublishChanges={handlePublishChanges}
           publishedFeedback={publishedFeedback}
           onVisitWebsite={() => setVisitModalOpen(true)}
-          onRestartWizard={() => setStarted(false)}
+          onRestartWizard={() => requestSwitchBusinessType()}
+          onSwitchBusinessTypeDirect={(type) => requestSwitchBusinessType(type)}
+          onConnectWebsite={isEmbedded ? () => emit('connect-website') : undefined}
+          hasStore={hostMeta.hasStore}
           uiLanguage={uiLanguage}
         />
 
         {/* Center Live Storefront Preview + Optional Quick Launch Checklist */}
         <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          {showLaunchChecklist && (
+          {showLaunchChecklist && !hostMeta.hasStore && (
             <div
               data-testid="launch-checklist-bar"
               className="bg-white/95 backdrop-blur border-b border-slate-200/90 px-4 py-2 flex items-center justify-between gap-3 shrink-0"
@@ -583,6 +794,7 @@ export default function App() {
               onOpenAiForTarget={handleOpenAiForTarget}
               onSelectPage={handleSelectPageFromPreview}
               onClickHeader={() => {
+                setActiveLeftTab('design');
                 setSelectedElement(null);
                 setTarget({ kind: 'global' });
                 setRightDrawerOpen(true);
@@ -636,6 +848,71 @@ export default function App() {
           uiLanguage={uiLanguage}
           onClose={() => setVisitModalOpen(false)}
         />
+      )}
+
+      {/* Warning modal before resetting an already-published store's design / business type */}
+      {resetConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[100] bg-slate-950/55 flex items-center justify-center p-4"
+          onClick={() => setResetConfirm(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-rose-700 font-bold text-sm">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  {isBn ? 'বর্তমান স্টোর রিসেট করবেন?' : 'Reset existing store design?'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetConfirm(null)}
+                className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2.5 text-xs text-slate-600 leading-relaxed">
+              <p>
+                {isBn
+                  ? 'আপনার স্টোর ইতিমধ্যে তৈরি করা আছে। বিজনেস টাইপ বদলালে বা রিসেট করলে আপনার বর্তমান রঙ, লেখা এবং কাস্টম ডিজাইন মুছে নতুন টেমপ্লেট বসে যাবে।'
+                  : 'Your store is already set up. Switching business type or resetting will replace your saved colors, copy, and section styles with a fresh template.'}
+              </p>
+              <p className="font-semibold text-slate-800">
+                {isBn
+                  ? 'আপনার ইনভেন্টরির প্রোডাক্ট ও অর্ডার অক্ষত থাকবে।'
+                  : 'Your inventory products and orders will remain safe.'}
+              </p>
+            </div>
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResetConfirm(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                {isBn ? 'বাতিল করুন' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetType =
+                    resetConfirm.nextType ??
+                    (storeConfig.businessType === 'fashion' ? 'ecommerce' : 'fashion');
+                  setResetConfirm(null);
+                  applyBusinessTypeReset(targetType);
+                }}
+                className="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700"
+              >
+                {isBn ? 'হ্যাঁ, রিসেট করে বদলান' : 'Yes, Reset & Switch'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

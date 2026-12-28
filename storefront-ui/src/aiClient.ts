@@ -1,4 +1,4 @@
-﻿import { applyAiToolCalls } from './utils/storeConfigEngine';
+import { applyAiToolCalls } from './utils/storeConfigEngine';
 import { getCsrf } from './bridge';
 import type { AiAppliedChange, AiToolCall, SelectedElementTarget, StoreConfig } from './types/store';
 
