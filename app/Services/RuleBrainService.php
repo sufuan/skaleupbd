@@ -33,14 +33,14 @@ class RuleBrainService
         // real "Dam koto" comment produced no draft at all). 'koto'
         // already carries dam/price koto and koto taka; daam/damta/
         // mulyo/koto kore cover the spellings without it.
-        'price' => ['দাম', 'price', 'কত', 'koto', 'dam koto', 'price koto', 'দামটা', 'dam ki', 'dam bolen', 'dam janaben', 'dam ta', 'damta', 'daam', 'koto taka', 'koto kore', 'koto porbe', 'mulyo', 'কত টাকা', 'মূল্য', 'রেট'],
+        'price' => ['দাম', 'price', 'কত', 'koto', 'dam koto', 'price koto', 'দামটা', 'dam ki', 'dam bolen', 'dam janaben', 'dam ta', 'damta', 'daam', 'koto taka', 'koto kore', 'koto porbe', 'mulyo', 'কত টাকা', 'মূল্য', 'রেট', 'ফি কত'],
         'delivery' => ['delivery', 'ডেলিভারি', 'চার্জ', 'charge', 'shipping', 'পাঠাতে কত'],
         'stock' => ['স্টক', 'stock', 'আছে কি', 'available', 'ache ki', 'আছেনি'],
-        'greeting' => ['আসসালামু', 'salam', 'hello', 'hi', 'হ্যালো', 'আদাব'],
+        'greeting' => ['আসসালামু', 'salam', 'hello', 'hi', 'হ্যালো', 'আদাব', 'আরও তথ্য', 'পরামর্শ চাই', 'নির্দেশনা চাই'],
         'bargain' => ['কমান', 'কমাতে', 'কম হবে', 'কম রাখেন', 'dam kom', 'less hobe', 'kom hobe', 'ektu kom', 'komano', 'শেষ দাম', 'কম দাম', 'কমে দেন', 'দিলে নিব', 'টাকায় দিলে', 'discount hobe', 'discount হবে', 'ডিসকাউন্ট হবে'],
         'spam' => ['follower', 'ফলোয়ার', 'সস্তায় follower', 'cheap follower', 'like কিনুন', 'free money', 'click here', 'click link', 'scam', 'earn money', 'make money', 'casino', 'ক্যাসিনো', 'betting', 'বাজি', 'ফ্রি টাকা', 'টাকা ইনকাম', 'লিংকে ক্লিক', 'crypto', 'double investment', 'lottery', 'লটারি'],
         'angry' => ['পাইনি', 'পাই নাই', 'রেগে', 'complain', 'অভিযোগ', 'দুই দিন হলো', 'এখনো আসেনি', 'প্রতারক', 'প্রতারণা', 'টাকা মেরে', 'ভুয়া', 'মামলা', 'পুলিশ', 'কোর্ট', 'ভোক্তা অধিকার', 'ঠকিয়ে'],
-        'order_intent' => ['order confirm', 'অর্ডার কনফার্ম', 'কনফার্ম', 'confirm korlam', 'confirm korun', 'confirm koren', 'confirm korchi', 'নিতে চাই', 'order korte chai', 'অর্ডার করতে চাই', 'কনফার্ম করেন', 'কনফার্ম করুন', 'কনফার্ম করে দেন', 'অর্ডার করলাম', 'অর্ডার দিলাম'],
+        'order_intent' => ['order confirm', 'অর্ডার কনফার্ম', 'কনফার্ম', 'confirm korlam', 'confirm korun', 'confirm koren', 'confirm korchi', 'নিতে চাই', 'order korte chai', 'অর্ডার করতে চাই', 'কনফার্ম করেন', 'কনফার্ম করুন', 'কনফার্ম করে দেন', 'অর্ডার করলাম', 'অর্ডার দিলাম', 'কিভাবে বুকিং', 'বুকিং করতে', 'কিভাবে অর্ডার', 'কিভাবে নিব', 'নিব কিভাবে', 'অর্ডার করব কিভাবে', 'how to order', 'how to book'],
         // Fine-grained intents (Master Library): each exists because the
         // coarse intents above would otherwise swallow the case — a
         // delivery-charge negotiation contains the delivery AND bargain
@@ -1573,11 +1573,17 @@ class RuleBrainService
 
         if ($productDependent && $this->productFor($biz, $text, null) === null && ! $this->namesUnstockedItem($biz, $text)) {
             // Bare question ("দাম কত?") with nothing fresh in
-            // focus: the message names nothing at all, so the reply
-            // lists what the shop sells and asks (batch 8).
+            // focus: prefer real sellable products (priced / in-stock) over
+            // zero-price, zero-stock placeholder entries so a shop with 1 real
+            // product doesn't ask a confusing clarify question against an empty item.
             $all = Product::where('business_id', $biz)->orderBy('id')->get();
-            if ($all->count() >= 2) {
-                return ['type' => 'category_multi', 'product' => null, 'candidates' => $all->take(5)->all()];
+            $sellable = $all->filter(fn (Product $p) => (float) $p->effectivePrice() > 0 && $p->available() > 0)->values();
+            if ($sellable->count() === 1) {
+                return ['type' => 'scored', 'product' => $sellable->first(), 'candidates' => null];
+            }
+            $pool = $sellable->count() >= 2 ? $sellable : $all;
+            if ($pool->count() >= 2) {
+                return ['type' => 'category_multi', 'product' => null, 'candidates' => $pool->take(5)->all()];
             }
         }
 
@@ -5225,13 +5231,19 @@ class RuleBrainService
         $unmatchedItem = $this->unmatchedItemRequest($biz, $text, $conversation);
 
         if ($rule && ($rule->match_text === 'spam' || $rule->action === 'hide')) {
-            // Ignored, but never silently lost: the message is marked and
-            // the ignore is on the record, so staff can review and undo it.
-            $incoming->meta = array_merge((array) ($incoming->meta ?? []), ['spam' => true]);
-            $incoming->save();
-            $this->log($biz, 'spam_ignored', $conversation->customer_name . ' — ' . mb_substr($text, 0, 60), $rule, $conversation);
+            // Never drop a real customer sending their BD phone number or delivery
+            // address as spam when Stage-2 LLM misclassified it without any spam keyword!
+            if ($intent !== 'spam' && $this->carriesDetails($text)) {
+                $rule = null;
+            } else {
+                // Ignored, but never silently lost: the message is marked and
+                // the ignore is on the record, so staff can review and undo it.
+                $incoming->meta = array_merge((array) ($incoming->meta ?? []), ['spam' => true]);
+                $incoming->save();
+                $this->log($biz, 'spam_ignored', $conversation->customer_name . ' — ' . mb_substr($text, 0, 60), $rule, $conversation);
 
-            return null;
+                return null;
+            }
         }
 
         $handoverAck = false;
@@ -5655,19 +5667,42 @@ class RuleBrainService
             }
         } elseif ($rule && $rule->match_text === 'order_intent') {
             if (!$product) {
-                $conversation->needs_human = true;
-                $conversation->save();
-                $this->log($biz, 'unanswered', $conversation->customer_name . ' — order message with no product in focus', $rule, $conversation);
+                $sellable = Product::where('business_id', $biz)->orderBy('id')->get()
+                    ->filter(fn (Product $p) => (float) $p->effectivePrice() > 0 && $p->available() > 0)
+                    ->values();
+                if ($sellable->count() === 1) {
+                    $product = $sellable->first();
+                    $conversation->product_id = $product->id;
+                    $conversation->focus_at = now();
+                    $conversation->save();
+                } elseif ($sellable->count() >= 2) {
+                    $names = $sellable->take(5)->map(fn (Product $p) => $p->name.' (৳'.number_format((float) $p->effectivePrice(), 0).')')->implode(', ');
+                    $slottedBody = $this->honorificPrefix($biz, $conversation->customer_name)
+                        . 'অর্ডার করতে কোন পণ্যটি নিতে চান বলুন? আমাদের পণ্য: ' . $names . '। পণ্যের নাম, আপনার নাম, মোবাইল নম্বর ও ঠিকানা দিলেই অর্ডার কনফার্ম হয়ে যাবে।';
+                    $kind = 'product_clarify';
+                    $meta = ['clarify' => true, 'candidates' => $sellable->take(5)->pluck('id')->map(fn ($id) => (int) $id)->all()];
+                    $state = (array) ($conversation->state_data ?? []);
+                    $state['product_clarify'] = ['product_ids' => $meta['candidates'], 'intent' => 'order_intent'];
+                    $conversation->state_data = $state;
+                    $conversation->save();
+                    $this->log($biz, 'product_clarify', $conversation->customer_name . ' — order intent without product, listed catalog: ' . $names, $rule, $conversation);
+                } else {
+                    $conversation->needs_human = true;
+                    $conversation->save();
+                    $this->log($biz, 'unanswered', $conversation->customer_name . ' — order message with no product in focus', $rule, $conversation);
 
-                return null;
+                    return null;
+                }
             }
-            $o = $this->orderTaking($conversation, $product, $variant, $biz, $agreedNow);
-            $slottedBody = $o['slottedBody'];
-            $kind = $o['kind'];
-            $meta = $o['meta'];
-            $body = $o['body'];
-            if (isset($o['meta']['offer'])) {
-                $slotValues = ['offer' => $o['meta']['offer']];
+            if ($kind !== 'product_clarify') {
+                $o = $this->orderTaking($conversation, $product, $variant, $biz, $agreedNow);
+                $slottedBody = $o['slottedBody'];
+                $kind = $o['kind'];
+                $meta = $o['meta'];
+                $body = $o['body'];
+                if (isset($o['meta']['offer'])) {
+                    $slotValues = ['offer' => $o['meta']['offer']];
+                }
             }
         } elseif ($unmatchedItem && $intent !== 'order_status'
             && ($rule === null || in_array($rule->match_text, ['price', 'stock'], true))) {
@@ -5888,11 +5923,41 @@ class RuleBrainService
                 $slottedBody = (string) $knowledge->body;
                 $meta = ['knowledge_id' => $knowledge->id];
             } elseif (!$product) {
-                $conversation->needs_human = true;
-                $conversation->save();
-                $this->log($biz, 'unanswered', $conversation->customer_name . ' — no rule matched and no product in focus', null, $conversation);
+                // If customer sent phone/address details or a general TikTok/DM inquiry
+                // and the shop has active sellable products, draft a helpful catalog/order reply
+                // instead of dropping the thread as unanswered with a Needs Human alarm.
+                $sellable = Product::where('business_id', $biz)->orderBy('id')->get()
+                    ->filter(fn (Product $p) => (float) $p->effectivePrice() > 0 && $p->available() > 0)
+                    ->values();
+                if ($this->carriesDetails($text) && $sellable->count() === 1) {
+                    $product = $sellable->first();
+                    $conversation->product_id = $product->id;
+                    $conversation->focus_at = now();
+                    $conversation->save();
+                    $o = $this->orderTaking($conversation, $product, null, $biz, null);
+                    $slottedBody = $o['slottedBody'];
+                    $kind = $o['kind'];
+                    $meta = $o['meta'];
+                    $body = $o['body'];
+                    if (isset($o['meta']['offer'])) {
+                        $slotValues = ['offer' => $o['meta']['offer']];
+                    }
+                } elseif (strtolower((string) $conversation->channel) === 'tiktok' && $sellable->isNotEmpty()) {
+                    $itemsText = $sellable->take(5)
+                        ->map(fn (Product $p) => $p->name.' — ৳'.number_format((float) $p->effectivePrice(), 0))
+                        ->implode(', ');
+                    $slottedBody = $this->honorificPrefix($biz, $conversation->customer_name)
+                        . 'ধন্যবাদ মেসেজ করার জন্য! আমাদের কাছে বর্তমানে আছে: ' . $itemsText . '। '
+                        . 'কোন পণ্যটি দেখতে বা অর্ডার করতে চান জানাবেন — অর্ডারের জন্য আপনার নাম, মোবাইল নম্বর ও ঠিকানা পাঠালেই হবে।';
+                    $kind = 'product_clarify';
+                    $meta = ['no_rule' => true, 'catalog_helper' => true, 'candidates' => $sellable->take(5)->pluck('id')->map(fn ($id) => (int) $id)->all()];
+                } else {
+                    $conversation->needs_human = true;
+                    $conversation->save();
+                    $this->log($biz, 'unanswered', $conversation->customer_name . ' — no rule matched and no product in focus', null, $conversation);
 
-                return null;
+                    return null;
+                }
             } else {
                 // Draft from the product description; a human always checks
                 // a no-rule draft before it goes out — batch 10 makes that

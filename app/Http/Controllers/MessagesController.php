@@ -500,7 +500,16 @@ class MessagesController extends Controller
                 'phone' => $c->customer_phone, 'customer_phone' => $c->customer_phone,
                 'product_name' => $lp?->name, 'product_sku' => $lp?->sku,
                 'order_taken' => ! empty(($c->state_data ?? [])['last_order_id']) || ($phone !== '' && isset($chatPhones[$phone])),
-                'snippet' => $last ? \App\Services\InboxQueryService::safeSnippet($last->body, 56) : '',
+                'snippet' => $last
+                    ? (\App\Services\InboxQueryService::safeSnippet($last->body, 56) ?: match (strtolower((string) ($last->attachment_type ?? ''))) {
+                        'image' => '[Photo]',
+                        'document', 'file' => '[Document] '.((string) (($last->attachment_meta ?? [])['name'] ?? '')),
+                        'link' => '[Link] '.((string) (($last->attachment_meta ?? [])['url'] ?? '')),
+                        'audio', 'voice' => '[Voice message]',
+                        'video' => '[Video]',
+                        default => '',
+                    })
+                    : '',
                 'time' => $c->last_message_at?->diffForHumans(null, true) ?? '',
                 'last_message_ts' => $c->last_message_at?->timestamp ?? 0,
                 'last_message_id' => $last ? (int) $last->id : 0,
@@ -746,11 +755,73 @@ class MessagesController extends Controller
     public function reply(Request $request, Conversation $conversation): RedirectResponse
     {
         $this->authorizeConv($request, $conversation);
-        $data = $request->validate(['body' => ['required', 'string', 'max:4000']]);
+        $data = $request->validate([
+            'body' => ['nullable', 'string', 'max:4000'],
+            'attachment' => ['nullable', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,gif,pdf,doc,docx,xls,xlsx,txt'],
+            'link_url' => ['nullable', 'url:http,https', 'max:1000'],
+            'link_title' => ['nullable', 'string', 'max:160'],
+        ]);
+
+        $body = trim((string) ($data['body'] ?? ''));
+        $linkUrl = trim((string) ($data['link_url'] ?? ''));
+        $linkTitle = trim((string) ($data['link_title'] ?? ''));
+        $file = $request->file('attachment');
+
+        if ($body === '' && ! $file && $linkUrl === '') {
+            return back()->withErrors(['body' => __('Please type a message, attach a photo/document, or add a link.')]);
+        }
+
+        $attachmentType = null;
+        $attachmentPath = null;
+        $attachmentMeta = null;
+
+        if ($file) {
+            $ext = strtolower((string) ($file->getClientOriginalExtension() ?: $file->extension() ?: 'bin'));
+            $isImage = in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true);
+            $dir = 'chat-attachments/'.$conversation->business_id.'/'.now()->format('Y-m');
+            $filename = \Illuminate\Support\Str::uuid()->toString().'.'.$ext;
+            $storedPath = $file->storeAs($dir, $filename, 'public');
+            $publicUrl = url('/storage/'.ltrim((string) $storedPath, '/'));
+
+            $attachmentType = $isImage ? 'image' : 'document';
+            $attachmentPath = $storedPath;
+            $attachmentMeta = array_filter([
+                'url' => $publicUrl,
+                'name' => mb_substr((string) $file->getClientOriginalName(), 0, 180),
+                'mime' => (string) ($file->getMimeType() ?: $file->getClientMimeType() ?: ''),
+                'size' => (int) ($file->getSize() ?: 0),
+                'ext' => $ext,
+                'link_url' => $linkUrl !== '' ? $linkUrl : null,
+                'link_title' => $linkTitle !== '' ? $linkTitle : null,
+            ], fn ($v) => $v !== null && $v !== '');
+        } elseif ($linkUrl !== '') {
+            $attachmentType = 'link';
+            $attachmentMeta = array_filter([
+                'url' => $linkUrl,
+                'title' => $linkTitle !== '' ? $linkTitle : $linkUrl,
+            ]);
+        }
+
+        // Always include the link URL in the outgoing message body so customers on EVERY channel
+        // (TikTok, Messenger, Instagram, WhatsApp) receive a clickable link.
+        if ($linkUrl !== '' && ! str_contains($body, $linkUrl)) {
+            $linkLine = $linkTitle !== '' && $linkTitle !== $linkUrl
+                ? "{$linkTitle}\n{$linkUrl}"
+                : $linkUrl;
+            $body = $body !== '' ? "{$body}\n{$linkLine}" : $linkLine;
+        }
+
         $msg = ChatMessage::create([
-            'business_id' => $conversation->business_id, 'conversation_id' => $conversation->id,
-            'direction' => 'out', 'sender' => 'staff', 'body' => $data['body'], 'status' => 'sent',
+            'business_id' => $conversation->business_id,
+            'conversation_id' => $conversation->id,
+            'direction' => 'out',
+            'sender' => 'staff',
+            'body' => $body,
+            'status' => 'sent',
             'user_id' => $request->user()?->id,
+            'attachment_type' => $attachmentType,
+            'attachment_path' => $attachmentPath,
+            'attachment_meta' => $attachmentMeta,
         ]);
         [$sentOk, $sendErr] = $this->dispatchOutboundMessage($conversation, $msg, true);
         $conversation->last_message_at = now();
@@ -1042,11 +1113,24 @@ class MessagesController extends Controller
             // created - the approver sees why and edits first.
             return back()->with('error', $message->meta['hold_reason'] ?? __('This reply was held because its figures no longer match the live price or stock. Edit the reply, then approve again.'));
         }
-        // The dispatch result is surfaced exactly like the staff-reply
-        // path below handles it (Hunt Y2-17): a send Meta refused is
-        // flashed as failed and stays marked failed in the thread via
-        // meta.send_status - never reported as a clean send.
-        [$sentOk, $sendErr] = app(\App\Services\MetaGraphService::class)->dispatch($message);
+        // Dispatch through the unified 4-channel outbound router (handles TikTok v1,
+        // WhatsApp Cloud API, Zernio Messenger/IG, and direct Meta Graph API).
+        $conv = $message->conversation ?? Conversation::find($message->conversation_id);
+        [$sentOk, $sendErr] = $conv
+            ? $this->dispatchOutboundMessage($conv, $message, true)
+            : app(\App\Services\MetaGraphService::class)->dispatch($message);
+
+        if ($conv) {
+            $conv->last_message_at = now();
+            if (\App\Services\Ai\SchemaGuard::hasColumn('conversations', 'last_outbound_at')) {
+                $conv->last_outbound_at = now();
+            }
+            $conv->unread_count = 0;
+            if ($sentOk) {
+                $conv->needs_human = false;
+            }
+            $conv->save();
+        }
 
         if ($kind === 'order_summary') {
             $c = $message->conversation;

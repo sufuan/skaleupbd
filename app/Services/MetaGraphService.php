@@ -223,11 +223,45 @@ class MetaGraphService
             return $waSender->sendForConversation($conv, $msg);
         }
 
+        if (strtolower((string) $conv->channel) === 'tiktok') {
+            $isHuman = ($msg->sender === 'staff');
+            (new \App\Jobs\Ai\SendZernioMessageJob((int) $msg->id, $isHuman))
+                ->handle(app(\App\Services\Zernio\ZernioClient::class), app(\App\Services\Zernio\WindowGuard::class));
+            $msg->refresh();
+            $ok = $msg->delivery_status === 'sent';
+
+            return [$ok, $ok ? null : (string) (($msg->meta ?? [])['send_error'] ?? 'TikTok send failed')];
+        }
+
         $zernio = app(ZernioService::class);
         if ($zConn = $zernio->connectionForConversation($conv)) {
             return $zernio->dispatch($msg, $zConn);
         }
-        [$ok, $error, $sentId, $detail] = $this->sendText($conv, (string) $msg->body);
+
+        $attType = strtolower((string) ($msg->attachment_type ?? ''));
+        $attMeta = (array) ($msg->attachment_meta ?? []);
+        $attUrl = trim((string) ($attMeta['url'] ?? ''));
+        if ($attUrl === '' && ! empty($msg->attachment_path)) {
+            $attUrl = url('/storage/'.ltrim((string) $msg->attachment_path, '/'));
+        }
+        $attName = trim((string) ($attMeta['name'] ?? $attMeta['title'] ?? ''));
+        $textBody = trim((string) $msg->body);
+
+        $sentId = null;
+        $detail = null;
+        if ($attType === 'image' && $attUrl !== '') {
+            [$ok, $error] = $this->sendImage($conv, $attUrl);
+            if ($ok && $textBody !== '') {
+                [$ok, $error, $sentId, $detail] = $this->sendText($conv, $textBody);
+            }
+        } elseif (in_array($attType, ['document', 'file'], true) && $attUrl !== '') {
+            [$ok, $error] = $this->sendDocument($conv, $attUrl, $attName ?: 'document');
+            if ($ok && $textBody !== '') {
+                [$ok, $error, $sentId, $detail] = $this->sendText($conv, $textBody);
+            }
+        } else {
+            [$ok, $error, $sentId, $detail] = $this->sendText($conv, (string) $msg->body);
+        }
         $meta = (array) ($msg->meta ?? []);
         $meta['send_status'] = $ok ? 'delivered_to_meta' : 'failed';
         if ($error) {
@@ -660,6 +694,43 @@ class MetaGraphService
                     'recipient' => ['id' => $conv->external_id],
                     'messaging_type' => 'RESPONSE',
                     'message' => ['attachment' => ['type' => 'image', 'payload' => ['url' => $url, 'is_reusable' => true]]],
+                ]);
+            }
+
+            if ($res->successful()) {
+                return [true, null];
+            }
+            $detail = $this->graphError($res);
+            $this->noteConnectionFailure($conn, $detail['code'], $detail['message']);
+
+            return [false, $detail['message']];
+        } catch (\Throwable $e) {
+            return [false, $e->getMessage()];
+        }
+    }
+
+    /** Send a document (PDF/DOC/etc.) by public URL. Returns [ok, error]. */
+    public function sendDocument(Conversation $conv, string $url, string $filename = 'document'): array
+    {
+        [$cfg, $conn] = $this->resolveForConversation($conv);
+        if (empty($cfg['token']) || empty($cfg['account_id']) || ! $conv->external_id) {
+            return [false, self::NOT_CONNECTED];
+        }
+        try {
+            if ($conv->channel === 'whatsapp') {
+                $to = preg_replace('/\D+/', '', (string) ($conv->external_id ?: $conv->customer_phone));
+                $res = Http::timeout(12)->withToken($cfg['token'])->post(self::API . "/{$cfg['account_id']}/messages", [
+                    'messaging_product' => 'whatsapp',
+                    'recipient_type' => 'individual',
+                    'to' => $to,
+                    'type' => 'document',
+                    'document' => ['link' => $url, 'filename' => $filename],
+                ]);
+            } else {
+                $res = Http::timeout(12)->post(self::API . "/{$cfg['account_id']}/messages?access_token=" . urlencode($cfg['token']), [
+                    'recipient' => ['id' => $conv->external_id],
+                    'messaging_type' => 'RESPONSE',
+                    'message' => ['attachment' => ['type' => 'file', 'payload' => ['url' => $url, 'is_reusable' => true]]],
                 ]);
             }
 

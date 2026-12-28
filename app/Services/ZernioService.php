@@ -167,7 +167,26 @@ class ZernioService
         }
         $state = (array) ($conv->state_data ?? []);
         $conversationId = (string) ($state['zernio_conversation_id'] ?? '');
-        $body = ['accountId' => (string) $conn->external_id, 'message' => (string) $msg->body];
+        $textBody = trim((string) $msg->body);
+        $attType = strtolower((string) ($msg->attachment_type ?? ''));
+        $attMeta = (array) ($msg->attachment_meta ?? []);
+        $attUrl = trim((string) ($attMeta['url'] ?? ''));
+        if ($attUrl === '' && ! empty($msg->attachment_path)) {
+            $attUrl = url('/storage/'.ltrim((string) $msg->attachment_path, '/'));
+        }
+        $attName = trim((string) ($attMeta['name'] ?? $attMeta['title'] ?? ''));
+
+        $body = ['accountId' => (string) $conn->external_id];
+        if ($textBody !== '') {
+            $body['message'] = $textBody;
+        }
+        if ($attUrl !== '' && in_array($attType, ['image', 'document', 'file'], true)) {
+            $body['attachmentUrl'] = $attUrl;
+            $body['attachmentType'] = $attType === 'image' ? 'image' : 'file';
+        }
+        if (! isset($body['message']) && ! isset($body['attachmentUrl'])) {
+            $body['message'] = (string) $msg->body;
+        }
         if ($conversationId !== '') {
             $body['conversationId'] = $conversationId;
         } elseif ((string) $conv->external_id !== '') {
@@ -188,6 +207,16 @@ class ZernioService
             $res = Http::timeout(12)->withToken($key)
                 ->withHeaders(['Idempotency-Key' => $idempotency])
                 ->post(self::API . '/messages', $body);
+            // Graceful fallback when platform rejects raw file attachment: send clickable document URL
+            if (! $res->successful() && $attUrl !== '' && in_array($attType, ['document', 'file'], true)) {
+                unset($body['attachmentUrl'], $body['attachmentType']);
+                $label = $attName !== '' ? $attName : 'Document';
+                $docLine = "📎 {$label}\n{$attUrl}";
+                $body['message'] = $textBody !== '' ? (str_contains($textBody, $attUrl) ? $textBody : "{$textBody}\n\n{$docLine}") : $docLine;
+                $res = Http::timeout(12)->withToken($key)
+                    ->withHeaders(['Idempotency-Key' => $idempotency . '-link'])
+                    ->post(self::API . '/messages', $body);
+            }
         } catch (\Throwable $e) {
             return $fail($e->getMessage());
         }
@@ -198,7 +227,17 @@ class ZernioService
         $meta['transport'] = 'zernio';
         unset($meta['send_error']);
         $msg->meta = $meta;
-        $sentId = (string) ($res->json('messageId') ?? $res->json('id') ?? $res->json('data.messageId') ?? '');
+        if (\App\Services\Ai\SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+            $msg->delivery_status = 'sent';
+        }
+        $sentId = (string) (
+            $res->json('messageId')
+            ?? $res->json('id')
+            ?? $res->json('message.id')
+            ?? $res->json('data.messageId')
+            ?? $res->json('data.id')
+            ?? ''
+        );
         if ($sentId !== '') {
             $msg->external_id = $sentId;
         }

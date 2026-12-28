@@ -129,6 +129,14 @@ class SendZernioMessageJob implements ShouldQueue
         $eventId = (string) ($state['zernio_last_event_id'] ?? '');
         $idempotencyKey = ($eventId !== '' ? substr($eventId, 0, 180) : 'scalenow-ai').'-'.$msg->id;
 
+        $attType = strtolower((string) ($msg->attachment_type ?? ''));
+        $attMeta = (array) ($msg->attachment_meta ?? []);
+        $attUrl = trim((string) ($attMeta['url'] ?? ''));
+        if ($attUrl === '' && ! empty($msg->attachment_path)) {
+            $attUrl = url('/storage/'.ltrim((string) $msg->attachment_path, '/'));
+        }
+        $attName = trim((string) ($attMeta['name'] ?? $attMeta['title'] ?? ''));
+
         if ($isTikTok) {
             if ($zernioConvId === '') {
                 $this->markFailed($msg, 'No conversation id on this TikTok thread yet', $conv, true, 'missing_conversation_id');
@@ -136,14 +144,38 @@ class SendZernioMessageJob implements ShouldQueue
                 return;
             }
             $metaIn = (array) ($msg->meta ?? []);
-            $imgUrl = ! empty($metaIn['tiktok_image_url']) ? (string) $metaIn['tiktok_image_url'] : null;
-            $textBody = $imgUrl !== null ? null : (string) $msg->body;
-            $res = $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, $textBody, $imgUrl, $idempotencyKey);
+            $imgUrl = ! empty($metaIn['tiktok_image_url'])
+                ? (string) $metaIn['tiktok_image_url']
+                : ($attType === 'image' && $attUrl !== '' ? $attUrl : null);
+            $textBody = trim((string) $msg->body);
+
+            if ($imgUrl !== null) {
+                // TikTok forbids text+image in one request: send image first, then caption text if present.
+                $res = $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, null, $imgUrl, $idempotencyKey.'-img');
+                if ($res['ok'] && $textBody !== '') {
+                    $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, $textBody, null, $idempotencyKey.'-txt');
+                }
+            } elseif ($attType === 'document' && $attUrl !== '') {
+                // TikTok DM API does not accept raw PDF/DOC uploads; deliver clean clickable document link.
+                $label = $attName !== '' ? $attName : 'Document';
+                $docLine = "📎 {$label}\n{$attUrl}";
+                $combined = $textBody !== '' ? (str_contains($textBody, $attUrl) ? $textBody : "{$textBody}\n\n{$docLine}") : $docLine;
+                $res = $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, $combined, null, $idempotencyKey);
+            } else {
+                $res = $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, $textBody, null, $idempotencyKey);
+            }
         } else {
+            $textBody = trim((string) $msg->body);
             $body = [
                 'accountId' => (string) $conn->external_id,
-                'message' => (string) $msg->body,
             ];
+            if ($textBody !== '') {
+                $body['message'] = $textBody;
+            }
+            if ($attUrl !== '' && in_array($attType, ['image', 'document', 'file'], true)) {
+                $body['attachmentUrl'] = $attUrl;
+                $body['attachmentType'] = $attType === 'image' ? 'image' : 'file';
+            }
             if ($zernioConvId !== '') {
                 $body['conversationId'] = $zernioConvId;
             } elseif ((string) $conv->external_id !== '') {
@@ -159,6 +191,14 @@ class SendZernioMessageJob implements ShouldQueue
             }
 
             $res = $client->sendMessage($body, $idempotencyKey);
+            // Graceful fallback if Zernio/platform rejects raw file attachment: send clickable document link.
+            if (! $res['ok'] && ! $res['retryable'] && $attUrl !== '' && in_array($attType, ['document', 'file'], true)) {
+                unset($body['attachmentUrl'], $body['attachmentType']);
+                $label = $attName !== '' ? $attName : 'Document';
+                $docLine = "📎 {$label}\n{$attUrl}";
+                $body['message'] = $textBody !== '' ? (str_contains($textBody, $attUrl) ? $textBody : "{$textBody}\n\n{$docLine}") : $docLine;
+                $res = $client->sendMessage($body, $idempotencyKey.'-link');
+            }
         }
 
         if ($res['ok']) {
@@ -167,7 +207,15 @@ class SendZernioMessageJob implements ShouldQueue
             unset($meta['send_error']);
             $msg->meta = $meta;
             $msg->delivery_status = 'sent';
-            $sentId = (string) ($res['data']['messageId'] ?? $res['data']['id'] ?? $res['data']['data']['messageId'] ?? '');
+            $sentId = (string) (
+                $res['data']['messageId']
+                ?? $res['data']['id']
+                ?? $res['data']['message']['id']
+                ?? $res['data']['data']['messageId']
+                ?? $res['data']['data']['id']
+                ?? $res['data']['platformMessageId']
+                ?? ''
+            );
             if ($sentId !== '') {
                 $msg->external_id = $sentId;
             }

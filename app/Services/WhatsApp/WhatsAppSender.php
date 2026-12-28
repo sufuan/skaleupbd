@@ -107,9 +107,28 @@ class WhatsAppSender
             }
 
             $cleanText = $this->sanitizeWhatsAppText((string) $message->body);
-            $res = $quickReplies !== []
-                ? $this->client->sendInteractiveButtons($account, $toDigits, $cleanText, $quickReplies)
-                : $this->client->sendTextMessage($account, $toDigits, $cleanText);
+            $attType = strtolower((string) ($message->attachment_type ?? ''));
+            $attMeta = (array) ($message->attachment_meta ?? []);
+            $attUrl = trim((string) ($attMeta['url'] ?? ''));
+            if ($attUrl === '' && ! empty($message->attachment_path)) {
+                $attUrl = url('/storage/'.ltrim((string) $message->attachment_path, '/'));
+            }
+            $attName = trim((string) ($attMeta['name'] ?? $attMeta['title'] ?? ''));
+
+            if ($attUrl !== '' && in_array($attType, ['image', 'document', 'file'], true)) {
+                $res = $this->client->sendMediaMessage(
+                    $account,
+                    $toDigits,
+                    $attType === 'image' ? 'image' : 'document',
+                    $attUrl,
+                    $cleanText !== '' ? $cleanText : null,
+                    $attName !== '' ? $attName : null,
+                );
+            } else {
+                $res = $quickReplies !== []
+                    ? $this->client->sendInteractiveButtons($account, $toDigits, $cleanText, $quickReplies)
+                    : $this->client->sendTextMessage($account, $toDigits, $cleanText);
+            }
 
             if (! $res['ok']) {
                 $err = (array) ($res['error'] ?? []);

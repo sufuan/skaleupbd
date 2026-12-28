@@ -307,6 +307,10 @@ class ZernioWebhookProcessor
             ->first();
 
         if (! $chatMessage) {
+            if ($status === 'sent') {
+                return $this->syncExternalOutboundMessage($payload, $conn, $biz, $candidates);
+            }
+
             return 'ignored';
         }
 
@@ -357,6 +361,192 @@ class ZernioWebhookProcessor
         return 'processed';
     }
 
+    /**
+     * Persist an outgoing message echoed by Zernio (sent from TikTok app, Facebook Page Inbox,
+     * Zernio dashboard, or our own platform before external_id was stamped) so sent replies
+     * ALWAYS appear in the seller's Inbox without duplicates.
+     *
+     * @param  list<string>  $candidates
+     */
+    private function syncExternalOutboundMessage(array $payload, ChannelConnection $conn, int $biz, array $candidates): string
+    {
+        $msgData = (array) ($payload['message'] ?? []);
+        $convData = (array) ($payload['conversation'] ?? []);
+        $channel = $this->channel($payload);
+
+        $text = trim((string) ($msgData['text'] ?? $msgData['content'] ?? ''));
+        $attachment = $this->extractWebhookAttachment($msgData);
+
+        if ($text === '' && $attachment === null) {
+            return 'ignored';
+        }
+
+        $zernioConvId = trim((string) ($msgData['conversationId'] ?? $convData['id'] ?? ''));
+        $participantId = trim((string) ($convData['participantId'] ?? $msgData['recipient']['id'] ?? ''));
+        $participantName = trim((string) ($convData['participantName'] ?? $convData['participantUsername'] ?? ''));
+
+        $conv = null;
+        if ($participantId !== '') {
+            $conv = Conversation::where('business_id', $biz)
+                ->where('channel', $channel)
+                ->where('external_id', $participantId)
+                ->first();
+        }
+        if (! $conv && $zernioConvId !== '') {
+            $conv = Conversation::where('business_id', $biz)
+                ->where('channel', $channel)
+                ->where('state_data', 'like', '%'.$zernioConvId.'%')
+                ->latest('id')
+                ->first();
+        }
+        if (! $conv && $participantId !== '') {
+            $defaultName = $channel === 'tiktok' ? 'TikTok user' : 'Messenger user';
+            $conv = Conversation::create([
+                'business_id' => $biz,
+                'channel' => $channel,
+                'external_id' => $participantId,
+                'customer_name' => $participantName !== '' ? $participantName : $defaultName,
+                'channel_connection_id' => $conn->id,
+            ]);
+        }
+        if (! $conv) {
+            return 'ignored';
+        }
+
+        $primaryExtId = $candidates[0] ?? '';
+
+        // 1. Exact dedupe on any known candidate id
+        if ($candidates !== []) {
+            $existing = ChatMessage::where('business_id', $biz)
+                ->where('conversation_id', $conv->id)
+                ->whereIn('external_id', $candidates)
+                ->latest('id')
+                ->first();
+            if ($existing) {
+                $m = (array) ($existing->meta ?? []);
+                $m['send_status'] = 'sent';
+                unset($m['send_error']);
+                $existing->meta = $m;
+                if (SchemaGuard::hasColumn('chat_messages', 'delivery_status') && ! in_array((string) $existing->delivery_status, ['delivered', 'read'], true)) {
+                    $existing->delivery_status = 'sent';
+                }
+                $existing->save();
+
+                return 'processed';
+            }
+        }
+
+        // 2. Soft dedupe against a message we just dispatched from our own platform within 45s
+        // whose external_id did not match Zernio's webhook message.id / platformMessageId.
+        $recentOut = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conv->id)
+            ->where('direction', 'out')
+            ->where('status', 'sent')
+            ->where('created_at', '>=', now()->subSeconds(45))
+            ->orderByDesc('id')
+            ->limit(8)
+            ->get();
+
+        foreach ($recentOut as $row) {
+            $sameText = $text !== '' && trim((string) $row->body) === $text;
+            $sameAtt = $text === '' && $attachment !== null && (string) $row->attachment_type === (string) ($attachment['type'] ?? '');
+            if ($sameText || $sameAtt) {
+                if ($primaryExtId !== '' && empty($row->external_id)) {
+                    $row->external_id = $primaryExtId;
+                }
+                $m = (array) ($row->meta ?? []);
+                $m['send_status'] = 'sent';
+                if (! empty($msgData['platformMessageId'])) {
+                    $m['platform_message_id'] = (string) $msgData['platformMessageId'];
+                }
+                unset($m['send_error']);
+                $row->meta = $m;
+                if (SchemaGuard::hasColumn('chat_messages', 'delivery_status') && ! in_array((string) $row->delivery_status, ['delivered', 'read'], true)) {
+                    $row->delivery_status = 'sent';
+                }
+                $row->save();
+
+                return 'processed';
+            }
+        }
+
+        // 3. Persist the external outbound reply so it shows up in our seller Inbox!
+        $meta = array_filter([
+            'send_status' => 'sent',
+            'delivery_status' => 'sent',
+            'source' => 'external_echo',
+            'platform_message_id' => ! empty($msgData['platformMessageId']) ? (string) $msgData['platformMessageId'] : null,
+            'sent_via' => ! empty($msgData['sentVia']) ? (string) $msgData['sentVia'] : null,
+        ], fn ($v) => $v !== null);
+
+        $attrs = [
+            'business_id' => $biz,
+            'conversation_id' => $conv->id,
+            'direction' => 'out',
+            'sender' => 'staff',
+            'body' => $text,
+            'status' => 'sent',
+            'external_id' => $primaryExtId !== '' ? $primaryExtId : null,
+            'attachment_type' => $attachment['type'] ?? null,
+            'attachment_path' => $attachment['path'] ?? null,
+            'attachment_meta' => $attachment['meta'] ?? null,
+            'meta' => $meta,
+        ];
+        if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+            $attrs['delivery_status'] = 'sent';
+        }
+
+        ChatMessage::create($attrs);
+
+        $state = (array) ($conv->state_data ?? []);
+        if ($zernioConvId !== '' && empty($state['zernio_conversation_id'])) {
+            $state['zernio_conversation_id'] = $zernioConvId;
+            $conv->state_data = $state;
+        }
+        $conv->last_message_at = now();
+        if (SchemaGuard::hasColumn('conversations', 'last_outbound_at')) {
+            $conv->last_outbound_at = now();
+        }
+        $conv->needs_human = false;
+        $conv->unread_count = 0;
+        $conv->save();
+
+        return 'processed';
+    }
+
+    /**
+     * @param  array<string, mixed>  $message
+     * @return array{type: string, path: ?string, meta: array<string, mixed>}|null
+     */
+    private function extractWebhookAttachment(array $message): ?array
+    {
+        $first = (array) (((array) ($message['attachments'] ?? []))[0] ?? []);
+        if ($first === []) {
+            return null;
+        }
+        $firstPayload = (array) ($first['payload'] ?? []);
+        $attType = strtolower(trim((string) ($first['type'] ?? 'file')));
+        if (! empty($firstPayload['voice']) && $attType === 'file') {
+            $attType = 'audio';
+        }
+        if ($attType === 'file') {
+            $attType = 'document';
+        }
+
+        return [
+            'type' => $attType,
+            'path' => null,
+            'meta' => array_filter([
+                'url' => (string) ($first['url'] ?? $firstPayload['url'] ?? ''),
+                'mime' => (string) ($first['mimeType'] ?? $first['mime_type'] ?? ''),
+                'name' => (string) ($first['name'] ?? $first['filename'] ?? $first['title'] ?? $firstPayload['title'] ?? ''),
+                'title' => (string) ($first['title'] ?? $firstPayload['title'] ?? ''),
+                'post_id' => (string) ($first['postId'] ?? $firstPayload['post_id'] ?? ''),
+                'voice' => ! empty($firstPayload['voice']) ? true : null,
+            ], fn ($v) => $v !== '' && $v !== null),
+        ];
+    }
+
     private function handleMessage(array $payload, WebhookEvent $webhookEvent): string
     {
         $conn = $this->resolveConnection($payload);
@@ -368,6 +558,15 @@ class ZernioWebhookProcessor
 
         $message = (array) ($payload['message'] ?? []);
         if (isset($message['direction']) && $message['direction'] !== 'incoming') {
+            if ($message['direction'] === 'outgoing') {
+                $candidates = array_values(array_filter(array_unique([
+                    trim((string) ($message['id'] ?? '')),
+                    trim((string) ($message['platformMessageId'] ?? '')),
+                ])));
+
+                return $this->syncExternalOutboundMessage($payload, $conn, $biz, $candidates);
+            }
+
             return 'ignored';
         }
         $senderId = (string) ($message['sender']['id'] ?? '');

@@ -250,6 +250,47 @@ class WhatsAppCloudClient
     }
 
     /**
+     * Send an image or document attachment by public URL (NEVER blind-retried).
+     *
+     * @return array{ok: bool, wamid: ?string, body: array<string, mixed>, error: ?array<string, mixed>}
+     */
+    public function sendMediaMessage(
+        WhatsAppAccount $account,
+        string $toE164,
+        string $mediaType,
+        string $mediaUrl,
+        ?string $caption = null,
+        ?string $filename = null,
+    ): array {
+        $type = $mediaType === 'image' ? 'image' : 'document';
+        $url = $this->graphBaseUrl().'/'.rawurlencode((string) $account->phone_number_id).'/messages';
+        $mediaPayload = ['link' => $mediaUrl];
+        if ($caption !== null && trim($caption) !== '') {
+            $mediaPayload['caption'] = mb_substr(trim($caption), 0, 1024, 'UTF-8');
+        }
+        if ($type === 'document' && $filename !== null && trim($filename) !== '') {
+            $mediaPayload['filename'] = mb_substr(trim($filename), 0, 240, 'UTF-8');
+        }
+        $payload = [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => preg_replace('/\D+/', '', $toE164),
+            'type' => $type,
+            $type => $mediaPayload,
+        ];
+
+        $res = $this->postOnce($url, $payload, (string) $account->access_token_enc);
+        $wamid = $res['ok'] ? (string) ($res['body']['messages'][0]['id'] ?? '') : '';
+
+        return [
+            'ok' => $res['ok'] && $wamid !== '',
+            'wamid' => $wamid !== '' ? $wamid : null,
+            'body' => $res['body'],
+            'error' => $res['error'],
+        ];
+    }
+
+    /**
      * Send interactive reply buttons (strictly max 3 buttons, max 20-char unique titles).
      * Automatically falls back to plain text if buttons are empty or invalid.
      *

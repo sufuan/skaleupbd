@@ -11,9 +11,14 @@ import {
     ChevronDown,
     ChevronUp,
     Clock,
+    ExternalLink,
+    FileText,
+    Image as ImageIcon,
     Inbox as InboxIcon,
+    Link2,
     MessageSquare,
     Package,
+    Paperclip,
     RefreshCw,
     Search,
     Send,
@@ -122,6 +127,39 @@ function playInboxChime() {
 }
 
 const refreshCounts = () => window.dispatchEvent(new Event('skaleup:counts-refresh'));
+
+const URL_REGEX = /(https?:\/\/[^\s<>"{}|\\^`[\]]+)/gi;
+
+function formatFileSize(bytes) {
+    const n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderLinkedText(text) {
+    const str = String(text || '');
+    if (!str) return null;
+    const parts = str.split(URL_REGEX);
+    return parts.map((part, idx) => {
+        if (/^https?:\/\//i.test(part)) {
+            return (
+                <a
+                    key={idx}
+                    href={part}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline break-all"
+                    style={{ color: 'inherit', fontWeight: 600 }}
+                >
+                    {part}
+                </a>
+            );
+        }
+        return <span key={idx}>{part}</span>;
+    });
+}
 
 function DraftCard({ draft, isNewest, product }) {
     const [editing, setEditing] = useState(false);
@@ -500,7 +538,12 @@ export default function Inbox({
     });
     const composerRef = useRef(null);
     const threadScrollRef = useRef(null);
-    const reply = useForm({ body: '' });
+    const photoInputRef = useRef(null);
+    const docInputRef = useRef(null);
+    const reply = useForm({ body: '', attachment: null, link_url: '', link_title: '' });
+    const [attachmentPreview, setAttachmentPreview] = useState(null);
+    const [linkBarOpen, setLinkBarOpen] = useState(false);
+    const [attachError, setAttachError] = useState('');
 
     useEffect(() => { setLiveChannelCounts(initialChannelCounts); }, [initialChannelCounts]);
     useEffect(() => { setLiveFilterCounts(initialFilterCounts); }, [initialFilterCounts]);
@@ -649,12 +692,61 @@ export default function Inbox({
         return () => { stop = true; clearTimeout(timer); };
     }, [productPickerOpen, productSearch, activeSelected?.id]);
 
+    const clearAttachment = () => {
+        if (attachmentPreview?.previewUrl) {
+            try { URL.revokeObjectURL(attachmentPreview.previewUrl); } catch {}
+        }
+        setAttachmentPreview(null);
+        setAttachError('');
+        reply.setData('attachment', null);
+        if (photoInputRef.current) photoInputRef.current.value = '';
+        if (docInputRef.current) docInputRef.current.value = '';
+    };
+
+    const handleFilePick = (file, kind) => {
+        if (!file) return;
+        setAttachError('');
+        if (file.size > 10 * 1024 * 1024) {
+            setAttachError(t('File is too large. Maximum allowed size is 10 MB.'));
+            return;
+        }
+        if (attachmentPreview?.previewUrl) {
+            try { URL.revokeObjectURL(attachmentPreview.previewUrl); } catch {}
+        }
+        const isImage = kind === 'image' || /^image\//i.test(file.type || '');
+        const previewUrl = isImage ? URL.createObjectURL(file) : null;
+        setAttachmentPreview({
+            kind: isImage ? 'image' : 'document',
+            name: file.name,
+            size: file.size,
+            previewUrl,
+        });
+        reply.setData('attachment', file);
+    };
+
+    const canSendReply = Boolean(
+        reply.data.body.trim()
+        || reply.data.attachment
+        || reply.data.link_url.trim(),
+    );
+
     const sendReply = (e) => {
         e.preventDefault();
-        if (!selected || !reply.data.body.trim()) return;
+        if (!selected || !canSendReply) return;
+        const linkVal = reply.data.link_url.trim();
+        if (linkVal && !/^https?:\/\//i.test(linkVal)) {
+            setAttachError(t('Link must start with http:// or https://'));
+            return;
+        }
+        setAttachError('');
         reply.post(`/messages/conversations/${selected.id}/reply`, {
+            forceFormData: Boolean(reply.data.attachment),
             preserveScroll: true,
-            onSuccess: () => reply.reset(),
+            onSuccess: () => {
+                reply.reset();
+                clearAttachment();
+                setLinkBarOpen(false);
+            },
         });
     };
 
@@ -693,7 +785,9 @@ export default function Inbox({
     };
 
     const clearComposer = () => {
-        reply.setData('body', '');
+        reply.setData((prev) => ({ ...prev, body: '', link_url: '', link_title: '' }));
+        clearAttachment();
+        setLinkBarOpen(false);
         setSavedOpen(false);
         setTimeout(() => composerRef.current?.focus(), 20);
     };
@@ -842,6 +936,9 @@ export default function Inbox({
             setSavedOpen(false);
             setDetailOpen(false);
             setSummaryEditing(false);
+            clearAttachment();
+            setLinkBarOpen(false);
+            reply.setData((prev) => ({ ...prev, link_url: '', link_title: '' }));
         }
         setStaffNote(selected?.staff_note || '');
         setSummaryDraft(selected?.summary?.text || '');
@@ -1514,19 +1611,76 @@ export default function Inbox({
                                                     </div>
 
                                                     <div className={`msg-bub msg-bub-${role}`}>
-                                                        {m.attachment_type === 'image' && m.attachment_path && (
-                                                            <img
-                                                                src={'/storage/' + m.attachment_path}
-                                                                alt=""
-                                                                className="mb-1.5 block max-w-[220px] rounded-lg"
-                                                            />
-                                                        )}
-                                                        {(m.attachment_type === 'audio' || m.attachment_type === 'voice') && (
-                                                            <div className="mb-1 text-[12px] opacity-85">
-                                                                {t('Voice message')}{m.transcript ? ` - ${m.transcript}` : ''}
-                                                            </div>
-                                                        )}
-                                                        {m.body ? <div>{m.body}</div> : null}
+                                                        {(() => {
+                                                            const imgSrc = m.attachment_type === 'image'
+                                                                ? (m.attachment_path ? `/storage/${m.attachment_path}` : (m.attachment_meta?.url || null))
+                                                                : null;
+                                                            const docUrl = (m.attachment_type === 'document' || m.attachment_type === 'file')
+                                                                ? (m.attachment_path ? `/storage/${m.attachment_path}` : (m.attachment_meta?.url || null))
+                                                                : null;
+                                                            const linkUrl = m.attachment_type === 'link'
+                                                                ? (m.attachment_meta?.url || null)
+                                                                : null;
+                                                            return (
+                                                                <>
+                                                                    {imgSrc && (
+                                                                        <a href={imgSrc} target="_blank" rel="noopener noreferrer" className="block mb-1.5">
+                                                                            <img
+                                                                                src={imgSrc}
+                                                                                alt={m.attachment_meta?.name || t('Photo attachment')}
+                                                                                referrerPolicy="no-referrer"
+                                                                                className="block max-w-[230px] max-h-[260px] rounded-lg object-cover border border-black/10"
+                                                                            />
+                                                                        </a>
+                                                                    )}
+                                                                    {docUrl && (
+                                                                        <a
+                                                                            href={docUrl}
+                                                                            target="_blank"
+                                                                            rel="noopener noreferrer"
+                                                                            className="mb-1.5 flex items-center gap-2 rounded-lg border border-black/10 bg-black/5 px-2.5 py-2 text-[12.5px] hover:opacity-90"
+                                                                            style={{ color: 'inherit', textDecoration: 'none' }}
+                                                                        >
+                                                                            <FileText size={16} className="shrink-0" aria-hidden="true" />
+                                                                            <div className="min-w-0 flex-1">
+                                                                                <div className="truncate font-semibold">
+                                                                                    {m.attachment_meta?.name || t('Document')}
+                                                                                </div>
+                                                                                {m.attachment_meta?.size ? (
+                                                                                    <div className="text-[11px] opacity-75">
+                                                                                        {formatFileSize(m.attachment_meta.size)}
+                                                                                    </div>
+                                                                                ) : null}
+                                                                            </div>
+                                                                            <ExternalLink size={13} className="shrink-0 opacity-75" aria-hidden="true" />
+                                                                        </a>
+                                                                    )}
+                                                                    {linkUrl && (
+                                                                        <a
+                                                                            href={linkUrl}
+                                                                            target="_blank"
+                                                                            rel="noopener noreferrer"
+                                                                            className="mb-1.5 flex items-center gap-2 rounded-lg border border-black/10 bg-black/5 px-2.5 py-1.5 text-[12px] hover:opacity-90"
+                                                                            style={{ color: 'inherit', textDecoration: 'none' }}
+                                                                        >
+                                                                            <Link2 size={14} className="shrink-0" aria-hidden="true" />
+                                                                            <div className="min-w-0 flex-1 truncate font-semibold">
+                                                                                {m.attachment_meta?.title || linkUrl}
+                                                                            </div>
+                                                                            <ExternalLink size={12} className="shrink-0 opacity-75" aria-hidden="true" />
+                                                                        </a>
+                                                                    )}
+                                                                    {(m.attachment_type === 'audio' || m.attachment_type === 'voice') && (
+                                                                        <div className="mb-1 text-[12px] opacity-85">
+                                                                            {t('Voice message')}{m.transcript ? ` - ${m.transcript}` : ''}
+                                                                        </div>
+                                                                    )}
+                                                                    {m.body ? (
+                                                                        <div className="whitespace-pre-wrap break-words">{renderLinkedText(m.body)}</div>
+                                                                    ) : null}
+                                                                </>
+                                                            );
+                                                        })()}
                                                     </div>
 
                                                     {m.direction === 'out' && m.send_status === 'failed' && (() => {
@@ -1621,7 +1775,57 @@ export default function Inbox({
                                         )}
 
                                         <div className="msg-composer-tools">
+                                            <input
+                                                ref={photoInputRef}
+                                                type="file"
+                                                accept="image/jpeg,image/png,image/webp,image/gif"
+                                                className="hidden"
+                                                data-testid="inbox-photo-input"
+                                                onChange={(e) => handleFilePick(e.target.files?.[0], 'image')}
+                                            />
+                                            <input
+                                                ref={docInputRef}
+                                                type="file"
+                                                accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                                className="hidden"
+                                                data-testid="inbox-doc-input"
+                                                onChange={(e) => handleFilePick(e.target.files?.[0], 'document')}
+                                            />
                                             <Button
+                                                type="button"
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => photoInputRef.current?.click()}
+                                                title={t('Attach photo (JPG, PNG, WEBP, GIF)')}
+                                                data-testid="inbox-attach-photo-btn"
+                                            >
+                                                <ImageIcon size={13} aria-hidden="true" />
+                                                <span>{t('Photo')}</span>
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => docInputRef.current?.click()}
+                                                title={t('Attach document (PDF, DOC, DOCX, XLS, TXT)')}
+                                                data-testid="inbox-attach-doc-btn"
+                                            >
+                                                <Paperclip size={13} aria-hidden="true" />
+                                                <span>{t('Document')}</span>
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant={linkBarOpen || reply.data.link_url.trim() ? 'primary' : 'secondary'}
+                                                size="sm"
+                                                onClick={() => setLinkBarOpen((v) => !v)}
+                                                title={t('Attach a clickable link')}
+                                                data-testid="inbox-attach-link-btn"
+                                            >
+                                                <Link2 size={13} aria-hidden="true" />
+                                                <span>{t('Link')}</span>
+                                            </Button>
+                                            <Button
+                                                type="button"
                                                 variant="secondary"
                                                 size="sm"
                                                 onClick={() => setSavedOpen((o) => !o)}
@@ -1631,6 +1835,7 @@ export default function Inbox({
                                             </Button>
                                             {selected.product && (
                                                 <Button
+                                                    type="button"
                                                     variant={isProductInfoInserted ? 'primary' : 'secondary'}
                                                     size="sm"
                                                     onClick={toggleProductInfo}
@@ -1640,8 +1845,9 @@ export default function Inbox({
                                                     <span>{isProductInfoInserted ? t('Remove product info') : t('Insert product info')}</span>
                                                 </Button>
                                             )}
-                                            {reply.data.body.trim().length > 0 && (
+                                            {canSendReply && (
                                                 <Button
+                                                    type="button"
                                                     variant="ghost"
                                                     size="sm"
                                                     onClick={clearComposer}
@@ -1653,6 +1859,80 @@ export default function Inbox({
                                                 </Button>
                                             )}
                                         </div>
+
+                                        {linkBarOpen && (
+                                            <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--track-bg)] p-2" data-testid="inbox-link-bar">
+                                                <input
+                                                    type="url"
+                                                    className="sn-input !min-h-[32px] flex-1 min-w-[180px] !text-[12px]"
+                                                    placeholder="https://example.com/product"
+                                                    value={reply.data.link_url}
+                                                    onChange={(e) => {
+                                                        setAttachError('');
+                                                        reply.setData('link_url', e.target.value);
+                                                    }}
+                                                    data-testid="inbox-link-url-input"
+                                                />
+                                                <input
+                                                    type="text"
+                                                    className="sn-input !min-h-[32px] w-[160px] !text-[12px]"
+                                                    placeholder={t('Link title (optional)')}
+                                                    value={reply.data.link_title}
+                                                    onChange={(e) => reply.setData('link_title', e.target.value)}
+                                                    data-testid="inbox-link-title-input"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    className="icon-btn !h-7 !w-7"
+                                                    onClick={() => {
+                                                        reply.setData((prev) => ({ ...prev, link_url: '', link_title: '' }));
+                                                        setLinkBarOpen(false);
+                                                    }}
+                                                    aria-label={t('Remove link')}
+                                                >
+                                                    <X size={13} />
+                                                </button>
+                                            </div>
+                                        )}
+
+                                        {attachmentPreview && (
+                                            <div className="mb-2 flex items-center gap-2.5 rounded-lg border border-[var(--line)] bg-[var(--track-bg)] px-2.5 py-2 text-[12px]" data-testid="inbox-attachment-preview">
+                                                {attachmentPreview.kind === 'image' && attachmentPreview.previewUrl ? (
+                                                    <img
+                                                        src={attachmentPreview.previewUrl}
+                                                        alt={attachmentPreview.name}
+                                                        className="h-10 w-10 rounded object-cover border border-[var(--line)] shrink-0"
+                                                    />
+                                                ) : (
+                                                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded bg-[var(--card)] border border-[var(--line)] text-[var(--acc-ink)]">
+                                                        <FileText size={16} aria-hidden="true" />
+                                                    </span>
+                                                )}
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="truncate font-semibold text-[var(--ink)]">{attachmentPreview.name}</div>
+                                                    <div className="text-[11px] text-[var(--mut)]">
+                                                        {formatFileSize(attachmentPreview.size)}
+                                                        {selected.channel === 'tiktok' && attachmentPreview.kind === 'document'
+                                                            ? ` · ${t('On TikTok, documents are delivered as a direct download link')}`
+                                                            : null}
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    className="icon-btn !h-7 !w-7"
+                                                    onClick={clearAttachment}
+                                                    aria-label={t('Remove attachment')}
+                                                >
+                                                    <X size={13} />
+                                                </button>
+                                            </div>
+                                        )}
+
+                                        {(attachError || reply.errors.attachment || reply.errors.link_url || reply.errors.body) && (
+                                            <div className="mb-1.5 text-[11.5px] font-medium text-[var(--bad)]" role="alert">
+                                                {attachError || reply.errors.attachment || reply.errors.link_url || reply.errors.body}
+                                            </div>
+                                        )}
 
                                         <form onSubmit={sendReply} className="flex items-end gap-2">
                                             <textarea
@@ -1673,8 +1953,9 @@ export default function Inbox({
                                             <Button
                                                 type="submit"
                                                 variant="primary"
-                                                disabled={reply.processing || !reply.data.body.trim()}
+                                                disabled={reply.processing || !canSendReply}
                                                 loading={reply.processing}
+                                                data-testid="inbox-send-btn"
                                             >
                                                 <Send size={14} aria-hidden="true" />
                                                 <span>{t('Send')}</span>
