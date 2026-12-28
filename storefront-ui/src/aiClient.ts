@@ -20,19 +20,35 @@ function summarize(config: StoreConfig): string {
   return `font=${config.theme.fontFamily}, primary=${config.theme.primaryColor}, secondary=${config.theme.secondaryColor}\n${sections}`;
 }
 
+function readXsrfCookie(): string {
+  try {
+    const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  } catch {
+    return '';
+  }
+}
+
 /** Ask the Laravel AI endpoint for whitelisted tool calls and apply them locally. */
 export async function askDesignAi(
   message: string,
   config: StoreConfig,
   target: SelectedElementTarget | null
 ): Promise<{ ok: boolean; data: AiResult }> {
+  const csrf = getCsrf();
+  const xsrf = readXsrfCookie();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (csrf) headers['X-CSRF-TOKEN'] = csrf;
+  else if (xsrf) headers['X-XSRF-TOKEN'] = xsrf;
+
   const res = await fetch('/storefront/ai/sfx', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'X-CSRF-TOKEN': getCsrf(),
-    },
+    credentials: 'same-origin',
+    headers,
     body: JSON.stringify({ message, summary: summarize(config), target }),
   });
   const json = (await res.json().catch(() => ({}))) as {

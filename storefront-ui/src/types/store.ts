@@ -26,6 +26,8 @@ export type PageId =
   | 'terms'
   | 'help';
 
+export type EditorLeftTab = 'design' | 'homepage' | 'pages' | 'settings';
+
 export type InspectorTarget =
   | { kind: 'global' }
   | { kind: 'domain' }
@@ -108,17 +110,16 @@ export interface ProductItem {
   rating: number;
   reviewsCount: number;
   image: string;
+  gallery?: string[];
   objectPosition?: string;
   accentBg: string;
   sizes?: string[];
   colors?: ProductColorOption[];
-  isSpecialOffer?: boolean;
-  isRecentlyViewed?: boolean;
-  /** Live storefront only: real DB variants and availability. */
   variants?: Array<{ id: number; name: string; price: number; available: boolean }>;
   inStock?: boolean;
   description?: string;
-  gallery?: string[];
+  isSpecialOffer?: boolean;
+  isRecentlyViewed?: boolean;
 }
 
 export interface PromoBannerItem {
@@ -168,6 +169,7 @@ export interface StoreTheme {
 
 export interface StoreHeaderConfig {
   logoText: Record<Language, string>;
+  logoImage?: string;
   location: Record<Language, string>;
   showSearch: boolean;
   showWishlist: boolean;

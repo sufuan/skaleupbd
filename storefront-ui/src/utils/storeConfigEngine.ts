@@ -1,5 +1,5 @@
-import { ALLOWED_FONTS } from '../data/fonts';
-import { DEFAULT_SECTION_ORDER, SECTION_LABELS, SECTION_TEMPLATES } from '../data/templates';
+import { ALLOWED_FONTS } from '../data/fonts.ts';
+import { DEFAULT_SECTION_ORDER, SECTION_LABELS, SECTION_TEMPLATES } from '../data/templates.ts';
 import type {
   AiAppliedChange,
   AiToolCall,
@@ -11,7 +11,7 @@ import type {
   PageId,
   SectionId,
   StoreConfig,
-} from '../types/store';
+} from '../types/store.ts';
 
 export const DRAFT_STORAGE_KEY = 'scalenow_store_builder_draft_v1';
 
@@ -750,6 +750,99 @@ export function sanitizeSubdomain(raw: string): string {
     .replace(/[^a-z0-9-]/g, '')
     .replace(/^-+|-+$/g, '')
     .slice(0, 32);
+}
+
+const BANGLA_TRANSLIT_MAP: Record<string, string> = {
+  'অ': 'o', 'আ': 'a', 'ই': 'i', 'ঈ': 'i', 'উ': 'u', 'ঊ': 'u', 'এ': 'e', 'ঐ': 'oi', 'ও': 'o', 'ঔ': 'ou',
+  'ক': 'k', 'খ': 'kh', 'গ': 'g', 'ঘ': 'gh', 'ঙ': 'ng',
+  'চ': 'ch', 'ছ': 'ch', 'জ': 'j', 'ঝ': 'jh', 'ট': 't', 'ঠ': 'th', 'ড': 'd', 'ঢ': 'dh', 'ণ': 'n',
+  'ত': 't', 'থ': 'th', 'দ': 'd', 'ধ': 'dh', 'ন': 'n',
+  'প': 'p', 'ফ': 'f', 'ব': 'b', 'ভ': 'bh', 'ম': 'm',
+  'য': 'j', 'র': 'r', 'ল': 'l', 'শ': 'sh', 'ষ': 'sh', 'স': 's', 'হ': 'h',
+  'ড়': 'r', 'ঢ়': 'rh', 'য়': 'y', 'ং': 'ng', 'ঃ': 'h',
+  'া': 'a', 'ি': 'i', 'ী': 'i', 'ু': 'u', 'ূ': 'u', 'ে': 'e', 'ৈ': 'oi', 'ো': 'o', 'ৌ': 'ou', '্': '',
+  '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9',
+};
+
+const RESERVED_TAKEN_SUBDOMAINS = new Set([
+  'shop',
+  'store',
+  'admin',
+  'fashion',
+  'demo',
+  'market',
+  'scalenow',
+  'test',
+  'www',
+  'app',
+  'sale',
+]);
+
+export function suggestSubdomainFromName(storeName: string, fallback = 'myshop'): string {
+  const trimmed = storeName.trim();
+  if (!trimmed) return sanitizeSubdomain(fallback) || 'myshop';
+
+  let transliterated = '';
+  for (const ch of trimmed) {
+    if (BANGLA_TRANSLIT_MAP[ch] !== undefined) {
+      transliterated += BANGLA_TRANSLIT_MAP[ch];
+    } else if (/[a-zA-Z0-9]/.test(ch)) {
+      transliterated += ch.toLowerCase();
+    } else if (/[\s_-]/.test(ch)) {
+      transliterated += '-';
+    }
+  }
+
+  const collapsed = transliterated
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+
+  if (collapsed.length >= 3) {
+    return collapsed;
+  }
+  const fb = sanitizeSubdomain(fallback) || 'myshop';
+  return collapsed ? sanitizeSubdomain(`${collapsed}-shop`) || fb : fb;
+}
+
+export interface SubdomainCheckResult {
+  normalized: string;
+  status: 'valid' | 'invalid' | 'taken';
+  messageEn: string;
+  messageBn: string;
+  suggestions: string[];
+}
+
+export function validateSubdomainAvailability(raw: string): SubdomainCheckResult {
+  const normalized = sanitizeSubdomain(raw.replace(/\s+/g, '-'));
+  if (!normalized || normalized.length < 3) {
+    return {
+      normalized,
+      status: 'invalid',
+      messageEn: 'Use at least 3 English letters or numbers (e.g. noorloom).',
+      messageBn: 'কমপক্ষে ৩টি ইংরেজি অক্ষর বা সংখ্যা দিন (যেমন: noorloom)।',
+      suggestions: [],
+    };
+  }
+  if (RESERVED_TAKEN_SUBDOMAINS.has(normalized)) {
+    const suggestions = [`${normalized}-bd`, `${normalized}-shop`, `my-${normalized}`]
+      .map((s) => sanitizeSubdomain(s))
+      .filter((s) => s.length >= 3 && !RESERVED_TAKEN_SUBDOMAINS.has(s));
+    return {
+      normalized,
+      status: 'taken',
+      messageEn: `"${normalized}" is already taken. Try one of these:`,
+      messageBn: `"${normalized}" ইতিমধ্যে নেওয়া হয়েছে। নিচের যেকোনোটি বেছে নিন:`,
+      suggestions,
+    };
+  }
+  return {
+    normalized,
+    status: 'valid',
+    messageEn: 'Great! This store link is available.',
+    messageBn: 'চমৎকার! এই ওয়েবসাইট লিংকটি খালি আছে।',
+    suggestions: [],
+  };
 }
 
 export function updatePageField(

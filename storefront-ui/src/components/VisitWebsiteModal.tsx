@@ -82,9 +82,9 @@ export function VisitWebsiteModal({
         </div>
       </div>
 
-      <div className="flex-1 overflow-hidden bg-slate-100 flex justify-center">
+      <div className="flex-1 overflow-y-auto bg-slate-100 flex justify-center">
         <div
-          className={`h-full transition-all ${
+          className={`min-h-full transition-all ${
             previewViewport === 'mobile'
               ? 'w-[390px] shadow-2xl'
               : previewViewport === 'tablet'

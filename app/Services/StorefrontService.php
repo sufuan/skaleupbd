@@ -930,7 +930,7 @@ class StorefrontService
      *  products and categories are never stored: live pages read them from
      *  the shop's inventory at render time. */
     private const SFX_KEYS = ['version', 'businessType', 'storeLanguage', 'theme', 'header', 'footer', 'sectionOrder',
-        'sections', 'banners', 'testimonials', 'whyChooseItems', 'pages', 'stats', 'elementStyles'];
+        'sections', 'banners', 'testimonials', 'whyChooseItems', 'pages', 'stats', 'elementStyles', 'publishedAt'];
 
     /** Sanitise a storefront-ui design: whitelisted root keys, plain text,
      *  no data:/javascript: URLs, bounded size. Null = unusable design. */
@@ -972,7 +972,7 @@ class StorefrontService
         if (is_array($v)) {
             $out = [];
             foreach (array_slice($v, 0, 200, true) as $k => $item) {
-                $key = is_int($k) ? $k : mb_substr(preg_replace('/[^a-zA-Z0-9_-]/', '', (string) $k) ?? '', 0, 60);
+                $key = is_int($k) ? $k : mb_substr(preg_replace('/[^a-zA-Z0-9_.:-]/', '', (string) $k) ?? '', 0, 60);
                 $out[$key] = $this->cleanSfxValue($item, $depth + 1);
             }
 
@@ -1582,6 +1582,7 @@ class StorefrontService
         });
         $sf = $page->storefront;
         if ($sf) {
+            $sf->touch();
             $this->forgetHostCache($sf);
         }
     }

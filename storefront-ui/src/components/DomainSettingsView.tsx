@@ -264,9 +264,9 @@ export function DomainSettingsView({
                   </p>
                   <p className="mt-1">
                     {isBn
-                      ? 'আপনার ডোমেইন প্রোভাইডারে একটি CNAME রেকর্ড যুক্ত করুন যা cname.scalenow.example-এ নির্দেশ করবে।'
+                      ? `আপনার ডোমেইন প্রোভাইডারে একটি CNAME রেকর্ড যুক্ত করুন যা ${config.domain.baseDomain || 'scalenowbd.com'}-এ নির্দেশ করবে।`
                       : 'Add a CNAME record at your domain registrar pointing your hostname to '}
-                    <code className="font-mono text-slate-900">cname.scalenow.example</code>.
+                    <code className="font-mono text-slate-900">{config.domain.baseDomain || 'scalenowbd.com'}</code>.
                   </p>
                 </div>
               </div>

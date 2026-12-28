@@ -17,7 +17,9 @@ import {
   redoHistory,
   sanitizeSubdomain,
   serializeStoreConfig,
+  suggestSubdomainFromName,
   undoHistory,
+  validateSubdomainAvailability,
 } from './storeConfigEngine';
 
 test('business types registry is data-driven with Fashion, E-commerce active and Restaurant, Pharmacy coming soon', () => {
@@ -183,4 +185,21 @@ test('styleElement applies validated per-element overrides with automatic button
   });
   assert.equal(resetRes.changed, true);
   assert.equal(resetRes.config.elementStyles?.[key], undefined);
+});
+
+test('wizard subdomain suggestion and mocked availability check validate names including Bangla input', () => {
+  assert.equal(suggestSubdomainFromName('Noor Loom Boutique'), 'noor-loom-boutique');
+  const bnSlug = suggestSubdomainFromName('নূর লুম');
+  assert.ok(bnSlug.length >= 3 && /^[a-z0-9-]+$/.test(bnSlug));
+
+  const valid = validateSubdomainAvailability('dhaka-threads');
+  assert.equal(valid.status, 'valid');
+  assert.equal(valid.normalized, 'dhaka-threads');
+
+  const taken = validateSubdomainAvailability('shop');
+  assert.equal(taken.status, 'taken');
+  assert.ok(taken.suggestions.length >= 2);
+
+  const tooShort = validateSubdomainAvailability('ab');
+  assert.equal(tooShort.status, 'invalid');
 });

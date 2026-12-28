@@ -176,24 +176,49 @@ class StorefrontPublicController extends Controller
         ];
     }
 
-    /** Vite manifest entry for the live storefront bundle. */
+    /** Vite manifest entry for the live storefront bundle (recursively collects all chunk CSS & JS preloads). */
     private function sfxAssets(): array
     {
         $file = public_path('storefront-ui/.vite/manifest.json');
         $m = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
         $entry = is_array($m) ? ($m['src/live.tsx'] ?? null) : null;
         if (! is_array($entry)) {
-            return ['js' => null, 'css' => []];
+            return ['js' => null, 'css' => [], 'preloads' => []];
         }
-        $css = array_map(fn ($c) => '/storefront-ui/'.$c, (array) ($entry['css'] ?? []));
-        // Shared chunks may carry the stylesheet.
-        foreach ((array) ($entry['imports'] ?? []) as $imp) {
-            foreach ((array) ($m[$imp]['css'] ?? []) as $c) {
-                $css[] = '/storefront-ui/'.$c;
+        $css = [];
+        $preloads = [];
+        $visited = [];
+        $walk = function (string $key) use (&$walk, &$css, &$preloads, &$visited, $m): void {
+            if (isset($visited[$key]) || ! is_array($m[$key] ?? null)) {
+                return;
+            }
+            $visited[$key] = true;
+            $chunk = $m[$key];
+            foreach ((array) ($chunk['css'] ?? []) as $c) {
+                $css[] = '/storefront-ui/'.ltrim((string) $c, '/');
+            }
+            foreach ((array) ($chunk['imports'] ?? []) as $imp) {
+                $impKey = (string) $imp;
+                if (is_array($m[$impKey] ?? null) && ! empty($m[$impKey]['file'])) {
+                    $preloads[] = '/storefront-ui/'.ltrim((string) $m[$impKey]['file'], '/');
+                }
+                $walk($impKey);
+            }
+        };
+        $walk('src/live.tsx');
+
+        // Safety net: if Vite emitted a standalone stylesheet chunk not directly listed, discover it from disk.
+        if ($css === []) {
+            foreach (glob(public_path('storefront-ui/assets/*.css')) ?: [] as $diskCss) {
+                $css[] = '/storefront-ui/assets/'.basename($diskCss);
             }
         }
 
-        return ['js' => '/storefront-ui/'.$entry['file'], 'css' => array_values(array_unique($css))];
+        return [
+            'js' => '/storefront-ui/'.ltrim((string) $entry['file'], '/'),
+            'css' => array_values(array_unique($css)),
+            'preloads' => array_values(array_unique($preloads)),
+        ];
     }
 
     /** Everything the storefront-ui home page needs: SEO head, JSON-LD, live catalogue. */
@@ -615,6 +640,7 @@ class StorefrontPublicController extends Controller
                 'customer_phone' => ['required', 'string', 'max:20'],
                 'customer_address' => ['required', 'string', 'min:5', 'max:500'],
                 'district' => ['required', 'string', 'max:60'],
+                'delivery_note' => ['nullable', 'string', 'max:300'],
                 'product_id' => ['required_without:items', 'nullable', 'integer'],
                 'variant_id' => ['nullable', 'integer'],
                 'items' => ['nullable', 'array', 'min:1', 'max:20'],
@@ -766,6 +792,7 @@ class StorefrontPublicController extends Controller
             'customer_phone' => $phone,
             'customer_address' => $data['customer_address'],
             'district' => $data['district'],
+            'delivery_note' => trim((string) ($data['delivery_note'] ?? '')) ?: null,
             'source' => $this->svc->orderSource($sf->business_id),
             'site' => $host,
             'status' => 'Pending',

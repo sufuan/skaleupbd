@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -10,6 +10,7 @@ import {
   Mail,
   MapPin,
   Minus,
+  PackageSearch,
   Phone,
   Plus,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
 import { getFontCssStack } from '../data/fonts';
 import { PAGE_LABELS, PAGE_ORDER, SECTION_LABELS } from '../data/templates';
 import { getElementStyleKey } from '../utils/storeConfigEngine';
+import { LiveCheckout, type CheckoutContext } from './LiveCheckout';
 import type {
   EditableElementKind,
   ElementStyleOverride,
@@ -46,6 +48,15 @@ interface CartEntry {
   qty: number;
 }
 
+const PREVIEW_CHECKOUT_CTX: CheckoutContext = {
+  csrf: '',
+  idem: 'preview',
+  pageId: null,
+  districts: ['Dhaka', 'Chattogram', 'Sylhet', 'Rajshahi', 'Khulna', 'Barishal', 'Rangpur', 'Mymensingh', 'Gazipur', 'Narayanganj', 'Comilla'],
+  deliveryInside: 60,
+  deliveryOutside: 120,
+};
+
 interface StorefrontPreviewProps {
   config: StoreConfig;
   viewport: ViewportMode;
@@ -56,15 +67,13 @@ interface StorefrontPreviewProps {
   onSelectElement?: (target: SelectedElementTarget) => void;
   onOpenAiForTarget?: (target: SelectedElementTarget) => void;
   onSelectPage?: (pageId: PageId | null) => void;
+  onClickHeader?: () => void;
+  scrollRequest?: { sectionId: SectionId; seq: number } | null;
   interactiveStandalone?: boolean;
   refreshKey?: number;
-  /** Live storefront: checkout all items in the Cart Drawer via real /order COD form. */
   onCheckoutCart?: (items: CartEntry[]) => void;
-  /** Live storefront: click product image/title to inspect details & variants. */
   onViewProduct?: (product: ProductItem) => void;
-  /** Live storefront: open public Order Tracking modal (/track). */
   onTrackOrder?: () => void;
-  /** Live storefront: external item push (e.g. from ProductDetailModal). */
   externalCartAdd?: { product: ProductItem; variantId?: number; size?: string; nonce: number } | null;
 }
 
@@ -82,6 +91,8 @@ export function StorefrontPreview({
   onSelectElement,
   onOpenAiForTarget,
   onSelectPage,
+  onClickHeader,
+  scrollRequest = null,
   interactiveStandalone = false,
   refreshKey = 0,
   onCheckoutCart,
@@ -89,6 +100,17 @@ export function StorefrontPreview({
   onTrackOrder,
   externalCartAdd = null,
 }: StorefrontPreviewProps) {
+  const previewRootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!scrollRequest || interactiveStandalone) return;
+    const el = previewRootRef.current?.querySelector(
+      `[data-section-id="${scrollRequest.sectionId}"]`
+    );
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [scrollRequest, interactiveStandalone]);
   const lang: Language = config.storeLanguage;
   const isBn = lang === 'bn';
   const isMobile = viewport === 'mobile';
@@ -99,7 +121,7 @@ export function StorefrontPreview({
   const [wishlistIds, setWishlistIds] = useState<string[]>([]);
   const [cart, setCart] = useState<CartEntry[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
-  const [orderPlaced, setOrderPlaced] = useState(false);
+  const [previewCheckoutOpen, setPreviewCheckoutOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<'home' | 'categories' | 'wishlist' | 'profile'>('home');
   const [selectedVariants, setSelectedVariants] = useState<
     Record<string, { size?: string; color?: string }>
@@ -148,41 +170,31 @@ export function StorefrontPreview({
     );
   };
 
-  const addToCart = (product: ProductItem, overrideVariantId?: number, overrideSize?: string) => {
+  const addToCart = (product: ProductItem, explicitVariantId?: number, explicitSize?: string) => {
+    if (product.inStock === false) return;
     const variant = selectedVariants[product.id];
-    const size = overrideSize ?? variant?.size ?? product.sizes?.[0];
+    const size = explicitSize ?? variant?.size ?? product.sizes?.[0];
     const color = variant?.color ?? product.colors?.[0]?.name;
-    const matchedVariant =
-      overrideVariantId ??
-      (product.variants?.find((v) => v.name === size && v.available)?.id ??
-        product.variants?.find((v) => v.available)?.id);
-    const key = `${product.id}-${matchedVariant ?? size ?? 'default'}-${color ?? 'default'}`;
+    let variantId = explicitVariantId;
+    if (!variantId && product.variants && product.variants.length > 0) {
+      const matched = size
+        ? product.variants.find((v) => v.name === size && v.available)
+        : undefined;
+      variantId = matched?.id ?? product.variants.find((v) => v.available)?.id;
+    }
+    const key = `${product.id}-${variantId ?? size ?? 'default'}-${color ?? 'default'}`;
 
     setCart((prev) => {
       const existing = prev.find((item) => item.key === key);
       if (existing) {
         return prev.map((item) =>
-          item.key === key ? { ...item, qty: Math.min(20, item.qty + 1) } : item
+          item.key === key ? { ...item, qty: item.qty + 1 } : item
         );
       }
-      return [...prev, { key, product, variantId: matchedVariant, size, color, qty: 1 }];
+      return [...prev, { key, product, variantId, size, color, qty: 1 }];
     });
-    setOrderPlaced(false);
     setAddedToast(product.name[lang]);
     window.setTimeout(() => setAddedToast(null), 1600);
-
-    // Fire browser AddToCart Pixel/GA4 event on live storefront.
-    if (interactiveStandalone) {
-      const w = window as unknown as {
-        sfTrack?: (ev: string, params?: Record<string, unknown>) => void;
-      };
-      w.sfTrack?.('AddToCart', {
-        currency: 'BDT',
-        value: product.price,
-        content_ids: [String(product.id)],
-        content_type: 'product',
-      });
-    }
   };
 
   useEffect(() => {
@@ -192,6 +204,16 @@ export function StorefrontPreview({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalCartAdd?.nonce]);
+
+  const scrollToSection = (sectionId: SectionId) => {
+    onSelectPage?.(null);
+    window.setTimeout(() => {
+      const el = previewRootRef.current?.querySelector(`[data-section-id="${sectionId}"]`);
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 30);
+  };
 
   const updateCartQty = (key: string, delta: number) => {
     setCart((prev) =>
@@ -439,6 +461,11 @@ export function StorefrontPreview({
               }`}
               style={{ objectPosition: product.objectPosition ?? 'center' }}
             />
+            {product.inStock === false && (
+              <span className="absolute bottom-2.5 left-2.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-900/90 text-white">
+                {isBn ? 'স্টক শেষ' : 'Out of Stock'}
+              </span>
+            )}
             {product.discountPercent && (
               <span
                 className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[11px] font-bold text-white tabular-nums"
@@ -465,7 +492,7 @@ export function StorefrontPreview({
                 {config.categories.find((c) => c.id === product.categoryId)?.name[lang] ??
                   product.categoryId}
               </span>
-              {product.reviewsCount > 0 && (
+              {product.rating > 0 && (
                 <span className="inline-flex items-center gap-0.5 font-semibold text-slate-700 tabular-nums shrink-0">
                   <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
                   <span>{product.rating.toFixed(1)}</span>
@@ -551,12 +578,21 @@ export function StorefrontPreview({
 
           <button
             type="button"
+            disabled={product.inStock === false}
             onClick={() => addToCart(product)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white transition-opacity hover:opacity-90 shrink-0"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
             style={{ backgroundColor: primary }}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{isBn ? 'যোগ করুন' : 'Add'}</span>
+            <span>
+              {product.inStock === false
+                ? isBn
+                  ? 'স্টক শেষ'
+                  : 'Sold Out'
+                : isBn
+                ? 'যোগ করুন'
+                : 'Add'}
+            </span>
           </button>
         </div>
       </article>
@@ -995,7 +1031,7 @@ export function StorefrontPreview({
                       <span className="font-bold" style={{ color: primary }}>
                         {formatTaka(featuredProduct.price)}
                       </span>
-                      {featuredProduct.reviewsCount > 0 && (
+                      {featuredProduct.rating > 0 && (
                         <span className="inline-flex items-center gap-0.5 text-slate-600 font-semibold">
                           <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
                           {featuredProduct.rating}
@@ -1836,16 +1872,17 @@ export function StorefrontPreview({
   return (
     <div
       key={refreshKey}
-      className={`h-full w-full flex flex-col items-center overflow-hidden ${
-        interactiveStandalone ? 'bg-white' : 'studio-canvas p-3 sm:p-5'
+      className={`w-full flex flex-col items-center ${
+        interactiveStandalone ? 'min-h-[100dvh] bg-white' : 'h-full overflow-hidden studio-canvas p-3 sm:p-5'
       }`}
     >
       <div
+        ref={previewRootRef}
         className={`${
           interactiveStandalone
-            ? 'w-full h-full'
-            : `${frameWidthClass} h-full rounded-2xl border border-slate-300/80 shadow-[0_14px_40px_-14px_rgba(15,23,42,0.16)]`
-        } bg-white flex flex-col overflow-hidden transition-all duration-200`}
+            ? 'w-full min-h-[100dvh]'
+            : `${frameWidthClass} h-full rounded-2xl border border-slate-300/80 shadow-[0_14px_40px_-14px_rgba(15,23,42,0.16)] overflow-hidden`
+        } bg-white flex flex-col transition-all duration-200`}
         style={{ fontFamily: fontCss }}
       >
         {/* Browser Chrome Bar (Builder mode only) */}
@@ -1880,108 +1917,180 @@ export function StorefrontPreview({
         )}
 
         {/* Storefront Sticky Header */}
-        <div className="relative bg-white border-b border-slate-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-3 shrink-0 z-20">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => onSelectPage?.(null)}
-              className="inline-flex items-center gap-2 whitespace-nowrap shrink-0"
-            >
-              <span
-                className="w-7 h-7 rounded-lg text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0"
-                style={{ backgroundColor: primary }}
-              >
-                {config.header.logoText[lang].slice(0, 2).toUpperCase()}
-              </span>
-              <span className="text-sm font-bold text-slate-900">
-                {config.header.logoText[lang]}
-              </span>
-            </button>
-
-            {!isMobile && (
-              <span className="inline-flex items-center gap-1 text-xs text-slate-500 truncate max-w-[175px]">
-                <MapPin className="w-3.5 h-3.5 shrink-0" style={{ color: primary }} />
-                <span className="truncate">{config.header.location[lang]}</span>
-              </span>
-            )}
-          </div>
-
-          {config.header.showSearch && !isMobile && (
-            <div className="flex-1 max-w-xs mx-2">
-              <div className="flex items-center rounded-lg bg-slate-100 border border-slate-200/80 px-2.5 py-1.5">
-                <Search className="w-3.5 h-3.5 text-slate-400 mr-2 shrink-0" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={isBn ? 'পণ্য খুঁজুন...' : 'Search products...'}
-                  aria-label="Search storefront products"
-                  className="flex-1 bg-transparent text-xs text-slate-900 focus:outline-none min-w-0"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-center gap-2 shrink-0">
-            {config.header.showWishlist && (
+        <header
+          onClick={(e) => {
+            if (interactiveStandalone) return;
+            const el = e.target as HTMLElement;
+            if (el.closest('input, button, a, nav')) return;
+            onClickHeader?.();
+          }}
+          className={`${interactiveStandalone ? 'sticky top-0' : 'relative'} bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 shrink-0 z-30 ${
+            !interactiveStandalone && onClickHeader
+              ? 'cursor-pointer hover:bg-slate-50/70 transition-colors'
+              : ''
+          }`}
+        >
+          <div className="h-14 flex items-center justify-between gap-3 max-w-7xl mx-auto">
+            <div className="flex items-center gap-3 min-w-0">
               <button
                 type="button"
-                aria-label="Storefront wishlist"
-                onClick={() => setMobileTab('wishlist')}
-                className="relative w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:bg-slate-100"
+                onClick={() => {
+                  onSelectPage?.(null);
+                  if (!interactiveStandalone) onClickHeader?.();
+                  else window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="inline-flex items-center gap-2 whitespace-nowrap shrink-0"
               >
-                <Heart className="w-4 h-4" />
-                {wishlistIds.length > 0 && (
+                {config.header.logoImage ? (
+                  <img
+                    src={config.header.logoImage}
+                    alt={config.header.logoText[lang]}
+                    className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
+                  />
+                ) : (
                   <span
-                    className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full text-[10px] font-bold text-white inline-flex items-center justify-center tabular-nums"
+                    className="w-8 h-8 rounded-lg text-white text-xs font-extrabold inline-flex items-center justify-center shrink-0"
                     style={{ backgroundColor: primary }}
                   >
-                    {wishlistIds.length}
+                    {config.header.logoText[lang].slice(0, 2).toUpperCase()}
                   </span>
                 )}
+                <span className="text-sm font-bold text-slate-900">
+                  {config.header.logoText[lang]}
+                </span>
               </button>
-            )}
 
-            {config.header.showCart && (
-              <button
-                type="button"
-                aria-label="Open shopping cart"
-                onClick={() => setCartOpen(true)}
-                className="relative w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:bg-slate-100"
-              >
-                <ShoppingBag className="w-4 h-4" />
-                {cartCount > 0 && (
-                  <span
-                    className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full text-[10px] font-bold text-white inline-flex items-center justify-center tabular-nums"
-                    style={{ backgroundColor: primary }}
+              {/* Standard E-Commerce Desktop Navigation */}
+              {!isMobile && !isTablet && (
+                <nav
+                  aria-label={isBn ? 'প্রধান মেনু' : 'Store navigation'}
+                  className="hidden lg:flex items-center gap-1 ml-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectPage?.(null);
+                      if (interactiveStandalone) window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors"
                   >
-                    {cartCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            <button
-              type="button"
-              aria-label={onTrackOrder ? (isBn ? 'অর্ডার ট্র্যাক করুন' : 'Track order') : 'Customer account'}
-              title={onTrackOrder ? (isBn ? 'অর্ডার ট্র্যাক করুন' : 'Track order') : undefined}
-              onClick={() => (onTrackOrder ? onTrackOrder() : setMobileTab('profile'))}
-              className={
-                onTrackOrder
-                  ? 'h-8 px-2.5 rounded-lg bg-slate-100 text-slate-700 inline-flex items-center gap-1.5 text-[11px] font-semibold hover:bg-slate-200/70'
-                  : 'w-8 h-8 rounded-lg bg-slate-100 text-slate-700 inline-flex items-center justify-center hover:bg-slate-200/70'
-              }
-            >
-              <User className="w-4 h-4" />
-              {onTrackOrder && !isMobile && (
-                <span>{isBn ? 'ট্র্যাক অর্ডার' : 'Track'}</span>
+                    {isBn ? 'হোম' : 'Home'}
+                  </button>
+                  {config.sections.categories?.visible && (
+                    <button
+                      type="button"
+                      onClick={() => scrollToSection('categories')}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+                    >
+                      {isBn ? 'ক্যাটাগরি' : 'Categories'}
+                    </button>
+                  )}
+                  {config.sections.exploreProducts?.visible && (
+                    <button
+                      type="button"
+                      onClick={() => scrollToSection('exploreProducts')}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+                    >
+                      {isBn ? 'পণ্যসমূহ' : 'Products'}
+                    </button>
+                  )}
+                  {config.sections.specialOffers?.visible && (
+                    <button
+                      type="button"
+                      onClick={() => scrollToSection('specialOffers')}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors"
+                    >
+                      {isBn ? 'অফার' : 'Offers'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => (onTrackOrder ? onTrackOrder() : onSelectPage?.('help'))}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:text-slate-950 hover:bg-slate-100 transition-colors inline-flex items-center gap-1"
+                  >
+                    <PackageSearch className="w-3.5 h-3.5" style={{ color: primary }} />
+                    <span>{isBn ? 'ট্র্যাক অর্ডার' : 'Track Order'}</span>
+                  </button>
+                </nav>
               )}
-            </button>
+            </div>
+
+            {config.header.showSearch && !isMobile && (
+              <div className="flex-1 max-w-[230px] mx-2">
+                <div className="flex items-center rounded-lg bg-slate-100 border border-slate-200/80 px-2.5 py-1.5">
+                  <Search className="w-3.5 h-3.5 text-slate-400 mr-2 shrink-0" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={isBn ? 'পণ্য খুঁজুন...' : 'Search products...'}
+                    aria-label="Search storefront products"
+                    className="flex-1 bg-transparent text-xs text-slate-900 focus:outline-none min-w-0"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 shrink-0">
+              {config.header.showWishlist && (
+                <button
+                  type="button"
+                  aria-label="Storefront wishlist"
+                  onClick={() => setMobileTab('wishlist')}
+                  className="relative w-8 h-8 rounded-lg inline-flex items-center justify-center text-slate-600 hover:bg-slate-100"
+                >
+                  <Heart className="w-4 h-4" />
+                  {wishlistIds.length > 0 && (
+                    <span
+                      className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full text-[10px] font-bold text-white inline-flex items-center justify-center tabular-nums"
+                      style={{ backgroundColor: primary }}
+                    >
+                      {wishlistIds.length}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {config.header.showCart && (
+                <button
+                  type="button"
+                  aria-label="Open shopping cart"
+                  onClick={() => setCartOpen(true)}
+                  className="relative h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 transition-colors"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  {!isMobile && <span>{isBn ? 'ব্যাগ' : 'Cart'}</span>}
+                  {cartCount > 0 && (
+                    <span
+                      className="min-w-4 h-4 px-1 rounded-full text-[10px] font-bold text-white inline-flex items-center justify-center tabular-nums"
+                      style={{ backgroundColor: primary }}
+                    >
+                      {cartCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {onTrackOrder && (isMobile || isTablet) && (
+                <button
+                  type="button"
+                  aria-label={isBn ? 'অর্ডার ট্র্যাক করুন' : 'Track order'}
+                  onClick={onTrackOrder}
+                  className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 inline-flex items-center justify-center hover:bg-slate-200/70"
+                >
+                  <PackageSearch className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        </header>
 
         {/* Scrollable Storefront Body */}
-        <div className="relative flex-1 overflow-y-auto builder-scroll bg-white">
+        <div
+          className={`relative flex-1 bg-white ${
+            interactiveStandalone ? '' : 'overflow-y-auto builder-scroll'
+          }`}
+        >
           {addedToast && (
             <div className="sticky top-2 z-30 flex justify-center pointer-events-none px-4">
               <div className="bg-slate-900 text-white text-xs font-semibold px-3.5 py-2 rounded-lg shadow-md inline-flex items-center gap-1.5">
@@ -2020,25 +2129,11 @@ export function StorefrontPreview({
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-5 space-y-3">
-                  {orderPlaced ? (
-                    <div className="py-10 text-center space-y-2">
-                      <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 inline-flex items-center justify-center mx-auto">
-                        <Check className="w-5 h-5" />
-                      </div>
-                      <p className="text-sm font-bold text-slate-900">
-                        {isBn ? 'ডেমো অর্ডার নিশ্চিত হয়েছে!' : 'Demo Order Confirmed!'}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {isBn
-                          ? 'এটি একটি ইন্টারেক্টিভ স্টোরফ্রন্ট প্রিভিউ।'
-                          : 'Your storefront cart flow works end-to-end.'}
-                      </p>
-                    </div>
-                  ) : cart.length === 0 ? (
+                  {cart.length === 0 ? (
                     <p className="text-xs text-slate-500 text-center py-12">
                       {isBn
                         ? 'আপনার ব্যাগ খালি। যেকোনো পণ্যে "যোগ করুন" চাপুন।'
-                        : 'Your cart is empty. Click Add on any product card to test checkout.'}
+                        : 'Your cart is empty. Click Add on any product card to start ordering.'}
                     </p>
                   ) : (
                     cart.map((entry) => (
@@ -2091,7 +2186,7 @@ export function StorefrontPreview({
                   )}
                 </div>
 
-                {cart.length > 0 && !orderPlaced && (
+                {cart.length > 0 && (
                   <div className="p-5 border-t border-slate-200 space-y-3">
                     <div className="flex items-center justify-between text-sm font-bold text-slate-900 tabular-nums">
                       <span>{isBn ? 'মোট' : 'Subtotal'}</span>
@@ -2100,29 +2195,34 @@ export function StorefrontPreview({
                     <button
                       type="button"
                       onClick={() => {
+                        setCartOpen(false);
                         if (onCheckoutCart) {
-                          setCartOpen(false);
                           onCheckoutCart(cart);
                         } else {
-                          setCart([]);
-                          setOrderPlaced(true);
+                          setPreviewCheckoutOpen(true);
                         }
                       }}
-                      className="w-full py-2.5 rounded-xl text-xs font-bold text-white"
+                      className="w-full py-2.5 rounded-xl text-xs font-bold text-white transition-opacity hover:opacity-95"
                       style={{ backgroundColor: primary }}
                     >
-                      {onCheckoutCart
-                        ? isBn
-                          ? 'অর্ডার কনফার্ম করুন (COD)'
-                          : 'Proceed to COD Checkout'
-                        : isBn
-                        ? 'ডেমো অর্ডার কনফার্ম করুন'
-                        : 'Place Demo Order'}
+                      {isBn ? 'চেকআউট করুন (ক্যাশ অন ডেলিভারি)' : 'Proceed to Checkout (COD)'}
                     </button>
                   </div>
                 )}
               </div>
             </div>
+          )}
+
+          {/* Builder / Visit Preview Checkout Form (no fake demo confirmation) */}
+          {previewCheckoutOpen && cart.length > 0 && (
+            <LiveCheckout
+              initialLines={cart}
+              ctx={PREVIEW_CHECKOUT_CTX}
+              lang={lang}
+              primary={primary}
+              previewMode
+              onClose={() => setPreviewCheckoutOpen(false)}
+            />
           )}
         </div>
 
@@ -2130,14 +2230,14 @@ export function StorefrontPreview({
         {isMobile && (
           <nav
             aria-label="Mobile storefront navigation"
-            className="h-14 bg-white border-t border-slate-200 px-2 grid grid-cols-4 items-center shrink-0"
+            className={`${interactiveStandalone ? 'sticky bottom-0 z-30' : ''} h-14 bg-white border-t border-slate-200 px-2 grid grid-cols-4 items-center shrink-0`}
           >
             {(
               [
                 { id: 'home', label: isBn ? 'হোম' : 'Home', icon: Home },
                 { id: 'categories', label: isBn ? 'ক্যাটাগরি' : 'Categories', icon: LayoutGrid },
-                { id: 'wishlist', label: isBn ? 'উইশলিস্ট' : 'Wishlist', icon: Heart },
-                { id: 'profile', label: isBn ? 'প্রোফাইল' : 'Profile', icon: User },
+                { id: 'wishlist', label: isBn ? 'ট্র্যাক' : 'Track', icon: PackageSearch },
+                { id: 'profile', label: isBn ? 'ব্যাগ' : 'Cart', icon: ShoppingBag },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -2150,12 +2250,14 @@ export function StorefrontPreview({
                     setMobileTab(tab.id);
                     if (tab.id === 'home') {
                       onSelectPage?.(null);
+                      if (interactiveStandalone) window.scrollTo({ top: 0, behavior: 'smooth' });
                     } else if (tab.id === 'categories') {
-                      onSelectPage?.(null);
-                      const el = document.querySelector('[data-section-id="categories"]');
-                      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    } else if (tab.id === 'profile' && onTrackOrder) {
-                      onTrackOrder();
+                      scrollToSection('categories');
+                    } else if (tab.id === 'wishlist') {
+                      if (onTrackOrder) onTrackOrder();
+                      else onSelectPage?.('help');
+                    } else if (tab.id === 'profile') {
+                      setCartOpen(true);
                     }
                   }}
                   className="flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-semibold transition-colors"

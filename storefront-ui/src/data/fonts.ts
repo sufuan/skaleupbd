@@ -1,4 +1,4 @@
-import type { FontFamilyId } from '../types/store';
+import type { FontFamilyId } from '../types/store.ts';
 
 export interface FontOption {
   id: FontFamilyId;
@@ -85,4 +85,64 @@ export const SECONDARY_COLOR_PRESETS = [
   { name: 'Plum', hex: '#6D28D9' },
   { name: 'Stone', hex: '#44403C' },
   { name: 'Ocean', hex: '#0369A1' },
+];
+
+export interface BrandLookPreset {
+  id: string;
+  nameEn: string;
+  nameBn: string;
+  primaryColor: string;
+  secondaryColor: string;
+  fontFamily: FontFamilyId;
+}
+
+export const BRAND_LOOK_PRESETS: BrandLookPreset[] = [
+  {
+    id: 'royal-emerald',
+    nameEn: 'Royal Emerald',
+    nameBn: 'রয়্যাল এমারেল্ড',
+    primaryColor: '#0F766E',
+    secondaryColor: '#0F172A',
+    fontFamily: 'Plus Jakarta Sans',
+  },
+  {
+    id: 'minimal-noir',
+    nameEn: 'Minimal Noir',
+    nameBn: 'মিনিমাল ব্ল্যাক',
+    primaryColor: '#18181B',
+    secondaryColor: '#44403C',
+    fontFamily: 'Playfair Display',
+  },
+  {
+    id: 'festive-maroon',
+    nameEn: 'Festive Maroon',
+    nameBn: 'উৎসব মেরুন',
+    primaryColor: '#BE123C',
+    secondaryColor: '#0F172A',
+    fontFamily: 'Hind Siliguri',
+  },
+  {
+    id: 'modern-ocean',
+    nameEn: 'Modern Ocean',
+    nameBn: 'মডার্ন ওশান',
+    primaryColor: '#1D4ED8',
+    secondaryColor: '#0F172A',
+    fontFamily: 'DM Sans',
+  },
+  {
+    id: 'warm-terracotta',
+    nameEn: 'Warm Terracotta',
+    nameBn: 'ওয়ার্ম টেরাকোটা',
+    primaryColor: '#C2410C',
+    secondaryColor: '#44403C',
+    fontFamily: 'Outfit',
+  },
+  {
+    id: 'bangla-heritage',
+    nameEn: 'Bangla Heritage',
+    nameBn: 'বাংলা হেরিটেজ',
+    primaryColor: '#15803D',
+    secondaryColor: '#B45309',
+    fontFamily: 'Noto Sans Bengali',
+  },
 ];

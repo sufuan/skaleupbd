@@ -26,6 +26,7 @@ interface AiDesignAssistantProps {
   onClearTarget: () => void;
   onApplyAiConfig: (nextConfig: StoreConfig) => void;
   onUndoToSnapshot: (snapshot: StoreConfig) => void;
+  rightDrawerOpen?: boolean;
 }
 
 function getContextualSuggestions(
@@ -87,6 +88,7 @@ export function AiDesignAssistant({
   onClearTarget,
   onApplyAiConfig,
   onUndoToSnapshot,
+  rightDrawerOpen = false,
 }: AiDesignAssistantProps) {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -210,7 +212,11 @@ export function AiDesignAssistant({
     : 'e.g. button ta lal koro, ফন্ট বদলাও...';
 
   return (
-    <div className="fixed bottom-5 right-5 lg:right-[352px] z-40 flex flex-col items-end">
+    <div
+      className={`fixed bottom-5 right-5 z-40 flex flex-col items-end transition-all duration-200 ${
+        rightDrawerOpen ? 'lg:right-[360px]' : 'lg:right-6'
+      }`}
+    >
       {open && (
         <section
           aria-label="AI Design Assistant"

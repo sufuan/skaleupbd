@@ -51,17 +51,18 @@ class ResolveStorefrontHost
         $request->attributes->set('storefront', $sf);
         $request->attributes->set('storefront_kind', $resolved['kind']);
 
-        $isPublic = ($request->isMethod('GET') && ($path === '/' || preg_match('#^/p/\d+$#', $path)
+        $isGetOrHead = $request->isMethod('GET') || $request->isMethod('HEAD');
+        $isPublic = ($isGetOrHead && ($path === '/' || preg_match('#^/p/\d+$#', $path)
                 || preg_match('#^/order-success/[^/]+$#', $path) || $path === '/report' || $path === '/track'
                 || preg_match('#^/[a-z0-9][a-z0-9-]*$#', $path)))
             || ($request->isMethod('POST') && ($path === '/order' || $path === '/report' || $path === '/track'));
         if (! $isPublic) {
             return redirect()->to($request->getScheme().'://'.$host.'/');
         }
-        if ($path === '/' && $request->isMethod('GET')) {
+        if ($path === '/' && $isGetOrHead) {
             return app(StorefrontPublicController::class)->home($request);
         }
-        if ($request->isMethod('GET') && preg_match('#^/([a-z0-9][a-z0-9-]*)$#', $path, $m)
+        if ($isGetOrHead && preg_match('#^/([a-z0-9][a-z0-9-]*)$#', $path, $m)
             && ! in_array($m[1], ['report', 'track'], true)) {
             return app(StorefrontPublicController::class)->page($request, $m[1]);
         }

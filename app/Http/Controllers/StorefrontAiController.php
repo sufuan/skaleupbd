@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Ai\Clients\GeminiClient;
 use App\Services\Ai\Contracts\LLMClient;
 use App\Services\Ai\DTO\LLMRequest;
 use App\Services\StorefrontTheme;
 use App\Support\ShopContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Real Gemini AI Storefront Design Assistant (POST /storefront/ai/command).
@@ -90,6 +92,7 @@ SYS;
         $user = $targetLine.'Current store: '.mb_substr((string) ($data['summary'] ?? ''), 0, 4000)."\nSeller instruction: ".$prompt;
 
         $json = null;
+        $llmError = null;
         try {
             $bizId = ShopContext::id($request);
             $resp = $this->llm->generateJson(new LLMRequest(
@@ -98,15 +101,27 @@ SYS;
                 systemPrompt: $system,
                 businessId: $bizId > 0 ? $bizId : null,
                 temperature: 0.3,
-                maxOutputTokens: 700,
+                maxOutputTokens: 1200,
                 expectJson: true,
             ));
-            $json = is_array($resp->json) ? $resp->json : json_decode((string) $resp->text, true);
-        } catch (\Throwable) {
+            if ($resp->ok) {
+                $json = is_array($resp->json) ? $resp->json : GeminiClient::decodeJsonBlock((string) $resp->text);
+            } else {
+                $llmError = $resp->errorMessage ?? 'llm_failed';
+                Log::warning('storefront.ai.sfx_fallback', [
+                    'provider' => $resp->provider,
+                    'model' => $resp->model,
+                    'error' => $llmError,
+                    'latency_ms' => $resp->latencyMs,
+                ]);
+            }
+        } catch (\Throwable $e) {
+            $llmError = $e->getMessage();
+            Log::warning('storefront.ai.sfx_exception', ['error' => mb_substr($llmError, 0, 200)]);
             $json = null;
         }
         if (! is_array($json)) {
-            return response()->json(['reply' => 'AI এখন সাড়া দিচ্ছে না, একটু পরে আবার চেষ্টা করুন।', 'toolCalls' => []]);
+            $json = $this->sfxDeterministicFallback($prompt, $target);
         }
         $allowed = ['setTheme', 'setFont', 'updateText', 'switchTemplate', 'toggleSection', 'reorderSections', 'styleElement'];
         $calls = [];
@@ -120,6 +135,236 @@ SYS;
             'reply' => mb_substr(trim(strip_tags((string) ($json['reply'] ?? ''))), 0, 400),
             'toolCalls' => $calls,
         ]);
+    }
+
+    /**
+     * Deterministic Bangla / Banglish / English design fallback for /storefront/ai/sfx
+     * when the LLM provider times out, hits a rate limit, or returns non-JSON output.
+     *
+     * @param  array<string, mixed>|null  $target
+     * @return array{reply: string, toolCalls: array<int, array{name: string, args: array<string, mixed>}>}
+     */
+    private function sfxDeterministicFallback(string $prompt, ?array $target): array
+    {
+        $low = mb_strtolower($prompt, 'UTF-8');
+        $calls = [];
+        $notes = [];
+
+        $validSections = ['intro', 'banners', 'categories', 'specialOffers', 'exploreProducts', 'testimonials', 'offerBanner', 'recentlyViewed', 'whyChooseUs', 'footer'];
+        $sectionId = is_string($target['sectionId'] ?? null) && in_array($target['sectionId'], $validSections, true)
+            ? $target['sectionId']
+            : null;
+        $elementKind = is_string($target['elementKind'] ?? null) && in_array($target['elementKind'], ['section', 'promoTitle', 'title', 'subtitle', 'button'], true)
+            ? $target['elementKind']
+            : null;
+
+        if ($sectionId === null) {
+            if (preg_match('/(offer banner|অফার ব্যানার)/iu', $low)) {
+                $sectionId = 'offerBanner';
+            } elseif (preg_match('/(offer|অফার|deal)/iu', $low)) {
+                $sectionId = 'specialOffers';
+            } elseif (preg_match('/(categor|ক্যাটাগরি)/iu', $low)) {
+                $sectionId = 'categories';
+            } elseif (preg_match('/(testimonial|review|রিভিউ|মতামত)/iu', $low)) {
+                $sectionId = 'testimonials';
+            } elseif (preg_match('/(banner|ব্যানার)/iu', $low)) {
+                $sectionId = 'banners';
+            } elseif (preg_match('/(footer|ফুটার)/iu', $low)) {
+                $sectionId = 'footer';
+            } elseif (preg_match('/(recent|সম্প্রতি)/iu', $low)) {
+                $sectionId = 'recentlyViewed';
+            } elseif (preg_match('/(why|কেন আমাদের)/iu', $low)) {
+                $sectionId = 'whyChooseUs';
+            } elseif (preg_match('/(explore|product|পণ্য)/iu', $low)) {
+                $sectionId = 'exploreProducts';
+            }
+        }
+
+        if ($elementKind === null) {
+            if (preg_match('/(button|বাটন|btn)/iu', $low)) {
+                $elementKind = 'button';
+            } elseif (preg_match('/(title|headline|শিরোনাম|হেডলাইন|টাইটেল)/iu', $low)) {
+                $elementKind = 'title';
+            } elseif (preg_match('/(subtitle|সাবটাইটেল)/iu', $low)) {
+                $elementKind = 'subtitle';
+            }
+        }
+
+        $targetSec = $sectionId ?? 'intro';
+
+        // 1. Reset style
+        if (preg_match('/(reset|রিসেট)/iu', $low) && ($target !== null || $elementKind !== null)) {
+            $calls[] = [
+                'name' => 'styleElement',
+                'args' => ['sectionId' => $targetSec, 'elementKind' => $elementKind ?? 'section', 'reset' => true],
+            ];
+            $notes[] = 'স্টাইল রিসেট করা হয়েছে';
+        }
+
+        // 2. Colors
+        $colorMap = [
+            'লাল' => '#DC2626', 'lal' => '#DC2626', 'red' => '#DC2626',
+            'সবুজ' => '#059669', 'sobuj' => '#059669', 'shobuj' => '#059669', 'green' => '#059669', 'emerald' => '#0F766E',
+            'নীল' => '#2563EB', 'nil' => '#2563EB', 'neel' => '#2563EB', 'blue' => '#2563EB', 'navy' => '#1E3A8A',
+            'বেগুনি' => '#6D28D9', 'beguni' => '#6D28D9', 'purple' => '#6D28D9', 'violet' => '#6D28D9',
+            'কালো' => '#111827', 'kalo' => '#111827', 'black' => '#111827', 'ডার্ক' => '#111827', 'dark' => '#111827',
+            'সাদা' => '#FFFFFF', 'sada' => '#FFFFFF', 'white' => '#FFFFFF',
+            'কমলা' => '#EA580C', 'komola' => '#EA580C', 'orange' => '#EA580C',
+            'গোলাপি' => '#DB2777', 'golapi' => '#DB2777', 'pink' => '#DB2777', 'rose' => '#BE123C',
+            'মেরুন' => '#881337', 'maroon' => '#881337',
+            'হলুদ' => '#CA8A04', 'holud' => '#CA8A04', 'yellow' => '#CA8A04', 'gold' => '#B45309',
+            'ক্রিম' => '#FAF7F2', 'cream' => '#FAF7F2',
+            'teal' => '#0F766E', 'indigo' => '#4338CA',
+        ];
+        $foundHex = null;
+        if (preg_match('/#[0-9a-fA-F]{6}/', $prompt, $hm)) {
+            $foundHex = strtoupper($hm[0]);
+        } else {
+            foreach ($colorMap as $word => $hex) {
+                if (str_contains($low, $word)) {
+                    $foundHex = $hex;
+                    break;
+                }
+            }
+        }
+
+        $styleArgs = ['sectionId' => $targetSec, 'elementKind' => $elementKind ?? 'button'];
+        $hasStylePatch = false;
+
+        if ($foundHex !== null) {
+            if ($elementKind === 'button' || $elementKind === 'section' || str_contains($low, 'ব্যাকগ্রাউন্ড') || str_contains($low, 'background')) {
+                $styleArgs['elementKind'] = $elementKind ?? (str_contains($low, 'সেকশন') || str_contains($low, 'section') ? 'section' : 'button');
+                $styleArgs['backgroundColor'] = $foundHex;
+                $hasStylePatch = true;
+                $notes[] = 'রঙ আপডেট করা হয়েছে';
+            } elseif ($elementKind === 'title' || $elementKind === 'subtitle' || $elementKind === 'promoTitle') {
+                $styleArgs['elementKind'] = $elementKind;
+                $styleArgs['textColor'] = $foundHex;
+                $hasStylePatch = true;
+                $notes[] = 'টেক্সটের রঙ পরিবর্তন করা হয়েছে';
+            } else {
+                $calls[] = ['name' => 'setTheme', 'args' => ['primaryColor' => $foundHex]];
+                $notes[] = 'স্টোরের মূল রঙ আপডেট করা হয়েছে';
+            }
+        }
+
+        if (preg_match('/(পিল|pill|রাউন্ড|round|গোল)/iu', $low)) {
+            $styleArgs['elementKind'] = $elementKind ?? 'button';
+            $styleArgs['borderRadius'] = 'full';
+            $hasStylePatch = true;
+            $notes[] = 'রাউন্ডেড পিল স্টাইল দেওয়া হয়েছে';
+        } elseif (preg_match('/(চৌকো|square|sharp)/iu', $low)) {
+            $styleArgs['elementKind'] = $elementKind ?? 'button';
+            $styleArgs['borderRadius'] = 'none';
+            $hasStylePatch = true;
+            $notes[] = 'চৌকো স্টাইল দেওয়া হয়েছে';
+        }
+
+        if (preg_match('/(বড়|বড়|large|big|xl)/iu', $low)) {
+            $styleArgs['elementKind'] = $elementKind ?? 'title';
+            $styleArgs['fontSize'] = 'xl';
+            $hasStylePatch = true;
+            $notes[] = 'লেখার সাইজ বড় করা হয়েছে';
+        } elseif (preg_match('/(ছোট|small)/iu', $low)) {
+            $styleArgs['elementKind'] = $elementKind ?? 'title';
+            $styleArgs['fontSize'] = 'sm';
+            $hasStylePatch = true;
+            $notes[] = 'লেখার সাইজ ছোট করা হয়েছে';
+        }
+
+        if (preg_match('/(বোল্ড|bold|bolder)/iu', $low)) {
+            $styleArgs['elementKind'] = $elementKind ?? 'title';
+            $styleArgs['fontWeight'] = 'extrabold';
+            $hasStylePatch = true;
+            $notes[] = 'লেখা আরও বোল্ড করা হয়েছে';
+        }
+
+        if ($hasStylePatch) {
+            $calls[] = ['name' => 'styleElement', 'args' => $styleArgs];
+        }
+
+        // 3. Fonts
+        if (preg_match('/(siliguri|শিলিগুড়ি|শিলিগুড়ি)/iu', $low)) {
+            $calls[] = ['name' => 'setFont', 'args' => ['fontFamily' => 'Hind Siliguri']];
+            $notes[] = 'Hind Siliguri ফন্ট সেট করা হয়েছে';
+        } elseif (preg_match('/(noto|নোটো)/iu', $low)) {
+            $calls[] = ['name' => 'setFont', 'args' => ['fontFamily' => 'Noto Sans Bengali']];
+            $notes[] = 'Noto Sans Bengali ফন্ট সেট করা হয়েছে';
+        } elseif (preg_match('/(playfair|serif|সাহিত্যিক)/iu', $low)) {
+            $calls[] = ['name' => 'setFont', 'args' => ['fontFamily' => 'Playfair Display']];
+            $notes[] = 'Playfair Display ফন্ট সেট করা হয়েছে';
+        } elseif (preg_match('/(outfit)/iu', $low)) {
+            $calls[] = ['name' => 'setFont', 'args' => ['fontFamily' => 'Outfit']];
+            $notes[] = 'Outfit ফন্ট সেট করা হয়েছে';
+        } elseif (preg_match('/(dm sans)/iu', $low)) {
+            $calls[] = ['name' => 'setFont', 'args' => ['fontFamily' => 'DM Sans']];
+            $notes[] = 'DM Sans ফন্ট সেট করা হয়েছে';
+        } elseif (preg_match('/(jakarta)/iu', $low)) {
+            $calls[] = ['name' => 'setFont', 'args' => ['fontFamily' => 'Plus Jakarta Sans']];
+            $notes[] = 'Plus Jakarta Sans ফন্ট সেট করা হয়েছে';
+        } elseif (preg_match('/(ফন্ট|font)/iu', $low)) {
+            $calls[] = ['name' => 'setFont', 'args' => ['fontFamily' => 'Hind Siliguri']];
+            $notes[] = 'স্টোরের ফন্ট Hind Siliguri করা হয়েছে';
+        }
+
+        // 4. Templates
+        if (preg_match('/(minimal|মিনিমাল)/iu', $low)) {
+            $tpl = $targetSec === 'intro' ? 'minimal' : 'minimal-list';
+            $calls[] = ['name' => 'switchTemplate', 'args' => ['sectionId' => $targetSec, 'template' => $tpl]];
+            $notes[] = 'Minimal টেমপ্লেট চালু করা হয়েছে';
+        } elseif (preg_match('/(modern|মডার্ন)/iu', $low) && $targetSec === 'intro') {
+            $calls[] = ['name' => 'switchTemplate', 'args' => ['sectionId' => 'intro', 'template' => 'modern']];
+            $notes[] = 'Modern হিরো টেমপ্লেট চালু করা হয়েছে';
+        } elseif (preg_match('/(classic|ক্লাসিক)/iu', $low) && $targetSec === 'intro') {
+            $calls[] = ['name' => 'switchTemplate', 'args' => ['sectionId' => 'intro', 'template' => 'classic']];
+            $notes[] = 'Classic হিরো টেমপ্লেট চালু করা হয়েছে';
+        }
+
+        // 5. Section toggle
+        if (preg_match('/(লুকাও|লুকিয়ে|লুকিয়ে|hide|বন্ধ)/iu', $low)) {
+            $calls[] = ['name' => 'toggleSection', 'args' => ['sectionId' => $targetSec, 'visible' => false]];
+            $notes[] = 'সেকশনটি লুকানো হয়েছে';
+        } elseif (preg_match('/(দেখাও|show|চালু)/iu', $low) && ($sectionId !== null || $target !== null)) {
+            $calls[] = ['name' => 'toggleSection', 'args' => ['sectionId' => $targetSec, 'visible' => true]];
+            $notes[] = 'সেকশনটি দৃশ্যমান করা হয়েছে';
+        }
+
+        // 6. Section reorder
+        if (preg_match('/(উপরে|upore|move up|\bup\b|top)/iu', $low)) {
+            $calls[] = ['name' => 'reorderSections', 'args' => ['sectionId' => $targetSec, 'direction' => 'up']];
+            $notes[] = 'সেকশনটি উপরে নেওয়া হয়েছে';
+        } elseif (preg_match('/(নিচে|niche|move down|\bdown\b|bottom)/iu', $low)) {
+            $calls[] = ['name' => 'reorderSections', 'args' => ['sectionId' => $targetSec, 'direction' => 'down']];
+            $notes[] = 'সেকশনটি নিচে নামানো হয়েছে';
+        }
+
+        // 7. Quoted text update
+        if (preg_match('/["\'“‘]([^"\'”’]{2,80})["\'”’]/u', $prompt, $qm)) {
+            $field = $elementKind === 'button' ? 'buttonText' : ($elementKind === 'subtitle' ? 'subtitle' : 'title');
+            $isBanglaText = (bool) preg_match('/[\x{0980}-\x{09FF}]/u', $qm[1]);
+            $calls[] = [
+                'name' => 'updateText',
+                'args' => [
+                    'sectionId' => $targetSec,
+                    'field' => $field,
+                    'value' => trim($qm[1]),
+                    'lang' => $isBanglaText ? 'bn' : 'en',
+                ],
+            ];
+            $notes[] = 'টেক্সট আপডেট করা হয়েছে';
+        }
+
+        if ($calls === []) {
+            return [
+                'reply' => 'আপনার নির্দেশটি আরেকটু নির্দিষ্ট করে বলুন। যেমন: "বাটনটা লাল করো", "ফন্ট Hind Siliguri করো", "Hero Minimal করো" বা "অফার সেকশন উপরে নাও"।',
+                'toolCalls' => [],
+            ];
+        }
+
+        return [
+            'reply' => implode(' এবং ', array_unique($notes)).'।',
+            'toolCalls' => $calls,
+        ];
     }
 
     public function command(Request $request): JsonResponse

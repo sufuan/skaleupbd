@@ -1,22 +1,13 @@
 {
-  "_index-D1cqBLla.js": {
-    "file": "assets/index-D1cqBLla.js",
+  "_index-BL8idHLO.css": {
+    "file": "assets/index-BL8idHLO.css",
+    "src": "_index-BL8idHLO.css"
+  },
+  "_index-D8VNiFfq.js": {
+    "file": "assets/index-D8VNiFfq.js",
     "name": "index",
     "css": [
-      "assets/index-DcQmrigL.css"
-    ]
-  },
-  "_index-DcQmrigL.css": {
-    "file": "assets/index-DcQmrigL.css",
-    "src": "_index-DcQmrigL.css"
-  },
-  "builder.html": {
-    "file": "assets/builder-Boh144a6.js",
-    "name": "builder",
-    "src": "builder.html",
-    "isEntry": true,
-    "imports": [
-      "_index-D1cqBLla.js"
+      "assets/index-BL8idHLO.css"
     ],
     "assets": [
       "assets/fashion_hero_banner_1798366458411-C4DVRP73.jpg",
@@ -25,6 +16,15 @@
       "assets/ecommerce_hero_banner_1798366459296-BluO2E4M.jpg",
       "assets/ecommerce_gadgets_showcase_1798366460102-DHrGdjvd.jpg",
       "assets/ecommerce_home_beauty_1798366460059-Cup-idZn.jpg"
+    ]
+  },
+  "builder.html": {
+    "file": "assets/builder-CXdiKBbS.js",
+    "name": "builder",
+    "src": "builder.html",
+    "isEntry": true,
+    "imports": [
+      "_index-D8VNiFfq.js"
     ]
   },
   "src/assets/images/ecommerce_gadgets_showcase_1798366460102.jpg": {
@@ -52,12 +52,12 @@
     "src": "src/assets/images/fashion_promo_accessories_1798366461006.jpg"
   },
   "src/live.tsx": {
-    "file": "assets/live-lKwOpQjN.js",
+    "file": "assets/live-CjYaX3ni.js",
     "name": "live",
     "src": "src/live.tsx",
     "isEntry": true,
     "imports": [
-      "_index-D1cqBLla.js"
+      "_index-D8VNiFfq.js"
     ]
   }
 }

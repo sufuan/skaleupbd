@@ -1,4 +1,4 @@
-import type { Language, PageId, SectionId, SectionTemplateOption } from '../types/store';
+import type { Language, PageId, SectionId, SectionTemplateOption } from '../types/store.ts';
 
 export const DEFAULT_SECTION_ORDER: SectionId[] = [
   'intro',

@@ -43,6 +43,7 @@ class StorefrontSfxTest extends TestCase
             'sectionOrder' => ['intro', 'footer'],
             'sections' => ['intro' => $sec('intro'), 'footer' => $sec('footer')],
             'banners' => [], 'testimonials' => [], 'whyChooseItems' => [], 'pages' => [], 'stats' => [],
+            'elementStyles' => ['intro.button' => ['backgroundColor' => '#111827', 'borderRadius' => 'full']],
             'products' => [['id' => 'x', 'name' => ['en' => 'FAKE DEMO PRODUCT', 'bn' => 'x']]],
             'domain' => ['visible' => true, 'subdomain' => 'evil', 'baseDomain' => 'evil.com', 'customDomain' => 'evil.com', 'customDomainVerified' => true],
         ];
@@ -64,6 +65,9 @@ class StorefrontSfxTest extends TestCase
         $this->assertStringContainsString('application/ld+json', $html);
         $this->assertStringContainsString('"price":"990.00"', $html);
         $this->assertStringContainsString('window.__SFX__', $html);
+        $this->assertStringContainsString('"intro.button"', $html);
+        $this->assertStringContainsString('<link rel="stylesheet" href="/storefront-ui/assets/', $html);
+        $this->assertStringContainsString('<script type="module" src="/storefront-ui/assets/live-', $html);
         $this->assertStringContainsString('Real Kurti', $html);
         // Demo products and fake domain/base64 never reach the public page.
         $this->assertStringNotContainsString('FAKE DEMO PRODUCT', $html);
@@ -107,6 +111,7 @@ class StorefrontSfxTest extends TestCase
             'customer_phone' => '01712345678',
             'customer_address' => 'House 10, Dhanmondi, Dhaka',
             'district' => 'Dhaka',
+            'delivery_note' => 'Call after 5 PM please',
             'items' => [
                 ['product_id' => $p2->id, 'qty' => 2],
                 ['product_id' => $p2->id, 'qty' => 1],
@@ -120,6 +125,7 @@ class StorefrontSfxTest extends TestCase
             'customer_phone' => '01712345678',
             'customer_address' => 'House 10, Dhanmondi, Dhaka',
             'district' => 'Dhaka',
+            'delivery_note' => 'Call after 5 PM please',
             'items' => [
                 ['product_id' => $p1->id, 'qty' => 2],
                 ['product_id' => $p2->id, 'qty' => 1],
@@ -132,6 +138,7 @@ class StorefrontSfxTest extends TestCase
         $this->assertNotNull($order);
         $this->assertCount(2, $order->items);
         $this->assertSame(1300.0, (float) $order->subtotal);
+        $this->assertSame('Call after 5 PM please', $order->delivery_note);
 
         // Public order tracking: matching invoice + phone succeeds.
         $this->postJson('https://sfx-shop.scalenowbd.com/track', [
@@ -162,5 +169,59 @@ class StorefrontSfxTest extends TestCase
             ->postJson('/storefront/ai/sfx', ['message' => 'পণ্যের দাম কমিয়ে ৫০০ টাকা করো'])
             ->assertOk()
             ->assertJson(['toolCalls' => []]);
+
+        // AI design edit returns usable tool calls (via Gemini or deterministic fallback).
+        $aiRes = $this->actingAs($this->seller)
+            ->postJson('/storefront/ai/sfx', [
+                'message' => 'বাটনটার ব্যাকগ্রাউন্ড যেন কালো হয়',
+                'target' => ['sectionId' => 'intro', 'elementKind' => 'button'],
+            ])
+            ->assertOk()
+            ->json();
+        $this->assertNotEmpty($aiRes['toolCalls'] ?? []);
+        $this->assertSame('styleElement', $aiRes['toolCalls'][0]['name'] ?? null);
+        $this->assertContains(strtoupper((string) ($aiRes['toolCalls'][0]['args']['backgroundColor'] ?? '')), ['#000000', '#111827']);
+    }
+
+    public function test_ai_sfx_deterministic_fallback_when_llm_fails(): void
+    {
+        $this->app->instance(\App\Services\Ai\Contracts\LLMClient::class, new class implements \App\Services\Ai\Contracts\LLMClient
+        {
+            public function generateText(\App\Services\Ai\DTO\LLMRequest $r): \App\Services\Ai\DTO\LLMResponse
+            {
+                return \App\Services\Ai\DTO\LLMResponse::failure('gemini', 'test', 'timeout');
+            }
+
+            public function generateJson(\App\Services\Ai\DTO\LLMRequest $r): \App\Services\Ai\DTO\LLMResponse
+            {
+                return \App\Services\Ai\DTO\LLMResponse::failure('gemini', 'test', 'timeout');
+            }
+
+            public function describeImage(\App\Services\Ai\DTO\LLMRequest $r, string $m, string $b): \App\Services\Ai\DTO\LLMResponse
+            {
+                return \App\Services\Ai\DTO\LLMResponse::failure('gemini', 'test', 'timeout');
+            }
+
+            public function transcribeAudio(\App\Services\Ai\DTO\LLMRequest $r, string $m, string $b): \App\Services\Ai\DTO\LLMResponse
+            {
+                return \App\Services\Ai\DTO\LLMResponse::failure('gemini', 'test', 'timeout');
+            }
+
+            public function embedText(string $t, ?int $biz = null): \App\Services\Ai\DTO\EmbeddingResponse
+            {
+                return \App\Services\Ai\DTO\EmbeddingResponse::failure('test', 'timeout');
+            }
+        });
+
+        $fbRes = $this->actingAs($this->seller)
+            ->postJson('/storefront/ai/sfx', [
+                'message' => 'বাটনটার ব্যাকগ্রাউন্ড যেন কালো হয়',
+                'target' => ['sectionId' => 'intro', 'elementKind' => 'button'],
+            ])
+            ->assertOk()
+            ->json();
+        $this->assertNotEmpty($fbRes['toolCalls'] ?? []);
+        $this->assertSame('styleElement', $fbRes['toolCalls'][0]['name'] ?? null);
+        $this->assertSame('#111827', $fbRes['toolCalls'][0]['args']['backgroundColor'] ?? null);
     }
 }

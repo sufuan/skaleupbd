@@ -1,5 +1,4 @@
 import { useState, useRef, useEffect } from 'react';
-import { isEmbedded, uploadImage } from '../bridge';
 import {
   ArrowDown,
   ArrowUp,
@@ -32,6 +31,7 @@ import type {
   StoreConfig,
 } from '../types/store';
 import { TemplateThumbnail } from './TemplateThumbnail';
+import { isEmbedded, uploadImage } from '../bridge';
 
 interface RightPanelProps {
   config: StoreConfig;
@@ -41,6 +41,7 @@ interface RightPanelProps {
   onSwitchTemplate: (sectionId: SectionId, templateId: string) => void;
   onPublishChanges: () => void;
   publishedFeedback: boolean;
+  onClose?: () => void;
 }
 
 export function RightPanel({
@@ -51,6 +52,7 @@ export function RightPanel({
   onSwitchTemplate,
   onPublishChanges,
   publishedFeedback,
+  onClose,
 }: RightPanelProps) {
   const [editLang, setEditLang] = useState<Language>(config.storeLanguage);
   const [templateDrawerOpen, setTemplateDrawerOpen] = useState(false);
@@ -75,10 +77,11 @@ export function RightPanel({
   ) => {
     if (!file || !file.type.startsWith('image/')) return;
     if (isEmbedded) {
-      // Real file on the server (optimised, never Base64 inside the design JSON).
       uploadImage(file)
         .then((url) => onLoadDataUrl(url))
-        .catch(() => window.alert('Image upload failed. Please try a smaller JPG/PNG/WebP image.'));
+        .catch(() => {
+          // Ignore upload error silently; user can retry
+        });
       return;
     }
     const reader = new FileReader();
@@ -1276,11 +1279,49 @@ export function RightPanel({
     </div>
   );
 
+  const drawerHeaderTitle =
+    target.kind === 'section'
+      ? SECTION_LABELS[target.sectionId][uiLanguage]
+      : target.kind === 'page'
+      ? PAGE_LABELS[target.pageId][uiLanguage]
+      : target.kind === 'positioning'
+      ? isBn
+        ? 'সেকশন পজিশনিং'
+        : 'Section Positioning'
+      : target.kind === 'global'
+      ? isBn
+        ? 'টাইপোগ্রাফি, রঙ, হেডার ও ফুটার'
+        : 'Typography, Colors, Header & Footer'
+      : isBn
+      ? 'ডোমেইন সেটিংস'
+      : 'Domain Settings';
+
   return (
     <aside
       aria-label="Settings Inspector"
-      className="w-80 xl:w-[340px] bg-white border-l border-slate-200 flex flex-col shrink-0 overflow-hidden"
+      data-testid="right-inspector-drawer"
+      className="ai-pop-in w-80 xl:w-[344px] bg-white border-l border-slate-200 shadow-lg flex flex-col shrink-0 overflow-hidden z-20"
     >
+      {onClose && (
+        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/90 flex items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700">
+              {isBn ? 'এডিট প্যানেল' : 'Editing'}
+            </p>
+            <p className="text-xs font-bold text-slate-900 truncate">{drawerHeaderTitle}</p>
+          </div>
+          <button
+            type="button"
+            data-testid="close-right-drawer"
+            onClick={onClose}
+            aria-label={isBn ? 'এডিট প্যানেল বন্ধ করুন' : 'Close inspector panel'}
+            className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 transition-colors shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {target.kind === 'section' && renderSectionEditor(target.sectionId)}
       {target.kind === 'global' && renderGlobalSettings()}
       {target.kind === 'positioning' && renderSectionPositioning()}

@@ -776,7 +776,7 @@ function buildFashionPreset(): StoreConfig {
         en: 'Handloom panjabis, woven sarees, and modern silhouettes tailored in Dhaka.',
         bn: 'ঢাকায় তৈরি হ্যান্ডলুম পাঞ্জাবি, সিল্ক শাড়ি ও আধুনিক পোশাকের সম্ভার।',
       },
-      email: 'care@noorloom.scalenow.example',
+      email: 'care@noorloom.scalenowbd.com',
       phone: '+880 1711-004820',
       address: {
         en: 'House 24, Road 11, Banani, Dhaka 1213',
@@ -798,7 +798,7 @@ function buildFashionPreset(): StoreConfig {
     pages: buildEssentialPages(
       'Noor Loom',
       'নূর লুম',
-      'care@noorloom.scalenow.example',
+      'care@noorloom.scalenowbd.com',
       '+880 1711-004820',
       'House 24, Road 11, Banani, Dhaka 1213',
       'বাড়ি ২৪, রোড ১১, বনানী, ঢাকা ১২১৩',
@@ -808,7 +808,7 @@ function buildFashionPreset(): StoreConfig {
     domain: {
       visible: true,
       subdomain: 'noorloom',
-      baseDomain: 'scalenow.example',
+      baseDomain: 'scalenowbd.com',
       customDomain: '',
       customDomainVerified: false,
     },
@@ -1317,7 +1317,7 @@ function buildEcommercePreset(): StoreConfig {
         en: 'Modern electronics, home design, skincare, and everyday goods delivered nationwide.',
         bn: 'আধুনিক ইলেকট্রনিক্স, হোম লিভিং, স্কিনকেয়ার ও প্রয়োজনীয় পণ্যের বিশ্বস্ত স্টোর।',
       },
-      email: 'support@karkhanamart.scalenow.example',
+      email: 'support@karkhanamart.scalenowbd.com',
       phone: '+880 1819-002940',
       address: {
         en: 'Level 4, Gulshan Avenue, Dhaka 1212',
@@ -1339,7 +1339,7 @@ function buildEcommercePreset(): StoreConfig {
     pages: buildEssentialPages(
       'Karkhana Mart',
       'কারখানা মার্ট',
-      'support@karkhanamart.scalenow.example',
+      'support@karkhanamart.scalenowbd.com',
       '+880 1819-002940',
       'Level 4, Gulshan Avenue, Dhaka 1212',
       'লেভেল ৪, গুলশান এভিনিউ, ঢাকা ১২১২',
@@ -1349,7 +1349,7 @@ function buildEcommercePreset(): StoreConfig {
     domain: {
       visible: true,
       subdomain: 'karkhanamart',
-      baseDomain: 'scalenow.example',
+      baseDomain: 'scalenowbd.com',
       customDomain: '',
       customDomainVerified: false,
     },
