@@ -713,6 +713,8 @@ export default function ProductFields({
                         onToggleRemove={(val) => setData('remove_image', val)}
                         gallery={data.gallery || []}
                         onGalleryChange={(next) => setData('gallery', next)}
+                        galleryFiles={data.gallery_files || []}
+                        onGalleryFilesChange={(next) => setData('gallery_files', next)}
                         forEdit={forEdit}
                     />
                 </Section>

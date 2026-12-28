@@ -59,6 +59,31 @@ class Product extends Model
             : '/storage/'.$this->image;
     }
 
+    /**
+     * Original / real product photo public URLs (Extra Gallery Photos first,
+     * falling back to the main product photo) for AI & seller chat sharing.
+     *
+     * @return list<string>
+     */
+    public function originalPhotoUrls(): array
+    {
+        $out = [];
+        foreach ((array) ($this->gallery ?? []) as $entry) {
+            $g = trim((string) $entry);
+            if ($g === '' || str_starts_with(strtolower($g), 'blob:') || str_starts_with(strtolower($g), 'data:')) {
+                continue;
+            }
+            $out[] = preg_match('#^https?://#i', $g)
+                ? $g
+                : url(str_starts_with($g, '/') ? $g : '/storage/'.ltrim($g, '/'));
+        }
+        if ($out === [] && ($main = $this->imageUrl())) {
+            $out[] = preg_match('#^https?://#i', $main) ? $main : url($main);
+        }
+
+        return array_values(array_unique($out));
+    }
+
     /** The recipe rows of a combo product (empty for other types). */
     public function components(): HasMany
     {

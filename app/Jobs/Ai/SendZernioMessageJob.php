@@ -150,10 +150,17 @@ class SendZernioMessageJob implements ShouldQueue
             $textBody = trim((string) $msg->body);
 
             if ($imgUrl !== null) {
-                // TikTok forbids text+image in one request: send image first, then caption text if present.
-                $res = $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, null, $imgUrl, $idempotencyKey.'-img');
-                if ($res['ok'] && $textBody !== '') {
-                    $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, $textBody, null, $idempotencyKey.'-txt');
+                // TikTok forbids text+image in one request: send image(s) first, then caption text if present.
+                $extraUrls = array_values(array_unique(array_filter(array_map('strval', (array) ($attMeta['all_urls'] ?? [])))));
+                $imagesToSend = $extraUrls !== [] ? array_slice($extraUrls, 0, 3) : [$imgUrl];
+                $res = $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, null, $imagesToSend[0], $idempotencyKey.'-img-0');
+                if ($res['ok']) {
+                    for ($i = 1; $i < count($imagesToSend); $i++) {
+                        $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, null, $imagesToSend[$i], $idempotencyKey.'-img-'.$i);
+                    }
+                    if ($textBody !== '') {
+                        $client->sendTikTokMessage($zernioConvId, (string) $conn->external_id, $textBody, null, $idempotencyKey.'-txt');
+                    }
                 }
             } elseif ($attType === 'document' && $attUrl !== '') {
                 // TikTok DM API does not accept raw PDF/DOC uploads; deliver clean clickable document link.

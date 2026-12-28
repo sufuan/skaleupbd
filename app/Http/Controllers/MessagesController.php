@@ -407,6 +407,9 @@ class MessagesController extends Controller
 
                     return [
                         'id' => $m->id, 'body' => $m->body, 'status' => $m->status,
+                        'attachment_type' => $m->attachment_type,
+                        'attachment_path' => $m->attachment_path,
+                        'attachment_meta' => $m->attachment_meta,
                         'rule' => $m->ai_rule_id ? ($ruleNameMap[$m->ai_rule_id] ?? null) : null,
                         'kind' => $meta['kind'] ?? null,
                         'no_rule' => (bool) ($meta['no_rule'] ?? false),

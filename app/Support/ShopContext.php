@@ -40,7 +40,30 @@ class ShopContext
 
     public const SESSION_STARTED = 'view_as.started_at';
 
+    public const SESSION_STARTED_PRECISE = 'view_as.started_at_precise';
+
     public const SESSION_ADMIN = 'view_as.admin_id';
+
+    public static function exitTombstoneKey(int $adminId): string
+    {
+        return "view_as:exited:{$adminId}";
+    }
+
+    public static function markExited(int $adminId): void
+    {
+        try {
+            \Illuminate\Support\Facades\Cache::put(self::exitTombstoneKey($adminId), microtime(true), 120);
+        } catch (\Throwable) {
+        }
+    }
+
+    public static function clearExitTombstone(int $adminId): void
+    {
+        try {
+            \Illuminate\Support\Facades\Cache::forget(self::exitTombstoneKey($adminId));
+        } catch (\Throwable) {
+        }
+    }
 
     /** The platform admin's OWN shop (owner rule 2026-12-20). */
     public const ADMIN_SHOP = 'scalenow-admin';
@@ -86,8 +109,24 @@ class ShopContext
             $businessId = (int) $session->get(self::SESSION_BUSINESS, 0);
             $adminId = (int) $session->get(self::SESSION_ADMIN, 0);
             $startedAt = (int) $session->get(self::SESSION_STARTED, 0);
+            $startedPrecise = (float) $session->get(self::SESSION_STARTED_PRECISE, (float) $startedAt);
             $now = now()->timestamp;
-            if ($businessId > 0 && $adminId === (int) $user->id && $startedAt > 0
+
+            // Guard against DB session race conditions (concurrent /sidebar-counts poll
+            // writing stale view_as.* back into the sessions table right after Exit view):
+            // if this admin clicked Exit at or after this view started, kill it permanently!
+            $exitedAt = 0.0;
+            if ($businessId > 0 && $adminId === (int) $user->id) {
+                try {
+                    $exitedAt = (float) \Illuminate\Support\Facades\Cache::get(self::exitTombstoneKey((int) $user->id), 0.0);
+                } catch (\Throwable) {
+                    $exitedAt = 0.0;
+                }
+            }
+
+            if ($exitedAt > 0 && $exitedAt >= $startedPrecise) {
+                self::clear($request);
+            } elseif ($businessId > 0 && $adminId === (int) $user->id && $startedAt > 0
                 && ($now - $startedAt) < self::TTL
                 && Business::whereKey($businessId)->exists()) {
                 $state = [
@@ -142,7 +181,12 @@ class ShopContext
     public static function clear(Request $request): void
     {
         if ($request->hasSession()) {
-            $request->session()->forget([self::SESSION_BUSINESS, self::SESSION_STARTED, self::SESSION_ADMIN]);
+            $request->session()->forget([
+                self::SESSION_BUSINESS,
+                self::SESSION_STARTED,
+                self::SESSION_STARTED_PRECISE,
+                self::SESSION_ADMIN,
+            ]);
         }
         $request->attributes->set('shop_context.view', null);
         $request->attributes->remove('shop_context.id');

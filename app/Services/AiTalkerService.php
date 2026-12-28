@@ -913,11 +913,12 @@ class AiTalkerService
             return null;
         }
         [, $primaryModel, $fallbackModel] = $this->resolveModelChain('light', $cfg);
-        $attempts = [$primaryModel];
-        if ($fallbackModel !== '' && $fallbackModel !== $primaryModel) {
-            $attempts[] = $fallbackModel;
-        }
-        $prompt = 'Transcribe this customer voice message exactly as spoken — keep the language as spoken (Bangla, Banglish or English). Reply with ONLY the transcript, no other text. If there is no speech, reply with an empty line.';
+        $attempts = array_values(array_unique(array_filter([
+            $primaryModel,
+            $fallbackModel,
+            'gemini-2.5-flash',
+        ])));
+        $prompt = 'Transcribe this Bangladeshi online shop customer voice message accurately in the exact language spoken (Bangla, regional Bangla dialects, Banglish, or English). Pay special attention to customer names, village/area/bazar names, thana/upazila names, district names, product names, and 11-digit Bangladeshi mobile numbers (write spoken phone digits clearly like 01712345678). Reply with ONLY the transcript, no extra commentary. If there is no speech, reply with an empty line.';
 
         foreach ($attempts as $idx => $model) {
             $t0 = microtime(true);

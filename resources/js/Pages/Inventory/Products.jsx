@@ -1108,7 +1108,7 @@ function EditModal({ product, categories, brands, suppliers = [], close, allProd
         short_description: product.short_description || '', long_description: product.long_description || '',
         shipping_note: product.shipping_note || '', admin_note: product.admin_note || '',
         warranty_policy: product.warranty_policy || '', warranty_coverage: product.warranty_coverage || '',
-        gallery: product.gallery || [], image: null, remove_image: false,
+        gallery: product.gallery || [], gallery_files: [], image: null, remove_image: false,
         components: initialComponents.map((c) => ({ product_id: c.product_id, qty: c.qty })), components_present: 1,
     });
     const submit = (e) => {

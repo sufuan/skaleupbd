@@ -69,20 +69,50 @@ class ProcessVoiceMessageJob implements ShouldQueue
         }
         $abs = Storage::disk('public')->path($path);
         $bytes = is_file($abs) ? (string) file_get_contents($abs) : '';
-        $mime = $bytes !== '' ? (mime_content_type($abs) ?: 'audio/ogg') : 'audio/ogg';
-        $transcript = $bytes !== '' ? $talker->transcribe($biz, $bytes, $mime) : null;
+        $attMeta = (array) ($msg->attachment_meta ?? []);
+        $detectedMime = $bytes !== '' ? (string) (mime_content_type($abs) ?: '') : '';
+        $mime = $this->normalizeAudioMime((string) ($attMeta['mime'] ?? ''), $detectedMime, $path);
+        $transcript = $bytes !== '' ? $talker->transcribe($biz, $bytes, $mime, (int) $conv->id) : null;
         if ($transcript === null || trim($transcript) === '') {
             $this->toHuman($biz, $conv->id, $conv->customer_name, 'voice note could not be transcribed');
             return;
         }
-        $meta['transcript'] = $transcript;
+        $meta['transcript'] = trim($transcript);
         $msg->meta = $meta;
         $msg->save();
 
-        $reply = $brain->handleIncoming($conv, $transcript, ['prestored_ids' => [$msg->id]]);
+        $reply = $brain->handleIncoming($conv, trim($transcript), ['prestored_ids' => [$msg->id]]);
         if ($reply) {
             $graph->dispatch($reply);
         }
+    }
+
+    /** Normalize audio MIME types for Gemini inline_data (TikTok/Messenger often send .m4a as video/mp4 or octet-stream). */
+    private function normalizeAudioMime(string $hintMime, string $detectedMime, string $path): string
+    {
+        $ext = strtolower((string) pathinfo($path, PATHINFO_EXTENSION));
+        $candidates = [strtolower(trim(explode(';', $hintMime)[0])), strtolower(trim(explode(';', $detectedMime)[0]))];
+        foreach ($candidates as $c) {
+            if (in_array($c, ['audio/ogg', 'audio/opus', 'audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/aac', 'audio/wav', 'audio/webm', 'audio/amr', 'audio/flac'], true)) {
+                return $c === 'audio/mp3' ? 'audio/mpeg' : ($c === 'audio/opus' ? 'audio/ogg' : $c);
+            }
+            if ($c === 'audio/x-m4a' || $c === 'audio/m4a' || $c === 'video/mp4') {
+                return 'audio/mp4';
+            }
+            if ($c === 'video/webm') {
+                return 'audio/webm';
+            }
+        }
+
+        return match ($ext) {
+            'm4a', 'mp4' => 'audio/mp4',
+            'mp3' => 'audio/mpeg',
+            'aac' => 'audio/aac',
+            'wav' => 'audio/wav',
+            'webm' => 'audio/webm',
+            'amr' => 'audio/amr',
+            default => 'audio/ogg',
+        };
     }
 
     private function toHuman(int $biz, int $conversationId, ?string $name, string $why): void
@@ -118,10 +148,24 @@ class ProcessVoiceMessageJob implements ShouldQueue
             }
             $headers = ['Authorization' => 'Bearer ' . $cfg['token']];
         }
-        $host = (string) parse_url($url, PHP_URL_HOST);
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $allowedSuffixes = [
+            'fbcdn.net',
+            'cdninstagram.com',
+            'whatsapp.net',
+            'zernio.com',
+            'tiktokcdn.com',
+            'tiktokcdn-us.com',
+            'tiktokv.com',
+            'ibyteimg.com',
+            'byteoversea.com',
+            'muscdn.com',
+            'cloudfront.net',
+            'amazonaws.com',
+        ];
         $ok = false;
-        foreach (['fbcdn.net', 'cdninstagram.com', 'whatsapp.net'] as $suffix) {
-            if ($host === $suffix || str_ends_with($host, $suffix)) {
+        foreach ($allowedSuffixes as $suffix) {
+            if ($host === $suffix || str_ends_with($host, '.'.$suffix) || str_ends_with($host, $suffix)) {
                 $ok = true;
                 break;
             }
@@ -130,18 +174,34 @@ class ProcessVoiceMessageJob implements ShouldQueue
             return null;
         }
         try {
-            $res = Http::timeout(20)->withHeaders($headers)->get($url);
+            $res = Http::timeout(25)->withHeaders($headers)->get($url);
             if (!$res->successful()) {
                 return null;
             }
             $bytes = $res->body();
+            $respMime = strtolower(trim(explode(';', (string) ($res->header('Content-Type') ?? ''))[0]));
         } catch (\Throwable) {
             return null;
         }
-        if (strlen($bytes) > 16 * 1024 * 1024) {
+        if ($bytes === '' || strlen($bytes) > 16 * 1024 * 1024) {
             return null;
         }
-        $rel = 'chat-media/' . $msg->business_id . '/' . $msg->id . '.ogg';
+        $urlExt = strtolower((string) pathinfo((string) parse_url($url, PHP_URL_PATH), PATHINFO_EXTENSION));
+        $ext = match (true) {
+            str_contains($respMime, 'mp4') || str_contains($respMime, 'm4a') || in_array($urlExt, ['m4a', 'mp4'], true) => 'm4a',
+            str_contains($respMime, 'mpeg') || str_contains($respMime, 'mp3') || $urlExt === 'mp3' => 'mp3',
+            str_contains($respMime, 'aac') || $urlExt === 'aac' => 'aac',
+            str_contains($respMime, 'wav') || $urlExt === 'wav' => 'wav',
+            str_contains($respMime, 'webm') || $urlExt === 'webm' => 'webm',
+            str_contains($respMime, 'amr') || $urlExt === 'amr' => 'amr',
+            default => 'ogg',
+        };
+        if ($respMime !== '' && $respMime !== 'application/octet-stream') {
+            $meta['mime'] = $respMime;
+            $msg->attachment_meta = $meta;
+            $msg->save();
+        }
+        $rel = 'chat-media/' . $msg->business_id . '/' . $msg->id . '.' . $ext;
         Storage::disk('public')->put($rel, $bytes);
 
         return $rel;

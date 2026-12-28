@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 
 const storage = new Map();
@@ -24,6 +24,10 @@ globalThis.document = {
 };
 
 const mod = await import('./notificationSound.js');
+
+after(() => {
+    mod.closeNotificationChannel();
+});
 
 test('active browser shows toast ONLY and never fires browser Notification or duplicate', () => {
     isHidden = false;

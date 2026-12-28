@@ -2776,10 +2776,10 @@ class RuleBrainService
         // product price on its line, the delivery charge on ITS OWN
         // line — it is never folded into the (possibly bargained)
         // product price — and the total last.
-        $body = $conversation->customer_name . "\n"
+        $body = 'নাম: ' . $conversation->customer_name . "\n"
             . 'ফোন: ' . ($conversation->customer_phone ?: 'ফোন বাকি') . "\n"
             . 'ঠিকানা: ' . ($conversation->customer_address ?: 'ঠিকানা বাকি') . "\n"
-            . $itemName . ' (×' . $qty . ') ' . number_format($line) . ' টাকা' . "\n"
+            . $itemName . ' (×' . $qty . ') — পণ্যের দাম: ' . number_format($line) . ' টাকা' . "\n"
             . 'ডেলিভারি চার্জ: ' . number_format($delivery) . ' টাকা' . "\n"
             . 'মোট: ' . number_format($total) . ' টাকা (Cash on Delivery)';
         // Cart snapshot: what this conversation is currently buying.
@@ -2808,50 +2808,95 @@ class RuleBrainService
         if ($pieces === ['phone']) {
             return $prefix . 'অর্ডারের জন্য আপনার মোবাইল নম্বরটা দিন - যে নম্বরে কুরিয়ার কল করবে।';
         }
-        if ($pieces === ['address']) {
-            return $prefix . 'ডেলিভারির ঠিকানাটা দিন - বাসা/হোল্ডিং, রোড, এলাকা, জেলা।';
+        if ($pieces === ['name']) {
+            return $prefix . 'অর্ডারের জন্য আপনার পুরো নামটা একটু লিখে (বা ভয়েস মেসেজে) দিন।';
         }
-        $labels = ['name' => 'নাম', 'phone' => 'মোবাইল নম্বর', 'address' => 'ডেলিভারির ঠিকানা'];
+        if ($pieces === ['village']) {
+            return $prefix . 'আপনার ঠিকানা প্রায় পেয়েছি — শুধু আপনার গ্রামের নাম (অথবা বাজার/এলাকার নাম) টা বলে দিন, তাহলেই অর্ডার কনফার্ম হয়ে যাবে।';
+        }
+        if ($pieces === ['thana']) {
+            return $prefix . 'আপনার ঠিকানার থানা/উপজেলার নামটা একটু বলে দিন।';
+        }
+        if ($pieces === ['district']) {
+            return $prefix . 'আপনার জেলার নামটা একটু বলে দিন।';
+        }
+        if ($pieces === ['address']) {
+            return $prefix . 'ডেলিভারির সম্পূর্ণ ঠিকানাটা দিন - গ্রামের নাম/এলাকা, থানা/উপজেলা এবং জেলা।';
+        }
+        $labels = [
+            'name' => 'নাম',
+            'phone' => 'মোবাইল নম্বর',
+            'village' => 'গ্রামের নাম/এলাকা',
+            'thana' => 'থানা/উপজেলা',
+            'district' => 'জেলা',
+            'address' => 'সম্পূর্ণ ঠিকানা',
+        ];
         $parts = [];
-        foreach (['name', 'phone', 'address'] as $piece) {
+        foreach (['name', 'phone', 'village', 'thana', 'district', 'address'] as $piece) {
             if (in_array($piece, $pieces, true)) {
                 $parts[] = $labels[$piece];
             }
         }
         $last = (string) array_pop($parts);
         $list = ($parts !== [] ? implode(', ', $parts) . ' আর ' : '') . $last;
-        $body = $prefix . 'অর্ডারের জন্য আপনার ' . $list . 'টা দিন';
+        $body = $prefix . 'অর্ডারের জন্য আপনার ' . $list . ' দিন';
         if (in_array('address', $pieces, true)) {
-            $body .= ' - বাসা/হোল্ডিং, রোড, এলাকা, জেলা';
+            $body .= ' - গ্রামের নাম/এলাকা, থানা/উপজেলা, জেলা';
         }
 
         return $body . '।';
     }
 
     /**
-     * The contact pieces the collect question must still ask for: the
-     * name, when the customer has not stated one in this flow, plus
-     * whichever of phone/address does not yet count as collected.
-     * (The summary GATE stays phone+address — the profile name on the
-     * record serves until the customer states their own — but the
-     * ASK names every piece the flow does not yet hold.)
+     * Mandatory 5-field check for order confirmation:
+     *   1. Real name (if synthetic handle like "user1482232415156" and not stated yet)
+     *   2. 11-digit BD mobile phone
+     *   3. Village/area/bazar, 4. Thana/upazila, 5. District (or complete urban street address)
      *
      * @return array<int, string>
      */
-    private function collectMissing(Conversation $conversation): array
+    private function missingOrderFields(Conversation $conversation, bool $includeNamePrompt = false): array
     {
+        $parser = app(RuralAddressParser::class);
         $missing = [];
-        if (! $this->nameStatedInFlow($conversation)) {
+        $syntheticName = $parser->isSyntheticName($conversation->customer_name);
+        if (($syntheticName || $includeNamePrompt) && ! $this->nameStatedInFlow($conversation)) {
             $missing[] = 'name';
         }
         if (! $this->detailCollected($conversation, 'phone')) {
             $missing[] = 'phone';
         }
-        if (! $this->detailCollected($conversation, 'address')) {
+        $state = (array) ($conversation->state_data ?? []);
+        $ruralAddr = (array) ($state['rural_addr'] ?? []);
+        $addrCollected = $this->detailCollected($conversation, 'address');
+        $rawAddr = $addrCollected ? (string) ($conversation->customer_address ?? '') : '';
+
+        if (! $addrCollected && $ruralAddr === []) {
             $missing[] = 'address';
+        } else {
+            if ($ruralAddr === [] && $rawAddr !== '') {
+                $parsed = $parser->parseAndMerge($rawAddr, []);
+                $ruralAddr = ['village' => $parsed['village'], 'thana' => $parsed['thana'], 'district' => $parsed['district']];
+            }
+            $missingParts = $parser->missingAddressParts($ruralAddr, $rawAddr !== '' ? $rawAddr : null);
+            if (count($missingParts) === 3) {
+                $missing[] = 'address';
+            } else {
+                foreach ($missingParts as $mp) {
+                    $missing[] = $mp;
+                }
+            }
         }
 
         return $missing;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function collectMissing(Conversation $conversation): array
+    {
+        return $this->missingOrderFields($conversation, true);
     }
 
     /** Has the customer stated a name in the CURRENT order flow? */
@@ -2876,16 +2921,9 @@ class RuleBrainService
      */
     private function orderTaking(Conversation $conversation, Product $product, ?\App\Models\ProductVariant $variant, int $biz, ?float $agreed = null): array
     {
-        // Details an earlier, completed order already consumed do NOT
-        // count (detailCollected): a new order flow asks again instead
-        // of silently reusing the previous order's phone and address.
-        $missing = [];
-        if (! $this->detailCollected($conversation, 'phone')) {
-            $missing[] = 'phone';
-        }
-        if (! $this->detailCollected($conversation, 'address')) {
-            $missing[] = 'address';
-        }
+        // Mandatory 5-field check: real name (for synthetic social handles),
+        // phone, village/area, thana/upazila, and district.
+        $missing = $this->missingOrderFields($conversation, false);
         if ($missing !== []) {
             $state = (array) ($conversation->state_data ?? []);
             $collect = ['step' => $missing[0], 'retries' => 0, 'product_id' => $product->id, 'variant_id' => $variant?->id, 'touched_at' => now()->timestamp];
@@ -3345,6 +3383,44 @@ class RuleBrainService
                 $changed = true;
                 if ($this->markDetailFresh($conversation, 'address')) {
                     $changed = true;
+                }
+            }
+        }
+
+        // Incremental 5-field rural address extraction (village/area, thana/upazila, district)
+        // across one or multiple messy messages. Skip when the bot specifically asked for the
+        // customer's name and the customer replied with a bare personal name (no address words).
+        $stCheck = (array) ($conversation->state_data ?? []);
+        $awaitingNameOnly = $conversation->state === 'collecting'
+            && (($stCheck['collect']['step'] ?? '') === 'name')
+            && $phone === null
+            && ! preg_match('/গ্রাম|থানা|তানা|উপজেলা|জেলা|বাজার|পাড়া|বাসা|রোড|হোল্ডিং|village|thana|upazila|district|bazar|road|house|\d/iu', $norm);
+        if (! $awaitingNameOnly && ! $this->isCorrectionText(mb_strtolower($text))) {
+            $parser = app(RuralAddressParser::class);
+            $stAddr = (array) ($conversation->state_data ?? []);
+            $existingRural = empty($stAddr['details_consumed']) || ! empty(($stAddr['details_fresh'] ?? [])['address'])
+                ? (array) ($stAddr['rural_addr'] ?? [])
+                : [];
+            $parsedRural = $parser->parseAndMerge($norm, $existingRural, $phone, $name);
+            if ($parsedRural['changed']) {
+                $stAddr['rural_addr'] = [
+                    'village' => $parsedRural['village'],
+                    'thana' => $parsedRural['thana'],
+                    'district' => $parsedRural['district'],
+                ];
+                $conversation->state_data = $stAddr;
+                $changed = true;
+
+                $formatted = $parser->formatAddress($stAddr['rural_addr']);
+                if ($formatted !== '' && ($labelled === null || ! $parser->isCompleteUrbanAddress((string) $conversation->customer_address))) {
+                    if ($parsedRural['urban_complete'] && $labelled !== null) {
+                        // Preserve exact labelled urban address
+                    } elseif ($parsedRural['district'] !== null || $parsedRural['thana'] !== null || $parsedRural['village'] !== null) {
+                        $conversation->customer_address = $formatted;
+                        if ($this->markDetailFresh($conversation, 'address')) {
+                            $changed = true;
+                        }
+                    }
                 }
             }
         }
@@ -4340,13 +4416,43 @@ class RuleBrainService
         } catch (\Throwable) {
         }
 
-        $missing = [];
-        if (! $this->detailCollected($conversation, 'phone')) {
-            $missing[] = 'phone';
+        // When the bot specifically asked for the customer's name and they sent
+        // a clean short name (1-4 words, no digits, no question mark, no intent),
+        // accept it directly as their real name even without an explicit "আমার নাম" label.
+        if ($step === 'name' && $phone === null && ! $this->nameStatedInFlow($conversation)) {
+            $cleanNameCand = trim((string) preg_replace('/[^\p{L}\p{M}\s.\-:]/u', '', $text));
+            $words = array_values(array_filter(preg_split('/\s+/u', $cleanNameCand) ?: []));
+            if ($cleanNameCand !== '' && count($words) >= 1 && count($words) <= 4 && mb_strlen($cleanNameCand) >= 2 && mb_strlen($cleanNameCand) <= 50 && ! str_contains($text, '?') && $sideIntent === null) {
+                $conversation->customer_name = $cleanNameCand;
+                $stName = (array) ($conversation->state_data ?? []);
+                $freshN = (array) ($stName['details_fresh'] ?? []);
+                $freshN['name'] = true;
+                $stName['details_fresh'] = $freshN;
+                $conversation->state_data = $stName;
+                $conversation->save();
+            }
         }
-        if (! $this->detailCollected($conversation, 'address')) {
-            $missing[] = 'address';
+
+        // Also accept a short direct reply for a specifically requested address part
+        // (e.g. bot asked "শুধু আপনার গ্রামের নামটা বলে দিন" -> customer replied "মির্জাপুর").
+        if (in_array($step, ['village', 'thana', 'district'], true) && $sideIntent === null) {
+            $parser = app(RuralAddressParser::class);
+            $stR = (array) ($conversation->state_data ?? []);
+            $curR = (array) ($stR['rural_addr'] ?? []);
+            if (empty($curR[$step])) {
+                $bare = (string) preg_replace('/^[\s,।.;:\-]+|[\s,।.;:\-]+$/u', '', $rest);
+                if ($bare !== '' && mb_strlen($bare) >= 2 && mb_strlen($bare) <= 70 && ! str_contains($bare, '?')) {
+                    $curR[$step] = $step === 'district' ? ($parser->extractDistrict($bare) ?? $bare) : $bare;
+                    $stR['rural_addr'] = $curR;
+                    $conversation->state_data = $stR;
+                    $conversation->customer_address = $parser->formatAddress($curR);
+                    $this->markDetailFresh($conversation, 'address');
+                    $conversation->save();
+                }
+            }
         }
+
+        $missing = $this->missingOrderFields($conversation, false);
 
         if ($missing === []) {
             $product = Product::where('business_id', $biz)->find($collect['product_id'] ?? $conversation->product_id);
@@ -4426,7 +4532,8 @@ class RuleBrainService
         $next = $missing[0];
         if ($next === $step) {
             $collect['retries'] = (int) ($collect['retries'] ?? 0) + 1;
-            if ($collect['retries'] > 2) {
+            $maxRetries = strtolower((string) $conversation->channel) === 'tiktok' ? 4 : 2;
+            if ($collect['retries'] > $maxRetries) {
                 $conversation->state = null;
                 $state['collect'] = null;
                 $conversation->state_data = $state;
@@ -4963,6 +5070,26 @@ class RuleBrainService
         // (batch 13) — captured after the switch, so a quantity in
         // the switch message itself counts for the NEW product.
         $this->captureQuantityFromText($conversation, $text);
+
+        // TikTok 1-tap default prompt chips ("কিভাবে বুকিং করতে হয়?", "আরও তথ্য কীভাবে জানতে পারি?",
+        // "আমি পরামর্শ চাই", "আমি নির্দেশনা চাই", "আপনাদের ফি কত?", "কিভাবে এটি করতে হয়?",
+        // "আমি একটি অ্যাকাউন্ট খুলতে চাই") — handle smoothly with full product + delivery + total
+        // breakdown and 5-field ordering guide instead of dumping to Needs a human!
+        if ($this->isTikTokDefaultPrompt($text)) {
+            $ttReply = $this->handleTikTokDefaultPrompt($conversation, $biz, $auto);
+            if ($ttReply !== null) {
+                return $ttReply;
+            }
+        }
+
+        // Original / real product photo request ("অরিজিনাল ছবি দেন", "আসল ছবি", "real pic",
+        // "কাপড়ের ছবি দেন"): send the product's Extra Gallery Photos (falling back to main photo)!
+        if ($this->isOriginalPhotoRequest($text)) {
+            $photoReply = $this->handleOriginalPhotoRequest($conversation, $text, $biz, $auto);
+            if ($photoReply !== null) {
+                return $photoReply;
+            }
+        }
 
         $rule = $this->matchRule($biz, $text, $conversation->channel, $conversation);
         $intent = $this->detectIntent($text, $conversation);
@@ -5783,6 +5910,22 @@ class RuleBrainService
                 // own answer.
                 $slottedBody = str_replace(['⟦product⟧', '⟦price⟧', '⟦stock⟧'], ['পণ্যটা', '', ''], $slottedBody);
             }
+            if ($rule->match_text === 'price' && $product !== null && ! $english) {
+                // Always include delivery charge AND total payable when quoting price
+                // so customers see product price + delivery charge = total right away.
+                $unitP = $variant ? $variant->effectivePrice() : $product->effectivePrice();
+                if ($unitP > 0 && ! str_contains($slottedBody, 'ডেলিভারি') && ! str_contains($slottedBody, 'মোট')) {
+                    $insideC = $this->insideDeliveryCost($biz);
+                    $outsideC = $this->outsideDeliveryCost($biz);
+                    $knownAddr = trim((string) ($conversation->customer_address ?? ''));
+                    if ($knownAddr !== '') {
+                        $delivC = $this->summaryDeliveryCharge($biz, $knownAddr);
+                        $slottedBody .= ' ডেলিভারি চার্জ ' . number_format($delivC) . ' টাকা, সর্বমোট ' . number_format($unitP + $delivC) . ' টাকা (ক্যাশ অন ডেলিভারি)।';
+                    } else {
+                        $slottedBody .= ' ডেলিভারি চার্জ ঢাকার ভিতরে ' . number_format($insideC) . ' টাকা (মোট ' . number_format($unitP + $insideC) . ' টাকা) এবং ঢাকার বাইরে ' . number_format($outsideC) . ' টাকা (মোট ' . number_format($unitP + $outsideC) . ' টাকা)।';
+                    }
+                }
+            }
             if ($rule->match_text === 'delivery') {
                 // A delivery-charge question that names its area is
                 // answered with THAT area's charge (batch 13 — the
@@ -6404,6 +6547,191 @@ class RuleBrainService
     }
 
     /** Incoming comment: spam hides itself; questions get a drafted reply. */
+    /** Detect TikTok's built-in 1-tap default quick prompts (Bangla & English). */
+    private function isTikTokDefaultPrompt(string $text): bool
+    {
+        $low = mb_strtolower(trim($text));
+        if ($low === '') {
+            return false;
+        }
+        $patterns = [
+            'আরও তথ্য কীভাবে জানতে পারি',
+            'আরো তথ্য কিভাবে জানতে পারি',
+            'আরও তথ্য কিভাবে জানতে পারি',
+            'আমি পরামর্শ চাই',
+            'আমি নির্দেশনা চাই',
+            'কিভাবে বুকিং করতে হয়',
+            'কীভাবে বুকিং করতে হয়',
+            'কিভাবে এটি করতে হয়',
+            'কীভাবে এটি করতে হয়',
+            'আপনাদের ফি কত',
+            'আমি একটি অ্যাকাউন্ট খুলতে চাই',
+            'how can i get more information',
+            'how do i book',
+            'how to book',
+            'i want advice',
+            'i need guidance',
+            'what is your fee',
+            'i want to open an account',
+        ];
+        foreach ($patterns as $p) {
+            if (str_contains($low, $p)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Warm, clear Bangla answer for TikTok's built-in 1-tap default messages:
+     * lists active sellable product(s), exact price + delivery charge = TOTAL,
+     * COD info, and simple 5-field ordering steps (never flags needs_human).
+     */
+    private function handleTikTokDefaultPrompt(Conversation $conversation, int $biz, array $auto): ?ChatMessage
+    {
+        $sellable = Product::where('business_id', $biz)
+            ->when(\App\Services\Ai\SchemaGuard::hasColumn('products', 'is_active'), fn ($q) => $q->where('is_active', true))
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Product $p) => (float) $p->effectivePrice() > 0 && $p->available() > 0)
+            ->values();
+
+        if ($sellable->isEmpty()) {
+            return null;
+        }
+
+        $mode = (string) ($auto[$conversation->channel] ?? 'draft');
+        if ($mode === 'off') {
+            return null;
+        }
+        $inside = $this->insideDeliveryCost($biz);
+        $outside = $this->outsideDeliveryCost($biz);
+        $prefix = $this->honorificPrefix($biz, $conversation->customer_name);
+
+        if ($sellable->count() === 1) {
+            /** @var Product $p */
+            $p = $sellable->first();
+            $conversation->product_id = $p->id;
+            $conversation->focus_at = now();
+            $conversation->save();
+            $price = $p->effectivePrice();
+            $body = $prefix
+                . "স্বাগতম! আমাদের {$p->name}-এর দাম " . number_format($price) . " টাকা।\n"
+                . 'ডেলিভারি চার্জ ঢাকার ভিতরে ' . number_format($inside) . ' টাকা (মোট ' . number_format($price + $inside) . ' টাকা) এবং ঢাকার বাইরে ' . number_format($outside) . ' টাকা (মোট ' . number_format($price + $outside) . " টাকা)।\n"
+                . "অগ্রিম টাকা লাগবে না, হাতে পেয়ে টাকা দেবেন (ক্যাশ অন ডেলিভারি)।\n"
+                . 'অর্ডার করতে আপনার নাম, মোবাইল নম্বর, গ্রামের নাম/এলাকা, থানা ও জেলা লিখে বা ভয়েস মেসেজে পাঠান।';
+        } else {
+            $lines = $sellable->take(4)->map(function (Product $p) use ($inside, $outside) {
+                $pr = $p->effectivePrice();
+
+                return "• {$p->name} — দাম " . number_format($pr) . ' টাকা (ঢাকার ভিতরে মোট ' . number_format($pr + $inside) . ' টাকা, বাইরে মোট ' . number_format($pr + $outside) . ' টাকা)';
+            })->implode("\n");
+            $body = $prefix
+                . "স্বাগতম! আমাদের কাছে বর্তমানে আছে:\n{$lines}\n"
+                . "অগ্রিম টাকা লাগবে না (ক্যাশ অন ডেলিভারি)।\n"
+                . 'অর্ডার করতে পণ্যের নামসহ আপনার নাম, মোবাইল নম্বর, গ্রামের নাম/এলাকা, থানা ও জেলা লিখে বা ভয়েস মেসেজে পাঠান।';
+        }
+
+        $this->log($biz, 'tiktok_default_answered', $conversation->customer_name . ' — TikTok default prompt answered with product & total pricing', null, $conversation);
+
+        return $this->simpleOutgoing($conversation, $body, 'tiktok_welcome', $mode, ['tiktok_default_prompt' => true]);
+    }
+
+    /** Detect customer asking for original / real product photos. */
+    private function isOriginalPhotoRequest(string $text): bool
+    {
+        $low = mb_strtolower(trim($text));
+        if ($low === '') {
+            return false;
+        }
+        $patterns = [
+            'অরিজিনাল ছবি', 'আসল ছবি', 'রিয়েল ছবি', 'রিয়েল ছবি', 'রিয়েল পিক', 'রিয়েল পিক',
+            'কাপড়ের ছবি', 'কাপরের ছবি', 'ভিতরের ছবি', 'ছবি দেন', 'ছবি দিন', 'ছবি পাঠান', 'ছবি দেখান',
+            'পিক দেন', 'পিক দিন', 'পিক পাঠান', 'আরও ছবি', 'আরো ছবি', 'আর ছবি',
+            'original photo', 'original pic', 'real photo', 'real pic', 'more photos', 'more pictures',
+            'photo den', 'pic den', 'pic dao', 'picture den', 'chobi den', 'chobi dao', 'chobi pathan',
+        ];
+        foreach ($patterns as $p) {
+            if (str_contains($low, $p)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Send (or draft) the product's Extra Gallery Photos (original product photos),
+     * falling back to its main photo when gallery is empty.
+     */
+    private function handleOriginalPhotoRequest(Conversation $conversation, string $text, int $biz, array $auto): ?ChatMessage
+    {
+        $product = $this->explicitProductFor($biz, $text) ?? $this->freshFocusProduct($conversation);
+        if (! $product) {
+            $sellable = Product::where('business_id', $biz)
+                ->when(\App\Services\Ai\SchemaGuard::hasColumn('products', 'is_active'), fn ($q) => $q->where('is_active', true))
+                ->orderBy('id')
+                ->get()
+                ->filter(fn (Product $p) => (float) $p->effectivePrice() > 0 && $p->available() > 0)
+                ->values();
+            if ($sellable->count() === 1) {
+                $product = $sellable->first();
+                $conversation->product_id = $product->id;
+                $conversation->focus_at = now();
+                $conversation->save();
+            }
+        }
+        if (! $product) {
+            return null;
+        }
+
+        $photos = $product->originalPhotoUrls();
+        if ($photos === []) {
+            return null; // Fall back to existing More photos rule when product has no photos uploaded
+        }
+
+        $mode = (string) ($auto[$conversation->channel] ?? 'draft');
+        if ($mode === 'off') {
+            return null;
+        }
+        $prefix = $this->honorificPrefix($biz, $conversation->customer_name);
+        $price = $product->effectivePrice();
+        $inside = $this->insideDeliveryCost($biz);
+        $outside = $this->outsideDeliveryCost($biz);
+        $priceNote = $price > 0
+            ? ' দাম ' . number_format($price) . ' টাকা (ডেলিভারি চার্জসহ ঢাকার ভিতরে মোট ' . number_format($price + $inside) . ' টাকা, বাইরে মোট ' . number_format($price + $outside) . ' টাকা)।'
+            : '';
+        $body = $prefix . $product->name . '-এর অরিজিনাল ছবি পাঠিয়ে দিলাম।' . $priceNote
+            . ' পছন্দ হলে অর্ডার করতে আপনার নাম, মোবাইল নম্বর, গ্রামের নাম/এলাকা, থানা ও জেলা পাঠিয়ে দিন।';
+
+        $status = ($mode === 'full_auto' || $mode === 'auto') ? 'sent' : 'draft';
+        $msg = ChatMessage::create([
+            'business_id' => $biz,
+            'conversation_id' => $conversation->id,
+            'direction' => 'out',
+            'sender' => 'ai',
+            'body' => $body,
+            'status' => $status,
+            'attachment_type' => 'image',
+            'attachment_meta' => [
+                'url' => $photos[0],
+                'name' => $product->name . ' - Original Photo',
+                'all_urls' => array_slice($photos, 0, 3),
+            ],
+            'meta' => [
+                'kind' => 'original_photo',
+                'product_id' => $product->id,
+                'photo_count' => count(array_slice($photos, 0, 3)),
+            ],
+        ]);
+        $conversation->last_message_at = now();
+        $conversation->save();
+        $this->log($biz, $status === 'sent' ? 'auto_sent' : 'draft_created', $conversation->customer_name . ' — Original product photo (' . $product->name . ')', null, $conversation);
+
+        return $msg;
+    }
+
     public function handleComment(Comment $comment): ?CommentReply
     {
         $startedAt = microtime(true);

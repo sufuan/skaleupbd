@@ -352,6 +352,8 @@ class InventoryController extends Controller
             'warranty_coverage' => ['nullable', 'string', 'max:255'],
             'gallery' => ['nullable', 'array'],
             'gallery.*' => ['nullable', 'string', 'max:1024'],
+            'gallery_files' => ['nullable', 'array', 'max:10'],
+            'gallery_files.*' => ['file', 'image', 'mimes:jpeg,png,webp,gif', 'max:5120'],
             'image_url' => ['nullable', 'string', 'max:1024'],
             // The uploaded photo itself (Hunt Y4 F4): the form promises
             // "PNG, JPG up to 5MB" and the server now enforces it -
@@ -420,18 +422,27 @@ class InventoryController extends Controller
             ]);
         }
 
-        // Gallery: real links/paths only. The photo field turns picked
-        // gallery FILES into blob: object URLs and sends those strings;
-        // a blob: link dies with the browser tab, so persisting one
-        // left a permanently broken photo on the product.
-        if (array_key_exists('gallery', $data)) {
-            $data['gallery'] = collect((array) $data['gallery'])
-                ->map(fn ($g) => trim((string) $g))
-                ->filter(fn ($g) => $g !== ''
-                    && ! str_starts_with(strtolower($g), 'blob:')
-                    && ! str_starts_with(strtolower($g), 'data:')
-                    && ! str_starts_with(strtolower($g), 'javascript:'))
-                ->unique()->values()->all();
+        // Gallery: keep valid saved links/paths AND store newly uploaded gallery_files[]
+        // on the public disk so Extra Gallery Photos (Original Product Photos) persist cleanly.
+        $cleanGallery = collect((array) ($data['gallery'] ?? ($ignore?->gallery ?? [])))
+            ->map(fn ($g) => trim((string) $g))
+            ->filter(fn ($g) => $g !== ''
+                && ! str_starts_with(strtolower($g), 'blob:')
+                && ! str_starts_with(strtolower($g), 'data:')
+                && ! str_starts_with(strtolower($g), 'javascript:'))
+            ->values();
+
+        unset($data['gallery_files']);
+        $uploadedGalleryFiles = $request->file('gallery_files');
+        if (is_array($uploadedGalleryFiles) && $uploadedGalleryFiles !== []) {
+            foreach ($uploadedGalleryFiles as $gf) {
+                if ($gf && $gf->isValid()) {
+                    $cleanGallery->push($gf->store('products', 'public'));
+                }
+            }
+            $data['gallery'] = $cleanGallery->unique()->values()->all();
+        } elseif (array_key_exists('gallery', $data)) {
+            $data['gallery'] = $cleanGallery->unique()->values()->all();
         }
 
         // The validated UploadedFile itself never reaches the model -

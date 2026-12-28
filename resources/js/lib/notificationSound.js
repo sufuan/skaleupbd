@@ -81,11 +81,21 @@ function getChannel() {
     try {
         if (typeof BroadcastChannel !== 'undefined') {
             bc = new BroadcastChannel('scalenow-notify-sound');
+            if (typeof bc.unref === 'function') {
+                bc.unref();
+            }
         }
     } catch {
         bc = null;
     }
     return bc;
+}
+
+export function closeNotificationChannel() {
+    if (bc) {
+        try { bc.close(); } catch {}
+        bc = null;
+    }
 }
 
 function getCtx() {

@@ -1176,13 +1176,18 @@ export default function AppLayout({ children }) {
                             <span className="viewas-note">{t('Working as owner — full access')}</span>
                         </div>
                         <div className="viewas-right">
-                            <span className="viewas-timer">
-                                {Math.max(1, Math.ceil((Number(viewAs.seconds_left) || 0) / 60))} {t('min left')}
-                            </span>
                             <button
                                 type="button"
                                 className="btn-exit"
-                                onClick={() => router.post('/admin/view-as/exit', {}, { preserveState: false })}
+                                data-testid="viewas-exit-btn"
+                                onClick={() => {
+                                    router.post('/admin/view-as/exit', {}, {
+                                        preserveState: false,
+                                        onSuccess: () => {
+                                            window.location.href = '/admin/sellers';
+                                        },
+                                    });
+                                }}
                             >
                                 <LogOut size={13} strokeWidth={2.2} aria-hidden="true" />
                                 <span>{t('Exit view')}</span>

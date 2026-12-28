@@ -11,12 +11,34 @@ export default function PhotoUploadField({
     onToggleRemove = null,
     gallery = [],
     onGalleryChange = null,
+    galleryFiles = [],
+    onGalleryFilesChange = null,
     forEdit = false,
 }) {
     const [dragOver, setDragOver] = useState(false);
     const [galleryUrl, setGalleryUrl] = useState('');
     const fileInputRef = useRef(null);
     const galleryInputRef = useRef(null);
+
+    const galleryFilePreviews = useMemo(() => {
+        return (galleryFiles || []).map((f) => {
+            try {
+                return { file: f, url: URL.createObjectURL(f) };
+            } catch {
+                return { file: f, url: '' };
+            }
+        });
+    }, [galleryFiles]);
+
+    useEffect(() => {
+        return () => {
+            for (const p of galleryFilePreviews) {
+                if (p.url) {
+                    try { URL.revokeObjectURL(p.url); } catch {}
+                }
+            }
+        };
+    }, [galleryFilePreviews]);
 
     const filePreviewUrl = useMemo(() => {
         if (!imageFile || typeof imageFile === 'string') return '';
@@ -55,16 +77,11 @@ export default function PhotoUploadField({
     };
 
     const handleGalleryFiles = (files) => {
-        if (!onGalleryChange || !files?.length) return;
-        const nextUrls = [];
-        for (const f of Array.from(files)) {
-            if (!f.type.startsWith('image/')) continue;
-            try {
-                nextUrls.push(URL.createObjectURL(f));
-            } catch {}
-        }
-        if (nextUrls.length > 0) {
-            onGalleryChange([...(gallery || []), ...nextUrls]);
+        if (!files?.length) return;
+        const validFiles = Array.from(files).filter((f) => f && f.type && f.type.startsWith('image/'));
+        if (validFiles.length === 0) return;
+        if (onGalleryFilesChange) {
+            onGalleryFilesChange([...(galleryFiles || []), ...validFiles].slice(0, 10));
         }
     };
 
@@ -170,11 +187,17 @@ export default function PhotoUploadField({
             {onGalleryChange && (
                 <div className="inv-gallery-box">
                     <div className="inv-gallery-head">
-                        <span className="inv-label" style={{ margin: 0 }}>{t('Extra Gallery Photos')}</span>
+                        <div>
+                            <span className="inv-label" style={{ margin: 0 }}>{t('Extra Gallery Photos (Original Photos)')}</span>
+                            <div className="text-[11px] text-[var(--mut)]">
+                                {t('Uploaded photos here are treated as original product photos and sent by AI when customers ask for real photos.')}
+                            </div>
+                        </div>
                         <button
                             type="button"
                             className="sn-btn sm"
                             onClick={() => galleryInputRef.current?.click()}
+                            data-testid="inv-upload-gallery-btn"
                         >
                             <ImagePlus size={12} aria-hidden="true" />
                             <span>{t('Upload Photos')}</span>
@@ -182,9 +205,10 @@ export default function PhotoUploadField({
                         <input
                             ref={galleryInputRef}
                             type="file"
-                            accept="image/*"
+                            accept="image/jpeg,image/png,image/webp,image/gif"
                             multiple
                             className="hidden"
+                            data-testid="inv-gallery-file-input"
                             onChange={(e) => {
                                 handleGalleryFiles(e.target.files);
                                 e.target.value = '';
@@ -211,16 +235,29 @@ export default function PhotoUploadField({
                             {t('Add to Gallery')}
                         </button>
                     </div>
-                    {(gallery || []).length > 0 && (
+                    {((gallery || []).length > 0 || galleryFilePreviews.length > 0) && (
                         <div className="inv-gallery-grid">
-                            {gallery.map((g, i) => (
-                                <div key={i} className="inv-gallery-item">
+                            {(gallery || []).map((g, i) => (
+                                <div key={`saved-${i}`} className="inv-gallery-item">
                                     <img src={resolveImgSrc(g)} alt="" />
                                     <button
                                         type="button"
                                         className="inv-gallery-del"
                                         aria-label={t('Remove')}
                                         onClick={() => onGalleryChange(gallery.filter((_, j) => j !== i))}
+                                    >
+                                        ×
+                                    </button>
+                                </div>
+                            ))}
+                            {galleryFilePreviews.map((p, i) => (
+                                <div key={`new-${i}`} className="inv-gallery-item" title={p.file?.name || ''}>
+                                    <img src={p.url} alt={p.file?.name || ''} />
+                                    <button
+                                        type="button"
+                                        className="inv-gallery-del"
+                                        aria-label={t('Remove')}
+                                        onClick={() => onGalleryFilesChange && onGalleryFilesChange(galleryFiles.filter((_, j) => j !== i))}
                                     >
                                         ×
                                     </button>

@@ -34,9 +34,11 @@ class ViewAsController extends Controller
             ]);
         }
 
+        ShopContext::clearExitTombstone((int) $admin->id);
         $request->session()->put([
             ShopContext::SESSION_BUSINESS => $business->id,
             ShopContext::SESSION_STARTED => now()->timestamp,
+            ShopContext::SESSION_STARTED_PRECISE => microtime(true),
             ShopContext::SESSION_ADMIN => (int) $admin->id,
         ]);
         $request->session()->save();
@@ -65,6 +67,7 @@ class ViewAsController extends Controller
                 'seconds_left' => $state['seconds_left'] ?? 0,
             ]);
         }
+        ShopContext::markExited((int) $admin->id);
         ShopContext::clear($request);
         $request->session()->save();
 

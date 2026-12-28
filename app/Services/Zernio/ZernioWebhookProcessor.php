@@ -604,10 +604,13 @@ class ZernioWebhookProcessor
         $text = trim((string) ($message['text'] ?? $message['content'] ?? ''));
         $attachment = null;
         $first = (array) (((array) ($message['attachments'] ?? []))[0] ?? []);
+        $metadata = (array) ($payload['metadata'] ?? []);
+        $ttMsgType = strtolower(trim((string) ($metadata['tiktokMessageType'] ?? '')));
         if (! empty($first)) {
             $firstPayload = (array) ($first['payload'] ?? []);
-            $attType = (string) ($first['type'] ?? 'file');
-            if (! empty($firstPayload['voice']) && $attType === 'file') {
+            $attType = strtolower(trim((string) ($first['type'] ?? 'file')));
+            $attMime = strtolower(trim((string) ($first['mimeType'] ?? $first['mime_type'] ?? '')));
+            if (! empty($firstPayload['voice']) || in_array($ttMsgType, ['audio', 'voice'], true) || str_starts_with($attMime, 'audio/')) {
                 $attType = 'audio';
             }
             $attachment = [
@@ -615,10 +618,10 @@ class ZernioWebhookProcessor
                 'path' => null,
                 'meta' => array_filter([
                     'url' => (string) ($first['url'] ?? $firstPayload['url'] ?? ''),
-                    'mime' => (string) ($first['mimeType'] ?? $first['mime_type'] ?? ''),
+                    'mime' => $attMime,
                     'title' => (string) ($first['title'] ?? $firstPayload['title'] ?? ''),
                     'post_id' => (string) ($first['postId'] ?? $firstPayload['post_id'] ?? ''),
-                    'voice' => ! empty($firstPayload['voice']) ? true : null,
+                    'voice' => (! empty($firstPayload['voice']) || in_array($ttMsgType, ['audio', 'voice'], true)) ? true : null,
                 ], fn ($v) => $v !== '' && $v !== null),
             ];
         }
@@ -686,17 +689,21 @@ class ZernioWebhookProcessor
             return;
         }
         $debounce = $this->debounceSeconds($biz);
-        if ($debounce > 0 || (string) config('queue.default', 'sync') !== 'sync') {
+        $isVoice = in_array($attachment['type'] ?? null, ['audio', 'voice'], true);
+        $isImage = ($attachment['type'] ?? null) === 'image';
+        if ($isVoice || ($isImage && $text === '') || $debounce > 0 || (string) config('queue.default', 'sync') !== 'sync') {
             $stored = $this->brain->storeIncoming($conv, $text, $opts);
-            if (($attachment['type'] ?? null) === 'image') {
+            if ($isImage) {
                 ProcessMediaMessageJob::dispatch($stored->id);
             }
-            if (in_array($attachment['type'] ?? null, ['audio', 'voice'], true)) {
+            if ($isVoice) {
                 ProcessVoiceMessageJob::dispatch($stored->id);
             }
-            $job = ProcessAiReplyJob::dispatch($conv->id);
-            if ($debounce > 0) {
-                $job->delay(now()->addSeconds($debounce));
+            if (! $isVoice) {
+                $job = ProcessAiReplyJob::dispatch($conv->id);
+                if ($debounce > 0) {
+                    $job->delay(now()->addSeconds($debounce));
+                }
             }
 
             return;

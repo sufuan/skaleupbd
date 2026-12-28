@@ -251,6 +251,23 @@ function DraftCard({ draft, isNewest, product }) {
                 </div>
             )}
 
+            {draft.attachment_type === 'image' && (draft.attachment_path || draft.attachment_meta?.url) && (
+                <div className="my-2 flex flex-wrap gap-2">
+                    {(Array.isArray(draft.attachment_meta?.all_urls) && draft.attachment_meta.all_urls.length > 0
+                        ? draft.attachment_meta.all_urls
+                        : [draft.attachment_path ? `/storage/${draft.attachment_path}` : draft.attachment_meta.url]
+                    ).slice(0, 3).map((u, idx) => (
+                        <a key={idx} href={u} target="_blank" rel="noopener noreferrer">
+                            <img
+                                src={u}
+                                alt={draft.attachment_meta?.name || t('Original product photo')}
+                                className="h-20 w-20 rounded-lg object-cover border border-[var(--line)]"
+                            />
+                        </a>
+                    ))}
+                </div>
+            )}
+
             {editing ? (
                 <textarea
                     value={body}
@@ -1667,11 +1684,19 @@ export default function Inbox({
                                                                             <ExternalLink size={12} className="shrink-0 opacity-75" aria-hidden="true" />
                                                                         </a>
                                                                     )}
-                                                                    {(m.attachment_type === 'audio' || m.attachment_type === 'voice') && (
-                                                                        <div className="mb-1 text-[12px] opacity-85">
-                                                                            {t('Voice message')}{m.transcript ? ` - ${m.transcript}` : ''}
-                                                                        </div>
-                                                                    )}
+                                                                    {(m.attachment_type === 'audio' || m.attachment_type === 'voice') && (() => {
+                                                                        const audioSrc = m.attachment_path ? `/storage/${m.attachment_path}` : (m.attachment_meta?.url || null);
+                                                                        return (
+                                                                            <div className="mb-1 space-y-1">
+                                                                                {audioSrc && (
+                                                                                    <audio controls preload="metadata" src={audioSrc} className="max-w-[230px] h-8" />
+                                                                                )}
+                                                                                <div className="text-[12px] opacity-85">
+                                                                                    {t('Voice message')}{m.transcript ? `: "${m.transcript}"` : ''}
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    })()}
                                                                     {m.body ? (
                                                                         <div className="whitespace-pre-wrap break-words">{renderLinkedText(m.body)}</div>
                                                                     ) : null}

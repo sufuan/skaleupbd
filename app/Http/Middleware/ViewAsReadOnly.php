@@ -74,11 +74,13 @@ class ViewAsReadOnly
             abort(403, 'The shop view ended after 12 hours away. Nothing was changed.');
         }
 
-        // Active view: slide the window forward, then full power
-        // (owner rule above) - reads AND writes pass through to the
-        // viewed shop's own controllers, which resolve their scope
-        // through ShopContext.
-        $request->session()->put(ShopContext::SESSION_STARTED, now()->timestamp);
+        // Never mutate session on background polling routes or during explicit exit:
+        // with SESSION_DRIVER=database, writing SESSION_STARTED on a concurrent
+        // /sidebar-counts poll can overwrite ViewAsController::exit()'s clear().
+        $routeName = (string) ($request->route()?->getName() ?? '');
+        if (! in_array($routeName, ['sidebar.counts', 'messages.inbox.poll', 'platform.viewAs.exit'], true)) {
+            $request->session()->put(ShopContext::SESSION_STARTED, now()->timestamp);
+        }
 
         return $next($request);
     }

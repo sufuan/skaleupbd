@@ -213,10 +213,10 @@ class ProcessMediaMessageJob implements ShouldQueue
             }
             $headers = ['Authorization' => 'Bearer ' . $cfg['token']];
         }
-        $host = (string) parse_url($url, PHP_URL_HOST);
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
         $ok = false;
-        foreach (['fbcdn.net', 'cdninstagram.com', 'whatsapp.net'] as $suffix) {
-            if ($host === $suffix || str_ends_with($host, $suffix)) {
+        foreach (['fbcdn.net', 'cdninstagram.com', 'whatsapp.net', 'zernio.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'ibyteimg.com', 'byteoversea.com'] as $suffix) {
+            if ($host === $suffix || str_ends_with($host, '.'.$suffix) || str_ends_with($host, $suffix)) {
                 $ok = true;
                 break;
             }

@@ -11,7 +11,7 @@ export default function AddProduct({ categories = [], brands = [], suppliers = [
         manage_stock: true, featured: false, is_active: true, type: 'single',
         category_id: '', brand_id: '', supplier_id: '', weight: '', weight_unit: 'kg',
         short_description: '', long_description: '', shipping_note: '', admin_note: '',
-        warranty_policy: '', warranty_coverage: '', gallery: [], image: null,
+        warranty_policy: '', warranty_coverage: '', gallery: [], gallery_files: [], image: null,
         mode: 'single', variants: [], components: [],
     });
 
