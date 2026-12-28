@@ -402,22 +402,31 @@ class MessagesInboxDynamicTest extends TestCase
         $ttRes = $this->actingAs($sellerA)->get('/messages/inbox?channel=tiktok&c='.$convA->id)->assertOk();
         $this->assertNull($ttRes->viewData('page')['props']['selected']);
 
-        // 3. Platform Admin (outside view-as-seller) sees BOTH shops (2 convs, 2 unread after restoring convA unread)
+        // 3. Strict tenant privacy: Platform Admin OUTSIDE view-as-seller NEVER sees other sellers' messages or unread notifications.
         $convA->refresh()->update(['unread_count' => 2]);
         $adminRes = $this->actingAs($admin)->get('/messages/inbox')->assertOk();
         $adminProps = $adminRes->viewData('page')['props'];
-        $this->assertSame(2, $adminProps['channelCounts']['all']);
-        $this->assertSame(1, $adminProps['channelCounts']['facebook']);
-        $this->assertSame(1, $adminProps['channelCounts']['whatsapp']);
-        $this->assertSame(2, $adminProps['sidebarUnreadCount']);
-        $this->assertSame(2, app(SidebarCountsService::class)->countsFor($admin)['messages_inbox']);
+        $this->assertSame(0, $adminProps['channelCounts']['all']);
+        $this->assertSame(0, $adminProps['sidebarUnreadCount']);
+        $this->assertSame(0, app(SidebarCountsService::class)->countsFor($admin)['messages_inbox']);
 
-        // Admin poll also reflects all shops
         $this->actingAs($admin)
             ->getJson('/messages/inbox/poll?since_msg_id=0')
             ->assertOk()
-            ->assertJsonPath('channel_counts.all', 2)
-            ->assertJsonPath('sidebar_unread_count', 2);
+            ->assertJsonPath('channel_counts.all', 0)
+            ->assertJsonPath('sidebar_unread_count', 0);
+
+        // Platform Admin IN View-as-Seller for Alpha Shop DOES see Alpha Shop's conversation and unread badge.
+        $this->actingAs($admin)
+            ->withSession([
+                \App\Support\ShopContext::SESSION_BUSINESS => $bizA->id,
+                \App\Support\ShopContext::SESSION_STARTED => time(),
+                \App\Support\ShopContext::SESSION_ADMIN => $admin->id,
+            ])
+            ->getJson('/messages/inbox/poll?since_msg_id=0')
+            ->assertOk()
+            ->assertJsonPath('channel_counts.all', 1)
+            ->assertJsonPath('sidebar_unread_count', 1);
 
         // 4. Handoff reason_label maps internal snake_case codes to human-friendly text
         $this->assertSame('Needs human reply', InboxQueryService::humanHandoffReason('validator_failed_twice', 'en'));

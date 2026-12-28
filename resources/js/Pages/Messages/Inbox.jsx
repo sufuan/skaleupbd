@@ -47,9 +47,9 @@ import {
 } from '@/Components/UI/DesignSystem';
 import { t } from '@/lib/i18n';
 import {
-    claimSoundKey,
     initAudioUnlock,
     isSoundEnabled,
+    notifyIncomingMessage,
     playNotificationChime,
     setSoundEnabled as persistSoundEnabled,
 } from '@/lib/notificationSound';
@@ -877,18 +877,15 @@ export default function Inbox({
                     const freshItems = Array.isArray(data.new_inbound) ? data.new_inbound : [];
                     if (freshItems.length > 0) {
                         const newest = freshItems[freshItems.length - 1];
-                        if (soundRef.current && claimSoundKey(`msg:${newest.id}`)) {
-                            playInboxChime();
-                        }
-                        setLiveToast(newest);
-                        setTimeout(() => setLiveToast((cur) => (cur?.id === newest.id ? null : cur)), 5500);
-                        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-                            try {
-                                new Notification(`${newest.customer_name} (${CH[newest.channel]?.label || newest.channel})`, {
-                                    body: newest.body || t('New message'),
-                                });
-                            } catch {}
-                        }
+                        notifyIncomingMessage({
+                            id: newest.id,
+                            title: `${newest.customer_name} (${CH[newest.channel]?.label || newest.channel})`,
+                            body: newest.body || t('New message'),
+                            onToast: () => {
+                                setLiveToast(newest);
+                                setTimeout(() => setLiveToast((cur) => (cur?.id === newest.id ? null : cur)), 5500);
+                            },
+                        });
                     }
                     router.reload({
                         only: ['conversations', 'selected', 'handoffs', 'report', 'channelCounts', 'filterCounts', 'sidebarUnreadCount'],

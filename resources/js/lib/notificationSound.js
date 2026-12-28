@@ -8,6 +8,73 @@
 let sharedCtx = null;
 let unlockBound = false;
 let bc = null;
+const memoryClaimedNotifs = new Set();
+
+/**
+ * True when the user actively has this browser tab visible and focused.
+ * Used to guarantee strict mutual exclusion:
+ *   - Active browser tab -> in-app toast ONLY (no OS/browser notification)
+ *   - Hidden/unfocused browser -> OS/browser notification ONLY (no in-app toast)
+ */
+export function isBrowserActive() {
+    if (typeof document === 'undefined') return true;
+    if (document.hidden || document.visibilityState === 'hidden') return false;
+    if (typeof document.hasFocus === 'function') {
+        try {
+            return document.hasFocus();
+        } catch {
+            return true;
+        }
+    }
+    return true;
+}
+
+/**
+ * Atomically claim a visual notification dedupe key across AppLayout, Inbox,
+ * and multiple open browser tabs so a single incoming message NEVER triggers
+ * two toasts or two browser notifications.
+ */
+export function claimNotificationKey(key) {
+    if (!key) return true;
+    if (memoryClaimedNotifs.has(key)) return false;
+    memoryClaimedNotifs.add(key);
+    const storageKey = `scalenow_notified_${key}`;
+    try {
+        if (typeof localStorage !== 'undefined') {
+            if (localStorage.getItem(storageKey)) return false;
+            localStorage.setItem(storageKey, String(Date.now()));
+        }
+    } catch {
+        // Storage unavailable -> memory set still dedupes within tab
+    }
+    return true;
+}
+
+/**
+ * Dispatch a single incoming-message notification with strict mutual exclusion:
+ *   - Browser open & focused -> in-app toast ONLY
+ *   - Browser hidden / unfocused -> Browser Notification ONLY
+ */
+export function notifyIncomingMessage({ id, title, body, onToast }) {
+    const key = id ? `msg:${id}` : '';
+    if (key && !claimNotificationKey(key)) return false;
+    if (!key || claimSoundKey(key)) {
+        playNotificationChime();
+    }
+    if (isBrowserActive()) {
+        if (typeof onToast === 'function') onToast();
+        return true;
+    }
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+            new Notification(title || 'New message', {
+                body: body || 'New message',
+                tag: id ? `scalenow-msg-${id}` : undefined,
+            });
+        } catch {}
+    }
+    return true;
+}
 
 function getChannel() {
     if (bc) return bc;

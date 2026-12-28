@@ -8,6 +8,7 @@ import {
     claimSoundKey,
     initAudioUnlock,
     isSoundEnabled,
+    notifyIncomingMessage,
     playNotificationChime,
     setSoundEnabled as persistSoundEnabled,
 } from '@/lib/notificationSound';
@@ -663,6 +664,13 @@ export default function AppLayout({ children }) {
     }, [theme]);
 
     useEffect(() => {
+        // Reset watermarks whenever the active shop context switches (e.g. entering/exiting View-as-Seller)
+        lastInboundIdRef.current = Number(props.sidebarCounts?.latest_inbound?.id || 0);
+        lastNotifIdRef.current = Number(props.sidebarCounts?.notifications_items?.[0]?.id || 0);
+        setLiveMsgAlert(null);
+    }, [props.viewAs?.id, props.auth?.user?.business_id]);
+
+    useEffect(() => {
         let stop = false;
         let inFlight = false;
         const poll = async () => {
@@ -677,7 +685,8 @@ export default function AppLayout({ children }) {
                     setLiveNotifItems(data.notifications_items);
                 }
 
-                // 1. Detect brand-new incoming customer message across ALL pages (5s live polling)
+                // 1. Detect brand-new incoming customer message across ALL pages (5s live polling).
+                // On /messages/inbox, Inbox.jsx owns the notification to avoid duplicate toasts/alerts.
                 const latestIn = data?.latest_inbound || null;
                 const nextInId = Number(latestIn?.id || 0);
                 if (nextInId > 0) {
@@ -685,21 +694,18 @@ export default function AppLayout({ children }) {
                         lastInboundIdRef.current = nextInId;
                     } else if (nextInId > lastInboundIdRef.current) {
                         lastInboundIdRef.current = nextInId;
-                        if (claimSoundKey(`msg:${nextInId}`)) {
-                            playNotificationChime();
-                        }
                         if (!currentPathRef.current.startsWith('/messages/inbox')) {
-                            setLiveMsgAlert(latestIn);
-                            setTimeout(() => {
-                                setLiveMsgAlert((cur) => (cur?.id === nextInId ? null : cur));
-                            }, 7000);
-                        }
-                        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-                            try {
-                                new Notification(`${latestIn.customer_name || 'Customer'} (${latestIn.channel || 'message'})`, {
-                                    body: latestIn.body || t('New message'),
-                                });
-                            } catch {}
+                            notifyIncomingMessage({
+                                id: nextInId,
+                                title: `${latestIn.customer_name || 'Customer'} (${latestIn.channel || 'message'})`,
+                                body: latestIn.body || t('New message'),
+                                onToast: () => {
+                                    setLiveMsgAlert(latestIn);
+                                    setTimeout(() => {
+                                        setLiveMsgAlert((cur) => (cur?.id === nextInId ? null : cur));
+                                    }, 7000);
+                                },
+                            });
                         }
                     }
                 }

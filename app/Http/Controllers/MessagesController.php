@@ -32,11 +32,14 @@ class MessagesController extends Controller
         return \App\Support\ShopContext::id($request);
     }
 
-    /** True when a Platform Admin is outside view-as-seller mode -> sees all shops' conversations. */
+    /**
+     * Strict shop-scoped privacy: messages & notifications belong strictly to the
+     * active ShopContext shop (seller's own shop, admin's own shop, or the viewed
+     * seller shop when admin is in View-as-Seller mode). Never leak across shops.
+     */
     private function isAdminAll(Request $request): bool
     {
-        return (bool) ($request->user()?->is_platform_admin)
-            && ! \App\Support\ShopContext::isViewMode($request);
+        return false;
     }
 
     /** Authorize conversation access and return its owning business_id. */

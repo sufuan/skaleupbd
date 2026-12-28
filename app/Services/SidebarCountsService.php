@@ -103,17 +103,20 @@ class SidebarCountsService
                 ])->all()
             : [];
 
-        $adminAll = $user?->is_platform_admin
-            && (! $biz || \App\Support\ShopContext::isAdminShop((int) $biz));
-
+        // Strict tenant privacy for messaging & notifications:
+        // Sellers see ONLY their own shop; Platform Admin outside view-as-seller
+        // sees ONLY Admin's own shop (never other sellers' customer messages);
+        // Platform Admin inside view-as-seller sees ONLY the viewed seller's shop.
         $latestInbound = null;
-        if (Schema::hasTable('chat_messages') && Schema::hasTable('conversations') && ($adminAll || $biz)) {
-            $m = ChatMessage::where('direction', 'in')
-                ->when(! $adminAll, fn ($q) => $q->where('business_id', $biz))
+        if ($biz && Schema::hasTable('chat_messages') && Schema::hasTable('conversations')) {
+            $m = ChatMessage::where('business_id', $biz)
+                ->where('direction', 'in')
                 ->latest('id')
                 ->first(['id', 'conversation_id', 'body', 'created_at']);
             if ($m) {
-                $conv = Conversation::find($m->conversation_id, ['id', 'customer_name', 'channel']);
+                $conv = Conversation::where('business_id', $biz)
+                    ->whereKey($m->conversation_id)
+                    ->first(['id', 'customer_name', 'channel']);
                 $latestInbound = [
                     'id' => (int) $m->id,
                     'conversation_id' => (int) $m->conversation_id,
@@ -142,14 +145,10 @@ class SidebarCountsService
             'notifications_items' => $notifItems,
             'latest_inbound' => $latestInbound,
             // ONE shared definition (Inbox Phase 1): count of distinct
-            // conversations that have unread customer messages (unread_count > 0).
-            // Matches the Inbox "Unread" filter 1:1; 1 customer sending 10
-            // messages still counts as 1 unread conversation.
-            // Platform admin outside view-as-seller sees unread across ALL shops.
-            'messages_inbox' => Schema::hasTable('conversations')
-                ? ($adminAll
-                    ? Conversation::where('unread_count', '>', 0)->count()
-                    : ($biz ? Conversation::where('business_id', $biz)->where('unread_count', '>', 0)->count() : 0))
+            // conversations that have unread customer messages (unread_count > 0)
+            // strictly scoped to the active shop (own shop, or viewed shop in view-as-seller).
+            'messages_inbox' => ($biz && Schema::hasTable('conversations'))
+                ? Conversation::where('business_id', $biz)->where('unread_count', '>', 0)->count()
                 : 0,
             'purchases_toreceive' => $biz && Schema::hasTable('purchases')
                 ? $this->afterWatermark(
