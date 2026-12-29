@@ -146,7 +146,7 @@ export default function Create({
         customer_email: '',
         customer_address: prefill?.customer_address || '',
         district: resolvedPrefillDistrict,
-        area: '',
+        area: prefill?.area || '',
         source: resolvedPrefillSource,
         delivery_method: '',
         shipping_note: '',

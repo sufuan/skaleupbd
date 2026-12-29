@@ -4982,7 +4982,12 @@ class RuleBrainService
 
     private function debounceSeconds(int $businessId): int
     {
-        return max(0, (int) ($this->behaviorFor($businessId)['debounce_seconds'] ?? 0));
+        $beh = $this->behaviorFor($businessId);
+        if (array_key_exists('debounce_seconds', $beh) && is_numeric($beh['debounce_seconds'])) {
+            return max(0, (int) $beh['debounce_seconds']);
+        }
+
+        return 4;
     }
 
     /**

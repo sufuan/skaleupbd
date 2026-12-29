@@ -711,11 +711,16 @@ class OrderController extends Controller
             $prefillSource = $matched ? (string) $matched->label : $rawSource;
         }
 
-        $hasPrefillQuery = $request->hasAny(['customer_name', 'customer_phone', 'customer_address', 'product_id', 'source', 'channel', 'delivery_charge', 'district']);
+        $hasPrefillQuery = $request->hasAny(['customer_name', 'customer_phone', 'customer_address', 'product_id', 'source', 'channel', 'delivery_charge', 'district', 'area', 'thana']);
         $rawDistrict = mb_substr(trim((string) $request->query('district', '')), 0, 80);
         $prefillDistrict = $rawDistrict !== ''
             ? $rawDistrict
             : ($prefillAddress !== '' ? \App\Services\InboxQueryService::extractDistrict($prefillAddress) : '');
+
+        $rawArea = mb_substr(trim((string) ($request->query('area') ?? $request->query('thana') ?? '')), 0, 80);
+        $prefillArea = $rawArea !== ''
+            ? $rawArea
+            : ($prefillAddress !== '' ? (string) (app(\App\Services\RuralAddressParser::class)->extractThana($prefillAddress) ?? '') : '');
 
         $prefillDelivery = null;
         if (is_numeric($request->query('delivery_charge'))) {
@@ -731,6 +736,7 @@ class OrderController extends Controller
             'customer_phone' => mb_substr(trim((string) $request->query('customer_phone', '')), 0, 25),
             'customer_address' => $prefillAddress,
             'district' => $prefillDistrict,
+            'area' => $prefillArea,
             'source' => $prefillSource,
             'product_id' => $prefillProductId,
             'delivery_charge' => $prefillDelivery,

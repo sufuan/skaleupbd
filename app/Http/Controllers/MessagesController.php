@@ -314,7 +314,21 @@ class MessagesController extends Controller
 
             $aiRunTrace = $this->buildAiRunTrace($selBiz, $sel, $isPlatformAdmin, $product);
             $selAttrs = $sel->getAttributes();
-            $deliveryInfo = $iq->deliveryCharges($selBiz, $sel->customer_address);
+            $selState = (array) ($sel->state_data ?? []);
+            $ruralCollected = is_array($selState['rural_collected'] ?? null) ? $selState['rural_collected'] : [];
+            $ruralAddr = is_array($selState['rural_addr'] ?? null) ? $selState['rural_addr'] : [];
+            $resolvedCustomerName = trim((string) ($selState['real_customer_name'] ?? $ruralCollected['name'] ?? ''));
+            if ($resolvedCustomerName === '') {
+                $resolvedCustomerName = (string) ($sel->customer_name ?? '');
+            }
+            $ruralParser = app(\App\Services\RuralAddressParser::class);
+            $resolvedThana = trim((string) ($ruralAddr['thana'] ?? $ruralCollected['thana'] ?? ''));
+            if ($resolvedThana === '' && ! empty($sel->customer_address)) {
+                $resolvedThana = (string) ($ruralParser->extractThana((string) $sel->customer_address) ?? '');
+            }
+            $rawStateDist = trim((string) ($ruralAddr['district'] ?? $ruralCollected['district'] ?? ''));
+            $deliveryInfo = $iq->deliveryCharges($selBiz, trim((string) $sel->customer_address . ' ' . $rawStateDist));
+            $resolvedDistrict = $deliveryInfo['district'] ?: ($rawStateDist !== '' ? (\App\Services\RuralAddressParser::DISTRICT_EN_MAP[$rawStateDist] ?? $rawStateDist) : '');
             $aiModeInfo = $resolvedModes;
             $liveStock = $product ? $this->liveAvailable($product) : 0;
             $latestCustMsg = $msgs->where('direction', 'in')->last()?->body;
@@ -325,12 +339,12 @@ class MessagesController extends Controller
                 $deliveryInfo,
                 $latestCustMsg,
                 app()->getLocale() === 'bn' ? 'bn' : 'en',
-                $sel->customer_name,
+                $resolvedCustomerName,
             );
 
             $selected = [
                 'id' => $sel->id,
-                'customer_name' => $sel->customer_name,
+                'customer_name' => $resolvedCustomerName,
                 'customer_avatar' => $this->conversationAvatar($sel),
                 'channel' => $selChannel,
                 'customer_phone' => $sel->customer_phone,
@@ -355,7 +369,8 @@ class MessagesController extends Controller
                 'delivery_inside' => $deliveryInfo['inside'],
                 'delivery_outside' => $deliveryInfo['outside'],
                 'delivery_area' => $deliveryInfo['area'],
-                'delivery_district' => $deliveryInfo['district'] ?? '',
+                'delivery_thana' => $resolvedThana,
+                'delivery_district' => $resolvedDistrict,
                 'saved_replies' => $savedReplies,
                 'thread_truncated' => $msgs->count() >= 300 && ChatMessage::where('conversation_id', $sel->id)->count() > $msgs->count(),
                 'product' => $product ? [
@@ -394,7 +409,7 @@ class MessagesController extends Controller
                     'rule' => $m->ai_rule_id ? ($ruleNameMap[$m->ai_rule_id] ?? null) : null,
                     'time' => DhakaTime::fmt($m->created_at, 'h:i A'),
                 ])->values()->all(),
-                'drafts' => $drafts->map(function ($m) use ($sel, $product, $biz, $ruleNameMap, $deliveryInfo) {
+                'drafts' => $drafts->map(function ($m) use ($sel, $product, $biz, $ruleNameMap, $deliveryInfo, $resolvedCustomerName) {
                     $meta = (array) ($m->meta ?? []);
                     $isSummary = ($meta['kind'] ?? null) === 'order_summary';
                     $summaryPid = ! empty($meta['product_id']) ? (int) $meta['product_id'] : 0;
@@ -403,7 +418,8 @@ class MessagesController extends Controller
                         : $product;
                     $qty = max(1, (int) ($meta['qty'] ?? 1));
                     $unit = isset($meta['unit_price']) ? (float) $meta['unit_price'] : null;
-                    $delivery = isset($meta['delivery']) ? (float) $meta['delivery'] : (float) $deliveryInfo['inside'];
+                    $delivery = isset($meta['delivery']) ? (float) $meta['delivery'] : (float) $deliveryInfo['effective'];
+                    $draftName = trim((string) ($meta['customer_name'] ?? '')) ?: $resolvedCustomerName;
 
                     return [
                         'id' => $m->id, 'body' => $m->body, 'status' => $m->status,
@@ -423,9 +439,9 @@ class MessagesController extends Controller
                         // from the summary's own quoted snapshot - the
                         // figures the customer saw, never re-priced here.
                         'order_summary' => $isSummary ? [
-                            'customer_name' => $sel->customer_name,
-                            'customer_phone' => $sel->customer_phone,
-                            'customer_address' => $sel->customer_address,
+                            'customer_name' => $draftName,
+                            'customer_phone' => trim((string) ($meta['customer_phone'] ?? '')) ?: $sel->customer_phone,
+                            'customer_address' => trim((string) ($meta['customer_address'] ?? '')) ?: $sel->customer_address,
                             'product_name' => ($summaryProduct?->name ?? '') . (! empty($meta['variant_name']) ? ' (' . $meta['variant_name'] . ')' : ''),
                             'qty' => $qty,
                             'subtotal' => $unit !== null ? $unit * $qty : (float) ($meta['total'] ?? 0) - $delivery,

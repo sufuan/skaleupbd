@@ -631,6 +631,7 @@ export default function Inbox({
             source: channelToOrderSource(activeSelected.channel),
             delivery_charge: String(deliveryCharge),
             ...(activeSelected.delivery_district ? { district: activeSelected.delivery_district } : {}),
+            ...(activeSelected.delivery_thana ? { area: activeSelected.delivery_thana } : {}),
             ...(activeSelected.product ? { product_id: String(activeSelected.product.id) } : {}),
             ...(activeSelected.neg_offer !== null && activeSelected.neg_offer !== undefined ? { agreed_price: String(activeSelected.neg_offer) } : {}),
         }).toString()
