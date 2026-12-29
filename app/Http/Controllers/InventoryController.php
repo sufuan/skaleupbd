@@ -98,6 +98,7 @@ class InventoryController extends Controller
             'weight_unit' => $p->weight_unit,
             'short_description' => $p->short_description,
             'long_description' => $p->long_description,
+            'ai_specs' => is_array($p->ai_specs) ? $p->ai_specs : null,
             'shipping_note' => $p->shipping_note,
             'admin_note' => $p->admin_note,
             'warranty_policy' => $p->warranty_policy,
@@ -346,6 +347,14 @@ class InventoryController extends Controller
             'weight_unit' => ['nullable', 'string', 'in:kg,g'],
             'short_description' => ['nullable', 'string'],
             'long_description' => ['nullable', 'string'],
+            'ai_specs' => ['nullable', 'array'],
+            'ai_specs.fabric' => ['nullable', 'string', 'max:160'],
+            'ai_specs.width' => ['nullable', 'string', 'max:80'],
+            'ai_specs.yards' => ['nullable', 'string', 'max:80'],
+            'ai_specs.colors' => ['nullable', 'string', 'max:200'],
+            'ai_specs.designs' => ['nullable', 'string', 'max:200'],
+            'ai_specs.color_fastness' => ['nullable', 'string', 'max:160'],
+            'ai_specs.extra_notes' => ['nullable', 'string', 'max:300'],
             'shipping_note' => ['nullable', 'string'],
             'admin_note' => ['nullable', 'string'],
             'warranty_policy' => ['nullable', 'string', 'max:255'],
@@ -370,6 +379,17 @@ class InventoryController extends Controller
         foreach (['cost' => 0, 'alert_qty' => 5, 'type' => 'single', 'weight_unit' => 'kg'] as $field => $fallback) {
             if (array_key_exists($field, $data) && ($data[$field] === null || $data[$field] === '')) {
                 $data[$field] = $fallback;
+            }
+        }
+        if (array_key_exists('ai_specs', $data)) {
+            if (! \App\Services\Ai\SchemaGuard::hasColumn('products', 'ai_specs')) {
+                unset($data['ai_specs']);
+            } elseif (is_array($data['ai_specs'])) {
+                $cleanSpecs = array_filter(
+                    array_map(fn ($v) => trim((string) ($v ?? '')), $data['ai_specs']),
+                    fn ($v) => $v !== ''
+                );
+                $data['ai_specs'] = $cleanSpecs !== [] ? $cleanSpecs : null;
             }
         }
         // Every refusal below runs BEFORE the photo is stored

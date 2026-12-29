@@ -119,8 +119,18 @@ class NegotiationService
      */
     public function quote(Conversation $conversation, Product $product, ?float $named): ?array
     {
+        $maxDisc = $this->maxDiscount($product);
+        $asking = $product->effectivePrice();
+        if ($maxDisc <= 0) {
+            if ($named !== null && $named >= $asking) {
+                return ['kind' => 'accept', 'offer' => $asking];
+            }
+
+            return ['kind' => 'fixed_price', 'offer' => $asking];
+        }
+
         $floor = $this->floor($product);
-        $current = $conversation->neg_offer !== null ? (float) $conversation->neg_offer : $product->effectivePrice();
+        $current = $conversation->neg_offer !== null ? (float) $conversation->neg_offer : $asking;
 
         if ($named !== null && $named >= $current) {
             return ['kind' => 'accept', 'offer' => $current];

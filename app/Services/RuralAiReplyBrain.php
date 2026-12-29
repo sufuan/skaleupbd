@@ -1,0 +1,1700 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Business;
+use App\Models\ChatMessage;
+use App\Models\Conversation;
+use App\Models\KnowledgeEntry;
+use App\Models\Product;
+use App\Models\ShopPolicy;
+use App\Services\Ai\SchemaGuard;
+
+/**
+ * Full-context Rural Bangladeshi AI Sales Assistant Brain.
+ *
+ * Designed specifically for rural TikTok / Facebook buyers who write in regional
+ * Bangla, broken spellings, multi-part messages, Banglish, Bangla digits, or
+ * voice transcripts.
+ *
+ * Architecture:
+ *  1. Hard deterministic safety guards first (profanity/abuse -> silent human flag,
+ *     explicit order confirmation of a live summary -> OrderService via RuleBrainService).
+ *  2. Deterministic 5-field extraction & state merge (RuralAddressParser: real name,
+ *     11-digit BD phone, village/area, thana/upazila, district + ambiguity detection).
+ *  3. Full-context LLM JSON call on fast `light` model (reading conversation history,
+ *     product details + ai_specs, shop settings & policies) returning:
+ *     {"intents":[], "collected":{"name":"","phone":"","village":"","thana":"","district":""},
+ *      "missing":[], "confidence":0.0, "needs_human":false, "send_product_photos":false, "reply":""}
+ *  4. Code ALWAYS verifies every price, delivery charge, total, fixed-price/negotiation
+ *     floor, and 5-field order gate — LLM can NEVER invent numbers or bypass rules.
+ *  5. Instant deterministic Bangla fallback guarantees crisp, warm, accurate replies
+ *     even when heavy/light LLM is unavailable or fails verification.
+ */
+class RuralAiReplyBrain
+{
+    /** Profanity / abuse lexicon — ZERO price pitch, silent human flag. */
+    private const ABUSE_PATTERNS = [
+        'গুয়া', 'গুয়া', 'গুয়ার', 'গুয়ার', 'শালা', 'শালার', 'হালার', 'হালা',
+        'বালের', 'বাল ', 'মাদারচোদ', 'চোদা', 'চুদ', 'খানকি', 'মাগি', 'কুত্তার',
+        'হারামজাদা', 'হারামি', 'শুয়োরের', 'শুয়োরের', 'লাথি', 'ব্লক মাইরা',
+        'fuck', 'bitch', 'bastard', 'motherfucker', 'madarchod', 'haramjada', 'shala',
+    ];
+
+    public function __construct(
+        private readonly SettingsService $settings,
+        private readonly NegotiationService $negotiation,
+        private readonly AiTalkerService $talker,
+        private readonly RuralAddressParser $addressParser,
+    ) {}
+
+    /**
+     * Decide whether RuralAiReplyBrain should handle this incoming turn.
+     * Always handles TikTok conversations (primary rural buyer channel), and also
+     * handles rural/Bangla product-detail questions, profanity, impatience, emoji-only,
+     * and messy/ambiguous rural addresses on any channel.
+     */
+    public function shouldHandle(Conversation $conversation, string $text): bool
+    {
+        if (strtolower((string) $conversation->channel) === 'tiktok') {
+            return true;
+        }
+        if ($this->isEmojiOnly($text)) {
+            return true;
+        }
+        if ($this->detectProductDetailQuestions($text) !== []) {
+            return true;
+        }
+        if ($this->addressParser->isAmbiguousAddress($text)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Produce the AI reply (or null for silent abuse/off) for an incoming turn.
+     *
+     * @param  array<string, mixed>  $auto  Resolved autonomy array from RuleBrainService::autonomy()
+     * @param  array<string, mixed>  $opts  Optional flags (e.g. 'incoming_id', 'disable_llm')
+     */
+    public function handle(
+        Conversation $conversation,
+        string $text,
+        array $auto,
+        RuleBrainService $brain,
+        array $opts = [],
+    ): ?ChatMessage {
+        $startedAt = microtime(true);
+        $biz = (int) $conversation->business_id;
+        $channel = strtolower((string) ($conversation->channel ?: 'facebook'));
+        $rawMode = (string) ($auto[$channel] ?? 'draft');
+        if ($rawMode === 'off') {
+            return null;
+        }
+
+        $trimmed = trim($text);
+        $state = (array) ($conversation->state_data ?? []);
+
+        // 1. HARD SAFETY: Profanity / abuse -> ZERO price pitch, flag human silently.
+        // Once a thread is flagged for abuse while needs_human is still up, stay silent on follow-ups too!
+        if ($this->isAbuse($trimmed) || (! empty($state['abuse_flagged']) && $conversation->needs_human)) {
+            $state['abuse_flagged'] = true;
+            $conversation->state_data = $state;
+            $conversation->needs_human = true;
+            $conversation->save();
+            $this->logActivity($biz, $conversation, 'abuse_handover', 'Profanity/abuse detected — silent human flag, no pitch');
+
+            return null;
+        }
+
+        // 2. Resolve shop context, active product(s), exact delivery charges, and totals from DB.
+        $business = Business::find($biz);
+        $shopName = trim((string) ($business?->name ?: 'আমাদের দোকান'));
+        $products = $this->activeProducts($biz);
+        $product = $this->resolvePrimaryProduct($conversation, $trimmed, $products);
+        if ($product && (int) $conversation->product_id !== (int) $product->id) {
+            $conversation->product_id = $product->id;
+            $conversation->focus_at = now();
+            $conversation->save();
+        }
+
+        [$insideCharge, $outsideCharge] = $this->deliveryCharges($biz);
+
+        // 3. Extract & merge 5 order fields (name, phone, village, thana, district) deterministically.
+        $extraction = $this->extractAndMergeFields($conversation, $trimmed);
+        $collected = $extraction['collected'];
+        $justReceived = $extraction['just_received'];
+        $ambiguous = $extraction['ambiguous'];
+        $missing = $this->computeMissingFields($collected, $ambiguous);
+
+        // 4. Check explicit confirmation of a live pending order summary!
+        $pendingSummary = is_array($state['pending_summary'] ?? null) ? $state['pending_summary'] : null;
+        if ($pendingSummary !== null && ! empty($pendingSummary['message_id']) && $missing === [] && ! $ambiguous) {
+            $yesNo = $this->yesNo($trimmed);
+            if ($yesNo === true) {
+                $summaryMsg = ChatMessage::find((int) $pendingSummary['message_id']);
+                if ($summaryMsg) {
+                    if ($summaryMsg->status === 'sent' || $rawMode === 'full_auto') {
+                        try {
+                            $order = $brain->createOrderFromSummary($conversation, $summaryMsg);
+                            if ($order) {
+                                $confirmText = "ধন্যবাদ! আপনার অর্ডার কনফার্ম হয়েছে (অর্ডার নম্বর: {$order->invoice_no})। "
+                                    .'পার্সেল হাতে পেয়ে টাকা দিবেন (ক্যাশ অন ডেলিভারি)।';
+
+                                return $this->persistOutgoing($conversation, $confirmText, $rawMode, false, [
+                                    'kind' => 'order_confirmed',
+                                    'order_id' => $order->id,
+                                    'invoice' => $order->invoice_no,
+                                    'brain' => 'rural_ai',
+                                ], $startedAt);
+                            }
+                        } catch (\Throwable $e) {
+                            $conversation->needs_human = true;
+                            $conversation->save();
+                            $holdText = 'আপনার অর্ডার তথ্য পেয়েছি। আমাদের প্রতিনিধি শীঘ্রই কনফার্ম করে জানাচ্ছেন।';
+
+                            return $this->persistOutgoing($conversation, $holdText, $rawMode, false, [
+                                'kind' => 'order_confirm_hold',
+                                'brain' => 'rural_ai',
+                            ], $startedAt);
+                        }
+                    } else {
+                        $m = (array) ($summaryMsg->meta ?? []);
+                        $m['customer_confirmed'] = true;
+                        $summaryMsg->meta = $m;
+                        $summaryMsg->save();
+                        $conversation->needs_human = true;
+                        $conversation->save();
+
+                        return $this->persistOutgoing($conversation, 'ধন্যবাদ! আপনার কনফার্মেশন পেয়েছি, আমাদের প্রতিনিধি অর্ডারটা চূড়ান্ত করে জানাচ্ছেন।', $rawMode, false, [
+                            'kind' => 'order_confirm_draft_ack',
+                            'brain' => 'rural_ai',
+                        ], $startedAt);
+                    }
+                }
+            } elseif ($yesNo === false || $this->isCancelOrLater($trimmed)) {
+                unset($state['pending_summary']);
+                $conversation->state_data = $state;
+                $conversation->save();
+
+                return $this->persistOutgoing($conversation, 'ঠিক আছে, কোনো সমস্যা নেই। অর্ডারটা রাখা হলো না — পরে দরকার হলে মেসেজ দিয়েন, ধন্যবাদ।', $rawMode, false, [
+                    'kind' => 'order_cancelled_polite',
+                    'brain' => 'rural_ai',
+                ], $startedAt);
+            }
+        }
+
+        // 5. Hard deterministic cases where code guarantees exact behavior (never risks LLM form-dump):
+        $history = $this->recentHistory($conversation, (int) ($opts['incoming_id'] ?? 0));
+
+        // 5a. Impatience follow-up ("কি হলো বলুন", "উত্তর দেন না কেন"): apologize + immediately answer prior unanswered question!
+        if ($this->isImpatienceFollowUp($trimmed)) {
+            $priorQuestion = $this->findLastUnansweredCustomerQuestion($history, $trimmed);
+            if ($priorQuestion !== null) {
+                $followUp = $this->composeDeterministicReply(
+                    conversation: $conversation,
+                    text: $priorQuestion,
+                    shopName: $shopName,
+                    product: $product,
+                    products: $products,
+                    insideCharge: $insideCharge,
+                    outsideCharge: $outsideCharge,
+                    collected: $collected,
+                    justReceived: [],
+                    missing: $missing,
+                    ambiguous: false,
+                    history: $history,
+                );
+                $body = 'দেরি হওয়ায় দুঃখিত। '.$followUp['reply'];
+                if ($followUp['needs_human']) {
+                    $conversation->needs_human = true;
+                    $conversation->save();
+                }
+
+                return $this->persistOutgoing($conversation, $body, $rawMode, false, [
+                    'kind' => 'impatience_followup',
+                    'intents' => array_values(array_unique(array_merge(['impatience'], $followUp['intents']))),
+                    'needs_human' => $followUp['needs_human'],
+                    'brain' => 'rural_ai',
+                ], $startedAt, $followUp['attachment'] ?? null);
+            }
+        }
+
+        // 5b. Ambiguous / garbled rural address (e.g. "আলামিন গাজী খরা জেলা কয়রা থানা গ্রামের নাম বল...") -> NEVER create order card!
+        if ($ambiguous) {
+            $ack = $collected['phone'] !== '' ? "ফোন নম্বর পেয়েছি ({$collected['phone']})। " : '';
+            $body = $ack."ঠিকানাটা একটু পরিষ্কার করে আলাদা করে দিন —\n"
+                ."আপনার নাম:\nগ্রামের নাম:\nথানা:\nজেলা:\n"
+                .'লিখতে অসুবিধা হলে ভয়েস মেসেজে বলে দিলেও হবে।';
+
+            return $this->persistOutgoing($conversation, $body, $rawMode, false, [
+                'kind' => 'address_clarify',
+                'intents' => ['collect_info', 'address_clarify'],
+                'collected' => $collected,
+                'missing' => $missing,
+                'brain' => 'rural_ai',
+            ], $startedAt);
+        }
+
+        // 5c. Complete 5 fields collected (valid real name, 11-digit phone, village, thana, district) -> build ONE clean Order Summary card!
+        if ($missing === [] && $product !== null && ($justReceived !== [] || $this->isOrderIntent($trimmed))) {
+            return $this->buildOrderSummaryReply($conversation, $product, $collected, $insideCharge, $outsideCharge, $rawMode, $startedAt);
+        }
+
+        // 5d. Bargaining / price negotiation -> code strictly runs NegotiationService (including 0% fixed price!)
+        if ($this->isBargainQuery($trimmed, $product)) {
+            $named = $this->extractNamedPrice($trimmed);
+            if ($product !== null) {
+                $quote = $this->negotiation->quote($conversation, $product, $named);
+                $priceStr = number_format($product->effectivePrice());
+                if ($quote !== null && $quote['kind'] === 'fixed_price') {
+                    $body = "দুঃখিত, {$product->name} ফিক্সড প্রাইস — {$priceStr} টাকার নিচে দেওয়া যাবে না। ডেলিভারি চার্জ ঢাকার ভিতরে {$insideCharge} টাকা, ঢাকার বাইরে {$outsideCharge} টাকা। নিতে চাইলে জানাবেন।";
+
+                    return $this->persistOutgoing($conversation, $body, $rawMode, false, [
+                        'kind' => 'fixed_price_refusal',
+                        'intents' => ['bargain'],
+                        'product_id' => $product->id,
+                        'brain' => 'rural_ai',
+                    ], $startedAt);
+                }
+                if ($quote !== null) {
+                    $offer = (float) $quote['offer'];
+                    $offerStr = number_format($offer);
+                    $inTot = number_format($offer + $insideCharge);
+                    $outTot = number_format($offer + $outsideCharge);
+                    $body = $quote['kind'] === 'accept'
+                        ? "ঠিক আছে, {$product->name} {$offerStr} টাকায় রাখা যাবে। ডেলিভারি চার্জসহ ঢাকার ভিতরে মোট {$inTot} টাকা, বাইরে {$outTot} টাকা। অর্ডার করতে আপনার নাম, মোবাইল নম্বর, গ্রাম, থানা ও জেলা দিন।"
+                        : "আপনার জন্য {$product->name} সর্বশেষ {$offerStr} টাকা রাখা যাবে। ডেলিভারি চার্জসহ ঢাকার ভিতরে মোট {$inTot} টাকা, বাইরে {$outTot} টাকা। নিতে চাইলে নাম, মোবাইল, গ্রাম, থানা ও জেলা দিন।";
+
+                    return $this->persistOutgoing($conversation, $body, $rawMode, true, [
+                        'kind' => 'bargain_offer',
+                        'intents' => ['bargain'],
+                        'offer' => $offer,
+                        'product_id' => $product->id,
+                        'brain' => 'rural_ai',
+                    ], $startedAt);
+                }
+                // Floor already reached and customer pushed again -> polite floor lock + human flag
+                $floorStr = number_format($this->negotiation->floor($product));
+                $conversation->needs_human = true;
+                $conversation->save();
+                $body = "দুঃখিত, {$floorStr} টাকার নিচে কমানো সম্ভব নয়। বিশেষ অনুরোধ থাকলে আমাদের প্রতিনিধি একটু পরে কথা বলবেন।";
+
+                return $this->persistOutgoing($conversation, $body, $rawMode, false, [
+                    'kind' => 'bargain_floor_locked',
+                    'intents' => ['bargain'],
+                    'needs_human' => true,
+                    'brain' => 'rural_ai',
+                ], $startedAt);
+            }
+        }
+
+        // 6. Compute deterministic baseline (also used as instant fallback + safety oracle for missing facts & attachments).
+        $det = $this->composeDeterministicReply(
+            conversation: $conversation,
+            text: $trimmed,
+            shopName: $shopName,
+            product: $product,
+            products: $products,
+            insideCharge: $insideCharge,
+            outsideCharge: $outsideCharge,
+            collected: $collected,
+            justReceived: $justReceived,
+            missing: $missing,
+            ambiguous: $ambiguous,
+            history: $history,
+        );
+
+        $finalText = $det['reply'];
+        $finalIntents = $det['intents'];
+        $finalNeedsHuman = $det['needs_human'];
+        $finalAttachment = $det['attachment'] ?? null;
+        $llmMeta = [];
+
+        // 7. Full-context LLM JSON brain (runs on fast `light` model when enabled & not disabled in test opts).
+        // Skips LLM only for pure deterministic safety branches that must stay exact (e.g. explicit parcel/defect handoff).
+        $allowLlm = empty($opts['disable_llm']) && empty($det['skip_llm']);
+        if ($allowLlm) {
+            $llmResult = $this->callStructuredLlm(
+                biz: $biz,
+                conversation: $conversation,
+                shopName: $shopName,
+                text: $trimmed,
+                history: $history,
+                product: $product,
+                products: $products,
+                insideCharge: $insideCharge,
+                outsideCharge: $outsideCharge,
+                collected: $collected,
+                justReceived: $justReceived,
+                missing: $missing,
+            );
+            if ($llmResult !== null) {
+                $json = $llmResult['json'];
+                // Merge any extra validated fields LLM caught (e.g., rural spelling name) without trusting bad phones/handles
+                $llmCollected = is_array($json['collected'] ?? null) ? $json['collected'] : [];
+                $this->mergeValidatedLlmFields($conversation, $collected, $llmCollected);
+                $missing = $this->computeMissingFields($collected, false);
+
+                $candidateReply = trim((string) ($json['reply'] ?? ''));
+                $candidateNeedsHuman = (bool) ($json['needs_human'] ?? false);
+                $candidateSendPhotos = (bool) ($json['send_product_photos'] ?? false);
+
+                if ($candidateSendPhotos && $product !== null && $finalAttachment === null) {
+                    $photos = $product->originalPhotoUrls();
+                    if ($photos !== []) {
+                        $finalAttachment = [
+                            'type' => 'image',
+                            'meta' => [
+                                'url' => $photos[0],
+                                'name' => $product->name.' - Photo',
+                                'all_urls' => array_slice($photos, 0, 3),
+                            ],
+                        ];
+                    }
+                }
+
+                // STRICT CODE VERIFICATION: verify numbers, delivery charges, no hallucinated missing product facts,
+                // no form-dump on unanswered product questions, and no exact duplicate of previous reply!
+                $verified = $this->verifyLlmReply(
+                    reply: $candidateReply,
+                    text: $trimmed,
+                    product: $product,
+                    products: $products,
+                    insideCharge: $insideCharge,
+                    outsideCharge: $outsideCharge,
+                    det: $det,
+                    collected: $collected,
+                    justReceived: $justReceived,
+                    missing: $missing,
+                    conversation: $conversation,
+                );
+
+                if ($verified) {
+                    $finalText = $candidateReply;
+                    if (! empty($json['intents']) && is_array($json['intents'])) {
+                        $finalIntents = array_values(array_map('strval', $json['intents']));
+                    }
+                    $finalNeedsHuman = $finalNeedsHuman || $candidateNeedsHuman;
+                    $llmMeta = [
+                        'talker' => $llmResult['provider'],
+                        'talker_model' => $llmResult['model'],
+                        'fallback_used' => (bool) ($llmResult['fallback_used'] ?? false),
+                        'input_tokens' => (int) ($llmResult['input_tokens'] ?? 0),
+                        'output_tokens' => (int) ($llmResult['output_tokens'] ?? 0),
+                        'total_tokens' => (int) ($llmResult['total_tokens'] ?? 0),
+                        'cost_bdt' => (float) ($llmResult['cost_bdt'] ?? 0),
+                        'talker_latency_ms' => (int) ($llmResult['latency_ms'] ?? 0),
+                        'llm_confidence' => (float) ($json['confidence'] ?? 0.8),
+                    ];
+                }
+            }
+        }
+
+        // Prevent sending the exact same message twice in a row
+        $finalText = $this->avoidExactDuplicate($conversation, $finalText, $missing, $finalNeedsHuman);
+
+        if ($finalNeedsHuman) {
+            $conversation->needs_human = true;
+            $conversation->save();
+        }
+
+        return $this->persistOutgoing($conversation, $finalText, $rawMode, false, array_merge([
+            'kind' => $det['kind'],
+            'intents' => $finalIntents,
+            'collected' => $collected,
+            'missing' => $missing,
+            'needs_human' => $finalNeedsHuman,
+            'product_id' => $product?->id,
+            'brain' => 'rural_ai',
+        ], $llmMeta), $startedAt, $finalAttachment);
+    }
+
+    // ------------------------------------------------------------------ Deterministic Extraction & State
+
+    /**
+     * Extract real name, 11-digit BD phone, village, thana, district and merge into
+     * conversation state without ever losing a previously captured field or trusting a handle.
+     *
+     * @return array{collected: array{name:string,phone:string,village:string,thana:string,district:string}, just_received: list<string>, ambiguous: bool}
+     */
+    private function extractAndMergeFields(Conversation $conversation, string $text): array
+    {
+        $state = (array) ($conversation->state_data ?? []);
+        $saved = is_array($state['rural_collected'] ?? null) ? $state['rural_collected'] : [];
+        $savedAddr = is_array($state['rural_addr'] ?? null) ? $state['rural_addr'] : [];
+
+        $existingName = trim((string) ($saved['name'] ?? ''));
+        if ($existingName === '' && ! $this->addressParser->isSyntheticName($conversation->customer_name)) {
+            // Only use conversation display name if explicitly marked fresh (customer stated it), NEVER TikTok profile name!
+            if (! empty(($state['details_fresh'] ?? [])['name'])) {
+                $existingName = trim((string) $conversation->customer_name);
+            }
+        }
+        $existingPhone = trim((string) ($saved['phone'] ?? $conversation->customer_phone ?? ''));
+        $existingVillage = trim((string) ($saved['village'] ?? $savedAddr['village'] ?? ''));
+        $existingThana = trim((string) ($saved['thana'] ?? $savedAddr['thana'] ?? ''));
+        $existingDistrict = trim((string) ($saved['district'] ?? $savedAddr['district'] ?? ''));
+
+        $justReceived = [];
+        $newPhone = $this->addressParser->extractPhone($text);
+        if ($newPhone !== null) {
+            if ($newPhone !== $existingPhone) {
+                $justReceived[] = 'phone';
+            } elseif ($existingPhone !== '') {
+                $justReceived[] = 'phone';
+            }
+            $existingPhone = $newPhone;
+            $conversation->customer_phone = $newPhone;
+        }
+
+        $newName = $this->addressParser->extractRealName($text);
+        // If we specifically asked for ONLY the customer's name and they replied with a short clean name
+        if ($newName === null && $existingName === '' && $newPhone === null && ! $this->hasAddressKeywords($text)) {
+            $lastAsked = (string) ($state['rural_last_asked'] ?? '');
+            if ($lastAsked === 'name' && $this->looksLikeBarePersonName($text)) {
+                $newName = trim($text);
+            }
+        }
+        if ($newName !== null && ! $this->addressParser->isSyntheticName($newName)) {
+            $existingName = $newName;
+            $justReceived[] = 'name';
+            $conversation->customer_name = $newName;
+            $fresh = (array) ($state['details_fresh'] ?? []);
+            $fresh['name'] = true;
+            $state['details_fresh'] = $fresh;
+        }
+
+        $parsed = $this->addressParser->parseAndMerge($text, [
+            'village' => $existingVillage !== '' ? $existingVillage : null,
+            'thana' => $existingThana !== '' ? $existingThana : null,
+            'district' => $existingDistrict !== '' ? $existingDistrict : null,
+        ], $newPhone, $newName);
+
+        $newVillage = trim((string) ($parsed['village'] ?? ''));
+        $newThana = trim((string) ($parsed['thana'] ?? ''));
+        $newDistrict = trim((string) ($parsed['district'] ?? ''));
+
+        if ($newVillage !== '' && $newVillage !== $existingVillage) {
+            $justReceived[] = 'village';
+        }
+        if ($newThana !== '' && $newThana !== $existingThana) {
+            $justReceived[] = 'thana';
+        }
+        if ($newDistrict !== '' && $newDistrict !== $existingDistrict) {
+            $justReceived[] = 'district';
+        }
+
+        $collected = [
+            'name' => $existingName,
+            'phone' => $existingPhone,
+            'village' => $newVillage,
+            'thana' => $newThana,
+            'district' => $newDistrict,
+        ];
+
+        $state['rural_collected'] = $collected;
+        $state['rural_addr'] = [
+            'village' => $newVillage !== '' ? $newVillage : null,
+            'thana' => $newThana !== '' ? $newThana : null,
+            'district' => $newDistrict !== '' ? $newDistrict : null,
+        ];
+        if (! $parsed['ambiguous']) {
+            $formatted = $this->addressParser->formatAddress($state['rural_addr']);
+            if ($formatted !== '') {
+                $conversation->customer_address = $formatted;
+            }
+        }
+        $conversation->state_data = $state;
+        $conversation->save();
+
+        return [
+            'collected' => $collected,
+            'just_received' => array_values(array_unique($justReceived)),
+            'ambiguous' => (bool) $parsed['ambiguous'],
+        ];
+    }
+
+    /**
+     * @param  array{name:string,phone:string,village:string,thana:string,district:string}  $collected
+     * @return list<string>
+     */
+    private function computeMissingFields(array $collected, bool $ambiguous): array
+    {
+        $missing = [];
+        if ($collected['name'] === '' || $this->addressParser->isSyntheticName($collected['name'])) {
+            $missing[] = 'name';
+        }
+        if (! preg_match('/^01[3-9]\d{8}$/', $collected['phone'])) {
+            $missing[] = 'phone';
+        }
+        if ($collected['village'] === '' || $ambiguous) {
+            $missing[] = 'village';
+        }
+        if ($collected['thana'] === '') {
+            $missing[] = 'thana';
+        }
+        if ($collected['district'] === '') {
+            $missing[] = 'district';
+        }
+
+        return array_values(array_unique($missing));
+    }
+
+    // ------------------------------------------------------------------ Order Summary Builder
+
+    /** @param  array{name:string,phone:string,village:string,thana:string,district:string}  $collected */
+    private function buildOrderSummaryReply(
+        Conversation $conversation,
+        Product $product,
+        array $collected,
+        float $insideCharge,
+        float $outsideCharge,
+        string $rawMode,
+        float $startedAt,
+    ): ChatMessage {
+        $unitPrice = $conversation->neg_offer !== null && (int) $conversation->product_id === (int) $product->id
+            ? (float) $conversation->neg_offer
+            : $product->effectivePrice();
+        $qty = max(1, (int) (($conversation->state_data ?? [])['qty'] ?? 1));
+        $isDhaka = in_array(mb_strtolower($collected['district']), ['ঢাকা', 'dhaka'], true);
+        $delivery = $isDhaka ? $insideCharge : $outsideCharge;
+        $biz = (int) $conversation->business_id;
+        $savedNeg = $this->settings->get("ai.{$biz}.negotiation", null);
+        $freeMin = is_array($savedNeg) && isset($savedNeg['free_delivery_min']) ? (float) $savedNeg['free_delivery_min'] : 0.0;
+        $subtotal = $unitPrice * $qty;
+        if ($freeMin > 0 && $subtotal >= $freeMin) {
+            $delivery = 0.0;
+        }
+        $total = $subtotal + $delivery;
+
+        $addrLine = $this->addressParser->formatAddress([
+            'village' => $collected['village'],
+            'thana' => $collected['thana'],
+            'district' => $collected['district'],
+        ]);
+        $conversation->customer_name = $collected['name'];
+        $conversation->customer_phone = $collected['phone'];
+        $conversation->customer_address = $addrLine;
+
+        $body = "আপনার অর্ডারের তথ্য যাচাই করুন:\n"
+            ."নাম: {$collected['name']}\n"
+            ."মোবাইল: {$collected['phone']}\n"
+            ."ঠিকানা: {$addrLine}\n"
+            ."পণ্য: {$product->name}" . ($qty > 1 ? " (×{$qty})" : '') . ' — পণ্যের দাম: ' . number_format($subtotal) . " টাকা\n"
+            .'ডেলিভারি চার্জ: ' . number_format($delivery) . " টাকা\n"
+            .'মোট: ' . number_format($total) . " টাকা (ক্যাশ অন ডেলিভারি)\n"
+            ."সব ঠিক থাকলে 'হ্যাঁ' লিখুন, অর্ডার কনফার্ম করে দিচ্ছি।";
+
+        $msg = $this->persistOutgoing($conversation, $body, $rawMode, true, [
+            'kind' => 'order_summary',
+            'product_id' => $product->id,
+            'unit_price' => $unitPrice,
+            'qty' => $qty,
+            'delivery' => $delivery,
+            'total' => $total,
+            'collected' => $collected,
+            'brain' => 'rural_ai',
+        ], $startedAt);
+
+        $state = (array) ($conversation->state_data ?? []);
+        $state['pending_summary'] = [
+            'message_id' => $msg->id,
+            'product_id' => $product->id,
+            'unit_price' => $unitPrice,
+            'qty' => $qty,
+            'delivery' => $delivery,
+            'total' => $total,
+        ];
+        $conversation->state_data = $state;
+        $conversation->save();
+
+        return $msg;
+    }
+
+    // ------------------------------------------------------------------ Full-Context LLM JSON Call
+
+    /**
+     * @param  list<array{dir:string,body:string}>  $history
+     * @param  array<int, Product>  $products
+     * @param  array{name:string,phone:string,village:string,thana:string,district:string}  $collected
+     * @param  list<string>  $justReceived
+     * @param  list<string>  $missing
+     */
+    private function callStructuredLlm(
+        int $biz,
+        Conversation $conversation,
+        string $shopName,
+        string $text,
+        array $history,
+        ?Product $product,
+        array $products,
+        float $insideCharge,
+        float $outsideCharge,
+        array $collected,
+        array $justReceived,
+        array $missing,
+    ): ?array {
+        $prodLines = [];
+        foreach (array_slice($products, 0, 10) as $p) {
+            $price = $p->effectivePrice();
+            $inTot = $price + $insideCharge;
+            $outTot = $price + $outsideCharge;
+            $specs = $p->aiSpecsSummary();
+            $desc = trim(strip_tags((string) ($p->short_description ?: $p->long_description ?: '')));
+            $photos = count($p->originalPhotoUrls());
+            $maxDisc = $this->negotiation->maxDiscount($p);
+            $discNote = $maxDisc <= 0 ? 'ফিক্সড প্রাইস (কোনো ডিসকাউন্ট নেই)' : "সর্বোচ্চ {$maxDisc}% ছাড়";
+            $prodLines[] = "- {$p->name} | দাম: {$price} টাকা | ঢাকার ভিতরে মোট: {$inTot} টাকা | ঢাকার বাইরে মোট: {$outTot} টাকা | স্টক: {$p->available()} | ছাড় নীতি: {$discNote} | গ্যালারি ছবি: {$photos}টি"
+                .($specs !== '' ? " | বিবরণ: {$specs}" : '')
+                .($desc !== '' ? ' | নোট: '.mb_substr($desc, 0, 220) : '');
+        }
+
+        $kbLines = $this->shopKnowledgeLines($biz);
+        $histLines = [];
+        foreach (array_slice($history, -10) as $h) {
+            $who = $h['dir'] === 'in' ? 'Customer' : 'Shop';
+            $histLines[] = "{$who}: ".mb_substr($h['body'], 0, 220);
+        }
+
+        $collectedJson = json_encode($collected, JSON_UNESCAPED_UNICODE);
+        $missingJson = json_encode($missing, JSON_UNESCAPED_UNICODE);
+        $justJson = json_encode($justReceived, JSON_UNESCAPED_UNICODE);
+
+        $prompt = <<<PROMPT
+তুমি {$shopName}-এর বিক্রয় সহকারী। নিচের নিয়মগুলো কড়াভাবে মেনে চলো:
+1. সহজ বাংলায়, ভদ্রভাবে, ছোট ও স্পষ্ট উত্তর দাও। আপু না ভাই নিশ্চিত না হলে সম্বোধন বাদ দাও।
+2. আগে customer-এর আসল প্রশ্নের উত্তর দাও, তারপর দরকার হলে order-এর দিকে নাও।
+3. এক message-এ একাধিক প্রশ্ন থাকলে সবগুলোর উত্তর দাও।
+4. শুধু নিচে দেওয়া product তথ্য ও shop settings ব্যবহার করো। কোনো তথ্য (যেমন কাপড়, রং উঠবে কিনা, বহর, গজ) দেওয়া না থাকলে আন্দাজে বানাবে না — সরাসরি বলো "জেনে জানাচ্ছি" এবং needs_human: true দাও। অর্ডার ফর্ম দিবে না।
+5. আগে পাওয়া তথ্য আবার চাইবে না। যে তথ্য এইমাত্র দিয়েছে তা স্বীকার করে (যেমন "নম্বর পেয়েছি", "ঠিকানা ও নম্বর পেয়েছি") শুধু বাকি তথ্যগুলো চাও। একই message দুইবার পাঠাবে না।
+6. আঞ্চলিক ভাষা, ভুল বানান, Banglish, বাংলা সংখ্যা ও voice-এর লেখা অর্থ ধরে বোঝো।
+7. অর্থ পরিষ্কার না হলে আন্দাজ করে order নেবে না। দুইটা সহজ বিকল্প দিয়ে জিজ্ঞেস করো: "দাম জানতে চাচ্ছেন, নাকি অর্ডার করতে চাচ্ছেন?"
+8. কখনো ভুল দাম বা ভুল delivery charge লিখবে না। Delivery charge শুধুমাত্র ঢাকার ভিতরে {$insideCharge} টাকা এবং ঢাকার বাইরে {$outsideCharge} টাকা।
+
+[SHOP PRODUCTS]
+PROMPT
+            ."\n".($prodLines !== [] ? implode("\n", $prodLines) : '(কোনো পণ্য নেই)')
+            ."\n\n[SHOP SETTINGS & DELIVERY]\n"
+            ."ঢাকার ভিতরে ডেলিভারি চার্জ: {$insideCharge} টাকা (১-২ দিন)\n"
+            ."ঢাকার বাইরে ডেলিভারি চার্জ: {$outsideCharge} টাকা (৩-৪ দিন)\n"
+            ."পেমেন্ট: ক্যাশ অন ডেলিভারি (কোনো অগ্রিম লাগবে না)\n"
+            ."রিটার্ন: পার্সেল হাতে পেয়ে দেখে নিবেন, পছন্দ না হলে শুধু ডেলিভারি চার্জ দিয়ে ফেরত দেওয়া যাবে।\n"
+            .($kbLines !== [] ? implode("\n", $kbLines)."\n" : '')
+            ."\n[COLLECTED CUSTOMER FIELDS SO FAR]\n"
+            ."collected={$collectedJson}\njust_received_this_turn={$justJson}\nstill_missing={$missingJson}\n"
+            ."\n[RECENT CONVERSATION]\n"
+            .($histLines !== [] ? implode("\n", $histLines) : '(নতুন চ্যাট)')
+            ."\n\n[NEW CUSTOMER MESSAGE]\n{$text}\n\n"
+            ."শুধু নিচের JSON ফরম্যাটে উত্তর দাও (অন্য কোনো লেখা নয়):\n"
+            .'{"intents":[],"collected":{"name":"","phone":"","village":"","thana":"","district":""},"missing":[],"confidence":0.9,"needs_human":false,"send_product_photos":false,"reply":""}';
+
+        return $this->talker->jsonReply($biz, (int) $conversation->id, $prompt, 600, 0.25, 'light');
+    }
+
+    /**
+     * Strict code verifier for LLM replies: guarantees ZERO wrong delivery charges
+     * (like 1,200!), ZERO invented prices, ZERO hallucinated missing fabric/color answers,
+     * and ZERO skipped acknowledgements when customer sent partial info.
+     *
+     * @param  array<int, Product>  $products
+     * @param  array<string, mixed>  $det
+     * @param  array{name:string,phone:string,village:string,thana:string,district:string}  $collected
+     * @param  list<string>  $justReceived
+     * @param  list<string>  $missing
+     */
+    private function verifyLlmReply(
+        string $reply,
+        string $text,
+        ?Product $product,
+        array $products,
+        float $insideCharge,
+        float $outsideCharge,
+        array $det,
+        array $collected,
+        array $justReceived,
+        array $missing,
+        Conversation $conversation,
+    ): bool {
+        if (mb_strlen($reply) < 8 || mb_strlen($reply) > 750) {
+            return false;
+        }
+        // Must not leak raw JSON, template slots, or internal words
+        if (preg_match('/[{}`⟧⟦]|zernio|needs_human|json/iu', $reply)) {
+            return false;
+        }
+
+        // Convert Bangla digits to ASCII for strict numeric verification
+        $normReply = strtr($reply, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+
+        // 1. Delivery-charge proximity guard (permanently prevents the mstriya.khatun38 "delivery 1,200" bug!)
+        if (preg_match_all('/(?:ডেলিভারি(?:\s*চার্জ)?|চার্জ|delivery(?:\s*charge)?)[^।\n]{0,40}?(\d[\d,]*)/iu', $normReply, $dm)) {
+            $freeMin = (float) ($this->negotiation->config((int) $conversation->business_id)['free_delivery_min'] ?? 0);
+            $validDeliveryNums = [(int) round($insideCharge), (int) round($outsideCharge), 1, 2, 3, 4];
+            if ($freeMin > 0) {
+                $validDeliveryNums[] = (int) round($freeMin);
+            }
+            foreach ($products as $p) {
+                $validDeliveryNums[] = (int) round($p->effectivePrice() + $insideCharge);
+                $validDeliveryNums[] = (int) round($p->effectivePrice() + $outsideCharge);
+            }
+            foreach ($dm[1] as $rawNum) {
+                $val = (int) str_replace(',', '', $rawNum);
+                if (! in_array($val, $validDeliveryNums, true)) {
+                    return false;
+                }
+            }
+        }
+
+        // 2. General BDT amount whitelist guard (every টাকা/৳ number must come from live DB math!)
+        $allowedAmounts = [0, 1, 2, 3, 4, (int) round($insideCharge), (int) round($outsideCharge)];
+        $freeMin = (float) ($this->negotiation->config((int) $conversation->business_id)['free_delivery_min'] ?? 0);
+        if ($freeMin > 0) {
+            $allowedAmounts[] = (int) round($freeMin);
+        }
+        foreach ($products as $p) {
+            $pr = (int) round($p->effectivePrice());
+            $allowedAmounts[] = $pr;
+            $allowedAmounts[] = $pr + (int) round($insideCharge);
+            $allowedAmounts[] = $pr + (int) round($outsideCharge);
+            $allowedAmounts[] = $pr * 2;
+            $allowedAmounts[] = $pr * 2 + (int) round($insideCharge);
+            $allowedAmounts[] = $pr * 2 + (int) round($outsideCharge);
+            $allowedAmounts[] = (int) round($this->negotiation->floor($p));
+        }
+        if ($conversation->neg_offer !== null) {
+            $neg = (int) round((float) $conversation->neg_offer);
+            $allowedAmounts[] = $neg;
+            $allowedAmounts[] = $neg + (int) round($insideCharge);
+            $allowedAmounts[] = $neg + (int) round($outsideCharge);
+        }
+        if (preg_match_all('/(?:৳\s*(\d[\d,]*)|(\d[\d,]*)\s*(?:টাকা|৳|tk|taka|bdt))/iu', $normReply, $am)) {
+            foreach ($am[1] as $idx => $g1) {
+                $raw = $g1 !== '' ? $g1 : ($am[2][$idx] ?? '');
+                if ($raw === '') {
+                    continue;
+                }
+                $val = (int) str_replace(',', '', $raw);
+                if (! in_array($val, $allowedAmounts, true)) {
+                    return false;
+                }
+            }
+        }
+
+        // 3. Anti-hallucination guard: if deterministic check knows product lacks fabric/color/yards info,
+        // LLM must NOT dump an order form or invent a confident claim — must say "জেনে জানাচ্ছি" / similar!
+        if (! empty($det['requires_unknown_spec_handoff'])) {
+            if (! preg_match('/জেনে|জানাচ্ছি|প্রতিনিধি|যাচাই|চেক\s*করে/iu', $reply)) {
+                return false;
+            }
+            if (preg_match('/আপনার\s*নাম.*মোবাইল.*ঠিকানা/iu', $reply)) {
+                return false;
+            }
+        }
+
+        // 4. If customer just gave partial info (e.g. phone or address), LLM must NOT re-ask fields we already have!
+        if ($justReceived !== [] && $missing !== []) {
+            if (in_array('phone', $justReceived, true) && ! in_array('phone', $missing, true)) {
+                if (preg_match('/(?:মোবাইল|ফোন)\s*(?:নম্বর|নাম্বার)\s*(?:দিন|দাও|পাঠান)/iu', $reply)) {
+                    return false;
+                }
+            }
+            if (! in_array('district', $missing, true) && ! in_array('thana', $missing, true) && ! in_array('village', $missing, true)) {
+                // Only name or phone is missing — must not re-ask full address!
+                if (preg_match('/গ্রাম.*থানা.*জেলা\s*(?:দিন|পাঠান)/iu', $reply)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // ------------------------------------------------------------------ Deterministic Rural Bangla Composer
+
+    /**
+     * Complete, warm, rural-friendly Bangla reply engine that works instantaneously
+     * with ZERO external calls (both as fallback when LLM is down AND as exact verifier).
+     *
+     * @param  array<int, Product>  $products
+     * @param  array{name:string,phone:string,village:string,thana:string,district:string}  $collected
+     * @param  list<string>  $justReceived
+     * @param  list<string>  $missing
+     * @param  list<array{dir:string,body:string}>  $history
+     * @return array{reply:string, intents:list<string>, needs_human:bool, kind:string, attachment?:?array, requires_unknown_spec_handoff?:bool, skip_llm?:bool}
+     */
+    private function composeDeterministicReply(
+        Conversation $conversation,
+        string $text,
+        string $shopName,
+        ?Product $product,
+        array $products,
+        float $insideCharge,
+        float $outsideCharge,
+        array $collected,
+        array $justReceived,
+        array $missing,
+        bool $ambiguous,
+        array $history,
+    ): array {
+        $low = mb_strtolower($text);
+        $price = $product ? $product->effectivePrice() : 0.0;
+        $priceStr = number_format($price);
+        $inStr = number_format($insideCharge);
+        $outStr = number_format($outsideCharge);
+        $inTotStr = number_format($price + $insideCharge);
+        $outTotStr = number_format($price + $outsideCharge);
+        $prodName = $product ? $product->name : 'আমাদের পণ্য';
+        $specs = is_array($product?->ai_specs) ? $product->ai_specs : [];
+        $descBlob = trim(strip_tags((string) (($product?->short_description ?? '').' '.($product?->long_description ?? ''))));
+
+        // A. Post-order / parcel / defect / cancel / address change -> honest human handoff
+        if ($this->isPostOrderIssue($low)) {
+            return [
+                'reply' => 'বিষয়টা দেখছি। আমাদের প্রতিনিধি শীঘ্রই চেক করে আপনাকে জানাচ্ছেন।',
+                'intents' => ['order_issue'],
+                'needs_human' => true,
+                'kind' => 'post_order_handoff',
+                'skip_llm' => true,
+            ];
+        }
+
+        // B. Call request ("কল", "ফোন দিন", "কথা বলতে চাই")
+        if ($this->isCallRequest($low) && $justReceived === []) {
+            return [
+                'reply' => 'একজন প্রতিনিধি শীঘ্রই আপনার সাথে কথা বলবেন। চাইলে আপনার মোবাইল নম্বরটা এখানে লিখে রাখতে পারেন।',
+                'intents' => ['call_request'],
+                'needs_human' => true,
+                'kind' => 'call_handoff',
+                'skip_llm' => true,
+            ];
+        }
+
+        // C. Later / not interested ("পরে নিব", "লাগবে না")
+        if ($this->isCancelOrLater($low)) {
+            return [
+                'reply' => 'ঠিক আছে, কোনো সমস্যা নেই। পরে দরকার হলে মেসেজ দিয়েন, ধন্যবাদ।',
+                'intents' => ['decline_later'],
+                'needs_human' => false,
+                'kind' => 'polite_close',
+                'skip_llm' => true,
+            ];
+        }
+
+        // D. Partial or newly received customer contact/address info -> acknowledge & ask ONLY missing fields!
+        if ($justReceived !== [] && $missing !== []) {
+            return $this->buildPartialCollectionReply($conversation, $collected, $justReceived, $missing, $product, $priceStr, $inStr, $outStr);
+        }
+
+        // E. Product detail questions (color fastness, color shade, fabric quality, yards/width)
+        $detailQs = $this->detectProductDetailQuestions($low);
+        $wantsMoreDesigns = $this->isMoreColorsDesignsQuery($low);
+        if ($detailQs !== [] || $wantsMoreDesigns) {
+            $answers = [];
+            $unknownParts = [];
+            $attachment = null;
+
+            if (in_array('color_fastness', $detailQs, true) || in_array('color_shade', $detailQs, true)) {
+                $cf = trim((string) ($specs['color_fastness'] ?? ''));
+                $col = trim((string) ($specs['colors'] ?? ''));
+                if ($cf !== '' || $col !== '') {
+                    $ans = trim(($cf !== '' ? $cf.' ' : '').($col !== '' ? "কালার: {$col}।" : ''));
+                    $answers[] = $ans;
+                } elseif (preg_match('/রং\s*(?:উঠবে\s*না|যাবে\s*না|পাকা)|গাঢ়|গারো/iu', $descBlob)) {
+                    $answers[] = mb_substr($descBlob, 0, 140);
+                } else {
+                    $unknownParts[] = 'রং আর কালারের';
+                }
+            }
+
+            if (in_array('fabric', $detailQs, true)) {
+                $fab = trim((string) ($specs['fabric'] ?? ''));
+                if ($fab !== '') {
+                    $answers[] = "কাপড়: {$fab}।";
+                } elseif (preg_match('/কটন|সুতি|লিলেন|জর্জেট|সিল্ক|লন|cotton|linen|silk|lawn/iu', $descBlob)) {
+                    $answers[] = mb_substr($descBlob, 0, 140);
+                } else {
+                    $unknownParts[] = 'কাপড়ের';
+                }
+            }
+
+            if (in_array('yards_width', $detailQs, true)) {
+                $w = trim((string) ($specs['width'] ?? ''));
+                $y = trim((string) ($specs['yards'] ?? ''));
+                if ($w !== '' || $y !== '') {
+                    $mParts = array_filter([
+                        $w !== '' ? "বহর {$w}" : null,
+                        $y !== '' ? $y : null,
+                    ]);
+                    $answers[] = implode(', ', $mParts).'।';
+                } elseif (preg_match('/গজ|বহর|ইঞ্চি|yard|inch/iu', $descBlob)) {
+                    $answers[] = mb_substr($descBlob, 0, 140);
+                } else {
+                    $unknownParts[] = 'কাপড়ের মাপ ও গজের';
+                }
+            }
+
+            if ($wantsMoreDesigns) {
+                $photos = $product ? $product->originalPhotoUrls() : [];
+                $designsText = trim((string) ($specs['designs'] ?? $specs['colors'] ?? ''));
+                if (count($photos) >= 1) {
+                    $attachment = [
+                        'type' => 'image',
+                        'meta' => [
+                            'url' => $photos[0],
+                            'name' => $prodName.' - ডিজাইন/কালার',
+                            'all_urls' => array_slice($photos, 0, 3),
+                        ],
+                    ];
+                    $answers[] = ($designsText !== '' ? "আমাদের কাছে {$designsText} আছে। " : '')
+                        .'আমাদের উপলব্ধ ছবি পাঠিয়ে দিলাম। কোনটা পছন্দ হয় জানাবেন?';
+                } elseif ($designsText !== '') {
+                    $answers[] = "আমাদের কাছে {$designsText} আছে। ছবি আমাদের প্রতিনিধি পাঠিয়ে দিচ্ছেন।";
+                    $unknownParts[] = 'আরও ডিজাইনের ছবির';
+                } else {
+                    $unknownParts[] = 'আরও কালার ও ডিজাইনের ছবির';
+                }
+            }
+
+            $needsHuman = $unknownParts !== [];
+            $replyPieces = $answers;
+            if ($unknownParts !== []) {
+                $uList = implode(' ও ', array_unique($unknownParts));
+                $replyPieces[] = "{$uList} সঠিক তথ্যটা জেনে আপনাকে এখনই জানাচ্ছি।";
+            } elseif ($this->isOrderIntent($low) && ! $wantsMoreDesigns) {
+                $replyPieces[] = "নিতে চাইলে আপনার নাম, মোবাইল, গ্রাম, থানা আর জেলা দিলে অর্ডার করে দিচ্ছি।";
+            }
+
+            return [
+                'reply' => trim(implode(' ', $replyPieces)),
+                'intents' => array_values(array_unique(array_merge($detailQs, $wantsMoreDesigns ? ['more_designs'] : []))),
+                'needs_human' => $needsHuman,
+                'kind' => $wantsMoreDesigns ? 'color_design_reply' : 'product_detail_reply',
+                'attachment' => $attachment,
+                'requires_unknown_spec_handoff' => $needsHuman && $answers === [],
+            ];
+        }
+
+        // F. Single piece or bulk question ("একটা নিলে কত", "১ পিস", "পাইকারি", "১০ সেট")
+        if ($this->isSinglePieceOrBulkQuery($low)) {
+            return [
+                'reply' => "আমাদের প্যাকেজ {$prodName} ({$priceStr} টাকা)। ১ পিস আলাদা বা বেশি সেট নেওয়ার নিয়মটা জেনে আপনাকে ঠিকটা জানাচ্ছি।",
+                'intents' => ['single_or_bulk'],
+                'needs_human' => true,
+                'kind' => 'single_or_bulk_handoff',
+                'requires_unknown_spec_handoff' => true,
+            ];
+        }
+
+        // G. Clarification "১২০০ টাকা কি তিনটার?" / "তিনটা কি ১২০০?"
+        if ($this->isThreePieceClarification($low)) {
+            return [
+                'reply' => "হ্যাঁ, {$prodName} (৩ পিস {$priceStr} টাকা)। ডেলিভারি চার্জ ঢাকার ভিতরে {$inStr} টাকা (মোট {$inTotStr} টাকা), ঢাকার বাইরে {$outStr} টাকা (মোট {$outTotStr} টাকা)। টাকা পার্সেল হাতে পেয়ে দিবেন।",
+                'intents' => ['price', 'pack_clarification'],
+                'needs_human' => false,
+                'kind' => 'price_clarification',
+            ];
+        }
+
+        // H. Advance payment / COD / Delivery time / Return policy / Trust / Shop address
+        $policyAnswers = [];
+        $policyIntents = [];
+        if ($this->asksAdvancePayment($low)) {
+            $policyAnswers[] = 'না, কোনো অগ্রিম টাকা লাগবে না — পার্সেল হাতে পেয়ে টাকা দিবেন (ক্যাশ অন ডেলিভারি)।';
+            $policyIntents[] = 'cod';
+        }
+        if ($this->asksDeliveryTime($low)) {
+            $policyAnswers[] = 'ঢাকার ভিতরে ১-২ দিন আর ঢাকার বাইরে ৩-৪ দিনের মধ্যে পার্সেল পেয়ে যাবেন।';
+            $policyIntents[] = 'delivery_time';
+        }
+        if ($this->asksReturnPolicy($low)) {
+            $policyAnswers[] = 'পার্সেল হাতে পেয়ে দেখে নিবেন। পছন্দ না হলে শুধু ডেলিভারি চার্জ দিয়ে ফেরত দিতে পারবেন।';
+            $policyIntents[] = 'return_policy';
+        }
+        if ($this->asksTrust($low)) {
+            $policyAnswers[] = 'নিশ্চিন্তে অর্ডার করতে পারেন। কোনো অগ্রিম লাগবে না, হাতে পেয়ে দেখে টাকা দিবেন — পছন্দ না হলে শুধু ডেলিভারি চার্জ দিয়ে ফেরত দেওয়া যাবে।';
+            $policyIntents[] = 'trust';
+        }
+        if ($this->asksShopAddress($low)) {
+            $shopAddr = trim((string) (Business::whereKey($conversation->business_id)->value('address') ?? ''));
+            if ($shopAddr !== '') {
+                $policyAnswers[] = "আমাদের দোকানের ঠিকানা: {$shopAddr}।";
+            } else {
+                $policyAnswers[] = 'আমরা অনলাইনে সারা বাংলাদেশে ক্যাশ অন ডেলিভারিতে পণ্য পাঠাই। দোকানের ঠিকানা জানতে আমাদের প্রতিনিধি জানাচ্ছেন।';
+            }
+            $policyIntents[] = 'shop_address';
+        }
+        if ($policyAnswers !== []) {
+            return [
+                'reply' => implode(' ', $policyAnswers),
+                'intents' => $policyIntents,
+                'needs_human' => in_array('shop_address', $policyIntents, true) && trim((string) (Business::whereKey($conversation->business_id)->value('address') ?? '')) === '',
+                'kind' => 'policy_answer',
+            ];
+        }
+
+        // I. Emoji-only ("🥰", "❤️", "👍")
+        if ($this->isEmojiOnly($text)) {
+            $hasAnyCollected = ($collected['name'] !== '' || $collected['phone'] !== '' || $collected['village'] !== '' || $collected['thana'] !== '' || $collected['district'] !== '');
+            if ($hasAnyCollected && $missing !== []) {
+                return $this->buildPartialCollectionReply($conversation, $collected, [], $missing, $product, $priceStr, $inStr, $outStr);
+            }
+            if ($product !== null && $price > 0) {
+                return [
+                    'reply' => "আসসালামু আলাইকুম! {$prodName} — দাম {$priceStr} টাকা। ডেলিভারি চার্জসহ ঢাকার ভিতরে মোট {$inTotStr} টাকা, বাইরে {$outTotStr} টাকা। নিতে চাইলে জানাবেন।",
+                    'intents' => ['greeting'],
+                    'needs_human' => false,
+                    'kind' => 'emoji_greeting',
+                ];
+            }
+
+            return [
+                'reply' => "আসসালামু আলাইকুম! {$shopName}-এ স্বাগতম। দাম জানতে চাচ্ছেন, নাকি অর্ডার করতে চাচ্ছেন?",
+                'intents' => ['greeting'],
+                'needs_human' => false,
+                'kind' => 'emoji_greeting',
+            ];
+        }
+
+        // J. Price / Total / How to order / TikTok default chips / Product list
+        $asksPrice = $this->asksPriceOrTotal($low);
+        $asksHowTo = $this->asksHowToOrderOrInfo($low);
+        $asksWhatProducts = $this->asksWhatProducts($low);
+        $wantsToBuy = $this->isOrderIntent($low);
+
+        if ($asksWhatProducts) {
+            $list = [];
+            foreach (array_slice($products, 0, 5) as $p) {
+                $pStr = number_format($p->effectivePrice());
+                $list[] = "{$p->name} ({$pStr} টাকা)";
+            }
+            $body = $list !== []
+                ? 'আমাদের কাছে বর্তমানে আছে: '.implode(', ', $list)."। ডেলিভারি চার্জ ঢাকার ভিতরে {$inStr} টাকা, বাইরে {$outStr} টাকা। নিতে চাইলে আপনার নাম, মোবাইল, গ্রাম, থানা আর জেলা লিখে বা ভয়েস মেসেজে দিন।"
+                : "{$shopName}-এ স্বাগতম! কোন পণ্যটি খুঁজছেন একটু জানাবেন।";
+
+            return [
+                'reply' => $body,
+                'intents' => ['catalog'],
+                'needs_human' => false,
+                'kind' => 'catalog_reply',
+            ];
+        }
+
+        if ($asksPrice && ! $asksHowTo && ! $wantsToBuy) {
+            return [
+                'reply' => "{$prodName} — দাম {$priceStr} টাকা। ডেলিভারি চার্জ ঢাকার ভিতরে {$inStr} টাকা (মোট {$inTotStr} টাকা), ঢাকার বাইরে {$outStr} টাকা (মোট {$outTotStr} টাকা)। টাকা পার্সেল হাতে পেয়ে দিবেন।",
+                'intents' => ['price'],
+                'needs_human' => false,
+                'kind' => 'price_reply',
+            ];
+        }
+
+        if ($asksPrice && ($asksHowTo || $wantsToBuy)) {
+            return [
+                'reply' => "{$prodName} — দাম {$priceStr} টাকা। ডেলিভারি চার্জসহ ঢাকার ভিতরে মোট {$inTotStr} টাকা, বাইরে {$outTotStr} টাকা। অর্ডার করা খুব সহজ — আপনার নাম, মোবাইল নম্বর, গ্রাম, থানা আর জেলা লিখে বা ভয়েস মেসেজে বলে দিন।",
+                'intents' => ['price', 'how_to_order'],
+                'needs_human' => false,
+                'kind' => 'price_and_howto',
+            ];
+        }
+
+        if ($asksHowTo || $wantsToBuy) {
+            // If we already have some fields collected, only ask for what's missing!
+            $hasAny = ($collected['name'] !== '' || $collected['phone'] !== '' || $collected['village'] !== '' || $collected['thana'] !== '' || $collected['district'] !== '');
+            if ($hasAny && $missing !== []) {
+                return $this->buildPartialCollectionReply($conversation, $collected, [], $missing, $product, $priceStr, $inStr, $outStr);
+            }
+
+            return [
+                'reply' => "খুব সহজ! {$prodName} ({$priceStr} টাকা), ডেলিভারি চার্জ ঢাকার ভিতরে {$inStr} টাকা (মোট {$inTotStr} টাকা), বাইরে {$outStr} টাকা (মোট {$outTotStr} টাকা)। অর্ডার করতে আপনার নাম, মোবাইল নম্বর, গ্রামের নাম/এলাকা, থানা আর জেলা লিখে বা ভয়েস মেসেজে বলে দিন (যেমন: করিম, 017..., গ্রাম বথুয়াদি, থানা মাধবদী, জেলা নরসিংদী)।",
+                'intents' => ['how_to_order'],
+                'needs_human' => false,
+                'kind' => 'howto_order',
+            ];
+        }
+
+        // K. Simple greeting ("হাই", "হ্যালো", "আসসালামু আলাইকুম")
+        if ($this->isGreeting($low)) {
+            return [
+                'reply' => "ওয়ালাইকুম সালাম! {$prodName} — দাম {$priceStr} টাকা, ডেলিভারি চার্জ ঢাকার ভিতরে {$inStr} টাকা (মোট {$inTotStr} টাকা), বাইরে {$outStr} টাকা (মোট {$outTotStr} টাকা)। দাম জানতে চাচ্ছেন নাকি অর্ডার করতে চাচ্ছেন?",
+                'intents' => ['greeting'],
+                'needs_human' => false,
+                'kind' => 'greeting',
+            ];
+        }
+
+        // L. Unclear / ambiguous message -> NEVER guess order or dump form; offer 2 simple options!
+        return [
+            'reply' => 'দাম জানতে চাচ্ছেন, নাকি অর্ডার করতে চাচ্ছেন? একটু জানালে সাথে সাথে সাহায্য করছি।',
+            'intents' => ['unclear'],
+            'needs_human' => false,
+            'kind' => 'clarify_two_options',
+        ];
+    }
+
+    /**
+     * Acknowledge received fields explicitly and ask ONLY for missing fields.
+     * Supports progressive fallback: first ask remaining fields concisely, if stuck ask ONE
+     * simple field at a time with voice hint, and after 2 stalls on the same field -> human.
+     *
+     * @param  array{name:string,phone:string,village:string,thana:string,district:string}  $collected
+     * @param  list<string>  $justReceived
+     * @param  list<string>  $missing
+     */
+    private function buildPartialCollectionReply(
+        Conversation $conversation,
+        array $collected,
+        array $justReceived,
+        array $missing,
+        ?Product $product,
+        string $priceStr,
+        string $inStr,
+        string $outStr,
+    ): array {
+        $state = (array) ($conversation->state_data ?? []);
+        $stallField = (string) ($state['rural_stall_field'] ?? '');
+        $stallCount = (int) ($state['rural_stall_count'] ?? 0);
+        $nextField = $missing[0] ?? '';
+
+        if ($justReceived === [] && $nextField !== '' && $nextField === $stallField) {
+            $stallCount++;
+        } elseif ($justReceived !== []) {
+            $stallCount = 0;
+        }
+        $state['rural_stall_field'] = $nextField;
+        $state['rural_stall_count'] = $stallCount;
+        $state['rural_last_asked'] = count($missing) === 1 ? $missing[0] : 'multi';
+        $conversation->state_data = $state;
+        $conversation->save();
+
+        if ($stallCount >= 2) {
+            return [
+                'reply' => 'কোনো সমস্যা নেই, আমাদের প্রতিনিধি শীঘ্রই আপনাকে কল করে ঠিকানাটা নিয়ে অর্ডার কনফার্ম করে দিবেন।',
+                'intents' => ['collect_info', 'human_handoff'],
+                'needs_human' => true,
+                'kind' => 'collect_stall_handoff',
+                'skip_llm' => true,
+            ];
+        }
+
+        // Build crisp acknowledgement of what was received
+        $hasAddr = ($collected['village'] !== '' || $collected['thana'] !== '' || $collected['district'] !== '');
+        $hasFullAddr = ($collected['village'] !== '' && $collected['thana'] !== '' && $collected['district'] !== '');
+        $hasPhone = $collected['phone'] !== '';
+        $hasName = $collected['name'] !== '';
+
+        $ack = '';
+        if ($hasFullAddr && $hasPhone && ! $hasName) {
+            $ack = 'ঠিকানা আর নম্বর পেয়েছি।';
+        } elseif (in_array('phone', $justReceived, true) && count($justReceived) === 1 && ! $hasAddr) {
+            $ack = 'নম্বর পেয়েছি।';
+        } elseif ($hasName && $collected['thana'] !== '' && $collected['district'] !== '' && ! $hasPhone && $collected['village'] === '') {
+            $ack = "নাম ({$collected['name']}), থানা ({$collected['thana']}) ও জেলা ({$collected['district']}) পেয়েছি।";
+        } elseif ($justReceived !== []) {
+            $labels = ['name' => 'নাম', 'phone' => 'মোবাইল নম্বর', 'village' => 'গ্রাম/এলাকা', 'thana' => 'থানা', 'district' => 'জেলা'];
+            $gotNames = array_values(array_filter(array_map(fn ($k) => $labels[$k] ?? null, $justReceived)));
+            if ($gotNames !== []) {
+                $ack = implode(', ', $gotNames).' পেয়েছি।';
+            }
+        }
+
+        // If customer stalled once, ask ONE simple question at a time with voice option!
+        if ($stallCount === 1 && count($missing) > 1) {
+            $singlePrompt = match ($nextField) {
+                'name' => 'আপনার পুরো নামটা কী?',
+                'phone' => 'আপনার ১১ সংখ্যার মোবাইল নম্বরটা দিন।',
+                'village' => 'আপনার গ্রামের নাম বা এলাকার নাম কী?',
+                'thana' => 'আপনাদের এলাকা কোন থানার মধ্যে পড়ে?',
+                'district' => 'আপনার জেলার নাম কী?',
+                default => 'বাকি তথ্যটা একটু দিন।',
+            };
+
+            return [
+                'reply' => trim($ack.' '.$singlePrompt.' লিখতে অসুবিধা হলে ভয়েস মেসেজে বলে দিলেও হবে।'),
+                'intents' => ['collect_info'],
+                'needs_human' => false,
+                'kind' => 'collect_single_step',
+            ];
+        }
+
+        $askLabels = [
+            'name' => 'আপনার নাম',
+            'phone' => 'মোবাইল নম্বর',
+            'village' => 'গ্রামের নাম/এলাকা',
+            'thana' => 'থানা',
+            'district' => 'জেলা',
+        ];
+        $needList = array_values(array_filter(array_map(fn ($k) => $askLabels[$k] ?? null, $missing)));
+        if (count($needList) === 1) {
+            $ask = "এবার শুধু {$needList[0]}টা দিন।";
+        } else {
+            $last = array_pop($needList);
+            $ask = 'এবার শুধু '.implode(', ', $needList)." আর {$last} দিন (লিখতে অসুবিধা হলে ভয়েস মেসেজে বলে দিলেও হবে)।";
+        }
+
+        return [
+            'reply' => trim($ack.' '.$ask),
+            'intents' => ['collect_info'],
+            'needs_human' => false,
+            'kind' => 'collect_question',
+        ];
+    }
+
+    // ------------------------------------------------------------------ Intent & Text Detectors
+
+    public function isAbuse(string $text): bool
+    {
+        $low = mb_strtolower($text);
+        foreach (self::ABUSE_PATTERNS as $bad) {
+            if (str_contains($low, $bad)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isEmojiOnly(string $text): bool
+    {
+        $stripped = preg_replace('/[\p{L}\p{N}]/u', '', $text) ?? '';
+        $lettersOrDigits = preg_replace('/[^\p{L}\p{N}]/u', '', $text) ?? '';
+
+        return trim($text) !== '' && $lettersOrDigits === '' && trim($stripped) !== '';
+    }
+
+    private function isImpatienceFollowUp(string $text): bool
+    {
+        $low = mb_strtolower(trim($text));
+
+        return (bool) preg_match('/^(?:কি\s*হলো|কি\s*হল|কী\s*হলো|কি\s*হলো\s*বলুন|বলুন|উত্তর\s*দেন|রিপ্লাই\s*দেন|কেউ\s*আছেন|হ্যালো\?|hello\?|ki\s*holo|bolun|reply\s*den)[?!।\s]*$/iu', $low);
+    }
+
+    /** @return list<string> */
+    private function detectProductDetailQuestions(string $low): array
+    {
+        $qs = [];
+        if (preg_match('/রং\s*(?:উঠবে|যাবে|ছাড়বে|ছাড়বে|থাকবে|পাকা)|রঙ\s*(?:উঠবে|যাবে)|color\s*(?:fade|bleed|fast)/iu', $low)) {
+            $qs[] = 'color_fastness';
+        }
+        if (preg_match('/কালার\s*(?:কি\s*)?(?:গাঢ়|গারো|গাড়|হালকা|কেমন|সেম|একই|সম)|colour\s*(?:gula|same|sam|dark)|color\s*(?:same|dark)/iu', $low)) {
+            $qs[] = 'color_shade';
+        }
+        if (preg_match('/ছিট\s*কেমন|কাপড়\s*(?:কিসের|কেমন|টা\s*কিসের|ভালো)|কাপর\s*(?:টা\s*)?(?:কিসের|কেমন)|ফেব্রিক|fabric|cloth|material|সুতি\s*(?:কি|নাকি)/iu', $low)) {
+            $qs[] = 'fabric';
+        }
+        if (preg_match('/কয়\s*গজ|কয়\s*গজ|কত\s*গজ|গজ\s*কত|বহর\s*কত|কত\s*ইঞ্চি|মাপ\s*কত|লম্বা\s*কত|koy\s*goj|koto\s*goj|bohor/iu', $low)) {
+            $qs[] = 'yards_width';
+        }
+
+        return $qs;
+    }
+
+    private function isMoreColorsDesignsQuery(string $low): bool
+    {
+        return (bool) preg_match('/(?:আর\s*(?:কোন|কোনো|কি|কী)|অন্য\s*(?:কোন|কোনো)|আরও|আরো).{0,15}(?:কালার|রং|রঙ|ডিজাইন|ছবি|পিক)|(?:কালার|ডিজাইন)\s*(?:আছে|দেখান|দেন|পাঠান)|more\s*(?:color|colour|design)|other\s*(?:color|design)|ar\s*kon\s*(?:color|colour|design)/iu', $low);
+    }
+
+    private function isSinglePieceOrBulkQuery(string $low): bool
+    {
+        return (bool) preg_match('/(?:একটা|১\s*টা|১\s*পিস|এক\s*পিস|সিঙ্গেল|single\s*piece|1\s*piece|ekta\s*nile).{0,20}(?:কত|নিব|দেওয়া|দিবেন|দাম)?|পাইকারি|হোলসেল|wholesale|(?:৫|১০|১৫|২০|5|10|15|20)\s*(?:সেট|পিস|টা)/iu', $low)
+            && ! $this->isThreePieceClarification($low);
+    }
+
+    private function isThreePieceClarification(string $low): bool
+    {
+        $norm = strtr($low, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+
+        return (bool) preg_match('/(?:1200).{0,25}(?:তিনটা|3\s*টা|3\s*পিস|তিন\s*পিস|3\s*p)|(?:তিনটা|3\s*টা|3\s*পিস|তিন\s*পিস|3\s*pic).{0,25}(?:1200)/iu', $norm);
+    }
+
+    private function isBargainQuery(string $text, ?Product $product): bool
+    {
+        $low = mb_strtolower($text);
+        if (preg_match('/দাম\s*কমান|কম\s*(?:নাই|রাখা|রাখেন|হবে|করেন|দেন)|কিছু\s*টা\s*কম|একটু\s*কম|কমানো\s*যাবে|ডিসকাউন্ট|discount|kom\s*(?:nai|hobe|rakhen|koren)|bargain/iu', $low)) {
+            return true;
+        }
+        $named = $this->extractNamedPrice($text);
+        if ($named !== null && $product !== null && $named > 0 && $named < $product->effectivePrice() && ! $this->isThreePieceClarification($low) && $this->addressParser->extractPhone($text) === null) {
+            return true;
+        }
+
+        return false;
+    }
+
+    private function extractNamedPrice(string $text): ?float
+    {
+        $norm = strtr($text, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+        // Ignore phone numbers
+        $norm = (string) preg_replace('/(?:\+?88)?\s*01[3-9][\d\s\-]{8,12}/', ' ', $norm);
+        if (preg_match('/\b(\d{3,5})\s*(?:টাকা|tk|taka|দিব|দিবেন|রাখেন|হলে)?/iu', $norm, $m)) {
+            $val = (float) $m[1];
+            if ($val >= 100 && $val <= 50000) {
+                return $val;
+            }
+        }
+
+        return null;
+    }
+
+    private function isPostOrderIssue(string $low): bool
+    {
+        return (bool) preg_match('/পার্সেল\s*(?:কই|আসেনি|পাইনি)|অর্ডার\s*(?:বাতিল|ক্যানসেল|ক্যান্সেল)|ঠিকানা\s*(?:বদল|চেঞ্জ|পরিবর্তন)|নষ্ট\s*পণ্য|ছেঁড়া|ভাঙা|ভুল\s*পণ্য|parcel\s*koi|cancel\s*order|damaged/iu', $low);
+    }
+
+    private function isCallRequest(string $low): bool
+    {
+        return (bool) preg_match('/^(?:কল|কল\s*করেন|কল\s*দিন|ফোন\s*দিন|ফোন\s*করেন|কথা\s*বলতে\s*চাই|call\s*me|call\s*koren)[?!।\s]*$/iu', trim($low));
+    }
+
+    private function isCancelOrLater(string $low): bool
+    {
+        return (bool) preg_match('/পরে\s*নিব|পরে\s*নেব|লাগবে\s*না|নিব\s*না|নেব\s*না|বাদ\s*দিন|বাদ\s*দেন|এখন\s*না|pore\s*nibo|lagbe\s*na|nibo\s*na/iu', $low);
+    }
+
+    private function asksAdvancePayment(string $low): bool
+    {
+        return (bool) preg_match('/অগ্রিম|অ্যাডভান্স|এডভান্স|আগে\s*টাকা|advance|cod|ক্যাশ\s*অন/iu', $low);
+    }
+
+    private function asksDeliveryTime(string $low): bool
+    {
+        return (bool) preg_match('/কয়\s*দিন|কয়\s*দিন|কত\s*দিন|কতদিনে|কবে\s*পাব|ডেলিভারি\s*টাইম|koy\s*din|koto\s*din|delivery\s*time/iu', $low);
+    }
+
+    private function asksReturnPolicy(string $low): bool
+    {
+        return (bool) preg_match('/ফেরত|রিটার্ন|রিফান্ড|return|refund|চেক\s*করে\s*নিব|দেখে\s*নিতে/iu', $low);
+    }
+
+    private function asksTrust(string $low): bool
+    {
+        return (bool) preg_match('/বিশ্বাস|ভরসা|ঠকাবেন|আসল\s*কি|ভালো\s*হবে\s*তো|trust|authentic|real\s*kina/iu', $low);
+    }
+
+    private function asksShopAddress(string $low): bool
+    {
+        return (bool) preg_match('/দোকান\s*(?:কোথায়|কই)|শোরুম|শপ\s*(?:লোকেশন|ঠিকানা)|আপনাদের\s*ঠিকানা|shop\s*address|location/iu', $low);
+    }
+
+    private function asksPriceOrTotal(string $low): bool
+    {
+        return (bool) preg_match('/দাম|কত\s*(?:টাকা|টেকা|পড়বে|হবে|লাগবে)|মোট\s*(?:কত|খরচ)|খরচ\s*কত|ফি\s*কত|ডেলিভারি\s*শওকত|ডেলিভারি\s*সহ|price|dam\s*koto|koto\s*taka|total|^(?:কত|koto)[?!।\s]*$/iu', $low);
+    }
+
+    private function asksHowToOrderOrInfo(string $low): bool
+    {
+        return (bool) preg_match('/কিভাবে|কীভাবে|কেমনে|বুকিং|রেজিস্ট্রেশন|পরামর্শ|নির্দেশনা|বিশেষ\s*সেবা|আরও\s*তথ্য|আরো\s*তথ্য|সংশ্লিষ্ট\s*তথ্য|কোন\s*তথ্য|তথ্য\s*পাব|অ্যাকাউন্ট\s*খুলতে|প্রচার\s*কার্যক্রম|জানতে\s*চাই|নিব\s*কিভাবে|অর্ডার\s*(?:করব|করতে)|how\s*to/iu', $low);
+    }
+
+    private function asksWhatProducts(string $low): bool
+    {
+        return (bool) preg_match('/কোন\s*কোন\s*পণ্য|কী\s*কী\s*(?:পণ্য|আছে)|কি\s*কি\s*(?:পণ্য|আছে|পাওয়া\s*যায়)|পণ্য\s*ও\s*সেবা|what\s*products/iu', $low);
+    }
+
+    private function isOrderIntent(string $low): bool
+    {
+        return (bool) preg_match('/নিতে\s*চাই|নিব|নেব|লাগবে|অর্ডার\s*(?:করব|করতে|দিব|কনফার্ম)|পাঠিয়ে\s*দিন|পাঠান|কম্প্র|কম্বো|order\s*korbo|nite\s*chai/iu', $low);
+    }
+
+    private function isGreeting(string $low): bool
+    {
+        return (bool) preg_match('/^(?:হাই|হ্যালো|হেলো|সালাম|আসসালামু\s*আলাইকুম|hi|hello|hey|salam|assalamu\s*alaikum)[!।?\s]*$/iu', trim($low));
+    }
+
+    private function yesNo(string $text): ?bool
+    {
+        $t = trim(mb_strtolower($text));
+        if (mb_strlen($t) > 25) {
+            return null;
+        }
+        foreach (['না', 'ভুল', 'এটা না', 'no', 'na'] as $w) {
+            if (str_contains($t, $w)) {
+                return false;
+            }
+        }
+        foreach (['হ্যাঁ', 'হ্যা', 'হাঁ', 'হুম', 'জি', 'জ্বী', 'ঠিক আছে', 'কনফার্ম', 'ওকে', 'yes', 'ok', 'confirm'] as $w) {
+            if (str_contains($t, $w)) {
+                return true;
+            }
+        }
+
+        return null;
+    }
+
+    private function hasAddressKeywords(string $text): bool
+    {
+        return (bool) preg_match('/গ্রাম|থানা|তানা|উপজেলা|জেলা|বাজার|পাড়া|বাসা|রোড|কলোনি|village|thana|district|\d|০/iu', $text);
+    }
+
+    private function looksLikeBarePersonName(string $text): bool
+    {
+        $t = trim($text);
+        if (mb_strlen($t) < 2 || mb_strlen($t) > 35) {
+            return false;
+        }
+        $low = mb_strtolower($t);
+        if (preg_match('/^(?:হুম|হু|ওকে|হুম\s*ওকে|ঠিক\s*আছে|আচ্ছা|জি|জ্বী|হ্যাঁ|হ্যা|হাঁ|না|ধন্যবাদ|ভাই|ভাইয়া|আপু|কনফার্ম|ok|okay|hmm|yes|no|thanks|thank\s*you|vai|apu)[!।?\s]*$/iu', $low)) {
+            return false;
+        }
+        $words = preg_split('/\s+/u', $t) ?: [];
+        if (count($words) > 4) {
+            return false;
+        }
+        if ($this->addressParser->isSyntheticName($t) || $this->asksPriceOrTotal($low) || $this->asksHowToOrderOrInfo($low)) {
+            return false;
+        }
+
+        return (bool) preg_match('/^[\p{L}\p{M}\s.\-:ঃ]+$/u', $t);
+    }
+
+    // ------------------------------------------------------------------ Helpers
+
+    /** @return array<int, Product> */
+    private function activeProducts(int $biz): array
+    {
+        return Product::where('business_id', $biz)
+            ->when(SchemaGuard::hasColumn('products', 'is_active'), fn ($q) => $q->where('is_active', true))
+            ->orderBy('id')
+            ->limit(25)
+            ->get()
+            ->filter(fn (Product $p) => (float) $p->effectivePrice() > 0)
+            ->values()
+            ->all();
+    }
+
+    /** @param  array<int, Product>  $products */
+    private function resolvePrimaryProduct(Conversation $conversation, string $text, array $products): ?Product
+    {
+        if ($products === []) {
+            return null;
+        }
+        $low = mb_strtolower($text);
+        foreach ($products as $p) {
+            if ($p->sku && str_contains($low, mb_strtolower((string) $p->sku))) {
+                return $p;
+            }
+            if (mb_strlen($p->name) >= 3 && str_contains($low, mb_strtolower($p->name))) {
+                return $p;
+            }
+        }
+        if ($conversation->product_id) {
+            foreach ($products as $p) {
+                if ((int) $p->id === (int) $conversation->product_id) {
+                    return $p;
+                }
+            }
+        }
+        if (count($products) === 1) {
+            return $products[0];
+        }
+
+        return $products[0];
+    }
+
+    /** @return array{0: float, 1: float} [inside, outside] */
+    private function deliveryCharges(int $biz): array
+    {
+        $inside = (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost", 'business.default_delivery_cost', 60);
+        $outside = (float) $this->settings->bizGet($biz, "business.{$biz}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', 120);
+        if ($inside <= 0) {
+            $inside = 60.0;
+        }
+        if ($outside <= 0) {
+            $outside = 120.0;
+        }
+
+        return [$inside, $outside];
+    }
+
+    /** @return list<string> */
+    private function shopKnowledgeLines(int $biz): array
+    {
+        $lines = [];
+        try {
+            $rules = (array) $this->settings->bizGet($biz, "ai.{$biz}.shop_rules", 'ai.shop_rules', []);
+            foreach (array_slice($rules, 0, 8) as $r) {
+                if (is_string($r) && trim($r) !== '') {
+                    $lines[] = '- নিয়ম: '.trim($r);
+                }
+            }
+            if (SchemaGuard::hasTable('shop_policies')) {
+                foreach (ShopPolicy::where('business_id', $biz)->where('is_active', true)->limit(6)->get() as $pol) {
+                    $c = trim((string) $pol->content);
+                    if ($c !== '') {
+                        $lines[] = "- {$pol->title}: ".mb_substr($c, 0, 200);
+                    }
+                }
+            }
+            if (SchemaGuard::hasTable('knowledge_entries')) {
+                foreach (KnowledgeEntry::where('business_id', $biz)->limit(6)->get() as $kb) {
+                    $b = trim((string) $kb->body);
+                    if ($b !== '') {
+                        $lines[] = "- {$kb->title}: ".mb_substr($b, 0, 200);
+                    }
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return $lines;
+    }
+
+    /** @return list<array{dir:string,body:string}> */
+    private function recentHistory(Conversation $conversation, int $excludeId = 0): array
+    {
+        return ChatMessage::where('conversation_id', $conversation->id)
+            ->when($excludeId > 0, fn ($q) => $q->where('id', '<', $excludeId))
+            ->orderByDesc('id')
+            ->limit(12)
+            ->get(['direction', 'body'])
+            ->reverse()
+            ->values()
+            ->map(fn ($m) => ['dir' => (string) $m->direction, 'body' => trim((string) $m->body)])
+            ->filter(fn ($m) => $m['body'] !== '')
+            ->values()
+            ->all();
+    }
+
+    /** @param  list<array{dir:string,body:string}>  $history */
+    private function findLastUnansweredCustomerQuestion(array $history, string $currentText): ?string
+    {
+        for ($i = count($history) - 1; $i >= 0; $i--) {
+            if ($history[$i]['dir'] === 'in') {
+                $b = $history[$i]['body'];
+                if ($b !== '' && $b !== $currentText && ! $this->isImpatienceFollowUp($b)) {
+                    return $b;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array{name:string,phone:string,village:string,thana:string,district:string}  $collected
+     * @param  array<string, mixed>  $llmCollected
+     */
+    private function mergeValidatedLlmFields(Conversation $conversation, array &$collected, array $llmCollected): void
+    {
+        $changed = false;
+        if ($collected['name'] === '' && ! empty($llmCollected['name'])) {
+            $cand = trim((string) $llmCollected['name']);
+            if (mb_strlen($cand) >= 2 && mb_strlen($cand) <= 35 && ! $this->addressParser->isSyntheticName($cand)) {
+                $collected['name'] = $cand;
+                $conversation->customer_name = $cand;
+                $changed = true;
+            }
+        }
+        if ($collected['phone'] === '' && ! empty($llmCollected['phone'])) {
+            $p = $this->addressParser->extractPhone((string) $llmCollected['phone']);
+            if ($p !== null) {
+                $collected['phone'] = $p;
+                $conversation->customer_phone = $p;
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $state = (array) ($conversation->state_data ?? []);
+            $state['rural_collected'] = $collected;
+            $conversation->state_data = $state;
+            $conversation->save();
+        }
+    }
+
+    /** @param  list<string>  $missing */
+    private function avoidExactDuplicate(Conversation $conversation, string $text, array $missing, bool $needsHuman = false): string
+    {
+        $prevOut = ChatMessage::where('conversation_id', $conversation->id)
+            ->where('direction', 'out')
+            ->where('sender', 'ai')
+            ->orderByDesc('id')
+            ->value('body');
+        if ($prevOut !== null && trim((string) $prevOut) === trim($text)) {
+            if ($needsHuman) {
+                return 'আমাদের প্রতিনিধি বিষয়টা দেখে একটু পরেই আপনাকে সঠিক উত্তর ও ছবি পাঠিয়ে দিচ্ছেন।';
+            }
+            if ($missing !== []) {
+                $first = match ($missing[0]) {
+                    'name' => 'আপনার পুরো নামটা কী?',
+                    'phone' => 'আপনার ১১ সংখ্যার মোবাইল নম্বরটা দিন।',
+                    'village' => 'আপনার গ্রামের নাম কী?',
+                    'thana' => 'আপনাদের এলাকা কোন থানার মধ্যে পড়ে?',
+                    'district' => 'আপনার জেলার নাম কী?',
+                    default => 'বাকি তথ্যটা একটু জানাবেন।',
+                };
+
+                return "{$first} লিখতে অসুবিধা হলে ভয়েস মেসেজে বলে দিলেও হবে।";
+            }
+
+            return $text.' আর কিছু জানতে চাইলে বলুন।';
+        }
+
+        return $text;
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     * @param  array{type:string,meta:array<string,mixed>}|null  $attachment
+     */
+    private function persistOutgoing(
+        Conversation $conversation,
+        string $body,
+        string $mode,
+        bool $committing,
+        array $meta,
+        float $startedAt,
+        ?array $attachment = null,
+    ): ChatMessage {
+        $biz = (int) $conversation->business_id;
+        $status = ($mode === 'full_auto' || ($mode === 'auto' && ! $committing)) ? 'sent' : 'draft';
+        if ($status === 'draft') {
+            $meta['draft_reason'] = ($committing && $mode === 'auto')
+                ? 'Auto-safe মোডে দাম/অর্ডার কনফার্মেশন seller অনুমোদনের জন্য draft রাখা হয়'
+                : 'Draft-only মোড চালু আছে';
+        }
+
+        $attrs = [
+            'business_id' => $biz,
+            'conversation_id' => $conversation->id,
+            'direction' => 'out',
+            'sender' => 'ai',
+            'body' => $body,
+            'status' => $status,
+            'meta' => $meta,
+        ];
+        if ($attachment !== null) {
+            $attrs['attachment_type'] = $attachment['type'];
+            $attrs['attachment_meta'] = $attachment['meta'];
+        }
+
+        $msg = ChatMessage::create($attrs);
+        $conversation->last_message_at = now();
+        $conversation->save();
+
+        $this->logActivity(
+            $biz,
+            $conversation,
+            $status === 'sent' ? 'auto_sent' : 'draft_created',
+            $conversation->customer_name.' — '.($meta['kind'] ?? 'rural_ai'),
+            (int) round((microtime(true) - $startedAt) * 1000)
+        );
+
+        return $msg;
+    }
+
+    private function logActivity(int $biz, Conversation $conversation, string $action, string $detail, ?int $latencyMs = null): void
+    {
+        try {
+            \App\Models\AiActivity::create([
+                'business_id' => $biz,
+                'conversation_id' => $conversation->id,
+                'action' => $action,
+                'detail' => mb_substr($detail, 0, 240),
+                'source' => 'rural_ai',
+                'latency_ms' => $latencyMs,
+            ]);
+        } catch (\Throwable) {
+        }
+    }
+}

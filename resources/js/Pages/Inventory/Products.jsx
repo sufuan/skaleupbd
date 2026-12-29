@@ -1106,6 +1106,7 @@ function EditModal({ product, categories, brands, suppliers = [], close, allProd
         type: product.type, category_id: product.category_id || '', brand_id: product.brand_id || '', supplier_id: product.supplier_id || '',
         weight: product.weight || '', weight_unit: product.weight_unit || 'kg',
         short_description: product.short_description || '', long_description: product.long_description || '',
+        ai_specs: product.ai_specs || { fabric: '', width: '', yards: '', color_fastness: '', colors: '', designs: '' },
         shipping_note: product.shipping_note || '', admin_note: product.admin_note || '',
         warranty_policy: product.warranty_policy || '', warranty_coverage: product.warranty_coverage || '',
         gallery: product.gallery || [], gallery_files: [], image: null, remove_image: false,

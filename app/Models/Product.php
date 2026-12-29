@@ -16,6 +16,7 @@ class Product extends Model
         'offer_ends_at' => 'date',
         'gallery' => 'array',
         'post_ids' => 'array',
+        'ai_specs' => 'array',
         'featured' => 'boolean',
         'show_on_storefront' => 'boolean',
         'storefront_sort' => 'integer',
@@ -82,6 +83,32 @@ class Product extends Model
         }
 
         return array_values(array_unique($out));
+    }
+
+    /**
+     * Structured product detail summary for AI replies (fabric, width, yards, colors, designs, color fastness).
+     */
+    public function aiSpecsSummary(): string
+    {
+        $specs = is_array($this->ai_specs) ? $this->ai_specs : [];
+        $labels = [
+            'fabric' => 'কাপড়',
+            'width' => 'বহর',
+            'yards' => 'গজ/মাপ',
+            'colors' => 'কালার',
+            'designs' => 'ডিজাইন',
+            'color_fastness' => 'রং গ্যারান্টি',
+            'extra_notes' => 'অতিরিক্ত তথ্য',
+        ];
+        $parts = [];
+        foreach ($labels as $k => $lbl) {
+            $v = trim((string) ($specs[$k] ?? ''));
+            if ($v !== '') {
+                $parts[] = "{$lbl}: {$v}";
+            }
+        }
+
+        return implode('; ', $parts);
     }
 
     /** The recipe rows of a combo product (empty for other types). */

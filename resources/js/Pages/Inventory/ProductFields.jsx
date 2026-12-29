@@ -755,9 +755,35 @@ export default function ProductFields({
                         <Field label={t('Other Names (comma separated)')}>
                             <input className="sn-input" type="text" placeholder={t('e.g. sada panjabi, eid panjabi')} value={data.aliases} onChange={(e) => setData('aliases', e.target.value)} />
                         </Field>
-                        <Field label={t('Max Discount % for this product')}>
+                        <Field label={t('Max Discount % for this product')} hint={t('Leave blank to use shop default, or set 0 for Fixed Price (no bargaining).')}>
                             <input className="sn-input sn-num" type="number" min="0" max="90" placeholder={t('Shop default')} value={data.max_discount_pct} onChange={(e) => setData('max_discount_pct', e.target.value)} />
                         </Field>
+                    </div>
+                    <div className="rounded-lg border p-3.5 space-y-3" style={{ borderColor: 'var(--line)', background: 'var(--bg-soft, #faf9fc)' }}>
+                        <div>
+                            <div className="text-xs font-bold" style={{ color: 'var(--ink)' }}>{t('AI Product Details (Fabric, Width, Yards, Color, Design)')}</div>
+                            <div className="text-[11px]" style={{ color: 'var(--mut)' }}>{t('AI uses these exact facts to answer customer questions about cloth, color fastness, yards, and designs without guessing.')}</div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <Field label={t('Fabric (কাপড়)')}>
+                                <input className="sn-input" type="text" placeholder={t('e.g. ১০০% সুতি / লোন কটন')} value={data.ai_specs?.fabric || ''} onChange={(e) => setData('ai_specs', { ...(data.ai_specs || {}), fabric: e.target.value })} />
+                            </Field>
+                            <Field label={t('Width (বহর)')}>
+                                <input className="sn-input" type="text" placeholder={t('e.g. ৮০ ইঞ্চি')} value={data.ai_specs?.width || ''} onChange={(e) => setData('ai_specs', { ...(data.ai_specs || {}), width: e.target.value })} />
+                            </Field>
+                            <Field label={t('Length / Yards (গজ/মাপ)')}>
+                                <input className="sn-input" type="text" placeholder={t('e.g. ২ গজ / জামা ৩ গজ, ওড়না ২.৫ গজ')} value={data.ai_specs?.yards || ''} onChange={(e) => setData('ai_specs', { ...(data.ai_specs || {}), yards: e.target.value })} />
+                            </Field>
+                            <Field label={t('Color Fastness (রং গ্যারান্টি)')}>
+                                <input className="sn-input" type="text" placeholder={t('e.g. রং উঠবে না, কালার গাঢ় হবে')} value={data.ai_specs?.color_fastness || ''} onChange={(e) => setData('ai_specs', { ...(data.ai_specs || {}), color_fastness: e.target.value })} />
+                            </Field>
+                            <Field label={t('Available Colors (কালার)')}>
+                                <input className="sn-input" type="text" placeholder={t('e.g. মেরুন, নেভি ব্লু, বটল গ্রিন')} value={data.ai_specs?.colors || ''} onChange={(e) => setData('ai_specs', { ...(data.ai_specs || {}), colors: e.target.value })} />
+                            </Field>
+                            <Field label={t('Designs (ডিজাইন)')}>
+                                <input className="sn-input" type="text" placeholder={t('e.g. ফ্লোরাল প্রিন্ট, জয়পুরী')} value={data.ai_specs?.designs || ''} onChange={(e) => setData('ai_specs', { ...(data.ai_specs || {}), designs: e.target.value })} />
+                            </Field>
+                        </div>
                     </div>
                     <Field label={t('Short Description')}>
                         <textarea

@@ -108,7 +108,7 @@ class RuleBrainService
      *
      * @return array<string,mixed> channel => off|draft|auto|full_auto, plus panic
      */
-    public function autonomy(?int $businessId = null): array
+    public function autonomy(?int $businessId = null, ?Conversation $conversation = null): array
     {
         $global = $this->settings->get('ai.autonomy', []);
         $global = is_array($global) ? $global : [];
@@ -116,9 +116,27 @@ class RuleBrainService
         if ($businessId !== null && $businessId > 0) {
             $own = $this->settings->bizGet($businessId, "ai.{$businessId}.autonomy", 'ai.autonomy', []);
             $a = is_array($own) ? $own : [];
+
+            // Also honor seller_settings.channel_modes_json / ai_mode so Settings UI
+            // and RuleBrainService can never drift out of sync (e.g. TikTok Full Auto).
+            if (\App\Services\Ai\SchemaGuard::hasTable('seller_settings')
+                && \App\Services\Ai\SchemaGuard::hasColumn('seller_settings', 'channel_modes_json')) {
+                $ss = \App\Models\SellerSetting::where('business_id', $businessId)->first(['ai_mode', 'channel_modes_json']);
+                if ($ss) {
+                    $cm = is_array($ss->channel_modes_json) ? $ss->channel_modes_json : [];
+                    foreach (['facebook', 'whatsapp', 'instagram', 'tiktok', 'comment'] as $chKey) {
+                        if (isset($cm[$chKey]) && in_array($cm[$chKey], ['off', 'draft', 'auto', 'full_auto'], true)) {
+                            $a[$chKey] = $cm[$chKey];
+                        }
+                    }
+                    if (! isset($a['facebook']) && in_array((string) $ss->ai_mode, ['off', 'draft', 'auto', 'full_auto'], true)) {
+                        $a['facebook'] = (string) $ss->ai_mode;
+                    }
+                }
+            }
         }
 
-        return [
+        $resolved = [
             'facebook' => $a['facebook'] ?? 'draft',
             'whatsapp' => $a['whatsapp'] ?? 'draft',
             'instagram' => $a['instagram'] ?? 'draft',
@@ -126,6 +144,18 @@ class RuleBrainService
             'comment' => $a['comment'] ?? 'draft',
             'panic' => (bool) ($global['panic'] ?? false),
         ];
+
+        // Per-conversation Inbox override (ai_mode_override: off|draft|auto|full_auto)
+        if ($conversation !== null
+            && \App\Services\Ai\SchemaGuard::hasColumn('conversations', 'ai_mode_override')) {
+            $override = trim((string) ($conversation->ai_mode_override ?? ''));
+            $ch = (string) ($conversation->channel ?: 'facebook');
+            if ($override !== '' && in_array($override, ['off', 'draft', 'auto', 'full_auto'], true) && array_key_exists($ch, $resolved)) {
+                $resolved[$ch] = $override;
+            }
+        }
+
+        return $resolved;
     }
 
     /** The shop's effective AI behaviour (own save wins, global fallback). */
@@ -3166,6 +3196,10 @@ class RuleBrainService
      */
     private function extractName(string $text): ?string
     {
+        $ruralName = app(RuralAddressParser::class)->extractRealName($text);
+        if ($ruralName !== null) {
+            return $ruralName;
+        }
         $name = null;
         if (preg_match('/আমার\s+নাম\s*[:ঃ]?\s*([^,।\n]+)/u', $text, $m)) {
             $name = trim($m[1]);
@@ -3554,7 +3588,7 @@ class RuleBrainService
         if (! $product) {
             return null;
         }
-        $source = ['facebook' => 'FB', 'whatsapp' => 'WA', 'instagram' => 'IG'][$conversation->channel] ?? 'FB';
+        $source = ['facebook' => 'FB', 'whatsapp' => 'WA', 'instagram' => 'IG', 'tiktok' => 'TIKTOK'][$conversation->channel] ?? 'FB';
         // No invented customer (2026-12-20 Messages gate): a WhatsApp
         // thread whose name is still the number keeps that number as
         // its name, and a chat with no collected phone creates NO
@@ -3564,21 +3598,30 @@ class RuleBrainService
             return null;
         }
         $name = trim((string) ($conversation->customer_name ?? '')) ?: (string) $conversation->customer_phone;
-        // The delivery charge the summary quoted (batch 13): the
-        // snapshot on the summary itself — the area's figure at the
-        // rate in force when the customer saw it — so the order's
-        // total equals the summary's exactly. Summaries written
-        // before the snapshot existed fall back to the pending
-        // state's own record of the quote, and only then to the
-        // shop's configured inside cost, as before (Hunt V1).
         $pendingNow = (array) (($conversation->state_data ?? [])['pending_summary'] ?? []);
+        $ruralAddr = (array) (($conversation->state_data ?? [])['rural_addr'] ?? []);
+        $parser = app(RuralAddressParser::class);
+        $addrText = (string) ($conversation->customer_address ?? '');
+        $bnDist = ! empty($ruralAddr['district']) ? (string) $ruralAddr['district'] : $parser->extractDistrict($addrText);
+        $orderDistrict = $bnDist !== null ? ($parser->districtToEnglish($bnDist) ?? $bnDist) : OrderService::deriveDistrict($addrText);
+        $orderArea = ! empty($ruralAddr['thana']) ? (string) $ruralAddr['thana'] : $parser->extractThana($addrText);
+        // Ensure customer_address never loses the customer's thana/upazila
+        if ($orderArea !== null && $addrText !== '' && ! str_contains(mb_strtolower($addrText), mb_strtolower($orderArea))) {
+            $addrText = $parser->formatAddress([
+                'village' => $ruralAddr['village'] ?? $addrText,
+                'thana' => $orderArea,
+                'district' => $bnDist,
+            ]);
+        }
         $quotedDelivery = isset($summary->meta['delivery'])
             ? (float) $summary->meta['delivery']
             : (isset($pendingNow['delivery']) ? (float) $pendingNow['delivery'] : $this->insideDeliveryCost($biz));
         $order = app(OrderService::class)->create($biz, [
             'customer_name' => $name,
             'customer_phone' => $conversation->customer_phone,
-            'customer_address' => $conversation->customer_address,
+            'customer_address' => $addrText ?: $conversation->customer_address,
+            'district' => $orderDistrict,
+            'area' => $orderArea,
             'source' => $source,
             'status' => 'Pending',
             'delivery_charge' => $quotedDelivery,
@@ -4030,7 +4073,7 @@ class RuleBrainService
     /** Public fixed-text reply (used by the media job for photo confirmation). */
     public function simpleReply(Conversation $conversation, string $body, string $kind): ?ChatMessage
     {
-        $mode = $this->autonomy((int) $conversation->business_id)[$conversation->channel] ?? 'draft';
+        $mode = $this->autonomy((int) $conversation->business_id, $conversation)[$conversation->channel] ?? 'draft';
         if ($mode === 'off') {
             return null;
         }
@@ -4040,6 +4083,30 @@ class RuleBrainService
         $mode = $this->applyWorkingHours((int) $conversation->business_id, $mode);
 
         return $this->simpleOutgoing($conversation, $body, $kind, $mode);
+    }
+
+    /**
+     * Warm reply when a customer sends only a photo (no text) and the shop has a single
+     * active product (or vision could not resolve a TikTok CDN image): quote product name,
+     * price, delivery charge, and total instead of silence or an empty form.
+     */
+    public function handlePhotoOnlyFallback(Conversation $conversation, Product $product): ?ChatMessage
+    {
+        if (! empty(($conversation->state_data ?? [])['abuse_flagged']) && $conversation->needs_human) {
+            return null;
+        }
+        $biz = (int) $conversation->business_id;
+        $price = $product->effectivePrice();
+        $inside = $this->insideDeliveryCost($biz);
+        $outside = $this->outsideDeliveryCost($biz);
+        $inTotal = $price + $inside;
+        $outTotal = $price + $outside;
+        $body = $product->name . ' — দাম ' . number_format($price) . ' টাকা। '
+            . 'ডেলিভারি চার্জ ঢাকার ভিতরে ' . number_format($inside) . ' টাকা (মোট ' . number_format($inTotal) . ' টাকা), '
+            . 'ঢাকার বাইরে ' . number_format($outside) . ' টাকা (মোট ' . number_format($outTotal) . ' টাকা)। '
+            . 'অর্ডার করতে চাইলে আপনার নাম, মোবাইল নম্বর, গ্রাম/এলাকা, থানা আর জেলা লিখে বা ভয়েস মেসেজে জানিয়ে দিন।';
+
+        return $this->simpleReply($conversation, $body, 'photo_product_quote');
     }
 
     /** A fixed-text AI outgoing message (collection questions, cancellations). */
@@ -5034,15 +5101,6 @@ class RuleBrainService
             $incoming = $this->storeIncoming($conversation, $text, $opts);
         }
 
-        // Contact details can arrive in ANY message — most importantly
-        // in the same message that starts an order. Capture them onto
-        // the record before anything branches on what is still
-        // missing, so a collection flow that starts because of this
-        // message consumes what the message already carried.
-        if ($text !== '') {
-            $this->captureContactFromText($conversation, $text);
-        }
-
         if ($text === '' && ! empty($attachment)) {
             // Media-only message (photo, voice note, sticker). It is stored
             // and visible in the inbox; understanding it is a separate step
@@ -5052,13 +5110,45 @@ class RuleBrainService
             return null;
         }
 
-        $auto = $this->autonomy($biz);
+        $auto = $this->autonomy($biz, $conversation);
         if ($auto['panic'] || $conversation->ai_paused || $this->talker->isShopAiStopped($biz)) {
             return null;
         }
 
         if ($this->blocklistSilences($conversation)) {
             return null;
+        }
+
+        // Original / real product photo request ("অরিজিনাল ছবি দেন", "আসল ছবি", "real pic",
+        // "কাপড়ের ছবি দেন"): send the product's Extra Gallery Photos (falling back to main photo)!
+        if ($this->isOriginalPhotoRequest($text)) {
+            $photoReply = $this->handleOriginalPhotoRequest($conversation, $text, $biz, $auto);
+            if ($photoReply !== null) {
+                return $photoReply;
+            }
+        }
+
+        // Full-context Rural Bangladeshi AI Reply Brain (handles TikTok rural buyers,
+        // product detail questions like color/fabric/yards/designs, profanity, emoji-only,
+        // impatience follow-ups, partial 5-field address collection, and ambiguous addresses).
+        $ruralBrain = app(RuralAiReplyBrain::class);
+        if ($ruralBrain->shouldHandle($conversation, $text)) {
+            $effectiveMode = $this->applyWorkingHours($biz, (string) ($auto[$conversation->channel] ?? 'draft'));
+            $autoEffective = $auto;
+            $autoEffective[$conversation->channel] = $effectiveMode;
+
+            return $ruralBrain->handle($conversation, $text, $autoEffective, $this, array_merge($opts, [
+                'incoming_id' => $incoming->id,
+            ]));
+        }
+
+        // Contact details can arrive in ANY message — most importantly
+        // in the same message that starts an order. Capture them onto
+        // the record before anything branches on what is still
+        // missing, so a collection flow that starts because of this
+        // message consumes what the message already carried.
+        if ($text !== '') {
+            $this->captureContactFromText($conversation, $text);
         }
 
         // A message that explicitly names another product switches the

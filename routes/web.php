@@ -600,6 +600,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/ai-rules/test', [SettingsController::class, 'testAiRule'])->name('settings.aiRules.test');
     Route::post('/settings/ai-reply', [SettingsController::class, 'updateAiReply'])->name('settings.aiReply');
     Route::post('/settings/ai-negotiation', [SettingsController::class, 'updateAiNegotiation'])->name('settings.aiNegotiation');
+    Route::post('/settings/ai-negotiation/products', [SettingsController::class, 'updateProductDiscounts'])->name('settings.aiNegotiation.products');
     Route::post('/settings/ai-talker', [SettingsController::class, 'updateAiTalker'])->name('settings.aiTalker');
     Route::post('/settings/ai-talker/test', [SettingsController::class, 'testAiTalker'])->middleware('throttle:ai-interactive')->name('settings.aiTalker.test');
     Route::post('/settings/ai-behavior', [SettingsController::class, 'updateAiBehavior'])->name('settings.aiBehavior');

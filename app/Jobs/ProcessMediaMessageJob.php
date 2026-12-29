@@ -64,10 +64,34 @@ class ProcessMediaMessageJob implements ShouldQueue
         $biz = (int) $msg->business_id;
 
         $path = $msg->attachment_path;
-        if (!$path) {
+        if (! $path) {
             $path = $this->download($msg, $graph);
-            if (!$path) {
-                return; // link-only bubble stays for staff; nothing is guessed
+            if (! $path) {
+                // Even when CDN download fails (expired signed URL / unsupported host),
+                // never leave the customer in total silence. If the shop sells a single
+                // active product, warmly quote its price + delivery; otherwise ask gently.
+                $recentFallback = ChatMessage::where('conversation_id', $conv->id)
+                    ->where('direction', 'out')->where('sender', 'ai')
+                    ->where('created_at', '>=', now()->subMinutes(10))
+                    ->exists();
+                if (! $recentFallback) {
+                    $single = $this->singleActiveProduct($biz);
+                    if ($single) {
+                        $conv->product_id = $single->id;
+                        $conv->focus_at = now();
+                        $conv->save();
+                        $reply = $brain->handlePhotoOnlyFallback($conv, $single);
+                    } else {
+                        $conv->needs_human = true;
+                        $conv->save();
+                        $reply = $brain->simpleReply($conv, 'ছবিটা পেয়েছি। আপনি কোন পণ্যটি দেখতে চাচ্ছেন একটু নাম বললে দামসহ জানিয়ে দিচ্ছি।', 'image_no_match');
+                    }
+                    if ($reply) {
+                        $graph->dispatch($reply);
+                    }
+                }
+
+                return;
             }
             $msg->attachment_path = $path;
             $msg->save();
@@ -126,6 +150,18 @@ class ProcessMediaMessageJob implements ShouldQueue
         }
 
         if (!$product || $level === 'low') {
+            $single = $this->singleActiveProduct($biz);
+            if ($single && ! $product) {
+                $conv->product_id = $single->id;
+                $conv->focus_at = now();
+                $conv->save();
+                $reply = $brain->handlePhotoOnlyFallback($conv, $single);
+                if ($reply) {
+                    $graph->dispatch($reply);
+                }
+
+                return;
+            }
             $conv->needs_human = true;
             $conv->save();
             AiActivity::create(['business_id' => $biz, 'conversation_id' => $conv->id, 'action' => 'image_no_match', 'detail' => $conv->customer_name . ' — photo could not be matched', 'source' => 'image']);
@@ -234,14 +270,43 @@ class ProcessMediaMessageJob implements ShouldQueue
         } catch (\Throwable) {
             return null;
         }
-        if (strlen($bytes) > 8 * 1024 * 1024 || !str_starts_with($mime, 'image/')) {
+        if (strlen($bytes) > 8 * 1024 * 1024) {
             return null;
         }
-        $ext = str_contains($mime, 'png') ? 'png' : (str_contains($mime, 'webp') ? 'webp' : 'jpg');
+        // Detect real image MIME even when TikTok/Zernio CDN serves application/octet-stream
+        if (! str_starts_with(strtolower($mime), 'image/')) {
+            if (function_exists('finfo_open')) {
+                $fi = @finfo_open(FILEINFO_MIME_TYPE);
+                if ($fi) {
+                    $detected = (string) (@finfo_buffer($fi, $bytes) ?: '');
+                    @finfo_close($fi);
+                    if (str_starts_with(strtolower($detected), 'image/')) {
+                        $mime = $detected;
+                    }
+                }
+            }
+            if (! str_starts_with(strtolower($mime), 'image/')) {
+                return null;
+            }
+        }
+        $ext = str_contains(strtolower($mime), 'png') ? 'png' : (str_contains(strtolower($mime), 'webp') ? 'webp' : 'jpg');
         $rel = 'chat-media/' . $msg->business_id . '/' . $msg->id . '.' . $ext;
         Storage::disk('public')->put($rel, $bytes);
 
         return $rel;
+    }
+
+    private function singleActiveProduct(int $biz): ?\App\Models\Product
+    {
+        $sellable = \App\Models\Product::where('business_id', $biz)
+            ->when(\App\Services\Ai\SchemaGuard::hasColumn('products', 'is_active'), fn ($q) => $q->where('is_active', true))
+            ->orderBy('id')
+            ->limit(3)
+            ->get()
+            ->filter(fn (\App\Models\Product $p) => (float) $p->effectivePrice() > 0)
+            ->values();
+
+        return $sellable->count() === 1 ? $sellable->first() : null;
     }
 
     public function failed(\Throwable $e): void

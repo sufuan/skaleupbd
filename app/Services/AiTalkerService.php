@@ -615,10 +615,13 @@ class AiTalkerService
             $attempts[] = ['model' => $fallbackModel, 'fallback' => true];
         }
 
+        $timeoutSec = in_array($taskType, ['heavy', 'vision', 'training'], true) ? 35 : 15;
+
         foreach ($attempts as $att) {
             $t0 = microtime(true);
+            $attTimeout = $att['fallback'] ? 18 : $timeoutSec;
             $call = $provider === 'gemini'
-                ? $this->callGeminiDetailed($key, $att['model'], $prompt, $maxTokens, $temperature)
+                ? $this->callGeminiDetailed($key, $att['model'], $prompt, $maxTokens, $temperature, $attTimeout)
                 : $this->callClaudeDetailed($key, $att['model'], $prompt, $maxTokens, $temperature);
             $latencyMs = (int) round((microtime(true) - $t0) * 1000);
 
@@ -684,11 +687,11 @@ class AiTalkerService
      *
      * @return array{ok:bool, text:?string, input_tokens:int, output_tokens:int, total_tokens:int, error:?string}
      */
-    private function callGeminiDetailed(string $key, string $model, string $prompt, int $maxTokens = 300, float $temperature = 0.4): array
+    private function callGeminiDetailed(string $key, string $model, string $prompt, int $maxTokens = 300, float $temperature = 0.4, int $timeoutSec = 15): array
     {
         $this->lastCallFailure = null;
         try {
-            $res = Http::timeout(15)->connectTimeout(5)
+            $res = Http::timeout($timeoutSec)->connectTimeout(6)
                 ->withHeaders(['x-goog-api-key' => $key, 'Content-Type' => 'application/json'])
                 ->post('https://generativelanguage.googleapis.com/v1beta/interactions', [
                     'model' => $model,
@@ -702,7 +705,7 @@ class AiTalkerService
             // If Interactions API rejects generation_config field name on a specific preview model (400),
             // retry once with the minimal canonical {model, input} payload.
             if ($res->status() === 400 && str_contains(strtolower($res->body()), 'generation_config')) {
-                $res = Http::timeout(15)->connectTimeout(5)
+                $res = Http::timeout($timeoutSec)->connectTimeout(6)
                     ->withHeaders(['x-goog-api-key' => $key, 'Content-Type' => 'application/json'])
                     ->post('https://generativelanguage.googleapis.com/v1beta/interactions', [
                         'model' => $model,
@@ -838,8 +841,9 @@ class AiTalkerService
 
         foreach ($attempts as $att) {
             $t0 = microtime(true);
+            $visionTimeout = $att['fallback'] ? 20 : 35;
             try {
-                $res = Http::timeout(15)->connectTimeout(5)
+                $res = Http::timeout($visionTimeout)->connectTimeout(6)
                     ->withHeaders(['x-goog-api-key' => $key, 'Content-Type' => 'application/json'])
                     ->post('https://generativelanguage.googleapis.com/v1beta/interactions', [
                         'model' => $att['model'],
@@ -850,7 +854,7 @@ class AiTalkerService
                     ]);
                 // Fallback to generateContent if Interactions API doesn't accept inline image on that model
                 if (! $res->successful() && in_array($res->status(), [400, 404, 422], true)) {
-                    $res = Http::timeout(15)->connectTimeout(5)
+                    $res = Http::timeout($visionTimeout)->connectTimeout(6)
                         ->withHeaders(['x-goog-api-key' => $key])
                         ->post('https://generativelanguage.googleapis.com/v1beta/models/'.$att['model'].':generateContent', [
                             'contents' => [['parts' => [
@@ -899,6 +903,65 @@ class AiTalkerService
         }
 
         return null;
+    }
+
+    /**
+     * Structured JSON completion for full-context rural Bangla understanding & reply.
+     * Uses the fast `light` model slot by default (e.g. gemini-3.5-flash-lite) so
+     * interactive inbox replies never hang waiting on a slow heavy model, and logs
+     * every call to ai_usage_logs.
+     *
+     * @return array{json:array<string,mixed>, text:string, provider:string, model:string, fallback_used:bool, input_tokens:int, output_tokens:int, total_tokens:int, latency_ms:int, cost_usd:float, cost_bdt:float}|null
+     */
+    public function jsonReply(
+        int $businessId,
+        ?int $conversationId,
+        string $prompt,
+        int $maxTokens = 650,
+        float $temperature = 0.25,
+        string $taskType = 'light',
+    ): ?array {
+        $cfg = $this->config();
+        if (! $cfg['enabled'] || ! $this->budgetAllows($businessId)) {
+            return null;
+        }
+        [$provider, $primaryModel, $fallbackModel] = $this->resolveModelChain($taskType, $cfg);
+        $key = $this->apiKey($provider);
+        if (! $key) {
+            return null;
+        }
+
+        $res = $this->invokeWithFallback(
+            $businessId,
+            $conversationId,
+            $taskType,
+            $provider,
+            $key,
+            $primaryModel,
+            $fallbackModel,
+            $prompt,
+            $maxTokens,
+            $temperature,
+            (float) ($cfg['usd_to_bdt'] ?? 122.0)
+        );
+        if ($res === null) {
+            return null;
+        }
+        $this->recordUsage($businessId);
+
+        $raw = trim((string) ($res['text'] ?? ''));
+        $cleaned = preg_replace('/^```(?:json)?\s*|\s*```$/iu', '', $raw) ?? $raw;
+        $decoded = json_decode($cleaned, true);
+        if (! is_array($decoded) && preg_match('/\{[\s\S]*\}/u', $cleaned, $m)) {
+            $decoded = json_decode($m[0], true);
+        }
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $res['json'] = $decoded;
+
+        return $res;
     }
 
     /** Transcribe a customer voice note with Gemini (with fallback & telemetry). */

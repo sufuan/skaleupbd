@@ -46,13 +46,16 @@ class GeminiClient
             ],
         ];
 
+        $timeoutSec = in_array($request->taskType, ['heavy', 'vision', 'training'], true) ? 35 : 20;
+
         try {
-            $res = Http::timeout(25)
+            $res = Http::timeout($timeoutSec)
+                ->connectTimeout(6)
                 ->withHeaders(['x-goog-api-key' => $key])
                 ->acceptJson()
                 ->post(self::INTERACTIONS_URL, $payload);
         } catch (\Throwable $e) {
-            return LLMResponse::failure('gemini', $model, 'network_error', $this->elapsedMs($started), $fallbackUsed);
+            return LLMResponse::failure('gemini', $model, 'network_error: '.mb_substr($e->getMessage(), 0, 120), $this->elapsedMs($started), $fallbackUsed);
         }
 
         $latency = $this->elapsedMs($started);
@@ -104,12 +107,13 @@ class GeminiClient
         $url = self::MODELS_BASE.'/'.rawurlencode($model).':generateContent';
 
         try {
-            $res = Http::timeout(30)
+            $res = Http::timeout(35)
+                ->connectTimeout(6)
                 ->withHeaders(['x-goog-api-key' => $key])
                 ->acceptJson()
                 ->post($url, $payload);
-        } catch (\Throwable) {
-            return LLMResponse::failure('gemini', $model, 'network_error', $this->elapsedMs($started), $fallbackUsed);
+        } catch (\Throwable $e) {
+            return LLMResponse::failure('gemini', $model, 'network_error: '.mb_substr($e->getMessage(), 0, 120), $this->elapsedMs($started), $fallbackUsed);
         }
 
         $latency = $this->elapsedMs($started);

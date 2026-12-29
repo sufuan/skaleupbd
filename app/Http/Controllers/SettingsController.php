@@ -103,7 +103,7 @@ class SettingsController extends Controller
             : collect();
 
         $shopProducts = $biz > 0
-            ? \App\Models\Product::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'sku'])
+            ? \App\Models\Product::where('business_id', $biz)->orderBy('name')->get(['id', 'name', 'sku', 'price', 'offer_price', 'offer_starts_at', 'offer_ends_at', 'max_discount_pct'])
             : collect();
         $msgTemplates = $biz > 0
             ? MessageTemplate::where('business_id', $biz)->whereIn('key', ['reminder', 'advance', 'pos_due_reminder'])->pluck('body', 'key')
@@ -121,7 +121,17 @@ class SettingsController extends Controller
         })() : null;
 
         $autonomy = app(\App\Services\RuleBrainService::class)->autonomy($biz > 0 ? $biz : null);
-        $aiModeLabel = ['auto' => 'Auto reply on', 'draft' => 'Draft only', 'off' => 'Auto reply off'][$autonomy['facebook'] ?? 'draft'] ?? 'Draft only';
+        $anyAuto = collect(['facebook', 'whatsapp', 'instagram', 'tiktok', 'comment'])
+            ->contains(fn ($ch) => in_array($autonomy[$ch] ?? 'draft', ['auto', 'full_auto'], true));
+        $primaryMode = in_array('full_auto', [$autonomy['facebook'] ?? '', $autonomy['tiktok'] ?? '', $autonomy['whatsapp'] ?? '', $autonomy['instagram'] ?? ''], true)
+            ? 'full_auto'
+            : ($autonomy['facebook'] ?? 'draft');
+        $aiModeLabel = [
+            'full_auto' => 'Full auto on',
+            'auto' => 'Auto reply on',
+            'draft' => 'Draft only',
+            'off' => 'Auto reply off',
+        ][$primaryMode] ?? 'Draft only';
         $totpOn = $this->totp->enabled();
         $homeStats = [
             'checks' => [
@@ -136,7 +146,7 @@ class SettingsController extends Controller
                 ['label' => 'Business Settings', 'value' => $profileFilled ? 'Profile complete' : 'Profile incomplete', 'pill' => $profileFilled ? 'green' : 'amber'],
                 ['label' => 'API Connection', 'value' => __(':count of 6 connected', ['count' => $connCount]), 'pill' => $connCount >= 6 ? 'green' : 'amber'],
                 ['label' => 'Calls & Orders', 'value' => __(':count sources active', ['count' => $visibleSources]), 'pill' => $visibleSources > 0 ? 'green' : 'amber'],
-                ['label' => 'AI & Auto Reply', 'value' => $aiModeLabel, 'pill' => ($autonomy['facebook'] ?? 'draft') === 'auto' ? 'green' : 'amber'],
+                ['label' => 'AI & Auto Reply', 'value' => $aiModeLabel, 'pill' => $anyAuto ? 'green' : 'amber'],
                 ['label' => 'Security & Records', 'value' => $totpOn ? 'Two-factor on' : 'Two-factor off', 'pill' => $totpOn ? 'green' : 'amber'],
             ],
         ];
@@ -295,7 +305,14 @@ class SettingsController extends Controller
                 'policies' => $biz > 0 ? $this->policiesPayload($biz) : [],
                 'post_mappings' => $biz > 0 ? $this->postMappingsPayload($biz) : [],
                 'products' => $biz > 0
-                    ? $shopProducts->take(200)->map(fn ($p) => ['id' => (int) $p->id, 'name' => (string) $p->name, 'sku' => (string) ($p->sku ?? '')])->values()->all()
+                    ? $shopProducts->take(200)->map(fn ($p) => [
+                        'id' => (int) $p->id,
+                        'name' => (string) $p->name,
+                        'sku' => (string) ($p->sku ?? ''),
+                        'price' => (float) $p->price,
+                        'effective_price' => (float) $p->effectivePrice(),
+                        'max_discount_pct' => $p->max_discount_pct !== null ? (int) $p->max_discount_pct : null,
+                    ])->values()->all()
                     : [],
                 'proposals' => \App\Models\AiRuleProposal::where('business_id', $biz)
                     ->when(
@@ -1616,6 +1633,31 @@ class SettingsController extends Controller
         }
 
         return back()->with('success', __('Negotiation settings saved'));
+    }
+
+    /** Bulk update per-product max_discount_pct (null = shop default, 0 = fixed price, 1..90 = custom %). */
+    public function updateProductDiscounts(Request $request): RedirectResponse
+    {
+        $biz = $this->shopBiz($request);
+        abort_if($biz <= 0, 403);
+
+        $data = $request->validate([
+            'items' => ['required', 'array', 'max:250'],
+            'items.*.product_id' => ['required', 'integer'],
+            'items.*.max_discount_pct' => ['nullable', 'integer', 'min:0', 'max:90'],
+        ]);
+
+        foreach ($data['items'] as $row) {
+            $pid = (int) $row['product_id'];
+            $pct = $row['max_discount_pct'] === '' || $row['max_discount_pct'] === null
+                ? null
+                : (int) $row['max_discount_pct'];
+            \App\Models\Product::where('business_id', $biz)
+                ->where('id', $pid)
+                ->update(['max_discount_pct' => $pct]);
+        }
+
+        return back()->with('success', __('Per-product negotiation discounts saved'));
     }
 
     public function updateAiBehavior(Request $request): RedirectResponse

@@ -148,8 +148,12 @@ class OrderService
             }
             // The New Order form has no district field (prototype layout): when
             // the caller did not supply one, read it out of the address text.
+            // Likewise preserve thana/upazila in `area` whenever present in address.
             if (empty($data['district'])) {
                 $data['district'] = self::deriveDistrict($data['customer_address'] ?? null);
+            }
+            if (empty($data['area'])) {
+                $data['area'] = self::deriveArea($data['customer_address'] ?? null);
             }
             $phone = PhoneNormalizer::normalize($data['customer_phone'] ?? '');
             $customer = $this->customerFor($businessId, $phone, [
@@ -1359,7 +1363,25 @@ class OrderService
             }
         }
 
-        return null;
+        // Fallback to Bangla & rural spelling district / known-thana inference
+        $parser = app(RuralAddressParser::class);
+        $bnDist = $parser->extractDistrict($address);
+
+        return $bnDist !== null ? ($parser->districtToEnglish($bnDist) ?? $bnDist) : null;
+    }
+
+    /**
+     * Extract thana/upazila (`area`) from a customer delivery address so orders
+     * never drop the customer's upazila/thana (e.g. মাধবদী, মঠবাড়িয়া, আকবরশাহ, কয়রা).
+     */
+    public static function deriveArea(?string $address): ?string
+    {
+        $address = trim((string) $address);
+        if ($address === '') {
+            return null;
+        }
+
+        return app(RuralAddressParser::class)->extractThana($address);
     }
 
     /**

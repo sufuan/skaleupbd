@@ -470,13 +470,21 @@ class CreateOrderDraftTool implements AiTool
             );
         }
 
+        $ruralParser = app(\App\Services\RuralAddressParser::class);
+        $parsedDistrictBn = $ruralParser->extractDistrict($address);
+        $parsedDistrict = $parsedDistrictBn !== null ? ($ruralParser->districtToEnglish($parsedDistrictBn) ?? $parsedDistrictBn) : OrderService::deriveDistrict($address);
+        $parsedArea = $ruralParser->extractThana($address);
+        $channelSource = ['facebook' => 'FB', 'whatsapp' => 'WA', 'instagram' => 'IG', 'tiktok' => 'TIKTOK'][strtolower((string) $conv->channel)] ?? ucfirst((string) ($conv->channel ?: 'Facebook'));
+
         // Step 7: Create ONE combined order via OrderService::create() (ONE delivery charge, ONE point!)
         try {
             $order = $this->orders->create($businessId, [
                 'customer_name' => $name,
                 'customer_phone' => $phone,
                 'customer_address' => $address,
-                'source' => ucfirst((string) ($conv->channel ?: 'Facebook')),
+                'district' => $parsedDistrict,
+                'area' => $parsedArea,
+                'source' => $channelSource,
                 'status' => 'Processing',
                 'payment_method' => $paymentMethod,
                 'discount' => $discount,

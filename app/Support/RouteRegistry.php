@@ -241,6 +241,7 @@ class RouteRegistry
         'settings.aiTalker' => ['platform', 'settings', 'edit'],
         'settings.aiTalker.test' => ['shop', 'settings', 'edit'],
         'settings.aiNegotiation' => ['shop', 'settings', 'edit'],
+        'settings.aiNegotiation.products' => ['shop', 'settings', 'edit'],
         'settings.aiBehavior' => ['shop', 'settings', 'edit'],
         'settings.aiTraining.rules.store' => ['shop', 'settings', 'edit'],
         'settings.aiTraining.rules.destroy' => ['shop', 'settings', 'edit'],

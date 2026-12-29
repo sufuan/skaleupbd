@@ -1175,51 +1175,240 @@ function ModelStatusCard({ ai }) {
 /* ── Tab 4: Price & Negotiation ── */
 function NegotiationPanel({ ai }) {
     const n = ai?.negotiation || { max: 15, step: 5, free_delivery_min: 1000 };
+    const products = Array.isArray(ai?.products) ? ai.products : [];
     const form = useForm({ max_discount: n.max, step: n.step, free_delivery_min: n.free_delivery_min });
-    const ladder = computeNegotiationLadder(600, form.data.max_discount, form.data.step);
+
+    // Dynamic Live Price Ladder state (user can type any price OR pick any product from their catalog)
+    const defaultSamplePrice = products.length > 0 && Number(products[0].effective_price) > 0
+        ? Math.round(Number(products[0].effective_price))
+        : 600;
+    const [selectedProdId, setSelectedProdId] = useState(products.length > 0 ? String(products[0].id) : '');
+    const [samplePrice, setSamplePrice] = useState(String(defaultSamplePrice));
+
+    const [prodSearch, setProdSearch] = useState('');
+    const [prodOverrides, setProdOverrides] = useState(() => {
+        const init = {};
+        products.forEach((p) => {
+            init[p.id] = p.max_discount_pct !== null && p.max_discount_pct !== undefined ? String(p.max_discount_pct) : '';
+        });
+        return init;
+    });
+    const prodForm = useForm({ items: [] });
+
+    const selectedProduct = products.find((p) => String(p.id) === String(selectedProdId)) || null;
+    const overrideForSelected = selectedProduct ? prodOverrides[selectedProduct.id] : '';
+    const effectiveMaxForPreview = overrideForSelected !== '' && overrideForSelected !== undefined
+        ? Math.max(0, Math.min(90, Number(overrideForSelected) || 0))
+        : Math.max(0, Math.min(90, Number(form.data.max_discount) || 0));
+
+    const numericSample = Math.max(1, Number(samplePrice) || 600);
+    const ladder = computeNegotiationLadder(numericSample, effectiveMaxForPreview, form.data.step);
+    const isFixedPricePreview = effectiveMaxForPreview <= 0;
+
+    const handlePickProduct = (val) => {
+        setSelectedProdId(val);
+        const p = products.find((x) => String(x.id) === String(val));
+        if (p && Number(p.effective_price) > 0) {
+            setSamplePrice(String(Math.round(Number(p.effective_price))));
+        }
+    };
+
+    const filteredProducts = useMemo(() => {
+        const q = prodSearch.trim().toLowerCase();
+        if (!q) return products;
+        return products.filter((p) => (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q));
+    }, [products, prodSearch]);
+
+    const saveProductDiscounts = (e) => {
+        e.preventDefault();
+        const items = products.map((p) => ({
+            product_id: p.id,
+            max_discount_pct: prodOverrides[p.id] === '' || prodOverrides[p.id] === undefined ? null : Number(prodOverrides[p.id]),
+        }));
+        prodForm.transform(() => ({ items }));
+        prodForm.post('/settings/ai-negotiation/products', { preserveScroll: true });
+    };
 
     return (
-        <form onSubmit={(e) => { e.preventDefault(); form.post('/settings/ai-negotiation', { preserveScroll: true }); }}>
-            <div className="card setx-card">
-                <h3>{t('Price & Negotiation')}</h3>
-                <div className="card-sub">{t('The AI lowers the price step by step and never goes below your floor price.')}</div>
-                <div className="setx-form2">
-                    <div className="frow">
-                        <label className="fl">{t('Maximum discount (%)')}</label>
-                        <input className="inp" type="number" min="0" max="90" value={form.data.max_discount} onChange={(e) => form.setData('max_discount', e.target.value)} />
+        <div className="space-y-4">
+            <form onSubmit={(e) => { e.preventDefault(); form.post('/settings/ai-negotiation', { preserveScroll: true }); }}>
+                <div className="card setx-card">
+                    <h3>{t('Price & Negotiation')}</h3>
+                    <div className="card-sub">{t('Default shop-wide bargaining rules. The AI lowers the price step by step and never goes below your floor price. You can also set custom discounts or Fixed Price (0%) per product below.')}</div>
+                    <div className="setx-form2">
+                        <div className="frow">
+                            <label className="fl">{t('Shop default maximum discount (%)')}</label>
+                            <input className="inp" type="number" min="0" max="90" value={form.data.max_discount} onChange={(e) => form.setData('max_discount', e.target.value)} />
+                        </div>
+                        <div className="frow">
+                            <label className="fl">{t('Discount per step (%)')}</label>
+                            <input className="inp" type="number" min="1" max="50" value={form.data.step} onChange={(e) => form.setData('step', e.target.value)} />
+                        </div>
                     </div>
-                    <div className="frow">
-                        <label className="fl">{t('Discount per step (%)')}</label>
-                        <input className="inp" type="number" min="1" max="50" value={form.data.step} onChange={(e) => form.setData('step', e.target.value)} />
-                    </div>
-                </div>
 
-                <div className="rule-card">
-                    <div className="b">{t('Live Price Ladder (example on ৳600 product)')}</div>
-                    <div className="setx-ladder-track">
-                        {ladder.rungs.map((x, i) => {
-                            const isLast = i === ladder.rungs.length - 1;
-                            const stepLabel = i === 0 ? t('Asking') : (isLast ? t('Locked floor') : `${t('Offer')} ${i}`);
-                            return (
-                                <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                    {i > 0 && <span className="mut">→</span>}
-                                    <span className={`setx-ladder-step ${isLast ? 'is-floor' : ''}`}>
-                                        <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase' }}>{stepLabel}</span>
-                                        <strong style={{ fontSize: 14.5 }}>৳{toLocaleDigits(x)}</strong>
-                                    </span>
+                    <div className="rule-card">
+                        <div className="setx-ai-card-head" style={{ marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
+                            <div>
+                                <div className="b">{t('Live Price Ladder Simulator')}</div>
+                                <div className="sm mut">
+                                    {selectedProduct
+                                        ? `${selectedProduct.name} — ${overrideForSelected !== '' ? `${t('Product override')}: ${toLocaleDigits(effectiveMaxForPreview)}%` : `${t('Shop default')}: ${toLocaleDigits(effectiveMaxForPreview)}%`}`
+                                        : `${t('Enter any product price to preview exact AI counter-offers')} (${toLocaleDigits(effectiveMaxForPreview)}% ${t('max')})`}
+                                </div>
+                            </div>
+                            <div className="flex" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                    <label className="sm mut" htmlFor="ladder-sample-price">{t('Price (৳)')}</label>
+                                    <input
+                                        id="ladder-sample-price"
+                                        className="inp"
+                                        type="number"
+                                        min="1"
+                                        max="9999999"
+                                        style={{ width: 112 }}
+                                        value={samplePrice}
+                                        onChange={(e) => {
+                                            setSamplePrice(e.target.value);
+                                            setSelectedProdId('');
+                                        }}
+                                    />
+                                </div>
+                                {products.length > 0 && (
+                                    <select
+                                        className="inp"
+                                        aria-label={t('Preview with shop product')}
+                                        style={{ maxWidth: 220 }}
+                                        value={selectedProdId}
+                                        onChange={(e) => handlePickProduct(e.target.value)}
+                                    >
+                                        <option value="">{t('Custom price')}</option>
+                                        {products.map((p) => (
+                                            <option key={p.id} value={String(p.id)}>
+                                                {p.name} (৳{toLocaleDigits(Math.round(Number(p.effective_price || p.price || 0)))})
+                                            </option>
+                                        ))}
+                                    </select>
+                                )}
+                            </div>
+                        </div>
+
+                        {isFixedPricePreview ? (
+                            <div className="setx-ladder-track">
+                                <span className="setx-ladder-step is-floor">
+                                    <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase' }}>{t('Fixed Price (0% — No discount)')}</span>
+                                    <strong style={{ fontSize: 14.5 }}>৳{toLocaleDigits(numericSample)}</strong>
                                 </span>
-                            );
-                        })}
+                            </div>
+                        ) : (
+                            <div className="setx-ladder-track">
+                                {ladder.rungs.map((x, i) => {
+                                    const isLast = i === ladder.rungs.length - 1;
+                                    const stepLabel = i === 0 ? t('Asking') : (isLast ? t('Locked floor') : `${t('Offer')} ${i}`);
+                                    return (
+                                        <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                            {i > 0 && <span className="mut">→</span>}
+                                            <span className={`setx-ladder-step ${isLast ? 'is-floor' : ''}`}>
+                                                <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase' }}>{stepLabel}</span>
+                                                <strong style={{ fontSize: 14.5 }}>৳{toLocaleDigits(x)}</strong>
+                                            </span>
+                                        </span>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
-                </div>
 
-                <div className="frow mt12">
-                    <label className="fl">{t('Free delivery threshold (minimum order ৳)')}</label>
-                    <input className="inp" type="number" min="0" style={{ maxWidth: 260 }} value={form.data.free_delivery_min} onChange={(e) => form.setData('free_delivery_min', e.target.value)} />
+                    <div className="frow mt12">
+                        <label className="fl">{t('Free delivery threshold (minimum order ৳)')}</label>
+                        <input className="inp" type="number" min="0" style={{ maxWidth: 260 }} value={form.data.free_delivery_min} onChange={(e) => form.setData('free_delivery_min', e.target.value)} />
+                    </div>
+                    <SaveBar processing={form.processing} saved={form.recentlySuccessful} />
                 </div>
-                <SaveBar processing={form.processing} saved={form.recentlySuccessful} />
-            </div>
-        </form>
+            </form>
+
+            {products.length > 0 && (
+                <form onSubmit={saveProductDiscounts}>
+                    <div className="card setx-card">
+                        <div className="setx-ai-card-head" style={{ gap: 10, flexWrap: 'wrap' }}>
+                            <div>
+                                <h3>{t('Per-Product Discount Overrides')}</h3>
+                                <div className="card-sub">{t('Different products can have different limits. Leave blank to use your shop default, enter 0 for Fixed Price (no discount), or enter a custom max % for that product.')}</div>
+                            </div>
+                            {products.length > 5 && (
+                                <div className="flex" style={{ alignItems: 'center', gap: 6 }}>
+                                    <Search size={14} className="mut" />
+                                    <input
+                                        className="inp"
+                                        style={{ width: 200 }}
+                                        placeholder={t('Filter products...')}
+                                        value={prodSearch}
+                                        onChange={(e) => setProdSearch(e.target.value)}
+                                    />
+                                </div>
+                            )}
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
+                            {filteredProducts.map((p) => {
+                                const rawVal = prodOverrides[p.id] ?? '';
+                                const isDefault = rawVal === '';
+                                const isFixed = !isDefault && Number(rawVal) === 0;
+                                const effPct = isDefault ? Math.max(0, Number(form.data.max_discount) || 0) : Math.max(0, Math.min(90, Number(rawVal) || 0));
+                                const pPrice = Math.max(0, Number(p.effective_price || p.price || 0));
+                                const pFloor = Math.ceil(pPrice * (1 - effPct / 100));
+                                const modeVal = isDefault ? 'default' : (isFixed ? 'fixed' : 'custom');
+
+                                return (
+                                    <div
+                                        key={p.id}
+                                        className="setx-ai-channel-row"
+                                        style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
+                                    >
+                                        <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                                            <div className="b" style={{ fontSize: 13.5 }}>{p.name}</div>
+                                            <div className="sm mut">
+                                                {p.sku ? `${p.sku} · ` : ''}
+                                                {t('Price')}: ৳{toLocaleDigits(Math.round(pPrice))} · {isFixed ? t('Fixed Price (No discount)') : `${t('Floor')}: ৳${toLocaleDigits(pFloor)} (${toLocaleDigits(effPct)}%)`}
+                                            </div>
+                                        </div>
+                                        <div className="flex" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                            <select
+                                                className="inp"
+                                                style={{ width: 155 }}
+                                                value={modeVal}
+                                                onChange={(e) => {
+                                                    const v = e.target.value;
+                                                    setProdOverrides((prev) => ({
+                                                        ...prev,
+                                                        [p.id]: v === 'default' ? '' : (v === 'fixed' ? '0' : String(form.data.max_discount || 10)),
+                                                    }));
+                                                }}
+                                            >
+                                                <option value="default">{t('Shop default')} ({toLocaleDigits(Number(form.data.max_discount) || 0)}%)</option>
+                                                <option value="fixed">{t('Fixed Price (0%)')}</option>
+                                                <option value="custom">{t('Custom %')}</option>
+                                            </select>
+                                            <input
+                                                className="inp"
+                                                type="number"
+                                                min="0"
+                                                max="90"
+                                                style={{ width: 84 }}
+                                                placeholder={t('Default')}
+                                                value={rawVal}
+                                                onChange={(e) => setProdOverrides((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                                            />
+                                            <span className="sm mut">%</span>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        <SaveBar processing={prodForm.processing} saved={prodForm.recentlySuccessful} label="Save Product Discounts" />
+                    </div>
+                </form>
+            )}
+        </div>
     );
 }
 
