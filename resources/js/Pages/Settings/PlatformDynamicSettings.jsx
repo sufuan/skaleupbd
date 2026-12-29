@@ -1,4 +1,5 @@
 import { Link, useForm, usePage } from '@inertiajs/react';
+import PasswordInput from '@/Components/PasswordInput';
 import { useEffect, useMemo, useState } from 'react';
 import {
     AlertTriangle,
@@ -777,9 +778,8 @@ export function PlatformServicesSettings({ platformDynamic }) {
                     </div>
                     <div className="frow">
                         <label className="fl">{t('Platform SMS API key')}</label>
-                        <input
+                        <PasswordInput
                             className="inp"
-                            type="password"
                             autoComplete="new-password"
                             value={smsForm.data.api_key}
                             onChange={(e) => smsForm.setData('api_key', e.target.value)}

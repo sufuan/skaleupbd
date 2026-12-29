@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { t } from '@/lib/i18n';
 import { confirmDialog } from '@/lib/confirm';
+import PasswordInput from '@/Components/PasswordInput';
 
 const ACTION_LABELS = { view: 'View', edit: 'Create & Edit', delete: 'Delete', export: 'Export' };
 
@@ -264,9 +265,8 @@ function StaffRow({ person, roles, moduleLabels }) {
                                 {!person.is_owner && (
                                     <div className="frow full" style={{ marginBottom: 0 }}>
                                         <label className="fl">{t('Reset Password (optional)')}</label>
-                                        <input
+                                        <PasswordInput
                                             className="inp"
-                                            type="password"
                                             autoComplete="new-password"
                                             value={form.data.password}
                                             onChange={(e) => form.setData('password', e.target.value)}
@@ -435,9 +435,8 @@ export default function StaffRoles({ data }) {
                                 </div>
                                 <div className="frow" style={{ marginBottom: 0 }}>
                                     <label className="fl">{t('Password')}</label>
-                                    <input
+                                    <PasswordInput
                                         className="inp"
-                                        type="password"
                                         autoComplete="new-password"
                                         placeholder={t('Minimum 8 characters')}
                                         value={newStaff.data.password}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeft, CheckCircle2, FlaskConical, KeyRound, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, FlaskConical, KeyRound, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
 import '@/../css/finance-ui.css';
 import { Alert, AlertDescription } from '@/Components/shadcn/alert';
 import { Button } from '@/Components/shadcn/button';
@@ -23,6 +23,7 @@ export default function PaySimulation({ claim = {}, shopName = '' }) {
     const [step, setStep] = useState('number'); // number | otp | pin | processing
     const [wallet, setWallet] = useState('');
     const [otp, setOtp] = useState('');
+    const [showPin, setShowPin] = useState(false);
     const [pin, setPin] = useState('');
     const [error, setError] = useState('');
 
@@ -212,19 +213,29 @@ export default function PaySimulation({ claim = {}, shopName = '' }) {
                                         <KeyRound className="h-4 w-4 text-primary" />
                                         <span>{t('Your bKash PIN')}</span>
                                     </Label>
-                                    <Input
-                                        id="psim-pin"
-                                        className="text-center tracking-[0.35em] font-mono text-base"
-                                        type="password"
-                                        value={pin}
-                                        onChange={(e) => {
-                                            setPin(e.target.value.replace(/\D/g, '').slice(0, 5));
-                                            setError('');
-                                        }}
-                                        placeholder="*****"
-                                        inputMode="numeric"
-                                        autoFocus
-                                    />
+                                    <div className="relative">
+                                        <Input
+                                            id="psim-pin"
+                                            className="text-center tracking-[0.35em] font-mono text-base pr-10"
+                                            type={showPin ? 'text' : 'password'}
+                                            value={pin}
+                                            onChange={(e) => {
+                                                setPin(e.target.value.replace(/\D/g, '').slice(0, 5));
+                                                setError('');
+                                            }}
+                                            placeholder="*****"
+                                            inputMode="numeric"
+                                            autoFocus
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPin((v) => !v)}
+                                            aria-label={showPin ? t('Hide password') : t('Show password')}
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded text-slate-500 hover:text-slate-800"
+                                        >
+                                            {showPin ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                                        </button>
+                                    </div>
                                 </div>
                                 <p className="text-xs text-muted-foreground">{t('Simulation: enter any 4 or 5 digits.')}</p>
                                 <div className="grid grid-cols-2 gap-2.5">

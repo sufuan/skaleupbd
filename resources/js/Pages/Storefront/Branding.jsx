@@ -3,6 +3,7 @@ import { Head, useForm } from '@inertiajs/react';
 import { Image as ImageIcon, Palette, Radio, Save, Upload, X } from 'lucide-react';
 import AppLayout from '@/Layouts/AppLayout';
 import { PageHeader } from '@/Components/UI/DesignSystem';
+import PasswordInput from '@/Components/PasswordInput';
 import { t } from '@/lib/i18n';
 
 export default function Branding({ sf = {}, branding = {}, charges = {}, imageUsageMb = 0, imageQuotaMb = 100 }) {
@@ -206,9 +207,8 @@ export default function Branding({ sf = {}, branding = {}, charges = {}, imageUs
                                     <span className="sf-badge sf-badge-ok">{t('Saved')}</span>
                                 )}
                             </div>
-                            <input
+                            <PasswordInput
                                 className="sn-input sn-mono"
-                                type="password"
                                 autoComplete="new-password"
                                 value={form.data.capi_token}
                                 onChange={(e) => form.setData('capi_token', e.target.value)}

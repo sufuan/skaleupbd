@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { router, useForm } from '@inertiajs/react';
 import { Activity, AlertTriangle, Bot, CheckCircle2, Cpu, KeyRound, Play, ShieldCheck, Sliders, Users } from 'lucide-react';
 import { t } from '@/lib/i18n';
+import PasswordInput from '@/Components/PasswordInput';
 import { toLocaleDigits } from '@/lib/money';
 
 /**
@@ -340,9 +341,8 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                         <label className="fl">
                             {t('Gemini API Key')} {ai.gemini_key_set ? <span className="pill green" style={{ marginLeft: 6 }}>{ai.gemini_key_masked} ({ai.gemini_key_source})</span> : <span className="pill amber" style={{ marginLeft: 6 }}>{t('Not set')}</span>}
                         </label>
-                        <input
+                        <PasswordInput
                             className="inp"
-                            type="password"
                             autoComplete="new-password"
                             value={form.data.gemini_api_key}
                             onChange={(e) => form.setData('gemini_api_key', e.target.value)}
@@ -353,9 +353,8 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                         <label className="fl">
                             {t('Claude API Key (Optional)')} {ai.claude_key_set ? <span className="pill green" style={{ marginLeft: 6 }}>{ai.claude_key_masked}</span> : null}
                         </label>
-                        <input
+                        <PasswordInput
                             className="inp"
-                            type="password"
                             autoComplete="new-password"
                             value={form.data.claude_api_key}
                             onChange={(e) => form.setData('claude_api_key', e.target.value)}

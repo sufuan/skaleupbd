@@ -1,4 +1,5 @@
 import { Head, router, usePage } from '@inertiajs/react';
+import PasswordInput from '@/Components/PasswordInput';
 import {
     AlertTriangle,
     ArrowLeft,
@@ -713,10 +714,9 @@ export default function Setup({
                                                 </div>
                                                 <div className="sf-field">
                                                     <label className="sf-lbl" htmlFor="setup-woo-cs">{t('Consumer Secret')}</label>
-                                                    <input
+                                                    <PasswordInput
                                                         id="setup-woo-cs"
                                                         className="sn-input"
-                                                        type="password"
                                                         placeholder="cs_..."
                                                         value={wooCs}
                                                         onChange={(e) => setWooCs(e.target.value)}

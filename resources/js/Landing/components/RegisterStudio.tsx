@@ -6,6 +6,8 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Eye,
+  EyeOff,
   Globe,
   Lock,
   PhoneCall,
@@ -105,6 +107,8 @@ export function RegisterStudio({
   });
 
   const [processing, setProcessing] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const wasOpenRef = useRef(false);
 
   // Sync pack, slider estimate, payment method & shop name when studio transitions from closed to open
@@ -742,17 +746,28 @@ export function RegisterStudio({
                   <label htmlFor="reg-password" className="block text-[12.5px] font-semibold text-[#1C0823]">
                     Password
                   </label>
-                  <input
-                    id="reg-password"
-                    type="password"
-                    value={form.password}
-                    onChange={(e) => {
-                      setForm((p) => ({ ...p, password: e.target.value }));
-                      if (errors.password) setErrors((er) => ({ ...er, password: undefined }));
-                    }}
-                    placeholder={locale === 'bn' ? 'কমপক্ষে ৮ অক্ষর' : 'At least 8 characters'}
-                    className={fieldInputClass(errors.password)}
-                  />
+                  <div className="relative">
+                    <input
+                      id="reg-password"
+                      type={showPassword ? 'text' : 'password'}
+                      value={form.password}
+                      onChange={(e) => {
+                        setForm((p) => ({ ...p, password: e.target.value }));
+                        if (errors.password) setErrors((er) => ({ ...er, password: undefined }));
+                      }}
+                      placeholder={locale === 'bn' ? 'কমপক্ষে ৮ অক্ষর' : 'At least 8 characters'}
+                      className={`${fieldInputClass(errors.password)} pr-11`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? (locale === 'bn' ? 'পাসওয়ার্ড লুকান' : 'Hide password') : (locale === 'bn' ? 'পাসওয়ার্ড দেখুন' : 'Show password')}
+                      title={showPassword ? (locale === 'bn' ? 'পাসওয়ার্ড লুকান' : 'Hide password') : (locale === 'bn' ? 'পাসওয়ার্ড দেখুন' : 'Show password')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-md text-[#5B4566] hover:text-[#1C0823] transition-colors"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                    </button>
+                  </div>
                   {errors.password && (
                     <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">{errorText('password')}</p>
                   )}
@@ -761,17 +776,28 @@ export function RegisterStudio({
                   <label htmlFor="reg-password-confirm" className="block text-[12.5px] font-semibold text-[#1C0823]">
                     {locale === 'bn' ? 'Password আবার লিখুন' : 'Confirm password'}
                   </label>
-                  <input
-                    id="reg-password-confirm"
-                    type="password"
-                    value={form.passwordConfirmation}
-                    onChange={(e) => {
-                      setForm((p) => ({ ...p, passwordConfirmation: e.target.value }));
-                      if (errors.passwordConfirmation) setErrors((er) => ({ ...er, passwordConfirmation: undefined }));
-                    }}
-                    placeholder={locale === 'bn' ? 'কমপক্ষে ৮ অক্ষর' : 'At least 8 characters'}
-                    className={fieldInputClass(errors.passwordConfirmation)}
-                  />
+                  <div className="relative">
+                    <input
+                      id="reg-password-confirm"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      value={form.passwordConfirmation}
+                      onChange={(e) => {
+                        setForm((p) => ({ ...p, passwordConfirmation: e.target.value }));
+                        if (errors.passwordConfirmation) setErrors((er) => ({ ...er, passwordConfirmation: undefined }));
+                      }}
+                      placeholder={locale === 'bn' ? 'কমপক্ষে ৮ অক্ষর' : 'At least 8 characters'}
+                      className={`${fieldInputClass(errors.passwordConfirmation)} pr-11`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((v) => !v)}
+                      aria-label={showConfirmPassword ? (locale === 'bn' ? 'পাসওয়ার্ড লুকান' : 'Hide password') : (locale === 'bn' ? 'পাসওয়ার্ড দেখুন' : 'Show password')}
+                      title={showConfirmPassword ? (locale === 'bn' ? 'পাসওয়ার্ড লুকান' : 'Hide password') : (locale === 'bn' ? 'পাসওয়ার্ড দেখুন' : 'Show password')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-md text-[#5B4566] hover:text-[#1C0823] transition-colors"
+                    >
+                      {showConfirmPassword ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+                    </button>
+                  </div>
                   {errors.passwordConfirmation && (
                     <p role="alert" className="mt-1.5 font-sans text-[12.5px] font-medium leading-relaxed text-red-600">{errorText('passwordConfirmation')}</p>
                   )}

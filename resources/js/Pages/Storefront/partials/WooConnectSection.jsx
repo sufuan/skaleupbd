@@ -1,3 +1,4 @@
+import PasswordInput from '@/Components/PasswordInput';
 import {
     AlertTriangle,
     ArrowRight,
@@ -430,10 +431,9 @@ export default function WooConnectSection({ t, onHistoryImported }) {
                                     </div>
                                     <div className="sf-field">
                                         <label className="sf-lbl" htmlFor="woo-cs">{t('Consumer secret')}</label>
-                                        <input
+                                        <PasswordInput
                                             id="woo-cs"
                                             className="sn-input"
-                                            type="password"
                                             dir="ltr"
                                             placeholder="cs_..."
                                             value={form.consumer_secret}

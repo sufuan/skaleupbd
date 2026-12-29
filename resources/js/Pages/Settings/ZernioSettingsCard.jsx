@@ -1,4 +1,5 @@
 import { router, useForm } from '@inertiajs/react';
+import PasswordInput from '@/Components/PasswordInput';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     AlertTriangle,
@@ -726,10 +727,9 @@ export default function ZernioSettingsCard({ zernio = null, highlighted = false 
                 <div className="sx-grid-3">
                     <div className="frow" style={{ marginBottom: 0 }}>
                         <label className="fl">{t('Zernio API Key')} {badge(zernio.api_key_set, zernio.api_key_last4)}</label>
-                        <input
+                        <PasswordInput
                             ref={apiKeyInputRef}
                             className="inp"
-                            type="password"
                             autoComplete="new-password"
                             value={keys.data.api_key}
                             onChange={(e) => keys.setData('api_key', e.target.value)}
@@ -750,9 +750,8 @@ export default function ZernioSettingsCard({ zernio = null, highlighted = false 
                     </div>
                     <div className="frow" style={{ marginBottom: 0 }}>
                         <label className="fl">{t('Webhook Secret')} {badge(zernio.webhook_secret_set, zernio.webhook_secret_last4)}</label>
-                        <input
+                        <PasswordInput
                             className="inp"
-                            type="password"
                             autoComplete="new-password"
                             value={keys.data.webhook_secret}
                             onChange={(e) => keys.setData('webhook_secret', e.target.value)}

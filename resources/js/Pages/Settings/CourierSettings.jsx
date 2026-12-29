@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { Button, Card, EmptyState } from '@/Components/UI/DesignSystem';
+import PasswordInput from '@/Components/PasswordInput';
 import { CourierChip } from '@/Components/Delivery/CourierBadge';
 import { fmt } from '@/Pages/Orders/ui';
 import {
@@ -212,15 +213,23 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
                                     checked={!!creds[key]}
                                     onChange={(e) => setCreds({ ...creds, [key]: e.target.checked })}
                                 />
-                            ) : (
-                                <input
+                            ) : kind === 'secret' ? (
+                                <PasswordInput
                                     className="sn-input"
-                                    type={kind === 'secret' ? 'password' : 'text'}
                                     autoComplete="new-password"
                                     value={creds[key] ?? ''}
                                     placeholder={method?.credentials?.[key]?.set
-                                        ? (kind === 'secret' ? `•••••••• ${t('Saved')} — ${t('leave blank to keep')}` : t(placeholder || ''))
+                                        ? `•••••••• ${t('Saved')} — ${t('leave blank to keep')}`
                                         : t(placeholder || '')}
+                                    onChange={(e) => setCreds({ ...creds, [key]: e.target.value })}
+                                />
+                            ) : (
+                                <input
+                                    className="sn-input"
+                                    type="text"
+                                    autoComplete="new-password"
+                                    value={creds[key] ?? ''}
+                                    placeholder={t(placeholder || '')}
                                     onChange={(e) => setCreds({ ...creds, [key]: e.target.value })}
                                 />
                             )}

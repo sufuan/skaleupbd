@@ -1,4 +1,5 @@
 import CourierSettings from './CourierSettings';
+import PasswordInput from '@/Components/PasswordInput';
 import FacebookChannelCard from './FacebookChannelCard';
 import ZernioMessengerCard from './ZernioMessengerCard';
 import WhatsAppConnectCard from '../../Components/WhatsAppConnectCard';
@@ -1484,14 +1485,22 @@ function SellerChannelCard({ channel, title, intro, conn, fields, readOnly }) {
                 {fields.map((f) => (
                     <div className="frow" key={f.key}>
                         <label className="fl">{t(f.label)}</label>
-                        <input
-                            className="inp"
-                            type={f.password ? 'password' : 'text'}
-                            autoComplete={f.password ? 'new-password' : undefined}
-                            value={form.data[f.key]}
-                            onChange={(e) => form.setData(f.key, e.target.value)}
-                            placeholder={f.password ? (conn?.token_set ? t('Saved - leave blank to keep it') : '') : undefined}
-                        />
+                        {f.password ? (
+                            <PasswordInput
+                                className="inp"
+                                autoComplete="new-password"
+                                value={form.data[f.key]}
+                                onChange={(e) => form.setData(f.key, e.target.value)}
+                                placeholder={conn?.token_set ? t('Saved - leave blank to keep it') : ''}
+                            />
+                        ) : (
+                            <input
+                                className="inp"
+                                type="text"
+                                value={form.data[f.key]}
+                                onChange={(e) => form.setData(f.key, e.target.value)}
+                            />
+                        )}
                         {form.errors[f.key] && <div className="sm" style={{ color: 'var(--bad)', marginTop: 6 }}>{form.errors[f.key]}</div>}
                     </div>
                 ))}

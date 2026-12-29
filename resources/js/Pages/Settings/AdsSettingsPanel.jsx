@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, router, useForm } from '@inertiajs/react';
 import { t } from '@/lib/i18n';
+import PasswordInput from '@/Components/PasswordInput';
 import { confirmDialog } from '@/lib/confirm';
 import { toLocaleDigits } from '@/lib/money';
 import { maskTokenDisplay, validateMetaConnect, validatePlatformConnect } from '@/lib/step13Modules';
@@ -307,8 +308,7 @@ function MetaAdAccountCard({ meta }) {
                     )}
                     <label className="adsx-fld">
                         {t('Access token')}
-                        <input
-                            type="password"
+                        <PasswordInput
                             autoComplete="new-password"
                             value={form.data.token}
                             onChange={(e) => { form.setData('token', e.target.value); setFoundAccounts(null); }}

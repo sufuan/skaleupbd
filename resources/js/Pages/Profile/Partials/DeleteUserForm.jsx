@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
 import { t } from '@/lib/i18n';
+import PasswordInput from '@/Components/PasswordInput';
 
 export default function DeleteUserForm() {
     const [confirmingUserDeletion, setConfirmingUserDeletion] = useState(false);
@@ -87,9 +88,8 @@ export default function DeleteUserForm() {
 
                         <div className="prof-field">
                             <label htmlFor="delete_account_password">{t('Password')}</label>
-                            <input
+                            <PasswordInput
                                 id="delete_account_password"
-                                type="password"
                                 name="password"
                                 ref={passwordInput}
                                 className="inp"

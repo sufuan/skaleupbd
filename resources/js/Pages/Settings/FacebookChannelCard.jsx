@@ -4,6 +4,7 @@ import { confirmDialog } from '@/lib/confirm';
 import { Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 import { ExternalLink } from 'lucide-react';
+import PasswordInput from '@/Components/PasswordInput';
 
 /**
  * Facebook Page connect, token-only (the same shape as the Ads account
@@ -156,7 +157,7 @@ export default function FacebookChannelCard({ conn, webhook, readOnly = false })
             <div className="frow"><label className="fl">{t('App ID')}</label><input className="inp" value={appId} onChange={(e) => setAppId(e.target.value)} placeholder={t('Optional')} /></div>
             <div className="frow">
                 <label className="fl">{t('App Secret')}</label>
-                <input className="inp" type="password" autoComplete="new-password" value={appSecret} onChange={(e) => setAppSecret(e.target.value)}
+                <PasswordInput className="inp" autoComplete="new-password" value={appSecret} onChange={(e) => setAppSecret(e.target.value)}
                     placeholder={conn?.app_secret_set ? t('Saved - leave blank to keep it') : t('Optional')} />
             </div>
             {conn?.app_secret_set ? <div className="sm mut">{t('App Secret saved')}{conn.app_secret_last4 ? ` (••••${conn.app_secret_last4})` : ''}</div> : null}
@@ -167,7 +168,7 @@ export default function FacebookChannelCard({ conn, webhook, readOnly = false })
         <>
             <div className="frow">
                 <label className="fl">{t('Page Access Token')}</label>
-                <input className="inp" type="password" autoComplete="new-password" value={token} placeholder="EAAB..."
+                <PasswordInput className="inp" autoComplete="new-password" value={token} placeholder="EAAB..."
                     onChange={(e) => { setToken(e.target.value); setFound(null); setPicked(null); setErr(''); }} />
             </div>
             {err ? <div className="sm" style={{ color: 'var(--bad)', marginBottom: 8 }}>{err}</div> : null}

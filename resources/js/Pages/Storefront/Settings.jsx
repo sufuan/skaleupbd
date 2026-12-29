@@ -1,4 +1,5 @@
 import { Head, router, useForm } from '@inertiajs/react';
+import PasswordInput from '@/Components/PasswordInput';
 import {
     Activity,
     AlertTriangle,
@@ -537,9 +538,8 @@ export default function Settings({
                                         </span>
                                     )}
                                 </label>
-                                <input
+                                <PasswordInput
                                     id="sf-capi"
-                                    type="password"
                                     className="sn-input"
                                     dir="ltr"
                                     value={trackingForm.data.capi_token}

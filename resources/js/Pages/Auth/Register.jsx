@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { AlertTriangle, Check, Clock, Copy, Smartphone, Wallet } from 'lucide-react';
 import GuestLayout from '@/Layouts/GuestLayout';
+import PasswordInput from '@/Components/PasswordInput';
 import { resolveAuthEdgeState } from '@/lib/finalStepModules';
 import { t } from '@/lib/i18n';
 import { tk, toLocaleDigits } from '@/lib/money';
@@ -329,12 +330,12 @@ export default function Register({
                                 <div className="sn-auth-2col">
                                     <div className="sn-auth-field">
                                         <label className="sn-auth-lbl" htmlFor="password">{t('Password')}</label>
-                                        <input id="password" type="password" name="password" value={data.password} className={`sn-auth-inp${errors.password ? ' !border-red-500' : ''}`} autoComplete="new-password" onChange={(e) => setData('password', e.target.value)} required />
+                                        <PasswordInput id="password" name="password" value={data.password} className={`sn-auth-inp${errors.password ? ' !border-red-500' : ''}`} autoComplete="new-password" onChange={(e) => setData('password', e.target.value)} required />
                                         {errors.password && <div className="sn-auth-err !text-red-600">{errors.password}</div>}
                                     </div>
                                     <div className="sn-auth-field">
                                         <label className="sn-auth-lbl" htmlFor="password_confirmation">{t('Confirm password')}</label>
-                                        <input id="password_confirmation" type="password" name="password_confirmation" value={data.password_confirmation} className={`sn-auth-inp${errors.password_confirmation ? ' !border-red-500' : ''}`} autoComplete="new-password" onChange={(e) => setData('password_confirmation', e.target.value)} required />
+                                        <PasswordInput id="password_confirmation" name="password_confirmation" value={data.password_confirmation} className={`sn-auth-inp${errors.password_confirmation ? ' !border-red-500' : ''}`} autoComplete="new-password" onChange={(e) => setData('password_confirmation', e.target.value)} required />
                                         {errors.password_confirmation && <div className="sn-auth-err !text-red-600">{errors.password_confirmation}</div>}
                                     </div>
                                 </div>
