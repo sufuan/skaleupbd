@@ -339,7 +339,7 @@ export default function Show({
     const canSendCourier =
         (order.status === 'Ready to Ship' || order.status === 'Processing') && !order.archived && !courierState.booked;
     const rules = getOrderActionRules(order);
-    const isWoo = order.source === 'WooCommerce' || Boolean(order.woo_status_label);
+    const isWoo = Boolean(order.is_woo || order.woo_order_id || order.source === 'WooCommerce' || order.woo_status_label);
     const waUrl = formatWaUrl(order.phone);
     const fullAddressText = [order.address, order.area && !String(order.address || '').includes(order.area) ? order.area : '', order.district && !String(order.address || '').includes(order.district) ? order.district : '']
         .filter(Boolean)
@@ -561,9 +561,16 @@ export default function Show({
                             <CopyButton value={order.invoice} label={t('Copy invoice')} />
                         </div>
                         {isWoo && (
-                            <span className="ord-woo-badge">
+                            <span className="ord-woo-badge" data-testid="order-woo-badge">
                                 <ShoppingBag size={10} aria-hidden="true" />
-                                <span>WooCommerce{order.woo_status_label ? ` · ${order.woo_status_label}` : ''}</span>
+                                <span>
+                                    WooCommerce{order.woo_status_label ? ` · ${order.woo_status_label}` : ''}
+                                </span>
+                            </span>
+                        )}
+                        {order.woo_order_id && (
+                            <span className="osh-pill is-meta sn-mono" data-testid="order-woo-id">
+                                Woo #{order.woo_order_id}
                             </span>
                         )}
                         {order.archived && <span className="osh-pill is-status-amber">{t('Archived')}</span>}

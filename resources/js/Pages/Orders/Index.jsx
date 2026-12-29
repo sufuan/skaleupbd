@@ -323,7 +323,7 @@ export default function Index({
 
     const renderStatusCell = (o) => {
         const courierState = getSendCourierState(o);
-        const isWoo = o.source === 'WooCommerce' || Boolean(o.woo_status_label);
+        const isWoo = Boolean(o.is_woo || o.woo_order_id || o.source === 'WooCommerce' || o.woo_status_label);
         return (
             <div className="ord-status-stack">
                 <div className="ord-status-top">
@@ -792,7 +792,7 @@ export default function Index({
                                                         />
                                                     </td>
 
-                                                    {/* 2. Created At (Invoice + copy + timestamp) */}
+                                                    {/* 2. Created At (Invoice + copy + Woo #ID + timestamp) */}
                                                     <td>
                                                         <div className="ord-inv-cell">
                                                             <div className="ord-inv-row">
@@ -801,6 +801,11 @@ export default function Index({
                                                                 </Link>
                                                                 <CopyButton value={o.invoice} label={t('Copy invoice')} />
                                                             </div>
+                                                            {o.woo_order_id && (
+                                                                <span className="ord-date-line sn-mono" style={{ color: 'var(--sn-acc, #6d28d9)', fontWeight: 600 }} data-testid={`woo-order-id-${o.id}`}>
+                                                                    Woo #{o.woo_order_id}
+                                                                </span>
+                                                            )}
                                                             <span className="ord-date-line sn-num">
                                                                 {toLocaleDigits(o.created || '')}
                                                                 {o.created_time ? ` · ${toLocaleDigits(o.created_time)}` : ''}
@@ -890,6 +895,11 @@ export default function Index({
                                                             </Link>
                                                             <CopyButton value={o.invoice} label={t('Copy invoice')} />
                                                         </div>
+                                                        {o.woo_order_id && (
+                                                            <span className="ord-date-line sn-mono" style={{ color: 'var(--sn-acc, #6d28d9)', fontWeight: 600 }}>
+                                                                Woo #{o.woo_order_id}
+                                                            </span>
+                                                        )}
                                                         <span className="ord-date-line sn-num">
                                                             {toLocaleDigits(o.created || '')}
                                                             {o.created_time ? ` · ${toLocaleDigits(o.created_time)}` : ''}

@@ -113,7 +113,7 @@ class OrderController extends Controller
             })->all();
     }
 
-    private function row(Order $o, ?array $liveFraud = null, ?array $sourceLabels = null, ?array $fraudCounts = null, ?array $callState = null, ?string $noteText = null, ?string $wooRawStatus = null): array
+    private function row(Order $o, ?array $liveFraud = null, ?array $sourceLabels = null, ?array $fraudCounts = null, ?array $callState = null, ?string $noteText = null, ?string $wooRawStatus = null, ?string $wooOrderId = null): array
     {
         $fraud = $liveFraud ?? ['rate' => $o->fraud_rate, 'verdict' => $o->fraud_verdict, 'note' => $o->fraud_note];
         // The Success cell prints "delivered / orders" for the phone — the
@@ -165,9 +165,12 @@ class OrderController extends Controller
             'source' => $o->source,
             'source_label' => $sourceLabel,
             'status' => $o->status,
-            // WooCommerce origin mark (owner 2026-12-17, universal):
-            // small "WooCommerce · Call Confirmed" beside our status
-            // when the store's raw status differs from ours.
+            // WooCommerce origin identity + status mark: external_orders row
+            // is the canonical source of truth for whether an order came from
+            // WooCommerce (even when source is 'WEB' and raw status matches our
+            // status, e.g. cancelled -> Cancelled or pending -> Pending).
+            'is_woo' => $wooOrderId !== null && trim($wooOrderId) !== '',
+            'woo_order_id' => ($wooOrderId !== null && trim($wooOrderId) !== '') ? trim($wooOrderId) : null,
             'woo_status' => ($badge = \App\Services\Integrations\WooStatusMappingService::originBadge($wooRawStatus, $o->status)) ? $badge['slug'] : null,
             'woo_status_label' => $badge['label'] ?? null,
             // The list's Status/Courier columns: where the order stands
@@ -270,11 +273,13 @@ class OrderController extends Controller
             }
         }
         $sourceLabels = OrderSource::where('business_id', $biz)->pluck('label', 'code')->all();
-        // Raw WooCommerce status per order on this page (origin mark
-        // beside our status) - one grouped query, Woo orders only.
-        $wooRawStatuses = \Illuminate\Support\Facades\DB::table('external_orders')
+        // Raw WooCommerce external order ID + status per order on this page
+        // (one grouped query, Woo orders only). Presence of an external_orders
+        // row identifies a Woo order regardless of source ('WEB') or status.
+        $wooExternalRows = \Illuminate\Support\Facades\DB::table('external_orders')
             ->whereIn('order_id', collect($page->items())->pluck('id')->all())
-            ->pluck('last_seen_status', 'order_id');
+            ->get(['order_id', 'external_order_id', 'last_seen_status'])
+            ->keyBy('order_id');
 
         // Call Center: per-order PBX call state for the PBX Calls cell,
         // plus each order's newest staff note for the Note column - one
@@ -290,8 +295,18 @@ class OrderController extends Controller
         // Processing rows carry their suggested courier and the page
         // carries the shop's courier list.
         $activeMethods = \App\Models\CourierMethod::activeFor($biz);
-        $rows = collect($page->items())->map(function ($o) use ($sourceLabels, $fraudCounts, $callStates, $noteTexts, $activeMethods, $wooRawStatuses) {
-            $row = $this->row($o, null, $sourceLabels, $fraudCounts[$o->customer_phone] ?? ['orders' => 0, 'delivered' => 0], $callStates[$o->id] ?? null, $noteTexts[$o->id] ?? null, $wooRawStatuses[$o->id] ?? null);
+        $rows = collect($page->items())->map(function ($o) use ($sourceLabels, $fraudCounts, $callStates, $noteTexts, $activeMethods, $wooExternalRows) {
+            $wooExt = $wooExternalRows->get($o->id);
+            $row = $this->row(
+                $o,
+                null,
+                $sourceLabels,
+                $fraudCounts[$o->customer_phone] ?? ['orders' => 0, 'delivered' => 0],
+                $callStates[$o->id] ?? null,
+                $noteTexts[$o->id] ?? null,
+                $wooExt?->last_seen_status !== null ? (string) $wooExt->last_seen_status : null,
+                $wooExt?->external_order_id !== null ? (string) $wooExt->external_order_id : null,
+            );
             if (in_array($o->status, ['Processing', 'Ready to Ship'], true)) {
                 $suggestion = $this->suggester->suggest($o, $activeMethods) ?? ['method' => null, 'reason' => null];
                 $row['suggested_method_id'] = $suggestion['method']->id ?? null;
@@ -973,11 +988,16 @@ class OrderController extends Controller
         // not — e.g. a custom store status like "call-confirmed" behind
         // our Pending. A plain 'pending' behind our Pending adds
         // nothing and stays hidden.
-        $wooStatus = \Illuminate\Support\Facades\DB::table('external_orders')
+        $wooExtRow = \Illuminate\Support\Facades\DB::table('external_orders')
             ->where('order_id', $order->id)
-            ->value('last_seen_status');
-        $wooBadge = \App\Services\Integrations\WooStatusMappingService::originBadge(
-            $wooStatus ? (string) $wooStatus : null, $order->status);
+            ->first(['external_order_id', 'last_seen_status']);
+        $wooOrderId = ($wooExtRow && trim((string) ($wooExtRow->external_order_id ?? '')) !== '')
+            ? trim((string) $wooExtRow->external_order_id)
+            : null;
+        $wooRawStatus = ($wooExtRow && trim((string) ($wooExtRow->last_seen_status ?? '')) !== '')
+            ? (string) $wooExtRow->last_seen_status
+            : null;
+        $wooBadge = \App\Services\Integrations\WooStatusMappingService::originBadge($wooRawStatus, $order->status);
         $wooStatus = $wooBadge['slug'] ?? null;
         $wooStatusLabel = $wooBadge['label'] ?? null;
 
@@ -1040,7 +1060,7 @@ class OrderController extends Controller
 
         return Inertia::render('Orders/Show', [
             'order' => [
-                ...$this->row($order, $rate, OrderSource::where('business_id', $biz)->pluck('label', 'code')->all()),
+                ...$this->row($order, $rate, OrderSource::where('business_id', $biz)->pluck('label', 'code')->all(), null, null, null, $wooRawStatus, $wooOrderId),
                 'email' => $order->customer_email,
                 'district' => $order->district,
                 'area' => $order->area,
@@ -1069,6 +1089,8 @@ class OrderController extends Controller
                 'updated_ago' => $order->updated_at?->diffForHumans(),
                 'attachments' => $order->attachments ?? [],
                 'approved_at' => DhakaTime::fmt($order->approved_at, 'd M Y, h:i A'),
+                'is_woo' => $wooOrderId !== null,
+                'woo_order_id' => $wooOrderId,
                 'woo_status' => $wooStatus,
                 'woo_status_label' => $wooStatusLabel,
                 'courier_method_id' => $order->courier_method_id,
