@@ -854,7 +854,9 @@ class DashboardSummaryService
         $smsSent = Schema::hasTable('sms_logs')
             ? SmsLog::where('business_id', $biz)
                 ->where('status', 'sent')
-                ->where('source_type', '!=', 'test')
+                ->where(function ($q) {
+                    $q->whereNull('source_type')->orWhere('source_type', '!=', 'test');
+                })
                 ->whereBetween('created_at', [$fromUtc, $toUtc])
                 ->count()
             : 0;
@@ -874,12 +876,15 @@ class DashboardSummaryService
             $calls = CallLog::where('business_id', $biz)
                 ->finished()
                 ->whereBetween('created_at', [$fromUtc, $toUtc])
-                ->get(['direction', 'disposition', 'answered_at']);
+                ->get(['direction', 'outcome', 'end_cause', 'answered_at']);
 
             foreach ($calls as $c) {
                 $dir = strtolower((string) ($c->direction ?? 'out'));
-                $disp = strtolower((string) ($c->disposition ?? ''));
-                $missed = $c->answered_at === null && in_array($disp, ['missed', 'no_answer', 'no-answer', 'abandoned', 'busy', 'failed', ''], true);
+                $outcome = strtolower((string) ($c->outcome ?? ''));
+                $endCause = strtolower((string) ($c->end_cause ?? ''));
+                $missed = $c->answered_at === null
+                    && (in_array($outcome, ['missed', 'no_answer', 'no-answer', 'abandoned', 'busy', 'failed', ''], true)
+                        || in_array($endCause, ['no_answer', 'busy', 'cancel', 'failed', 'abandoned'], true));
                 if ($missed) {
                     $callMissed++;
                 } elseif (in_array($dir, ['in', 'inbound', 'incoming'], true)) {
