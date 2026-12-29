@@ -425,6 +425,9 @@ export default function Index({
         setCart((c) => setCartLineQty(c, key, qty));
     }, []);
 
+    const [pricingMode, setPricingMode] = useState('discount'); // 'discount' | 'selling_price'
+    const [discountType, setDiscountType] = useState('flat'); // 'flat' (৳) | 'percent' (%)
+    const [discountPercent, setDiscountPercent] = useState('');
     const [directSellingPrice, setDirectSellingPrice] = useState('');
 
     const setLinePrice = useCallback((key, rawPrice) => {
@@ -439,13 +442,22 @@ export default function Index({
         );
     }, []);
 
+    const effectiveDiscountInput = useMemo(() => {
+        if (pricingMode === 'discount' && discountType === 'percent') {
+            const sub = cart.reduce((s, l) => s + Number(l.price || 0) * Number(l.qty || 0), 0);
+            const pct = Math.min(100, Math.max(0, Number(discountPercent) || 0));
+            return Math.round(sub * (pct / 100) * 100) / 100;
+        }
+        return form.data.discount;
+    }, [pricingMode, discountType, discountPercent, cart, form.data.discount]);
+
     const baseTotals = useMemo(
-        () => calcPosTotals(cart, form.data.discount),
-        [cart, form.data.discount],
+        () => calcPosTotals(cart, effectiveDiscountInput),
+        [cart, effectiveDiscountInput],
     );
 
     const totals = useMemo(() => {
-        if (directSellingPrice === '' || cart.length === 0) {
+        if (pricingMode !== 'selling_price' || directSellingPrice === '' || cart.length === 0) {
             return baseTotals;
         }
         const target = Math.max(0, Number(directSellingPrice) || 0);
@@ -454,10 +466,39 @@ export default function Index({
             return { ...baseTotals, discount: disc, total: target };
         }
         return { ...baseTotals, discount: 0, total: target };
-    }, [baseTotals, directSellingPrice, cart.length]);
+    }, [baseTotals, pricingMode, directSellingPrice, cart.length]);
+
+    const switchPricingMode = (nextMode) => {
+        if (nextMode === pricingMode) return;
+        setPricingMode(nextMode);
+        if (nextMode === 'selling_price') {
+            setDiscountPercent('');
+            form.setData('discount', 0);
+            setDirectSellingPrice('');
+        } else {
+            setDirectSellingPrice('');
+            form.setData('discount', 0);
+            setDiscountPercent('');
+        }
+    };
+
+    const switchDiscountType = (nextType) => {
+        if (nextType === discountType) return;
+        setDiscountType(nextType);
+        setDiscountPercent('');
+        form.setData('discount', 0);
+    };
 
     const handleDiscountChange = (rawVal) => {
         setDirectSellingPrice('');
+        if (discountType === 'percent') {
+            const cleaned = rawVal === '' ? '' : String(Math.min(100, Math.max(0, Number(rawVal) || 0)));
+            setDiscountPercent(cleaned);
+            const sub = cart.reduce((s, l) => s + Number(l.price || 0) * Number(l.qty || 0), 0);
+            const pct = Math.min(100, Math.max(0, Number(cleaned) || 0));
+            form.setData('discount', Math.round(sub * (pct / 100) * 100) / 100);
+            return;
+        }
         form.setData('discount', rawVal);
     };
 
@@ -616,6 +657,7 @@ export default function Index({
             onSuccess: () => {
                 setCart([]);
                 setDirectSellingPrice('');
+                setDiscountPercent('');
                 setCashReceived('');
                 setSingleRef('');
                 setSplitMode(false);
@@ -1482,42 +1524,101 @@ export default function Index({
                                 )}
                             </div>
 
-                            {/* Discount & Direct Selling Price Row (both options available together) */}
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                <div className="pos-discount-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
-                                    <label htmlFor="pos-discount-input" className="pos-discount-lbl" style={{ fontSize: 11.5 }}>
-                                        {t('Discount')} (৳)
-                                    </label>
-                                    <input
-                                        id="pos-discount-input"
-                                        data-testid="pos-discount-input"
-                                        type="number"
-                                        min="0"
-                                        step="any"
-                                        className="sn-input sn-num pos-discount-inp"
-                                        style={{ width: '100%' }}
-                                        value={form.data.discount}
-                                        onChange={(e) => handleDiscountChange(e.target.value)}
-                                    />
+                            {/* Pricing Mode Toggle: ONLY ONE active at a time (Discount ৳/% OR Direct Selling Price ৳) */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                <div className="pos-pay-head" style={{ marginBottom: 0 }}>
+                                    <div className="pos-pay-toggles" role="tablist" aria-label={t('Pricing mode')}>
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={pricingMode === 'discount'}
+                                            className={`pos-mode-chip ${pricingMode === 'discount' ? 'is-on' : ''}`}
+                                            onClick={() => switchPricingMode('discount')}
+                                            data-testid="pos-mode-discount"
+                                        >
+                                            {t('Discount')}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={pricingMode === 'selling_price'}
+                                            className={`pos-mode-chip ${pricingMode === 'selling_price' ? 'is-on' : ''}`}
+                                            onClick={() => switchPricingMode('selling_price')}
+                                            data-testid="pos-mode-selling-price"
+                                        >
+                                            {t('Selling Price')}
+                                        </button>
+                                    </div>
+                                    {pricingMode === 'discount' && (
+                                        <div className="pos-pay-toggles" role="group" aria-label={t('Discount type')}>
+                                            <button
+                                                type="button"
+                                                aria-pressed={discountType === 'flat'}
+                                                className={`pos-mode-chip ${discountType === 'flat' ? 'is-on' : ''}`}
+                                                onClick={() => switchDiscountType('flat')}
+                                                data-testid="pos-discount-type-flat"
+                                            >
+                                                ৳
+                                            </button>
+                                            <button
+                                                type="button"
+                                                aria-pressed={discountType === 'percent'}
+                                                className={`pos-mode-chip ${discountType === 'percent' ? 'is-on' : ''}`}
+                                                onClick={() => switchDiscountType('percent')}
+                                                data-testid="pos-discount-type-percent"
+                                            >
+                                                %
+                                            </button>
+                                        </div>
+                                    )}
                                 </div>
-                                <div className="pos-discount-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
-                                    <label htmlFor="pos-selling-price-input" className="pos-discount-lbl" style={{ fontSize: 11.5 }}>
-                                        {t('Selling Price')} (৳)
-                                    </label>
-                                    <input
-                                        id="pos-selling-price-input"
-                                        data-testid="pos-selling-price-input"
-                                        type="number"
-                                        min="0"
-                                        step="any"
-                                        placeholder={cart.length > 0 ? String(totals.total) : '0'}
-                                        disabled={cart.length === 0}
-                                        className="sn-input sn-num pos-discount-inp"
-                                        style={{ width: '100%' }}
-                                        value={directSellingPrice !== '' ? directSellingPrice : (cart.length > 0 ? String(totals.total) : '')}
-                                        onChange={(e) => handleDirectSellingPriceChange(e.target.value)}
-                                    />
-                                </div>
+
+                                {pricingMode === 'discount' ? (
+                                    <div className="pos-discount-row">
+                                        <label htmlFor="pos-discount-input" className="pos-discount-lbl">
+                                            {discountType === 'percent' ? `${t('Discount')} (%)` : `${t('Discount')} (৳)`}
+                                            {discountType === 'percent' && totals.discount > 0 && (
+                                                <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--mut)' }}>
+                                                    (= {tk(totals.discount)})
+                                                </span>
+                                            )}
+                                        </label>
+                                        <input
+                                            id="pos-discount-input"
+                                            data-testid="pos-discount-input"
+                                            type="number"
+                                            min="0"
+                                            max={discountType === 'percent' ? '100' : undefined}
+                                            step="any"
+                                            placeholder="0"
+                                            className="sn-input sn-num pos-discount-inp"
+                                            value={discountType === 'percent' ? discountPercent : form.data.discount}
+                                            onChange={(e) => handleDiscountChange(e.target.value)}
+                                        />
+                                    </div>
+                                ) : (
+                                    <div className="pos-discount-row">
+                                        <label htmlFor="pos-selling-price-input" className="pos-discount-lbl">
+                                            {t('Selling Price')} (৳)
+                                            {directSellingPrice !== '' && totals.discount > 0 && (
+                                                <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--mut)' }}>
+                                                    ({t('Discount')} {tk(totals.discount)})
+                                                </span>
+                                            )}
+                                        </label>
+                                        <input
+                                            id="pos-selling-price-input"
+                                            data-testid="pos-selling-price-input"
+                                            type="number"
+                                            min="0"
+                                            step="any"
+                                            placeholder={cart.length > 0 ? String(totals.total) : '0'}
+                                            className="sn-input sn-num pos-discount-inp"
+                                            value={directSellingPrice}
+                                            onChange={(e) => handleDirectSellingPriceChange(e.target.value)}
+                                        />
+                                    </div>
+                                )}
                             </div>
 
                             {/* 3-Option Payment Status Selector (Full Paid | Partially Paid | Unpaid) */}
