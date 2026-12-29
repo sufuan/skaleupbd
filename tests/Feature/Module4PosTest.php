@@ -143,9 +143,9 @@ class Module4PosTest extends TestCase
         $this->assertEquals(1000.0, (float) $unpaidRes->json('sale.due'));
         $this->assertSame('Due', Order::findOrFail($unpaidId)->payment_method);
 
-        // Verify stock deducted (15 - 3 = 12) and points deducted (500 - 3 = 497)
+        // Verify stock deducted (15 - 3 = 12) and points untouched (POS sales do not spend points)
         $this->assertSame(12, (int) $shirt->fresh()->stock_qty);
-        $this->assertSame(497, (int) BusinessWallet::where('business_id', $shop->id)->value('balance'));
+        $this->assertSame(500, (int) BusinessWallet::where('business_id', $shop->id)->value('balance'));
 
         // Verify /orders/pos status filters & payment_status props
         $allPos = $this->actingAs($owner)->get('/orders/pos')->assertOk()->viewData('page')['props'];

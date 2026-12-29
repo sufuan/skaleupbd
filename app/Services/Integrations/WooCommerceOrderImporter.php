@@ -714,6 +714,7 @@ class WooCommerceOrderImporter
     private function buildItems(IntegrationConnection $conn, array $wooOrder): array
     {
         $items = [];
+        $provisioner = app(WooProductProvisioner::class);
 
         foreach ($wooOrder['line_items'] ?? [] as $item) {
             $wooProductId = (int) ($item['product_id'] ?? 0);
@@ -733,6 +734,12 @@ class WooCommerceOrderImporter
                 ->first(array_filter(['id', 'product_id', 'sku', $hasVariantColumn ? 'variant_id' : null]));
 
             if ($ext && $ext->product_id) {
+                // Backfill missing product photo immediately from the Woo
+                // order line item's image payload if Inventory has no photo yet.
+                if ($localProduct = Product::where('business_id', (int) $conn->business_id)->find((int) $ext->product_id)) {
+                    $provisioner->hydrateFromOrderLineItem($localProduct, $item);
+                }
+
                 // Matched: use our product id. A variation line must land
                 // on the VARIANT (R4): its id goes on the order line, so
                 // the create-time reservation and every later stock move
@@ -751,9 +758,32 @@ class WooCommerceOrderImporter
                     'qty' => $quantity,
                     'price' => $price,
                 ];
+            } elseif ($wooProductId > 0) {
+                // Owner order (2026-12-29): if a Woo order arrives for a
+                // product not yet in Inventory/external_products, provision
+                // and link it in Inventory automatically WITH its line-item
+                // photo. Only bind product_id onto this order line if local
+                // stock covers the line (order payloads carry no stock count,
+                // so a newly-provisioned 0-stock item must never block
+                // call-confirmed / approval of an order that already exists
+                // on the seller's store).
+                $provisionedId = $provisioner->provisionFromOrderLineItem($conn, $item);
+                $bindProductId = null;
+                if ($provisionedId) {
+                    $provProd = Product::where('business_id', (int) $conn->business_id)->find($provisionedId);
+                    if ($provProd && $provProd->available() >= $quantity) {
+                        $bindProductId = $provisionedId;
+                    }
+                }
+                $items[] = [
+                    'product_id' => $bindProductId,
+                    'name' => $name,
+                    'sku' => $sku ?: ($provisionedId ? 'WOO-'.$wooProductId : null),
+                    'qty' => $quantity,
+                    'price' => $price,
+                ];
             } else {
-                // Unmatched: pass the name so the order line is ad-hoc.
-                // An unmatched product NEVER blocks the order.
+                // Unmatched ad-hoc line item (no product_id on Woo): never blocks order.
                 $items[] = [
                     'product_id' => null,
                     'name' => $name,

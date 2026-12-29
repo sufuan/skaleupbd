@@ -619,6 +619,10 @@ class InventoryController extends Controller
             }
         }
 
+        // Best-effort queued sync to any active WooCommerce store so new
+        // Inventory products (image, price, details) also appear on WooCommerce.
+        \App\Jobs\Integrations\PushWooProductJob::dispatchForProduct($biz, (int) $product->id, true);
+
         if ($request->wantsJson()) {
             return response()->json([
                 'message' => __('Product created'),
@@ -1224,6 +1228,9 @@ class InventoryController extends Controller
                 }
             }
         }
+
+        // Best-effort queued sync of updated photo/price/details to WooCommerce.
+        \App\Jobs\Integrations\PushWooProductJob::dispatchForProduct((int) $product->business_id, (int) $product->id, true);
 
         return back()->with('success', __('Product updated'));
     }

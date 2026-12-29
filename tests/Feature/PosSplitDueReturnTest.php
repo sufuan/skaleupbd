@@ -227,8 +227,8 @@ class PosSplitDueReturnTest extends TestCase
         $this->assertSame(700.0, (float) $res['exchange_sale']['paid']);
         $this->assertSame(10, (int) $a->fresh()->stock_qty);
         $this->assertSame(9, (int) $b->fresh()->stock_qty);
-        // A new unique order entered the book, so its point is spent.
-        $this->assertSame($before - 1, BusinessWallet::where('business_id', 1)->value('balance'));
+        // Owner rule (2026-12-29): POS exchanges do not deduct points.
+        $this->assertSame($before, BusinessWallet::where('business_id', 1)->value('balance'));
         $this->assertSame(1, PosReturn::count());
     }
 

@@ -15,6 +15,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -101,8 +102,55 @@ final class WooReconciliationJob implements ShouldQueue
             }
         }
 
+        // --- Step 4: Backfill missing Woo product images & details --------------
+        // If any linked product is missing its image or description, queue a
+        // product import (throttled once per 6 hours per connection) so existing
+        // Inventory items automatically receive their WooCommerce photos.
+        $this->maybeBackfillProductMedia($conn);
+
         // Mark last reconciliation time on the connection.
         $conn->update(['woo_reconciled_at' => now()]);
+    }
+
+    private function maybeBackfillProductMedia(IntegrationConnection $conn): void
+    {
+        // Only queue asynchronously on real queue workers (never block a sync
+        // reconciliation run on a multi-page product HTTP crawl).
+        if (config('queue.default') === 'sync') {
+            return;
+        }
+
+        $throttleKey = 'woo:media_backfill:' . $conn->id;
+        if (Cache::has($throttleKey)) {
+            return;
+        }
+
+        $missingMedia = DB::table('external_products')
+            ->join('products', 'products.id', '=', 'external_products.product_id')
+            ->where('external_products.connection_id', $conn->id)
+            ->where('external_products.external_variation_id', '')
+            ->where(function ($q) {
+                $q->whereNull('products.image')
+                    ->orWhere('products.image', '');
+            })
+            ->exists();
+
+        if (! $missingMedia) {
+            return;
+        }
+
+        try {
+            Cache::put($throttleKey, true, now()->addHours(6));
+            ImportWooProductsJob::dispatch($conn->id);
+            Log::info('WooReconciliation: dispatched product media backfill.', [
+                'connection_id' => $conn->id,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('WooReconciliation: media backfill dispatch failed.', [
+                'connection_id' => $conn->id,
+                'error'         => $e->getMessage(),
+            ]);
+        }
     }
 
     /** @return array{0:string,1:string} consumer key + consumer secret */

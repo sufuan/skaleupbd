@@ -14,6 +14,7 @@
 namespace App\Jobs\Integrations;
 
 use App\Models\IntegrationConnection;
+use App\Models\Product;
 use App\Services\Integrations\WooCommerceClient;
 use App\Services\Integrations\WooProductProvisioner;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -93,8 +94,12 @@ class ImportWooProductsJob implements ShouldQueue
 
         if ($existing && $existing->product_id) {
             // Already linked (manual match or an earlier auto-create) — the
-            // link wins; only refresh the SKU/hash snapshot as before.
-            if ($existing->state !== 'matched') {
+            // link wins, AND we backfill any missing photo / details from Woo
+            // so existing Inventory products never stay without their images.
+            if ($local = Product::where('business_id', (int) $conn->business_id)->find((int) $existing->product_id)) {
+                $provisioner->hydrateProduct($local, $p, false);
+            }
+            if ($existing->state !== 'matched' || $existing->hash !== $hash) {
                 DB::table('external_products')->where('id', $existing->id)->update([
                     'sku'        => $sku ?: null,
                     'state'      => 'matched',
@@ -109,7 +114,11 @@ class ImportWooProductsJob implements ShouldQueue
         // SKU match first; if the shop has no such product, create it in
         // Inventory from the site's data so the product simply arrives.
         $productId = $sku ? $this->matchBySku((int) $conn->business_id, $sku) : null;
-        if (! $productId) {
+        if ($productId) {
+            if ($local = Product::where('business_id', (int) $conn->business_id)->find($productId)) {
+                $provisioner->hydrateProduct($local, $p, false);
+            }
+        } else {
             $productId = $provisioner->provisionProduct($conn, $p);
         }
         $state = $productId ? 'matched' : 'unmatched';

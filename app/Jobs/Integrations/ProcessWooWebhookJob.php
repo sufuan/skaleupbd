@@ -14,9 +14,11 @@ namespace App\Jobs\Integrations;
 
 use App\Models\IntegrationConnection;
 use App\Models\IntegrationEvent;
+use App\Models\Product;
 use App\Services\Integrations\IntegrationHost;
 use App\Services\Integrations\WooCommerceConnectService;
 use App\Services\Integrations\WooCommerceOrderImporter;
+use App\Services\Integrations\WooCommerceProductPushService;
 use App\Services\Integrations\WooProductProvisioner;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -145,12 +147,20 @@ class ProcessWooWebhookJob implements ShouldQueue
             return;
         }
 
-        $hash = sha1(json_encode([$sku, $payload['name'] ?? null]));
+        // Loop prevention: skip webhook echo triggered by our own Inventory -> Woo push.
+        if (WooCommerceProductPushService::isEcho($conn->id, $wooProductId)) {
+            $this->markSkipped($event, 'Echo of our own product push - skipped.');
+
+            return;
+        }
+
+        $firstImage = (string) ($payload['images'][0]['src'] ?? '');
+        $hash = sha1(json_encode([$sku, $payload['name'] ?? null, $payload['price'] ?? null, $firstImage]));
         $now  = now();
 
         // Simple product upsert. A product the shop does not have yet is
-        // created in Inventory automatically (owner order 2026-12-07) —
-        // never left as an unmatched row for the seller to fix by hand.
+        // created in Inventory automatically (owner order 2026-12-07 &
+        // 2026-12-29) WITH its photos and details — and updates refresh them.
         $ext = DB::table('external_products')
             ->where('connection_id', $conn->id)
             ->where('external_id', (string) $wooProductId)
@@ -163,7 +173,11 @@ class ProcessWooWebhookJob implements ShouldQueue
                 ->where('sku', $sku)
                 ->value('id') : null;
 
-            if (! $productId) {
+            if ($productId) {
+                if ($local = Product::where('business_id', (int) $conn->business_id)->find((int) $productId)) {
+                    $provisioner->hydrateProduct($local, $payload, false);
+                }
+            } else {
                 $productId = $provisioner->provisionProduct($conn, $payload);
             }
 
@@ -178,7 +192,7 @@ class ProcessWooWebhookJob implements ShouldQueue
                 'created_at'            => $now,
                 'updated_at'            => $now,
             ]);
-        } elseif ($ext->hash !== $hash && $ext->state !== 'matched') {
+        } else {
             $update = [
                 'sku'        => $sku ?: null,
                 'hash'       => $hash,
@@ -191,6 +205,8 @@ class ProcessWooWebhookJob implements ShouldQueue
                     $update['product_id'] = $productId;
                     $update['state']      = 'matched';
                 }
+            } elseif ($local = Product::where('business_id', (int) $conn->business_id)->find((int) $ext->product_id)) {
+                $provisioner->hydrateProduct($local, $payload, $event->topic === 'product.updated');
             }
 
             DB::table('external_products')->where('id', $ext->id)->update($update);

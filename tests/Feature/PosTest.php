@@ -88,7 +88,8 @@ class PosTest extends TestCase
         $this->assertSame(0, (int) $product->reserved_qty, 'nothing stays reserved after a counter sale');
 
         $after = BusinessWallet::where('business_id', 1)->value('balance');
-        $this->assertSame($before - 1, $after, 'exactly one point for the one sale');
+        $this->assertSame($before, $after, 'POS counter sale must not deduct any points');
+        $this->assertSame(0, DB::table('token_ledger')->where('business_id', 1)->where('kind', 'deduct')->count());
 
         $this->actingAs($seller)->get('/pos')->assertOk()
             ->assertInertia(fn ($page) => $page->where('today.count', 1)->where('today.total', 1000));
@@ -111,10 +112,11 @@ class PosTest extends TestCase
         $this->assertSame($before, BusinessWallet::where('business_id', 1)->value('balance'));
     }
 
-    public function test_zero_balance_blocks_the_counter_too(): void
+    public function test_zero_balance_still_allows_pos_counter_sales(): void
     {
-        // A provisioned wallet sitting at zero: the hard block applies
-        // at the counter exactly like every other order path.
+        // Owner rule (2026-12-29): points apply ONLY to web/online orders,
+        // never to POS counter sales. A wallet at zero balance can still
+        // complete POS sales and deducts nothing.
         BusinessWallet::create(['business_id' => 2, 'balance' => 0, 'status' => 'active']);
         $seller = $this->seller(2);
         $product = Product::create([
@@ -125,9 +127,11 @@ class PosTest extends TestCase
         $this->actingAs($seller)->post('/pos', [
             'items' => [['product_id' => $product->id, 'qty' => 1]],
             'payment_method' => 'Cash',
-        ])->assertSessionHas('error');
+        ])->assertRedirect();
 
-        $this->assertSame(0, Order::where('business_id', 2)->count());
+        $this->assertSame(1, Order::where('business_id', 2)->where('source', 'POS')->count());
+        $this->assertSame(0, (int) BusinessWallet::where('business_id', 2)->value('balance'));
+        $this->assertSame(0, DB::table('token_ledger')->where('business_id', 2)->where('kind', 'deduct')->count());
     }
 
     public function test_variant_sale_moves_the_variant_stock(): void
@@ -161,5 +165,25 @@ class PosTest extends TestCase
             }
         }
         $this->assertContains('POS', $labels);
+    }
+
+    public function test_web_order_still_deducts_point_even_if_source_pos_is_spoofed_on_orders_route(): void
+    {
+        $this->fund();
+        $seller = $this->seller();
+        $product = $this->product(10, 500);
+        $before = (int) BusinessWallet::where('business_id', 1)->value('balance');
+
+        $this->actingAs($seller)->post('/orders', [
+            'customer_name' => 'Online Buyer',
+            'customer_phone' => '01711223344',
+            'customer_address' => 'Mirpur, Dhaka',
+            'source' => 'POS',
+            'items' => [['product_id' => $product->id, 'name' => $product->name, 'qty' => 1, 'price' => 500]],
+        ])->assertRedirect();
+
+        $order = Order::where('business_id', 1)->latest('id')->firstOrFail();
+        $this->assertSame('DIRECT', $order->source, 'manual/web /orders route must not allow spoofing source=POS');
+        $this->assertSame($before - 1, (int) BusinessWallet::where('business_id', 1)->value('balance'), 'web/manual order must still deduct 1 point');
     }
 }

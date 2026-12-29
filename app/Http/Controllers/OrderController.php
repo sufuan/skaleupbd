@@ -825,6 +825,11 @@ class OrderController extends Controller
         // design has to send mode for that button to mean anything.
         $data['mode'] = $data['mode'] ?? ((filled($data['preorder_reason'] ?? null) || filled($data['notify_date'] ?? null)) ? 'preorder' : 'manual');
         $data['source'] = $this->sourceCode($storeBiz, $data['source'] ?? null);
+        // Manual/web orders created through /orders must never spoof source=POS
+        // to bypass point deduction; genuine POS sales enter through PosService.
+        if (strtoupper(trim((string) ($data['source'] ?? ''))) === 'POS') {
+            $data['source'] = 'DIRECT';
+        }
 
         if (! PhoneNormalizer::isValid($data['customer_phone'])) {
             return back()->withErrors(['customer_phone' => 'Enter a valid mobile number (01XXXXXXXXX)'])->withInput();

@@ -98,6 +98,19 @@ class TokenService
         return \App\Support\ShopContext::isAdminShop($businessId);
     }
 
+    /**
+     * Owner rule (2026-12-29): points apply ONLY to web/online/manual orders,
+     * never to POS counter sales (source = 'POS'). A POS sale or POS exchange
+     * never checks the points gate, never deducts points, and never writes a
+     * token_ledger row.
+     */
+    public function orderPointsExempt(Order|string|null $orderOrSource): bool
+    {
+        $source = $orderOrSource instanceof Order ? $orderOrSource->source : $orderOrSource;
+
+        return strtoupper(trim((string) $source)) === 'POS';
+    }
+
     /** True when a new order may enter for this business. */
     public function canAfford(int $businessId): bool
     {
@@ -339,8 +352,10 @@ class TokenService
      */
     public function deductForOrder(Order $order): void
     {
-        if ($this->pointsExempt((int) $order->business_id) || ! $this->enforcementOn()) {
-            return; // admin's own shop: no ledger row, ever
+        if ($this->pointsExempt((int) $order->business_id)
+            || $this->orderPointsExempt($order)
+            || ! $this->enforcementOn()) {
+            return; // admin's own shop or POS counter sale: no ledger row, ever
         }
         $key = 'deduct:order:'.$order->id;
         if (TokenLedger::where('idempotency_key', $key)->exists()) {

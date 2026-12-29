@@ -238,6 +238,45 @@ class WooCommerceClient
         return $response->successful() ? ($response->json() ?? []) : [];
     }
 
+    /**
+     * Fetch a single WooCommerce product by ID (full details, images, categories, attributes).
+     */
+    public function getProduct(string $siteUrl, string $ck, string $cs, int $productId): ?array
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/products/' . $productId;
+        $response = $this->get($url, $ck, $cs);
+
+        return $response->successful() ? ($response->json() ?? null) : null;
+    }
+
+    /**
+     * Create a new product on WooCommerce (Inventory -> WooCommerce push).
+     */
+    public function createProduct(string $siteUrl, string $ck, string $cs, array $payload): ?array
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/products';
+        $response = $this->postJson($url, $ck, $cs, json_encode($payload));
+        $this->assertOk($response, 'Failed to create WooCommerce product');
+
+        $json = $response->json();
+
+        return is_array($json) ? $json : null;
+    }
+
+    /**
+     * Update an existing product on WooCommerce (Inventory -> WooCommerce push).
+     */
+    public function updateProduct(string $siteUrl, string $ck, string $cs, int $productId, array $payload): ?array
+    {
+        $url = rtrim($siteUrl, '/') . '/wp-json/wc/v3/products/' . $productId;
+        $response = $this->putJson($url, $ck, $cs, json_encode($payload));
+        $this->assertOk($response, 'Failed to update WooCommerce product #' . $productId);
+
+        $json = $response->json();
+
+        return is_array($json) ? $json : null;
+    }
+
     // ------------------------------------------------------------------ HTTP helpers
 
     /**

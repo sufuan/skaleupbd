@@ -39,6 +39,10 @@ class TokenGate
                 || $name === 'storefront.wizard.publish' // reaches the service so the Rule 2 refusal (not the generic block) surfaces; changes nothing while unpaid
                 || $name === 'password.update' || $name === 'password.confirm.store' || $name === 'profile.update' // account-keeping: zero balance must never trap the seller's own sign-in
                 || str_starts_with($name, 'totp.')
+                // Owner rule (2026-12-29): POS counter sales do not deduct points
+                // (points apply only to web/online orders), so POS checkout, due
+                // collection, returns and exchanges stay open even at 0 points.
+                || str_starts_with($name, 'pos.')
                 // Y1-F5 (owner rule): an order that already entered -
                 // and was already charged its point - keeps its
                 // lifecycle at zero balance: approving it, moving its

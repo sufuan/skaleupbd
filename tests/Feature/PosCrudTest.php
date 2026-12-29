@@ -76,7 +76,7 @@ class PosCrudTest extends TestCase {
   // variant sale through the design cart, banner + recent carry what the screen reads
   $this->sell($this->owner,['payment_method'=>'bKash','payments'=>[['method'=>'bKash','amount'=>3200,'reference'=>'TRX9']],
    'items'=>[['product_id'=>$this->panjabi->id,'variant_id'=>$this->large->id,'qty'=>2]]])->assertSessionHas('success');
-  $o=$this->last(); $this->assertSame(4,(int)$this->large->fresh()->stock_qty); $this->assertSame(49,$this->bal());
+  $o=$this->last(); $this->assertSame(4,(int)$this->large->fresh()->stock_qty); $this->assertSame(50,$this->bal());
   $p=$this->props($this->owner,'/pos?sale='.$o->id);
   $this->assertSame(2,$p['sale']['items']); $this->assertEquals(3200,$p['sale']['total']);
   $this->assertSame('TRX9',$p['sale']['payments'][0]['reference']);
@@ -97,7 +97,7 @@ class PosCrudTest extends TestCase {
   $this->assertEquals(1800,(float)$o->advance,'change is not collected money');
   $this->assertEquals(1800,(float)PosPayment::where('order_id',$o->id)->sum('amount'));
   $this->assertSame(18,(int)$this->shirt->fresh()->stock_qty); $this->assertSame(0,(int)$this->shirt->fresh()->reserved_qty);
-  $this->assertSame(49,$this->bal(),'exactly one point');
+  $this->assertSame(50,$this->bal(),'POS counter sale deducts zero points');
   $this->assertSame(1,FinanceTransaction::where('source','pos')->where('ref_id',$o->id)->count());
   $this->assertEquals(1800,(float)FinanceTransaction::where('source','pos')->where('ref_id',$o->id)->value('amount'));
   // discount past the bill clamps, a free sale is not labelled Due
@@ -106,7 +106,7 @@ class PosCrudTest extends TestCase {
   // mobile money cannot overpay - there is no change to give back
   $this->sell($this->owner,['payment_method'=>'bKash','payments'=>[['method'=>'bKash','amount'=>1200,'reference'=>'']]])
    ->assertSessionHas('error');
-  $this->assertSame(2,Order::where('business_id',1)->count()); $this->assertSame(48,$this->bal());
+  $this->assertSame(2,Order::where('business_id',1)->count()); $this->assertSame(50,$this->bal());
  }
 
  public function test_split_full_due_partial_and_refusals_roll_back(): void {
@@ -186,7 +186,7 @@ class PosCrudTest extends TestCase {
   $r=PosReturn::firstOrFail(); $this->assertEquals(1000,(float)$r->refund_amount,'server money, not the client 99999');
   $this->assertStringContainsString('Defective',$r->reason); $this->assertStringContainsString('Seam torn',$r->reason);
   $this->assertSame('bKash',PosPayment::where('kind','refund')->value('method'));
-  $this->assertSame(49,$this->bal(),'a return gives no point back');
+  $this->assertSame(50,$this->bal(),'POS sales and returns do not touch points');
   // returning more than sold / a product not on the sale: nothing moves
   $this->actingAs($this->owner)->post("/pos/orders/{$o->id}/return",$this->retPayload($o,[
    'return_items'=>[['product_id'=>$this->shirt->id,'variant_id'=>null,'qty'=>5,'unit_price'=>1000,'restock'=>true]]]))->assertSessionHas('error');
@@ -223,9 +223,8 @@ class PosCrudTest extends TestCase {
   $this->assertEquals(700,(float)PosPayment::where('order_id',$x->id)->where('method','Nagad')->value('amount'));
   $this->assertEquals(900,(float)PosPayment::where('order_id',$x->id)->where('method','Exchange Credit')->value('amount'));
   $this->assertSame(20,(int)$this->shirt->fresh()->stock_qty); $this->assertSame(5,(int)$this->large->fresh()->stock_qty);
-  // CURRENT behaviour, owner decision still pending: the exchange is a new
-  // unique order, so it spends a point like every order.
-  $this->assertSame(48,$this->bal());
+  // Owner rule (2026-12-29): POS sales and POS exchanges deduct zero points.
+  $this->assertSame(50,$this->bal());
   // cheaper exchange refunds the rest; even exchange moves no cash
   $cheap=Product::create(['business_id'=>1,'name'=>'Cap','sku'=>'C-1','price'=>300,'cost'=>100,'stock_qty'=>10,'is_active'=>true]);
   $this->sell($this->owner)->assertSessionHas('success'); $o2=$this->last();
@@ -321,7 +320,7 @@ class PosCrudTest extends TestCase {
   $this->actingAs($this->admin)->withSession($s)->post('/pos',['discount'=>0,'payment_method'=>'Cash',
    'customer_name'=>'','customer_phone'=>'','payments'=>[['method'=>'Cash','amount'=>1000,'reference'=>'']],
    'items'=>[['product_id'=>$this->shirt->id,'variant_id'=>null,'qty'=>1]]])->assertSessionHas('success');
-  $this->assertSame(49,$this->bal()); $sale=$this->last();
+  $this->assertSame(50,$this->bal()); $sale=$this->last();
   $this->actingAs($this->admin)->withSession($s)->post("/pos/orders/{$sale->id}/return",$this->retPayload($sale))->assertSessionHas('success');
   // staff: orders edit sells, view only reads, no permission blocked
   $mk=function(array $ord) { $role=Role::create(['business_id'=>1,'name'=>'R '.uniqid(),'permissions'=>[
@@ -335,16 +334,16 @@ class PosCrudTest extends TestCase {
   $this->sell($viewer)->assertForbidden();
   $none=$mk([]); $this->actingAs($none)->get('/pos')->assertForbidden();
   $this->actingAs($none)->get('/orders/pos')->assertForbidden();
-  // zero balance: view only, nothing moves
+  // zero balance: POS counter sales, due collection and returns STILL work (points apply only to web orders)
   $this->sell($this->owner,['payments'=>[['method'=>'Cash','amount'=>400,'reference'=>'']],
    'customer_name'=>'Rahim','customer_phone'=>'01712345678'])->assertSessionHas('success');
   $due=$this->last(); BusinessWallet::where('business_id',1)->update(['balance'=>0]);
   $this->props($this->owner,'/pos'); $this->props($this->owner,'/orders/pos');
   $n=Order::count();
-  $this->sell($this->owner)->assertSessionHas('error');
-  $this->actingAs($this->owner)->post("/pos/orders/{$due->id}/payments",['method'=>'Cash','amount'=>100])->assertSessionHas('error');
-  $this->actingAs($this->owner)->post("/pos/orders/{$due->id}/return",$this->retPayload($due))->assertSessionHas('error');
-  $this->assertSame($n,Order::count()); $this->assertEquals(400,(float)$due->fresh()->advance);
+  $this->sell($this->owner)->assertSessionHas('success');
+  $this->actingAs($this->owner)->post("/pos/orders/{$due->id}/payments",['method'=>'Cash','amount'=>100])->assertSessionHas('success');
+  $this->actingAs($this->owner)->post("/pos/orders/{$due->id}/return",$this->retPayload($due))->assertSessionHas('success');
+  $this->assertSame($n+1,Order::count()); $this->assertEquals(0,(float)$due->fresh()->advance);
   $this->assertSame(0,$this->bal());
  }
 

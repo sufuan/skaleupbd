@@ -140,10 +140,12 @@ class OrderService
     public function create(int $businessId, array $data, ?User $actor = null, string $createdVia = 'Manual entry'): Order
     {
         return DB::transaction(function () use ($businessId, $data, $actor, $createdVia) {
-            // M19 points gate: an order may only ENTER when the business
-            // can afford it. The deduction itself happens below, inside
-            // this same transaction, exactly once per order.
-            if (! $this->tokens->canAfford($businessId)) {
+            // M19 points gate: web/online/manual orders may only ENTER when the
+            // business can afford them. POS counter sales (source = 'POS') are
+            // exempt from points (owner rule 2026-12-29) — they never block at
+            // zero balance and never deduct points.
+            $isPointsExemptOrder = $this->tokens->orderPointsExempt($data['source'] ?? null);
+            if (! $isPointsExemptOrder && ! $this->tokens->canAfford($businessId)) {
                 throw new \App\Exceptions\InsufficientTokensException(TokenService::BLOCK_MESSAGE);
             }
             // The New Order form has no district field (prototype layout): when

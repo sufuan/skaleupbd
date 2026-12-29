@@ -136,7 +136,9 @@ export default function Index({
     const pageProps = usePage().props || {};
     const businessName = pageProps.auth?.business?.name || 'Scalenow Bd';
     const businessId = pageProps.auth?.business?.id || 'default';
-    const tokenGateBlocked = Boolean(pageProps.tokenGate?.blocked && !pageProps.tokenGate?.pending);
+    // Owner rule (2026-12-29): POS counter sales do not consume points and
+    // must never be paused or blocked when the web-order points balance is 0.
+    const tokenGateBlocked = false;
     const pointsBalance = pageProps.pointsBalance ?? pageProps.tokenGate?.balance ?? null;
     const heldStorageKey = `${HELD_STORAGE_PREFIX}${businessId}`;
 
