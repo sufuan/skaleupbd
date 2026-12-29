@@ -41,9 +41,10 @@ class PolicyEngine
     {
         $biz = (int) $conv->business_id;
 
-        // 1. Platform-wide panic switch
+        // 1. Platform-wide or shop-scoped panic switch
         $globalAutonomy = (array) $this->settings->get('ai.autonomy', []);
-        if (! empty($globalAutonomy['panic'])) {
+        $shopAutonomy = $biz > 0 ? (array) $this->settings->get("ai.{$biz}.autonomy", []) : [];
+        if (! empty($globalAutonomy['panic']) || ! empty($shopAutonomy['panic'])) {
             return ['action' => 'skip', 'reason' => 'platform_panic_enabled'];
         }
 

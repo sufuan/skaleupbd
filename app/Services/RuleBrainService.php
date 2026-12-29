@@ -136,13 +136,15 @@ class RuleBrainService
             }
         }
 
+        $shopPanic = (bool) ($a['panic'] ?? false);
+
         $resolved = [
             'facebook' => $a['facebook'] ?? 'draft',
             'whatsapp' => $a['whatsapp'] ?? 'draft',
             'instagram' => $a['instagram'] ?? 'draft',
             'tiktok' => $a['tiktok'] ?? 'draft',
             'comment' => $a['comment'] ?? 'draft',
-            'panic' => (bool) ($global['panic'] ?? false),
+            'panic' => (bool) ($global['panic'] ?? false) || $shopPanic,
         ];
 
         // Per-conversation Inbox override (ai_mode_override: off|draft|auto|full_auto)

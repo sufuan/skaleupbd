@@ -887,13 +887,22 @@ class RuralAddressParser
 
     public function extractVillage(string $text, ?string $district = null, ?string $thana = null): ?string
     {
-        // 1. Explicit village/area/bazar/para/house/road label
-        if (preg_match('/(?:গ্রাম|গাম|গ্রাঃ|গ্রা\.|এলাকা|বাজার|পাড়া|পারা|মহল্লা|বাসা|হোল্ডিং|রোড|সেক্টর|ব্লক|পোস্ট|ডাকঘর|ইউনিয়ন|\bvillage\b|\bvill\.?\b|\bgram\b|\barea\b|\bbazar\b|\bpara\b|\bhouse\b|\broad\b)\s*[:：\-]?\s*([^\n,;।]{2,60})/iu', $text, $m)) {
+        // 1a. Prefer explicit village/house/road/bazar label over union/post-office when both appear
+        // (e.g. "ইউনিয়ন: কুসুম্বা গ্রাম: ঢাকার পাড়া" -> keep "গ্রাম: ঢাকার পাড়া" instead of stopping at "ইউনিয়ন: কুসুম্বা"!).
+        if (preg_match('/(?:গ্রাম|গাম|গ্রাঃ|গ্রা\.|বাসা|হোল্ডিং|রোড|সেক্টর|ব্লক|পাড়া|পারা|মহল্লা|এলাকা|বাজার|\bvillage\b|\bvill\.?\b|\bgram\b|\barea\b|\bbazar\b|\bpara\b|\bhouse\b|\broad\b)\s*[:：\-]?\s*([^\n,;।]{2,60})/iu', $text, $m)) {
             $raw = trim($m[0]);
             $raw = (string) preg_replace('/\s*(?:থানা|তানা|উপজেলা|জেলা|জীলা|ফোন|মোবাইল|নাম|\bthana\b|\bupazila\b|\bdistrict\b|\bjela\b).*$/iu', '', $raw);
             $clean = $this->cleanPart($raw);
-            // Reject empty label artifacts like "গ্রামের" or "গ্রাম" alone
             if ($clean !== null && mb_strlen($clean) >= 3 && ! preg_match('/^(?:গ্রাম|গ্রামের|এলাকা|বাসা|বাজার)$/iu', $clean)) {
+                return $clean;
+            }
+        }
+        // 1b. Secondary fallback: post office / union label when no explicit গ্রাম/এলাকা was written
+        if (preg_match('/(?:পোস্ট|ডাকঘর|ইউনিয়ন|\bpost\b|\bunion\b)\s*[:：\-]?\s*([^\n,;।]{2,60})/iu', $text, $m)) {
+            $raw = trim($m[0]);
+            $raw = (string) preg_replace('/\s*(?:থানা|তানা|উপজেলা|জেলা|জীলা|ফোন|মোবাইল|নাম|\bthana\b|\bupazila\b|\bdistrict\b|\bjela\b).*$/iu', '', $raw);
+            $clean = $this->cleanPart($raw);
+            if ($clean !== null && mb_strlen($clean) >= 3) {
                 return $clean;
             }
         }

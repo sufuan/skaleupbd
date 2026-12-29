@@ -669,7 +669,7 @@ class RuralAiReplyBrain
 3. এক message-এ একাধিক প্রশ্ন থাকলে সবগুলোর উত্তর দাও।
 4. শুধু নিচে দেওয়া product তথ্য ও shop settings ব্যবহার করো। কোনো তথ্য (যেমন কাপড়, রং উঠবে কিনা, বহর, গজ) দেওয়া না থাকলে আন্দাজে বানাবে না — সরাসরি বলো "জেনে জানাচ্ছি" এবং needs_human: true দাও। অর্ডার ফর্ম দিবে না।
 5. আগে পাওয়া তথ্য আবার চাইবে না। যে তথ্য এইমাত্র দিয়েছে তা স্বীকার করে (যেমন "নম্বর পেয়েছি", "ঠিকানা ও নম্বর পেয়েছি") শুধু বাকি তথ্যগুলো চাও। একই message দুইবার পাঠাবে না।
-6. আঞ্চলিক ভাষা, ভুল বানান, Banglish, বাংলা সংখ্যা ও voice-এর লেখা অর্থ ধরে বোঝো।
+6. আঞ্চলিক ভাষা, ভুল বানান, Banglish, বাংলা সংখ্যা ও voice-এর লেখা অর্থ ধরে বোঝো। যেমন "মাল / মালটা / জিনিসটা / এটা কি আছে" মানে পণ্যের স্টক আছে কিনা জানতে চাচ্ছে।
 7. অর্থ পরিষ্কার না হলে আন্দাজ করে order নেবে না। দুইটা সহজ বিকল্প দিয়ে জিজ্ঞেস করো: "দাম জানতে চাচ্ছেন, নাকি অর্ডার করতে চাচ্ছেন?"
 8. কখনো ভুল দাম বা ভুল delivery charge লিখবে না। Delivery charge শুধুমাত্র ঢাকার ভিতরে {$insideCharge} টাকা এবং ঢাকার বাইরে {$outsideCharge} টাকা।
 
@@ -717,7 +717,7 @@ PROMPT
         array $missing,
         Conversation $conversation,
     ): bool {
-        if (mb_strlen($reply) < 8 || mb_strlen($reply) > 750) {
+        if (mb_strlen($reply) < 5 || mb_strlen($reply) > 750) {
             return false;
         }
         // Must not leak raw JSON, template slots, or internal words
@@ -1057,11 +1057,29 @@ PROMPT
             ];
         }
 
-        // J. Price / Total / How to order / TikTok default chips / Product list
+        // J. Price / Total / Stock Availability / How to order / TikTok default chips / Product list
+        $asksStock = $this->asksStockAvailability($low);
         $asksPrice = $this->asksPriceOrTotal($low);
         $asksHowTo = $this->asksHowToOrderOrInfo($low);
         $asksWhatProducts = $this->asksWhatProducts($low);
         $wantsToBuy = $this->isOrderIntent($low);
+
+        if ($asksStock && ! $asksWhatProducts) {
+            if ($product !== null && $product->available() > 0) {
+                $stockReply = "জ্বী, {$prodName} এখন স্টকে আছে। দাম {$priceStr} টাকা — ডেলিভারি চার্জ ঢাকার ভিতরে {$inStr} টাকা (মোট {$inTotStr} টাকা), ঢাকার বাইরে {$outStr} টাকা (মোট {$outTotStr} টাকা)। অর্ডার করতে চাইলে আপনার নাম, মোবাইল নম্বর, গ্রামের নাম/এলাকা, থানা আর জেলা লিখে বা ভয়েস মেসেজে জানিয়ে দিন।";
+            } elseif ($product !== null) {
+                $stockReply = "দুঃখিত, {$prodName} এই মুহূর্তে স্টকে নেই। আবার স্টকে এলে আপনাকে জানাবো।";
+            } else {
+                $stockReply = 'জ্বী, আমাদের পণ্য স্টকে আছে। কোন পণ্যটি নিতে চাচ্ছেন একটু জানালে দামসহ বলে দিচ্ছি।';
+            }
+
+            return [
+                'reply' => $stockReply,
+                'intents' => array_values(array_unique(array_merge(['stock'], $asksPrice ? ['price'] : []))),
+                'needs_human' => false,
+                'kind' => 'stock_reply',
+            ];
+        }
 
         if ($asksWhatProducts) {
             $list = [];
@@ -1375,6 +1393,11 @@ PROMPT
     private function asksShopAddress(string $low): bool
     {
         return (bool) preg_match('/দোকান\s*(?:কোথায়|কই)|শোরুম|শপ\s*(?:লোকেশন|ঠিকানা)|আপনাদের\s*ঠিকানা|shop\s*address|location/iu', $low);
+    }
+
+    private function asksStockAvailability(string $low): bool
+    {
+        return (bool) preg_match('/(?:মাল(?:টা|গুলো|গুলা)?|জিনিস(?:টা|গুলো)?|প্রোডাক্ট(?:টা)?|পণ্য(?:টা)?|জামা(?:টা|গুলো)?|সেট(?:টা)?|থ্রি\s*পিস(?:টা)?|এটা|এইটা|ওটা|এই\s*ড্রেস|এই\s*জামা|ড্রেস(?:টা)?)\s*(?:কি\s*|এখন\s*|বর্তমানে\s*){0,2}(?:আছে|আছেনি|হবে|পাওয়া\s*যাবে|পাওয়া\s*যাবে|স্টকে\s*আছে)|স্টক(?:ে)?\s*(?:কি\s*)?(?:আছে|আছেনি|নাই)|পাওয়া\s*যাবে|পাওয়া\s*যাবে|(?:এখন|বর্তমানে)\s*আছে\s*(?:কি|কিনা|নি)|(?:mal|maal|jinish|eta|eita|product|dress|jama)(?:ta)?\s*(?:ki\s*)?(?:ache|ase|ace|available|pawa\s*jabe)|\b(?:available|in\s*stock|stock\s*ache)\b/iu', $low);
     }
 
     private function asksPriceOrTotal(string $low): bool

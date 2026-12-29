@@ -47,6 +47,13 @@ class MonitorHealthCommand extends Command
             $this->line('JSON written to: storage/logs/health-latest.json');
         }
 
+        // Scheduled `--alert` runs already persist health-latest.json and send alerts;
+        // returning non-zero makes Laravel's scheduler log a fake production.ERROR every 15m
+        // which then feeds back into APP_LOG_ERRORS_30M.
+        if ((bool) $this->option('alert')) {
+            return self::SUCCESS;
+        }
+
         return $report['status'] === 'CRITICAL' ? self::FAILURE : self::SUCCESS;
     }
 }

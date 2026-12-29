@@ -1512,7 +1512,14 @@ class SettingsController extends Controller
         if ($biz > 0) {
             $current = (array) $this->settings->bizGet($biz, "ai.{$biz}.autonomy", 'ai.autonomy', []);
             $merged = array_merge($current, $levels);
-            unset($merged['panic']); // panic never lives in a shop row - global only
+            // Preserve the shop's own Pause All AI flag if it was already set on ai.{biz}.autonomy;
+            // never copy platform-global panic into a shop row.
+            $ownRaw = $this->settings->get("ai.{$biz}.autonomy", null);
+            if (is_array($ownRaw) && array_key_exists('panic', $ownRaw)) {
+                $merged['panic'] = (bool) $ownRaw['panic'];
+            } else {
+                unset($merged['panic']);
+            }
             $this->setLoggedBiz($request, $biz, "ai.{$biz}.autonomy", 'ai.autonomy', $merged);
             $this->setLoggedBiz($request, $biz, "ai.{$biz}.working_hours", 'ai.working_hours', (string) ($data['working_hours'] ?? ''));
 

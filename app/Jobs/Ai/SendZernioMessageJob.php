@@ -78,8 +78,10 @@ class SendZernioMessageJob implements ShouldQueue
 
                 return;
             }
-            $globalAuto = (array) app(\App\Services\SettingsService::class)->get('ai.autonomy', []);
-            if (! empty($globalAuto['panic'])) {
+            $settingsSvc = app(\App\Services\SettingsService::class);
+            $globalAuto = (array) $settingsSvc->get('ai.autonomy', []);
+            $shopAuto = (array) $settingsSvc->get('ai.'.(int) $conv->business_id.'.autonomy', []);
+            if (! empty($globalAuto['panic']) || ! empty($shopAuto['panic'])) {
                 $this->markFailed($msg, 'blocked_by_ai_panic', $conv, true);
 
                 return;

@@ -1524,17 +1524,29 @@ class MessagesController extends Controller
 
     public function panic(Request $request): RedirectResponse
     {
-        // The panic flag lives in the platform-global ai.autonomy setting
-        // (it pauses AI for EVERY shop, not just the caller's), so it
-        // stays platform admin only even though the channel levels in
-        // the same row are now namespaced per shop (ai.{biz}.autonomy).
-        // Per-conversation AI pause (toggleAi) stays available to sellers.
-        abort_unless((bool) ($request->user()?->is_platform_admin), 403);
-        $auto = $this->settings->get('ai.autonomy', []);
-        $auto['panic'] = !($auto['panic'] ?? false);
-        $this->settings->set('ai.autonomy', $auto, $request->user()?->id);
+        $user = $request->user();
+        $isPlatformGlobal = (bool) ($user?->is_platform_admin) && ! \App\Support\ShopContext::isViewMode($request);
 
-        return back()->with('success', $auto['panic'] ? __('All AI paused') : __('AI resumed'));
+        // Platform admin outside view-as toggles the platform-global emergency pause;
+        // sellers (and admin inside view-as-seller) toggle ONLY their own shop's AI pause
+        // (ai.{biz}.autonomy['panic']) so one seller can never pause another seller's shop.
+        if ($isPlatformGlobal) {
+            $auto = $this->settings->get('ai.autonomy', []);
+            $auto = is_array($auto) ? $auto : [];
+            $auto['panic'] = ! ($auto['panic'] ?? false);
+            $this->settings->set('ai.autonomy', $auto, $user?->id);
+
+            return back()->with('success', $auto['panic'] ? __('All AI paused') : __('AI resumed'));
+        }
+
+        $biz = \App\Support\ShopContext::id($request);
+        abort_if($biz <= 0, 403);
+        $own = $this->settings->bizGet($biz, "ai.{$biz}.autonomy", 'ai.autonomy', []);
+        $own = is_array($own) ? $own : [];
+        $own['panic'] = ! ($own['panic'] ?? false);
+        $this->settings->set("ai.{$biz}.autonomy", $own, $user?->id);
+
+        return back()->with('success', $own['panic'] ? __('All AI paused for your shop') : __('AI resumed for your shop'));
     }
 
     public function activity(Request $request): Response

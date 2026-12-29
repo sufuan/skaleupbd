@@ -1062,26 +1062,24 @@ export default function Inbox({
                             >
                                 {soundEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
                             </button>
-                            {notifPerm === 'default' && (
+                            {notifPerm !== 'unsupported' && notifPerm !== 'granted' && (
                                 <button
                                     type="button"
                                     className="sn-btn sn-btn-sm !px-2"
                                     onClick={requestBrowserNotif}
-                                    title={t('Enable browser notifications')}
+                                    title={notifPerm === 'denied' ? t('Browser notifications blocked in browser settings') : t('Enable browser notifications')}
                                     aria-label={t('Enable notifications')}
                                 >
                                     <Bell size={14} aria-hidden="true" />
                                 </button>
                             )}
-                            {isPlatformAdmin && (
-                                <Button
-                                    variant={aiPanic ? 'primary' : 'danger'}
-                                    size="sm"
-                                    onClick={() => router.post('/messages/panic', {}, { preserveScroll: true })}
-                                >
-                                    {aiPanic ? t('Resume AI') : t('Pause all AI')}
-                                </Button>
-                            )}
+                            <Button
+                                variant={aiPanic ? 'primary' : 'danger'}
+                                size="sm"
+                                onClick={() => router.post('/messages/panic', {}, { preserveScroll: true })}
+                            >
+                                {aiPanic ? t('Resume AI') : t('Pause all AI')}
+                            </Button>
                         </>
                     }
                 />

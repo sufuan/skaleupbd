@@ -316,12 +316,45 @@ class HealthMonitorService
 
         $aiRuns24h = Schema::hasTable('ai_runs') ? DB::table('ai_runs')->where('created_at', '>=', $since)->count() : 0;
         $aiCostBdt24h = Schema::hasTable('ai_usage_logs') ? round((float) DB::table('ai_usage_logs')->where('created_at', '>=', $since)->sum('cost_bdt'), 2) : 0.0;
-        $aiUsageErrors24h = Schema::hasTable('ai_usage_logs')
-            ? DB::table('ai_usage_logs')->where('created_at', '>=', $since)->where('status', '!=', 'ok')->count()
-            : 0;
+        // Only count real unrecovered errors (status='fallback' is a SUCCEEDED fallback call, not an error!).
+        // Also exclude primary 'failed' rows that were immediately recovered by a 'fallback' row within 15s.
+        $aiUsageErrors24h = 0;
+        $aiUsageFallbacks24h = 0;
+        if (Schema::hasTable('ai_usage_logs')) {
+            $aiUsageFallbacks24h = DB::table('ai_usage_logs')
+                ->where('created_at', '>=', $since)
+                ->where('status', 'fallback')
+                ->count();
+            $failedRows = DB::table('ai_usage_logs')
+                ->where('created_at', '>=', $since)
+                ->whereIn('status', ['failed', 'error', 'unsafe_output'])
+                ->get(['id', 'business_id', 'task_type', 'status', 'created_at']);
+            $fallbackRows = DB::table('ai_usage_logs')
+                ->where('created_at', '>=', $since)
+                ->where('status', 'fallback')
+                ->get(['business_id', 'task_type', 'created_at']);
+            foreach ($failedRows as $fr) {
+                $recovered = false;
+                if ($fr->status === 'failed') {
+                    $fTs = strtotime((string) $fr->created_at) ?: 0;
+                    foreach ($fallbackRows as $fb) {
+                        $fbTs = strtotime((string) $fb->created_at) ?: 0;
+                        if ((int) $fb->business_id === (int) $fr->business_id
+                            && (string) $fb->task_type === (string) $fr->task_type
+                            && $fbTs >= $fTs && ($fbTs - $fTs) <= 20) {
+                            $recovered = true;
+                            break;
+                        }
+                    }
+                }
+                if (! $recovered) {
+                    $aiUsageErrors24h++;
+                }
+            }
+        }
         if ($aiUsageErrors24h > 0) {
             $sev = $aiUsageErrors24h >= 10 ? 'CRITICAL' : 'WARN';
-            $this->flag($sev, 'ai_messaging', 'AI_LLM_ERRORS_24H', "{$aiUsageErrors24h} AI LLM call error(s) in last 24h.", $aiUsageErrors24h);
+            $this->flag($sev, 'ai_messaging', 'AI_LLM_ERRORS_24H', "{$aiUsageErrors24h} unrecovered AI LLM call error(s) in last 24h.", $aiUsageErrors24h);
         }
 
         $slaBreached = Schema::hasTable('handoffs')
@@ -352,6 +385,7 @@ class HealthMonitorService
             'ai_force_legacy_all' => $forceLegacy,
             'ai_runs_24h' => $aiRuns24h,
             'ai_usage_errors_24h' => $aiUsageErrors24h,
+            'ai_usage_fallbacks_24h' => $aiUsageFallbacks24h,
             'ai_cost_bdt_24h' => $aiCostBdt24h,
             'sla_breached_handoffs' => $slaBreached,
             'channel_errors' => $chErrors,
@@ -457,7 +491,9 @@ class HealthMonitorService
         }
 
         $pbxBackoff = Cache::has('pbx:maintain:bridge_backoff');
-        if ($pbxSeats > 0 && $pbxBackoff) {
+        // Call center / PBX is not live yet unless PBX_MONITOR_ALERT=true; keep all PBX code &
+        // telemetry intact without raising noisy false WARN alerts while PBX is parked.
+        if ($pbxSeats > 0 && $pbxBackoff && (bool) config('monitoring.pbx_alert_enabled', false)) {
             $this->flag('WARN', 'comms_pbx', 'PBX_BRIDGE_UNREACHABLE', 'PBX bridge is currently in cooldown (unreachable) while seats are active.', 1);
         }
 
@@ -498,7 +534,7 @@ class HealthMonitorService
             }
         }
 
-        $appErrors30m = $this->countRecentLogMatches(30, '/\.(ERROR|CRITICAL|EMERGENCY):/');
+        $appErrors30m = $this->countRecentLogMatches(30, '/\.(ERROR|CRITICAL|EMERGENCY):/', '/Scheduled command .*monitor:health/');
         if ($appErrors30m > 0) {
             $sev = $appErrors30m >= 10 ? 'CRITICAL' : 'WARN';
             $this->flag($sev, 'infra', 'APP_LOG_ERRORS_30M', "{$appErrors30m} application ERROR/CRITICAL log entries in last 30 minutes.", $appErrors30m);
@@ -547,7 +583,7 @@ class HealthMonitorService
     }
 
     /** Tail last 256 KB of laravel.log and count lines matching $pattern within the last $minutes. */
-    private function countRecentLogMatches(int $minutes, string $pattern): int
+    private function countRecentLogMatches(int $minutes, string $pattern, ?string $ignorePattern = null): int
     {
         $path = storage_path('logs/laravel.log');
         if (! is_file($path) || ! is_readable($path)) {
@@ -576,6 +612,9 @@ class HealthMonitorService
             }
             $ts = strtotime($m[1]);
             if ($ts === false || $ts < $cutoff) {
+                continue;
+            }
+            if ($ignorePattern !== null && preg_match($ignorePattern, $line)) {
                 continue;
             }
             if (preg_match($pattern, $line)) {

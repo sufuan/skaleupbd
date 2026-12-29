@@ -251,9 +251,8 @@ class RouteRegistry
         'settings.aiTraining.learn' => ['shop', 'settings', 'edit'],
         'settings.aiTraining.suggestions.approve' => ['shop', 'settings', 'edit'],
         'settings.aiTraining.suggestions.reject' => ['shop', 'settings', 'edit'],
-        // The AI panic switch flips a platform-global flag (ai.* is
-        // platform scope until it is namespaced per business).
-        'messages.panic' => ['platform', 'messages', 'edit'],
+        // Pause all AI: platform admin toggles platform-wide; sellers toggle their own shop only.
+        'messages.panic' => ['shop', 'messages', 'edit'],
 
         // ------------------------------------------------ shop: dashboard
         'dashboard' => ['shop', 'dashboard', 'view'],

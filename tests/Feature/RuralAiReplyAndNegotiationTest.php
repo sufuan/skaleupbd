@@ -318,4 +318,43 @@ class RuralAiReplyAndNegotiationTest extends TestCase
         $this->assertSame('Narsingdi', $manualOrder->district);
         $this->assertSame('মাধবদী', $manualOrder->area);
     }
+
+    public function test_rural_stock_availability_slang_and_seller_scoped_pause_all_ai(): void
+    {
+        $brain = app(RuleBrainService::class);
+
+        // Stock slang: "ভাইয়া মালটা কি আছে", "মাল আছে?", "এটা কি আছে?", "জিনিসটা কি পাওয়া যাবে?"
+        foreach (['ভাইয়া মালটা কি আছে', 'মাল আছে?', 'এটা কি আছে?', 'জিনিসটা কি পাওয়া যাবে?'] as $idx => $q) {
+            $conv = $this->makeTikTokConv('stock_buyer_'.$idx, 'tt-stk-'.$idx);
+            $r = $brain->handleIncoming($conv, $q, ['disable_llm' => true]);
+            $this->assertNotNull($r);
+            $this->assertSame('stock_reply', $r->meta['kind'] ?? null);
+            $this->assertStringContainsString('স্টকে আছে', $r->body);
+            $this->assertStringContainsString('1,200', $r->body);
+        }
+
+        // Seller clicks red "Pause all AI" -> pauses ONLY their shop, NOT another seller's shop!
+        $otherBiz = Business::create(['name' => 'Other Shop', 'public_id' => 'other-shop', 'status' => 'approved']);
+        $settings = app(SettingsService::class);
+        $settings->set("ai.{$otherBiz->id}.autonomy", ['tiktok' => 'full_auto', 'facebook' => 'full_auto']);
+
+        $res = $this->actingAs($this->owner)->post('/messages/panic');
+        $res->assertRedirect();
+        $this->assertTrue($brain->autonomy($this->biz->id)['panic']);
+        $this->assertFalse($brain->autonomy($otherBiz->id)['panic']);
+
+        // While paused for Sitara Fashion, AI stays silent
+        $convPaused = $this->makeTikTokConv('paused_buyer', 'tt-paused');
+        $this->assertNull($brain->handleIncoming($convPaused, 'দাম কত', ['disable_llm' => true]));
+
+        // Clicking again resumes AI for Sitara Fashion
+        $this->actingAs($this->owner)->post('/messages/panic')->assertRedirect();
+        $this->assertFalse($brain->autonomy($this->biz->id)['panic']);
+
+        // Also verify village prefers explicit গ্রাম over ইউনিয়ন (C#55 real chat)
+        $parsed = app(RuralAddressParser::class)->parseAndMerge('মো: সিফাত চৌধুরী 01340649333 জেলা: জয়পুরহাট থানা: পাঁচবিবি ইউনিয়ন: কুসুম্বা গ্রাম: ঢাকার পাড়া');
+        $this->assertSame('পাঁচবিবি', $parsed['thana']);
+        $this->assertSame('জয়পুরহাট', $parsed['district']);
+        $this->assertStringContainsString('ঢাকার পাড়া', (string) $parsed['village']);
+    }
 }
