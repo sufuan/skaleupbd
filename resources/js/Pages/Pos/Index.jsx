@@ -421,13 +421,59 @@ export default function Index({
     }, [products, scanHighlight, handleAddProduct, beep, flash]);
 
     const setQty = useCallback((key, qty) => {
+        setDirectSellingPrice('');
         setCart((c) => setCartLineQty(c, key, qty));
     }, []);
 
-    const totals = useMemo(
+    const [directSellingPrice, setDirectSellingPrice] = useState('');
+
+    const setLinePrice = useCallback((key, rawPrice) => {
+        setDirectSellingPrice('');
+        const cleaned = rawPrice === '' ? 0 : Math.max(0, Number(rawPrice) || 0);
+        setCart((c) =>
+            c.map((l) =>
+                l.key === key
+                    ? { ...l, price: cleaned, customPriceEdited: true }
+                    : l,
+            ),
+        );
+    }, []);
+
+    const baseTotals = useMemo(
         () => calcPosTotals(cart, form.data.discount),
         [cart, form.data.discount],
     );
+
+    const totals = useMemo(() => {
+        if (directSellingPrice === '' || cart.length === 0) {
+            return baseTotals;
+        }
+        const target = Math.max(0, Number(directSellingPrice) || 0);
+        if (target <= baseTotals.subtotal) {
+            const disc = Math.round((baseTotals.subtotal - target) * 100) / 100;
+            return { ...baseTotals, discount: disc, total: target };
+        }
+        return { ...baseTotals, discount: 0, total: target };
+    }, [baseTotals, directSellingPrice, cart.length]);
+
+    const handleDiscountChange = (rawVal) => {
+        setDirectSellingPrice('');
+        form.setData('discount', rawVal);
+    };
+
+    const handleDirectSellingPriceChange = (rawVal) => {
+        setDirectSellingPrice(rawVal);
+        if (rawVal === '') {
+            form.setData('discount', 0);
+            return;
+        }
+        const v = Math.max(0, Number(rawVal) || 0);
+        if (v <= baseTotals.subtotal) {
+            form.setData('discount', Math.round((baseTotals.subtotal - v) * 100) / 100);
+        } else {
+            form.setData('discount', 0);
+        }
+    };
 
     const selectedMethod = form.data.payment_method;
     const isCashMethod = String(selectedMethod || '').toLowerCase() === 'cash';
@@ -554,6 +600,7 @@ export default function Index({
         }));
         form.transform((d) => ({
             discount: totals.discount,
+            ...(directSellingPrice !== '' ? { selling_price: Math.max(0, Number(directSellingPrice) || 0) } : {}),
             payment_method: paymentSummary.primaryMethod,
             customer_name: d.customer_name || '',
             customer_phone: d.customer_phone || '',
@@ -562,11 +609,13 @@ export default function Index({
                 product_id: l.product_id,
                 variant_id: l.variant_id,
                 qty: l.qty,
+                ...(l.customPriceEdited ? { custom_price: Math.max(0, Number(l.price) || 0) } : {}),
             })),
         }));
         form.post('/pos', {
             onSuccess: () => {
                 setCart([]);
+                setDirectSellingPrice('');
                 setCashReceived('');
                 setSingleRef('');
                 setSplitMode(false);
@@ -584,7 +633,7 @@ export default function Index({
                 setMobilePane('catalog');
             },
         });
-    }, [submitGuard.ok, form, totals.discount, paymentSummary, cart, safeMethods]);
+    }, [submitGuard.ok, form, totals.discount, directSellingPrice, paymentSummary, cart, safeMethods]);
 
     const handleHoldBill = useCallback(() => {
         if (cart.length === 0) return;
@@ -1268,6 +1317,21 @@ export default function Index({
                                                     +
                                                 </button>
                                             </div>
+                                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                                <span style={{ fontSize: 11, color: 'var(--mut)', fontWeight: 600 }}>৳</span>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    step="any"
+                                                    aria-label={`${t('Unit price')} ${l.name}`}
+                                                    data-testid={`pos-line-price-${l.key}`}
+                                                    className="sn-input sn-num"
+                                                    style={{ width: 82, height: 28, padding: '2px 7px', fontSize: 12, textAlign: 'right' }}
+                                                    value={l.price}
+                                                    onChange={(e) => setLinePrice(l.key, e.target.value)}
+                                                    title={t('Direct unit selling price')}
+                                                />
+                                            </div>
                                             {l.stockKnown && (
                                                 <span className="pos-line-stock sn-num">
                                                     {t('Stock')}: {num(l.max)}
@@ -1418,19 +1482,42 @@ export default function Index({
                                 )}
                             </div>
 
-                            {/* Discount Row */}
-                            <div className="pos-discount-row">
-                                <label htmlFor="pos-discount-input" className="pos-discount-lbl">
-                                    {t('Discount')} (৳)
-                                </label>
-                                <input
-                                    id="pos-discount-input"
-                                    type="number"
-                                    min="0"
-                                    className="sn-input sn-num pos-discount-inp"
-                                    value={form.data.discount}
-                                    onChange={(e) => form.setData('discount', e.target.value)}
-                                />
+                            {/* Discount & Direct Selling Price Row (both options available together) */}
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                <div className="pos-discount-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+                                    <label htmlFor="pos-discount-input" className="pos-discount-lbl" style={{ fontSize: 11.5 }}>
+                                        {t('Discount')} (৳)
+                                    </label>
+                                    <input
+                                        id="pos-discount-input"
+                                        data-testid="pos-discount-input"
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        className="sn-input sn-num pos-discount-inp"
+                                        style={{ width: '100%' }}
+                                        value={form.data.discount}
+                                        onChange={(e) => handleDiscountChange(e.target.value)}
+                                    />
+                                </div>
+                                <div className="pos-discount-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+                                    <label htmlFor="pos-selling-price-input" className="pos-discount-lbl" style={{ fontSize: 11.5 }}>
+                                        {t('Selling Price')} (৳)
+                                    </label>
+                                    <input
+                                        id="pos-selling-price-input"
+                                        data-testid="pos-selling-price-input"
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        placeholder={cart.length > 0 ? String(totals.total) : '0'}
+                                        disabled={cart.length === 0}
+                                        className="sn-input sn-num pos-discount-inp"
+                                        style={{ width: '100%' }}
+                                        value={directSellingPrice !== '' ? directSellingPrice : (cart.length > 0 ? String(totals.total) : '')}
+                                        onChange={(e) => handleDirectSellingPriceChange(e.target.value)}
+                                    />
+                                </div>
                             </div>
 
                             {/* 3-Option Payment Status Selector (Full Paid | Partially Paid | Unpaid) */}

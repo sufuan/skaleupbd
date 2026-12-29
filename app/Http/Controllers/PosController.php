@@ -181,7 +181,9 @@ class PosController extends Controller
             'items.*.product_id' => ['required', 'integer'],
             'items.*.variant_id' => ['nullable', 'integer'],
             'items.*.qty' => ['required', 'integer', 'min:1', 'max:100000'],
+            'items.*.custom_price' => ['nullable', 'numeric', 'min:0'],
             'discount' => ['nullable', 'numeric', 'min:0'],
+            'selling_price' => ['nullable', 'numeric', 'min:0'],
             // Old screens send one payment_method and pay in full;
             // new screens send payments[] (split, partial, or [] for
             // a full due with a phone number).
@@ -201,17 +203,58 @@ class PosController extends Controller
 
         try {
             $order = DB::transaction(function () use ($request, $biz, $data, $items) {
+                $discount = (float) ($data['discount'] ?? 0);
+
+                // Direct selling price option alongside discount (owner rule 2026-12-29):
+                // if the seller enters a target selling_price directly (e.g. 450 on a 500
+                // product), translate it cleanly into discount (when <= subtotal) or
+                // proportional item custom_price (when > subtotal).
+                if (array_key_exists('selling_price', $data) && $data['selling_price'] !== null && $data['selling_price'] !== '') {
+                    [$baseSubtotal] = $this->pos->priceCart($biz, $items, 0);
+                    $target = max(0.0, round((float) $data['selling_price'], 2));
+                    if ($target <= $baseSubtotal) {
+                        $discount = round($baseSubtotal - $target, 2);
+                    } else {
+                        $discount = 0.0;
+                        $totalQty = max(1, (int) collect($items)->sum('qty'));
+                        if (count($items) === 1) {
+                            $items[0]['custom_price'] = round($target / max(1, (int) $items[0]['qty']), 2);
+                        } elseif ($baseSubtotal > 0) {
+                            $ratio = $target / $baseSubtotal;
+                            $running = 0.0;
+                            $lastIdx = count($items) - 1;
+                            foreach ($items as $idx => $it) {
+                                $prod = Product::where('business_id', $biz)->find($it['product_id']);
+                                $var = ! empty($it['variant_id']) && $prod ? $prod->variants()->find($it['variant_id']) : null;
+                                $origUnit = array_key_exists('custom_price', $it) && $it['custom_price'] !== null
+                                    ? (float) $it['custom_price']
+                                    : ($var ? $var->effectivePrice() : ($prod ? $prod->effectivePrice() : 0.0));
+                                $q = max(1, (int) $it['qty']);
+                                if ($idx === $lastIdx) {
+                                    $items[$idx]['custom_price'] = max(0.0, round(($target - $running) / $q, 2));
+                                } else {
+                                    $newUnit = round($origUnit * $ratio, 2);
+                                    $items[$idx]['custom_price'] = $newUnit;
+                                    $running += $newUnit * $q;
+                                }
+                            }
+                        } else {
+                            $items[0]['custom_price'] = round($target / $totalQty, 2);
+                        }
+                    }
+                }
+
                 if ($request->has('payments')) {
                     $lines = $data['payments'] ?? [];
                 } else {
-                    [, , $total] = $this->pos->priceCart($biz, $items, (float) ($data['discount'] ?? 0));
+                    [, , $total] = $this->pos->priceCart($biz, $items, $discount);
                     $method = in_array($data['payment_method'] ?? '', self::PAYMENT_METHODS, true) ? $data['payment_method'] : 'Cash';
                     $lines = $total > 0 && ($data['payment_method'] ?? '') !== 'Due'
                         ? [['method' => $method, 'amount' => $total]] : [];
                 }
 
                 return $this->pos->createSale(
-                    $biz, $items, (float) ($data['discount'] ?? 0), $lines, 0,
+                    $biz, $items, $discount, $lines, 0,
                     $data['customer_name'] ?? null, $data['customer_phone'] ?? null, $request->user()
                 );
             });
@@ -641,11 +684,18 @@ class PosController extends Controller
 
     private function cartItems(array $items): array
     {
-        return collect($items)->map(fn ($i) => [
-            'product_id' => (int) $i['product_id'],
-            'variant_id' => isset($i['variant_id']) ? (int) $i['variant_id'] : null,
-            'qty' => (int) $i['qty'],
-        ])->all();
+        return collect($items)->map(function ($i) {
+            $row = [
+                'product_id' => (int) $i['product_id'],
+                'variant_id' => isset($i['variant_id']) ? (int) $i['variant_id'] : null,
+                'qty' => (int) $i['qty'],
+            ];
+            if (array_key_exists('custom_price', $i) && $i['custom_price'] !== null && $i['custom_price'] !== '' && is_numeric($i['custom_price'])) {
+                $row['custom_price'] = max(0.0, round((float) $i['custom_price'], 2));
+            }
+
+            return $row;
+        })->all();
     }
 
     private function ownPos(Request $request, Order $order): void

@@ -48,6 +48,7 @@ import {
     Wallet,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import SellerDashboardHome from '@/Components/Dashboard/SellerDashboardHome';
 import './Dashboard.css';
 
 const VIEWS = [
@@ -1987,6 +1988,7 @@ export default function Dashboard({
     team = {},
     act = {},
     billing = null,
+    summary = null,
     dailySummary = null,
     dashboardPnl = null,
 }) {
@@ -2142,10 +2144,21 @@ export default function Dashboard({
         if (f !== committedFrom.current || toDate !== committedTo.current) navRange(f, toDate);
     };
 
+    const yesterdayIso = addDaysIso(todayIso, -1);
     const goToday = () => navRange(todayIso, todayIso);
+    const goYesterday = () => navRange(yesterdayIso, yesterdayIso);
     const goLastDays = (n) => navRange(addDaysIso(todayIso, -(n - 1)), todayIso);
-    const isTodayRange = safeFrom === safeTo || (Boolean(my?.is_today) && safeFrom === safeTo);
-    const activePreset = isTodayRange ? '1d' : Number(my?.days) === 7 ? '7d' : Number(my?.days) >= 28 ? '30d' : 'custom';
+    const isTodayRange = safeFrom === todayIso && safeTo === todayIso;
+    const isYesterdayRange = safeFrom === yesterdayIso && safeTo === yesterdayIso;
+    const activePreset = isTodayRange
+        ? '1d'
+        : isYesterdayRange
+            ? 'yesterday'
+            : Number(my?.days) === 7 && safeTo === todayIso
+                ? '7d'
+                : Number(my?.days) >= 28 && safeTo === todayIso
+                    ? '30d'
+                    : 'custom';
 
     const navBasis = (b) => router.get('/dashboard', {
         ...(!isTodayRange ? { from: safeFrom, to: safeTo } : {}),
@@ -2211,7 +2224,12 @@ export default function Dashboard({
                                 <span aria-hidden="true">·</span>
                                 <span className="sdx-mono">{t('DHAKA')} {clock}</span>
                             </div>
-                            <h1 className="sdx-title">{greetingTitle}</h1>
+                            <h1 className="sdx-title">
+                                {greetingTitle}{pageProps.auth?.business?.name ? `, ${pageProps.auth.business.name}` : ''}
+                            </h1>
+                            <p style={{ margin: '3px 0 0', fontSize: 12.5, color: '#64748b' }}>
+                                এখানে আজকের মোট বিক্রি, ক্যাশ, অর্ডার ও স্টকের রিয়েল-টাইম লাইভ বিবরণ
+                            </p>
                         </div>
 
                         <div className="sdx-controls">
@@ -2220,22 +2238,25 @@ export default function Dashboard({
                                     type="button"
                                     className={`sdx-preset-btn ${activePreset === '1d' ? 'is-active' : ''}`}
                                     onClick={goToday}
+                                    data-testid="dash-preset-today"
                                 >
                                     {t('Today')}
                                 </button>
                                 <button
                                     type="button"
-                                    className={`sdx-preset-btn ${activePreset === '7d' ? 'is-active' : ''}`}
-                                    onClick={() => goLastDays(7)}
+                                    className={`sdx-preset-btn ${activePreset === 'yesterday' ? 'is-active' : ''}`}
+                                    onClick={goYesterday}
+                                    data-testid="dash-preset-yesterday"
                                 >
-                                    {t('Last 7 days')}
+                                    {t('Yesterday')}
                                 </button>
                                 <button
                                     type="button"
-                                    className={`sdx-preset-btn ${activePreset === '30d' ? 'is-active' : ''}`}
-                                    onClick={() => goLastDays(30)}
+                                    className={`sdx-preset-btn ${activePreset === '7d' ? 'is-active' : ''}`}
+                                    onClick={() => goLastDays(7)}
+                                    data-testid="dash-preset-7d"
                                 >
-                                    {t('Last 30 days')}
+                                    {t('Last 7 days')}
                                 </button>
                             </div>
 
@@ -2346,7 +2367,21 @@ export default function Dashboard({
                     </nav>
 
                     {/* Active View Content */}
-                    {view === 'My Dashboard' && (
+                    {view === 'My Dashboard' && summary && (
+                        <SellerDashboardHome
+                            summaryData={summary}
+                            my={my}
+                            hero={hero}
+                            triage={triage}
+                            checklist={checklist}
+                            history={history}
+                            showFinance={showFinance}
+                            showOrders={showOrders}
+                            showReports={showReports}
+                            showInventory={showInventory}
+                        />
+                    )}
+                    {view === 'My Dashboard' && !summary && (
                         <MorningCommandDesk
                             my={my}
                             dailySummary={dailySummary}

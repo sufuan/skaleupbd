@@ -1,0 +1,950 @@
+/* Redesigned Seller Dashboard Content Styles (scoped strictly to .sbd-* so base AppLayout/sidebar/topbar never change) */
+
+.sbd-root {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.sbd-num {
+    font-variant-numeric: tabular-nums;
+}
+
+/* ==================== SECTION 1: DARK NAVY SUMMARY PANEL ==================== */
+.sbd-hero-panel {
+    background: linear-gradient(135deg, #1b1744 0%, #1e1b4b 52%, #17214d 100%);
+    border-radius: 20px;
+    padding: 22px 24px 18px;
+    color: #ffffff;
+    box-shadow: 0 12px 32px -12px rgba(23, 21, 68, 0.38);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.sbd-hero-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.sbd-hero-title {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 700;
+    color: #ffffff;
+    letter-spacing: -0.01em;
+}
+
+.sbd-hero-sub {
+    margin: 3px 0 0;
+    font-size: 12px;
+    color: rgba(203, 213, 225, 0.78);
+}
+
+.sbd-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.sbd-kpi-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 144px;
+    padding: 14px 15px 12px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    text-decoration: none;
+    color: #ffffff;
+    transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+    position: relative;
+    overflow: hidden;
+}
+
+.sbd-kpi-card:hover {
+    transform: translateY(-2px);
+    background: rgba(255, 255, 255, 0.095);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+.sbd-kpi-card.is-profit {
+    background: linear-gradient(155deg, rgba(16, 185, 129, 0.2) 0%, rgba(6, 78, 59, 0.32) 100%);
+    border: 1px solid rgba(52, 211, 153, 0.42);
+}
+
+.sbd-kpi-card.is-profit:hover {
+    background: linear-gradient(155deg, rgba(16, 185, 129, 0.28) 0%, rgba(6, 78, 59, 0.4) 100%);
+    border-color: rgba(52, 211, 153, 0.65);
+}
+
+.sbd-kpi-card.is-loss {
+    background: linear-gradient(155deg, rgba(239, 68, 68, 0.22) 0%, rgba(127, 29, 29, 0.32) 100%);
+    border: 1px solid rgba(248, 113, 113, 0.42);
+}
+
+.sbd-kpi-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.sbd-kpi-ic {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.sbd-kpi-ic.is-sales { background: rgba(99, 102, 241, 0.26); color: #a5b4fc; }
+.sbd-kpi-ic.is-cash { background: rgba(16, 185, 129, 0.24); color: #6ee7b7; }
+.sbd-kpi-ic.is-due { background: rgba(245, 158, 11, 0.24); color: #fcd34d; }
+.sbd-kpi-ic.is-exp { background: rgba(239, 68, 68, 0.24); color: #fca5a5; }
+.sbd-kpi-ic.is-profit { background: rgba(16, 185, 129, 0.28); color: #34d399; }
+
+.sbd-kpi-arrow {
+    color: #34d399;
+    opacity: 0.9;
+}
+
+.sbd-kpi-lbl {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: rgba(226, 232, 240, 0.85);
+    line-height: 1.3;
+}
+
+.sbd-kpi-val {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.18;
+    margin-top: 4px;
+    color: #ffffff;
+}
+
+.sbd-kpi-val.is-due { color: #fbbf24; }
+.sbd-kpi-val.is-profit { color: #34d399; }
+.sbd-kpi-val.is-loss { color: #fca5a5; }
+
+.sbd-kpi-sub {
+    font-size: 11px;
+    color: rgba(203, 213, 225, 0.74);
+    margin-top: 4px;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.sbd-spark-wrap {
+    margin-top: 8px;
+    height: 30px;
+    width: 100%;
+}
+
+.sbd-spark-svg {
+    width: 100%;
+    height: 30px;
+    display: block;
+    overflow: visible;
+}
+
+.sbd-hero-footer {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 18px;
+    font-size: 12px;
+    color: rgba(203, 213, 225, 0.86);
+}
+
+.sbd-hero-foot-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    text-decoration: none;
+    color: rgba(203, 213, 225, 0.86);
+    transition: color 0.15s ease;
+}
+
+.sbd-hero-foot-item:hover {
+    color: #ffffff;
+}
+
+.sbd-hero-foot-item strong {
+    color: #ffffff;
+    font-weight: 700;
+}
+
+.sbd-hero-foot-sep {
+    color: rgba(255, 255, 255, 0.22);
+}
+
+/* ==================== SHARED WHITE CARD SYSTEM ==================== */
+.sbd-2col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+}
+
+.sbd-card {
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 18px;
+    padding: 20px 22px;
+    box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.06);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.sbd-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.sbd-card-title-wrap {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+}
+
+.sbd-card-ic {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.sbd-card-ic.is-indigo { background: #eef2ff; color: #4f46e5; }
+.sbd-card-ic.is-emerald { background: #ecfdf5; color: #059669; }
+.sbd-card-ic.is-amber { background: #fffbeb; color: #d97706; }
+.sbd-card-ic.is-purple { background: #f5f3ff; color: #7c3aed; }
+
+.sbd-card-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.sbd-card-sub {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: #64748b;
+}
+
+.sbd-live-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: #dcfce7;
+    color: #15803d;
+}
+
+.sbd-dark-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: #1e1b4b;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+    border: none;
+    cursor: pointer;
+    transition: background-color 0.15s ease, transform 0.12s ease;
+    white-space: nowrap;
+}
+
+.sbd-dark-btn:hover {
+    background: #312e81;
+    color: #ffffff;
+}
+
+.sbd-card-foot {
+    margin-top: auto;
+    padding-top: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.sbd-foot-note {
+    font-size: 11.5px;
+    color: #64748b;
+}
+
+/* ==================== SECTION 2: POS & WEB ORDERS ==================== */
+.sbd-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.sbd-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+}
+
+.sbd-table th {
+    text-align: left;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748b;
+    padding: 8px 8px 10px;
+    border-bottom: 1px solid #f1f5f9;
+    white-space: nowrap;
+}
+
+.sbd-table td {
+    padding: 10px 8px;
+    border-bottom: 1px solid #f1f5f9;
+    color: #1e293b;
+    vertical-align: middle;
+}
+
+.sbd-table tr:last-child td {
+    border-bottom: none;
+}
+
+.sbd-order-link {
+    font-weight: 700;
+    color: #1e1b4b;
+    text-decoration: none;
+}
+
+.sbd-order-link:hover {
+    text-decoration: underline;
+    color: #4f46e5;
+}
+
+.sbd-order-time {
+    display: block;
+    font-size: 10.5px;
+    color: #94a3b8;
+    font-weight: 500;
+    margin-top: 1px;
+}
+
+.sbd-due-amt {
+    color: #d97706;
+    font-weight: 700;
+}
+
+.sbd-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.sbd-badge.is-ok { background: #dcfce7; color: #15803d; }
+.sbd-badge.is-warn { background: #fef3c7; color: #b45309; }
+.sbd-badge.is-danger { background: #fee2e2; color: #b91c1c; }
+.sbd-badge.is-info { background: #dbeafe; color: #1d4ed8; }
+.sbd-badge.is-purple { background: #ede9fe; color: #6d28d9; }
+.sbd-badge.is-muted { background: #f1f5f9; color: #475569; }
+
+.sbd-empty-box {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 28px 16px;
+    color: #64748b;
+    font-size: 12.5px;
+    line-height: 1.55;
+    min-height: 120px;
+}
+
+.sbd-stages-box {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid #f1f5f9;
+}
+
+.sbd-stages-lbl {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #334155;
+    margin-bottom: 9px;
+}
+
+.sbd-stages-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.sbd-stage-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    text-decoration: none;
+    transition: opacity 0.14s ease, transform 0.12s ease;
+}
+
+.sbd-stage-pill:hover {
+    opacity: 0.88;
+    transform: translateY(-1px);
+}
+
+.sbd-stage-pill.is-pending { background: #fef3c7; color: #b45309; }
+.sbd-stage-pill.is-processing { background: #ede9fe; color: #6d28d9; }
+.sbd-stage-pill.is-shipped { background: #dbeafe; color: #1d4ed8; }
+.sbd-stage-pill.is-delivered { background: #dcfce7; color: #15803d; }
+.sbd-stage-pill.is-cancelled { background: #fee2e2; color: #b91c1c; }
+
+/* ==================== SECTION 3: LIVE STOCK & PRODUCT ==================== */
+.sbd-stock-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.sbd-stock-stat {
+    border-radius: 13px;
+    padding: 13px 16px;
+    text-decoration: none;
+    transition: transform 0.14s ease;
+}
+
+.sbd-stock-stat:hover {
+    transform: translateY(-1px);
+}
+
+.sbd-stock-stat.is-blue { background: #eff6ff; color: #1e40af; }
+.sbd-stock-stat.is-green { background: #ecfdf5; color: #047857; }
+.sbd-stock-stat.is-purple { background: #f5f3ff; color: #6d28d9; }
+.sbd-stock-stat.is-peach { background: #fff7ed; color: #c2410c; }
+
+.sbd-stock-stat-k {
+    font-size: 11.5px;
+    font-weight: 600;
+    opacity: 0.85;
+}
+
+.sbd-stock-stat-v {
+    font-size: 20px;
+    font-weight: 800;
+    margin-top: 4px;
+    letter-spacing: -0.02em;
+}
+
+.sbd-stock-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+}
+
+.sbd-stock-search {
+    position: relative;
+    flex: 1;
+    min-width: 220px;
+    max-width: 440px;
+}
+
+.sbd-stock-search-ic {
+    position: absolute;
+    left: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #94a3b8;
+    pointer-events: none;
+}
+
+.sbd-stock-search input {
+    width: 100%;
+    height: 36px;
+    padding: 0 12px 0 34px;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    font-size: 12.5px;
+    color: #0f172a;
+    outline: none;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.sbd-stock-search input:focus {
+    border-color: #4f46e5;
+    background: #ffffff;
+}
+
+.sbd-filter-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.sbd-filter-btn {
+    padding: 6px 13px;
+    border-radius: 999px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+
+.sbd-filter-btn:hover {
+    border-color: #cbd5e1;
+    background: #f8fafc;
+}
+
+.sbd-filter-btn.is-active {
+    background: #1e1b4b;
+    border-color: #1e1b4b;
+    color: #ffffff;
+}
+
+.sbd-prod-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 170px;
+}
+
+.sbd-prod-name {
+    font-weight: 700;
+    color: #0f172a;
+    font-size: 13px;
+}
+
+.sbd-bar-track {
+    width: 120px;
+    height: 5px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    overflow: hidden;
+}
+
+.sbd-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.25s ease;
+}
+
+.sbd-bar-fill.is-ok { background: #6366f1; }
+.sbd-bar-fill.is-low { background: #f59e0b; }
+.sbd-bar-fill.is-out { background: #ef4444; }
+
+.sbd-pager {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.sbd-pager-btn {
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.sbd-pager-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+/* ==================== SECTION 4: SMS & CALL + SALES BY CHANNEL ==================== */
+.sbd-sms-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    flex: 1;
+}
+
+.sbd-sms-box {
+    background: #f8fafc;
+    border: 1px solid #eef2f7;
+    border-radius: 13px;
+    padding: 14px 16px;
+    text-decoration: none;
+    color: #0f172a;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.sbd-sms-box:hover {
+    border-color: #cbd5e1;
+    background: #f1f5f9;
+}
+
+.sbd-sms-k {
+    font-size: 11.5px;
+    color: #64748b;
+    font-weight: 600;
+}
+
+.sbd-sms-v {
+    font-size: 21px;
+    font-weight: 800;
+    color: #0f172a;
+    margin-top: 6px;
+    letter-spacing: -0.02em;
+}
+
+.sbd-sms-v.is-green {
+    color: #059669;
+}
+
+.sbd-sms-s {
+    font-size: 11px;
+    color: #64748b;
+    margin-top: 5px;
+    line-height: 1.4;
+}
+
+.sbd-donuts-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    gap: 18px;
+    padding: 10px 0 18px;
+    flex-wrap: wrap;
+}
+
+.sbd-donut-box {
+    position: relative;
+    width: 142px;
+    height: 142px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.sbd-donut-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 12px;
+}
+
+.sbd-donut-lbl {
+    font-size: 11px;
+    font-weight: 600;
+    color: #64748b;
+}
+
+.sbd-donut-val {
+    font-size: 16px;
+    font-weight: 800;
+    color: #0f172a;
+    margin-top: 1px;
+}
+
+.sbd-donut-sub {
+    font-size: 10px;
+    color: #94a3b8;
+    margin-top: 1px;
+}
+
+.sbd-chan-boxes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: auto;
+}
+
+.sbd-chan-box {
+    background: #f8fafc;
+    border: 1px solid #eef2f7;
+    border-radius: 12px;
+    padding: 11px 14px;
+}
+
+.sbd-chan-k {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: #64748b;
+    font-weight: 600;
+}
+
+.sbd-chan-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.sbd-chan-v {
+    font-size: 14.5px;
+    font-weight: 800;
+    color: #0f172a;
+    margin-top: 4px;
+}
+
+/* ==================== SECTION 5: PROFIT, LOSS & CASH FLOW ==================== */
+.sbd-pnl-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.sbd-pnl-box {
+    background: #fcfcfd;
+    border: 1px solid #edf0f5;
+    border-radius: 14px;
+    padding: 16px 18px;
+}
+
+.sbd-pnl-box-title {
+    margin: 0 0 14px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sbd-pnl-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 0;
+    border-bottom: 1px solid #f1f5f9;
+    font-size: 12.5px;
+    color: #334155;
+}
+
+.sbd-pnl-row:last-child {
+    border-bottom: none;
+}
+
+.sbd-pnl-row.is-bold {
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.sbd-pnl-amt {
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.sbd-pnl-amt.is-neg { color: #e11d48; }
+.sbd-pnl-amt.is-pos { color: #059669; }
+
+.sbd-net-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 12px;
+    border-radius: 9px;
+    font-weight: 800;
+    font-size: 13.5px;
+    background: #dcfce7;
+    color: #047857;
+}
+
+.sbd-net-badge.is-loss {
+    background: #fee2e2;
+    color: #b91c1c;
+}
+
+.sbd-taka-list {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.sbd-taka-item-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+
+.sbd-taka-lbl {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #1e293b;
+}
+
+.sbd-taka-right {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.sbd-taka-amt {
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+    display: block;
+}
+
+.sbd-taka-pct {
+    font-size: 10.5px;
+    color: #94a3b8;
+    font-weight: 600;
+}
+
+.sbd-taka-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: #eef2f7;
+    overflow: hidden;
+}
+
+.sbd-taka-bar {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.25s ease;
+}
+
+/* ==================== SECTION 6: REMAINING UNIQUE WIDGETS ==================== */
+.sbd-sec6-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 6px;
+}
+
+.sbd-sec6-kicker {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #64748b;
+}
+
+.sbd-triage-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+}
+
+.sbd-triage-tile {
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 14px;
+    padding: 13px 15px;
+    text-decoration: none;
+    color: #0f172a;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: border-color 0.14s ease, transform 0.12s ease;
+}
+
+.sbd-triage-tile:hover {
+    border-color: #6366f1;
+    transform: translateY(-1px);
+}
+
+/* ==================== RESPONSIVE BREAKPOINTS ==================== */
+@media (max-width: 1200px) {
+    .sbd-kpi-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 960px) {
+    .sbd-2col,
+    .sbd-pnl-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .sbd-stock-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 680px) {
+    .sbd-hero-panel {
+        padding: 16px 14px 14px;
+        border-radius: 16px;
+    }
+
+    .sbd-kpi-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .sbd-kpi-card {
+        min-height: 112px;
+    }
+
+    .sbd-card {
+        padding: 16px 14px;
+        border-radius: 15px;
+    }
+
+    .sbd-sms-grid,
+    .sbd-chan-boxes {
+        grid-template-columns: 1fr;
+    }
+
+    .sbd-stock-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .sbd-stock-search {
+        max-width: none;
+    }
+}

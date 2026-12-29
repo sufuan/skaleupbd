@@ -79,7 +79,17 @@ class ViewAsReadOnly
         // /sidebar-counts poll can overwrite ViewAsController::exit()'s clear().
         $routeName = (string) ($request->route()?->getName() ?? '');
         if (! in_array($routeName, ['sidebar.counts', 'messages.inbox.poll', 'platform.viewAs.exit'], true)) {
-            $request->session()->put(ShopContext::SESSION_STARTED, now()->timestamp);
+            $nowTs = now()->timestamp;
+            $request->session()->put(ShopContext::SESSION_STARTED, $nowTs);
+            if (\Illuminate\Support\Facades\Cache::has(ShopContext::activeMirrorKey((int) $user->id))) {
+                ShopContext::rememberActiveMirror(
+                    $request,
+                    (int) $user->id,
+                    (int) $raw['business_id'],
+                    $nowTs,
+                    (float) $request->session()->get(ShopContext::SESSION_STARTED_PRECISE, (float) $nowTs)
+                );
+            }
         }
 
         return $next($request);

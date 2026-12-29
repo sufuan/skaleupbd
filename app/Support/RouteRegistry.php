@@ -257,6 +257,7 @@ class RouteRegistry
         // ------------------------------------------------ shop: dashboard
         'dashboard' => ['shop', 'dashboard', 'view'],
         'dashboard.earnings' => ['shop', 'dashboard', 'view'],
+        'dashboard.stock' => ['shop', 'dashboard', 'view'],
         'dashboard.ledger' => ['shop', 'dashboard', 'view'],
 
         // ------------------------------------------------ shop: settings
@@ -868,6 +869,7 @@ class RouteRegistry
     private const PLATFORM_SHARED_ROUTES = [
         'dashboard',
         'dashboard.earnings',
+        'dashboard.stock',
         'settings',
         'settings.cacheClear',
     ];

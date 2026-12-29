@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Order;
 use App\Services\DashboardStatsService;
+use App\Services\DashboardSummaryService;
 use App\Support\DhakaTime;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -12,7 +13,10 @@ use Inertia\Response;
 
 class DashboardController extends Controller
 {
-    public function __construct(private DashboardStatsService $stats) {}
+    public function __construct(
+        private DashboardStatsService $stats,
+        private DashboardSummaryService $summary,
+    ) {}
 
     /**
      * Every number comes from DashboardStatsService (one definition each).
@@ -89,6 +93,7 @@ class DashboardController extends Controller
                 ];
             })(),
             'my' => $this->stats->myDashboard($biz, $fromStr, $basis, $toStr),
+            'summary' => $this->summary->build($biz, $fromStr, $toStr),
             'dailySummary' => $this->stats->dailySummary($biz, $fromStr, $toStr),
             'dashboardPnl' => $this->stats->dashboardPnlPair($biz),
             'history' => $this->stats->historySummary($biz),
@@ -100,6 +105,34 @@ class DashboardController extends Controller
             'team' => $this->stats->team($biz, $fromStr, $toStr),
             'act' => $this->stats->activity($biz, $fromStr, $toStr),
         ]);
+    }
+
+    /** Server-side searchable, filterable, paginated Live Stock & Product endpoint. */
+    public function stock(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $biz = \App\Support\ShopContext::id($request);
+        $today = DhakaTime::today();
+        $validDay = fn ($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : null;
+        $fromStr = $validDay($request->query('from')) ?? $today;
+        $toStr = $validDay($request->query('to')) ?? $fromStr;
+        if ($fromStr > $toStr) {
+            [$fromStr, $toStr] = [$toStr, $fromStr];
+        }
+        if ($toStr > $today) {
+            $toStr = $today;
+        }
+        if ($fromStr > $toStr) {
+            $fromStr = $toStr;
+        }
+
+        $search = trim((string) $request->query('search', ''));
+        $filter = (string) $request->query('filter', 'all');
+        $page = max(1, (int) $request->query('page', 1));
+        $perPage = max(1, min(50, (int) $request->query('per_page', 10)));
+
+        return response()->json(
+            $this->summary->liveStockTable($biz, $fromStr, $toStr, $search, $filter, $page, $perPage)
+        );
     }
 
     /** Earning Reports are loaded only when asked for (prototype behaviour). */

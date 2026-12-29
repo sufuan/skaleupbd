@@ -35,13 +35,16 @@ class ViewAsController extends Controller
         }
 
         ShopContext::clearExitTombstone((int) $admin->id);
+        $startedAt = now()->timestamp;
+        $startedPrecise = microtime(true);
         $request->session()->put([
             ShopContext::SESSION_BUSINESS => $business->id,
-            ShopContext::SESSION_STARTED => now()->timestamp,
-            ShopContext::SESSION_STARTED_PRECISE => microtime(true),
+            ShopContext::SESSION_STARTED => $startedAt,
+            ShopContext::SESSION_STARTED_PRECISE => $startedPrecise,
             ShopContext::SESSION_ADMIN => (int) $admin->id,
         ]);
         $request->session()->save();
+        ShopContext::rememberActiveMirror($request, (int) $admin->id, (int) $business->id, $startedAt, $startedPrecise);
         // The resolver caches per request; this response redirects, but
         // keep the current request consistent anyway.
         $request->attributes->remove('shop_context.view');

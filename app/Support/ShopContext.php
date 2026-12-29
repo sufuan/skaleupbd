@@ -49,6 +49,36 @@ class ShopContext
         return "view_as:exited:{$adminId}";
     }
 
+    public static function activeMirrorKey(int $adminId): string
+    {
+        return "view_as:active:{$adminId}";
+    }
+
+    public static function rememberActiveMirror(Request $request, int $adminId, int $businessId, int $startedAt, float $startedPrecise): void
+    {
+        try {
+            \Illuminate\Support\Facades\Cache::put(
+                self::activeMirrorKey($adminId),
+                [
+                    'business_id' => $businessId,
+                    'admin_id' => $adminId,
+                    'started_at' => $startedAt,
+                    'started_at_precise' => $startedPrecise,
+                ],
+                self::TTL
+            );
+        } catch (\Throwable) {
+        }
+    }
+
+    public static function forgetActiveMirror(Request $request, int $adminId): void
+    {
+        try {
+            \Illuminate\Support\Facades\Cache::forget(self::activeMirrorKey($adminId));
+        } catch (\Throwable) {
+        }
+    }
+
     public static function markExited(int $adminId): void
     {
         try {
@@ -111,6 +141,36 @@ class ShopContext
             $startedAt = (int) $session->get(self::SESSION_STARTED, 0);
             $startedPrecise = (float) $session->get(self::SESSION_STARTED_PRECISE, (float) $startedAt);
             $now = now()->timestamp;
+
+            // Recover from DB-session race where a concurrent background poll
+            // (/sidebar-counts) overwrote the session row right after View-as enter
+            // (e.g. navigating from Dashboard to /orders/pos): restore from the
+            // admin's active view mirror unless an explicit exit happened.
+            if ($businessId <= 0) {
+                try {
+                    $mirror = \Illuminate\Support\Facades\Cache::get(self::activeMirrorKey((int) $user->id));
+                    if (is_array($mirror)
+                        && (int) ($mirror['business_id'] ?? 0) > 0
+                        && (int) ($mirror['admin_id'] ?? 0) === (int) $user->id) {
+                        $mStarted = (int) ($mirror['started_at'] ?? 0);
+                        $mPrecise = (float) ($mirror['started_at_precise'] ?? (float) $mStarted);
+                        $exitedAtCheck = (float) \Illuminate\Support\Facades\Cache::get(self::exitTombstoneKey((int) $user->id), 0.0);
+                        if ($mStarted > 0 && ($now - $mStarted) < self::TTL && ! ($exitedAtCheck > 0 && $exitedAtCheck >= $mPrecise)) {
+                            $businessId = (int) $mirror['business_id'];
+                            $adminId = (int) $user->id;
+                            $startedAt = $mStarted;
+                            $startedPrecise = $mPrecise;
+                            $session->put([
+                                self::SESSION_BUSINESS => $businessId,
+                                self::SESSION_ADMIN => $adminId,
+                                self::SESSION_STARTED => $startedAt,
+                                self::SESSION_STARTED_PRECISE => $startedPrecise,
+                            ]);
+                        }
+                    }
+                } catch (\Throwable) {
+                }
+            }
 
             // Guard against DB session race conditions (concurrent /sidebar-counts poll
             // writing stale view_as.* back into the sessions table right after Exit view):
@@ -180,6 +240,10 @@ class ShopContext
     /** Drop the view keys (exit, expiry, admin mismatch). */
     public static function clear(Request $request): void
     {
+        $user = $request->user();
+        if ($user) {
+            self::forgetActiveMirror($request, (int) $user->id);
+        }
         if ($request->hasSession()) {
             $request->session()->forget([
                 self::SESSION_BUSINESS,

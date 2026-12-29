@@ -38,7 +38,7 @@ class PosService
         return round(max(0.0, (float) $order->grand_total - (float) $order->advance), 2);
     }
 
-    /** Server-side total for cart lines; the browser's arithmetic is never trusted. */
+    /** Server-side total for cart lines; raw tampered `price` is never trusted, only explicit seller `custom_price`. */
     public function priceCart(int $biz, array $items, float $discount): array
     {
         $subtotal = 0.0;
@@ -53,7 +53,10 @@ class PosService
             if (! empty($i['variant_id']) && ! $variant) {
                 throw ValidationException::withMessages(['items' => __('One of the products is no longer available.')]);
             }
-            $subtotal += ($variant ? $variant->effectivePrice() : $product->effectivePrice()) * (int) $i['qty'];
+            $unitPrice = (array_key_exists('custom_price', $i) && $i['custom_price'] !== null && is_numeric($i['custom_price']))
+                ? max(0.0, round((float) $i['custom_price'], 2))
+                : ($variant ? $variant->effectivePrice() : $product->effectivePrice());
+            $subtotal += $unitPrice * (int) $i['qty'];
         }
         $discount = min(max(0.0, $discount), $subtotal);
 
@@ -160,13 +163,26 @@ class PosService
             ? [['method' => self::CREDIT_METHOD, 'amount' => $credit, 'reference' => null], ...$lines]
             : $lines;
 
+        $orderItems = array_map(function ($i) {
+            $row = [
+                'product_id' => $i['product_id'],
+                'variant_id' => $i['variant_id'] ?? null,
+                'qty' => $i['qty'],
+            ];
+            if (array_key_exists('custom_price', $i) && $i['custom_price'] !== null && is_numeric($i['custom_price'])) {
+                $row['price'] = max(0.0, round((float) $i['custom_price'], 2));
+            }
+
+            return $row;
+        }, $items);
+
         $order = $this->orders->create($biz, [
             'customer_name' => trim((string) $name) ?: 'Walk-in Customer',
             'customer_phone' => trim((string) $phone),
             'customer_address' => null,
             'source' => 'POS',
             'status' => 'Processing',
-            'items' => $items,
+            'items' => $orderItems,
             'discount' => $discount,
             'delivery_charge' => 0,
             'advance' => $paid,

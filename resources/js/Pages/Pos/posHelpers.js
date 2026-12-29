@@ -125,6 +125,8 @@ export function addCartLine(cart = [], product, variant = null) {
         sku: (variant ? variant.sku : product.sku) || product.sku || '',
         image: product.image || null,
         price: unitPrice,
+        catalogPrice: unitPrice,
+        customPriceEdited: false,
         qty: 1,
         max: stock.qty,
         stockKnown: stock.known,
