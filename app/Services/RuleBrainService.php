@@ -4983,11 +4983,14 @@ class RuleBrainService
     private function debounceSeconds(int $businessId): int
     {
         $beh = $this->behaviorFor($businessId);
-        if (array_key_exists('debounce_seconds', $beh) && is_numeric($beh['debounce_seconds'])) {
-            return max(0, (int) $beh['debounce_seconds']);
+        if (! empty($beh['debounce_disabled'])) {
+            return 0;
         }
+        $val = isset($beh['debounce_seconds']) && is_numeric($beh['debounce_seconds'])
+            ? (int) $beh['debounce_seconds']
+            : 4;
 
-        return 4;
+        return $val > 0 ? $val : 4;
     }
 
     /**

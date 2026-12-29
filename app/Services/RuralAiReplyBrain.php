@@ -130,7 +130,7 @@ class RuralAiReplyBrain
 
         // 4. Check explicit confirmation of a live pending order summary!
         $pendingSummary = is_array($state['pending_summary'] ?? null) ? $state['pending_summary'] : null;
-        if ($pendingSummary !== null && ! empty($pendingSummary['message_id']) && $missing === [] && ! $ambiguous) {
+        if ($pendingSummary !== null && ! empty($pendingSummary['message_id']) && $missing === [] && ! $ambiguous && ! $this->isBargainQuery($trimmed, $product)) {
             $yesNo = $this->yesNo($trimmed);
             if ($yesNo === true) {
                 $summaryMsg = ChatMessage::find((int) $pendingSummary['message_id']);
