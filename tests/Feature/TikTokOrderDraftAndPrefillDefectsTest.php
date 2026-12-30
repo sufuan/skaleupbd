@@ -305,4 +305,116 @@ class TikTokOrderDraftAndPrefillDefectsTest extends TestCase
         $this->assertTrue((bool) $spamConv->needs_human);
         $this->assertSame(0, ChatMessage::where('conversation_id', $spamConv->id)->where('direction', 'out')->count());
     }
+
+    public function test_partial_address_merges_thana_and_district_later_without_losing_village(): void
+    {
+        $brain = app(RuleBrainService::class);
+        $rural = app(RuralAiReplyBrain::class);
+        $auto = $brain->autonomy($this->shop->id);
+        $conv = $this->makeTikTokConversation('synth_buyer_07');
+
+        $rural->handle($conv, 'নাম: জহিরুল হক, 01722334455, গ্রাম: চরমধুয়া', $auto, $brain, ['disable_llm' => true]);
+        $conv->refresh();
+        $this->assertStringContainsString('চরমধুয়া', (string) ($conv->state_data['rural_addr']['village'] ?? ''));
+
+        // Follow-up message adds thana and district -> village stays, order draft created!
+        $msg = $rural->handle($conv, 'থানা: মাধবদী, জেলা: নরসিংদী', $auto, $brain, ['disable_llm' => true]);
+        $conv->refresh();
+        $this->assertStringContainsString('চরমধুয়া', (string) ($conv->state_data['rural_addr']['village'] ?? ''));
+        $this->assertSame('মাধবদী', $conv->state_data['rural_addr']['thana'] ?? null);
+        $this->assertSame('নরসিংদী', $conv->state_data['rural_addr']['district'] ?? null);
+        $this->assertSame('order_summary', $msg->meta['kind'] ?? null);
+        $this->assertStringContainsString('চরমধুয়া', $conv->customer_address);
+        $this->assertStringContainsString('মাধবদী', $conv->customer_address);
+        $this->assertStringContainsString('নরসিংদী', $conv->customer_address);
+    }
+
+    public function test_direct_fabric_and_color_questions_answered_before_asking_order_details(): void
+    {
+        $brain = app(RuleBrainService::class);
+        $rural = app(RuralAiReplyBrain::class);
+        $auto = $brain->autonomy($this->shop->id);
+        $conv = $this->makeTikTokConversation('synth_buyer_08');
+
+        $msg = $rural->handle($conv, 'কাপড় কিসের আর রং উঠবে?', $auto, $brain, ['disable_llm' => true]);
+        $this->assertNotNull($msg);
+        $this->assertStringContainsString('কটন', $msg->body);
+        $this->assertStringContainsString('রং পাকা', $msg->body);
+        $this->assertStringNotContainsString('মোবাইল নম্বরটা দিন', $msg->body);
+    }
+
+    public function test_defect9_customer_price_confirmation_never_reasks_and_moves_directly_to_next_step(): void
+    {
+        $brain = app(RuleBrainService::class);
+        $rural = app(RuralAiReplyBrain::class);
+        $auto = $brain->autonomy($this->shop->id);
+
+        // Case A: Customer has no details yet and says "১,৩০০ টাকা হলে দেন" (exact Inside Dhaka total 1200+100)
+        // Must NOT ask "১,৩০০ টাকা হলে নিবেন? নিলে হ্যাঁ বলুন" -> directly asks missing details!
+        $convA = $this->makeTikTokConversation('synth_buyer_09a');
+        $msgA = $rural->handle($convA, '১,৩০০ টাকা হলে দেন', $auto, $brain, ['disable_llm' => true]);
+        $this->assertNotNull($msgA);
+        $this->assertSame('price_confirmed_next_step', $msgA->meta['kind'] ?? null);
+        $this->assertStringNotContainsString('নিবেন?', $msgA->body);
+        $this->assertStringNotContainsString('হ্যাঁ বলুন', $msgA->body);
+        $this->assertStringContainsString('আপনার নাম', $msgA->body);
+
+        // Case B: Customer already gave all 5 details (Outside Dhaka: Narsingdi, delivery 150, regular total 1350)
+        // and says "১,৩০০ টাকা হলে দেন" -> implied product price 1150 >= floor 1080 (10% max) -> directly creates order summary at 1150 + 150 = 1300!
+        $convB = $this->makeTikTokConversation('synth_buyer_09b');
+        $rural->handle($convB, 'নাম: মিজানুর রহমান, 01766554433, গ্রাম: বাবুরহাট, থানা: মাধবদী, জেলা: নরসিংদী', $auto, $brain, ['disable_llm' => true]);
+        $convB->refresh();
+        $msgB = $rural->handle($convB, '১,৩০০ টাকা হলে দেন', $auto, $brain, ['disable_llm' => true]);
+        $this->assertSame('order_summary', $msgB->meta['kind'] ?? null);
+        $this->assertEquals(1150.0, (float) ($msgB->meta['unit_price'] ?? 0));
+        $this->assertEquals(150.0, (float) ($msgB->meta['delivery'] ?? 0));
+        $this->assertEquals(1300.0, (float) ($msgB->meta['total'] ?? 0));
+
+        // Case C: Fixed price (0% max discount) -> never discounts below 1200 even if customer says "১,১০০ টাকা হলে দেন"
+        $this->product->update(['max_discount_pct' => 0]);
+        $convC = $this->makeTikTokConversation('synth_buyer_09c');
+        $msgC = $rural->handle($convC, '১,১০০ টাকা হলে দেন', $auto, $brain, ['disable_llm' => true]);
+        $this->assertSame('fixed_price_refusal', $msgC->meta['kind'] ?? null);
+        $this->assertStringContainsString('1,200', $msgC->body);
+        $this->assertStringNotContainsString('নিবেন?', $msgC->body);
+    }
+
+    public function test_full_auto_mode_sends_summary_and_human_refusal_works_even_with_all_5_fields(): void
+    {
+        $brain = app(RuleBrainService::class);
+        $rural = app(RuralAiReplyBrain::class);
+
+        // Human discount refusal respected even when all 5 fields are already collected!
+        $autoDraft = $brain->autonomy($this->shop->id);
+        $convH = $this->makeTikTokConversation('synth_buyer_10h');
+        $rural->handle($convH, 'নাম: নাসির উদ্দিন, 01788776655, গ্রাম: বথুয়াদি, থানা: মাধবদী, জেলা: নরসিংদী', $autoDraft, $brain, ['disable_llm' => true]);
+        ChatMessage::create([
+            'business_id' => $this->shop->id,
+            'conversation_id' => $convH->id,
+            'direction' => 'out',
+            'sender' => 'staff',
+            'body' => 'জি না, আমাদের কাপড়ের কোয়ালিটি ভালো',
+            'status' => 'sent',
+        ]);
+        $convH->refresh();
+        $hReply = $rural->handle($convH, 'একটু কম হয় না?', $autoDraft, $brain, ['disable_llm' => true]);
+        $this->assertSame('human_price_respected', $hReply->meta['kind'] ?? null);
+        $this->assertSame('draft', $hReply->status);
+
+        // Full Auto mode sends order_summary directly with status = 'sent'
+        $autoFull = $autoDraft;
+        $autoFull['tiktok'] = 'full_auto';
+        $convAuto = $this->makeTikTokConversation('synth_buyer_10a');
+        $autoMsg = $rural->handle(
+            $convAuto,
+            'নাম: ফারহানা ইয়াসমিন, 01733445566, গ্রাম: উত্তরা সেক্টর ৭, থানা: উত্তরা, জেলা: ঢাকা',
+            $autoFull,
+            $brain,
+            ['disable_llm' => true]
+        );
+        $this->assertSame('order_summary', $autoMsg->meta['kind'] ?? null);
+        $this->assertSame('sent', $autoMsg->status);
+        $this->assertEquals(100.0, (float) ($autoMsg->meta['delivery'] ?? 0));
+        $this->assertEquals(1300.0, (float) ($autoMsg->meta['total'] ?? 0));
+    }
 }

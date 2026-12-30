@@ -237,7 +237,157 @@ class RuralAiReplyBrain
             ], $startedAt);
         }
 
-        // 5c. Complete 5 fields collected (valid real name, 11-digit phone, village, thana, district):
+        // 5c. Bargaining & customer price-offer confirmation -> runs BEFORE 5d so even when all 5 fields
+        // are already collected, human discount refusal (Defect 8) and price-offer confirmation (Defect 9)
+        // are ALWAYS respected cleanly!
+        $recentHumanMsgs = $this->recentHumanMessages($conversation, 30);
+        $isPriceOfferConfirm = $this->isPriceOfferWithConfirmation($trimmed, $product, $outsideCharge);
+        if ($this->isBargainQuery($trimmed, $product) || $isPriceOfferConfirm) {
+            if ($this->humanRefusedDiscount($recentHumanMsgs)) {
+                $priceLine = $product !== null
+                    ? $this->formatPriceDeliveryBreakdown($product->effectivePrice(), $insideCharge, $outsideCharge, $collected['district'])
+                    : '';
+                $missingNote = '';
+                if ($missing !== []) {
+                    $part = $this->buildPartialCollectionReply($conversation, $collected, [], $missing, $product, number_format($product?->effectivePrice() ?? 0), number_format($insideCharge), number_format($outsideCharge));
+                    $missingNote = ' '.$part['reply'];
+                }
+                $body = 'দুঃখিত, আমাদের প্রতিনিধি যেমনটা জানিয়েছেন, এই দামের নিচে কমানো সম্ভব নয়। '
+                    .($priceLine !== '' ? $priceLine.'।' : '')
+                    .$missingNote;
+
+                return $this->persistOutgoing($conversation, trim($body), 'draft', false, [
+                    'kind' => 'human_price_respected',
+                    'intents' => ['bargain'],
+                    'collected' => $collected,
+                    'missing' => $missing,
+                    'needs_human' => true,
+                    'product_id' => $product?->id,
+                    'brain' => 'rural_ai',
+                ], $startedAt);
+            }
+
+            $named = $this->extractNamedPrice($trimmed);
+            if ($product !== null) {
+                $asking = $product->effectivePrice();
+                $floor = $this->negotiation->floor($product);
+                $maxDisc = $this->negotiation->maxDiscount($product);
+                $knownDist = trim((string) ($collected['district'] ?? ''));
+                $isDhaka = $knownDist !== '' && in_array(mb_strtolower($knownDist), ['ঢাকা', 'dhaka'], true);
+                $effectiveDelivery = $knownDist !== '' ? ($isDhaka ? $insideCharge : $outsideCharge) : $insideCharge;
+
+                // Helper closure: advance directly to Order Summary (if all 5 fields exist) OR ask ONLY missing fields!
+                $advanceAfterPrice = function (string $prefix, float $agreedUnit, string $kind, bool $committing) use ($conversation, $product, $collected, $missing, $insideCharge, $outsideCharge, $rawMode, $startedAt) {
+                    if ($agreedUnit < $product->effectivePrice()) {
+                        $conversation->neg_offer = $agreedUnit;
+                        $conversation->save();
+                    }
+                    if ($missing === []) {
+                        return $this->buildOrderSummaryReply($conversation, $product, $collected, $insideCharge, $outsideCharge, $rawMode, $startedAt);
+                    }
+                    $part = $this->buildPartialCollectionReply($conversation, $collected, [], $missing, $product, number_format($agreedUnit), number_format($insideCharge), number_format($outsideCharge));
+                    $body = trim($prefix.' '.$part['reply']);
+
+                    return $this->persistOutgoing($conversation, $body, $rawMode, $committing, [
+                        'kind' => $kind,
+                        'intents' => ['bargain', 'collect_info'],
+                        'offer' => $agreedUnit,
+                        'collected' => $collected,
+                        'missing' => $missing,
+                        'product_id' => $product->id,
+                        'brain' => 'rural_ai',
+                    ], $startedAt);
+                };
+
+                // Case A: Customer named a price at/above asking price with confirmation (e.g. "১,৩০০ টাকা হলে দেন" or "১,২০০ হলে নিব")
+                if ($isPriceOfferConfirm && $named !== null && $named >= $asking) {
+                    $matchesInsideTotal = ($knownDist === '' || $isDhaka) && abs($named - ($asking + $insideCharge)) < 0.01;
+                    $matchesOutsideTotal = ($knownDist === '' || ! $isDhaka) && abs($named - ($asking + $outsideCharge)) < 0.01;
+                    $matchesAsking = abs($named - $asking) < 0.01;
+
+                    if ($matchesAsking || $matchesInsideTotal || $matchesOutsideTotal) {
+                        $distForBreakdown = $knownDist !== '' ? $knownDist : ($matchesInsideTotal ? 'ঢাকা' : ($matchesOutsideTotal ? 'ঢাকার বাইরে' : ''));
+                        $breakdown = $this->formatPriceDeliveryBreakdown($asking, $insideCharge, $outsideCharge, $distForBreakdown);
+
+                        return $advanceAfterPrice("ঠিক আছে! {$product->name} — {$breakdown}।", $asking, 'price_confirmed_next_step', true);
+                    }
+
+                    // All-in total slightly below asking + outside delivery (e.g. "১,৩০০ টাকা হলে দেন" when asking=1200 + outside=150 = 1350)
+                    $impliedUnit = round($named - ($knownDist !== '' ? $effectiveDelivery : $outsideCharge));
+                    if ($maxDisc > 0 && $impliedUnit >= $floor && $impliedUnit <= $asking) {
+                        $breakdown = $this->formatPriceDeliveryBreakdown($impliedUnit, $insideCharge, $outsideCharge, $knownDist);
+
+                        return $advanceAfterPrice("ঠিক আছে, {$product->name} {$breakdown} — ফাইনাল।", $impliedUnit, 'price_confirmed_next_step', true);
+                    }
+
+                    // Outside allowed discount floor -> politely give final lowest price & directly ask missing details (NO "নিবেন? হ্যাঁ বলুন")
+                    $finalUnit = $maxDisc <= 0 ? $asking : $floor;
+                    $breakdown = $this->formatPriceDeliveryBreakdown($finalUnit, $insideCharge, $outsideCharge, $knownDist);
+                    $prefix = $maxDisc <= 0
+                        ? "দুঃখিত, {$product->name} ফিক্সড প্রাইস — {$breakdown}।"
+                        : "দুঃখিত, সর্বশেষ {$breakdown} রাখা যাবে।";
+
+                    return $advanceAfterPrice($prefix, $finalUnit, $maxDisc <= 0 ? 'fixed_price_refusal' : 'bargain_offer', $maxDisc > 0);
+                }
+
+                // Case B: Standard bargaining or below-asking price offer
+                $quote = $this->negotiation->quote($conversation, $product, $named);
+                $priceStr = number_format($asking);
+                if ($quote !== null && $quote['kind'] === 'fixed_price') {
+                    $breakdown = $this->formatPriceDeliveryBreakdown($asking, $insideCharge, $outsideCharge, $knownDist);
+                    if ($isPriceOfferConfirm) {
+                        return $advanceAfterPrice("দুঃখিত, {$product->name} ফিক্সড প্রাইস — {$priceStr} টাকার নিচে দেওয়া যাবে না। {$breakdown}।", $asking, 'fixed_price_refusal', false);
+                    }
+                    $body = "দুঃখিত, {$product->name} ফিক্সড প্রাইস — {$priceStr} টাকার নিচে দেওয়া যাবে না। {$breakdown}। নিতে চাইলে জানাবেন।";
+
+                    return $this->persistOutgoing($conversation, $body, $rawMode, false, [
+                        'kind' => 'fixed_price_refusal',
+                        'intents' => ['bargain'],
+                        'product_id' => $product->id,
+                        'brain' => 'rural_ai',
+                    ], $startedAt);
+                }
+                if ($quote !== null) {
+                    $offer = (float) $quote['offer'];
+                    $offerStr = number_format($offer);
+                    $breakdown = $this->formatPriceDeliveryBreakdown($offer, $insideCharge, $outsideCharge, $knownDist);
+                    if ($quote['kind'] === 'accept' || $isPriceOfferConfirm) {
+                        $prefix = $quote['kind'] === 'accept'
+                            ? "ঠিক আছে, {$product->name} {$offerStr} টাকায় ফাইনাল। {$breakdown}।"
+                            : "দুঃখিত, সর্বশেষ {$product->name} {$offerStr} টাকা রাখা যাবে। {$breakdown}।";
+
+                        return $advanceAfterPrice($prefix, $offer, $quote['kind'] === 'accept' ? 'price_confirmed_next_step' : 'bargain_offer', true);
+                    }
+                    $part = $missing !== []
+                        ? $this->buildPartialCollectionReply($conversation, $collected, [], $missing, $product, $offerStr, number_format($insideCharge), number_format($outsideCharge))
+                        : null;
+                    $body = "আপনার জন্য {$product->name} সর্বশেষ {$offerStr} টাকা রাখা যাবে। {$breakdown}।"
+                        .($part ? ' '.$part['reply'] : '');
+
+                    return $this->persistOutgoing($conversation, trim($body), $rawMode, true, [
+                        'kind' => 'bargain_offer',
+                        'intents' => ['bargain'],
+                        'offer' => $offer,
+                        'product_id' => $product->id,
+                        'brain' => 'rural_ai',
+                    ], $startedAt);
+                }
+                // Floor already reached and customer pushed again -> polite floor lock + human flag
+                $floorStr = number_format($floor);
+                $conversation->needs_human = true;
+                $conversation->save();
+                $body = "দুঃখিত, {$floorStr} টাকার নিচে কমানো সম্ভব নয়। বিশেষ অনুরোধ থাকলে আমাদের প্রতিনিধি একটু পরে কথা বলবেন।";
+
+                return $this->persistOutgoing($conversation, $body, $rawMode, false, [
+                    'kind' => 'bargain_floor_locked',
+                    'intents' => ['bargain'],
+                    'needs_human' => true,
+                    'brain' => 'rural_ai',
+                ], $startedAt);
+            }
+        }
+
+        // 5d. Complete 5 fields collected (valid real name, 11-digit phone, village, thana, district):
         // Trigger purely on collected fields (not message intent!) unless customer is asking a pure
         // non-order question (e.g. delivery charge, fabric/color, return policy) or cancelling.
         $hasDirectQuestion = $this->hasDirectCustomerQuestion($trimmed);
@@ -260,79 +410,6 @@ class RuralAiReplyBrain
                 ],
                 $startedAt
             );
-        }
-
-        // 5d. Bargaining / price negotiation -> respect recent human refusal first!
-        $recentHumanMsgs = $this->recentHumanMessages($conversation, 30);
-        if ($this->isBargainQuery($trimmed, $product)) {
-            if ($this->humanRefusedDiscount($recentHumanMsgs)) {
-                $priceLine = $product !== null
-                    ? $this->formatPriceDeliveryBreakdown($product->effectivePrice(), $insideCharge, $outsideCharge, $collected['district'])
-                    : '';
-                $missingNote = '';
-                if ($missing !== [] && ($collected['phone'] !== '' || $collected['name'] !== '' || $collected['village'] !== '')) {
-                    $part = $this->buildPartialCollectionReply($conversation, $collected, [], $missing, $product, number_format($product?->effectivePrice() ?? 0), number_format($insideCharge), number_format($outsideCharge));
-                    $missingNote = ' '.$part['reply'];
-                }
-                $body = 'দুঃখিত, আমাদের প্রতিনিধি যেমনটা জানিয়েছেন, এই দামের নিচে কমানো সম্ভব নয়। '
-                    .($priceLine !== '' ? $priceLine.'।' : '')
-                    .$missingNote;
-
-                return $this->persistOutgoing($conversation, trim($body), 'draft', false, [
-                    'kind' => 'human_price_respected',
-                    'intents' => ['bargain'],
-                    'collected' => $collected,
-                    'missing' => $missing,
-                    'needs_human' => true,
-                    'product_id' => $product?->id,
-                    'brain' => 'rural_ai',
-                ], $startedAt);
-            }
-
-            $named = $this->extractNamedPrice($trimmed);
-            if ($product !== null) {
-                $quote = $this->negotiation->quote($conversation, $product, $named);
-                $priceStr = number_format($product->effectivePrice());
-                if ($quote !== null && $quote['kind'] === 'fixed_price') {
-                    $breakdown = $this->formatPriceDeliveryBreakdown($product->effectivePrice(), $insideCharge, $outsideCharge, $collected['district']);
-                    $body = "দুঃখিত, {$product->name} ফিক্সড প্রাইস — {$priceStr} টাকার নিচে দেওয়া যাবে না। {$breakdown}। নিতে চাইলে জানাবেন।";
-
-                    return $this->persistOutgoing($conversation, $body, $rawMode, false, [
-                        'kind' => 'fixed_price_refusal',
-                        'intents' => ['bargain'],
-                        'product_id' => $product->id,
-                        'brain' => 'rural_ai',
-                    ], $startedAt);
-                }
-                if ($quote !== null) {
-                    $offer = (float) $quote['offer'];
-                    $offerStr = number_format($offer);
-                    $breakdown = $this->formatPriceDeliveryBreakdown($offer, $insideCharge, $outsideCharge, $collected['district']);
-                    $body = $quote['kind'] === 'accept'
-                        ? "ঠিক আছে, {$product->name} {$offerStr} টাকায় রাখা যাবে। {$breakdown}। অর্ডার করতে বাকি তথ্যগুলো দিন।"
-                        : "আপনার জন্য {$product->name} সর্বশেষ {$offerStr} টাকা রাখা যাবে। {$breakdown}। নিতে চাইলে বাকি তথ্যগুলো দিন।";
-
-                    return $this->persistOutgoing($conversation, $body, $rawMode, true, [
-                        'kind' => 'bargain_offer',
-                        'intents' => ['bargain'],
-                        'offer' => $offer,
-                        'product_id' => $product->id,
-                        'brain' => 'rural_ai',
-                    ], $startedAt);
-                }
-                // Floor already reached and customer pushed again -> polite floor lock + human flag
-                $floorStr = number_format($this->negotiation->floor($product));
-                $conversation->needs_human = true;
-                $conversation->save();
-                $body = "দুঃখিত, {$floorStr} টাকার নিচে কমানো সম্ভব নয়। বিশেষ অনুরোধ থাকলে আমাদের প্রতিনিধি একটু পরে কথা বলবেন।";
-
-                return $this->persistOutgoing($conversation, $body, $rawMode, false, [
-                    'kind' => 'bargain_floor_locked',
-                    'intents' => ['bargain'],
-                    'needs_human' => true,
-                    'brain' => 'rural_ai',
-                ], $startedAt);
-            }
         }
 
         // 6. Compute deterministic baseline (also used as instant fallback + safety oracle for missing facts & attachments).
@@ -740,6 +817,7 @@ class RuralAiReplyBrain
 6. আঞ্চলিক ভাষা, ভুল বানান, Banglish, বাংলা সংখ্যা ও voice-এর লেখা অর্থ ধরে বোঝো। যেমন "মাল / মালটা / জিনিসটা / এটা কি আছে" মানে পণ্যের স্টক আছে কিনা জানতে চাচ্ছে।
 7. অর্থ পরিষ্কার না হলে আন্দাজ করে order নেবে না। দুইটা সহজ বিকল্প দিয়ে জিজ্ঞেস করো: "দাম জানতে চাচ্ছেন, নাকি অর্ডার করতে চাচ্ছেন?"
 8. কখনো ভুল দাম বা ভুল delivery charge লিখবে না। Delivery charge শুধুমাত্র ঢাকার ভিতরে {$insideCharge} টাকা এবং ঢাকার বাইরে {$outsideCharge} টাকা।
+9. Customer নিজে দাম বলে রাজি হলে বা "দেন/নিব/পাঠান" বললে আর কখনো "নিবেন? নিলে হ্যাঁ বলুন" জিজ্ঞেস করবে না — সরাসরি বাকি তথ্য চাও।
 
 [SHOP PRODUCTS]
 PROMPT
@@ -866,6 +944,12 @@ PROMPT
             return false;
         }
         if ($collected['phone'] === '' && preg_match('/(?:মোবাইল|ফোন|নম্বর|নাম্বার)\s*পেয়েছি|(?:মোবাইল|ফোন|নম্বর|নাম্বার)\s*পেয়েছি/iu', $reply)) {
+            return false;
+        }
+        // Never re-ask "নিবেন? নিলে হ্যাঁ বলুন" when customer already confirmed / named a price to buy!
+        if (($this->isPriceOfferWithConfirmation($text, $product, $outsideCharge) || $this->isOrderIntent(mb_strtolower($text)))
+            && preg_match('/নিবেন\s*\?|নিলে\s*হ্যাঁ\s*বলুন|হ্যাঁ\s*বলুন\s*তো|রাজি\s*আছেন\s*\?/iu', $reply)
+        ) {
             return false;
         }
 
@@ -1455,9 +1539,29 @@ PROMPT
         return false;
     }
 
+    private function isPriceOfferWithConfirmation(string $text, ?Product $product, float $outsideCharge = 150.0): bool
+    {
+        if ($product === null || $this->addressParser->extractPhone($text) !== null) {
+            return false;
+        }
+        $named = $this->extractNamedPrice($text);
+        if ($named === null || $named <= 0) {
+            return false;
+        }
+        $maxExpected = $product->effectivePrice() + $outsideCharge + 50;
+        if ($named > $maxExpected) {
+            return false;
+        }
+        $low = mb_strtolower($text);
+
+        return (bool) preg_match('/হলে\s*(?:দেন|দিন|নিব|নেব|পাঠান|পাঠিয়ে|অর্ডার)|টাকায়\s*(?:দেন|দিন|নিব|নেব|পাঠান)|টাকায়\s*(?:দেন|দিন|নিব|নেব|পাঠান)|দিলে\s*(?:নিব|নেব|দেন)|hole\s*(?:den|din|nibo|pathan)|takay\s*(?:den|nibo)/iu', $low);
+    }
+
     private function extractNamedPrice(string $text): ?float
     {
         $norm = strtr($text, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+        // Strip commas inside formatted numbers like "1,300" -> "1300"
+        $norm = (string) preg_replace('/(?<=\d),(?=\d)/', '', $norm);
         // Ignore phone numbers
         $norm = (string) preg_replace('/(?:\+?88)?\s*01[3-9][\d\s\-]{8,12}/', ' ', $norm);
         if (preg_match('/\b(\d{3,5})\s*(?:টাকা|tk|taka|দিব|দিবেন|রাখেন|হলে)?/iu', $norm, $m)) {
@@ -1863,7 +1967,14 @@ PROMPT
     ): ChatMessage {
         $biz = (int) $conversation->business_id;
         $status = ($mode === 'full_auto' || ($mode === 'auto' && ! $committing)) ? 'sent' : 'draft';
-        if ($status === 'draft') {
+
+        // Final outbound money-figure gate (Defect 8): NEVER auto-send a reply whose BDT amounts
+        // disagree with system product price + shop delivery charges — downgrade to draft instead!
+        if ($status === 'sent' && ! $this->verifyOutboundMoneyAmounts($body, $conversation)) {
+            $status = 'draft';
+            $meta['money_mismatch_downgraded'] = true;
+            $meta['draft_reason'] = 'টাকার অঙ্ক সিস্টেমের দাম/ডেলিভারি চার্জের সাথে মেলেনি — রিভিউয়ের জন্য ড্রাফট রাখা হয়েছে';
+        } elseif ($status === 'draft' && empty($meta['draft_reason'])) {
             $meta['draft_reason'] = ($committing && $mode === 'auto')
                 ? 'Auto-safe মোডে দাম/অর্ডার কনফার্মেশন seller অনুমোদনের জন্য draft রাখা হয়'
                 : 'Draft-only মোড চালু আছে';
@@ -1919,6 +2030,75 @@ PROMPT
         );
 
         return $msg;
+    }
+
+    /**
+     * Final outbound money verification before auto-sending (Defect 8).
+     * Ensures every BDT figure in an auto-sent reply matches live product price,
+     * agreed neg_offer, shop inside/outside delivery charges, or valid line totals.
+     */
+    private function verifyOutboundMoneyAmounts(string $body, Conversation $conversation): bool
+    {
+        $norm = strtr($body, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+        if (! preg_match_all('/(?:৳\s*(\d[\d,]*)|(\d[\d,]*)\s*(?:টাকা|৳|tk|taka|bdt))/iu', $norm, $am)) {
+            return true;
+        }
+
+        $biz = (int) $conversation->business_id;
+        [$insideCharge, $outsideCharge] = $this->deliveryCharges($biz);
+        $allowed = [0, (int) round($insideCharge), (int) round($outsideCharge)];
+        $freeMin = (float) ($this->negotiation->config($biz)['free_delivery_min'] ?? 0);
+        if ($freeMin > 0) {
+            $allowed[] = (int) round($freeMin);
+        }
+
+        $qty = max(1, (int) (($conversation->state_data ?? [])['qty'] ?? 1));
+        foreach ($this->activeProducts($biz) as $p) {
+            $pr = (int) round($p->effectivePrice());
+            $fl = (int) round($this->negotiation->floor($p));
+            foreach ([$pr, $fl] as $base) {
+                $allowed[] = $base;
+                $allowed[] = $base + (int) round($insideCharge);
+                $allowed[] = $base + (int) round($outsideCharge);
+                if ($qty > 1) {
+                    $allowed[] = $base * $qty;
+                    $allowed[] = $base * $qty + (int) round($insideCharge);
+                    $allowed[] = $base * $qty + (int) round($outsideCharge);
+                }
+            }
+            // Include every valid ladder rung
+            foreach ($this->negotiation->ladder($p) as $rung) {
+                $r = (int) round((float) $rung);
+                $allowed[] = $r;
+                $allowed[] = $r + (int) round($insideCharge);
+                $allowed[] = $r + (int) round($outsideCharge);
+            }
+        }
+        if ($conversation->neg_offer !== null) {
+            $neg = (int) round((float) $conversation->neg_offer);
+            $allowed[] = $neg;
+            $allowed[] = $neg + (int) round($insideCharge);
+            $allowed[] = $neg + (int) round($outsideCharge);
+            if ($qty > 1) {
+                $allowed[] = $neg * $qty;
+                $allowed[] = $neg * $qty + (int) round($insideCharge);
+                $allowed[] = $neg * $qty + (int) round($outsideCharge);
+            }
+        }
+        $allowed = array_values(array_unique($allowed));
+
+        foreach ($am[1] as $idx => $g1) {
+            $raw = $g1 !== '' ? $g1 : ($am[2][$idx] ?? '');
+            if ($raw === '') {
+                continue;
+            }
+            $val = (int) str_replace(',', '', $raw);
+            if (! in_array($val, $allowed, true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function logActivity(int $biz, Conversation $conversation, string $action, string $detail, ?int $latencyMs = null): void
