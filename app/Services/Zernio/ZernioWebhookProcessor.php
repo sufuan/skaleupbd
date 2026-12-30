@@ -642,7 +642,9 @@ class ZernioWebhookProcessor
                 $state['tiktok_username'] = ltrim($ttUsername, '@');
             }
         }
-        if ($profile['name'] !== null && ($conv->customer_name === '' || strcasecmp((string) $conv->customer_name, 'Messenger user') === 0 || strcasecmp((string) $conv->customer_name, 'TikTok user') === 0 || $conv->customer_name !== $profile['name'])) {
+        $hasRealName = trim((string) ($state['real_customer_name'] ?? ($state['rural_collected']['name'] ?? ''))) !== ''
+            || ! empty(($state['details_fresh'] ?? [])['name']);
+        if (! $hasRealName && $profile['name'] !== null && ($conv->customer_name === '' || strcasecmp((string) $conv->customer_name, 'Messenger user') === 0 || strcasecmp((string) $conv->customer_name, 'TikTok user') === 0 || $conv->customer_name !== $profile['name'])) {
             $conv->customer_name = $profile['name'];
         }
         if ($profile['avatar'] !== null) {
@@ -900,8 +902,14 @@ class ZernioWebhookProcessor
     private function debounceSeconds(int $biz): int
     {
         $behavior = (array) $this->settings->bizGet($biz, "ai.{$biz}.behavior", 'ai.behavior', []);
+        if (! empty($behavior['debounce_disabled'])) {
+            return 0;
+        }
+        $val = isset($behavior['debounce_seconds']) && is_numeric($behavior['debounce_seconds'])
+            ? (int) $behavior['debounce_seconds']
+            : 4;
 
-        return max(0, (int) ($behavior['debounce_seconds'] ?? 0));
+        return $val > 0 ? $val : 4;
     }
 
     /**

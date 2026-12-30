@@ -3599,9 +3599,11 @@ class RuleBrainService
         if (PhoneNormalizer::normalize($conversation->customer_phone ?? '') === '') {
             return null;
         }
-        $name = trim((string) ($conversation->customer_name ?? '')) ?: (string) $conversation->customer_phone;
-        $pendingNow = (array) (($conversation->state_data ?? [])['pending_summary'] ?? []);
-        $ruralAddr = (array) (($conversation->state_data ?? [])['rural_addr'] ?? []);
+        $stateArr = (array) ($conversation->state_data ?? []);
+        $realName = trim((string) ($stateArr['real_customer_name'] ?? ($stateArr['rural_collected']['name'] ?? '')));
+        $name = $realName !== '' ? $realName : (trim((string) ($conversation->customer_name ?? '')) ?: (string) $conversation->customer_phone);
+        $pendingNow = (array) ($stateArr['pending_summary'] ?? []);
+        $ruralAddr = (array) ($stateArr['rural_addr'] ?? []);
         $parser = app(RuralAddressParser::class);
         $addrText = (string) ($conversation->customer_address ?? '');
         $bnDist = ! empty($ruralAddr['district']) ? (string) $ruralAddr['district'] : $parser->extractDistrict($addrText);

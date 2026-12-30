@@ -1169,7 +1169,7 @@ PROMPT
         }
 
         // F. Single piece or bulk question ("একটা নিলে কত", "১ পিস", "পাইকারি", "১০ সেট")
-        if ($this->isSinglePieceOrBulkQuery($low)) {
+        if ($this->isSinglePieceOrBulkQuery($low, $product)) {
             return [
                 'reply' => "আমাদের প্যাকেজ {$prodName} ({$priceStr} টাকা)। ১ পিস আলাদা বা বেশি সেট নেওয়ার নিয়মটা জেনে আপনাকে ঠিকটা জানাচ্ছি।",
                 'intents' => ['single_or_bulk'],
@@ -1179,10 +1179,12 @@ PROMPT
             ];
         }
 
-        // G. Clarification "১২০০ টাকা কি তিনটার?" / "তিনটা কি ১২০০?"
-        if ($this->isThreePieceClarification($low)) {
+        // G. Dynamic pack-price clarification (e.g. "{price} টাকা কি তিনটার?" / "তিনটা কি {price}?")
+        if ($this->isThreePieceClarification($low, $product)) {
+            $breakdown = $this->formatPriceDeliveryBreakdown($price, $insideCharge, $outsideCharge, $collected['district']);
+
             return [
-                'reply' => "হ্যাঁ, {$prodName} (৩ পিস {$priceStr} টাকা)। ডেলিভারি চার্জ ঢাকার ভিতরে {$inStr} টাকা (মোট {$inTotStr} টাকা), ঢাকার বাইরে {$outStr} টাকা (মোট {$outTotStr} টাকা)। টাকা পার্সেল হাতে পেয়ে দিবেন।",
+                'reply' => "হ্যাঁ, {$prodName} ({$priceStr} টাকা)। {$breakdown}। টাকা পার্সেল হাতে পেয়ে দিবেন।",
                 'intents' => ['price', 'pack_clarification'],
                 'needs_human' => false,
                 'kind' => 'price_clarification',
@@ -1512,17 +1514,22 @@ PROMPT
         return (bool) preg_match('/(?:আর\s*(?:কোন|কোনো|কি|কী)|অন্য\s*(?:কোন|কোনো)|আরও|আরো).{0,15}(?:কালার|রং|রঙ|ডিজাইন|ছবি|পিক)|(?:কালার|ডিজাইন)\s*(?:আছে|দেখান|দেন|পাঠান)|more\s*(?:color|colour|design)|other\s*(?:color|design)|ar\s*kon\s*(?:color|colour|design)/iu', $low);
     }
 
-    private function isSinglePieceOrBulkQuery(string $low): bool
+    private function isSinglePieceOrBulkQuery(string $low, ?Product $product = null): bool
     {
         return (bool) preg_match('/(?:একটা|১\s*টা|১\s*পিস|এক\s*পিস|সিঙ্গেল|single\s*piece|1\s*piece|ekta\s*nile).{0,20}(?:কত|নিব|দেওয়া|দিবেন|দাম)?|পাইকারি|হোলসেল|wholesale|(?:৫|১০|১৫|২০|5|10|15|20)\s*(?:সেট|পিস|টা)/iu', $low)
-            && ! $this->isThreePieceClarification($low);
+            && ! $this->isThreePieceClarification($low, $product);
     }
 
-    private function isThreePieceClarification(string $low): bool
+    private function isThreePieceClarification(string $low, ?Product $product = null): bool
     {
+        if ($product === null || $product->effectivePrice() <= 0) {
+            return false;
+        }
         $norm = strtr($low, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+        $norm = (string) preg_replace('/(?<=\d),(?=\d)/', '', $norm);
+        $pStr = preg_quote((string) ((int) round($product->effectivePrice())), '/');
 
-        return (bool) preg_match('/(?:1200).{0,25}(?:তিনটা|3\s*টা|3\s*পিস|তিন\s*পিস|3\s*p)|(?:তিনটা|3\s*টা|3\s*পিস|তিন\s*পিস|3\s*pic).{0,25}(?:1200)/iu', $norm);
+        return (bool) preg_match("/(?:{$pStr}).{0,25}(?:তিনটা|3\\s*টা|3\\s*পিস|তিন\\s*পিস|3\\s*p|সেট)|(?:তিনটা|3\\s*টা|3\\s*পিস|তিন\\s*পিস|3\\s*pic|সেট).{0,25}(?:{$pStr})/iu", $norm);
     }
 
     private function isBargainQuery(string $text, ?Product $product): bool
@@ -1532,7 +1539,7 @@ PROMPT
             return true;
         }
         $named = $this->extractNamedPrice($text);
-        if ($named !== null && $product !== null && $named > 0 && $named < $product->effectivePrice() && ! $this->isThreePieceClarification($low) && $this->addressParser->extractPhone($text) === null) {
+        if ($named !== null && $product !== null && $named > 0 && $named < $product->effectivePrice() && ! $this->isThreePieceClarification($low, $product) && $this->addressParser->extractPhone($text) === null) {
             return true;
         }
 

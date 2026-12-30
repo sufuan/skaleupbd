@@ -730,6 +730,15 @@ class OrderController extends Controller
             $prefillDelivery = (float) $delivInfo['effective'];
         }
 
+        $agreedPrice = is_numeric($request->query('agreed_price')) ? max(0, (float) $request->query('agreed_price')) : null;
+        if ($agreedPrice !== null && $prefillProductId !== null) {
+            $prefillProdModel = Product::where('business_id', $biz)->find($prefillProductId);
+            if ($prefillProdModel && $agreedPrice > $prefillProdModel->effectivePrice()) {
+                // Never inflate product unit price with delivery charge (e.g. 1350 instead of 1200 + 150)
+                $agreedPrice = $prefillProdModel->effectivePrice();
+            }
+        }
+
         $prefill = [
             'has_prefill' => $hasPrefillQuery,
             'customer_name' => mb_substr(trim((string) $request->query('customer_name', '')), 0, 120),
@@ -740,7 +749,7 @@ class OrderController extends Controller
             'source' => $prefillSource,
             'product_id' => $prefillProductId,
             'delivery_charge' => $prefillDelivery,
-            'agreed_price' => is_numeric($request->query('agreed_price')) ? max(0, (float) $request->query('agreed_price')) : null,
+            'agreed_price' => $agreedPrice,
         ];
 
         return Inertia::render('Orders/Create', [

@@ -417,4 +417,87 @@ class TikTokOrderDraftAndPrefillDefectsTest extends TestCase
         $this->assertEquals(100.0, (float) ($autoMsg->meta['delivery'] ?? 0));
         $this->assertEquals(1300.0, (float) ($autoMsg->meta['total'] ?? 0));
     }
+
+    public function test_dynamic_product_price_stays_separate_from_delivery_charge_on_order_creation_and_voice_note_creates_order_draft(): void
+    {
+        // Dynamic product priced at ৳2,450 (NOT 1,200) -> Outside Dhaka delivery ৳150 -> customer told ৳2,600,
+        // created Order MUST have item.price = 2450, delivery_charge = 150, grand_total = 2600!
+        $prod2 = Product::create([
+            'business_id' => $this->shop->id,
+            'name' => 'Premium Jamdani Saree',
+            'sku' => 'PJS-2450',
+            'price' => 2450,
+            'cost' => 1500,
+            'stock_qty' => 10,
+            'reserved_qty' => 0,
+            'is_active' => true,
+            'manage_stock' => true,
+            'max_discount_pct' => 0,
+        ]);
+
+        // Give shop token balance so OrderService::create() can deduct 1 point
+        $pack = \App\Models\PointPack::first();
+        if ($pack) {
+            app(\App\Services\TokenService::class)->purchase($this->shop->id, $pack->id, null, 'test', 'test', $this->seller->id);
+        } else {
+            \App\Models\TokenWallet::updateOrCreate(['business_id' => $this->shop->id], ['balance' => 100]);
+        }
+
+        $brain = app(RuleBrainService::class);
+        $rural = app(RuralAiReplyBrain::class);
+        $auto = $brain->autonomy($this->shop->id);
+
+        $conv = Conversation::create([
+            'business_id' => $this->shop->id,
+            'channel' => 'tiktok',
+            'external_id' => 'tt-dyn-'.uniqid(),
+            'customer_name' => 'tt_voice_user_99',
+            'product_id' => $prod2->id,
+        ]);
+
+        // Simulate transcribed TikTok voice message arriving through RuleBrainService::handleIncoming
+        $summaryMsg = $rural->handle(
+            $conv,
+            'নাম: কামরুল ইসলাম, 01744556677, গ্রাম: বথুয়াদি, থানা: মাধবদী, জেলা: নরসিংদী',
+            $auto,
+            $brain,
+            ['disable_llm' => true]
+        );
+
+        $this->assertNotNull($summaryMsg);
+        $this->assertSame('order_summary', $summaryMsg->meta['kind'] ?? null);
+        $this->assertSame('draft', $summaryMsg->status);
+        $this->assertEquals(2450.0, (float) ($summaryMsg->meta['unit_price'] ?? 0));
+        $this->assertEquals(150.0, (float) ($summaryMsg->meta['delivery'] ?? 0));
+        $this->assertEquals(2600.0, (float) ($summaryMsg->meta['total'] ?? 0));
+        $this->assertStringContainsString('2,600', $summaryMsg->body);
+
+        // Approve & Create Order -> Order item price MUST be 2450 (NEVER 2600), delivery = 150, grand_total = 2600
+        $conv->refresh();
+        $order = $brain->createOrderFromSummary($conv, $summaryMsg, $this->seller);
+        $this->assertNotNull($order);
+        $this->assertSame('কামরুল ইসলাম', $order->customer_name);
+        $this->assertSame('মাধবদী', $order->area);
+        $this->assertSame('Narsingdi', $order->district);
+        $this->assertEquals(2450.0, (float) $order->items()->first()->price);
+        $this->assertEquals(150.0, (float) $order->delivery_charge);
+        $this->assertEquals(2600.0, (float) $order->grand_total);
+
+        // Manual Create Order prefill never inflates product price to 2600 even if agreed_price=2600 is passed
+        $prefillRes = $this->actingAs($this->seller)->get('/orders/create?'.http_build_query([
+            'customer_name' => 'কামরুল ইসলাম',
+            'customer_phone' => '01744556677',
+            'customer_address' => 'গ্রাম: বথুয়াদি, থানা: মাধবদী, জেলা: নরসিংদী',
+            'district' => 'Narsingdi',
+            'area' => 'মাধবদী',
+            'delivery_charge' => 150,
+            'product_id' => $prod2->id,
+            'agreed_price' => 2600,
+            'source' => 'TikTok',
+        ]));
+        $prefillRes->assertOk();
+        $pf = $prefillRes->viewData('page')['props']['prefill'];
+        $this->assertEquals(2450.0, (float) $pf['agreed_price']);
+        $this->assertEquals(150.0, (float) $pf['delivery_charge']);
+    }
 }

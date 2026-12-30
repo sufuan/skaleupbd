@@ -156,12 +156,17 @@ class ProcessVoiceMessageJob implements ShouldQueue
             'zernio.com',
             'tiktokcdn.com',
             'tiktokcdn-us.com',
+            'tiktokcdn-eu.com',
+            'tiktokcdn-in.com',
             'tiktokv.com',
             'ibyteimg.com',
+            'byteimg.com',
             'byteoversea.com',
             'muscdn.com',
             'cloudfront.net',
             'amazonaws.com',
+            'r2.cloudflarestorage.com',
+            'akamaized.net',
         ];
         $ok = false;
         foreach ($allowedSuffixes as $suffix) {
