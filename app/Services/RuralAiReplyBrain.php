@@ -280,12 +280,64 @@ class RuralAiReplyBrain
             }
         }
 
-        // 3. Extract & merge 5 order fields (name, phone, village, thana, district) deterministically.
-        $extraction = $this->extractAndMergeFields($conversation, $trimmed);
+        // 3. Extract & merge 5 order fields (name, phone, village, thana, district) deterministically,
+        // hydrating from full prior chat history whenever any field is missing or corrupted.
+        $incomingId = (int) ($opts['incoming_id'] ?? 0);
+        $extraction = $this->extractAndMergeFields($conversation, $trimmed, $incomingId);
         $collected = $extraction['collected'];
         $justReceived = $extraction['just_received'];
         $ambiguous = $extraction['ambiguous'];
         $missing = $this->computeMissingFields($collected, $ambiguous);
+
+        // 3b. Confirmed-order & human-confirmation context memory (Defect 12):
+        // Check BOTH DB orders (by last_order_id OR normalized phone) AND recent human staff
+        // confirmation messages ("অর্ডার কনফার্ম করা হয়েছে" etc.) so AI NEVER forgets an
+        // existing/confirmed order, NEVER asks "দাম জানতে চাচ্ছেন নাকি অর্ডার করতে চাচ্ছেন?",
+        // and NEVER re-asks name/phone/address after order confirmation!
+        $confirmedCtx = $this->detectConfirmedOrderContext($conversation, $collected);
+        $hasConfirmedOrder = $confirmedCtx['confirmed'];
+        $confirmedOrder = $confirmedCtx['order'];
+        $wantsSecondOrder = (bool) preg_match('/আরেকটা|আরও\s*একটা|আরো\s*একটা|আবার\s*(?:নিব|অর্ডার)|নতুন\s*অর্ডার|another\s*order|buy\s*again/iu', $trimmed);
+        if ($hasConfirmedOrder && empty($state['pending_summary']) && ! $wantsSecondOrder) {
+            $lowPost = mb_strtolower($trimmed, 'UTF-8');
+            $isPureAck = (bool) preg_match('/^(?:(?:ok|okay|ji|jee|hmm|hm|accha|thik\s*ache|thanks|thank\s*you|ওকে|জি|জ্বী|আচ্ছা|হুম|ঠিক\s*আছে|ধন্যবাদ)[\s,।!]*){1,3}$/iu', $lowPost);
+            $isOrderConfusionOrCheck = (bool) preg_match('/অর্ডার\s*(?:তো\s*)?কই|কই\s*করলাম|অর্ডার\s*(?:হইছে|হয়েছে|হয়েছে|হয়নি|হয়নি|কি\s*হলো|কোথায়|কবে)|কনফার্ম\s*(?:হইছে|হয়েছে|হয়েছে|হয়নি|হয়নি)|কবে\s*পাব|পাবো\s*কবে|পার্সেল|order\s*(?:status|confirmed|where)/iu', $lowPost);
+            $isSimpleQuestion = $this->hasDirectCustomerQuestion($trimmed) && ! $isOrderConfusionOrCheck;
+
+            if ($isPureAck || $isOrderConfusionOrCheck || (! $isSimpleQuestion && ! $this->isBargainQuery($trimmed, $product) && $justReceived === [])) {
+                if ($confirmedOrder !== null) {
+                    $totStr = number_format((float) $confirmedOrder->grand_total);
+                    $body = $isPureAck
+                        ? "ধন্যবাদ! আপনার অর্ডার (#{$confirmedOrder->invoice_no}) ইতিমধ্যে কনফার্ম আছে। কোনো পরিবর্তন বা নতুন অর্ডার দরকার হলে জানাবেন।"
+                        : "আপনার অর্ডারটি (#{$confirmedOrder->invoice_no}) ইতিমধ্যে কনফার্ম হয়ে গেছে (মোট {$totStr} টাকা, ক্যাশ অন ডেলিভারি)। কোনো তথ্য পরিবর্তন করতে চাইলে বা নতুন কিছু জানতে চাইলে জানাবেন।";
+
+                    return $this->persistOutgoing($conversation, $body, $rawMode, false, [
+                        'kind' => $isPureAck ? 'post_order_ack' : 'post_order_reassurance',
+                        'order_id' => $confirmedOrder->id,
+                        'invoice' => $confirmedOrder->invoice_no,
+                        'collected' => $collected,
+                        'brain' => 'rural_ai',
+                    ], $startedAt);
+                }
+
+                // Human confirmed in chat (no DB order linked yet)
+                $needsCheck = $isOrderConfusionOrCheck;
+                if ($needsCheck) {
+                    $conversation->needs_human = true;
+                    $conversation->save();
+                }
+                $body = $isPureAck
+                    ? 'ধন্যবাদ! আমাদের প্রতিনিধি আপনার অর্ডারটি কনফার্ম করেছেন। কোনো পরিবর্তন বা নতুন অর্ডার দরকার হলে জানাবেন।'
+                    : 'আমাদের প্রতিনিধি ইতিমধ্যে আপনার অর্ডারটি কনফার্ম করেছেন। অর্ডার নিয়ে কোনো সংশয় বা তথ্য পরিবর্তন করতে চাইলে জানান — আমাদের প্রতিনিধি দেখে আপনাকে এখনই নিশ্চিত করছেন।';
+
+                return $this->persistOutgoing($conversation, $body, $rawMode, false, [
+                    'kind' => 'human_confirmed_order_memory',
+                    'needs_human' => $needsCheck,
+                    'collected' => $collected,
+                    'brain' => 'rural_ai',
+                ], $startedAt);
+            }
+        }
 
         // 4. Check explicit confirmation of a live pending order summary!
         $pendingSummary = is_array($state['pending_summary'] ?? null) ? $state['pending_summary'] : null;
@@ -548,9 +600,10 @@ class RuralAiReplyBrain
 
         // 5d. Complete 5 fields collected (valid real name, 11-digit phone, village, thana, district):
         // Trigger purely on collected fields (not message intent!) unless customer is asking a pure
-        // non-order question (e.g. delivery charge, fabric/color, return policy) or cancelling.
+        // non-order question (e.g. delivery charge, fabric/color, return policy), cancelling,
+        // or already has a confirmed order (unless asking for a second order).
         $hasDirectQuestion = $this->hasDirectCustomerQuestion($trimmed);
-        if ($missing === [] && ! $ambiguous && ! $this->isCancelOrLater(mb_strtolower($trimmed)) && ! $hasDirectQuestion) {
+        if ($missing === [] && ! $ambiguous && (! $hasConfirmedOrder || $wantsSecondOrder) && ! $this->isCancelOrLater(mb_strtolower($trimmed)) && ! $hasDirectQuestion) {
             if ($product !== null) {
                 return $this->buildOrderSummaryReply($conversation, $product, $collected, $insideCharge, $outsideCharge, $rawMode, $startedAt);
             }
@@ -703,10 +756,12 @@ class RuralAiReplyBrain
     /**
      * Extract real name, 11-digit BD phone, village, thana, district and merge into
      * conversation state without ever losing a previously captured field or trusting a handle.
+     * Hydrates from chronological prior inbound chat history whenever any field is missing
+     * or a previously saved name looks synthetic/address-corrupted.
      *
      * @return array{collected: array{name:string,phone:string,village:string,thana:string,district:string}, just_received: list<string>, ambiguous: bool}
      */
-    private function extractAndMergeFields(Conversation $conversation, string $text): array
+    private function extractAndMergeFields(Conversation $conversation, string $text, int $excludeId = 0): array
     {
         $state = (array) ($conversation->state_data ?? []);
         $saved = is_array($state['rural_collected'] ?? null) ? $state['rural_collected'] : [];
@@ -723,6 +778,30 @@ class RuralAiReplyBrain
         $existingVillage = trim((string) ($saved['village'] ?? $savedAddr['village'] ?? ''));
         $existingThana = trim((string) ($saved['thana'] ?? $savedAddr['thana'] ?? ''));
         $existingDistrict = trim((string) ($saved['district'] ?? $savedAddr['district'] ?? ''));
+
+        // Defect 12: Hydrate missing fields (or repair an address-corrupted name) from full prior chat history
+        $needsHydration = $existingName === ''
+            || $existingPhone === ''
+            || $existingVillage === ''
+            || $existingThana === ''
+            || $existingDistrict === ''
+            || $this->addressParser->isSyntheticName($existingName)
+            || ($existingVillage !== '' && str_contains(mb_strtolower($existingVillage), mb_strtolower($existingName)));
+
+        if ($needsHydration) {
+            $hydrated = $this->hydrateCollectedFromHistory($conversation, [
+                'name' => $existingName,
+                'phone' => $existingPhone,
+                'village' => $existingVillage,
+                'thana' => $existingThana,
+                'district' => $existingDistrict,
+            ], $excludeId);
+            $existingName = $hydrated['name'];
+            $existingPhone = $hydrated['phone'];
+            $existingVillage = $hydrated['village'];
+            $existingThana = $hydrated['thana'];
+            $existingDistrict = $hydrated['district'];
+        }
 
         $justReceived = [];
         $newPhone = $this->addressParser->extractPhone($text);
@@ -752,6 +831,10 @@ class RuralAiReplyBrain
             $fresh = (array) ($state['details_fresh'] ?? []);
             $fresh['name'] = true;
             $state['details_fresh'] = $fresh;
+        } elseif ($existingName !== '' && ! $this->addressParser->isSyntheticName($existingName)) {
+            // Keep repaired real_customer_name synced on the conversation record
+            $conversation->customer_name = $existingName;
+            $state['real_customer_name'] = $existingName;
         }
 
         $parsed = $this->addressParser->parseAndMerge($text, [
@@ -801,6 +884,127 @@ class RuralAiReplyBrain
             'collected' => $collected,
             'just_received' => array_values(array_unique($justReceived)),
             'ambiguous' => (bool) $parsed['ambiguous'],
+        ];
+    }
+
+    /**
+     * Replay prior inbound customer messages chronologically to recover any previously
+     * shared name, phone, village, thana, or district that was never saved or got overwritten.
+     *
+     * @param  array{name:string,phone:string,village:string,thana:string,district:string}  $current
+     * @return array{name:string,phone:string,village:string,thana:string,district:string}
+     */
+    private function hydrateCollectedFromHistory(Conversation $conversation, array $current, int $excludeId = 0): array
+    {
+        $priorInbound = ChatMessage::where('conversation_id', $conversation->id)
+            ->where('direction', 'in')
+            ->when($excludeId > 0, fn ($q) => $q->where('id', '<', $excludeId))
+            ->orderByDesc('id')
+            ->limit(30)
+            ->pluck('body')
+            ->reverse()
+            ->values();
+
+        if ($priorInbound->isEmpty()) {
+            return $current;
+        }
+
+        $histName = '';
+        $histPhone = '';
+        $histAddr = ['village' => null, 'thana' => null, 'district' => null];
+
+        foreach ($priorInbound as $rawBody) {
+            $body = trim((string) $rawBody);
+            if ($body === '') {
+                continue;
+            }
+            $p = $this->addressParser->extractPhone($body);
+            if ($p !== null) {
+                $histPhone = $p;
+            }
+            $n = $this->addressParser->extractRealName($body);
+            if ($n !== null && ! $this->addressParser->isSyntheticName($n)) {
+                $histName = $n;
+            }
+            $addrRes = $this->addressParser->parseAndMerge($body, $histAddr, $p, $n);
+            $histAddr = [
+                'village' => $addrRes['village'],
+                'thana' => $addrRes['thana'],
+                'district' => $addrRes['district'],
+            ];
+        }
+
+        $nameLooksCorrupted = $current['name'] === ''
+            || $this->addressParser->isSyntheticName($current['name'])
+            || ($histAddr['village'] !== null && str_contains(mb_strtolower((string) $histAddr['village']), mb_strtolower($current['name'])))
+            || ($current['village'] !== '' && str_contains(mb_strtolower($current['village']), mb_strtolower($current['name'])));
+
+        return [
+            'name' => ($nameLooksCorrupted && $histName !== '') ? $histName : ($current['name'] !== '' ? $current['name'] : $histName),
+            'phone' => $current['phone'] !== '' ? $current['phone'] : $histPhone,
+            'village' => $current['village'] !== '' ? $current['village'] : trim((string) ($histAddr['village'] ?? '')),
+            'thana' => $current['thana'] !== '' ? $current['thana'] : trim((string) ($histAddr['thana'] ?? '')),
+            'district' => $current['district'] !== '' ? $current['district'] : trim((string) ($histAddr['district'] ?? '')),
+        ];
+    }
+
+    /**
+     * Detect whether this conversation already has an active/confirmed order — either
+     * recorded in DB (via last_order_id or customer_phone) OR confirmed in chat by a human staff member.
+     *
+     * @param  array{name:string,phone:string,village:string,thana:string,district:string}  $collected
+     * @return array{confirmed: bool, order: ?\App\Models\Order, human_confirmed: bool}
+     */
+    private function detectConfirmedOrderContext(Conversation $conversation, array $collected): array
+    {
+        $biz = (int) $conversation->business_id;
+        $state = (array) ($conversation->state_data ?? []);
+        $order = null;
+
+        $lastOrderId = ! empty($state['last_order_id']) ? (int) $state['last_order_id'] : 0;
+        if ($lastOrderId > 0) {
+            $cand = \App\Models\Order::where('business_id', $biz)->find($lastOrderId);
+            if ($cand && ! in_array($cand->status, ['Cancelled', 'Returned'], true)) {
+                $order = $cand;
+            }
+        }
+
+        if ($order === null) {
+            $phone = PhoneNormalizer::normalize((string) ($collected['phone'] ?: $conversation->customer_phone ?: ''));
+            if ($phone !== '') {
+                $cand = \App\Models\Order::where('business_id', $biz)
+                    ->where('customer_phone', $phone)
+                    ->whereNotIn('status', ['Cancelled', 'Returned'])
+                    ->where('created_at', '>=', now()->subDays(14))
+                    ->latest('id')
+                    ->first();
+                if ($cand) {
+                    $order = $cand;
+                }
+            }
+        }
+
+        $humanConfirmed = false;
+        $humanOut = ChatMessage::where('conversation_id', $conversation->id)
+            ->where('direction', 'out')
+            ->whereIn('sender', ['staff', 'human', 'seller', 'agent', 'user'])
+            ->where('created_at', '>=', now()->subDays(7))
+            ->orderByDesc('id')
+            ->limit(20)
+            ->pluck('body');
+
+        foreach ($humanOut as $body) {
+            $low = mb_strtolower(trim((string) $body), 'UTF-8');
+            if ($low !== '' && preg_match('/অর্ডার(?:টি)?\s*(?:কনফার্ম|নেওয়া|নেওয়া|প্লেস|হয়ে\s*গেছে|হয়ে\s*গেছে)|কনফার্ম\s*(?:করা\s*হয়েছে|করা\s*হয়েছে|হয়ে\s*গেছে|হয়ে\s*গেছে|হলো)|order\s*(?:confirmed|placed|taken)/iu', $low)) {
+                $humanConfirmed = true;
+                break;
+            }
+        }
+
+        return [
+            'confirmed' => ($order !== null) || $humanConfirmed,
+            'order' => $order,
+            'human_confirmed' => $humanConfirmed,
         ];
     }
 
@@ -968,14 +1172,27 @@ class RuralAiReplyBrain
 
         $kbLines = $this->shopKnowledgeLines($biz);
         $histLines = [];
-        foreach (array_slice($history, -10) as $h) {
-            $who = $h['dir'] === 'in' ? 'Customer' : 'Shop';
-            $histLines[] = "{$who}: ".mb_substr($h['body'], 0, 220);
+        foreach (array_slice($history, -20) as $h) {
+            $who = match (true) {
+                $h['dir'] === 'in' => 'Customer',
+                in_array((string) ($h['sender'] ?? ''), ['staff', 'human', 'seller', 'agent', 'user'], true) => 'Seller (Human)',
+                default => 'AI',
+            };
+            $histLines[] = "{$who}: ".mb_substr($h['body'], 0, 260);
         }
 
         $collectedJson = json_encode($collected, JSON_UNESCAPED_UNICODE);
         $missingJson = json_encode($missing, JSON_UNESCAPED_UNICODE);
         $justJson = json_encode($justReceived, JSON_UNESCAPED_UNICODE);
+        $alreadyGivenLabels = [];
+        foreach (['name' => 'নাম', 'phone' => 'মোবাইল নম্বর', 'village' => 'গ্রাম/এলাকা', 'thana' => 'থানা', 'district' => 'জেলা'] as $k => $lbl) {
+            if (($collected[$k] ?? '') !== '') {
+                $alreadyGivenLabels[] = "{$lbl} ({$collected[$k]})";
+            }
+        }
+        $alreadyGivenNote = $alreadyGivenLabels !== []
+            ? 'এই তথ্যগুলো ইতিমধ্যে পাওয়া গেছে — কখনোই আবার চাইবে না: '.implode(', ', $alreadyGivenLabels)
+            : 'এখনো কোনো ব্যক্তিগত তথ্য পাওয়া যায়নি।';
 
         $prompt = <<<PROMPT
 তুমি {$shopName}-এর বিক্রয় সহকারী। নিচের নিয়মগুলো কড়াভাবে মেনে চলো:
@@ -1000,7 +1217,8 @@ PROMPT
             .($kbLines !== [] ? implode("\n", $kbLines)."\n" : '')
             ."\n[COLLECTED CUSTOMER FIELDS SO FAR]\n"
             ."collected={$collectedJson}\njust_received_this_turn={$justJson}\nstill_missing={$missingJson}\n"
-            ."\n[RECENT CONVERSATION]\n"
+            ."{$alreadyGivenNote}\n"
+            ."\n[RECENT CONVERSATION (FULL CONTEXT — READ CAREFULLY)]\n"
             .($histLines !== [] ? implode("\n", $histLines) : '(নতুন চ্যাট)')
             ."\n\n[NEW CUSTOMER MESSAGE]\n{$text}\n\n"
             ."শুধু নিচের JSON ফরম্যাটে উত্তর দাও (অন্য কোনো লেখা নয়):\n"
@@ -1123,18 +1341,25 @@ PROMPT
             return false;
         }
 
-        // 5. If customer just gave partial info (e.g. phone or address), LLM must NOT re-ask fields we already have!
-        if ($justReceived !== [] && $missing !== []) {
-            if (in_array('phone', $justReceived, true) && ! in_array('phone', $missing, true)) {
-                if (preg_match('/(?:মোবাইল|ফোন)\s*(?:নম্বর|নাম্বার)\s*(?:দিন|দাও|পাঠান)/iu', $reply)) {
-                    return false;
-                }
+        // 5. NEVER re-ask ANY field that is ALREADY present in $collected (even from earlier turns!)
+        // and NEVER ask "দাম জানতে চাচ্ছেন নাকি অর্ডার করতে চাচ্ছেন?" once customer already gave info!
+        $hasAnyCollected = ($collected['name'] !== '' || $collected['phone'] !== '' || $collected['village'] !== '' || $collected['thana'] !== '' || $collected['district'] !== '');
+        if ($hasAnyCollected && preg_match('/দাম\s*জানতে\s*চাচ্ছেন.*অর্ডার\s*করতে\s*চাচ্ছেন/iu', $reply)) {
+            return false;
+        }
+        if ($collected['phone'] !== '' && ! in_array('phone', $missing, true)) {
+            if (preg_match('/(?:মোবাইল|ফোন)\s*(?:নম্বর|নাম্বার)(?:টা)?\s*(?:দিন|দাও|পাঠান|লিখুন|বলেন|বলুন)/iu', $reply)) {
+                return false;
             }
-            if (! in_array('district', $missing, true) && ! in_array('thana', $missing, true) && ! in_array('village', $missing, true)) {
-                // Only name or phone is missing — must not re-ask full address!
-                if (preg_match('/গ্রাম.*থানা.*জেলা\s*(?:দিন|পাঠান)/iu', $reply)) {
-                    return false;
-                }
+        }
+        if ($collected['name'] !== '' && ! in_array('name', $missing, true)) {
+            if (preg_match('/আপনার\s*(?:পুরো\s*)?নাম(?:টা)?\s*(?:কী|কি|দিন|দাও|পাঠান|লিখুন|বলুন)/iu', $reply)) {
+                return false;
+            }
+        }
+        if (! in_array('district', $missing, true) && ! in_array('thana', $missing, true) && ! in_array('village', $missing, true)) {
+            if (preg_match('/(?:গ্রাম|ঠিকানা|থানা|জেলা)[^।\n]{0,25}(?:দিন|দাও|পাঠান|লিখুন)/iu', $reply)) {
+                return false;
             }
         }
 
@@ -1513,7 +1738,22 @@ PROMPT
             ];
         }
 
-        // L. Unclear / ambiguous message -> NEVER guess order or dump form; offer 2 simple options!
+        // L. Unclear / ambiguous message -> NEVER guess order or dump form!
+        // If customer ALREADY gave some details earlier in this conversation, NEVER reset to
+        // "দাম জানতে চাচ্ছেন, নাকি অর্ডার করতে চাচ্ছেন?" — remember their context and ask ONLY what's missing!
+        $hasAnyCollected = ($collected['name'] !== '' || $collected['phone'] !== '' || $collected['village'] !== '' || $collected['thana'] !== '' || $collected['district'] !== '');
+        if ($hasAnyCollected && $missing !== []) {
+            return $this->buildPartialCollectionReply($conversation, $collected, $justReceived, $missing, $product, $priceStr, $inStr, $outStr);
+        }
+        if ($hasAnyCollected && $missing === []) {
+            return [
+                'reply' => "আপনার তথ্য ({$collected['name']}, {$collected['phone']}) আমাদের কাছে আছে। অর্ডারটি কনফার্ম করতে চান নাকি কোনো তথ্য পরিবর্তন করবেন একটু জানালে সাহায্য করছি।",
+                'intents' => ['context_followup'],
+                'needs_human' => false,
+                'kind' => 'context_aware_followup',
+            ];
+        }
+
         return [
             'reply' => 'দাম জানতে চাচ্ছেন, নাকি অর্ডার করতে চাচ্ছেন? একটু জানালে সাথে সাথে সাহায্য করছি।',
             'intents' => ['unclear'],
@@ -2053,17 +2293,21 @@ PROMPT
         return $lines;
     }
 
-    /** @return list<array{dir:string,body:string}> */
+    /** @return list<array{dir:string,sender:string,body:string}> */
     private function recentHistory(Conversation $conversation, int $excludeId = 0): array
     {
         return ChatMessage::where('conversation_id', $conversation->id)
             ->when($excludeId > 0, fn ($q) => $q->where('id', '<', $excludeId))
             ->orderByDesc('id')
-            ->limit(12)
-            ->get(['direction', 'body'])
+            ->limit(20)
+            ->get(['direction', 'sender', 'body'])
             ->reverse()
             ->values()
-            ->map(fn ($m) => ['dir' => (string) $m->direction, 'body' => trim((string) $m->body)])
+            ->map(fn ($m) => [
+                'dir' => (string) $m->direction,
+                'sender' => (string) ($m->sender ?? ''),
+                'body' => trim((string) $m->body),
+            ])
             ->filter(fn ($m) => $m['body'] !== '')
             ->values()
             ->all();

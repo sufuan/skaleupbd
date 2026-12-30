@@ -98,6 +98,26 @@ class TikTokOrderDraftAndPrefillDefectsTest extends TestCase
         ]);
     }
 
+    private function sendCustomer(Conversation $conv, string $text): ?ChatMessage
+    {
+        $in = ChatMessage::create([
+            'business_id' => $this->shop->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'in',
+            'sender' => 'customer',
+            'body' => $text,
+            'status' => 'sent',
+        ]);
+        $conv->refresh();
+        $brain = app(RuleBrainService::class);
+        $rural = app(RuralAiReplyBrain::class);
+
+        return $rural->handle($conv, $text, $brain->autonomy($this->shop->id), $brain, [
+            'disable_llm' => true,
+            'incoming_id' => $in->id,
+        ]);
+    }
+
     public function test_fragmented_messages_produce_single_deduplicated_order_draft_and_default_burst_wait_is_enabled(): void
     {
         $brain = app(RuleBrainService::class);
@@ -499,5 +519,229 @@ class TikTokOrderDraftAndPrefillDefectsTest extends TestCase
         $pf = $prefillRes->viewData('page')['props']['prefill'];
         $this->assertEquals(2450.0, (float) $pf['agreed_price']);
         $this->assertEquals(150.0, (float) $pf['delivery_charge']);
+    }
+
+    /**
+     * Defect 10: "গ্রামের নাম পরগনা ফলিত" must NEVER overwrite the customer's real name ("জাবেদ"),
+     * and corrected address "জেলা সিলেট শাহপরান থানা বরগুনা ফলিক" must cleanly parse
+     * district="সিলেট", thana="শাহপরান", village="বরগুনা ফলিক" (never swapped!).
+     */
+    public function test_defect10_village_label_never_overwrites_real_name_and_corrected_address_saves_cleanly(): void
+    {
+        $conv = $this->makeTikTokConversation('user_javed_tk99');
+
+        // Turn 1: Name + Thana
+        $r1 = $this->sendCustomer($conv, 'নাম জাবেদ থানা শাহপরান');
+        $this->assertNotNull($r1);
+        $conv->refresh();
+        $this->assertSame('জাবেদ', $conv->customer_name);
+        $this->assertSame('জাবেদ', $conv->state_data['real_customer_name'] ?? null);
+        $this->assertSame('শাহপরান', $conv->state_data['rural_addr']['thana'] ?? null);
+        $this->assertSame('সিলেট', $conv->state_data['rural_addr']['district'] ?? null);
+
+        // Turn 2: Village with "গ্রামের নাম ..." MUST NOT overwrite customer_name with "পরগনা ফলিত"!
+        $r2 = $this->sendCustomer($conv, 'গ্রামের নাম পরগনা ফলিত');
+        $this->assertNotNull($r2);
+        $conv->refresh();
+        $this->assertSame('জাবেদ', $conv->customer_name);
+        $this->assertSame('জাবেদ', $conv->state_data['real_customer_name'] ?? null);
+        $this->assertSame('জাবেদ', $conv->state_data['rural_collected']['name'] ?? null);
+        $this->assertStringContainsString('পরগনা ফলিত', (string) ($conv->state_data['rural_addr']['village'] ?? ''));
+        $this->assertStringNotContainsString('আপনার নাম', $r2->body); // already has name; only phone missing
+
+        // Turn 3: Phone -> completes 5 fields & generates single Order Summary card (Outside Dhaka = 150)
+        $r3 = $this->sendCustomer($conv, '01788112233');
+        $this->assertNotNull($r3);
+        $this->assertSame('order_summary', $r3->meta['kind'] ?? null);
+        $this->assertStringContainsString('নাম: জাবেদ', $r3->body);
+        $this->assertStringContainsString('01788112233', $r3->body);
+        $this->assertStringContainsString('শাহপরান', $r3->body);
+        $this->assertStringContainsString('সিলেট', $r3->body);
+        $this->assertEquals(150.0, (float) ($r3->meta['delivery'] ?? 0));
+        $this->assertEquals(1350.0, (float) ($r3->meta['total'] ?? 0));
+
+        // Turn 4: Corrected address "জেলা সিলেট শাহপরান থানা বরগুনা ফলিক"
+        $r4 = $this->sendCustomer($conv, 'জেলা সিলেট শাহপরান থানা বরগুনা ফলিক');
+        $this->assertNotNull($r4);
+        $conv->refresh();
+        $this->assertSame('জাবেদ', $conv->customer_name);
+        $this->assertSame('জাবেদ', $conv->state_data['real_customer_name'] ?? null);
+        $this->assertSame('সিলেট', $conv->state_data['rural_addr']['district'] ?? null);
+        $this->assertSame('শাহপরান', $conv->state_data['rural_addr']['thana'] ?? null);
+        $this->assertSame('বরগুনা ফলিক', $conv->state_data['rural_addr']['village'] ?? null);
+        $this->assertStringContainsString('বরগুনা ফলিক', $r4->body);
+        $this->assertStringContainsString('থানা: শাহপরান', $r4->body);
+        $this->assertStringContainsString('জেলা: সিলেট', $r4->body);
+
+        // Single active order summary draft (updated in-place, never duplicated)
+        $draftSummaries = ChatMessage::where('conversation_id', $conv->id)
+            ->where('status', 'draft')
+            ->get()
+            ->filter(fn (ChatMessage $m) => (($m->meta ?? [])['kind'] ?? null) === 'order_summary');
+        $this->assertCount(1, $draftSummaries);
+
+        // Inbox prop & Create Order prefill reflect real name "জাবেদ", Sylhet outside delivery = 150
+        $inboxRes = $this->actingAs($this->seller)->get('/messages/inbox?c='.$conv->id);
+        $inboxRes->assertOk();
+        $sel = $inboxRes->viewData('page')['props']['selected'];
+        $this->assertSame('জাবেদ', $sel['customer_name']);
+        $this->assertSame('Sylhet', $sel['delivery_district']);
+        $this->assertSame('শাহপরান', $sel['delivery_thana']);
+        $this->assertEquals(150.0, (float) $sel['delivery_charge']);
+    }
+
+    /**
+     * Defect 11: Selecting a conversation while on the "Order Taken" (or any other) tab
+     * preserves initialFilter, activeChannel, and search query instead of resetting to "All".
+     */
+    public function test_defect11_order_taken_tab_persists_when_opening_conversation(): void
+    {
+        $convWithOrder = $this->makeTikTokConversation('tk_order_taken_user');
+        $convWithOrder->customer_phone = '01755667788';
+        $convWithOrder->customer_name = 'নাসরিন আক্তার';
+        $convWithOrder->save();
+
+        $convNoOrder = $this->makeTikTokConversation('tk_browsing_user');
+        $convNoOrder->customer_phone = '01711009988';
+        $convNoOrder->customer_name = 'মাহমুদ হাসান';
+        $convNoOrder->save();
+
+        $order = \App\Models\Order::create([
+            'business_id' => $this->shop->id,
+            'invoice_no' => 'INV-TK-DEFECT11',
+            'customer_name' => 'নাসরিন আক্তার',
+            'customer_phone' => '01755667788',
+            'customer_address' => 'গ্রাম: বথুয়াদি, থানা: মাধবদী, জেলা: নরসিংদী',
+            'source' => 'TikTok',
+            'status' => 'Pending',
+            'subtotal' => 1200,
+            'delivery_charge' => 150,
+            'grand_total' => 1350,
+        ]);
+        $convWithOrder->state_data = ['last_order_id' => $order->id, 'real_customer_name' => 'নাসরিন আক্তার'];
+        $convWithOrder->save();
+
+        $res = $this->actingAs($this->seller)->get('/messages/inbox?'.http_build_query([
+            'c' => $convWithOrder->id,
+            'filter' => 'order_taken',
+            'channel' => 'tiktok',
+        ]));
+        $res->assertOk();
+        $props = $res->viewData('page')['props'];
+        $this->assertSame('order_taken', $props['initialFilter']);
+        $this->assertSame('tiktok', $props['activeChannel']);
+        $this->assertSame($convWithOrder->id, $props['selected']['id']);
+        $this->assertGreaterThanOrEqual(1, (int) ($props['filterCounts']['order_taken'] ?? 0));
+
+        $rowWithOrder = collect($props['conversations'])->firstWhere('id', $convWithOrder->id);
+        $rowNoOrder = collect($props['conversations'])->firstWhere('id', $convNoOrder->id);
+        $this->assertTrue((bool) ($rowWithOrder['order_taken'] ?? false));
+        $this->assertFalse((bool) ($rowNoOrder['order_taken'] ?? true));
+    }
+
+    /**
+     * Defect 12a: Full conversation context hydration — even if state_data was empty or had a
+     * corrupted address-name, AI replays prior customer messages, recovers real name/phone/address,
+     * and NEVER re-asks already-given fields or resets to "দাম জানতে চাচ্ছেন নাকি অর্ডার করতে চাচ্ছেন?".
+     */
+    public function test_defect12_ai_hydrates_full_history_and_never_reasks_already_given_fields(): void
+    {
+        $conv = $this->makeTikTokConversation('tk_context_mem_1');
+        // Simulate corrupted/empty state_data while real history exists in chat_messages
+        $conv->customer_name = 'পরগনা ফলিত';
+        $conv->state_data = [
+            'real_customer_name' => 'পরগনা ফলিত',
+            'rural_collected' => ['name' => 'পরগনা ফলিত', 'phone' => '', 'village' => '', 'thana' => '', 'district' => ''],
+        ];
+        $conv->save();
+
+        ChatMessage::create([
+            'business_id' => $this->shop->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'in',
+            'sender' => 'customer',
+            'body' => 'নাম জাবেদ থানা শাহপরান',
+            'status' => 'sent',
+        ]);
+        ChatMessage::create([
+            'business_id' => $this->shop->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'in',
+            'sender' => 'customer',
+            'body' => 'গ্রামের নাম পরগনা ফলিত',
+            'status' => 'sent',
+        ]);
+
+        // Customer sends an ambiguous follow-up while only phone is missing
+        $reply = $this->sendCustomer($conv, 'ভাইয়া দেখেন তো');
+        $this->assertNotNull($reply);
+        $conv->refresh();
+        $this->assertSame('জাবেদ', $conv->customer_name);
+        $this->assertSame('জাবেদ', $conv->state_data['rural_collected']['name'] ?? null);
+        $this->assertSame('শাহপরান', $conv->state_data['rural_collected']['thana'] ?? null);
+        $this->assertSame('সিলেট', $conv->state_data['rural_collected']['district'] ?? null);
+        $this->assertStringNotContainsString('দাম জানতে চাচ্ছেন', $reply->body);
+        $this->assertStringContainsString('মোবাইল নম্বর', $reply->body);
+        $this->assertStringNotContainsString('আপনার নাম', $reply->body);
+        $this->assertStringNotContainsString('থানা', $reply->body);
+    }
+
+    /**
+     * Defect 12b: After human staff replies "অর্ডার কনফার্ম করা হয়েছে" (or an Order exists),
+     * when customer later writes "অর্ডার তো কই করলাম ভাইয়া", AI remembers the confirmed order,
+     * NEVER asks "দাম জানতে চাচ্ছেন নাকি অর্ডার করতে চাচ্ছেন?", and NEVER creates a duplicate draft!
+     */
+    public function test_defect12_post_human_confirmation_remembers_order_and_never_resets(): void
+    {
+        $conv = $this->makeTikTokConversation('tk_post_confirm_1');
+        $this->sendCustomer($conv, 'নাম জাবেদ থানা শাহপরান');
+        $this->sendCustomer($conv, 'জেলা সিলেট শাহপরান থানা বরগুনা ফলিক');
+        $this->sendCustomer($conv, '01788112233');
+
+        // Clear pending_summary as if seller handled confirmation manually
+        $conv->refresh();
+        $st = (array) ($conv->state_data ?? []);
+        unset($st['pending_summary']);
+        $conv->state_data = $st;
+        $conv->save();
+
+        // Human staff confirms order in chat (just like Sitara Fashion c=59!)
+        ChatMessage::create([
+            'business_id' => $this->shop->id,
+            'conversation_id' => $conv->id,
+            'direction' => 'out',
+            'sender' => 'staff',
+            'body' => 'আপনার অর্ডার কনফার্ম করা হয়েছে। ধন্যবাদ।',
+            'status' => 'sent',
+        ]);
+
+        // Customer later writes confused message
+        $reply1 = $this->sendCustomer($conv, 'অর্ডার তো কই করলাম ভাইয়া');
+        $this->assertNotNull($reply1);
+        $this->assertSame('human_confirmed_order_memory', $reply1->meta['kind'] ?? null);
+        $this->assertStringNotContainsString('দাম জানতে চাচ্ছেন', $reply1->body);
+        $this->assertStringNotContainsString('মোবাইল নম্বর', $reply1->body);
+        $this->assertStringContainsString('কনফার্ম', $reply1->body);
+
+        // Now also link an actual DB Order and verify invoice-aware reassurance!
+        $order = \App\Models\Order::create([
+            'business_id' => $this->shop->id,
+            'invoice_no' => 'INV-SYL-9001',
+            'customer_name' => 'জাবেদ',
+            'customer_phone' => '01788112233',
+            'customer_address' => 'গ্রাম/এলাকা: বরগুনা ফলিক, থানা: শাহপরান, জেলা: সিলেট',
+            'source' => 'TikTok',
+            'status' => 'Pending',
+            'subtotal' => 1200,
+            'delivery_charge' => 150,
+            'grand_total' => 1350,
+        ]);
+
+        $reply2 = $this->sendCustomer($conv, 'আমার অর্ডার কি কনফার্ম হইছে ভাইয়া?');
+        $this->assertNotNull($reply2);
+        $this->assertSame('post_order_reassurance', $reply2->meta['kind'] ?? null);
+        $this->assertStringContainsString('INV-SYL-9001', $reply2->body);
+        $this->assertStringContainsString('1,350', $reply2->body);
+        $this->assertStringNotContainsString('দাম জানতে চাচ্ছেন', $reply2->body);
     }
 }

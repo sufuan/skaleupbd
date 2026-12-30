@@ -512,11 +512,15 @@ class MessagesController extends Controller
             $phone = $c->customer_phone ? PhoneNormalizer::normalize($c->customer_phone) : '';
             $hoff = $activeHandoffsByConv->get($c->id);
 
+            $selStateRow = (array) ($c->state_data ?? []);
+            $rowRealName = trim((string) ($selStateRow['real_customer_name'] ?? (($selStateRow['rural_collected'] ?? [])['name'] ?? '')));
+            $displayName = $rowRealName !== '' ? $rowRealName : (string) $c->customer_name;
+
             return [
                 'id' => $c->id,
                 'business_id' => (int) $c->business_id,
                 'shop_name' => $shopNameMap[$c->business_id] ?? null,
-                'customer_name' => \App\Services\InboxQueryService::cleanUtf8($c->customer_name),
+                'customer_name' => \App\Services\InboxQueryService::cleanUtf8($displayName),
                 'customer_avatar' => $this->conversationAvatar($c),
                 'channel' => \App\Services\InboxQueryService::normalizeChannel($c->channel),
                 'phone' => $c->customer_phone, 'customer_phone' => $c->customer_phone,
@@ -643,7 +647,9 @@ class MessagesController extends Controller
             'initialView' => in_array($request->query('view', $initialView), ['main', 'report', 'handoffs'], true)
                 ? (string) $request->query('view', $initialView)
                 : $initialView,
-            'initialFilter' => (string) $request->query('filter', 'all'),
+            'initialFilter' => in_array((string) $request->query('filter', 'all'), ['all', 'unread', 'ai_handled', 'needs_human', 'order_taken'], true)
+                ? (string) $request->query('filter', 'all')
+                : 'all',
             'report' => $report,
             'aiMode' => $modeLabel,
             'aiModes' => $resolvedModes['channel_modes'],

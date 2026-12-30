@@ -3202,14 +3202,20 @@ class RuleBrainService
         if ($ruralName !== null) {
             return $ruralName;
         }
+        // Never misread "গ্রামের নাম: X" or "থানার নাম: X" as a customer's personal name!
+        $safeText = (string) preg_replace(
+            '/(?:গ্রামের|গ্রাম|থানার|উপজেলার|জেলার|এলাকার|মহল্লার|পাড়ার|বাজারের|ডাকঘরের|পোস্টের|দোকানের|পণ্যের)\s+নাম\s*[:ঃ\-]?\s*[^\n,;।]*/iu',
+            ' ',
+            $text
+        );
         $name = null;
-        if (preg_match('/আমার\s+নাম\s*[:ঃ]?\s*([^,।\n]+)/u', $text, $m)) {
+        if (preg_match('/আমার\s+নাম\s*[:ঃ]?\s*([^,।\n]+)/u', $safeText, $m)) {
             $name = trim($m[1]);
-        } elseif (preg_match('/নাম\s*[:ঃ]\s*([^,।\n]+)/u', $text, $m)) {
+        } elseif (preg_match('/নাম\s*[:ঃ]\s*([^,।\n]+)/u', $safeText, $m)) {
             $name = trim($m[1]);
-        } elseif (preg_match('/\b(?:amar\s+nam|amr\s+nam|amar\s+name|my\s+name(?:\s+is)?)\s*[:.]?\s+([a-z][a-z0-9\s.\'-]{1,58}?)(?=\s*(?:,|$|\bphone\b|\bmobile\b|\baddress\b|ঠিকানা|ফোন))/iu', $text, $m)) {
+        } elseif (preg_match('/\b(?:amar\s+nam|amr\s+nam|amar\s+name|my\s+name(?:\s+is)?)\s*[:.]?\s+([a-z][a-z0-9\s.\'-]{1,58}?)(?=\s*(?:,|$|\bphone\b|\bmobile\b|\baddress\b|ঠিকানা|ফোন))/iu', $safeText, $m)) {
             $name = trim($m[1]);
-        } elseif (preg_match('/\bname\s*[:]\s*([a-z][a-z0-9\s.\'-]{1,58}?)(?=\s*(?:,|$|\bphone\b|\bmobile\b|\baddress\b|ঠিকানা|ফোন))/iu', $text, $m)) {
+        } elseif (preg_match('/\bname\s*[:]\s*([a-z][a-z0-9\s.\'-]{1,58}?)(?=\s*(?:,|$|\bphone\b|\bmobile\b|\baddress\b|ঠিকানা|ফোন))/iu', $safeText, $m)) {
             $name = trim($m[1]);
         }
         if ($name === null) {

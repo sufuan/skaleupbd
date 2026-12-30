@@ -308,6 +308,13 @@ class RuralAddressParser
         'নাগরপুর' => ['thana' => 'নাগরপুর', 'district' => 'টাঙ্গাইল'],
         'দেলদুয়ার' => ['thana' => 'দেলদুয়ার', 'district' => 'টাঙ্গাইল'],
         'গোলাপগঞ্জ' => ['thana' => 'গোলাপগঞ্জ', 'district' => 'সিলেট'],
+        'শাহপরান' => ['thana' => 'শাহপরান', 'district' => 'সিলেট'],
+        'শাহপরাণ' => ['thana' => 'শাহপরান', 'district' => 'সিলেট'],
+        'shahporan' => ['thana' => 'শাহপরান', 'district' => 'সিলেট'],
+        'shahparan' => ['thana' => 'শাহপরান', 'district' => 'সিলেট'],
+        'জালালাবাদ' => ['thana' => 'জালালাবাদ', 'district' => 'সিলেট'],
+        'মোগলাবাজার' => ['thana' => 'মোগলাবাজার', 'district' => 'সিলেট'],
+        'দক্ষিণ সুরমা' => ['thana' => 'দক্ষিণ সুরমা', 'district' => 'সিলেট'],
         'বিয়ানীবাজার' => ['thana' => 'বিয়ানীবাজার', 'district' => 'সিলেট'],
         'জকিগঞ্জ' => ['thana' => 'জকিগঞ্জ', 'district' => 'সিলেট'],
         'কানাইঘাট' => ['thana' => 'কানাইঘাট', 'district' => 'সিলেট'],
@@ -469,7 +476,15 @@ class RuralAddressParser
      */
     public function extractRealName(string $text): ?string
     {
-        if (preg_match('/(?:আমার\s+নাম|নাম|amar\s+nam|amr\s+nam|my\s+name(?:\s+is)?|\bname\b)\s*[:：\-]?\s*([^\n,;।]{2,40})/iu', $text, $m)) {
+        // Strip location/entity "X-এর নাম ..." phrases FIRST so "গ্রামের নাম পরগনা ফলিত"
+        // or "থানার নাম শাহপরান" NEVER gets misread as the customer's personal name!
+        $nameWork = (string) preg_replace(
+            '/(?:গ্রামের|গ্রাম|থানার|উপজেলার|জেলার|এলাকার|মহল্লার|পাড়ার|বাজারের|ডাকঘরের|পোস্টের|পোস্ট\s+অফিসের|ইউনিয়নের|দোকানের|পণ্যের|প্রোডাক্টের|রোডের)\s+নাম\s*[:：\-]?\s*[^\n,;।]*/iu',
+            ' ',
+            $text
+        );
+
+        if (preg_match('/(?:আমার\s+নাম|নাম|amar\s+nam|amr\s+nam|my\s+name(?:\s+is)?|\bname\b)\s*[:：\-]?\s*([^\n,;।]{2,40})/iu', $nameWork, $m)) {
             $raw = trim($m[1]);
             // Stop right before any address/phone label or known district/thana
             $raw = (string) preg_replace('/\s*(?:গ্রাম|গাম|এলাকা|বাসা|থানা|তানা|উপজেলা|জেলা|জীলা|ফোন|মোবাইল|নাম্বার|নম্বর|পোস্ট|ডাকঘর|village|thana|upazila|district|phone|mobile|01\d|০১[০-৯]).*$/iu', '', $raw);
@@ -479,7 +494,7 @@ class RuralAddressParser
             }
         }
         // Unlabelled honorific personal name on its own line (e.g. "মোঃ রনি মিয়া", "মো:শেখ ফরিদ", "Md. Karim")
-        if (preg_match('/(?:^|\n)\s*((?:মোঃ|মো:|মো\.|মোহাম্মদ|মোসাঃ|মোসা:|মোসাম্মৎ|শ্রী|md\.?|mst\.?|mohammad|muhammad)\s*[^\n,;।\/]{2,32})/iu', $text, $m)) {
+        if (preg_match('/(?:^|\n)\s*((?:মোঃ|মো:|মো\.|মোহাম্মদ|মোসাঃ|মোসা:|মোসাম্মৎ|শ্রী|md\.?|mst\.?|mohammad|muhammad)\s*[^\n,;।\/]{2,32})/iu', $nameWork, $m)) {
             $raw = trim($m[1]);
             $raw = (string) preg_replace('/\s*(?:গ্রাম|গাম|এলাকা|বাসা|থানা|তানা|উপজেলা|জেলা|জীলা|ফোন|মোবাইল|নাম্বার|নম্বর|01\d|০১[০-৯]).*$/iu', '', $raw);
             $clean = $this->cleanPart($raw);
@@ -488,7 +503,7 @@ class RuralAddressParser
             }
         }
         // "আমার <Name> থানা/জেলা..." (missing word "নাম", e.g. "আমার রুবেল থানা মঠবাড়িয়া জেলা পিরিজপুর")
-        if (preg_match('/আমার\s+([^\s,;।\n]{2,20})\s+(?:থানা|তানা|উপজেলা|জেলা|গ্রাম)/iu', $text, $m)) {
+        if (preg_match('/আমার\s+([^\s,;।\n]{2,20})\s+(?:থানা|তানা|উপজেলা|জেলা|গ্রাম)/iu', $nameWork, $m)) {
             $cand = $this->cleanPart($m[1]);
             $skip = ['নাম', 'বাসা', 'বাড়ি', 'ঠিকানা', 'গ্রাম', 'থানা', 'জেলা', 'ফোন', 'মোবাইল', 'এলাকা'];
             if ($cand !== null && ! in_array($cand, $skip, true) && ! $this->isSyntheticName($cand)) {
@@ -526,13 +541,21 @@ class RuralAddressParser
             $work = str_replace($statedName, ' ', $work);
         }
 
-        // Remove ONLY the name value up to the next address label (so "আমার নাম রুবেল থানা মঠবাড়িয়া জেলা পিরিজপুর" keeps "থানা মঠবাড়িয়া জেলা পিরিজপুর"!)
+        // Normalize location-name phrases ("গ্রামের নাম পরগনা ফলিত" -> "গ্রাম: পরগনা ফলিত")
+        // BEFORE stripping personal "নাম ..." so village/thana/district values are NEVER erased!
+        $work = (string) preg_replace('/(?:গ্রামের|গ্রাম)\s+নাম\s*[:：\-]?/iu', 'গ্রাম: ', $work);
+        $work = (string) preg_replace('/(?:এলাকার|মহল্লার|পাড়ার|বাজারের)\s+নাম\s*[:：\-]?/iu', 'এলাকা: ', $work);
+        $work = (string) preg_replace('/(?:থানার|উপজেলার)\s+নাম\s*[:：\-]?/iu', 'থানা: ', $work);
+        $work = (string) preg_replace('/(?:জেলার)\s+নাম\s*[:：\-]?/iu', 'জেলা: ', $work);
+        $work = (string) preg_replace('/(?:ডাকঘরের|পোস্টের|পোস্ট\s+অফিসের)\s+নাম\s*[:：\-]?/iu', 'পোস্ট: ', $work);
+
+        // Remove ONLY the personal name value up to the next address label (so "আমার নাম রুবেল থানা মঠবাড়িয়া জেলা পিরিজপুর" keeps "থানা মঠবাড়িয়া জেলা পিরিজপুর"!)
         $work = (string) preg_replace('/(?:আমার\s+নাম|নাম|amar\s+nam|amr\s+nam|my\s+name(?:\s+is)?|\bname\b)\s*[:：\-]?\s*[^\n,;।]*?(?=(?:গ্রাম|গাম|এলাকা|বাসা|থানা|তানা|উপজেলা|জেলা|জীলা|পোস্ট|ডাকঘর|village|thana|upazila|district|\n|,|;|।|$))/iu', ' ', $work);
         $work = (string) preg_replace('/(?:ফোন\s*নম্বর|ফোন\s*নাম্বার|মোবাইল\s*নম্বর|মোবাইল\s*নাম্বার|ফোন|মোবাইল|নাম্বার|নম্বর|\bphone\b|\bmobile\b|\bnumber\b)\s*[:：\-]?/iu', ' ', $work);
 
         $hasExplicitLocLabel = (bool) preg_match('/(?:থানা|তানা|উপজেলা|জেলা|জীলা|thana|upazila|district)/iu', $work);
         $district = $this->extractDistrict($work);
-        $thanaInfo = $this->extractThanaWithDistrict($work);
+        $thanaInfo = $this->extractThanaWithDistrict($work, $district);
         $thana = $thanaInfo['thana'];
         // If we ALREADY captured thana + district and the customer sent an unlabelled village/bazar
         // (e.g. "মির্জাপুর বাজার" after "বগুড়া, শেরপুর"), NEVER let a bazar name overwrite their thana/district!
@@ -827,9 +850,36 @@ class RuralAddressParser
     }
 
     /** @return array{thana: ?string, district: ?string} */
-    public function extractThanaWithDistrict(string $text): array
+    public function extractThanaWithDistrict(string $text, ?string $knownDistrict = null): array
     {
-        // 1. Explicit label AFTER keyword FIRST ("থানা-হাতিয়া", "থানা: সাভার", "তানা আকবরশা")
+        $thanaWork = $knownDistrict !== null ? $this->stripMatchedDistrict($text, $knownDistrict) : $text;
+        $skipBefore = ['আমার', 'আপনার', 'কোন', 'গ্রাম', 'গ্রামের', 'গাম', 'জেলা', 'জীলা', 'এলাকা', 'বাসা', 'পোস্ট', 'ডাকঘর', 'বাজার', 'নাম', 'ও', 'আর', 'এবং', 'এর', 'থানা', 'তানা', 'উপজেলা'];
+
+        // 0. Suffix form "<thana> থানা" BEFORE prefix form when:
+        //    (a) a known thana immediately precedes "থানা" without a colon/dash after "থানা"
+        //        (e.g. "জেলা সিলেট শাহপরান থানা বরগুনা ফলিক" -> thana="শাহপরান", village="বরগুনা ফলিক"!), OR
+        //    (b) after stripping district, the text begins directly with "<word> থানা" (no "গ্রাম/এলাকা" prefix)
+        //        and the word right after "থানা" is NOT a known thana.
+        if (preg_match('/([^\s,;।\n\/:：\-]{2,25})\s+(?:থানা|তানা|উপজেলা|উপজিলা|\bthana\b|\bupazila\b)(?!\s*[:：\-])/iu', $thanaWork, $sm, PREG_OFFSET_CAPTURE)) {
+            $cand = $this->cleanPart($sm[1][0]);
+            $offset = (int) $sm[0][1];
+            $startsClean = trim(substr($thanaWork, 0, $offset)) === '';
+            if ($cand !== null && mb_strlen($cand) >= 2 && ! in_array($cand, $skipBefore, true)) {
+                $normBefore = $this->matchKnownThana($cand);
+                if ($normBefore !== null) {
+                    return $normBefore;
+                }
+                if ($startsClean) {
+                    $afterText = trim(substr($thanaWork, $offset + strlen($sm[0][0])));
+                    $afterFirst = preg_split('/[\s,;।\n\/]+/u', $afterText)[0] ?? '';
+                    if ($afterFirst === '' || $this->matchKnownThana($afterFirst) === null) {
+                        return ['thana' => $cand, 'district' => null];
+                    }
+                }
+            }
+        }
+
+        // 1. Explicit label AFTER keyword ("থানা-হাতিয়া", "থানা: সাভার", "থানা শাহপরান", "তানা আকবরশা")
         // so an explicit thana ALWAYS beats a bazar name like "ভৈরব বাজার" in the village field!
         if (preg_match('/(?:থানা|তানা|উপজেলা|উপজিলা|পৌরসভা|\bthana\b|\bupazila\b|\bupozila\b|\bp\.?s\.?\b)\s*[:：\-]?\s*([^\n,;।\/]{2,40})/iu', $text, $m)) {
             $raw = trim($m[1]);
@@ -854,11 +904,10 @@ class RuralAddressParser
             }
         }
 
-        // 2. Explicit label BEFORE keyword ("কয়রা থানা", "মাধবদী থানা", "সাভার উপজেলা")
-        if (preg_match('/([^\s,;।\n\/]{2,25})\s+(?:থানা|উপজেলা|উপজিলা|\bthana\b|\bupazila\b)/iu', $text, $m)) {
+        // 2. Explicit label BEFORE keyword fallback ("কয়রা থানা", "মাধবদী থানা", "সাভার উপজেলা")
+        if (preg_match('/([^\s,;।\n\/]{2,25})\s+(?:থানা|উপজেলা|উপজিলা|\bthana\b|\bupazila\b)/iu', $thanaWork, $m)) {
             $cand = $this->cleanPart($m[1]);
-            $skip = ['আমার', 'আপনার', 'কোন', 'গ্রাম', 'জেলা', 'এলাকা', 'নাম', 'ও', 'আর', 'এবং', 'এর'];
-            if ($cand !== null && mb_strlen($cand) >= 2 && ! in_array($cand, $skip, true)) {
+            if ($cand !== null && mb_strlen($cand) >= 2 && ! in_array($cand, $skipBefore, true)) {
                 $norm = $this->matchKnownThana($cand);
 
                 return $norm ?? ['thana' => $cand, 'district' => null];
@@ -893,7 +942,7 @@ class RuralAddressParser
             $raw = trim($m[0]);
             $raw = (string) preg_replace('/\s*(?:থানা|তানা|উপজেলা|জেলা|জীলা|ফোন|মোবাইল|নাম|\bthana\b|\bupazila\b|\bdistrict\b|\bjela\b).*$/iu', '', $raw);
             $clean = $this->cleanPart($raw);
-            if ($clean !== null && mb_strlen($clean) >= 3 && ! preg_match('/^(?:গ্রাম|গ্রামের|এলাকা|বাসা|বাজার)$/iu', $clean)) {
+            if ($clean !== null && mb_strlen($clean) >= 3 && ! preg_match('/^(?:গ্রাম|গ্রামের|এলাকা|বাসা|বাজার)(?:\s*[:：\-]?\s*(?:বল|ব|কি|কী|নাম))?$/iu', $clean)) {
                 return $clean;
             }
         }
@@ -976,6 +1025,7 @@ class RuralAddressParser
     private function stripMatchedThanaAndDistrict(string $text, string $thana, ?string $district): ?string
     {
         $out = $district !== null ? $this->stripMatchedDistrict($text, $district) : $text;
+        $out = (string) preg_replace('/'.preg_quote($thana, '/').'\s+(?:থানা|তানা|উপজেলা|উপজিলা|\bthana\b|\bupazila\b)/iu', ' ', $out);
         $out = (string) preg_replace('/(?:থানা|তানা|উপজেলা|উপজিলা|\bthana\b|\bupazila\b)\s*[:：\-]?\s*'.preg_quote($thana, '/').'/iu', ' ', $out);
         $out = str_ireplace($thana, ' ', $out);
         foreach (self::KNOWN_THANAS as $needle => $info) {

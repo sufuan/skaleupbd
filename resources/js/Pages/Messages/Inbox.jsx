@@ -565,6 +565,38 @@ export default function Inbox({
     useEffect(() => { setLiveChannelCounts(initialChannelCounts); }, [initialChannelCounts]);
     useEffect(() => { setLiveFilterCounts(initialFilterCounts); }, [initialFilterCounts]);
     useEffect(() => {
+        if (initialFilter && initialFilter !== statusFilter) {
+            setStatusFilter(initialFilter);
+        }
+    }, [initialFilter]);
+
+    const selectStatusFilter = (nextFilter) => {
+        const safe = nextFilter || 'all';
+        setStatusFilter(safe);
+        if (typeof window !== 'undefined') {
+            try {
+                const url = new URL(window.location.href);
+                if (safe !== 'all') {
+                    url.searchParams.set('filter', safe);
+                } else {
+                    url.searchParams.delete('filter');
+                }
+                window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+            } catch {}
+        }
+    };
+
+    const buildInboxHref = (convId) => {
+        const params = new URLSearchParams();
+        if (convId) params.set('c', String(convId));
+        if (channel && channel !== 'all') params.set('channel', channel);
+        if (statusFilter && statusFilter !== 'all') params.set('filter', statusFilter);
+        if (search.trim()) params.set('q', search.trim());
+        if (activeLimit && Number(activeLimit) !== 50) params.set('limit', String(activeLimit));
+        const qs = params.toString();
+        return qs ? `/messages/inbox?${qs}` : '/messages/inbox';
+    };
+    useEffect(() => {
         if (sidebarUnreadCount !== null && typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('scalenow:inbox-unread', { detail: { count: sidebarUnreadCount } }));
         }
@@ -1234,7 +1266,7 @@ export default function Inbox({
                                             role="tab"
                                             aria-selected={statusFilter === f.key}
                                             className={`msg-filter-btn ${statusFilter === f.key ? 'is-act' : ''}`}
-                                            onClick={() => setStatusFilter(f.key)}
+                                            onClick={() => selectStatusFilter(f.key)}
                                         >
                                             <span>{f.label}</span>
                                             <span className="msg-filter-cnt sn-num">{f.count}</span>
@@ -1276,7 +1308,9 @@ export default function Inbox({
                                                 return (
                                                     <Link
                                                         key={c.id}
-                                                        href={`/messages/inbox?c=${c.id}${channel !== 'all' ? `&channel=${channel}` : ''}`}
+                                                        href={buildInboxHref(c.id)}
+                                                        preserveState
+                                                        preserveScroll
                                                         onClick={() => setMobilePane('thread')}
                                                         className={`msg-conv-row ${isSel ? 'is-sel' : ''} ${c.unread > 0 ? 'is-unread' : ''}`.trim()}
                                                     >
@@ -1330,7 +1364,7 @@ export default function Inbox({
                                                             size="sm"
                                                             onClick={() => {
                                                                 setSearch('');
-                                                                setStatusFilter('all');
+                                                                selectStatusFilter('all');
                                                                 setChannel('all');
                                                             }}
                                                         >

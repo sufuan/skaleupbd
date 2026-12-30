@@ -23,7 +23,7 @@ class InboxQueryService
 {
     public const CHANNELS = ['facebook', 'whatsapp', 'instagram', 'tiktok'];
 
-    public const CHAT_ORDER_SOURCES = ['FB', 'WA', 'IG', 'TT', 'facebook', 'whatsapp', 'instagram', 'tiktok'];
+    public const CHAT_ORDER_SOURCES = ['FB', 'WA', 'IG', 'TT', 'facebook', 'whatsapp', 'instagram', 'tiktok', 'Facebook', 'WhatsApp', 'Instagram', 'TikTok'];
 
     public function __construct(
         private readonly SettingsService $settings,
