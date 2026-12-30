@@ -906,6 +906,92 @@ class AiTalkerService
     }
 
     /**
+     * Multi-image vision comparison: passes customer photo + up to Top-K seller product photos
+     * in ONE Gemini Vision request so category, color, design, and work are visually compared.
+     *
+     * @param  list<array{label:string,bytes:string,mime:string}>  $images
+     */
+    public function visionMulti(int $businessId, string $prompt, array $images, ?int $conversationId = null): ?array
+    {
+        $cfg = $this->config();
+        if (! $cfg['enabled'] || ! $this->budgetAllows($businessId) || $images === []) {
+            return null;
+        }
+        $key = $this->apiKey('gemini');
+        if (! $key) {
+            return null;
+        }
+        [, $primaryModel, $fallbackModel] = $this->resolveModelChain('vision', $cfg);
+        $attempts = [['model' => $primaryModel, 'fallback' => false]];
+        if ($fallbackModel !== '' && $fallbackModel !== $primaryModel) {
+            $attempts[] = ['model' => $fallbackModel, 'fallback' => true];
+        }
+
+        $parts = [['text' => $prompt]];
+        foreach ($images as $img) {
+            if (! empty($img['label'])) {
+                $parts[] = ['text' => (string) $img['label']];
+            }
+            $parts[] = [
+                'inline_data' => [
+                    'mime_type' => (string) ($img['mime'] ?: 'image/jpeg'),
+                    'data' => base64_encode((string) $img['bytes']),
+                ],
+            ];
+        }
+
+        foreach ($attempts as $att) {
+            $t0 = microtime(true);
+            $visionTimeout = $att['fallback'] ? 22 : 38;
+            try {
+                $res = Http::timeout($visionTimeout)->connectTimeout(6)
+                    ->withHeaders(['x-goog-api-key' => $key, 'Content-Type' => 'application/json'])
+                    ->post('https://generativelanguage.googleapis.com/v1beta/models/'.$att['model'].':generateContent', [
+                        'contents' => [['parts' => $parts]],
+                        'generationConfig' => ['temperature' => 0.1, 'maxOutputTokens' => 450],
+                    ]);
+                $latencyMs = (int) round((microtime(true) - $t0) * 1000);
+                if (! $res->successful()) {
+                    $this->logUsageRow([
+                        'business_id' => $businessId ?: null, 'conversation_id' => $conversationId,
+                        'task_type' => 'vision_multi', 'provider' => 'gemini', 'model' => $att['model'],
+                        'fallback_used' => $att['fallback'], 'status' => 'failed',
+                        'error_reason' => 'http_'.$res->status(), 'latency_ms' => $latencyMs,
+                    ]);
+                    continue;
+                }
+                $json = $res->json();
+                $text = $this->extractGeminiText(is_array($json) ? $json : []);
+                if ($text !== null && trim($text) !== '') {
+                    $inTok = (int) ($json['usageMetadata']['promptTokenCount'] ?? 0);
+                    $outTok = (int) ($json['usageMetadata']['candidatesTokenCount'] ?? 0);
+                    $totTok = (int) ($json['usageMetadata']['totalTokenCount'] ?? ($inTok + $outTok));
+                    $cost = $this->estimateCost($att['model'], $inTok, $outTok, (float) ($cfg['usd_to_bdt'] ?? 122.0));
+                    $this->logUsageRow([
+                        'business_id' => $businessId ?: null, 'conversation_id' => $conversationId,
+                        'task_type' => 'vision_multi', 'provider' => 'gemini', 'model' => $att['model'],
+                        'fallback_used' => $att['fallback'], 'status' => $att['fallback'] ? 'fallback' : 'ok',
+                        'input_tokens' => $inTok, 'output_tokens' => $outTok, 'total_tokens' => $totTok,
+                        'latency_ms' => $latencyMs, 'cost_usd' => $cost['usd'], 'cost_bdt' => $cost['bdt'],
+                    ]);
+                    $this->recordUsage($businessId);
+
+                    return ['text' => trim($text), 'provider' => 'gemini', 'model' => $att['model'], 'fallback_used' => $att['fallback'], 'latency_ms' => $latencyMs, 'cost_bdt' => $cost['bdt']];
+                }
+            } catch (\Throwable) {
+                $this->logUsageRow([
+                    'business_id' => $businessId ?: null, 'conversation_id' => $conversationId,
+                    'task_type' => 'vision_multi', 'provider' => 'gemini', 'model' => $att['model'],
+                    'fallback_used' => $att['fallback'], 'status' => 'failed',
+                    'error_reason' => 'connection_error', 'latency_ms' => (int) round((microtime(true) - $t0) * 1000),
+                ]);
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Structured JSON completion for full-context rural Bangla understanding & reply.
      * Uses the fast `light` model slot by default (e.g. gemini-3.5-flash-lite) so
      * interactive inbox replies never hang waiting on a slow heavy model, and logs

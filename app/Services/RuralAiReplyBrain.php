@@ -108,18 +108,177 @@ class RuralAiReplyBrain
             return null;
         }
 
+        // 1b. Per-seller v2 Commerce feature flag + active human takeover pause (Owner Revision #1 & #6)
+        $v2Enabled = app(\App\Services\Ai\SellerAiSettingsService::class)->isV2CommerceEnabled($biz);
+        $stateMachine = app(\App\Services\Ai\ConversationStateMachine::class);
+        if ($v2Enabled) {
+            $pauseMins = max(5, (int) config('ai_commerce.human_takeover.pause_minutes', 30));
+            $recentSellerMsgs = $this->recentHumanMessages($conversation, $pauseMins);
+            if ($recentSellerMsgs !== [] && ! $this->isBargainQuery($trimmed, null)) {
+                $this->logActivity($biz, $conversation, 'human_takeover_paused', 'Seller replied recently — AI stayed paused');
+
+                return null;
+            }
+        }
+
+        // 1c. Pending image confirmation gate (Section 2): customer answering "এটাই কি চাচ্ছেন? (হ্যাঁ / না)"
+        $imageConfirm = is_array($state['image_confirm'] ?? null) ? $state['image_confirm'] : null;
+        if ($imageConfirm !== null && ! empty($imageConfirm['product_id'])) {
+            $ynImg = $this->yesNo($trimmed);
+            if ($ynImg === true) {
+                $confirmedProd = Product::where('business_id', $biz)->find((int) $imageConfirm['product_id']);
+                unset($state['image_confirm'], $state['last_image_verdict']);
+                $conversation->state_data = $state;
+                if ($confirmedProd) {
+                    $conversation->product_id = $confirmedProd->id;
+                    $conversation->focus_at = now();
+                    $stateMachine->transition($conversation, \App\Services\Ai\ConversationStateMachine::PRODUCT_CONFIRMED, false);
+                    $conversation->save();
+                    [$inC, $outC] = $this->deliveryCharges($biz);
+                    $breakdown = $this->formatPriceDeliveryBreakdown($confirmedProd->effectivePrice(), $inC, $outC, (string) (($state['rural_collected'] ?? [])['district'] ?? ''));
+
+                    return $this->persistOutgoing(
+                        $conversation,
+                        "ধন্যবাদ! {$confirmedProd->name} — {$breakdown}। কতগুলো নিতে চাচ্ছেন এবং অর্ডার করতে আপনার নাম, মোবাইল নম্বর, গ্রাম, থানা ও জেলা জানালে অর্ডার তৈরি করে দিচ্ছি।",
+                        $rawMode,
+                        false,
+                        ['kind' => 'image_confirmed_next_step', 'product_id' => $confirmedProd->id, 'brain' => 'rural_ai'],
+                        $startedAt
+                    );
+                }
+            } elseif ($ynImg === false) {
+                unset($state['image_confirm']);
+                $conversation->product_id = null;
+                $conversation->state_data = $state;
+                $stateMachine->transition($conversation, \App\Services\Ai\ConversationStateMachine::BROWSING, false);
+                $conversation->save();
+
+                return $this->persistOutgoing(
+                    $conversation,
+                    'ঠিক আছে, দুঃখিত! আপনি ঠিক কোন পণ্যটি খুঁজছেন নাম বা আরেকটি পরিষ্কার ছবি দিলে সাহায্য করতে পারব।',
+                    $rawMode,
+                    false,
+                    ['kind' => 'image_confirm_rejected', 'brain' => 'rural_ai'],
+                    $startedAt
+                );
+            }
+        }
+
+        // 1d. Recent unmatched image guard (Section 2): if customer just sent an unrelated photo (e.g. trousers)
+        // and follows up with "এটা আছে?", NEVER auto-pick $products[0] and say "আছে"!
+        $recentUnmatchedImage = ($state['last_image_verdict'] ?? null) === 'NOT_FOUND'
+            && ! empty($state['last_image_at'])
+            && (now()->timestamp - (int) $state['last_image_at']) <= 600;
+
         // 2. Resolve shop context, active product(s), exact delivery charges, and totals from DB.
         $business = Business::find($biz);
         $shopName = trim((string) ($business?->name ?: 'আমাদের দোকান'));
         $products = $this->activeProducts($biz);
-        $product = $this->resolvePrimaryProduct($conversation, $trimmed, $products);
+        $product = $this->resolvePrimaryProduct($conversation, $trimmed, $products, $v2Enabled || $recentUnmatchedImage);
+
+        if ($recentUnmatchedImage && $product === null) {
+            $detectedBn = trim((string) ($state['last_image_detected_bn'] ?? ''));
+            $altList = array_map(fn (Product $p) => $p->name.' ('.number_format($p->effectivePrice()).' টাকা)', array_slice($products, 0, 3));
+            $notAvailText = 'দুঃখিত, ছবির পণ্যটি'.($detectedBn !== '' ? " ({$detectedBn})" : '').' আমাদের কাছে নেই।'
+                .($altList !== [] ? ' আমাদের কাছে বর্তমানে আছে: '.implode(', ', $altList).' — এর কোনোটা নিতে চাইলে জানাবেন।' : '');
+
+            return $this->persistOutgoing($conversation, $notAvailText, $rawMode, false, [
+                'kind' => 'unmatched_image_followup',
+                'brain' => 'rural_ai',
+            ], $startedAt);
+        }
+
         if ($product && (int) $conversation->product_id !== (int) $product->id) {
             $conversation->product_id = $product->id;
             $conversation->focus_at = now();
+            $stateMachine->transition($conversation, \App\Services\Ai\ConversationStateMachine::PRODUCT_CONFIRMED, false);
             $conversation->save();
         }
 
         [$insideCharge, $outsideCharge] = $this->deliveryCharges($biz);
+
+        // 2b. Dynamic Product-Aware Quantity Resolution (Section 3 + Owner Revisions #3 & #5)
+        if ($product !== null) {
+            $currentQty = isset($state['qty']) && is_numeric($state['qty']) ? (float) $state['qty'] : null;
+            $qtyResult = app(\App\Services\Ai\QuantityResolverService::class)->resolve($trimmed, $product, $currentQty);
+            if ($qtyResult['status'] === 'prompt_injection') {
+                return $this->persistOutgoing($conversation, (string) $qtyResult['message_bn'], $rawMode, false, [
+                    'kind' => 'prompt_injection_blocked',
+                    'brain' => 'rural_ai',
+                ], $startedAt);
+            }
+            if (in_array($qtyResult['status'], ['ambiguous_unit', 'ambiguous_pack_config', 'not_divisible', 'invalid_zero', 'invalid_fraction', 'below_min', 'invalid_step', 'too_large', 'exceeds_stock'], true)) {
+                if (in_array($qtyResult['status'], ['ambiguous_pack_config', 'too_large'], true)) {
+                    $conversation->needs_human = true;
+                    $conversation->save();
+                }
+
+                return $this->persistOutgoing($conversation, (string) $qtyResult['message_bn'], $rawMode, false, [
+                    'kind' => 'quantity_'.$qtyResult['status'],
+                    'quantity_meta' => $qtyResult['meta'] ?? [],
+                    'product_id' => $product->id,
+                    'brain' => 'rural_ai',
+                ], $startedAt);
+            }
+            if ($qtyResult['status'] === 'resolved' && $qtyResult['order_qty'] !== null && $qtyResult['order_qty'] > 0) {
+                $state['qty'] = (int) round((float) $qtyResult['order_qty']);
+                $state['qty_pieces'] = $qtyResult['requested_pieces'];
+                if (! empty($qtyResult['variant_breakdown'])) {
+                    $state['variant_breakdown'] = $qtyResult['variant_breakdown'];
+                }
+                $conversation->state_data = $state;
+                $conversation->save();
+            }
+        }
+
+        // 2c. Open order update / repeat "ok"/"জি" / courier-lock guard (Section 4)
+        $lastOrderId = ! empty($state['last_order_id']) ? (int) $state['last_order_id'] : 0;
+        if ($lastOrderId > 0 && empty($state['pending_summary'])) {
+            $openOrder = \App\Models\Order::where('business_id', $biz)->find($lastOrderId);
+            if ($openOrder && ! in_array($openOrder->status, ['Cancelled', 'Delivered', 'Returned'], true)) {
+                $lowMsg = mb_strtolower($trimmed, 'UTF-8');
+                // Repeated "ok", "জি", "আচ্ছা", "জি আচ্ছা", "হুম" must NEVER create a duplicate order!
+                if (preg_match('/^(?:(?:ok|okay|ji|jee|hmm|hm|accha|thik\s*ache|thanks|thank\s*you|ওকে|জি|জ্বী|আচ্ছা|হুম|ঠিক\s*আছে|ধন্যবাদ)[\s,।!]*){1,3}$/iu', $lowMsg)) {
+                    return $this->persistOutgoing(
+                        $conversation,
+                        "ধন্যবাদ! আপনার অর্ডার (#{$openOrder->invoice_no}) আমাদের কাছে আছে। কোনো পরিবর্তন বা নতুন অর্ডার দরকার হলে জানাবেন।",
+                        $rawMode,
+                        false,
+                        ['kind' => 'post_order_ack', 'order_id' => $openOrder->id, 'brain' => 'rural_ai'],
+                        $startedAt
+                    );
+                }
+                // Customer explicitly wants to buy again while an unshipped order exists -> ask merge vs new!
+                if (\App\Services\OrderService::isModifiableBeforeCourier($openOrder)
+                    && preg_match('/আরেকটা|আরও\s*একটা|আরো\s*একটা|আবার\s*(?:নিব|অর্ডার)|নতুন\s*অর্ডার|another\s*order|buy\s*again/iu', $lowMsg)
+                ) {
+                    return $this->persistOutgoing(
+                        $conversation,
+                        "আপনার একটি অর্ডার (#{$openOrder->invoice_no}) এখনো ডেলিভারির জন্য প্রস্তুত হচ্ছে। নতুন পণ্যটি কি আগের অর্ডারে যোগ করব, নাকি আলাদা নতুন অর্ডার করব?",
+                        $rawMode,
+                        false,
+                        ['kind' => 'ask_merge_or_new_order', 'order_id' => $openOrder->id, 'brain' => 'rural_ai'],
+                        $startedAt
+                    );
+                }
+                // If order is ALREADY booked with courier and customer tries to change details -> DO NOT modify, notify seller!
+                if (! \App\Services\OrderService::isModifiableBeforeCourier($openOrder)
+                    && ($this->addressParser->extractPhone($trimmed) !== null || $this->hasAddressKeywords($trimmed) || $this->isPostOrderIssue($lowMsg))
+                ) {
+                    $conversation->needs_human = true;
+                    $conversation->save();
+
+                    return $this->persistOutgoing(
+                        $conversation,
+                        "আপনার অর্ডারটি (#{$openOrder->invoice_no}) ইতিমধ্যে কুরিয়ারে বুক হয়ে গেছে, তাই এখন অটোমেটিক পরিবর্তন করা যাচ্ছে না। আমাদের প্রতিনিধি একটু পরেই আপনাকে দেখে জানাচ্ছেন।",
+                        $rawMode,
+                        false,
+                        ['kind' => 'courier_locked_handoff', 'order_id' => $openOrder->id, 'needs_human' => true, 'brain' => 'rural_ai'],
+                        $startedAt
+                    );
+                }
+            }
+        }
 
         // 3. Extract & merge 5 order fields (name, phone, village, thana, district) deterministically.
         $extraction = $this->extractAndMergeFields($conversation, $trimmed);
@@ -683,10 +842,15 @@ class RuralAiReplyBrain
         string $rawMode,
         float $startedAt,
     ): ChatMessage {
+        $qty = max(1, (int) (($conversation->state_data ?? [])['qty'] ?? 1));
         $unitPrice = $conversation->neg_offer !== null && (int) $conversation->product_id === (int) $product->id
             ? (float) $conversation->neg_offer
-            : $product->effectivePrice();
-        $qty = max(1, (int) (($conversation->state_data ?? [])['qty'] ?? 1));
+            : $product->effectiveUnitPriceForQty($qty);
+        $unitsPerPack = $product->effectiveUnitsPerPack();
+        $unitLabel = trim((string) ($product->unit_label ?: 'পিস'));
+        $qtyDisplay = $unitsPerPack > 1
+            ? " (×{$qty} কম্বো = মোট " . (int) round($qty * $unitsPerPack) . " {$unitLabel})"
+            : ($qty > 1 ? " (×{$qty})" : '');
         $isDhaka = in_array(mb_strtolower($collected['district']), ['ঢাকা', 'dhaka'], true);
         $delivery = $isDhaka ? $insideCharge : $outsideCharge;
         $biz = (int) $conversation->business_id;
@@ -711,10 +875,16 @@ class RuralAiReplyBrain
             ."নাম: {$collected['name']}\n"
             ."মোবাইল: {$collected['phone']}\n"
             ."ঠিকানা: {$addrLine}\n"
-            ."পণ্য: {$product->name}" . ($qty > 1 ? " (×{$qty})" : '') . ' — পণ্যের দাম: ' . number_format($subtotal) . " টাকা\n"
+            ."পণ্য: {$product->name}{$qtyDisplay}" . ' — পণ্যের দাম: ' . number_format($subtotal) . " টাকা\n"
             .'ডেলিভারি চার্জ: ' . number_format($delivery) . " টাকা\n"
             .'মোট: ' . number_format($total) . " টাকা (ক্যাশ অন ডেলিভারি)\n"
             ."সব ঠিক থাকলে 'হ্যাঁ' লিখুন, অর্ডার কনফার্ম করে দিচ্ছি।";
+
+        app(\App\Services\Ai\ConversationStateMachine::class)->transition(
+            $conversation,
+            \App\Services\Ai\ConversationStateMachine::AWAITING_CONFIRMATION,
+            false
+        );
 
         $orderFingerprint = md5(implode('|', [
             $product->id,
@@ -1787,19 +1957,35 @@ PROMPT
     }
 
     /** @param  array<int, Product>  $products */
-    private function resolvePrimaryProduct(Conversation $conversation, string $text, array $products): ?Product
+    private function resolvePrimaryProduct(Conversation $conversation, string $text, array $products, bool $strictMatch = false): ?Product
     {
         if ($products === []) {
             return null;
         }
         $low = mb_strtolower($text);
+        $matched = [];
         foreach ($products as $p) {
             if ($p->sku && str_contains($low, mb_strtolower((string) $p->sku))) {
                 return $p;
             }
             if (mb_strlen($p->name) >= 3 && str_contains($low, mb_strtolower($p->name))) {
-                return $p;
+                $matched[] = $p;
+                continue;
             }
+            $aliases = array_filter(array_map('trim', explode(',', (string) ($p->aliases ?? ''))));
+            foreach ($aliases as $al) {
+                if (mb_strlen($al) >= 3 && str_contains($low, mb_strtolower($al))) {
+                    $matched[] = $p;
+                    break;
+                }
+            }
+        }
+        if (count($matched) === 1) {
+            return $matched[0];
+        }
+        if (count($matched) > 1 && $strictMatch) {
+            // Multiple products matched in strict mode -> let caller ask which one!
+            return null;
         }
         if ($conversation->product_id) {
             foreach ($products as $p) {
@@ -1807,6 +1993,10 @@ PROMPT
                     return $p;
                 }
             }
+        }
+        if ($strictMatch) {
+            // Strict v2 / post-unmatched-image rule: NEVER blindly guess $products[0]!
+            return null;
         }
         if (count($products) === 1) {
             return $products[0];

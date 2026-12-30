@@ -99,6 +99,15 @@ class InventoryController extends Controller
             'short_description' => $p->short_description,
             'long_description' => $p->long_description,
             'ai_specs' => is_array($p->ai_specs) ? $p->ai_specs : null,
+            'sale_type' => $p->sale_type ?? 'single',
+            'unit_label' => $p->unit_label ?? 'পিস',
+            'units_per_pack' => isset($p->units_per_pack) ? (float) $p->units_per_pack : 1,
+            'min_order_qty' => isset($p->min_order_qty) ? (float) $p->min_order_qty : 1,
+            'qty_step' => isset($p->qty_step) ? (float) $p->qty_step : 1,
+            'stock_unit_mode' => $p->stock_unit_mode ?? 'pack',
+            'allow_mix_variants' => (bool) ($p->allow_mix_variants ?? false),
+            'volume_discounts' => is_array($p->volume_discounts) ? $p->volume_discounts : [],
+            'ai_pack_meta' => is_array($p->ai_pack_meta) ? $p->ai_pack_meta : null,
             'shipping_note' => $p->shipping_note,
             'admin_note' => $p->admin_note,
             'warranty_policy' => $p->warranty_policy,
@@ -355,6 +364,18 @@ class InventoryController extends Controller
             'ai_specs.designs' => ['nullable', 'string', 'max:200'],
             'ai_specs.color_fastness' => ['nullable', 'string', 'max:160'],
             'ai_specs.extra_notes' => ['nullable', 'string', 'max:300'],
+            'sale_type' => ['nullable', 'string', 'in:single,pack,combo,set,weight,length,volume'],
+            'unit_label' => ['nullable', 'string', 'max:30'],
+            'units_per_pack' => ['nullable', 'numeric', 'min:0.01', 'max:10000'],
+            'min_order_qty' => ['nullable', 'numeric', 'min:0.01', 'max:10000'],
+            'qty_step' => ['nullable', 'numeric', 'min:0.01', 'max:10000'],
+            'stock_unit_mode' => ['nullable', 'string', 'in:pack,piece'],
+            'allow_mix_variants' => ['nullable', 'boolean'],
+            'volume_discounts' => ['nullable', 'array', 'max:10'],
+            'volume_discounts.*.min_qty' => ['required_with:volume_discounts', 'numeric', 'min:1'],
+            'volume_discounts.*.price' => ['nullable', 'numeric', 'min:0'],
+            'volume_discounts.*.discount_pct' => ['nullable', 'numeric', 'min:0', 'max:90'],
+            'confirm_ai_pack' => ['nullable', 'boolean'],
             'shipping_note' => ['nullable', 'string'],
             'admin_note' => ['nullable', 'string'],
             'warranty_policy' => ['nullable', 'string', 'max:255'],
@@ -380,6 +401,24 @@ class InventoryController extends Controller
             if (array_key_exists($field, $data) && ($data[$field] === null || $data[$field] === '')) {
                 $data[$field] = $fallback;
             }
+        }
+        $v2Cols = ['sale_type', 'unit_label', 'units_per_pack', 'min_order_qty', 'qty_step', 'stock_unit_mode', 'allow_mix_variants', 'volume_discounts'];
+        foreach ($v2Cols as $col) {
+            if (array_key_exists($col, $data) && ! \App\Services\Ai\SchemaGuard::hasColumn('products', $col)) {
+                unset($data[$col]);
+            }
+        }
+        foreach (['sale_type' => 'single', 'unit_label' => 'পিস', 'units_per_pack' => 1, 'min_order_qty' => 1, 'qty_step' => 1, 'stock_unit_mode' => 'pack'] as $f => $def) {
+            if (array_key_exists($f, $data) && ($data[$f] === null || $data[$f] === '')) {
+                $data[$f] = $def;
+            }
+        }
+        $confirmAiPack = ! empty($data['confirm_ai_pack']);
+        unset($data['confirm_ai_pack']);
+        if ($confirmAiPack && \App\Services\Ai\SchemaGuard::hasColumn('products', 'ai_pack_meta')) {
+            $existingMeta = is_array($ignore?->ai_pack_meta) ? $ignore->ai_pack_meta : [];
+            $existingMeta['confirmed'] = true;
+            $data['ai_pack_meta'] = $existingMeta;
         }
         if (array_key_exists('ai_specs', $data)) {
             if (! \App\Services\Ai\SchemaGuard::hasColumn('products', 'ai_specs')) {

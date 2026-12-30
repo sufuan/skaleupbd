@@ -3620,19 +3620,39 @@ class RuleBrainService
         $quotedDelivery = isset($summary->meta['delivery'])
             ? (float) $summary->meta['delivery']
             : (isset($pendingNow['delivery']) ? (float) $pendingNow['delivery'] : $this->insideDeliveryCost($biz));
-        $order = app(OrderService::class)->create($biz, [
-            'customer_name' => $name,
-            'customer_phone' => $conversation->customer_phone,
-            'customer_address' => $addrText ?: $conversation->customer_address,
-            'district' => $orderDistrict,
-            'area' => $orderArea,
-            'source' => $source,
-            'status' => 'Pending',
-            'delivery_charge' => $quotedDelivery,
-            // The quantity the summary sold (batch 13): the line is
-            // qty pieces at the summarised per-piece price.
-            'items' => [['product_id' => $product->id, 'qty' => (int) ($summary->meta['qty'] ?? $pendingNow['qty'] ?? 1), 'price' => isset($summary->meta['unit_price']) ? (float) $summary->meta['unit_price'] : null, 'variant_name' => $summary->meta['variant_name'] ?? null]],
-        ], $actor, 'Chat order intake');
+
+        // Deterministic idempotency key + row lock (Owner Revision #2): guarantees
+        // concurrent approvals or double-confirms NEVER create duplicate orders!
+        $idempotencyKey = 'chat-order:'.$conversation->id.':'.$summary->id;
+
+        $order = \Illuminate\Support\Facades\DB::transaction(function () use ($biz, $conversation, $name, $addrText, $orderDistrict, $orderArea, $source, $quotedDelivery, $product, $summary, $pendingNow, $actor, $idempotencyKey) {
+            Conversation::whereKey($conversation->id)->lockForUpdate()->first();
+            $existing = \App\Models\Order::where('business_id', $biz)
+                ->where('idempotency_key', $idempotencyKey)
+                ->first();
+            if ($existing) {
+                return $existing;
+            }
+
+            return app(OrderService::class)->create($biz, [
+                'customer_name' => $name,
+                'customer_phone' => $conversation->customer_phone,
+                'customer_address' => $addrText ?: $conversation->customer_address,
+                'district' => $orderDistrict,
+                'area' => $orderArea,
+                'source' => $source,
+                'status' => 'Pending',
+                'delivery_charge' => $quotedDelivery,
+                'idempotency_key' => $idempotencyKey,
+                'items' => [['product_id' => $product->id, 'qty' => (int) ($summary->meta['qty'] ?? $pendingNow['qty'] ?? 1), 'price' => isset($summary->meta['unit_price']) ? (float) $summary->meta['unit_price'] : null, 'variant_name' => $summary->meta['variant_name'] ?? null]],
+            ], $actor, 'Chat order intake');
+        });
+
+        app(\App\Services\Ai\ConversationStateMachine::class)->transition(
+            $conversation,
+            \App\Services\Ai\ConversationStateMachine::ORDERED,
+            false
+        );
 
         // The order consumed the collected details (batch 2): the
         // negotiation closes and the name/phone/address stop counting
@@ -4912,22 +4932,36 @@ class RuleBrainService
     public function storeIncoming(Conversation $conversation, string $text, array $opts = []): ChatMessage
     {
         $attachment = (array) ($opts['attachment'] ?? []);
-        $incoming = ChatMessage::create([
-            'business_id' => (int) $conversation->business_id,
-            'conversation_id' => $conversation->id,
-            'direction' => 'in',
-            'sender' => 'customer',
-            'body' => $text,
-            'status' => 'sent',
-            'external_id' => $opts['external_id'] ?? null,
-            'attachment_type' => $attachment['type'] ?? null,
-            'attachment_path' => $attachment['path'] ?? null,
-            'attachment_meta' => $attachment['meta'] ?? null,
-            'meta' => array_filter(array_merge(
-                (array) ($opts['meta'] ?? []),
-                ['referral' => $opts['referral'] ?? null],
-            ), fn ($v) => $v !== null) ?: null,
-        ]);
+        $extId = ! empty($opts['external_id']) ? (string) $opts['external_id'] : null;
+        try {
+            $incoming = ChatMessage::create([
+                'business_id' => (int) $conversation->business_id,
+                'conversation_id' => $conversation->id,
+                'direction' => 'in',
+                'sender' => 'customer',
+                'body' => $text,
+                'status' => 'sent',
+                'external_id' => $extId,
+                'attachment_type' => $attachment['type'] ?? null,
+                'attachment_path' => $attachment['path'] ?? null,
+                'attachment_meta' => $attachment['meta'] ?? null,
+                'meta' => array_filter(array_merge(
+                    (array) ($opts['meta'] ?? []),
+                    ['referral' => $opts['referral'] ?? null],
+                ), fn ($v) => $v !== null) ?: null,
+            ]);
+        } catch (\Illuminate\Database\QueryException $e) {
+            // Atomic DB unique idempotency on (business_id, external_id) — never crash or duplicate!
+            if ($extId !== null) {
+                $existing = ChatMessage::where('business_id', (int) $conversation->business_id)
+                    ->where('external_id', $extId)
+                    ->first();
+                if ($existing) {
+                    return $existing;
+                }
+            }
+            throw $e;
+        }
         $conversation->unread_count = (int) $conversation->unread_count + 1;
         $conversation->last_message_at = now();
         $conversation->save();

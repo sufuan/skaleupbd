@@ -40,6 +40,7 @@ class SellerSetting extends Model
         'whatsapp_order_updates_enabled' => 'boolean',
         'shadow_generate_replies' => 'boolean',
         'ai_disclosure_enabled' => 'boolean',
+        'ai_v2_commerce_enabled' => 'boolean',
         'daily_llm_cap' => 'integer',
         'channel_modes_json' => 'array',
         'languages_json' => 'array',

@@ -50,13 +50,47 @@ class ProcessMediaMessageJob implements ShouldQueue
         if (!$conv) {
             return;
         }
+
+        // Unified per-conversation lock shared with ProcessAiReplyJob (Owner Revision #2):
+        // guarantees text and image bursts NEVER race on the same conversation.
+        $lock = \Illuminate\Support\Facades\Cache::lock('ai-pending-' . $conv->id, 120);
+        if (! $lock->acquire()) {
+            // Re-dispatch slightly later rather than dropping the image silently
+            if (! (app('queue')->connection() instanceof \Illuminate\Queue\SyncQueue)) {
+                self::dispatch($this->messageId)->delay(now()->addSeconds(3));
+            }
+
+            return;
+        }
+        try {
+            $this->handleLocked($msg, $conv, $brain, $graph, $matcher);
+        } finally {
+            try {
+                $lock->release();
+            } catch (\Throwable) {
+            }
+        }
+    }
+
+    private function handleLocked(ChatMessage $msg, \App\Models\Conversation $conv, RuleBrainService $brain, MetaGraphService $graph, ImageMatchService $matcher): void
+    {
+        $conv->refresh();
         $answered = ChatMessage::where('conversation_id', $conv->id)
             ->where('direction', 'out')->where('sender', 'ai')->where('id', '>', $msg->id)->exists();
         if ($answered) {
             return;
         }
-        // From here this message is handled by the media path — the burst
-        // sweep must not answer its caption a second time.
+        // Respect active human takeover (Owner Revision #6): if a seller replied recently, stay silent.
+        $pauseMins = max(5, (int) config('ai_commerce.human_takeover.pause_minutes', 30));
+        $recentHuman = ChatMessage::where('conversation_id', $conv->id)
+            ->where('direction', 'out')
+            ->whereIn('sender', ['staff', 'human', 'seller', 'agent'])
+            ->where('created_at', '>=', now()->subMinutes($pauseMins))
+            ->exists();
+        if ($recentHuman || $conv->ai_paused) {
+            return;
+        }
+
         $meta = (array) ($msg->meta ?? []);
         $meta['processed'] = true;
         $msg->meta = $meta;
@@ -67,28 +101,12 @@ class ProcessMediaMessageJob implements ShouldQueue
         if (! $path) {
             $path = $this->download($msg, $graph);
             if (! $path) {
-                // Even when CDN download fails (expired signed URL / unsupported host),
-                // never leave the customer in total silence. If the shop sells a single
-                // active product, warmly quote its price + delivery; otherwise ask gently.
-                $recentFallback = ChatMessage::where('conversation_id', $conv->id)
-                    ->where('direction', 'out')->where('sender', 'ai')
-                    ->where('created_at', '>=', now()->subMinutes(10))
-                    ->exists();
-                if (! $recentFallback) {
-                    $single = $this->singleActiveProduct($biz);
-                    if ($single) {
-                        $conv->product_id = $single->id;
-                        $conv->focus_at = now();
-                        $conv->save();
-                        $reply = $brain->handlePhotoOnlyFallback($conv, $single);
-                    } else {
-                        $conv->needs_human = true;
-                        $conv->save();
-                        $reply = $brain->simpleReply($conv, 'ছবিটা পেয়েছি। আপনি কোন পণ্যটি দেখতে চাচ্ছেন একটু নাম বললে দামসহ জানিয়ে দিচ্ছি।', 'image_no_match');
-                    }
-                    if ($reply) {
-                        $graph->dispatch($reply);
-                    }
+                // Safe fallback (Owner Revision #6): NEVER guess single product or ask name/address!
+                $conv->needs_human = true;
+                $conv->save();
+                $reply = $brain->simpleReply($conv, 'একটু অপেক্ষা করুন, আমাদের প্রতিনিধি ছবিটা দেখে আপনাকে জানাচ্ছেন।', 'image_download_failed');
+                if ($reply) {
+                    $graph->dispatch($reply);
                 }
 
                 return;
@@ -97,132 +115,203 @@ class ProcessMediaMessageJob implements ShouldQueue
             $msg->save();
         }
 
-        $caption = trim((string) $msg->body);
-        $product = null;
-        $level = 'low';
-        if ($caption !== '') {
-            // The caption identifies a product only by what IT
-            // names (batch 17): productFor() with the conversation
-            // returns the FOCUS product before it reads a word of
-            // the text, so any caption at all used to "identify"
-            // whatever stood in focus at high confidence — and the
-            // high branch below then learn()ed the photo as that
-            // product, writing the misidentification into the hash
-            // store. Judged on its own words instead: an explicit
-            // name (SKU / alias / full name), or one unambiguous
-            // scored match; a caption tying two products identifies
-            // neither and the photo is judged by the matcher.
-            $product = $brain->explicitProductFor($biz, $caption)
-                ?? ($brain->ambiguousProductsFor($biz, $caption) === null
-                    ? $brain->productFor($biz, $caption, null)
-                    : null);
-            if ($product) {
-                $level = 'high';
-            }
-        }
-        // The conversation's FOCUS product is deliberately NOT an
-        // identification (batch 16): until this fix, any photo sent
-        // while a product stood in focus was treated as a
-        // high-confidence match FOR THAT PRODUCT — the matcher never
-        // ran, the no-match fallback never fired, and a photo of
-        // something else entirely was answered with the focus
-        // product's price (live 2026-11-25, three attempts). A
-        // caption names the product in the customer's own words;
-        // focus is only where the conversation happens to stand.
-        // Every caption-less photo is judged by the matcher: hash,
-        // then vision over the shortlist.
-        if (!$product) {
-            $r = $matcher->identify($biz, $path, $caption);
-            if (($r['image_type'] ?? 'product') !== 'product') {
-                // Payment proof, a person, a document — a human handles it.
-                $meta = (array) ($msg->meta ?? []);
-                $meta['image_type'] = $r['image_type'];
-                $msg->meta = $meta;
-                $msg->save();
-                $conv->needs_human = true;
-                $conv->save();
-                AiActivity::create(['business_id' => $biz, 'conversation_id' => $conv->id, 'action' => 'image_flagged', 'detail' => $conv->customer_name . ' — photo type: ' . $r['image_type'], 'source' => 'image']);
+        // Category-first Visual & Image-Embedding Match (Section 2)
+        $abs = Storage::disk('public')->path($path);
+        $bytes = is_file($abs) ? (string) file_get_contents($abs) : '';
+        $mime = $bytes !== '' ? (string) (mime_content_type($abs) ?: 'image/jpeg') : 'image/jpeg';
+        $visual = app(\App\Services\Ai\ProductVisualMatchService::class);
+        $vMatch = $bytes !== ''
+            ? $visual->matchCustomerImage($biz, $bytes, $mime, (int) $conv->id)
+            : ['verdict' => 'VISION_FAILED', 'image_kind' => 'unknown', 'product' => null, 'candidates' => [], 'confidence' => 0.0, 'category_match' => false, 'detected_category' => '', 'detected_item_bn' => '', 'color_variant_diff' => false, 'reason' => 'Empty image bytes', 'method' => 'empty'];
 
-                return;
-            }
-            $product = $r['product'];
-            $level = $r['level'];
-        }
+        $verdict = (string) ($vMatch['verdict'] ?? 'VISION_FAILED');
+        $state = (array) ($conv->state_data ?? []);
+        $state['last_image_verdict'] = $verdict;
+        $state['last_image_at'] = now()->timestamp;
+        $state['last_image_detected_bn'] = (string) ($vMatch['detected_item_bn'] ?? '');
 
-        if (!$product || $level === 'low') {
-            $single = $this->singleActiveProduct($biz);
-            if ($single && ! $product) {
-                $conv->product_id = $single->id;
-                $conv->focus_at = now();
-                $conv->save();
-                $reply = $brain->handlePhotoOnlyFallback($conv, $single);
-                if ($reply) {
-                    $graph->dispatch($reply);
-                }
+        $meta = (array) ($msg->meta ?? []);
+        $meta['vision_verdict'] = $verdict;
+        $meta['vision_confidence'] = $vMatch['confidence'] ?? 0.0;
+        $meta['vision_category'] = $vMatch['detected_category'] ?? '';
+        $msg->meta = $meta;
+        $msg->save();
 
-                return;
-            }
+        // 1. Payment screenshot -> NEVER verify payment automatically, hand to seller!
+        if ($verdict === 'PAYMENT_PROOF') {
+            $conv->state_data = $state;
             $conv->needs_human = true;
             $conv->save();
-            AiActivity::create(['business_id' => $biz, 'conversation_id' => $conv->id, 'action' => 'image_no_match', 'detail' => $conv->customer_name . ' — photo could not be matched', 'source' => 'image']);
+            AiActivity::create(['business_id' => $biz, 'conversation_id' => $conv->id, 'action' => 'payment_proof_handoff', 'detail' => $conv->customer_name . ' — payment screenshot received', 'source' => 'image']);
+            $reply = $brain->simpleReply($conv, 'পেমেন্টের স্ক্রিনশট পেয়েছি। আমাদের প্রতিনিধি যাচাই করে একটু পরেই জানাচ্ছেন।', 'payment_proof_hold');
+            if ($reply) {
+                $graph->dispatch($reply);
+            }
 
-            // The customer hears something, not silence: a polite line
-            // asking what they are looking for, while the conversation
-            // stays flagged for a human. Once per burst — when a
-            // fallback already went out moments ago, another photo in
-            // the same burst adds no new one.
-            $recentFallback = ChatMessage::where('conversation_id', $conv->id)
-                ->where('direction', 'out')->where('sender', 'ai')
-                ->where('created_at', '>=', now()->subMinutes(10))
+            return;
+        }
+
+        // 2. Blurry / dark image -> ask clearer photo + flag human, NEVER guess!
+        if ($verdict === 'BLURRY') {
+            $conv->state_data = $state;
+            $conv->needs_human = true;
+            $conv->save();
+            $reply = $brain->simpleReply($conv, 'ছবিটা একটু অস্পষ্ট দেখাচ্ছে। অনুগ্রহ করে একটু পরিষ্কার ছবি পাঠাবেন? অথবা একটু অপেক্ষা করুন, আমাদের প্রতিনিধি দেখে জানাচ্ছেন।', 'image_blurry');
+            if ($reply) {
+                $graph->dispatch($reply);
+            }
+
+            return;
+        }
+
+        // 3. Multiple products in one photo -> ask which one customer wants
+        if ($verdict === 'MULTI_PRODUCT') {
+            $conv->state_data = $state;
+            $conv->save();
+            $reply = $brain->simpleReply($conv, 'ছবিতে একাধিক পণ্য দেখা যাচ্ছে — আপনি ঠিক কোনটি নিতে চাচ্ছেন একটু জানালে দাম ও স্টক বলে দিচ্ছি।', 'image_multi_product');
+            if ($reply) {
+                $graph->dispatch($reply);
+            }
+
+            return;
+        }
+
+        // 4. Irrelevant image / meme / chat screenshot -> polite reply, NEVER say "আছে"!
+        if ($verdict === 'IRRELEVANT') {
+            $conv->state_data = $state;
+            $conv->save();
+            $reply = $brain->simpleReply($conv, 'কীভাবে সাহায্য করতে পারি? কোনো পণ্যের দাম বা স্টক জানতে চাইলে পণ্যের নাম বা ছবি পাঠান।', 'image_irrelevant');
+            if ($reply) {
+                $graph->dispatch($reply);
+            }
+
+            return;
+        }
+
+        // 5. Vision API failed -> Safe fallback (Owner Revision #6): NEVER say "আছে", NEVER guess price, NEVER ask name/address!
+        if ($verdict === 'VISION_FAILED') {
+            $conv->state_data = $state;
+            $conv->needs_human = true;
+            $conv->save();
+            AiActivity::create(['business_id' => $biz, 'conversation_id' => $conv->id, 'action' => 'vision_failed_handoff', 'detail' => $conv->customer_name . ' — vision unavailable, holding for human', 'source' => 'image']);
+            $reply = $brain->simpleReply($conv, 'একটু অপেক্ষা করুন, আমাদের প্রতিনিধি ছবিটা দেখে আপনাকে জানাচ্ছেন।', 'vision_failed_hold');
+            if ($reply) {
+                $graph->dispatch($reply);
+            }
+
+            return;
+        }
+
+        // 6. NOT_FOUND (e.g. trousers in a three-piece shop!) -> Politely say NOT AVAILABLE + show real shop alternatives!
+        if ($verdict === 'NOT_FOUND') {
+            $conv->product_id = null;
+            if (\App\Services\Ai\SchemaGuard::hasColumn('conversations', 'commerce_state')) {
+                $conv->commerce_state = \App\Services\Ai\ConversationStateMachine::BROWSING;
+            }
+            unset($state['image_confirm']);
+            $conv->state_data = $state;
+            $conv->save();
+
+            AiActivity::create([
+                'business_id' => $biz,
+                'conversation_id' => $conv->id,
+                'action' => 'image_not_found',
+                'detail' => $conv->customer_name . ' — unmatched item: ' . ($vMatch['detected_category'] ?: 'unknown'),
+                'source' => 'image',
+            ]);
+
+            $itemLabel = trim((string) ($vMatch['detected_item_bn'] ?? ''));
+            $alts = \App\Models\Product::where('business_id', $biz)
+                ->where('is_active', true)
+                ->where('type', '!=', 'wrap')
+                ->orderBy('id')
+                ->limit(3)
                 ->get()
-                ->contains(fn ($m) => ($m->meta['kind'] ?? null) === 'image_no_match');
-            if (!$recentFallback) {
-                $reply = $brain->simpleReply($conv, 'দুঃখিত, ছবিটা ঠিক চিনতে পারিনি। আপনি কোন product-টা খুঁজছেন? নামটা বললে দামসহ জানিয়ে দিচ্ছি।', 'image_no_match');
+                ->filter(fn (\App\Models\Product $p) => ! $p->manage_stock || $p->availableOrderUnits() > 0)
+                ->map(fn (\App\Models\Product $p) => $p->name . ' (' . number_format($p->effectivePrice()) . ' টাকা)')
+                ->values()
+                ->all();
+
+            $notFoundMsg = 'দুঃখিত, এই পণ্যটি' . ($itemLabel !== '' ? " ({$itemLabel})" : '') . ' বর্তমানে আমাদের কাছে নেই।';
+            if ($alts !== []) {
+                $notFoundMsg .= ' আমাদের কাছে এখন আছে: ' . implode(', ', $alts) . ' — এর কোনোটা দেখতে চাইলে জানাবেন।';
+            }
+            $reply = $brain->simpleReply($conv, $notFoundMsg, 'image_not_found');
+            if ($reply) {
+                $graph->dispatch($reply);
+            }
+
+            return;
+        }
+
+        // 7. UNSURE -> show options or hand off to seller, NEVER jump to collecting address!
+        if ($verdict === 'UNSURE') {
+            /** @var list<Product> $cands */
+            $cands = (array) ($vMatch['candidates'] ?? []);
+            $topCand = $vMatch['product'] ?? ($cands[0] ?? null);
+            if ($topCand) {
+                $state['image_confirm'] = [
+                    'product_id' => $topCand->id,
+                    'candidate_ids' => array_map(fn (Product $p) => $p->id, array_slice($cands, 0, 3)),
+                    'message_id' => $msg->id,
+                    'at' => now()->timestamp,
+                ];
+                $conv->state_data = $state;
+                $conv->needs_human = true;
+                $conv->save();
+
+                $colorNote = ! empty($vMatch['color_variant_diff']) ? ' (একই ডিজাইনের অন্য কালার হতে পারে)' : '';
+                $optNames = array_map(fn (Product $p) => $p->name . ' — ' . number_format($p->effectivePrice()) . ' টাকা', array_slice($cands, 0, 3));
+                $askText = count($optNames) > 1
+                    ? "ছবিটার সাথে আমাদের এই পণ্যগুলো কাছাকাছি মনে হচ্ছে{$colorNote}:\n- " . implode("\n- ", $optNames) . "\nআপনি কোনটা চাচ্ছেন একটু জানাবেন? অথবা আমাদের প্রতিনিধি দেখে জানাচ্ছেন।"
+                    : "এটি কি আমাদের {$topCand->name} (" . number_format($topCand->effectivePrice()) . " টাকা){$colorNote}? হ্যাঁ অথবা না বলুন।";
+
+                $reply = $brain->simpleReply($conv, $askText, 'image_unsure');
                 if ($reply) {
                     $graph->dispatch($reply);
                 }
+
+                return;
             }
-
-            return;
-        }
-
-        if ($level === 'medium') {
-            $state = (array) ($conv->state_data ?? []);
-            $state['image_confirm'] = ['product_id' => $product->id, 'message_id' => $msg->id];
             $conv->state_data = $state;
+            $conv->needs_human = true;
             $conv->save();
-            if (!empty($product->image)) {
-                $img = (string) $product->image;
-                $graph->sendImage($conv, str_starts_with($img, 'http') ? $img : url('/storage/' . ltrim($img, '/')));
-            }
-            $reply = $brain->simpleReply($conv, 'এই প্রোডাক্টটাই কি আপনি দেখতে চাইছেন? — ' . $product->name . '। হ্যাঁ অথবা না বলুন।', 'image_confirm');
+            $reply = $brain->simpleReply($conv, 'একটু অপেক্ষা করুন, আমাদের প্রতিনিধি ছবিটা দেখে আপনাকে জানাচ্ছেন।', 'image_unsure_hold');
             if ($reply) {
-                // One-tap answers where the channel supports them (Messenger /
-                // Instagram quick replies); WhatsApp falls back to plain text.
-                $graph->dispatchQuickReplies($reply, [
-                    ['title' => 'হ্যাঁ, এটাই', 'payload' => 'IMG_CONFIRM_YES'],
-                    ['title' => 'না, এটা না', 'payload' => 'IMG_CONFIRM_NO'],
-                ]);
+                $graph->dispatch($reply);
             }
 
             return;
         }
 
-        // High confidence: learn the reference, focus the product, answer.
-        $matcher->learn($biz, $product->id, $path, 'customer');
-        $conv->product_id = $product->id;
-        $conv->focus_at = now();
+        // 8. MATCH -> Show product photo, exact price & stock, and ask "এটাই কি চাচ্ছেন?"
+        // NEVER collect name/address before customer explicitly confirms the product!
+        /** @var Product $matched */
+        $matched = $vMatch['product'];
+        $state['image_confirm'] = [
+            'product_id' => $matched->id,
+            'message_id' => $msg->id,
+            'at' => now()->timestamp,
+        ];
+        $conv->state_data = $state;
+        if (\App\Services\Ai\SchemaGuard::hasColumn('conversations', 'commerce_state')) {
+            $conv->commerce_state = \App\Services\Ai\ConversationStateMachine::BROWSING;
+        }
         $conv->save();
-        $text = $caption !== '' ? $caption : 'এটার দাম কত? স্টকে আছে?';
-        // media_match: the product was identified at high confidence
-        // by this pipeline (the customer's own caption or the image
-        // hash), so a bare caption reaching the brain's no-rule
-        // product answer is this flow's designed reply — the
-        // batch-10 no-rule draft+flag safety for conversational text
-        // must not hold it or flag a matched photo.
-        $reply = $brain->handleIncoming($conv, $text, ['prestored_ids' => [$msg->id], 'media_match' => true]);
+
+        if (! empty($matched->image)) {
+            $img = (string) $matched->image;
+            $graph->sendImage($conv, str_starts_with($img, 'http') ? $img : url('/storage/' . ltrim($img, '/')));
+        }
+        $avail = $matched->availableOrderUnits();
+        $stockLabel = (! $matched->manage_stock || $avail > 0) ? "স্টকে আছে" : "এই মুহূর্তে স্টকে নেই";
+        $confirmBody = "{$matched->name} — দাম " . number_format($matched->effectivePrice()) . " টাকা ({$stockLabel})। এটাই কি চাচ্ছেন? হ্যাঁ অথবা না বলুন।";
+        $reply = $brain->simpleReply($conv, $confirmBody, 'image_confirm');
         if ($reply) {
-            $graph->dispatch($reply);
+            $graph->dispatchQuickReplies($reply, [
+                ['title' => 'হ্যাঁ, এটাই', 'payload' => 'IMG_CONFIRM_YES'],
+                ['title' => 'না, এটা না', 'payload' => 'IMG_CONFIRM_NO'],
+            ]);
         }
     }
 

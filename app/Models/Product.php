@@ -9,6 +9,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Product extends Model
 {
+    public const SALE_TYPES = ['single', 'pack', 'combo', 'set', 'weight', 'length', 'volume'];
+
+    public const STOCK_UNIT_MODES = ['pack', 'piece'];
+
     protected $guarded = [];
 
     protected $casts = [
@@ -17,9 +21,15 @@ class Product extends Model
         'gallery' => 'array',
         'post_ids' => 'array',
         'ai_specs' => 'array',
+        'volume_discounts' => 'array',
+        'ai_pack_meta' => 'array',
         'featured' => 'boolean',
         'show_on_storefront' => 'boolean',
+        'allow_mix_variants' => 'boolean',
         'storefront_sort' => 'integer',
+        'units_per_pack' => 'float',
+        'min_order_qty' => 'float',
+        'qty_step' => 'float',
     ];
 
     /** True while a campaign price exists and its window is open today. */
@@ -39,6 +49,93 @@ class Product extends Model
     public function effectivePrice(): float
     {
         return $this->offerActive() ? (float) $this->offer_price : (float) $this->price;
+    }
+
+    /**
+     * Effective per-order-unit price including seller-configured volume_discounts tiers.
+     * Example volume_discounts: [{"min_qty": 2, "price": 1150}, {"min_qty": 5, "discount_pct": 10}]
+     */
+    public function effectiveUnitPriceForQty(float $orderQty): float
+    {
+        $base = $this->effectivePrice();
+        $tiers = is_array($this->volume_discounts) ? $this->volume_discounts : [];
+        if ($tiers === [] || $orderQty <= 0) {
+            return $base;
+        }
+
+        $best = $base;
+        foreach ($tiers as $tier) {
+            if (! is_array($tier)) {
+                continue;
+            }
+            $minQty = isset($tier['min_qty']) && is_numeric($tier['min_qty']) ? (float) $tier['min_qty'] : 0.0;
+            if ($minQty <= 0 || $orderQty < $minQty) {
+                continue;
+            }
+            if (isset($tier['price']) && is_numeric($tier['price']) && (float) $tier['price'] > 0) {
+                $best = min($best, (float) $tier['price']);
+            } elseif (isset($tier['discount_pct']) && is_numeric($tier['discount_pct']) && (float) $tier['discount_pct'] > 0) {
+                $pct = min(90.0, max(0.0, (float) $tier['discount_pct']));
+                $best = min($best, round($base * (1 - $pct / 100), 2));
+            }
+        }
+
+        return $best;
+    }
+
+    /** Confirmed selling type (NEVER auto-applies unconfirmed ai_pack_meta proposals). */
+    public function effectiveSaleType(): string
+    {
+        $raw = strtolower(trim((string) ($this->sale_type ?? '')));
+        if (in_array($raw, self::SALE_TYPES, true)) {
+            return $raw;
+        }
+
+        return $this->type === 'combo' ? 'combo' : 'single';
+    }
+
+    /** Confirmed units per sellable pack/combo (defaults to 1 unless seller explicitly configured or confirmed). */
+    public function effectiveUnitsPerPack(): float
+    {
+        $configured = isset($this->units_per_pack) && is_numeric($this->units_per_pack) ? (float) $this->units_per_pack : 1.0;
+        if ($configured > 1.0) {
+            return $configured;
+        }
+
+        $meta = is_array($this->ai_pack_meta) ? $this->ai_pack_meta : [];
+        if (! empty($meta['confirmed']) && isset($meta['suggested_units_per_pack']) && is_numeric($meta['suggested_units_per_pack'])) {
+            return max(1.0, (float) $meta['suggested_units_per_pack']);
+        }
+
+        return 1.0;
+    }
+
+    /** Whether seller has an unconfirmed AI pack proposal awaiting review. */
+    public function hasUnconfirmedPackProposal(): bool
+    {
+        $meta = is_array($this->ai_pack_meta) ? $this->ai_pack_meta : [];
+
+        return empty($meta['confirmed'])
+            && isset($meta['suggested_units_per_pack'])
+            && (float) $meta['suggested_units_per_pack'] > 1.0
+            && $this->effectiveUnitsPerPack() <= 1.0;
+    }
+
+    /** How many stock ledger units 1 ordered unit consumes (`pack` = 1, `piece` = units_per_pack). */
+    public function stockUnitsPerOrderUnit(): int
+    {
+        $mode = strtolower(trim((string) ($this->stock_unit_mode ?? 'pack')));
+        if ($mode === 'piece') {
+            return max(1, (int) round($this->effectiveUnitsPerPack()));
+        }
+
+        return 1;
+    }
+
+    /** Available sellable order units respecting stock_unit_mode. */
+    public function availableOrderUnits(): int
+    {
+        return intdiv(max(0, $this->available()), max(1, $this->stockUnitsPerOrderUnit()));
     }
 
     /**

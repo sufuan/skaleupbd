@@ -120,6 +120,43 @@ class SellerAiSettingsService
         return $this->pipelineMode($businessId) === SellerSetting::PIPELINE_AI_FIRST;
     }
 
+    /**
+     * Per-seller feature flag for AI v2 Commerce (visual matching, product-aware
+     * quantity engine, strict state machine, order update/cancel).
+     */
+    public function isV2CommerceEnabled(int $businessId): bool
+    {
+        if ($businessId <= 0 || ! SchemaGuard::hasTable('seller_settings') || ! SchemaGuard::hasColumn('seller_settings', 'ai_v2_commerce_enabled')) {
+            return false;
+        }
+
+        return (bool) ($this->forBusiness($businessId)->ai_v2_commerce_enabled ?? false);
+    }
+
+    public function setV2CommerceEnabled(int $businessId, bool $enabled, ?User $actor = null): SellerSetting
+    {
+        $from = $this->isV2CommerceEnabled($businessId);
+
+        $row = SellerSetting::updateOrCreate(
+            ['business_id' => $businessId],
+            ['ai_v2_commerce_enabled' => $enabled],
+        );
+
+        if ($actor !== null || $from !== $enabled) {
+            ($this->audit ?? app(AiAuditService::class))->record(
+                action: 'v2_commerce_toggled',
+                actor: $actor,
+                businessId: $businessId,
+                targetType: 'business',
+                targetId: $businessId,
+                from: $from ? 'on' : 'off',
+                to: $enabled ? 'on' : 'off',
+            );
+        }
+
+        return $row;
+    }
+
     public function setPipelineMode(int $businessId, string $mode, ?User $actor = null): SellerSetting
     {
         if (! in_array($mode, SellerSetting::PIPELINE_MODES, true)) {

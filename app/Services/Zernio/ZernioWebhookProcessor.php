@@ -693,7 +693,7 @@ class ZernioWebhookProcessor
         $debounce = $this->debounceSeconds($biz);
         $isVoice = in_array($attachment['type'] ?? null, ['audio', 'voice'], true);
         $isImage = ($attachment['type'] ?? null) === 'image';
-        if ($isVoice || ($isImage && $text === '') || $debounce > 0 || (string) config('queue.default', 'sync') !== 'sync') {
+        if ($isVoice || $isImage || $debounce > 0 || (string) config('queue.default', 'sync') !== 'sync') {
             $stored = $this->brain->storeIncoming($conv, $text, $opts);
             if ($isImage) {
                 ProcessMediaMessageJob::dispatch($stored->id);
@@ -701,7 +701,7 @@ class ZernioWebhookProcessor
             if ($isVoice) {
                 ProcessVoiceMessageJob::dispatch($stored->id);
             }
-            if (! $isVoice) {
+            if (! $isVoice && ! $isImage) {
                 $job = ProcessAiReplyJob::dispatch($conv->id);
                 if ($debounce > 0) {
                     $job->delay(now()->addSeconds($debounce));

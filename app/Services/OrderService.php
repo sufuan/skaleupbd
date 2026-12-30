@@ -411,16 +411,242 @@ class OrderService
     }
 
     /**
-     * True while an order is still in our warehouse (Pending or Processing)
-     * and has NOT yet been booked/dispatched to a courier.
+     * True while an order is still in our warehouse (Pending, Processing, Ready to Ship)
+     * and has NOT yet been booked/queued/sending/dispatched to a courier.
      */
-    public function isModifiableBeforeCourier(Order $order): bool
+    public static function isModifiableBeforeCourier(Order $order): bool
     {
         return in_array($order->status, ['Pending', 'Processing', 'Ready to Ship'], true)
             && empty($order->consignment_id)
             && empty($order->tracking_id)
-            && $order->booking_status !== 'booked'
-            && $order->shipped_at === null;
+            && ! in_array((string) ($order->booking_status ?? ''), ['booked', 'sending', 'queued'], true)
+            && $order->shipped_at === null
+            && $order->archived_at === null;
+    }
+
+    /**
+     * Dedicated update_order function (Section 4): updates an open pre-courier order
+     * in place with `lockForUpdate()`, live stock enforcement, ZERO extra point deduction,
+     * and structured before/after audit row in `order_edit_histories`.
+     *
+     * @param  array<string, mixed>  $changes
+     */
+    public function updateOrder(
+        Order $order,
+        array $changes,
+        ?User $actor = null,
+        string $source = 'seller',
+        ?string $reason = null,
+    ): Order {
+        return DB::transaction(function () use ($order, $changes, $actor, $source, $reason) {
+            /** @var Order $locked */
+            $locked = Order::where('business_id', $order->business_id)
+                ->lockForUpdate()
+                ->with('items')
+                ->findOrFail($order->id);
+
+            if (! self::isModifiableBeforeCourier($locked)) {
+                throw ValidationException::withMessages([
+                    'order' => 'Order is already booked/dispatched with courier and cannot be modified.',
+                ]);
+            }
+
+            $before = [
+                'customer_name' => $locked->customer_name,
+                'customer_phone' => $locked->customer_phone,
+                'customer_address' => $locked->customer_address,
+                'district' => $locked->district,
+                'area' => $locked->area,
+                'delivery_charge' => (float) $locked->delivery_charge,
+                'subtotal' => (float) $locked->subtotal,
+                'grand_total' => (float) $locked->grand_total,
+                'items' => $locked->items->map(fn ($i) => [
+                    'product_id' => $i->product_id,
+                    'variant_name' => $i->variant_name,
+                    'qty' => (int) $i->qty,
+                    'price' => (float) $i->price,
+                ])->values()->all(),
+            ];
+
+            if (! empty($changes['customer_name'])) {
+                $locked->customer_name = trim((string) $changes['customer_name']);
+            }
+            if (! empty($changes['customer_phone'])) {
+                $locked->customer_phone = PhoneNormalizer::normalize((string) $changes['customer_phone']) ?: trim((string) $changes['customer_phone']);
+            }
+            if (! empty($changes['customer_address'])) {
+                $addr = trim((string) $changes['customer_address']);
+                $locked->customer_address = $addr;
+                $parser = app(RuralAddressParser::class);
+                $bnDist = $parser->extractDistrict($addr);
+                $locked->district = ! empty($changes['district'])
+                    ? trim((string) $changes['district'])
+                    : ($bnDist !== null ? ($parser->districtToEnglish($bnDist) ?? $bnDist) : self::deriveDistrict($addr));
+                $thana = $parser->extractThana($addr);
+                if (! empty($changes['area']) || $thana !== null) {
+                    $locked->area = ! empty($changes['area']) ? trim((string) $changes['area']) : $thana;
+                }
+            } else {
+                if (! empty($changes['district'])) {
+                    $locked->district = trim((string) $changes['district']);
+                }
+                if (! empty($changes['area'])) {
+                    $locked->area = trim((string) $changes['area']);
+                }
+            }
+            if (array_key_exists('delivery_charge', $changes) && is_numeric($changes['delivery_charge'])) {
+                $locked->delivery_charge = max(0, (float) $changes['delivery_charge']);
+            }
+
+            // Item qty / variant update on primary line with strict live stock guard (Owner Revision #5)
+            if ((isset($changes['qty']) && is_numeric($changes['qty'])) || ! empty($changes['variant_name'])) {
+                $firstItem = $locked->items->first();
+                if ($firstItem) {
+                    $newQty = isset($changes['qty']) && is_numeric($changes['qty']) ? max(1, (int) $changes['qty']) : (int) $firstItem->qty;
+                    $delta = $newQty - (int) $firstItem->qty;
+                    if ($delta > 0 && $firstItem->product_id) {
+                        $prod = Product::where('business_id', $locked->business_id)->lockForUpdate()->find($firstItem->product_id);
+                        if ($prod && (bool) $prod->manage_stock) {
+                            $avail = $prod->availableOrderUnits();
+                            if ($avail < $delta) {
+                                throw ValidationException::withMessages([
+                                    'qty' => "Insufficient stock for {$prod->name} (available: {$avail}).",
+                                ]);
+                            }
+                        }
+                    }
+                    $firstItem->qty = $newQty;
+                    if (! empty($changes['variant_name'])) {
+                        $firstItem->variant_name = trim((string) $changes['variant_name']);
+                    }
+                    if ($firstItem->product_id) {
+                        $prod = Product::where('business_id', $locked->business_id)->find($firstItem->product_id);
+                        if ($prod) {
+                            $firstItem->price = $prod->effectiveUnitPriceForQty($newQty);
+                        }
+                    }
+                    $firstItem->save();
+                }
+            }
+
+            $locked->load('items');
+            $locked->subtotal = round((float) $locked->items->sum(fn ($i) => (float) $i->price * (int) $i->qty), 2);
+            $locked->grand_total = max(0, round((float) $locked->subtotal - (float) $locked->discount + (float) $locked->delivery_charge, 2));
+            $locked->save();
+
+            if (in_array($locked->status, ['Processing', 'Ready to Ship'], true)) {
+                $this->ensureReserved($locked);
+            }
+
+            $after = [
+                'customer_name' => $locked->customer_name,
+                'customer_phone' => $locked->customer_phone,
+                'customer_address' => $locked->customer_address,
+                'district' => $locked->district,
+                'area' => $locked->area,
+                'delivery_charge' => (float) $locked->delivery_charge,
+                'subtotal' => (float) $locked->subtotal,
+                'grand_total' => (float) $locked->grand_total,
+                'items' => $locked->items->map(fn ($i) => [
+                    'product_id' => $i->product_id,
+                    'variant_name' => $i->variant_name,
+                    'qty' => (int) $i->qty,
+                    'price' => (float) $i->price,
+                ])->values()->all(),
+            ];
+
+            if (\App\Services\Ai\SchemaGuard::hasTable('order_edit_histories')) {
+                \App\Models\OrderEditHistory::create([
+                    'order_id' => $locked->id,
+                    'business_id' => $locked->business_id,
+                    'action' => 'update',
+                    'source' => $source,
+                    'actor_id' => $actor?->id,
+                    'actor_name' => $actor?->name ?? strtoupper($source),
+                    'before_json' => $before,
+                    'after_json' => $after,
+                    'reason' => $reason ?: 'Order updated',
+                    'created_at' => now(),
+                ]);
+            }
+
+            \App\Models\OrderActivity::create([
+                'order_id' => $locked->id,
+                'kind' => 'action',
+                'text' => ($reason ?: 'Order details updated')." ({$source})",
+                'actor_name' => $actor?->name ?? strtoupper($source),
+                'meta' => ['before' => $before, 'after' => $after],
+            ]);
+
+            return $locked->fresh('items');
+        });
+    }
+
+    /**
+     * Dedicated cancel_order function (Section 4 + Owner Revision #8):
+     * Never deletes an order; refuses cancellation once booked/dispatched with courier;
+     * releases stock reservations; logs `order_edit_histories`; and refunds 1 point ONCE
+     * via TokenService::refundForOrder() when platform setting is enabled (default ON).
+     */
+    public function cancelOrder(
+        Order $order,
+        ?User $actor = null,
+        string $reason = 'Cancelled before courier booking',
+        string $source = 'seller',
+    ): Order {
+        return DB::transaction(function () use ($order, $actor, $reason, $source) {
+            /** @var Order $locked */
+            $locked = Order::where('business_id', $order->business_id)
+                ->lockForUpdate()
+                ->with('items')
+                ->findOrFail($order->id);
+
+            if ($locked->status === 'Cancelled') {
+                return $locked;
+            }
+
+            if (! self::isModifiableBeforeCourier($locked)) {
+                throw ValidationException::withMessages([
+                    'order' => 'Order is already booked/dispatched with courier and cannot be cancelled automatically.',
+                ]);
+            }
+
+            $before = ['status' => $locked->status, 'grand_total' => (float) $locked->grand_total];
+
+            $this->releaseReservations($locked, 'cancel', mb_substr(trim($reason) ?: 'Cancelled', 0, 250));
+            $fromStatus = $locked->status;
+            $locked->status = 'Cancelled';
+            $locked->cancellation_reason = mb_substr(trim($reason) ?: 'Cancelled', 0, 250);
+            $locked->save();
+
+            \App\Models\OrderStatusHistory::create([
+                'order_id' => $locked->id,
+                'from_status' => $fromStatus,
+                'to_status' => 'Cancelled',
+                'actor_id' => $actor?->id,
+                'actor_name' => $actor?->name ?? strtoupper($source),
+                'note' => $locked->cancellation_reason,
+            ]);
+
+            $pointRefunded = app(TokenService::class)->refundForOrder($locked, $actor?->id, "Order {$locked->invoice_no} cancelled before courier");
+
+            if (\App\Services\Ai\SchemaGuard::hasTable('order_edit_histories')) {
+                \App\Models\OrderEditHistory::create([
+                    'order_id' => $locked->id,
+                    'business_id' => $locked->business_id,
+                    'action' => 'cancel',
+                    'source' => $source,
+                    'actor_id' => $actor?->id,
+                    'actor_name' => $actor?->name ?? strtoupper($source),
+                    'before_json' => $before,
+                    'after_json' => ['status' => 'Cancelled', 'point_refunded' => $pointRefunded],
+                    'reason' => $locked->cancellation_reason,
+                    'created_at' => now(),
+                ]);
+            }
+
+            return $locked->fresh('items');
+        });
     }
 
     /**

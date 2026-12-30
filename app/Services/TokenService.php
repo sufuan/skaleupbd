@@ -414,6 +414,73 @@ class TokenService
     // ---------- refund ----------
 
     /**
+     * Platform-admin-only toggle: refund 1 order point when an order is cancelled
+     * BEFORE courier booking (default ON per Owner Revision #8).
+     */
+    public function refundOnPreCourierCancelEnabled(): bool
+    {
+        $default = (bool) config('ai_commerce.points.default_refund_on_pre_courier_cancel', true);
+
+        return (bool) $this->settings->get('pricing.refund_point_on_pre_courier_cancel', $default);
+    }
+
+    /**
+     * Refund the deducted point ONCE per order when cancelled BEFORE courier booking.
+     * Strictly idempotent via `token_ledger.idempotency_key = "refund:order:{id}"` (DB UNIQUE).
+     * Never refunds orders that were never billed (e.g. POS or admin-exempt orders).
+     */
+    public function refundForOrder(Order $order, ?int $byUserId = null, string $note = 'Pre-courier cancel refund'): bool
+    {
+        if (! $this->refundOnPreCourierCancelEnabled()) {
+            return false;
+        }
+        $biz = (int) $order->business_id;
+        if ($biz <= 0 || $this->orderPointsExempt($order)) {
+            return false;
+        }
+        // Only refund orders that actually had a deduction ledger row!
+        $deductRow = TokenLedger::where('idempotency_key', 'deduct:order:'.$order->id)->first();
+        if (! $deductRow) {
+            return false;
+        }
+        $refundAmount = abs((int) ($deductRow->amount ?? 0));
+        if ($refundAmount <= 0) {
+            return false;
+        }
+
+        $refundKey = 'refund:order:'.$order->id;
+        if (TokenLedger::where('idempotency_key', $refundKey)->exists()) {
+            return false;
+        }
+
+        return DB::transaction(function () use ($biz, $order, $refundAmount, $refundKey, $byUserId, $note) {
+            $wallet = BusinessWallet::where('business_id', $biz)->lockForUpdate()->first();
+            if (! $wallet) {
+                return false;
+            }
+            if (TokenLedger::where('idempotency_key', $refundKey)->exists()) {
+                return false;
+            }
+            try {
+                DB::transaction(function () use ($wallet, $refundAmount, $order, $refundKey, $byUserId, $note) {
+                    $this->writeRow($wallet, 'refund', $refundAmount, [
+                        'order_id' => $order->id,
+                        'points_per_order' => $refundAmount,
+                        'idempotency_key' => $refundKey,
+                        'created_by' => $byUserId,
+                        'note' => mb_substr($note, 0, 240),
+                    ]);
+                });
+
+                return true;
+            } catch (\Illuminate\Database\QueryException) {
+                // Lost race on DB UNIQUE idempotency_key — already refunded once!
+                return false;
+            }
+        });
+    }
+
+    /**
      * The 7-day refund of the FIRST purchase (platform-admin action,
      * once only). The refund undoes the first purchase ONLY: its money
      * goes back (the amount of the first purchase's own payment row,

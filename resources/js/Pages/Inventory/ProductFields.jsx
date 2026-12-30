@@ -760,6 +760,71 @@ export default function ProductFields({
                         </Field>
                     </div>
                     <div className="rounded-lg border p-3.5 space-y-3" style={{ borderColor: 'var(--line)', background: 'var(--bg-soft, #faf9fc)' }}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <div className="text-xs font-bold" style={{ color: 'var(--ink)' }}>{t('Selling Unit & Pack / Combo Setup (Dynamic AI Pricing)')}</div>
+                                <div className="text-[11px]" style={{ color: 'var(--mut)' }}>{t('Configure whether this item sells per piece, pack/combo (e.g. 3 pieces = 1 combo), set, weight, length, or volume.')}</div>
+                            </div>
+                        </div>
+                        {data.ai_pack_meta && !data.ai_pack_meta.confirmed && Number(data.ai_pack_meta.suggested_units_per_pack || 1) > 1 && (
+                            <div className="rounded-md border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2" style={{ borderColor: '#f59e0b', background: '#fffbeb', color: '#92400e' }}>
+                                <span>{data.ai_pack_meta.reason || t('AI detected a pack/combo — confirm before AI uses it for quantity math.')}</span>
+                                <button
+                                    type="button"
+                                    className="sn-btn sn-btn-sm"
+                                    onClick={() => {
+                                        setData('sale_type', data.ai_pack_meta.suggested_sale_type || 'combo');
+                                        setData('unit_label', data.ai_pack_meta.suggested_unit_label || 'পিস');
+                                        setData('units_per_pack', String(data.ai_pack_meta.suggested_units_per_pack || 1));
+                                        setData('confirm_ai_pack', true);
+                                        setData('ai_pack_meta', { ...data.ai_pack_meta, confirmed: true });
+                                    }}
+                                >
+                                    {t('Confirm Proposal')}
+                                </button>
+                            </div>
+                        )}
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <Field label={t('Selling Type')}>
+                                <select className="sn-input" value={data.sale_type || 'single'} onChange={(e) => setData('sale_type', e.target.value)}>
+                                    <option value="single">{t('Single Unit')}</option>
+                                    <option value="combo">{t('Combo')}</option>
+                                    <option value="pack">{t('Pack')}</option>
+                                    <option value="set">{t('Set')}</option>
+                                    <option value="weight">{t('Weight (kg / g)')}</option>
+                                    <option value="length">{t('Length (yard / m)')}</option>
+                                    <option value="volume">{t('Volume (L / ml)')}</option>
+                                </select>
+                            </Field>
+                            <Field label={t('Unit Label (একক)')}>
+                                <input className="sn-input" type="text" placeholder={t('পিস / সেট / প্যাক / কেজি / গজ')} value={data.unit_label ?? 'পিস'} onChange={(e) => setData('unit_label', e.target.value)} />
+                            </Field>
+                            <Field label={t('Units per Pack / Combo')}>
+                                <input className="sn-input sn-num" type="number" min="0.01" step="any" placeholder="1" value={data.units_per_pack ?? 1} onChange={(e) => setData('units_per_pack', e.target.value)} />
+                            </Field>
+                            <Field label={t('Stock Unit Mode')}>
+                                <select className="sn-input" value={data.stock_unit_mode || 'pack'} onChange={(e) => setData('stock_unit_mode', e.target.value)}>
+                                    <option value="pack">{t('Per Pack / SKU (1 stock = 1 sold unit)')}</option>
+                                    <option value="piece">{t('Per Piece (deducts Units per Pack)')}</option>
+                                </select>
+                            </Field>
+                            <Field label={t('Min Order Qty')}>
+                                <input className="sn-input sn-num" type="number" min="0.01" step="any" placeholder="1" value={data.min_order_qty ?? 1} onChange={(e) => setData('min_order_qty', e.target.value)} />
+                            </Field>
+                            <Field label={t('Qty Step')}>
+                                <input className="sn-input sn-num" type="number" min="0.01" step="any" placeholder="1" value={data.qty_step ?? 1} onChange={(e) => setData('qty_step', e.target.value)} />
+                            </Field>
+                        </div>
+                        <label className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--ink)' }}>
+                            <input
+                                type="checkbox"
+                                checked={Boolean(data.allow_mix_variants)}
+                                onChange={(e) => setData('allow_mix_variants', e.target.checked)}
+                            />
+                            <span>{t('Allow customers to mix colors/designs inside a pack or combo')}</span>
+                        </label>
+                    </div>
+                    <div className="rounded-lg border p-3.5 space-y-3" style={{ borderColor: 'var(--line)', background: 'var(--bg-soft, #faf9fc)' }}>
                         <div>
                             <div className="text-xs font-bold" style={{ color: 'var(--ink)' }}>{t('AI Product Details (Fabric, Width, Yards, Color, Design)')}</div>
                             <div className="text-[11px]" style={{ color: 'var(--mut)' }}>{t('AI uses these exact facts to answer customer questions about cloth, color fastness, yards, and designs without guessing.')}</div>

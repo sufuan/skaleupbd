@@ -10,7 +10,9 @@ export default function AddProduct({ categories = [], brands = [], suppliers = [
         name: '', sku: '', barcode: '', price: '', cost: '', original_price: '', offer_price: '', offer_starts_at: '', offer_ends_at: '', aliases: '', max_discount_pct: '', stock_qty: '', alert_qty: 5,
         manage_stock: true, featured: false, is_active: true, type: 'single',
         category_id: '', brand_id: '', supplier_id: '', weight: '', weight_unit: 'kg',
-        short_description: '', long_description: '', ai_specs: { fabric: '', width: '', yards: '', color_fastness: '', colors: '', designs: '' }, shipping_note: '', admin_note: '',
+        short_description: '', long_description: '', ai_specs: { fabric: '', width: '', yards: '', color_fastness: '', colors: '', designs: '' },
+        sale_type: 'single', unit_label: 'পিস', units_per_pack: 1, min_order_qty: 1, qty_step: 1, stock_unit_mode: 'pack', allow_mix_variants: false, ai_pack_meta: null, confirm_ai_pack: false,
+        shipping_note: '', admin_note: '',
         warranty_policy: '', warranty_coverage: '', gallery: [], gallery_files: [], image: null,
         mode: 'single', variants: [], components: [],
     });
