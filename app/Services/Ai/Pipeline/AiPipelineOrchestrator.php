@@ -432,9 +432,11 @@ class AiPipelineOrchestrator
 
         // 9. Post-understanding PolicyEngine routing (hard handoffs, spam/abuse, voice failure, business hours, ai_mode).
         $postPolicy = $policy->evaluatePostUnderstanding($conv, $sellerSetting, $understandingData, $effectiveRaw);
-        $customerLang = is_array($understandingData)
-            ? (string) ($understandingData['language'] ?? 'banglish')
-            : app(LanguageDetector::class)->detect($effectiveRaw, 'banglish');
+        $customerLang = $mergedRawText === ''
+            ? 'bn'
+            : (is_array($understandingData)
+                ? (string) ($understandingData['language'] ?? 'bn')
+                : app(LanguageDetector::class)->detect($mergedRawText, 'bn'));
 
         $genModel = null;
         $draftText = null;

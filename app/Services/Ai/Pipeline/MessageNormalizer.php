@@ -485,12 +485,16 @@ class MessageNormalizer
         if ($bytes === '') {
             return ['transcript' => null, 'error' => 'audio_file_empty'];
         }
+        // Guard against pure-silence PCM WAV (prevents LLM hallucinating greetings on blank/muted recordings).
+        if ($this->isSilentWav($bytes)) {
+            return ['transcript' => null, 'error' => 'unclear_audio'];
+        }
         $detected = $this->detectFileMime($file['abs']);
         $mime = $this->normalizeAudioMime($hintMime, $detected, $relPath);
         $res = $this->llm->transcribeAudio(
             new LLMRequest(
                 taskType: 'light',
-                prompt: 'Transcribe this Bangladeshi e-commerce customer voice message accurately in Bengali script (বাংলা) if spoken in Bangla/regional Bengali dialect, or English if spoken in English. Pay careful attention to Bangladeshi clothing/shopping words (থ্রিপিস, পাঞ্জাবি, শাড়ি, কুর্তি, সাইজ, কালার, ডিসকাউন্ট, কুরিয়ার, ডেলিভারি চার্জ), numbers, phone numbers, and Bangladesh district/thana/village names. Return ONLY the verbatim transcript with no extra commentary. If the audio is completely silent or unintelligible noise, return an empty string.',
+                prompt: 'Transcribe this Bangladeshi e-commerce customer voice message accurately in Bengali script (বাংলা) if spoken in Bangla/regional Bengali dialect, or English if spoken in English. Pay careful attention to Bangladeshi clothing/shopping words (থ্রিপিস, পাঞ্জাবি, শাড়ি, কুর্তি, সাইজ, কালার, ডিসকাউন্ট, কুরিয়ার, ডেলিভারি চার্জ), numbers, phone numbers, and Bangladesh district/thana/village names. Return ONLY the verbatim transcript with no extra commentary. If the audio is silent, blank, or unintelligible noise with no human speech, reply ONLY with the exact token UNCLEAR_AUDIO — NEVER guess or invent greetings.',
                 businessId: $biz,
                 conversationId: $conversationId,
                 temperature: 0.1,
@@ -516,11 +520,47 @@ class MessageNormalizer
             'cost_bdt' => $res->costBdt,
         ]);
 
-        if (! $res->ok || trim($res->text) === '') {
-            return ['transcript' => null, 'error' => $res->errorReason ?: 'empty_transcript'];
+        $cleanText = trim((string) $res->text);
+        if (! $res->ok || $cleanText === '' || strtoupper($cleanText) === 'UNCLEAR_AUDIO' || str_contains(strtoupper($cleanText), 'UNCLEAR_AUDIO')) {
+            return ['transcript' => null, 'error' => $res->ok ? 'unclear_audio' : ($res->errorReason ?: 'empty_transcript')];
         }
 
-        return ['transcript' => trim($res->text), 'error' => null];
+        return ['transcript' => $cleanText, 'error' => null];
+    }
+
+    /** Detect completely silent PCM WAV recordings without invoking STT. */
+    private function isSilentWav(string $bytes): bool
+    {
+        if (strlen($bytes) < 48 || substr($bytes, 0, 4) !== 'RIFF' || substr($bytes, 8, 4) !== 'WAVE') {
+            return false;
+        }
+        $dataPos = strpos($bytes, 'data');
+        if ($dataPos === false || $dataPos + 8 >= strlen($bytes)) {
+            return false;
+        }
+        $pcm = substr($bytes, $dataPos + 8);
+        $len = strlen($pcm);
+        if ($len < 32) {
+            return true;
+        }
+        // Sample up to 2000 16-bit PCM frames to verify non-zero audio energy
+        $step = max(2, intdiv($len, 2000) * 2);
+        $peak = 0;
+        for ($i = 0; $i + 1 < $len; $i += $step) {
+            $sample = unpack('v', substr($pcm, $i, 2))[1];
+            if ($sample >= 32768) {
+                $sample -= 65536;
+            }
+            $abs = abs($sample);
+            if ($abs > $peak) {
+                $peak = $abs;
+                if ($peak >= 64) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
