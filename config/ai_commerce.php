@@ -18,7 +18,8 @@ return [
     ],
     'human_takeover' => [
         // Minutes AI stays paused after a seller/staff replies in a conversation
-        'pause_minutes' => (int) env('AI_HUMAN_TAKEOVER_PAUSE_MINUTES', 30),
+        // (aligned with ai_retrieval.debounce.recent_human_reply_minutes; seller can override or resume instantly)
+        'pause_minutes' => (int) env('AI_HUMAN_TAKEOVER_PAUSE_MINUTES', 10),
     ],
     'points' => [
         // Platform-admin-only default setting: refund 1 point when order cancelled BEFORE courier booking

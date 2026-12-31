@@ -222,6 +222,22 @@ class ReplyValidator
         if ($this->isMissingRequestedOrderItems($trimmed, $latestCustMsg, $toolTraces)) {
             $violations[] = 'missing_order_item_breakdown';
         }
+        //    e) Addendum Part B (§18–19, §25): NEVER append unsolicited full delivery address / phone / name
+        //       order-collection tails onto pure information inquiries (delivery charge, delivery time, price,
+        //       stock, COD, authenticity, photo) when the customer has NOT expressed purchase intent!
+        $hasOrderToolInTurn = false;
+        foreach ($toolTraces as $t) {
+            if (($t['tool'] ?? '') === 'CreateOrderDraftTool'
+                && in_array((string) ($t['result']['status'] ?? ''), ['awaiting_confirmation', 'order_created', 'missing_fields', 'needs_details'], true)) {
+                $hasOrderToolInTurn = true;
+                break;
+            }
+        }
+        $isPureInquiry = app(\App\Services\Ai\PurchaseIntentClassifier::class)
+            ->isPureInquiryMessage($understanding, $latestCustMsg, $hasOrderToolInTurn);
+        if ($isPureInquiry && $this->hasUnsolicitedOrderInfoRequest($trimmed)) {
+            $violations[] = 'unsolicited_order_info_request';
+        }
 
         // 9. Language match check against customer's detected language
         $targetLang = strtolower((string) ($understanding['language'] ?? 'banglish'));
@@ -250,6 +266,9 @@ class ReplyValidator
         }
         if (in_array('zero_price_detected', $violations, true)) {
             $extraCritique .= ' CRITICAL: NEVER quote 0 BDT / ০ টাকা / ৳0 as a product price or total! Use ONLY the exact positive price from GetProductDetailsTool, or ask the customer which product they want.';
+        }
+        if (in_array('unsolicited_order_info_request', $violations, true)) {
+            $extraCritique .= ' CRITICAL: The customer ONLY asked an information question (delivery charge, delivery time, price, stock, COD, etc.) — they have NOT asked to order! REMOVE any request for full delivery address, phone number, or name ("আপনার ডেলিভারি ঠিকানা", "নাম, ঠিকানা ও ফোন নম্বর দিন", "অর্ডার কনফার্ম করতে..."). Answer ONLY their exact question concisely in 1-2 sentences.';
         }
         $critique = $violations !== []
             ? 'Fix these validation failures strictly: '.implode(', ', $violations).'. Use ONLY exact numbers from [LIVE TOOL OUTPUTS], match target language ('.$targetLang.'), include no unverified colors/URLs/phones.'.$extraCritique
@@ -704,5 +723,19 @@ class ReplyValidator
         );
 
         return $hasRefusalCue ? $custOfferNum : null;
+    }
+
+    /**
+     * Addendum Part B (§18–19, §25): Detect unsolicited full delivery address, phone number,
+     * or order-collection tails appended onto ordinary information inquiry answers.
+     * Allows minimal zone clarification ("ঢাকার ভেতরে নাকি বাইরে?") without blocking.
+     */
+    private function hasUnsolicitedOrderInfoRequest(string $reply): bool
+    {
+        // Explicit full-address / phone / name-address-phone solicitation tails
+        return (bool) preg_match(
+            '/(?:আপনার\s*(?:ডেলিভারি\s*)?(?:ঠিকানা|এড্রেস|অ্যাড্রেস)(?:টা|টি)?\s*(?:কি\s*)?(?:একটু\s*)?(?:জানাবেন|দিবেন|দিন|বলবেন|পাঠান|পাঠিয়ে\s*দিন))|(?:(?:অর্ডার\s*(?:করতে|কনফার্ম\s*করতে)|নিতে\s*চাইলে|পছন্দ\s*হলে)\s*.{0,25}(?:নাম|ঠিকানা|এড্রেস|অ্যাড্রেস|ফোন\s*নম্বর|মোবাইল\s*নম্বর))|(?:নাম[\s,]+(?:ও\s*)?(?:সম্পূর্ণ\s*)?ঠিকানা[\s,]+(?:ও|আর|এবং)\s*(?:ফোন|মোবাইল)\s*(?:নম্বর|নাম্বার))|(?:ফোন\s*(?:নম্বর|নাম্বার)(?:টা|টি)?\s*(?:একটু\s*)?(?:দিবেন|দিন|জানাবেন|পাঠান))|\b(?:share\s+your\s+(?:delivery\s+)?(?:address|phone\s+number)|send\s+your\s+(?:name|address|phone)|apnar\s+(?:delivery\s+)?(?:thikana|address|phone\s*number)\s*(?:ta\s*)?(?:din|diben|janaben)|nam[\s,]+thikana[\s,]+(?:ar|o)\s*phone)\b/iu',
+            $reply
+        );
     }
 }

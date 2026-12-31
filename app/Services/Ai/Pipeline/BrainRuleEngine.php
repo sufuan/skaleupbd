@@ -292,6 +292,13 @@ class BrainRuleEngine
                 continue;
             }
 
+            $rawTemplate = $rule->reply_template !== null ? (string) $rule->reply_template : null;
+            // Addendum Part B (§18–19): Strip legacy default-seeded address/phone solicitation tail from unmodified
+            // catalog rules ("Price answer", "Stock answer") so ordinary inquiries never tack on unsolicited address asks!
+            if (! $isCustom && $rawTemplate !== null) {
+                $rawTemplate = trim((string) preg_replace('/\s*অর্ডার\s*করতে\s*চাইলে\s*নাম,\s*ঠিকানা\s*আর\s*ফোন\s*নম্বর(?:টা)?\s*পাঠিয়ে\s*দিন[।.]?\s*/u', '', $rawTemplate));
+            }
+
             $item = [
                 'id' => (int) $rule->id,
                 'name' => (string) $rule->name,
@@ -301,7 +308,7 @@ class BrainRuleEngine
                 'specificity' => $specificity,
                 'action' => $action,
                 'is_custom' => $isCustom,
-                'reply_template' => $rule->reply_template !== null ? (string) $rule->reply_template : null,
+                'reply_template' => $rawTemplate,
                 'rule_model' => $rule,
             ];
 

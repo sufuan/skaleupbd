@@ -457,6 +457,8 @@ class ZernioWebhookProcessor
             }
         }
 
+        $isPlatformApiEcho = strtolower(trim((string) ($msgData['sentVia'] ?? ''))) === 'api';
+
         // 2. Soft dedupe ONLY against local platform-sent rows whose external_id is NOT yet stamped.
         // Never collapse two distinct external echo messages (e.g., consecutive seller voice notes or images sent within 45s)!
         $recentOut = ChatMessage::where('business_id', $biz)
@@ -466,7 +468,7 @@ class ZernioWebhookProcessor
             ->whereNull('external_id')
             ->where('created_at', '>=', now()->subSeconds(45))
             ->orderByDesc('id')
-            ->limit(8)
+            ->limit(10)
             ->get();
 
         foreach ($recentOut as $row) {
@@ -492,11 +494,44 @@ class ZernioWebhookProcessor
             }
         }
 
+        // 2b. If this echo came from our own API (`sentVia === 'api'`), ALSO check recent AI/staff sent rows
+        // (even if already stamped with another external_id) by exact text/image match within 45s so an AI reply
+        // echo is NEVER duplicated as `sender='staff'` (which falsely triggers 30-min human takeover silence!).
+        if ($isPlatformApiEcho) {
+            $recentApiOut = ChatMessage::where('business_id', $biz)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'out')
+                ->where('status', 'sent')
+                ->where('created_at', '>=', now()->subSeconds(60))
+                ->orderByDesc('id')
+                ->limit(10)
+                ->get();
+            foreach ($recentApiOut as $row) {
+                $sameText = $text !== '' && trim((string) $row->body) === $text;
+                $sameAtt = $text === '' && $attachment !== null && (string) $row->attachment_type === (string) ($attachment['type'] ?? '');
+                if ($sameText || $sameAtt) {
+                    $m = (array) ($row->meta ?? []);
+                    $m['send_status'] = 'sent';
+                    $m['sent_via'] = 'api';
+                    if (! empty($msgData['platformMessageId'])) {
+                        $m['platform_message_id'] = (string) $msgData['platformMessageId'];
+                    }
+                    unset($m['send_error']);
+                    $row->meta = $m;
+                    $row->save();
+
+                    return 'processed';
+                }
+            }
+        }
+
         // 3. Persist the external outbound reply so it shows up in our seller Inbox!
+        // CRITICAL: If Zernio reports `sentVia === 'api'`, it originated from our platform API (usually AI),
+        // NEVER classify it as `sender='staff'` or it will falsely lock out AI via `recent_human_reply`!
         $meta = array_filter([
             'send_status' => 'sent',
             'delivery_status' => 'sent',
-            'source' => 'external_echo',
+            'source' => $isPlatformApiEcho ? 'platform_api_echo' : 'external_echo',
             'platform_message_id' => ! empty($msgData['platformMessageId']) ? (string) $msgData['platformMessageId'] : null,
             'sent_via' => ! empty($msgData['sentVia']) ? (string) $msgData['sentVia'] : null,
         ], fn ($v) => $v !== null);
@@ -505,7 +540,7 @@ class ZernioWebhookProcessor
             'business_id' => $biz,
             'conversation_id' => $conv->id,
             'direction' => 'out',
-            'sender' => 'staff',
+            'sender' => $isPlatformApiEcho ? 'ai' : 'staff',
             'body' => $text,
             'status' => 'sent',
             'external_id' => $primaryExtId !== '' ? $primaryExtId : null,

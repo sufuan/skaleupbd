@@ -350,6 +350,7 @@ class MessagesController extends Controller
                 'customer_phone' => $sel->customer_phone,
                 'customer_address' => $sel->customer_address,
                 'ai_paused' => (bool) $sel->ai_paused,
+                'human_cooldown_until' => ($cd = app(\App\Services\Ai\Pipeline\PolicyEngine::class)->recentHumanTakeoverUntil($sel)) ? DhakaTime::fmt($cd, 'h:i A') : null,
                 'ai_mode_override' => ! empty($selAttrs['ai_mode_override']) ? (string) $selAttrs['ai_mode_override'] : null,
                 'effective_ai_mode' => $aiModeInfo['effective_mode'],
                 'shop_channel_ai_mode' => $aiModeInfo['shop_channel_mode'],
@@ -1298,12 +1299,22 @@ class MessagesController extends Controller
     public function toggleAi(Request $request, Conversation $conversation): RedirectResponse
     {
         $this->authorizeConv($request, $conversation);
-        $conversation->ai_paused = ! $conversation->ai_paused;
+        $resumeCooldownOnly = $request->boolean('resume_cooldown') && ! $conversation->ai_paused;
+        if (! $resumeCooldownOnly) {
+            $conversation->ai_paused = ! $conversation->ai_paused;
+        }
+        $state = (array) ($conversation->state_data ?? []);
         if ($conversation->ai_paused) {
             // Phase 4 (3.7): Take over chat stops AI AND assigns to current staff member
             $conversation->assigned_to = $request->user()?->id;
-        } elseif (\App\Services\Ai\SchemaGuard::hasColumn('conversations', 'ai_opted_out_at')) {
-            $conversation->ai_opted_out_at = null;
+        } else {
+            // Stamp ai_resumed_at so PolicyEngine immediately lifts recent_human_reply cooldown!
+            $state['ai_resumed_at'] = now()->toIso8601String();
+            $conversation->state_data = $state;
+            $conversation->needs_human = false;
+            if (\App\Services\Ai\SchemaGuard::hasColumn('conversations', 'ai_opted_out_at')) {
+                $conversation->ai_opted_out_at = null;
+            }
         }
         $conversation->save();
 

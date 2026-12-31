@@ -88,6 +88,29 @@ class CreateOrderDraftTool implements AiTool
         $state = (array) ($conv->state_data ?? []);
         $draft = is_array($state['ai_order_draft'] ?? null) ? $state['ai_order_draft'] : [];
 
+        // Addendum Part B (§16–17): Deterministic Purchase Intent Gate BEFORE any draft/order mutation!
+        // Address/phone/delivery-charge inquiry alone MUST NEVER create an order or start checkout!
+        $latestInboundMsg = \App\Models\ChatMessage::where('business_id', $businessId)
+            ->where('conversation_id', $conv->id)
+            ->where('direction', 'in')
+            ->where('sender', 'customer')
+            ->orderByDesc('id')
+            ->first(['body', 'meta']);
+        $latestInboundText = trim((string) ($latestInboundMsg?->body ?? ''));
+        if ($latestInboundText === '' && ! empty(($latestInboundMsg?->meta ?? [])['transcript'])) {
+            $latestInboundText = trim((string) $latestInboundMsg->meta['transcript']);
+        }
+        if ($latestInboundText !== '') {
+            $intentGate = app(\App\Services\Ai\PurchaseIntentClassifier::class)->evaluate($conv, $latestInboundText, null);
+            if (! $intentGate['has_valid_purchase_intent']) {
+                return [
+                    'status' => 'no_purchase_intent',
+                    'reason' => $intentGate['reason'],
+                    'error' => 'Customer has NOT expressed purchase intent (information inquiry or bare address without order request). Answer their question ONLY — do NOT create an order or draft, and do NOT ask for full delivery address or phone number.',
+                ];
+            }
+        }
+
         // Build/merge cart items cleanly (supports multi-item `items[]`, incremental `add_items[]`, `remove_product_id`, and single `product_id`).
         $cartItems = $this->mergeCartItems($draft, $conv, $args);
 

@@ -7,6 +7,7 @@ use App\Models\ChatMessage;
 use App\Models\Conversation;
 use App\Models\Customer;
 use App\Models\SellerSetting;
+use App\Services\Ai\AiLog;
 use App\Services\Ai\SchemaGuard;
 use App\Services\PhoneNormalizer;
 use App\Services\SettingsService;
@@ -89,18 +90,18 @@ class PolicyEngine
             }
         }
 
-        // 5. Recent human/seller reply inside the conversation (unified pause window from ai_commerce)
-        $recentHumanMins = max(
-            1,
-            (int) config('ai_commerce.human_takeover.pause_minutes', config('ai_retrieval.debounce.recent_human_reply_minutes', 30))
-        );
-        $recentHumanReply = ChatMessage::where('business_id', $biz)
-            ->where('conversation_id', $conv->id)
-            ->where('direction', 'out')
-            ->whereIn('sender', ['staff', 'human', 'seller', 'agent'])
-            ->where('created_at', '>=', now()->subMinutes($recentHumanMins))
-            ->exists();
-        if ($recentHumanReply) {
+        // 5. Recent human/seller reply inside the conversation (seller-configurable pause window; honors ai_resumed_at
+        //    and strictly excludes platform_api_echo / sent_via=api so AI echoes never lock out AI!)
+        $cooldownUntil = $this->recentHumanTakeoverUntil($conv);
+        if ($cooldownUntil !== null) {
+            AiLog::info('ai_suppression', [
+                'business_id' => $biz,
+                'conversation_id' => $conv->id,
+                'channel' => (string) ($conv->channel ?: 'facebook'),
+                'reason' => 'recent_human_reply',
+                'cooldown_until' => $cooldownUntil->toIso8601String(),
+            ]);
+
             return ['action' => 'skip', 'reason' => 'recent_human_reply'];
         }
 
@@ -139,6 +140,67 @@ class PolicyEngine
         }
 
         return ['action' => 'continue', 'reason' => null];
+    }
+
+    /**
+     * Returns the Carbon timestamp until which AI is temporarily paused due to a genuine
+     * recent human/seller reply, or null if AI is free to reply right now.
+     *
+     * - Respects per-seller override `ai.{biz}.behavior.human_takeover_pause_minutes` (0 = disabled).
+     * - Respects explicit seller resume (`state_data.ai_resumed_at`): only staff messages sent AFTER
+     *   `ai_resumed_at` pause AI, so clicking "Resume AI" works immediately!
+     * - Strictly ignores misclassified platform API echoes (`sent_via === 'api'` / `source === 'platform_api_echo'`).
+     */
+    public function recentHumanTakeoverUntil(Conversation $conv): ?Carbon
+    {
+        $biz = (int) $conv->business_id;
+        $behavior = $biz > 0
+            ? (array) $this->settings->bizGet($biz, "ai.{$biz}.behavior", 'ai.behavior', [])
+            : [];
+        $defaultMins = (int) config('ai_commerce.human_takeover.pause_minutes', config('ai_retrieval.debounce.recent_human_reply_minutes', 10));
+        $pauseMins = array_key_exists('human_takeover_pause_minutes', $behavior) && is_numeric($behavior['human_takeover_pause_minutes'])
+            ? max(0, (int) $behavior['human_takeover_pause_minutes'])
+            : max(0, $defaultMins);
+
+        if ($pauseMins <= 0) {
+            return null;
+        }
+
+        $windowStart = now()->subMinutes($pauseMins);
+        $state = (array) ($conv->state_data ?? []);
+        if (! empty($state['ai_resumed_at'])) {
+            try {
+                $resumedAt = Carbon::parse((string) $state['ai_resumed_at']);
+                if ($resumedAt->gt($windowStart)) {
+                    $windowStart = $resumedAt;
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        $recentStaff = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conv->id)
+            ->where('direction', 'out')
+            ->whereIn('sender', ['staff', 'human', 'seller', 'agent'])
+            ->where('created_at', '>', $windowStart)
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get(['id', 'meta', 'created_at']);
+
+        foreach ($recentStaff as $row) {
+            $m = is_array($row->meta) ? $row->meta : [];
+            if (strtolower((string) ($m['sent_via'] ?? '')) === 'api' || ($m['source'] ?? '') === 'platform_api_echo') {
+                continue;
+            }
+            if ($row->created_at) {
+                $until = Carbon::parse($row->created_at)->addMinutes($pauseMins);
+                if ($until->isFuture()) {
+                    return $until;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
