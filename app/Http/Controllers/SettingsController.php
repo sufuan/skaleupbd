@@ -298,6 +298,12 @@ class SettingsController extends Controller
                 'working_hours' => $biz > 0
                     ? (string) $this->settings->bizGet($biz, "ai.{$biz}.working_hours", 'ai.working_hours', '24/7')
                     : (string) $this->settings->get('ai.working_hours', '24/7'),
+                'default_product_mode' => $biz > 0
+                    ? (string) $this->settings->get("ai.{$biz}.default_product_mode", 'auto_single')
+                    : 'auto_single',
+                'default_product_id' => $biz > 0
+                    ? ($this->settings->get("ai.{$biz}.default_product_id", null) ? (int) $this->settings->get("ai.{$biz}.default_product_id") : null)
+                    : null,
                 'negotiation' => app(\App\Services\NegotiationService::class)->config($biz > 0 ? $biz : null),
                 'knowledge' => \App\Models\KnowledgeEntry::where('business_id', $biz)->orderBy('id')->get(['id', 'title', 'body'])->all(),
                 'training' => $biz > 0 ? $this->trainingData($biz) : null,
@@ -1490,6 +1496,8 @@ class SettingsController extends Controller
             'outside_hours_action' => ['sometimes', 'nullable', 'string', 'in:draft,holding_reply,auto'],
             'handoff_sla_minutes' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:1440'],
             'ai_disclosure_enabled' => ['sometimes', 'boolean'],
+            'default_product_mode' => ['sometimes', 'nullable', 'string', 'in:auto_single,specific,none'],
+            'default_product_id' => ['sometimes', 'nullable', 'integer'],
         ]);
         $levels = [
             'facebook' => $data['facebook'],
@@ -1522,6 +1530,16 @@ class SettingsController extends Controller
             }
             $this->setLoggedBiz($request, $biz, "ai.{$biz}.autonomy", 'ai.autonomy', $merged);
             $this->setLoggedBiz($request, $biz, "ai.{$biz}.working_hours", 'ai.working_hours', (string) ($data['working_hours'] ?? ''));
+            if (array_key_exists('default_product_mode', $data) && $data['default_product_mode']) {
+                $dpMode = (string) $data['default_product_mode'];
+                $this->setLogged($request, "ai.{$biz}.default_product_mode", $dpMode);
+                if ($dpMode === 'specific' && ! empty($data['default_product_id'])) {
+                    $validProd = \App\Models\Product::where('business_id', $biz)->whereKey((int) $data['default_product_id'])->exists();
+                    $this->setLogged($request, "ai.{$biz}.default_product_id", $validProd ? (int) $data['default_product_id'] : null);
+                } else {
+                    $this->setLogged($request, "ai.{$biz}.default_product_id", null);
+                }
+            }
 
             if (\App\Services\Ai\SchemaGuard::hasTable('seller_settings')) {
                 $attrs = [

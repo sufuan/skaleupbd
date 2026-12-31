@@ -462,8 +462,14 @@ class RuralAddressParser
         if (! str_contains($n, ' ') && preg_match('/[._]/', $n)) {
             return true;
         }
-        // Contains address keywords or shopping question phrases (TikTok display names like "আর কোন ডিজাইন আছে" or "রুবেল থানা মঠবাড়িয়া জেলা পিরিজপুর")
-        if (preg_match('/থানা|জেলা|গ্রাম|উপজেলা|ডিজাইন|কালার|দাম|কত|অর্ডার|আছে|চাই|প্রাইস|thana|district|design|price/iu', $n)) {
+        // Contains address keywords, shopping/chat verbs, or photo/price words
+        // (e.g. "আর কোন ডিজাইন আছে", "দেকি কাপর ঘুলা আবিদ", "রুবেল থানা মঠবাড়িয়া")
+        if (preg_match('/থানা|জেলা|গ্রাম|উপজেলা|ডিজাইন|কালার|দাম|কত|অর্ডার|আছে|চাই|প্রাইস|দেকি|দেখি|দেখব|দেখাও|দেখান|কাপর|কাপড়|ঘুলা|গুলো|গুলা|পিক|ছবি|দাও|দেন|পাঠাও|পাঠান|টাকা|থ্রিপিস|জামা|ড্রেস|লাগবে|নিব|নেব|কোথায়|কই|দোকান|স্ক্রিনশট|ডেলিভারি|ভালো|কেমন|thana|district|design|price|pic|photo|cloth/iu', $n)) {
+            return true;
+        }
+        // Sentences with 4+ words (without an honorific prefix) are chat fragments, never personal names
+        $words = preg_split('/\s+/u', $n) ?: [];
+        if (count($words) > 3 && ! preg_match('/^(?:মোঃ|মো:|মো\.|মোহাম্মদ|মোসাঃ|মোসা:|মোসাম্মৎ|md\.?|mst\.?|mohammad|muhammad)/iu', $n)) {
             return true;
         }
 

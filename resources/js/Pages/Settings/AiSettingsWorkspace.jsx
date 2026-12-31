@@ -798,6 +798,8 @@ function AiReplyPanel({ ai, hasShop = true }) {
         outside_hours_action: ss.outside_hours_action || 'auto',
         handoff_sla_minutes: ss.handoff_sla_minutes ?? 15,
         ai_disclosure_enabled: Boolean(ss.ai_disclosure_enabled),
+        default_product_mode: ai?.default_product_mode || 'auto_single',
+        default_product_id: ai?.default_product_id ? String(ai.default_product_id) : '',
     });
 
     const CHANNELS = [
@@ -890,6 +892,45 @@ function AiReplyPanel({ ai, hasShop = true }) {
                                     <option value="holding_reply">{t('Send polite outside-hours holding reply')}</option>
                                 </select>
                             </div>
+                        </div>
+
+                        <div className="setx-form2">
+                            <div className="frow">
+                                <label className="fl">{t('Default Product for New Chats')}</label>
+                                <select
+                                    className="inp"
+                                    value={form.data.default_product_mode}
+                                    onChange={(e) => {
+                                        const mode = e.target.value;
+                                        form.setData((prev) => ({
+                                            ...prev,
+                                            default_product_mode: mode,
+                                            default_product_id: mode === 'specific' ? prev.default_product_id : '',
+                                        }));
+                                    }}
+                                >
+                                    <option value="auto_single">{t('Auto (use single active product if shop has 1)')}</option>
+                                    <option value="specific">{t('Use a specific default product')}</option>
+                                    <option value="none">{t('None (always ask customer which product)')}</option>
+                                </select>
+                            </div>
+                            {form.data.default_product_mode === 'specific' && (
+                                <div className="frow">
+                                    <label className="fl">{t('Choose Default Product')}</label>
+                                    <select
+                                        className="inp"
+                                        value={form.data.default_product_id}
+                                        onChange={(e) => form.setData('default_product_id', e.target.value)}
+                                    >
+                                        <option value="">{t('Select product...')}</option>
+                                        {(ai?.products || []).map((p) => (
+                                            <option key={p.id} value={String(p.id)}>
+                                                {p.name} — ৳{Number(p.effective_price ?? p.price ?? 0).toLocaleString('en-IN')}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
                         </div>
 
                         <div className="setx-form2">
