@@ -442,58 +442,17 @@ class MetaWebhookController extends Controller
             $conv->channel_connection_id = $conn->id;
             $conv->save();
         }
-        // An ad/post referral can name the product outright (ref=product:ID).
+        // Pass verified ad/post referral metadata straight into the Unified AI v2 Pipeline
+        // (MessageNormalizer + ProductResolver handle ref=product:ID, ad_id, post_id centrally).
         $referral = $event['referral'] ?? ($event['postback']['referral'] ?? null);
-        if (is_array($referral) && !$conv->product_id && preg_match('/product[:=](\d+)/', (string) ($referral['ref'] ?? ''), $mm)) {
-            $refProduct = \App\Models\Product::where('business_id', $biz)->find((int) $mm[1]);
-            if ($refProduct) {
-                $conv->product_id = $refProduct->id;
-                $conv->focus_at = now();
-                $conv->save();
-            }
-        }
         $opts = [
             'external_id' => $mid !== '' ? $mid : null,
             'attachment' => $attachment,
-            'referral' => $referral,
+            'referral' => is_array($referral) ? $referral : null,
         ];
-        // Phase 4 B7: `ai_first` shops route exclusively through RunAiPipelineJob (dispatched inside storeIncoming).
-        if (app(\App\Services\Ai\SellerAiSettingsService::class)->isAiFirst($biz)) {
-            $this->brain->storeIncoming($conv, $text, $opts);
-
-            return;
-        }
-        $shouldQueue = $this->debounceSeconds($biz) > 0 || (string) config('queue.default', 'sync') !== 'sync';
-        if ($shouldQueue) {
-            // Fast 200 OK for Meta: store message immediately and run AI asynchronously on the queue.
-            $storedMsg = $this->brain->storeIncoming($conv, $text, $opts);
-            if (($attachment['type'] ?? null) === 'image') {
-                \App\Jobs\ProcessMediaMessageJob::dispatch($storedMsg->id);
-            }
-            if (in_array($attachment['type'] ?? null, ['audio', 'voice'], true)) {
-                \App\Jobs\ProcessVoiceMessageJob::dispatch($storedMsg->id);
-            }
-            $job = \App\Jobs\ProcessAiReplyJob::dispatch($conv->id);
-            if ($this->debounceSeconds($biz) > 0) {
-                $job->delay(now()->addSeconds($this->debounceSeconds($biz)));
-            }
-
-            return;
-        }
-        $reply = $this->brain->handleIncoming($conv, $text, $opts);
-        if ($reply) {
-            $this->graph->dispatch($reply);
-        }
-        if (in_array($attachment['type'] ?? null, ['image', 'audio', 'voice'], true) && $mid !== '') {
-            $stored = ChatMessage::where('business_id', $biz)->where('external_id', $mid)->first();
-            if ($stored) {
-                if (($attachment['type'] ?? null) === 'image') {
-                    \App\Jobs\ProcessMediaMessageJob::dispatch($stored->id);
-                } else {
-                    \App\Jobs\ProcessVoiceMessageJob::dispatch($stored->id);
-                }
-            }
-        }
+        // Unified AI v2 Commerce Pipeline: all Facebook/Messenger & Instagram events route
+        // exclusively through storeIncoming -> RunAiPipelineJob (no legacy brain or media/voice jobs).
+        $this->brain->storeIncoming($conv, $text, $opts);
     }
 
     private function debounceSeconds(int $biz): int
@@ -699,39 +658,15 @@ class MetaWebhookController extends Controller
                     if (! $conv->customer_phone) {
                         $conv->update(['customer_phone' => '+' . $from]);
                     }
+                    $waReferral = is_array($msg['referral'] ?? null) ? $msg['referral'] : null;
                     $waOpts = [
                         'external_id' => $waId !== '' ? $waId : null,
                         'attachment' => $attachment,
+                        'referral' => $waReferral,
                     ];
-                    $waQueue = $this->debounceSeconds($biz) > 0 || (string) config('queue.default', 'sync') !== 'sync';
-                    if ($waQueue) {
-                        $storedMsg = $this->brain->storeIncoming($conv, $text, $waOpts);
-                        if (($attachment['type'] ?? null) === 'image') {
-                            \App\Jobs\ProcessMediaMessageJob::dispatch($storedMsg->id);
-                        }
-                        if (in_array($attachment['type'] ?? null, ['audio', 'voice'], true)) {
-                            \App\Jobs\ProcessVoiceMessageJob::dispatch($storedMsg->id);
-                        }
-                        $job = \App\Jobs\ProcessAiReplyJob::dispatch($conv->id);
-                        if ($this->debounceSeconds($biz) > 0) {
-                            $job->delay(now()->addSeconds($this->debounceSeconds($biz)));
-                        }
-                        continue;
-                    }
-                    $reply = $this->brain->handleIncoming($conv, $text, $waOpts);
-                    if ($reply) {
-                        $this->graph->dispatch($reply);
-                    }
-                    if (in_array($attachment['type'] ?? null, ['image', 'audio', 'voice'], true) && $waId !== '') {
-                        $stored = ChatMessage::where('business_id', $biz)->where('external_id', $waId)->first();
-                        if ($stored) {
-                            if (($attachment['type'] ?? null) === 'image') {
-                                \App\Jobs\ProcessMediaMessageJob::dispatch($stored->id);
-                            } else {
-                                \App\Jobs\ProcessVoiceMessageJob::dispatch($stored->id);
-                            }
-                        }
-                    }
+                    // Unified AI v2 Commerce Pipeline: WhatsApp routes exclusively through
+                    // storeIncoming -> RunAiPipelineJob (no legacy brain or media/voice jobs).
+                    $this->brain->storeIncoming($conv, $text, $waOpts);
                 }
             }
         }

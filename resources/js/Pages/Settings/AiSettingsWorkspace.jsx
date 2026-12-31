@@ -140,7 +140,10 @@ function AiTrainingPanel({ ai }) {
 
     const [showAddQa, setShowAddQa] = useState(qa.length === 0);
     const [question, setQuestion] = useState('');
+    const [channel, setChannel] = useState('tiktok');
     const [answer, setAnswer] = useState(null);
+    const [feedbackMode, setFeedbackMode] = useState(null); // null | 'right' | 'wrong'
+    const [correctionType, setCorrectionType] = useState('saved_qa');
     const [teach, setTeach] = useState('');
     const [busy, setBusy] = useState(false);
 
@@ -148,6 +151,7 @@ function AiTrainingPanel({ ai }) {
         if (!question.trim()) return;
         setBusy(true);
         setAnswer(null);
+        setFeedbackMode(null);
         const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
         try {
             const res = await fetch('/settings/ai-training/test', {
@@ -157,7 +161,7 @@ function AiTrainingPanel({ ai }) {
                     'X-CSRF-TOKEN': token,
                     'X-Requested-With': 'XMLHttpRequest',
                 },
-                body: JSON.stringify({ text: question }),
+                body: JSON.stringify({ text: question, channel }),
             });
             setAnswer(await res.json());
         } catch {
@@ -302,14 +306,27 @@ function AiTrainingPanel({ ai }) {
                     <div className="setx-ai-card-head">
                         <div>
                             <h3>{t('Live AI Test Bench')}</h3>
-                            <div className="card-sub">{t('Ask a sample customer question to preview the reply and correct it in one step.')}</div>
+                            <div className="card-sub">{t('Runs the exact Unified AI v2 Pipeline in strict dry-run mode (zero real messages or orders).')}</div>
                         </div>
+                        <span className="pill">{t('Dry-run · AI v2')}</span>
                     </div>
-                    <div className="flex" style={{ gap: 8 }}>
+                    <div className="flex" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <select
+                            className="inp"
+                            style={{ width: 132 }}
+                            value={channel}
+                            onChange={(e) => setChannel(e.target.value)}
+                            aria-label={t('Channel')}
+                        >
+                            <option value="tiktok">TikTok</option>
+                            <option value="facebook">Messenger</option>
+                            <option value="instagram">Instagram</option>
+                            <option value="whatsapp">WhatsApp</option>
+                        </select>
                         <input
                             className="inp"
-                            style={{ flex: 1 }}
-                            placeholder={t('e.g. Delivery charge koto?')}
+                            style={{ flex: 1, minWidth: 180 }}
+                            placeholder={t('e.g. 3 piece er dam koto?')}
                             value={question}
                             onChange={(e) => setQuestion(e.target.value)}
                             onKeyDown={(e) => { if (e.key === 'Enter') runTest(); }}
@@ -322,40 +339,111 @@ function AiTrainingPanel({ ai }) {
 
                     {answer && (
                         <div className="setx-ai-reply-box mt12">
-                            <div className="flex" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                                <span className="sm b">{t('AI Preview')}</span>
-                                {answer.matched && (
-                                    <span className={`pill ${answer.verified ? 'green' : 'amber'}`}>
-                                        {answer.verified ? t('Verified figures') : t('Flagged draft')}
-                                    </span>
-                                )}
+                            <div className="flex" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 6, flexWrap: 'wrap' }}>
+                                <span className="sm b">{t('AI Preview')} ({(answer.channel || channel).toUpperCase()})</span>
+                                <div className="flex" style={{ gap: 6 }}>
+                                    {answer.diagnostics?.final_action && (
+                                        <span className="pill">{answer.diagnostics.final_action}</span>
+                                    )}
+                                    {answer.matched && (
+                                        <span className={`pill ${answer.verified ? 'green' : 'amber'}`}>
+                                            {answer.verified ? t('Verified figures') : t('Flagged draft')}
+                                        </span>
+                                    )}
+                                </div>
                             </div>
                             <div className="sm">{answer.matched ? answer.reply : answer.note}</div>
 
-                            <div className="setx-ai-teach">
-                                <div className="sm b">{t('Wrong answer? Teach the right one')}</div>
-                                <textarea
-                                    className="inp mt8"
-                                    rows="2"
-                                    placeholder={t('Write the exact reply you want the AI to use next time')}
-                                    value={teach}
-                                    onChange={(e) => setTeach(e.target.value)}
-                                />
-                                <div className="flex mt8">
-                                    <span className="spacer" />
-                                    <button
-                                        type="button"
-                                        className="btn pri"
-                                        disabled={!teach.trim()}
-                                        onClick={() => router.post(
-                                            '/settings/ai-training/teach',
-                                            { question, answer: teach },
-                                            { preserveScroll: true, onSuccess: () => { setTeach(''); runTest(); } },
+                            {answer.diagnostics && (
+                                <details className="mt8" style={{ borderTop: '1px solid var(--border, #e5e7eb)', paddingTop: 8 }}>
+                                    <summary className="sm mut" style={{ cursor: 'pointer', userSelect: 'none' }}>
+                                        {t('Decision Trace & Diagnostics')} {answer.latency_ms ? `(${toLocaleDigits(answer.latency_ms)} ms)` : ''}
+                                    </summary>
+                                    <div className="sm mt8" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '6px 12px', fontSize: 12 }}>
+                                        <div><span className="mut">{t('Intent')}:</span> {(answer.diagnostics.intent || []).join(', ') || '—'}</div>
+                                        <div><span className="mut">{t('Product')}:</span> {answer.diagnostics.product?.name || '—'} {answer.diagnostics.product?.source ? `(${answer.diagnostics.product.source})` : ''}</div>
+                                        <div><span className="mut">{t('Quantity')}:</span> {answer.diagnostics.quantity?.order_qty ?? '—'}</div>
+                                        <div><span className="mut">{t('Brain Rule')}:</span> {answer.diagnostics.applied_brain_rules?.rule?.name || (answer.diagnostics.applied_brain_rules?.source !== 'none' ? answer.diagnostics.applied_brain_rules?.source : '—')}</div>
+                                        <div><span className="mut">{t('Knowledge')}:</span> {answer.diagnostics.knowledge_source?.saved_qa?.title || `${toLocaleDigits(answer.diagnostics.knowledge_source?.retrieved_chunks?.length || 0)} chunks / ${toLocaleDigits(answer.diagnostics.knowledge_source?.shop_rules_count || 0)} shop rules`}</div>
+                                        <div><span className="mut">{t('Price')}:</span> {answer.diagnostics.pricing_decision?.payable_total ? `৳${toLocaleDigits(answer.diagnostics.pricing_decision.payable_total)}` : (answer.diagnostics.product?.price ? `৳${toLocaleDigits(answer.diagnostics.product.price)}` : '—')}</div>
+                                        <div><span className="mut">{t('State')}:</span> {answer.diagnostics.conversation_state?.before} → {answer.diagnostics.conversation_state?.after}</div>
+                                        <div><span className="mut">{t('Order')}:</span> {answer.diagnostics.order_decision?.status || '—'}</div>
+                                        <div><span className="mut">{t('Validation')}:</span> {answer.diagnostics.validation_result?.passed ? t('Passed') : (answer.diagnostics.validation_result?.violations || []).join(', ')}</div>
+                                        {answer.diagnostics.customer_info?.name && (
+                                            <div><span className="mut">{t('Customer')}:</span> {answer.diagnostics.customer_info.name} {answer.diagnostics.customer_info.phone || ''}</div>
                                         )}
-                                    >
-                                        {t('Save & teach')}
-                                    </button>
+                                        {answer.diagnostics.error_reason && (
+                                            <div><span className="mut">{t('Reason')}:</span> {answer.diagnostics.error_reason}</div>
+                                        )}
+                                    </div>
+                                </details>
+                            )}
+
+                            <div className="setx-ai-teach">
+                                <div className="flex" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                    <span className="sm b">{t('Was this reply right?')}</span>
+                                    <div className="flex" style={{ gap: 6 }}>
+                                        <button
+                                            type="button"
+                                            className={`btn ${feedbackMode === 'right' ? 'pri' : ''}`}
+                                            onClick={() => {
+                                                setFeedbackMode('right');
+                                                router.post('/settings/ai-training/teach', { feedback: 'right', question }, { preserveScroll: true });
+                                            }}
+                                        >
+                                            {t('Right')}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className={`btn ${feedbackMode === 'wrong' ? 'pri' : ''}`}
+                                            onClick={() => setFeedbackMode('wrong')}
+                                        >
+                                            {t('Wrong · Teach')}
+                                        </button>
+                                    </div>
                                 </div>
+
+                                {(feedbackMode === 'wrong' || !answer.matched) && (
+                                    <div className="mt8">
+                                        <div className="frow" style={{ marginBottom: 6 }}>
+                                            <label className="fl" style={{ fontSize: 12 }}>{t('Save correction to')}</label>
+                                            <select
+                                                className="inp"
+                                                value={correctionType}
+                                                onChange={(e) => setCorrectionType(e.target.value)}
+                                            >
+                                                <option value="saved_qa">{t('Saved Q&A (All Channels)')}</option>
+                                                <option value="brain_rule">{t('Brain Rule (Keyword Match)')}</option>
+                                                <option value="shop_rule">{t('Shop Rule (General Instruction)')}</option>
+                                                <option value="price_product">{t('Product / Price Correction (Proposal)')}</option>
+                                                <option value="style">{t('Response Style / Tone')}</option>
+                                                <option value="order_parsing">{t('Order / Parsing Issue (Proposal)')}</option>
+                                            </select>
+                                        </div>
+                                        <textarea
+                                            className="inp"
+                                            rows="2"
+                                            placeholder={t('Write the exact reply or rule you want the Unified AI to follow')}
+                                            value={teach}
+                                            onChange={(e) => setTeach(e.target.value)}
+                                        />
+                                        <div className="flex mt8">
+                                            <span className="spacer" />
+                                            <button
+                                                type="button"
+                                                className="btn pri"
+                                                disabled={!teach.trim()}
+                                                onClick={() => router.post(
+                                                    '/settings/ai-training/teach',
+                                                    { feedback: 'wrong', correction_type: correctionType, question, answer: teach },
+                                                    { preserveScroll: true, onSuccess: () => { setTeach(''); setFeedbackMode(null); runTest(); } },
+                                                )}
+                                            >
+                                                {t('Save & teach')}
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )}

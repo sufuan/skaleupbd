@@ -24,6 +24,23 @@ class BookingService
         if ($order->archived_at !== null) {
             return ['ok' => false, 'error' => 'This order is archived - unarchive it before sending it to a courier'];
         }
+        // Section 24.9: Scheduled Dispatch / Pre-Order Early Dispatch Lock.
+        // Prevents single, bulk, or automatic courier dispatch before the customer's requested date
+        // unless an authorized seller explicitly passes mode='force_preorder_override'.
+        if ($order->is_preorder && ! empty($order->notify_date) && $mode !== 'force_preorder_override') {
+            $scheduledDay = \Carbon\Carbon::parse($order->notify_date, 'Asia/Dhaka')->startOfDay();
+            $todayDhaka = \Carbon\Carbon::now('Asia/Dhaka')->startOfDay();
+            if ($scheduledDay->gt($todayDhaka)) {
+                $dateStr = $scheduledDay->toDateString();
+
+                return [
+                    'ok' => false,
+                    'preorder_locked' => true,
+                    'scheduled_date' => $dateStr,
+                    'error' => "Scheduled dispatch locked until {$dateStr} — কাস্টমার {$dateStr} তারিখের আগে প্রোডাক্ট নিতে পারবেন না (Do not dispatch before {$dateStr}).",
+                ];
+            }
+        }
         // Idempotent refusal, said plainly: an order that already left
         // (or already carries a booking/CN while still Ready to Ship / Processing) is
         // never booked a second time, however stale the page that

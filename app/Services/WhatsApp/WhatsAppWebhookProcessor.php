@@ -221,14 +221,9 @@ class WhatsAppWebhookProcessor
             return;
         }
 
-        // Feed into existing storeIncoming (which dispatches RunAiPipelineJob for ai_first/shadow shops)
-        $stored = $this->brain->storeIncoming($conv, $body, $opts);
-        if (($attachment['type'] ?? null) === 'image' && ! $this->sellerSettings->isAiFirst($biz)) {
-            ProcessMediaMessageJob::dispatch($stored->id);
-        }
-        if (in_array($attachment['type'] ?? null, ['audio', 'voice'], true) && ! $this->sellerSettings->isAiFirst($biz)) {
-            ProcessVoiceMessageJob::dispatch($stored->id);
-        }
+        // Unified AI v2 Commerce Pipeline: route exclusively through storeIncoming -> RunAiPipelineJob
+        // (MessageNormalizer handles WhatsApp image/audio/voice/location/referral centrally).
+        $this->brain->storeIncoming($conv, $body, $opts);
     }
 
     /**

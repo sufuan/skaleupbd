@@ -375,10 +375,24 @@ class ZernioWebhookProcessor
         $channel = $this->channel($payload);
 
         $text = trim((string) ($msgData['text'] ?? $msgData['content'] ?? ''));
-        $attachment = $this->extractWebhookAttachment($msgData);
+        $attachment = $this->extractWebhookAttachment($msgData, (array) ($payload['metadata'] ?? []));
+        $ttMsgType = strtolower(trim((string) (($payload['metadata'] ?? [])['tiktokMessageType'] ?? '')));
 
         if ($text === '' && $attachment === null) {
-            return 'ignored';
+            if ($channel === 'tiktok' && $ttMsgType !== '') {
+                $attachment = [
+                    'type' => in_array($ttMsgType, ['audio', 'voice', 'other'], true) ? 'audio' : 'unsupported',
+                    'path' => null,
+                    'meta' => [
+                        'voice' => in_array($ttMsgType, ['audio', 'voice', 'other'], true),
+                        'tiktok_message_type' => $ttMsgType,
+                        'media_unavailable_reason' => 'tiktok_api_no_audio_url',
+                        'transcript_status' => 'unavailable',
+                    ],
+                ];
+            } else {
+                return 'ignored';
+            }
         }
 
         $zernioConvId = trim((string) ($msgData['conversationId'] ?? $convData['id'] ?? ''));
@@ -516,17 +530,37 @@ class ZernioWebhookProcessor
 
     /**
      * @param  array<string, mixed>  $message
+     * @param  array<string, mixed>  $metadata
      * @return array{type: string, path: ?string, meta: array<string, mixed>}|null
      */
-    private function extractWebhookAttachment(array $message): ?array
+    private function extractWebhookAttachment(array $message, array $metadata = []): ?array
     {
         $first = (array) (((array) ($message['attachments'] ?? []))[0] ?? []);
         if ($first === []) {
+            // Defensive check for direct audio/voice/mediaUrl fields if Zernio adds them
+            $directUrl = trim((string) ($message['mediaUrl'] ?? $message['audio']['url'] ?? $message['voice']['url'] ?? ''));
+            if ($directUrl !== '') {
+                $isAudio = ! empty($message['audio']) || ! empty($message['voice']) || in_array(strtolower((string) ($metadata['tiktokMessageType'] ?? '')), ['audio', 'voice'], true);
+
+                return [
+                    'type' => $isAudio ? 'audio' : 'file',
+                    'path' => null,
+                    'meta' => array_filter([
+                        'url' => $directUrl,
+                        'mime' => (string) ($message['mimeType'] ?? $message['audio']['mimeType'] ?? $message['voice']['mimeType'] ?? ''),
+                        'duration' => $message['duration'] ?? $message['audio']['duration'] ?? $message['voice']['duration'] ?? null,
+                        'voice' => $isAudio ? true : null,
+                    ], fn ($v) => $v !== '' && $v !== null),
+                ];
+            }
+
             return null;
         }
         $firstPayload = (array) ($first['payload'] ?? []);
         $attType = strtolower(trim((string) ($first['type'] ?? 'file')));
-        if (! empty($firstPayload['voice']) && $attType === 'file') {
+        $attMime = strtolower(trim((string) ($first['mimeType'] ?? $first['mime_type'] ?? '')));
+        $ttMsgType = strtolower(trim((string) ($metadata['tiktokMessageType'] ?? '')));
+        if (! empty($firstPayload['voice']) || in_array($ttMsgType, ['audio', 'voice'], true) || str_starts_with($attMime, 'audio/')) {
             $attType = 'audio';
         }
         if ($attType === 'file') {
@@ -538,11 +572,12 @@ class ZernioWebhookProcessor
             'path' => null,
             'meta' => array_filter([
                 'url' => (string) ($first['url'] ?? $firstPayload['url'] ?? ''),
-                'mime' => (string) ($first['mimeType'] ?? $first['mime_type'] ?? ''),
+                'mime' => $attMime,
+                'duration' => $first['duration'] ?? $first['durationSeconds'] ?? $firstPayload['duration'] ?? null,
                 'name' => (string) ($first['name'] ?? $first['filename'] ?? $first['title'] ?? $firstPayload['title'] ?? ''),
                 'title' => (string) ($first['title'] ?? $firstPayload['title'] ?? ''),
                 'post_id' => (string) ($first['postId'] ?? $firstPayload['post_id'] ?? ''),
-                'voice' => ! empty($firstPayload['voice']) ? true : null,
+                'voice' => (! empty($firstPayload['voice']) || $attType === 'audio') ? true : null,
             ], fn ($v) => $v !== '' && $v !== null),
         ];
     }
@@ -602,31 +637,29 @@ class ZernioWebhookProcessor
         }
         $channel = $this->channel($payload);
         $text = trim((string) ($message['text'] ?? $message['content'] ?? ''));
-        $attachment = null;
-        $first = (array) (((array) ($message['attachments'] ?? []))[0] ?? []);
         $metadata = (array) ($payload['metadata'] ?? []);
         $ttMsgType = strtolower(trim((string) ($metadata['tiktokMessageType'] ?? '')));
-        if (! empty($first)) {
-            $firstPayload = (array) ($first['payload'] ?? []);
-            $attType = strtolower(trim((string) ($first['type'] ?? 'file')));
-            $attMime = strtolower(trim((string) ($first['mimeType'] ?? $first['mime_type'] ?? '')));
-            if (! empty($firstPayload['voice']) || in_array($ttMsgType, ['audio', 'voice'], true) || str_starts_with($attMime, 'audio/')) {
-                $attType = 'audio';
-            }
-            $attachment = [
-                'type' => $attType,
-                'path' => null,
-                'meta' => array_filter([
-                    'url' => (string) ($first['url'] ?? $firstPayload['url'] ?? ''),
-                    'mime' => $attMime,
-                    'title' => (string) ($first['title'] ?? $firstPayload['title'] ?? ''),
-                    'post_id' => (string) ($first['postId'] ?? $firstPayload['post_id'] ?? ''),
-                    'voice' => (! empty($firstPayload['voice']) || in_array($ttMsgType, ['audio', 'voice'], true)) ? true : null,
-                ], fn ($v) => $v !== '' && $v !== null),
-            ];
-        }
+        $attachment = $this->extractWebhookAttachment($message, $metadata);
+
+        // CRITICAL FIX: Never silently drop TikTok voice/media messages (`tiktokMessageType: "other"` with empty attachments).
+        // Persist them cleanly in chat_messages so Seller Inbox displays them AND AI replies politely asking the customer to type!
         if ($text === '' && $attachment === null) {
-            return;
+            if ($channel === 'tiktok' || $ttMsgType !== '') {
+                $isVoiceLikely = in_array($ttMsgType, ['audio', 'voice', 'other', ''], true);
+                $attachment = [
+                    'type' => $isVoiceLikely ? 'audio' : 'unsupported',
+                    'path' => null,
+                    'meta' => array_filter([
+                        'voice' => $isVoiceLikely ? true : null,
+                        'tiktok_message_type' => $ttMsgType !== '' ? $ttMsgType : 'other',
+                        'media_unavailable_reason' => 'tiktok_api_no_audio_url',
+                        'transcript_status' => 'unavailable',
+                        'platform_message_id' => (string) ($message['platformMessageId'] ?? ''),
+                    ], fn ($v) => $v !== '' && $v !== null),
+                ];
+            } else {
+                return;
+            }
         }
         $profile = $this->extractCustomerProfile($payload, $message);
         $defaultName = $channel === 'tiktok' ? 'TikTok user' : 'Messenger user';
@@ -678,42 +711,9 @@ class ZernioWebhookProcessor
             'referral' => $referral,
             'meta' => $isStandby ? ['standby' => true] : [],
         ];
-        if ($isStandby) {
-            $this->brain->storeIncoming($conv, $text, $opts);
-
-            return;
-        }
-        // Phase 4 B7: When shop is in `ai_first` mode, storeIncoming dispatches
-        // RunAiPipelineJob exclusively; never run the legacy reply path alongside it.
-        if (app(SellerAiSettingsService::class)->isAiFirst($biz)) {
-            $this->brain->storeIncoming($conv, $text, $opts);
-
-            return;
-        }
-        $debounce = $this->debounceSeconds($biz);
-        $isVoice = in_array($attachment['type'] ?? null, ['audio', 'voice'], true);
-        $isImage = ($attachment['type'] ?? null) === 'image';
-        if ($isVoice || $isImage || $debounce > 0 || (string) config('queue.default', 'sync') !== 'sync') {
-            $stored = $this->brain->storeIncoming($conv, $text, $opts);
-            if ($isImage) {
-                ProcessMediaMessageJob::dispatch($stored->id);
-            }
-            if ($isVoice) {
-                ProcessVoiceMessageJob::dispatch($stored->id);
-            }
-            if (! $isVoice && ! $isImage) {
-                $job = ProcessAiReplyJob::dispatch($conv->id);
-                if ($debounce > 0) {
-                    $job->delay(now()->addSeconds($debounce));
-                }
-            }
-
-            return;
-        }
-        $reply = $this->brain->handleIncoming($conv, $text, $opts);
-        if ($reply) {
-            $this->graph->dispatch($reply);
-        }
+        // Unified AI v2 Commerce Pipeline: TikTok and all Zernio-bridged channels route
+        // exclusively through storeIncoming -> RunAiPipelineJob (no legacy brain or media/voice jobs).
+        $this->brain->storeIncoming($conv, $text, $opts);
     }
 
     private function handleReferral(array $payload, WebhookEvent $webhookEvent): string
@@ -745,26 +745,8 @@ class ZernioWebhookProcessor
             $conv->save();
         }
 
-        $adId = trim((string) ($referral['ad_id'] ?? ''));
-        $postId = trim((string) ($referral['ads_context_data']['post_id'] ?? ''));
-        $ref = trim((string) ($referral['ref'] ?? ''));
-        $externalRef = $postId !== '' ? $postId : ($adId !== '' ? $adId : ($ref !== '' ? $ref : null));
-        $sourceType = $adId !== '' ? 'ad' : ($postId !== '' ? 'post' : 'ref_link');
-
-        ContextSource::create([
-            'business_id' => $biz,
-            'conversation_id' => $conv->id,
-            'source_type' => $sourceType,
-            'external_ref' => $externalRef !== null ? substr($externalRef, 0, 191) : null,
-            'meta_json' => array_filter([
-                'ref' => $ref ?: null,
-                'source' => $referral['source'] ?? null,
-                'ad_id' => $adId ?: null,
-                'ad_title' => $referral['ads_context_data']['ad_title'] ?? null,
-                'post_id' => $postId ?: null,
-            ]) ?: null,
-            'captured_at' => now(),
-        ]);
+        // Single authoritative Ad / Referral context capture via MessageNormalizer (no duplicate ContextSource logic!)
+        app(\App\Services\Ai\Pipeline\MessageNormalizer::class)->captureReferralContext($biz, $conv, $referral);
 
         return 'processed';
     }

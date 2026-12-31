@@ -112,6 +112,19 @@ class RuralAddressParser
      * @var array<string, array{thana: string, district: ?string}>
      */
     public const KNOWN_THANAS = [
+        // Chapainawabganj (including Gomostapur & Rohanpur)
+        'গোমস্তাপুর' => ['thana' => 'গোমস্তাপুর', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'গোমস্তপুর' => ['thana' => 'গোমস্তাপুর', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'gomostapur' => ['thana' => 'গোমস্তাপুর', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'gomastapur' => ['thana' => 'গোমস্তাপুর', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'রহনপুর' => ['thana' => 'গোমস্তাপুর', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'rohanpur' => ['thana' => 'গোমস্তাপুর', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'নাচোল' => ['thana' => 'নাচোল', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'nachole' => ['thana' => 'নাচোল', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'ভোলাহাট' => ['thana' => 'ভোলাহাট', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'bholahat' => ['thana' => 'ভোলাহাট', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+        'শিবগঞ্জ' => ['thana' => 'শিবগঞ্জ', 'district' => 'চাঁপাইনবাবগঞ্জ'],
+
         // Narsingdi (including Madhabdi police thana & rural spelling মাথবদী)
         'মাথবদী' => ['thana' => 'মাধবদী', 'district' => 'নরসিংদী'],
         'মাথবদি' => ['thana' => 'মাধবদী', 'district' => 'নরসিংদী'],
@@ -398,13 +411,52 @@ class RuralAddressParser
      */
     public function extractPhone(string $text): ?string
     {
+        return $this->extractAllPhones($text)['phone'];
+    }
+
+    /**
+     * Extract primary and optional alternative 11-digit BD mobile numbers from text.
+     *
+     * @return array{phone: ?string, alt_phone: ?string}
+     */
+    public function extractAllPhones(string $text): array
+    {
         $norm = strtr($text, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
-        // Match +880 / 880 / 01X followed by 8 digits with arbitrary spaces or dashes between them
-        if (preg_match('/(?<!\d)(?:\+?88)?\s*(0\s*1\s*[3-9](?:[\s\-]*\d){8})(?!\d)/u', $norm, $m)) {
-            $digits = preg_replace('/\D+/', '', $m[1]) ?? '';
-            if (preg_match('/^01[3-9]\d{8}$/', $digits)) {
-                return $digits;
+        $found = [];
+        if (preg_match_all('/(?<!\d)(?:\+?88)?\s*(0\s*1\s*[3-9](?:[\s\-]*\d){8})(?!\d)/u', $norm, $ms)) {
+            foreach ($ms[1] as $raw) {
+                $digits = preg_replace('/\D+/', '', $raw) ?? '';
+                if (preg_match('/^01[3-9]\d{8}$/', $digits) && ! in_array($digits, $found, true)) {
+                    $found[] = $digits;
+                }
             }
+        }
+
+        return [
+            'phone' => $found[0] ?? null,
+            'alt_phone' => $found[1] ?? null,
+        ];
+    }
+
+    /** Extract Post Office / ডাকঘর / পোস্ট অফিস from text. */
+    public function extractPostOffice(string $text): ?string
+    {
+        if (preg_match('/(?:পোস্ট\s*অফিস|পোস্ট|ডাকঘর|ডাক|post\s*office|p\.?\s*o\.?)\s*[:：\-]?\s*([^\n,;।]{2,35})/iu', $text, $m)) {
+            $raw = (string) preg_replace('/\s*(?:ইউনিয়ন|ইউনিয়ন|থানা|তানা|উপজেলা|জেলা|জীলা|ফোন|মোবাইল|union|thana|upazila|district|01\d|০১[০-৯]).*$/iu', '', trim($m[1]));
+
+            return $this->cleanPart($raw);
+        }
+
+        return null;
+    }
+
+    /** Extract Union / ইউনিয়ন from text. */
+    public function extractUnion(string $text): ?string
+    {
+        if (preg_match('/(?:ইউনিয়ন|ইউনিয়ন|\bunion\b)\s*[:：\-]?\s*([^\n,;।]{2,35})/iu', $text, $m)) {
+            $raw = (string) preg_replace('/\s*(?:পোস্ট|ডাকঘর|থানা|তানা|উপজেলা|জেলা|জীলা|ফোন|মোবাইল|post|thana|upazila|district|01\d|০১[০-৯]).*$/iu', '', trim($m[1]));
+
+            return $this->cleanPart($raw);
         }
 
         return null;
@@ -495,7 +547,7 @@ class RuralAddressParser
             // Stop right before any address/phone label or known district/thana
             $raw = (string) preg_replace('/\s*(?:গ্রাম|গাম|এলাকা|বাসা|থানা|তানা|উপজেলা|জেলা|জীলা|ফোন|মোবাইল|নাম্বার|নম্বর|পোস্ট|ডাকঘর|village|thana|upazila|district|phone|mobile|01\d|০১[০-৯]).*$/iu', '', $raw);
             $clean = $this->cleanPart($raw);
-            if ($clean !== null && mb_strlen($clean) >= 2 && mb_strlen($clean) <= 35 && ! $this->isSyntheticName($clean)) {
+            if ($clean !== null && mb_strlen($clean) >= 2 && mb_strlen($clean) <= 35 && ! $this->isSyntheticName($clean) && ! $this->isLocationToken($clean)) {
                 return $clean;
             }
         }
@@ -504,7 +556,7 @@ class RuralAddressParser
             $raw = trim($m[1]);
             $raw = (string) preg_replace('/\s*(?:গ্রাম|গাম|এলাকা|বাসা|থানা|তানা|উপজেলা|জেলা|জীলা|ফোন|মোবাইল|নাম্বার|নম্বর|01\d|০১[০-৯]).*$/iu', '', $raw);
             $clean = $this->cleanPart($raw);
-            if ($clean !== null && mb_strlen($clean) >= 3 && mb_strlen($clean) <= 35 && ! $this->isSyntheticName($clean)) {
+            if ($clean !== null && mb_strlen($clean) >= 3 && mb_strlen($clean) <= 35 && ! $this->isSyntheticName($clean) && ! $this->isLocationToken($clean)) {
                 return $clean;
             }
         }
@@ -512,12 +564,23 @@ class RuralAddressParser
         if (preg_match('/আমার\s+([^\s,;।\n]{2,20})\s+(?:থানা|তানা|উপজেলা|জেলা|গ্রাম)/iu', $nameWork, $m)) {
             $cand = $this->cleanPart($m[1]);
             $skip = ['নাম', 'বাসা', 'বাড়ি', 'ঠিকানা', 'গ্রাম', 'থানা', 'জেলা', 'ফোন', 'মোবাইল', 'এলাকা'];
-            if ($cand !== null && ! in_array($cand, $skip, true) && ! $this->isSyntheticName($cand)) {
+            if ($cand !== null && ! in_array($cand, $skip, true) && ! $this->isSyntheticName($cand) && ! $this->isLocationToken($cand)) {
                 return $cand;
             }
         }
 
         return null;
+    }
+
+    /** True if the candidate string is actually a District or Thana name (never save as customer name!). */
+    public function isLocationToken(string $candidate): bool
+    {
+        $c = trim($candidate);
+        if ($c === '') {
+            return false;
+        }
+
+        return $this->matchDistrictName($c) !== null || $this->matchKnownThana($c) !== null;
     }
 
     /**
@@ -667,8 +730,12 @@ class RuralAddressParser
             }
         }
 
+        $postOffice = $this->extractPostOffice($text);
+        $union = $this->extractUnion($text);
         $merged = [
             'village' => $village ?? $prev['village'],
+            'post_office' => $postOffice ?? $this->cleanPart($existing['post_office'] ?? null),
+            'union' => $union ?? $this->cleanPart($existing['union'] ?? null),
             'thana' => $thana ?? $prev['thana'],
             'district' => $district ?? $prev['district'],
         ];
@@ -682,10 +749,19 @@ class RuralAddressParser
                 $merged['village'] = $prev['village'];
             }
         }
-        $changed = $merged !== $prev;
+        $prevFull = [
+            'village' => $prev['village'],
+            'post_office' => $this->cleanPart($existing['post_office'] ?? null),
+            'union' => $this->cleanPart($existing['union'] ?? null),
+            'thana' => $prev['thana'],
+            'district' => $prev['district'],
+        ];
+        $changed = $merged !== $prevFull;
 
         return [
             'village' => $merged['village'],
+            'post_office' => $merged['post_office'],
+            'union' => $merged['union'],
             'thana' => $merged['thana'],
             'district' => $merged['district'],
             'changed' => $changed,
@@ -781,6 +857,12 @@ class RuralAddressParser
             $pieces[] = preg_match('/গ্রাম|বাসা|রোড|হোল্ডিং|বাজার|পাড়া|এলাকা|সেক্টর|ব্লক|কলোনি|মার্কেট|house|road|village|bazar/iu', $v)
                 ? $v
                 : 'গ্রাম/এলাকা: '.$v;
+        }
+        if (($po = $this->cleanPart($parts['post_office'] ?? null)) !== null) {
+            $pieces[] = preg_match('/পোস্ট|ডাকঘর|post/iu', $po) ? $po : 'ডাকঘর: '.$po;
+        }
+        if (($un = $this->cleanPart($parts['union'] ?? null)) !== null) {
+            $pieces[] = preg_match('/ইউনিয়ন|ইউনিয়ন|union/iu', $un) ? $un : 'ইউনিয়ন: '.$un;
         }
         if (($t = $this->cleanPart($parts['thana'] ?? null)) !== null) {
             $pieces[] = preg_match('/থানা|উপজেলা|thana|upazila/iu', $t) ? $t : 'থানা: '.$t;

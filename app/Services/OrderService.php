@@ -535,7 +535,7 @@ class OrderService
             $locked->save();
 
             if (in_array($locked->status, ['Processing', 'Ready to Ship'], true)) {
-                $this->ensureReserved($locked);
+                $this->ensureReserved($locked, $actor, "Updated reservation on {$locked->invoice_no}");
             }
 
             $after = [

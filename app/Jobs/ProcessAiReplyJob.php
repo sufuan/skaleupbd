@@ -47,16 +47,9 @@ class ProcessAiReplyJob implements ShouldBeUnique, ShouldQueue
         if (! $conv) {
             return;
         }
-        // Phase 4 B7: When a shop is on `ai_first`, the new RunAiPipelineJob
-        // exclusively owns the turn — bypass legacy ProcessAiReplyJob so zero
-        // double replies can ever happen.
-        if (app(SellerAiSettingsService::class)->isAiFirst((int) $conv->business_id)) {
-            return;
-        }
-        $reply = $brain->processPending($conv);
-        if ($reply) {
-            $graph->dispatch($reply);
-        }
+        // Unified AI v2 Commerce Pipeline: redirect any residual legacy queued job
+        // to RunAiPipelineJob so the legacy brain never executes.
+        \App\Jobs\Ai\RunAiPipelineJob::dispatch($conv->id);
     }
 
     public function failed(\Throwable $e): void

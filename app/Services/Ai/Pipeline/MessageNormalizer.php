@@ -37,6 +37,15 @@ class MessageNormalizer
         'whatsapp.net',
         'lookaside.fbsbx.com',
         'zernio.com',
+        'tiktok.com',
+        'tiktokcdn.com',
+        'tiktokcdn-us.com',
+        'tiktokcdn-eu.com',
+        'tiktokv.com',
+        'byteoversea.com',
+        'ibytedtos.com',
+        'ibyteimg.com',
+        'muscdn.com',
         'cloudfront.net',
         'amazonaws.com',
         'r2.cloudflarestorage.com',
@@ -77,6 +86,7 @@ class MessageNormalizer
         $isPaymentProof = false;
         $imageUnmatched = false;
         $imageDescription = '';
+        $imageVisualResult = null;
         $voiceFailed = false;
         $voiceError = null;
         $addressCandidate = null;
@@ -92,10 +102,15 @@ class MessageNormalizer
         $contextSourceId = $ctxCapture['context_source_id'];
         $postUnmapped = $ctxCapture['post_unmapped'];
 
-        // 2. Normalize textual content.
-        $normText = $original !== '' ? $this->normalizeText($original) : '';
-        if ($normText !== '') {
-            $parts[] = $normText;
+        // 2. Normalize textual content (including RuralAiReplyBrain emoji-only acknowledgement migration).
+        $normText = '';
+        if ($original !== '' && $this->isEmojiOnly($original)) {
+            $parts[] = '[acknowledgement: emoji_only]';
+        } else {
+            $normText = $original !== '' ? $this->normalizeText($original) : '';
+            if ($normText !== '') {
+                $parts[] = $normText;
+            }
         }
 
         // 3. Handle attachments cleanly without ever throwing.
@@ -121,6 +136,17 @@ class MessageNormalizer
                         $msgMeta['transcript_status'] = 'ok';
                         unset($msgMeta['transcript_error']);
                         $message->meta = $msgMeta;
+                    } elseif (($attMeta['media_unavailable_reason'] ?? '') === 'tiktok_api_no_audio_url' || (empty($cachedPath) && trim((string) ($attMeta['url'] ?? '')) === '')) {
+                        // TikTok Business Messaging API does not expose audio bytes/URLs for voice notes (`tiktokMessageType: "other"`).
+                        // Never silently drop: preserve in Inbox with honest status and trigger polite Bengali fallback reply!
+                        $status = 'partial_media_failure';
+                        $error = (string) ($attMeta['media_unavailable_reason'] ?? 'voice_url_missing');
+                        $voiceFailed = true;
+                        $voiceError = $error;
+                        $msgMeta['transcript_status'] = 'unavailable';
+                        $msgMeta['transcript_error'] = $voiceError;
+                        $message->meta = $msgMeta;
+                        $parts[] = '[voice_message_unavailable_on_platform]';
                     } else {
                         $cachedPath = $cachedPath ?: $this->cacheRemoteMedia($biz, $message, (string) ($attMeta['url'] ?? ''), 'ogg');
                         if (! $cachedPath) {
@@ -158,12 +184,24 @@ class MessageNormalizer
                         $imgResult = $this->analyzeImage($biz, $conversation->id, $cachedPath, $original);
                         $matchedProductId = $imgResult['matched_product_id'];
                         $isPaymentProof = $imgResult['is_payment_proof'];
+                        $imageVisualResult = $imgResult['visual_match'] ?? null;
                         $imageDescription = (string) ($imgResult['vision_text'] ?? $imgResult['description'] ?? '');
                         if ($matchedProductId === null && ! $isPaymentProof) {
                             $imageUnmatched = true;
                         }
                         if ($imgResult['description'] !== '') {
                             $parts[] = '[image_description: '.$imgResult['description'].']';
+                        }
+                        if (is_array($imageVisualResult)) {
+                            $vVerdict = (string) ($imageVisualResult['verdict'] ?? '');
+                            $vItem = trim((string) ($imageVisualResult['detected_item_bn'] ?? $imageVisualResult['detected_category'] ?? ''));
+                            if ($vVerdict === 'NOT_FOUND') {
+                                $parts[] = '[vision_catalog_verdict: NOT_FOUND'.($vItem !== '' ? " — customer sent {$vItem}, NOT in this shop catalog; NEVER say it is available" : '').']';
+                            } elseif ($vVerdict === 'UNSURE') {
+                                $parts[] = '[vision_catalog_verdict: SIMILAR_OR_UNSURE'.($vItem !== '' ? " — detected {$vItem}, exact match unconfirmed" : '').']';
+                            } elseif ($vVerdict === 'MATCH' && $matchedProductId !== null) {
+                                $parts[] = "[vision_catalog_verdict: EXACT_MATCH product_id={$matchedProductId}]";
+                            }
                         }
                         if ($isPaymentProof) {
                             $parts[] = '[payment_screenshot_detected]';
@@ -222,6 +260,7 @@ class MessageNormalizer
             'matched_product_id' => $matchedProductId,
             'image_unmatched' => $imageUnmatched,
             'image_description' => $imageDescription,
+            'image_visual_result' => $imageVisualResult,
             'is_payment_proof' => $isPaymentProof,
             'voice_failed' => $voiceFailed,
             'voice_error' => $voiceError,
@@ -361,11 +400,11 @@ class MessageNormalizer
         $res = $this->llm->transcribeAudio(
             new LLMRequest(
                 taskType: 'light',
-                prompt: 'Transcribe this customer voice message verbatim in its spoken language (Bangla, Banglish, or English). Return only the transcript.',
+                prompt: 'Transcribe this Bangladeshi e-commerce customer voice message accurately in Bengali script (বাংলা) if spoken in Bangla/regional Bengali dialect, or English if spoken in English. Pay careful attention to Bangladeshi clothing/shopping words (থ্রিপিস, পাঞ্জাবি, শাড়ি, কুর্তি, সাইজ, কালার, ডিসকাউন্ট, কুরিয়ার, ডেলিভারি চার্জ), numbers, phone numbers, and Bangladesh district/thana/village names. Return ONLY the verbatim transcript with no extra commentary. If the audio is completely silent or unintelligible noise, return an empty string.',
                 businessId: $biz,
                 conversationId: $conversationId,
                 temperature: 0.1,
-                maxOutputTokens: 300,
+                maxOutputTokens: 350,
             ),
             $mime,
             base64_encode($bytes),
@@ -418,13 +457,14 @@ class MessageNormalizer
         };
     }
 
-    /** @return array{matched_product_id: ?int, description: string, vision_text: string, is_payment_proof: bool} */
+    /** @return array{matched_product_id: ?int, description: string, vision_text: string, is_payment_proof: bool, visual_match: ?array<string, mixed>} */
     private function analyzeImage(int $biz, int $conversationId, string $relPath, string $caption): array
     {
         $matchedProductId = null;
         $isPaymentProof = false;
         $description = '';
         $visionText = '';
+        $visualMatch = null;
 
         // 1. Existing zero-cost pHash matcher first.
         try {
@@ -432,55 +472,111 @@ class MessageNormalizer
             if (($hashRes['image_type'] ?? 'product') === 'payment_proof') {
                 $isPaymentProof = true;
             }
-            if (! empty($hashRes['product']) && $hashRes['product'] instanceof Product && in_array($hashRes['level'] ?? 'low', ['high', 'medium'], true)) {
+            if (! empty($hashRes['product']) && $hashRes['product'] instanceof Product && ($hashRes['level'] ?? 'low') === 'high') {
                 $matchedProductId = (int) $hashRes['product']->id;
-                $description = 'Matched product: '.$hashRes['product']->name.' (confidence: '.$hashRes['level'].')';
+                $description = 'Matched product: '.$hashRes['product']->name.' (confidence: high, exact pHash)';
+                $visualMatch = [
+                    'verdict' => 'MATCH',
+                    'image_kind' => 'product',
+                    'category_match' => true,
+                    'detected_category' => 'catalog_exact',
+                    'detected_item_bn' => (string) $hashRes['product']->name,
+                    'confidence' => 0.95,
+                    'color_variant_diff' => false,
+                    'candidate_ids' => [$matchedProductId],
+                    'method' => 'phash_high',
+                ];
             }
         } catch (\Throwable) {
         }
 
-        // 2. Vision description (if budget allows) for product traits & bKash/Nagad payment proof detection.
+        // 2. Category-first Multi-Image Visual Product Matcher (ProductVisualMatchService) — prevents False Availability!
         $budget = $this->usage->checkBudget($biz, $conversationId);
         $file = $this->readPublicMedia($relPath);
-        if ($budget['allowed'] && $file['exists']) {
-            $bytes = $file['bytes'];
-            if ($bytes !== '') {
+        if ($visualMatch === null && ! $isPaymentProof && $budget['allowed'] && $file['exists'] && $file['bytes'] !== '') {
+            try {
                 $mime = $this->detectFileMime($file['abs']) ?: $this->imageMimeFromPath($relPath);
-                $res = $this->llm->describeImage(
-                    new LLMRequest(
-                        taskType: 'vision',
-                        prompt: 'Identify the product in this customer image in 2-6 plain English keywords ONLY (color + material + item, e.g. "White Cotton Panjabi", "Red Silk Saree", "Brown Leather Wallet", "Black Wireless Earbuds", "Cotton T-Shirt"). Do not write filler phrases like "This image shows". If it is a bKash/Nagad/Rocket/bank transfer payment receipt screenshot, reply ONLY "PAYMENT_PROOF".',
-                        businessId: $biz,
-                        conversationId: $conversationId,
-                        temperature: 0.1,
-                        maxOutputTokens: 150,
-                    ),
+                $vm = app(\App\Services\Ai\ProductVisualMatchService::class)->matchCustomerImage(
+                    $biz,
+                    $file['bytes'],
                     $mime,
-                    base64_encode($bytes),
+                    $conversationId,
                 );
-                $this->usage->recordCall($biz, [
-                    'conversation_id' => $conversationId,
-                    'task_type' => 'vision',
-                    'provider' => $res->provider,
-                    'model' => $res->model,
-                    'fallback_used' => $res->fallbackUsed,
-                    'status' => $res->ok ? 'ok' : 'failed',
-                    'error_reason' => $res->errorReason,
-                    'input_tokens' => $res->inputTokens,
-                    'output_tokens' => $res->outputTokens,
-                    'vision_calls' => 1,
-                    'latency_ms' => $res->latencyMs,
-                    'cost_usd' => $res->costUsd,
-                    'cost_bdt' => $res->costBdt,
-                ]);
-
-                if ($res->ok && trim($res->text) !== '') {
-                    $visionText = trim($res->text);
-                    if (str_contains(strtoupper($visionText), 'PAYMENT_PROOF') || $this->looksLikePaymentProofText($visionText)) {
+                $verdict = (string) ($vm['verdict'] ?? 'VISION_FAILED');
+                if ($verdict !== 'VISION_FAILED') {
+                    $candIds = array_values(array_map(fn ($p) => (int) $p->id, (array) ($vm['candidates'] ?? [])));
+                    $visualMatch = [
+                        'verdict' => $verdict,
+                        'image_kind' => (string) ($vm['image_kind'] ?? 'product'),
+                        'category_match' => (bool) ($vm['category_match'] ?? false),
+                        'detected_category' => (string) ($vm['detected_category'] ?? ''),
+                        'detected_item_bn' => (string) ($vm['detected_item_bn'] ?? ''),
+                        'confidence' => (float) ($vm['confidence'] ?? 0.0),
+                        'color_variant_diff' => (bool) ($vm['color_variant_diff'] ?? false),
+                        'candidate_ids' => $candIds,
+                        'reason' => (string) ($vm['reason'] ?? ''),
+                        'method' => (string) ($vm['method'] ?? 'vision_multi'),
+                    ];
+                    if ($verdict === 'PAYMENT_PROOF') {
                         $isPaymentProof = true;
+                        $visionText = 'PAYMENT_PROOF';
+                        $description = 'PAYMENT_PROOF';
+                    } elseif ($verdict === 'MATCH' && ! empty($vm['product']) && $vm['product'] instanceof Product) {
+                        $matchedProductId = (int) $vm['product']->id;
+                        $visionText = trim((string) ($vm['detected_item_bn'] ?: $vm['product']->name));
+                        $description = 'Verified catalog match: '.$vm['product']->name.' (confidence: '.round((float) $vm['confidence'], 2).')';
+                    } else {
+                        $matchedProductId = null;
+                        $visionText = trim((string) ($vm['detected_item_bn'] ?: $vm['detected_category'] ?: ''));
+                        $description = trim(($visionText !== '' ? $visionText.' — ' : '').($verdict === 'NOT_FOUND' ? 'NOT in seller catalog' : $verdict));
                     }
-                    $description = trim($description !== '' ? "{$description}; {$visionText}" : $visionText);
                 }
+            } catch (\Throwable $e) {
+                Log::warning('ProductVisualMatchService failed safely in MessageNormalizer', [
+                    'business_id' => $biz,
+                    'error_class' => get_class($e),
+                ]);
+            }
+        }
+
+        // 3. Fallback vision description ONLY if ProductVisualMatchService was unavailable.
+        if ($visualMatch === null && ! $isPaymentProof && $budget['allowed'] && $file['exists'] && $file['bytes'] !== '') {
+            $bytes = $file['bytes'];
+            $mime = $this->detectFileMime($file['abs']) ?: $this->imageMimeFromPath($relPath);
+            $res = $this->llm->describeImage(
+                new LLMRequest(
+                    taskType: 'vision',
+                    prompt: 'Identify the product in this customer image in 2-6 plain English keywords ONLY (color + material + item, e.g. "White Cotton Panjabi", "Red Silk Saree", "Men Trouser Pants"). Do not write filler phrases. If it is a bKash/Nagad/Rocket/bank transfer payment receipt screenshot, reply ONLY "PAYMENT_PROOF".',
+                    businessId: $biz,
+                    conversationId: $conversationId,
+                    temperature: 0.1,
+                    maxOutputTokens: 150,
+                ),
+                $mime,
+                base64_encode($bytes),
+            );
+            $this->usage->recordCall($biz, [
+                'conversation_id' => $conversationId,
+                'task_type' => 'vision',
+                'provider' => $res->provider,
+                'model' => $res->model,
+                'fallback_used' => $res->fallbackUsed,
+                'status' => $res->ok ? 'ok' : 'failed',
+                'error_reason' => $res->errorReason,
+                'input_tokens' => $res->inputTokens,
+                'output_tokens' => $res->outputTokens,
+                'vision_calls' => 1,
+                'latency_ms' => $res->latencyMs,
+                'cost_usd' => $res->costUsd,
+                'cost_bdt' => $res->costBdt,
+            ]);
+
+            if ($res->ok && trim($res->text) !== '') {
+                $visionText = trim($res->text);
+                if (str_contains(strtoupper($visionText), 'PAYMENT_PROOF') || $this->looksLikePaymentProofText($visionText)) {
+                    $isPaymentProof = true;
+                }
+                $description = trim($description !== '' ? "{$description}; {$visionText}" : $visionText);
             }
         }
 
@@ -489,6 +585,7 @@ class MessageNormalizer
             'description' => $description,
             'vision_text' => $visionText,
             'is_payment_proof' => $isPaymentProof,
+            'visual_match' => $visualMatch,
         ];
     }
 
@@ -574,6 +671,118 @@ class MessageNormalizer
         return false;
     }
 
+    /**
+     * Unified Ad / Post / Link Referral Capture (Step 9) — single authoritative path shared by
+     * Meta Messenger/IG, WhatsApp Cloud, and TikTok/Zernio `referral.received` webhooks.
+     * Enriches verified campaign metadata from `ad_campaigns` when present, NEVER fabricates fields,
+     * and resolves advertised product_id via ref=product:ID, products.post_ids, or prior mappings.
+     *
+     * @param  array<string, mixed>  $referral
+     * @return array{context_source_id: ?int, product_id: ?int, post_unmapped: ?array{post_id: string, source_type: string}}
+     */
+    public function captureReferralContext(int $biz, Conversation $conversation, array $referral): array
+    {
+        if (! SchemaGuard::hasTable('context_sources') || $referral === []) {
+            return ['context_source_id' => null, 'product_id' => null, 'post_unmapped' => null];
+        }
+
+        $adId = trim((string) ($referral['ad_id'] ?? ($referral['source_id'] ?? '')));
+        $postId = trim((string) ($referral['ads_context_data']['post_id'] ?? $referral['post_id'] ?? ''));
+        $ref = trim((string) ($referral['ref'] ?? ''));
+        $campaignId = trim((string) ($referral['campaign_id'] ?? ($referral['ads_context_data']['campaign_id'] ?? '')));
+        $creativeId = trim((string) ($referral['creative_id'] ?? ($referral['ads_context_data']['creative_id'] ?? '')));
+        $sourceTypeRaw = strtolower(trim((string) ($referral['source_type'] ?? '')));
+
+        $sourceType = $postId !== '' ? 'post' : (($adId !== '' || $campaignId !== '' || $sourceTypeRaw === 'ad') ? 'ad' : 'ref_link');
+        $externalRef = $postId !== '' ? $postId : ($adId !== '' ? $adId : ($campaignId !== '' ? $campaignId : ($ref !== '' ? $ref : null)));
+
+        // Lookup verified synced AdCampaign name if campaign_id exists in local ad_campaigns table
+        $verifiedCampaignName = null;
+        if ($campaignId !== '' && SchemaGuard::hasTable('ad_campaigns')) {
+            $verifiedCampaignName = \App\Models\AdCampaign::where('business_id', $biz)
+                ->where('external_id', $campaignId)
+                ->value('name');
+        }
+
+        $meta = array_filter([
+            'ref' => $ref ?: null,
+            'source' => $referral['source'] ?? ($referral['source_type'] ?? null),
+            'source_url' => $referral['source_url'] ?? null,
+            'ad_id' => $adId ?: null,
+            'campaign_id' => $campaignId ?: null,
+            'campaign_name' => $verifiedCampaignName ?: null,
+            'creative_id' => $creativeId ?: null,
+            'ad_title' => $referral['ads_context_data']['ad_title'] ?? ($referral['headline'] ?? ($referral['ad_name'] ?? null)),
+            'ad_body' => $referral['body'] ?? null,
+            'post_id' => $postId ?: null,
+        ]);
+
+        $productId = null;
+        if ($ref !== '' && preg_match('/product[:=](\d+)/', $ref, $m)) {
+            $found = Product::where('business_id', $biz)->find((int) $m[1]);
+            $productId = $found?->id;
+        }
+
+        // Resolve product_id from products.post_ids (works for post_id and ad_id mappings)
+        if ($productId === null && $externalRef !== null && SchemaGuard::hasColumn('products', 'post_ids')) {
+            $candidates = Product::where('business_id', $biz)
+                ->whereNotNull('post_ids')
+                ->get(['id', 'post_ids']);
+            foreach ($candidates as $prod) {
+                $ids = array_map('strval', (array) ($prod->post_ids ?? []));
+                if (in_array($externalRef, $ids, true) || ($adId !== '' && in_array($adId, $ids, true))) {
+                    $productId = (int) $prod->id;
+                    break;
+                }
+            }
+        }
+
+        // Fallback: resolve product_id from an existing shop-level context_sources mapping
+        if ($productId === null && $externalRef !== null) {
+            $mapped = ContextSource::forBusiness($biz)
+                ->where('external_ref', $externalRef)
+                ->whereNotNull('product_id')
+                ->latest('id')
+                ->value('product_id');
+            if ($mapped) {
+                $productId = (int) $mapped;
+            }
+        }
+
+        $postUnmapped = null;
+        if ($productId === null && $externalRef !== null && in_array($sourceType, ['post', 'ad', 'story'], true)) {
+            $meta['unmapped'] = true;
+            $postUnmapped = [
+                'post_id' => substr($externalRef, 0, 191),
+                'source_type' => $sourceType,
+            ];
+        }
+
+        $row = ContextSource::create([
+            'business_id' => $biz,
+            'conversation_id' => $conversation->id,
+            'source_type' => $sourceType,
+            'external_ref' => $externalRef !== null ? substr($externalRef, 0, 191) : null,
+            'product_id' => $productId,
+            'meta_json' => $meta !== [] ? $meta : null,
+            'captured_at' => now(),
+        ]);
+
+        return ['context_source_id' => $row->id, 'product_id' => $productId, 'post_unmapped' => $postUnmapped];
+    }
+
+    /** True when the message contains only emojis / punctuation / whitespace (migrated from RuralAiReplyBrain). */
+    private function isEmojiOnly(string $text): bool
+    {
+        $t = trim($text);
+        if ($t === '') {
+            return false;
+        }
+        $withoutText = (string) preg_replace('/[\p{L}\p{N}]/u', '', $t);
+
+        return $withoutText === $t && mb_strlen($t, 'UTF-8') <= 24;
+    }
+
     /** @return array{context_source_id: ?int, post_unmapped: ?array{post_id: string, source_type: string}} */
     private function captureContextSources(int $biz, Conversation $conversation, ChatMessage $message, array $attMeta, array $msgMeta): array
     {
@@ -582,31 +791,19 @@ class MessageNormalizer
         }
 
         $referral = is_array($msgMeta['referral'] ?? null) ? $msgMeta['referral'] : null;
-        $type = $message->attachment_type ? strtolower((string) $message->attachment_type) : null;
+        if ($referral !== null) {
+            $res = $this->captureReferralContext($biz, $conversation, $referral);
 
+            return ['context_source_id' => $res['context_source_id'], 'post_unmapped' => $res['post_unmapped']];
+        }
+
+        $type = $message->attachment_type ? strtolower((string) $message->attachment_type) : null;
         $sourceType = null;
         $externalRef = null;
         $productId = null;
         $meta = [];
 
-        if ($referral !== null) {
-            $adId = trim((string) ($referral['ad_id'] ?? ''));
-            $postId = trim((string) ($referral['ads_context_data']['post_id'] ?? $referral['post_id'] ?? ''));
-            $ref = trim((string) ($referral['ref'] ?? ''));
-            $sourceType = $postId !== '' ? 'post' : ($adId !== '' ? 'ad' : 'ref_link');
-            $externalRef = $postId !== '' ? $postId : ($adId !== '' ? $adId : ($ref !== '' ? $ref : null));
-            $meta = array_filter([
-                'ref' => $ref ?: null,
-                'source' => $referral['source'] ?? null,
-                'ad_id' => $adId ?: null,
-                'ad_title' => $referral['ads_context_data']['ad_title'] ?? null,
-                'post_id' => $postId ?: null,
-            ]);
-            if ($ref !== '' && preg_match('/product[:=](\d+)/', $ref, $m)) {
-                $found = Product::where('business_id', $biz)->find((int) $m[1]);
-                $productId = $found?->id;
-            }
-        } elseif (in_array($type, ['share', 'story_reply', 'story_mention', 'post'], true)) {
+        if (in_array($type, ['share', 'story_reply', 'story_mention', 'post'], true)) {
             $sourceType = str_starts_with((string) $type, 'story') ? 'story' : 'post';
             $rawUrl = trim((string) ($attMeta['url'] ?? ''));
             $parsedPostId = trim((string) ($attMeta['post_id'] ?? '')) ?: $this->extractPostIdFromUrl($rawUrl);

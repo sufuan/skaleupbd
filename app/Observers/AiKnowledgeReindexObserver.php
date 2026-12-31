@@ -40,9 +40,6 @@ class AiKnowledgeReindexObserver
             if ($bizId <= 0) {
                 return;
             }
-            if (app(SellerAiSettingsService::class)->isLegacy($bizId)) {
-                return;
-            }
 
             $type = match (true) {
                 $model instanceof Product => 'product',

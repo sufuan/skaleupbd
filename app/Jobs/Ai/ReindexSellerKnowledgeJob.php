@@ -64,6 +64,7 @@ class ReindexSellerKnowledgeJob implements ShouldBeUnique, ShouldQueue
             'rule' => ($m = AiRule::where('business_id', $this->businessId)->find($this->sourceId))
                 ? $indexer->indexRule($m, $this->withEmbeddings)
                 : $indexer->deleteSourceChunks($this->businessId, 'rule', $this->sourceId),
+            'training' => $indexer->indexTraining($this->businessId, $this->withEmbeddings),
             default => null,
         };
     }

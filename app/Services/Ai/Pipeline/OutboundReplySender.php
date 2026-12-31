@@ -60,7 +60,20 @@ class OutboundReplySender
                 'final_action' => $isHandoffReply ? 'handoff' : 'ignored',
                 'sent' => false,
                 'message_id' => null,
-                'error' => null,
+                'error' => 'blank_reply_blocked',
+                'window_blocked' => false,
+            ];
+        }
+
+        // Last-line zero-price safety guard: Full Auto or Brain Rule can NEVER bypass this!
+        if (app(ReplyValidator::class)->containsZeroPrice($trimmed)) {
+            $this->handoffs->openOrTouch($conversation, 'zero_price_blocked', 'high', null, 'Blocked outbound zero-price reply by Final Safety Validator.');
+
+            return [
+                'final_action' => 'ignored',
+                'sent' => false,
+                'message_id' => null,
+                'error' => 'zero_price_reply_blocked',
                 'window_blocked' => false,
             ];
         }
@@ -105,6 +118,11 @@ class OutboundReplySender
                 'error' => 'ai_mode_off',
                 'window_blocked' => false,
             ];
+        }
+
+        // Enforced Brain Rule with action='draft' MUST stay draft even if conversation override is auto/full_auto.
+        if (! empty($meta['force_draft'])) {
+            $aiMode = 'draft';
         }
 
         // Strict `auto` (safe replies only) vs `full_auto` (includes price bargaining):
@@ -176,6 +194,25 @@ class OutboundReplySender
             ];
         }
 
+        // Short-window identical-body dedupe guard (covers BOTH sent and draft so queue retries never double-reply!).
+        $recentDup = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conversation->id)
+            ->where('direction', 'out')
+            ->where('sender', 'ai')
+            ->whereIn('status', ['sent', 'draft'])
+            ->where('created_at', '>=', now()->subSeconds(30))
+            ->latest('id')
+            ->first(['id', 'body']);
+        if ($recentDup && trim((string) $recentDup->body) === $trimmed) {
+            return [
+                'final_action' => 'ignored',
+                'sent' => false,
+                'message_id' => (int) $recentDup->id,
+                'error' => 'duplicate_reply_suppressed',
+                'window_blocked' => false,
+            ];
+        }
+
         // 3. Seller `draft` mode: save as draft for seller approval, never auto-send.
         if ($aiMode === 'draft') {
             $draftMsg = $this->persistMessage($biz, $conversation, $trimmed, 'draft', array_merge($meta, [
@@ -199,25 +236,6 @@ class OutboundReplySender
         }
 
         // 4. Live send (`auto` or `full_auto`).
-        // Short-window identical-body dedupe guard: never send the exact same text twice within 30 seconds.
-        $recentDup = ChatMessage::where('business_id', $biz)
-            ->where('conversation_id', $conversation->id)
-            ->where('direction', 'out')
-            ->where('sender', 'ai')
-            ->where('status', 'sent')
-            ->where('created_at', '>=', now()->subSeconds(30))
-            ->latest('id')
-            ->first(['id', 'body']);
-        if ($recentDup && trim((string) $recentDup->body) === $trimmed) {
-            return [
-                'final_action' => 'ignored',
-                'sent' => false,
-                'message_id' => (int) $recentDup->id,
-                'error' => 'duplicate_reply_suppressed',
-                'window_blocked' => false,
-            ];
-        }
-
         // Route direct WhatsApp Cloud API conversations through WhatsAppSender;
         // Messenger & Instagram continue through MetaGraphService / ZernioService untouched.
         $msg = $this->persistMessage($biz, $conversation, $trimmed, 'sent', array_merge($meta, [
@@ -357,6 +375,9 @@ class OutboundReplySender
     /** @param array<string, mixed> $meta */
     private function persistMessage(int $biz, Conversation $conv, string $body, string $status, array $meta): ChatMessage
     {
+        $prodImg = is_array($meta['product_image_attachment'] ?? null) ? $meta['product_image_attachment'] : null;
+        unset($meta['product_image_attachment']);
+
         $attrs = [
             'business_id' => $biz,
             'conversation_id' => $conv->id,
@@ -366,8 +387,16 @@ class OutboundReplySender
             'status' => $status,
             'meta' => array_filter($meta, fn ($v) => $v !== null),
         ];
+        if ($prodImg !== null) {
+            $attrs['attachment_type'] = (string) ($prodImg['type'] ?? 'image');
+            $attrs['attachment_path'] = $prodImg['path'] ?? null;
+            $attrs['attachment_meta'] = (array) ($prodImg['meta'] ?? []);
+        }
         if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
             $attrs['delivery_status'] = $status === 'sent' ? 'pending' : null;
+        }
+        if (! empty($meta['ai_rule_id']) && SchemaGuard::hasColumn('chat_messages', 'ai_rule_id')) {
+            $attrs['ai_rule_id'] = (int) $meta['ai_rule_id'];
         }
 
         return ChatMessage::create($attrs);

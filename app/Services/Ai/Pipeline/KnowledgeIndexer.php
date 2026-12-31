@@ -81,7 +81,27 @@ class KnowledgeIndexer
                 }
             });
 
+        $rTraining = $this->indexTraining($businessId, $withEmbeddings);
+        $this->mergeStats($stats, $rTraining);
+
         return $stats;
+    }
+
+    /**
+     * Index seller AI Training & Shop Rules (`ai.{biz}.training`) into knowledge_chunks.
+     *
+     * @return array{chunks_written: int, chunks_unchanged: int, embeddings_computed: int, embeddings_failed: int}
+     */
+    public function indexTraining(int $businessId, bool $withEmbeddings = true): array
+    {
+        $block = trim(app(BrainRuleEngine::class)->formatTrainingPromptBlock($businessId));
+        if ($block === '') {
+            $this->deleteSourceChunks($businessId, 'training', $businessId);
+
+            return ['chunks_written' => 0, 'chunks_unchanged' => 0, 'embeddings_computed' => 0, 'embeddings_failed' => 0];
+        }
+
+        return $this->syncSourceChunks($businessId, 'training', $businessId, 'Shop Rules & AI Training', $block, $withEmbeddings);
     }
 
     /** @return array{chunks_written: int, chunks_unchanged: int, embeddings_computed: int, embeddings_failed: int} */

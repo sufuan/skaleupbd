@@ -9,7 +9,6 @@ use App\Models\Customer;
 use App\Models\SellerSetting;
 use App\Services\Ai\SchemaGuard;
 use App\Services\PhoneNormalizer;
-use App\Services\RuleBrainService;
 use App\Services\SettingsService;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
@@ -41,11 +40,32 @@ class PolicyEngine
     {
         $biz = (int) $conv->business_id;
 
-        // 1. Platform-wide or shop-scoped panic switch
+        // 0. Seller/Staff message protection & blank message protection (Step 7)
+        $hasCustomerMsg = false;
+        $hasNonBlankContent = false;
+        foreach ($burst as $msg) {
+            if ((string) $msg->direction === 'in' && (string) $msg->sender === 'customer') {
+                $hasCustomerMsg = true;
+            }
+            if (trim((string) $msg->body) !== '' || ! empty($msg->attachment_type)) {
+                $hasNonBlankContent = true;
+            }
+        }
+        if (! $hasCustomerMsg) {
+            return ['action' => 'skip', 'reason' => 'non_customer_message'];
+        }
+        if (! $hasNonBlankContent) {
+            return ['action' => 'skip', 'reason' => 'blank_message'];
+        }
+
+        // 1. Platform-wide or shop-scoped panic switch (distinguished clearly for observability)
         $globalAutonomy = (array) $this->settings->get('ai.autonomy', []);
-        $shopAutonomy = $biz > 0 ? (array) $this->settings->get("ai.{$biz}.autonomy", []) : [];
-        if (! empty($globalAutonomy['panic']) || ! empty($shopAutonomy['panic'])) {
+        if (! empty($globalAutonomy['panic'])) {
             return ['action' => 'skip', 'reason' => 'platform_panic_enabled'];
+        }
+        $shopAutonomy = $biz > 0 ? (array) $this->settings->get("ai.{$biz}.autonomy", []) : [];
+        if (! empty($shopAutonomy['panic'])) {
+            return ['action' => 'skip', 'reason' => 'shop_panic_enabled'];
         }
 
         // 2. Effective seller ai_mode (keeps legacy names: off | draft | auto | full_auto)
@@ -69,8 +89,11 @@ class PolicyEngine
             }
         }
 
-        // 5. Recent human/seller reply inside the conversation
-        $recentHumanMins = max(1, (int) config('ai_retrieval.debounce.recent_human_reply_minutes', 10));
+        // 5. Recent human/seller reply inside the conversation (unified pause window from ai_commerce)
+        $recentHumanMins = max(
+            1,
+            (int) config('ai_commerce.human_takeover.pause_minutes', config('ai_retrieval.debounce.recent_human_reply_minutes', 30))
+        );
         $recentHumanReply = ChatMessage::where('business_id', $biz)
             ->where('conversation_id', $conv->id)
             ->where('direction', 'out')
@@ -101,8 +124,17 @@ class PolicyEngine
             return ['action' => 'opt_out', 'reason' => 'customer_opted_out', 'opt_out_triggered' => true];
         }
 
-        // 8. Spam or profanity abuse -> ONLY allowed silence (logged in ai_runs)
+        // 8. Spam or profanity abuse -> ONLY allowed silence (logged in ai_runs; preserves RuralAiReplyBrain silent abuse flag!)
+        $convState = (array) ($conv->state_data ?? []);
+        if (! empty($convState['abuse_flagged']) && $conv->needs_human) {
+            return ['action' => 'silence', 'reason' => 'spam_or_abuse'];
+        }
         if ($this->isSpamOrAbuse($joinedLower)) {
+            $convState['abuse_flagged'] = true;
+            $conv->state_data = $convState;
+            $conv->needs_human = true;
+            $conv->save();
+
             return ['action' => 'silence', 'reason' => 'spam_or_abuse'];
         }
 
@@ -198,10 +230,12 @@ class PolicyEngine
             || ! empty($understanding['customer_changed_mind'])
             || (bool) preg_match('/\b(notun\s+order|alada\s+order|new\s+order|separate\s+order|final\s+list|sob\s+miliye|dam\s+koto|total\s+koto|add\s+koren|bad\s+den|ta\s+bad|item\s+onujayi|thikana\s+change|address\s+change|phone\s+change|phone\s+o\s+change|delivery\s+time|update\s+kore|check\s+koren)\b|নতুন\s*অর্ডার|আলাদা\s*অর্ডার|সব\s*মিলিয়ে|দাম\s*কত|টোটাল|ঠিকানা\s*পরিবর্তন|ঠিকানা\s*চেঞ্জ/iu', $rawCustomerText);
 
-        if (in_array('modify_order', $intents, true) && ! $isCartOrNewOrderTurn) {
+        $hasModifiablePreCourierOrder = $this->hasModifiablePreCourierOrderOrDraft($biz, $conv);
+
+        if (in_array('modify_order', $intents, true) && ! $isCartOrNewOrderTurn && ! $hasModifiablePreCourierOrder) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'modify_order', 'priority' => 'high']);
         }
-        if (in_array('cancel_order', $intents, true) && empty($understanding['customer_changed_mind'])) {
+        if (in_array('cancel_order', $intents, true) && empty($understanding['customer_changed_mind']) && ! $hasModifiablePreCourierOrder) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'cancel_order', 'priority' => 'high']);
         }
         $hasDefectOrScamCue = (bool) preg_match(
@@ -375,7 +409,10 @@ class PolicyEngine
                 return false;
             }
         }
-        foreach (array_merge((array) (RuleBrainService::INTENTS['spam'] ?? []), (array) (RuleBrainService::INTENTS['abuse'] ?? [])) as $kw) {
+        foreach (array_merge(
+            (array) config('ai_banglish_lexicon.spam_keywords', []),
+            (array) config('ai_banglish_lexicon.abuse_keywords', [])
+        ) as $kw) {
             $k = mb_strtolower(trim((string) $kw), 'UTF-8');
             if ($k !== '' && str_contains($lowerText, $k)) {
                 return true;
@@ -409,7 +446,7 @@ class PolicyEngine
     private function isBulkOrderText(string $text): bool
     {
         $lower = mb_strtolower($text, 'UTF-8');
-        foreach ((array) (RuleBrainService::INTENTS['wholesale'] ?? []) as $kw) {
+        foreach ((array) config('ai_banglish_lexicon.wholesale_keywords', []) as $kw) {
             $k = mb_strtolower(trim((string) $kw), 'UTF-8');
             if ($k !== '' && str_contains($lower, $k)) {
                 return true;
@@ -449,5 +486,34 @@ class PolicyEngine
         }
 
         return true;
+    }
+
+    /** True when the conversation has an open order draft OR a pre-courier order that can be safely modified/cancelled via OrderService. */
+    private function hasModifiablePreCourierOrderOrDraft(int $businessId, Conversation $conv): bool
+    {
+        $state = (array) ($conv->state_data ?? []);
+        if (! empty($state['ai_order_draft'])) {
+            return true;
+        }
+        $lastOrderId = (int) ($state['ai_last_order']['order_id'] ?? 0);
+        if ($lastOrderId > 0) {
+            $ord = \App\Models\Order::where('business_id', $businessId)->find($lastOrderId);
+            if ($ord && \App\Services\OrderService::isModifiableBeforeCourier($ord)) {
+                return true;
+            }
+        }
+        $phone = PhoneNormalizer::normalize((string) ($conv->customer_phone ?? ''));
+        if ($phone !== '') {
+            $ord = \App\Models\Order::where('business_id', $businessId)
+                ->where('customer_phone', $phone)
+                ->whereNotIn('status', ['Cancelled', 'Returned', 'Delivered'])
+                ->latest('id')
+                ->first();
+            if ($ord && \App\Services\OrderService::isModifiableBeforeCourier($ord)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

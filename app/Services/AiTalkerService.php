@@ -1270,7 +1270,7 @@ class AiTalkerService
             $lim = $limitsByBiz->get($b->id);
             $ch = $channelsByBiz->get($b->id);
             $ss = $sellerSettingsByBiz->get($b->id);
-            $rawMode = $ss && $ss->ai_pipeline_mode ? (string) $ss->ai_pipeline_mode : 'legacy';
+            $rawMode = \App\Models\SellerSetting::PIPELINE_AI_FIRST;
             $mRow = $meterMonthByBiz[$b->id] ?? ['runs' => 0, 'cost_bdt' => 0.0, 'cost_usd' => 0.0];
             $runRow = $aiRunsByBiz->get($b->id);
 
@@ -1280,7 +1280,7 @@ class AiTalkerService
                 'status' => (string) $b->status,
                 'ai_enabled' => $lim ? (bool) $lim->ai_enabled : true,
                 'pipeline_mode' => $rawMode,
-                'effective_pipeline_mode' => $forceLegacyAll ? 'legacy' : $rawMode,
+                'effective_pipeline_mode' => $rawMode,
                 'shadow_generate_replies' => $ss && $hasShadowGenCol ? (bool) ($ss->shadow_generate_replies ?? true) : true,
                 'daily_llm_cap' => $ss && $hasDailyCapCol ? (int) ($ss->daily_llm_cap ?? 0) : 0,
                 'meter_today_runs' => (int) ($meterTodayByBiz[$b->id] ?? 0),

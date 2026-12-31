@@ -33,7 +33,7 @@ class UpdateOrderDetailsTool implements AiTool
 
     public function description(): string
     {
-        return 'Update delivery address, phone number, or delivery time/note on an existing unshipped (Pending/Processing) order without creating a new order.';
+        return 'Update delivery address, phone number, quantity, variant, delivery note, OR cancel an existing unshipped (pre-courier) order without creating a duplicate order.';
     }
 
     public function validateArgs(array $args): array
@@ -57,6 +57,15 @@ class UpdateOrderDetailsTool implements AiTool
         $newAddress = trim((string) ($args['customer_address'] ?? $args['address'] ?? $args['new_address'] ?? ''));
         $rawPhone = trim((string) ($args['customer_phone'] ?? $args['phone'] ?? $args['new_phone'] ?? ''));
         $deliveryNote = trim((string) ($args['delivery_note'] ?? $args['delivery_time'] ?? $args['note'] ?? ''));
+        $newQty = isset($args['quantity']) && is_numeric($args['quantity']) && (int) $args['quantity'] >= 1 && (int) $args['quantity'] <= 50
+            ? (int) $args['quantity']
+            : (isset($args['qty']) && is_numeric($args['qty']) && (int) $args['qty'] >= 1 && (int) $args['qty'] <= 50 ? (int) $args['qty'] : null);
+        $newVariant = trim((string) ($args['variant_name'] ?? $args['variant'] ?? ''));
+        $wantsCancel = (bool) ($args['cancel'] ?? false) || strtolower(trim((string) ($args['action'] ?? ''))) === 'cancel';
+        $cancelReason = trim((string) ($args['reason'] ?? 'Customer requested cancellation via AI Chat'));
+        $newScheduleDate = trim((string) ($args['requested_dispatch_date'] ?? $args['notify_date'] ?? $args['scheduled_dispatch_date'] ?? $args['requested_delivery_date'] ?? ''));
+        $convertToRegular = (bool) ($args['convert_to_regular'] ?? false);
+        $stateMachine = app(\App\Services\Ai\ConversationStateMachine::class);
 
         $newPhone = '';
         if ($rawPhone !== '') {
@@ -76,6 +85,73 @@ class UpdateOrderDetailsTool implements AiTool
         $lastOrderId = (int) ($state['ai_last_order']['order_id'] ?? 0);
 
         $order = $this->findCustomerOrder($businessId, $invoiceNo, $verifiedPhone, $lastOrderId);
+
+        // Pre-courier order cancellation (or unconfirmed draft cancellation)
+        if ($wantsCancel) {
+            if (! $order) {
+                if (! empty($state['ai_order_draft'])) {
+                    unset($state['ai_order_draft']);
+                    $conv->state_data = $state;
+                    $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::CANCELLED, true);
+
+                    return [
+                        'status' => 'draft_cancelled',
+                        'message' => 'Unconfirmed order draft cancelled cleanly.',
+                    ];
+                }
+
+                return [
+                    'status' => 'order_not_found',
+                    'invoice_no' => $invoiceNo !== '' ? $invoiceNo : null,
+                ];
+            }
+
+            if ($order->status === 'Cancelled') {
+                return [
+                    'status' => 'order_cancelled',
+                    'already_cancelled' => true,
+                    'order_id' => (int) $order->id,
+                    'invoice_no' => (string) $order->invoice_no,
+                    'order_status' => 'Cancelled',
+                ];
+            }
+
+            if (! $this->orders->isModifiableBeforeCourier($order)) {
+                return [
+                    'status' => 'already_shipped',
+                    'order_id' => (int) $order->id,
+                    'invoice_no' => (string) $order->invoice_no,
+                    'order_status' => (string) $order->status,
+                    'tracking_id' => $order->consignment_id ?: $order->tracking_id,
+                ];
+            }
+
+            try {
+                $cancelled = $this->orders->cancelOrder($order, null, $cancelReason, 'ai');
+            } catch (ValidationException $e) {
+                return [
+                    'status' => 'already_shipped',
+                    'order_id' => (int) $order->id,
+                    'invoice_no' => (string) $order->invoice_no,
+                    'error' => implode('; ', array_merge(...array_values($e->errors()))),
+                ];
+            }
+
+            unset($state['ai_order_draft'], $state['ai_order_hold']);
+            $conv->state_data = $state;
+            $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::CANCELLED, true);
+
+            return [
+                'status' => 'order_cancelled',
+                'already_cancelled' => false,
+                'order_id' => (int) $cancelled->id,
+                'invoice_no' => (string) $cancelled->invoice_no,
+                'order_status' => (string) $cancelled->status,
+                'grand_total' => (float) $cancelled->grand_total,
+                'reason' => (string) $cancelled->cancellation_reason,
+            ];
+        }
+
         if (! $order) {
             return [
                 'status' => 'order_not_found',
@@ -93,7 +169,7 @@ class UpdateOrderDetailsTool implements AiTool
             ];
         }
 
-        if ($newAddress === '' && $newPhone === '' && $deliveryNote === '') {
+        if ($newAddress === '' && $newPhone === '' && $deliveryNote === '' && $newQty === null && $newVariant === '' && $newScheduleDate === '' && ! $convertToRegular) {
             return [
                 'status' => 'need_details',
                 'order_id' => (int) $order->id,
@@ -101,9 +177,35 @@ class UpdateOrderDetailsTool implements AiTool
                 'current_address' => (string) $order->customer_address,
                 'current_phone' => (string) $order->customer_phone,
                 'current_delivery_note' => $order->delivery_note,
+                'is_preorder' => (bool) $order->is_preorder,
+                'scheduled_dispatch_date' => $order->notify_date ? (string) $order->notify_date->toDateString() : null,
                 'delivery_charge' => (float) $order->delivery_charge,
                 'grand_total' => (float) $order->grand_total,
             ];
+        }
+
+        // Section 24.11 & 24.12: Validate new scheduled dispatch date (reject past date!)
+        $validatedScheduleIso = null;
+        if ($newScheduleDate !== '') {
+            try {
+                $dt = \Carbon\Carbon::parse($newScheduleDate, 'Asia/Dhaka')->startOfDay();
+                if ($dt->lt(\Carbon\Carbon::now('Asia/Dhaka')->startOfDay())) {
+                    return [
+                        'status' => 'invalid_schedule_date',
+                        'order_id' => (int) $order->id,
+                        'invoice_no' => (string) $order->invoice_no,
+                        'error' => "Requested date {$newScheduleDate} is in the past. Please ask for a valid future date.",
+                    ];
+                }
+                $validatedScheduleIso = $dt->toDateString();
+            } catch (\Throwable) {
+                return [
+                    'status' => 'invalid_schedule_date',
+                    'order_id' => (int) $order->id,
+                    'invoice_no' => (string) $order->invoice_no,
+                    'error' => "Could not parse requested date: {$newScheduleDate}",
+                ];
+            }
         }
 
         $oldDelivery = (float) $order->delivery_charge;
@@ -112,12 +214,48 @@ class UpdateOrderDetailsTool implements AiTool
             : $oldDelivery;
 
         try {
-            $updated = $this->orders->updateUnshippedOrderDetails($order, [
-                'customer_address' => $newAddress !== '' ? $newAddress : null,
-                'customer_phone' => $newPhone !== '' ? $newPhone : null,
-                'delivery_note' => $deliveryNote !== '' ? $deliveryNote : null,
-                'delivery_charge' => $computedDelivery,
-            ], null, 'AI Chat updated order before courier dispatch');
+            if ($newQty !== null || $newVariant !== '') {
+                $updated = $this->orders->updateOrder($order, array_filter([
+                    'customer_address' => $newAddress !== '' ? $newAddress : null,
+                    'customer_phone' => $newPhone !== '' ? $newPhone : null,
+                    'delivery_charge' => $computedDelivery,
+                    'qty' => $newQty,
+                    'variant_name' => $newVariant !== '' ? $newVariant : null,
+                ], fn ($v) => $v !== null), null, 'ai', 'AI Chat updated order quantity/details before courier dispatch');
+                if ($deliveryNote !== '') {
+                    $updated->delivery_note = $deliveryNote;
+                    $updated->save();
+                }
+            } elseif ($newAddress !== '' || $newPhone !== '' || $deliveryNote !== '') {
+                $updated = $this->orders->updateUnshippedOrderDetails($order, [
+                    'customer_address' => $newAddress !== '' ? $newAddress : null,
+                    'customer_phone' => $newPhone !== '' ? $newPhone : null,
+                    'delivery_note' => $deliveryNote !== '' ? $deliveryNote : null,
+                    'delivery_charge' => $computedDelivery,
+                ], null, 'AI Chat updated order before courier dispatch');
+            } else {
+                $updated = $order->fresh(['items']);
+            }
+
+            // Apply scheduled dispatch date change OR conversion back to regular order
+            if ($convertToRegular) {
+                $updated->is_preorder = false;
+                $updated->preorder_reason = null;
+                $updated->notify_date = null;
+                if ($updated->status === 'Pending') {
+                    $updated->status = 'Processing';
+                }
+                $updated->delivery_note = trim(($updated->delivery_note ? $updated->delivery_note."\n" : '').'AI Update: Customer requested immediate regular dispatch (schedule restriction removed).');
+                $updated->save();
+                $updated->logActivity('edited', 'AI Chat converted scheduled pre-order to regular immediate dispatch');
+            } elseif ($validatedScheduleIso !== null) {
+                $updated->is_preorder = true;
+                $updated->preorder_reason = $updated->preorder_reason ?: 'scheduled_dispatch';
+                $updated->notify_date = $validatedScheduleIso;
+                $updated->delivery_note = "কাস্টমারের আপডেটকৃত অনুরোধ অনুযায়ী {$validatedScheduleIso} তারিখের আগে প্রোডাক্ট courier বা dispatch করবেন না।\nAI Scheduled Dispatch Updated — Do not dispatch before: {$validatedScheduleIso}.";
+                $updated->save();
+                $updated->logActivity('edited', "AI Chat updated scheduled dispatch date to {$validatedScheduleIso}");
+            }
         } catch (ValidationException $e) {
             return [
                 'status' => 'already_shipped',
@@ -163,6 +301,9 @@ class UpdateOrderDetailsTool implements AiTool
             'delivery_charge' => (float) $updated->delivery_charge,
             'delivery_charge_changed' => abs($oldDelivery - (float) $updated->delivery_charge) >= 0.01,
             'grand_total' => (float) $updated->grand_total,
+            'is_preorder' => (bool) $updated->is_preorder,
+            'preorder_reason' => $updated->preorder_reason,
+            'scheduled_dispatch_date' => $updated->notify_date ? (string) $updated->notify_date->toDateString() : null,
             'items' => $items,
         ];
     }
@@ -171,7 +312,12 @@ class UpdateOrderDetailsTool implements AiTool
     {
         if ($invoiceNo !== '') {
             $order = Order::where('business_id', $businessId)
-                ->where('invoice_no', $invoiceNo)
+                ->where(function ($q) use ($invoiceNo) {
+                    $q->where('invoice_no', $invoiceNo);
+                    if (ctype_digit($invoiceNo)) {
+                        $q->orWhere('id', (int) $invoiceNo);
+                    }
+                })
                 ->with('items')
                 ->first();
             if (! $order) {
@@ -212,10 +358,13 @@ class UpdateOrderDetailsTool implements AiTool
         $inside = (float) $this->settings->bizGet($businessId, "business.{$businessId}.default_delivery_cost", 'business.default_delivery_cost', 60);
         $outside = (float) $this->settings->bizGet($businessId, "business.{$businessId}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', 120);
         $lower = mb_strtolower($address, 'UTF-8');
-        $isDhaka = str_contains($lower, 'dhaka') || str_contains($lower, 'ঢাকা')
+        $isExplicitOutside = (bool) preg_match('/(?:ঢাকার\s*বাইরে|ঢাকা(?:র|এর)?\s*বাইরে|outside\s*dhaka|dhaka(?:r|er)?\s*(?:baire|bahire|outside)|^বাইরে$|\boutside\b)/iu', $lower);
+        $isDhaka = ! $isExplicitOutside && (
+            str_contains($lower, 'dhaka') || str_contains($lower, 'ঢাকা')
             || str_contains($lower, 'mirpur') || str_contains($lower, 'uttara')
             || str_contains($lower, 'dhanmondi') || str_contains($lower, 'gulshan')
-            || str_contains($lower, 'banani') || str_contains($lower, 'mohammadpur');
+            || str_contains($lower, 'banani') || str_contains($lower, 'mohammadpur')
+        );
 
         return $isDhaka ? $inside : $outside;
     }

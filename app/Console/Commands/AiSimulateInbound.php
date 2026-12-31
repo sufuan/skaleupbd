@@ -226,11 +226,8 @@ class AiSimulateInbound extends Command
 
         $pipelineMode = $sellerSettings->pipelineMode($bizId);
         $aiRun = null;
-        $legacyReply = null;
 
-        if ($pipelineMode === 'legacy') {
-            $legacyReply = $brain->processPending($conv);
-        } elseif ($this->option('sync')) {
+        if ($this->option('sync')) {
             // Re-resolve orchestrator with our stubbed MetaGraphService bound!
             app()->forgetInstance(\App\Services\Ai\Pipeline\OutboundReplySender::class);
             app()->forgetInstance(AiPipelineOrchestrator::class);
@@ -256,8 +253,6 @@ class AiSimulateInbound extends Command
             'fallback_level' => $aiRun?->fallback_level,
             'draft_text' => $aiRun?->draft_text,
             'reply_message_id' => $aiRun?->reply_message_id,
-            'legacy_reply_id' => $legacyReply?->id,
-            'legacy_reply_body' => $legacyReply?->body,
             'outbound_stubbed' => count($recordedOutbound),
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
 

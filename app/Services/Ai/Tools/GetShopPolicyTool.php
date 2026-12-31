@@ -69,11 +69,28 @@ class GetShopPolicyTool implements AiTool
                 'body' => mb_substr((string) $k->body, 0, 500, 'UTF-8'),
             ])->all();
 
+        $training = app(\App\Services\Ai\Pipeline\BrainRuleEngine::class)->loadTrainingProfile($businessId);
+
         return [
             'business_id' => $businessId,
             'type' => $type,
             'policies' => $policies,
             'knowledge_entries' => $knowledge,
+            'shop_rules' => $training['shop_rules'],
+            'training_profile' => [
+                'cod_enabled' => $training['cod_enabled'],
+                'advance_amount' => $training['advance_amount'],
+                'bkash_number' => $training['bkash_number'],
+                'delivery_inside' => $training['delivery_inside'],
+                'delivery_outside' => $training['delivery_outside'],
+                'delivery_time_inside' => $training['delivery_time_inside'],
+                'delivery_time_outside' => $training['delivery_time_outside'],
+                'exchange_rule' => $training['exchange_rule'],
+                'return_rule' => $training['return_rule'],
+                'shop_address' => $training['shop_address'],
+                'opening_hours' => $training['opening_hours'],
+            ],
+            'discount_policy' => $training['discount_policy'],
         ];
     }
 }

@@ -91,11 +91,15 @@ class CreateOrderDraftTool implements AiTool
         // Build/merge cart items cleanly (supports multi-item `items[]`, incremental `add_items[]`, `remove_product_id`, and single `product_id`).
         $cartItems = $this->mergeCartItems($draft, $conv, $args);
 
-        $name = trim((string) ($args['customer_name'] ?? $args['name'] ?? $draft['customer_name'] ?? $conv->customer_name ?? ''));
-        if (in_array(strtolower($name), ['messenger user', 'facebook user', 'unknown', 'customer'], true)) {
+        $ruralParser = app(\App\Services\RuralAddressParser::class);
+        $parsedCust = is_array($state['parsed_customer'] ?? null) ? $state['parsed_customer'] : [];
+        $stateMachine = app(\App\Services\Ai\ConversationStateMachine::class);
+
+        $name = trim((string) ($args['customer_name'] ?? $args['name'] ?? $draft['customer_name'] ?? $parsedCust['name'] ?? $conv->customer_name ?? ''));
+        if ($ruralParser->isSyntheticName($name) || $ruralParser->isLocationToken($name)) {
             $name = '';
         }
-        $rawPhone = trim((string) ($args['customer_phone'] ?? $args['phone'] ?? $args['mobile'] ?? $draft['customer_phone'] ?? $conv->customer_phone ?? ''));
+        $rawPhone = trim((string) ($args['customer_phone'] ?? $args['phone'] ?? $args['mobile'] ?? $draft['customer_phone'] ?? $parsedCust['phone'] ?? $conv->customer_phone ?? ''));
         $phone = PhoneNormalizer::normalize($rawPhone);
         $invalidPhoneProvided = null;
         if (! preg_match('/^01[3-9]\d{8}$/', $phone)) {
@@ -104,9 +108,71 @@ class CreateOrderDraftTool implements AiTool
             }
             $phone = '';
         }
-        $address = trim((string) ($args['customer_address'] ?? $args['address'] ?? $args['delivery_address'] ?? $draft['customer_address'] ?? $conv->customer_address ?? ''));
+        $address = trim((string) ($args['customer_address'] ?? $args['address'] ?? $args['delivery_address'] ?? $draft['customer_address'] ?? $parsedCust['full_address'] ?? $conv->customer_address ?? ''));
         $paymentMethod = strtoupper(trim((string) ($args['payment_method'] ?? $draft['payment_method'] ?? 'COD')));
         $confirmed = (bool) ($args['confirmed'] ?? $args['confirm'] ?? false);
+
+        // Section 24: Pre-Order & Scheduled Future Dispatch Intelligence (args + deterministic conversation date scan)
+        $schedParser = app(\App\Services\Ai\ScheduledDispatchDateParser::class);
+        $argDispatchDate = trim((string) ($args['requested_dispatch_date'] ?? $args['notify_date'] ?? $args['scheduled_dispatch_date'] ?? ''));
+        $argDeliveryDate = trim((string) ($args['requested_delivery_date'] ?? ''));
+        $argIsPreorder = (bool) ($args['is_preorder'] ?? $draft['is_preorder'] ?? false);
+        $argPreorderReason = trim((string) ($args['preorder_reason'] ?? $draft['preorder_reason'] ?? ''));
+        $argDeliveryNote = trim((string) ($args['delivery_note'] ?? $draft['delivery_note'] ?? ''));
+
+        $recentCustText = \App\Models\ChatMessage::where('business_id', $businessId)
+            ->where('conversation_id', $conv->id)
+            ->where('direction', 'in')
+            ->where('sender', 'customer')
+            ->orderByDesc('id')
+            ->limit(10)
+            ->pluck('body')
+            ->reverse()
+            ->implode("\n");
+        $parsedSched = $schedParser->parse($recentCustText);
+        if ($parsedSched['detected'] && $parsedSched['is_past_date'] && $argDispatchDate === '' && $argDeliveryDate === '') {
+            return [
+                'status' => 'invalid_schedule_date',
+                'error' => 'The requested dispatch/delivery date is in the past. Please ask the customer for a valid future date.',
+            ];
+        }
+
+        $notifyDate = $argDispatchDate !== '' ? $argDispatchDate : ($argDeliveryDate !== '' ? $argDeliveryDate : ($draft['notify_date'] ?? null));
+        if (empty($notifyDate) && $parsedSched['detected'] && ! $parsedSched['convert_to_regular'] && ! empty($parsedSched['dispatch_date'])) {
+            $notifyDate = (string) $parsedSched['dispatch_date'];
+        }
+        if ($parsedSched['detected'] && $parsedSched['convert_to_regular'] && $argDispatchDate === '' && ! $argIsPreorder) {
+            $notifyDate = null;
+            $argIsPreorder = false;
+            $argPreorderReason = '';
+        }
+
+        $isPreorder = $argIsPreorder || (! empty($notifyDate));
+        if ($isPreorder && $argPreorderReason === '') {
+            $argPreorderReason = (string) ($parsedSched['preorder_reason'] ?? 'scheduled_dispatch');
+        }
+        if ($isPreorder && ! empty($notifyDate)) {
+            try {
+                $dtCheck = \Carbon\Carbon::parse((string) $notifyDate, 'Asia/Dhaka')->startOfDay();
+                if ($dtCheck->lt(\Carbon\Carbon::now('Asia/Dhaka')->startOfDay())) {
+                    return [
+                        'status' => 'invalid_schedule_date',
+                        'error' => "Requested date {$notifyDate} is in the past. Ask customer for a valid future date.",
+                    ];
+                }
+                $notifyDate = $dtCheck->toDateString();
+            } catch (\Throwable) {
+                $notifyDate = null;
+            }
+        }
+        $scheduledNote = $argDeliveryNote;
+        if ($isPreorder && ! empty($notifyDate)) {
+            $autoNote = $parsedSched['combined_note']
+                ?: ("কাস্টমার {$notifyDate} তারিখের আগে প্রোডাক্ট নিতে পারবেন না। {$notifyDate} তারিখের আগে courier বা dispatch করবেন না।\nAI Scheduled Dispatch — Do not dispatch before: {$notifyDate}.");
+            if ($scheduledNote === '' || ! str_contains($scheduledNote, (string) $notifyDate)) {
+                $scheduledNote = trim($scheduledNote !== '' ? $scheduledNote."\n".$autoNote : $autoNote);
+            }
+        }
         $separateNewOrder = array_key_exists('separate_new_order', $args)
             || array_key_exists('new_order', $args)
             || array_key_exists('force_new_order', $args)
@@ -299,7 +365,7 @@ class CreateOrderDraftTool implements AiTool
         $discount = round(array_sum(array_column($resolvedLines, 'line_discount')), 2);
         $singleDelivery = $openUnshippedOrder
             ? (float) $openUnshippedOrder->delivery_charge
-            : $this->deliveryChargeFor($businessId, $address);
+            : $this->deliveryChargeFor($businessId, $address, $resolvedLines);
         $additionalDelivery = $openUnshippedOrder ? 0.0 : $singleDelivery;
 
         $existingSubtotal = $openUnshippedOrder ? (float) $openUnshippedOrder->subtotal : 0.0;
@@ -308,20 +374,34 @@ class CreateOrderDraftTool implements AiTool
             ? max(0.0, round(($existingSubtotal + $subtotal) - ($existingDiscount + $discount) + $singleDelivery, 2))
             : max(0.0, round($subtotal - $discount + $singleDelivery, 2));
 
-        $publicItems = array_map(fn ($l) => [
-            'product_id' => $l['product_id'],
-            'product_name' => $l['product_name'],
-            'variant' => $l['variant_name'],
-            'quantity' => $l['quantity'],
-            'unit_price' => $l['unit_price'],
-            'line_subtotal' => $l['line_subtotal'],
-            'line_discount' => $l['line_discount'],
-            'line_net' => $l['line_net'],
-        ], $resolvedLines);
+        $publicItems = array_map(function ($l) use ($businessId) {
+            $pModel = Product::where('business_id', $businessId)->find((int) $l['product_id']);
+            $upp = max(1.0, (float) ($pModel?->units_per_pack ?: 1));
+
+            return [
+                'product_id' => $l['product_id'],
+                'product_name' => $l['product_name'],
+                'variant' => $l['variant_name'],
+                'quantity' => $l['quantity'],
+                'sale_type' => (string) ($pModel?->sale_type ?: 'single'),
+                'unit_label' => (string) ($pModel?->unit_label ?: 'পিস'),
+                'pieces_per_unit' => $upp,
+                'total_physical_items' => (int) round($l['quantity'] * $upp),
+                'unit_price' => $l['unit_price'],
+                'line_subtotal' => $l['line_subtotal'],
+                'line_discount' => $l['line_discount'],
+                'line_net' => $l['line_net'],
+            ];
+        }, $resolvedLines);
 
         $primary = $resolvedLines[0];
 
         if ($missing !== []) {
+            if ($stateMachine->current($conv) === \App\Services\Ai\ConversationStateMachine::BROWSING) {
+                $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::PRODUCT_CONFIRMED, false);
+            }
+            $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::COLLECTING_INFO, true);
+
             return [
                 'status' => 'collect_more',
                 'missing_fields' => $missing,
@@ -354,13 +434,46 @@ class CreateOrderDraftTool implements AiTool
                 'previous_order_already_shipped' => $openUnshippedOrder === null && $lastShippedOrder !== null,
                 'previous_invoice_no' => $lastShippedOrder?->invoice_no,
                 'grand_total' => $grandTotal,
+                'is_preorder' => $isPreorder,
+                'preorder_reason' => $isPreorder ? $argPreorderReason : null,
+                'scheduled_dispatch_date' => $isPreorder ? $notifyDate : null,
+                'do_not_dispatch_before' => $isPreorder ? $notifyDate : null,
+                'delivery_note' => $scheduledNote !== '' ? $scheduledNote : null,
             ];
         }
 
         $summaryVersion = (int) ($draftSaved['version'] ?? 1);
 
+        // Step 4.9: Two-step explicit confirmation safeguard.
+        // Never allow the LLM to jump straight to `confirmed: true` on the very turn the customer
+        // first submits their phone/address (while state is NOT yet AWAITING_CONFIRMATION) unless
+        // the customer's latest incoming message explicitly requests confirmation.
+        if ($confirmed && $stateMachine->current($conv) !== \App\Services\Ai\ConversationStateMachine::AWAITING_CONFIRMATION) {
+            $latestIn = \App\Models\ChatMessage::where('business_id', $businessId)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'in')
+                ->where('sender', 'customer')
+                ->latest('id')
+                ->first(['body']);
+            if ($latestIn !== null) {
+                $inBody = mb_strtolower(trim((string) $latestIn->body), 'UTF-8');
+                $hasExplicitConfirm = (bool) preg_match(
+                    '/(?:কনফার্ম|confirm|অর্ডার\s*(?:করুন|করে\s*দিন|করে\s*দাও|দিন|দাও|নিন|ফাইনাল)|order\s*(?:confirm|place|kor|din|dao)|ফাইনাল\s*অর্ডার|পাকা\s*অর্ডার)/iu',
+                    $inBody
+                );
+                if (! $hasExplicitConfirm) {
+                    $confirmed = false;
+                }
+            }
+        }
+
         // Step 5: Require explicit summary confirmation before creating/merging order!
         if (! $confirmed) {
+            if ($stateMachine->current($conv) === \App\Services\Ai\ConversationStateMachine::BROWSING) {
+                $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::PRODUCT_CONFIRMED, false);
+            }
+            $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::AWAITING_CONFIRMATION, true);
+
             return [
                 'status' => 'awaiting_confirmation',
                 'summary_version' => $summaryVersion,
@@ -388,6 +501,11 @@ class CreateOrderDraftTool implements AiTool
                 'previous_order_already_shipped' => $openUnshippedOrder === null && $lastShippedOrder !== null,
                 'previous_invoice_no' => $lastShippedOrder?->invoice_no,
                 'grand_total' => $grandTotal,
+                'is_preorder' => $isPreorder,
+                'preorder_reason' => $isPreorder ? $argPreorderReason : null,
+                'scheduled_dispatch_date' => $isPreorder ? $notifyDate : null,
+                'do_not_dispatch_before' => $isPreorder ? $notifyDate : null,
+                'delivery_note' => $scheduledNote !== '' ? $scheduledNote : null,
             ];
         }
 
@@ -454,12 +572,18 @@ class CreateOrderDraftTool implements AiTool
             unset($state['ai_order_draft'], $state['ai_order_hold']);
             $mergedKeys[] = $mergeKey;
             $state['ai_merged_keys'] = array_slice(array_values(array_unique($mergedKeys)), -20);
-            $state['ai_last_order'] = ['order_id' => $updated->id, 'invoice_no' => $updated->invoice_no];
+            $state['ai_last_order'] = [
+                'order_id' => $updated->id,
+                'invoice_no' => $updated->invoice_no,
+                'confirmed_at' => now()->toIso8601String(),
+                'confirmed_cart' => array_map(fn ($l) => $l['product_id'].':'.$l['quantity'], $resolvedLines),
+            ];
             $state['ai_order_next_version'] = $summaryVersion + 1;
             $conv->state_data = $state;
             $conv->customer_phone = $phone;
             $conv->customer_address = $address;
-            $conv->save();
+            $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::AWAITING_CONFIRMATION, false);
+            $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::ORDERED, true);
 
             return $this->buildOrderResponse(
                 order: $updated,
@@ -477,6 +601,10 @@ class CreateOrderDraftTool implements AiTool
         $channelSource = ['facebook' => 'FB', 'whatsapp' => 'WA', 'instagram' => 'IG', 'tiktok' => 'TIKTOK'][strtolower((string) $conv->channel)] ?? ucfirst((string) ($conv->channel ?: 'Facebook'));
 
         // Step 7: Create ONE combined order via OrderService::create() (ONE delivery charge, ONE point!)
+        $orderTags = [];
+        if ($isPreorder) {
+            $orderTags[] = ! empty($notifyDate) ? 'Scheduled Dispatch' : 'Pre-Order';
+        }
         try {
             $order = $this->orders->create($businessId, [
                 'customer_name' => $name,
@@ -485,10 +613,15 @@ class CreateOrderDraftTool implements AiTool
                 'district' => $parsedDistrict,
                 'area' => $parsedArea,
                 'source' => $channelSource,
-                'status' => 'Processing',
+                'status' => $isPreorder ? 'Pending' : 'Processing',
                 'payment_method' => $paymentMethod,
                 'discount' => $discount,
                 'delivery_charge' => $singleDelivery,
+                'delivery_note' => $scheduledNote !== '' ? $scheduledNote : null,
+                'tags' => $orderTags,
+                'is_preorder' => $isPreorder,
+                'preorder_reason' => $isPreorder ? ($argPreorderReason ?: 'scheduled_dispatch') : null,
+                'notify_date' => $isPreorder ? $notifyDate : null,
                 'idempotency_key' => $idempotencyKey,
                 'items' => array_map(fn ($l) => [
                     'product_id' => $l['product_id'],
@@ -535,12 +668,18 @@ class CreateOrderDraftTool implements AiTool
         }
 
         unset($state['ai_order_draft'], $state['ai_order_hold']);
-        $state['ai_last_order'] = ['order_id' => $order->id, 'invoice_no' => $order->invoice_no];
+        $state['ai_last_order'] = [
+            'order_id' => $order->id,
+            'invoice_no' => $order->invoice_no,
+            'confirmed_at' => now()->toIso8601String(),
+            'confirmed_cart' => array_map(fn ($l) => $l['product_id'].':'.$l['quantity'], $resolvedLines),
+        ];
         $state['ai_order_next_version'] = $summaryVersion + 1;
         $conv->state_data = $state;
         $conv->customer_phone = $phone;
         $conv->customer_address = $address;
-        $conv->save();
+        $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::AWAITING_CONFIRMATION, false);
+        $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::ORDERED, true);
 
         return $this->buildOrderResponse(
             order: $order->load('items'),
@@ -722,12 +861,15 @@ class CreateOrderDraftTool implements AiTool
 
         $order = Order::where('business_id', $businessId)
             ->whereKey($lastOrderId)
-            ->where('created_at', '>=', now()->subSeconds(120))
+            ->where(function ($q) {
+                $q->where('created_at', '>=', now()->subSeconds(120))
+                    ->orWhere('updated_at', '>=', now()->subSeconds(120));
+            })
             ->whereNotIn('status', ['Cancelled', 'Returned'])
             ->with('items')
             ->first();
 
-        if (! $order || $order->items->count() !== count($cartItems)) {
+        if (! $order) {
             return null;
         }
 
@@ -736,6 +878,20 @@ class CreateOrderDraftTool implements AiTool
             $normCart[] = ((int) $ci['product_id']).':'.max(1, (int) $ci['quantity']);
         }
         sort($normCart);
+
+        // Match either exact confirmed_cart from the last 120s (handles merged orders too!) or exact order items
+        $lastConfirmedCart = is_array($state['ai_last_order']['confirmed_cart'] ?? null) ? $state['ai_last_order']['confirmed_cart'] : [];
+        if ($lastConfirmedCart !== []) {
+            $sortedLast = $lastConfirmedCart;
+            sort($sortedLast);
+            if ($sortedLast === $normCart) {
+                return $order;
+            }
+        }
+
+        if ($order->items->count() !== count($cartItems)) {
+            return null;
+        }
 
         $normOrder = [];
         foreach ($order->items as $oi) {
@@ -812,14 +968,21 @@ class CreateOrderDraftTool implements AiTool
         array $addedItems,
         ?string $previousShippedInvoice,
     ): array {
-        $allItems = $order->items->map(fn ($it) => [
-            'product_id' => $it->product_id ? (int) $it->product_id : null,
-            'product_name' => (string) $it->name,
-            'variant' => $it->variant_name,
-            'quantity' => (int) $it->qty,
-            'unit_price' => (float) $it->price,
-            'line_subtotal' => round((float) $it->price * (int) $it->qty, 2),
-        ])->values()->all();
+        $allItems = $order->items->map(function ($it) use ($order) {
+            $pModel = $it->product_id ? Product::where('business_id', $order->business_id)->find((int) $it->product_id) : null;
+            $upp = max(1.0, (float) ($pModel?->units_per_pack ?: 1));
+
+            return [
+                'product_id' => $it->product_id ? (int) $it->product_id : null,
+                'product_name' => (string) $it->name,
+                'variant' => $it->variant_name,
+                'quantity' => (int) $it->qty,
+                'pieces_per_unit' => $upp,
+                'total_physical_items' => (int) round((int) $it->qty * $upp),
+                'unit_price' => (float) $it->price,
+                'line_subtotal' => round((float) $it->price * (int) $it->qty, 2),
+            ];
+        })->values()->all();
 
         $first = $addedItems[0] ?? ($allItems[0] ?? null);
 
@@ -852,6 +1015,10 @@ class CreateOrderDraftTool implements AiTool
             'delivery_charge' => (float) $order->delivery_charge,
             'additional_delivery_charge' => $merged ? 0.0 : (float) $order->delivery_charge,
             'grand_total' => (float) $order->grand_total,
+            'is_preorder' => (bool) $order->is_preorder,
+            'preorder_reason' => $order->preorder_reason,
+            'scheduled_dispatch_date' => $order->notify_date ? (string) $order->notify_date->toDateString() : null,
+            'delivery_note' => $order->delivery_note,
         ];
     }
 
@@ -900,15 +1067,41 @@ class CreateOrderDraftTool implements AiTool
         return $draft;
     }
 
-    private function deliveryChargeFor(int $businessId, string $address): float
+    /** @param list<array<string, mixed>> $resolvedLines */
+    private function deliveryChargeFor(int $businessId, string $address, array $resolvedLines = []): float
     {
+        // Product-specific delivery rule in shipping_note (strictly tenant-scoped) takes highest precedence
+        foreach ($resolvedLines as $line) {
+            $pid = (int) ($line['product_id'] ?? 0);
+            if ($pid <= 0) {
+                continue;
+            }
+            $prod = Product::where('business_id', $businessId)->find($pid);
+            $shipNote = trim((string) ($prod?->shipping_note ?? ''));
+            if ($shipNote !== '') {
+                $normShip = strtr($shipNote, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+                if (preg_match('/(?:free\s*delivery|ডেলিভারি\s*(?:চার্জ\s*)?ফ্রি|ফ্রি\s*ডেলিভারি)/iu', $normShip)) {
+                    return 0.0;
+                }
+                if (preg_match('/(?:delivery|ডেলিভারি)[^\d]{0,20}(\d{2,4})/iu', $normShip, $pm)) {
+                    $c = (float) $pm[1];
+                    if ($c > 0 && $c <= 2000) {
+                        return $c;
+                    }
+                }
+            }
+        }
+
         $inside = (float) $this->settings->bizGet($businessId, "business.{$businessId}.default_delivery_cost", 'business.default_delivery_cost', 60);
         $outside = (float) $this->settings->bizGet($businessId, "business.{$businessId}.default_delivery_cost_outside", 'business.default_delivery_cost_outside', 120);
         $lower = mb_strtolower($address, 'UTF-8');
-        $isDhaka = str_contains($lower, 'dhaka') || str_contains($lower, 'ঢাকা')
+        $isExplicitOutside = (bool) preg_match('/(?:ঢাকার\s*বাইরে|ঢাকা(?:র|এর)?\s*বাইরে|outside\s*dhaka|dhaka(?:r|er)?\s*(?:baire|bahire|outside)|^বাইরে$|\boutside\b)/iu', $lower);
+        $isDhaka = ! $isExplicitOutside && (
+            str_contains($lower, 'dhaka') || str_contains($lower, 'ঢাকা')
             || str_contains($lower, 'mirpur') || str_contains($lower, 'uttara')
             || str_contains($lower, 'dhanmondi') || str_contains($lower, 'gulshan')
-            || str_contains($lower, 'banani') || str_contains($lower, 'mohammadpur');
+            || str_contains($lower, 'banani') || str_contains($lower, 'mohammadpur')
+        );
 
         return $isDhaka ? $inside : $outside;
     }

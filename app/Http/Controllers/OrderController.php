@@ -199,6 +199,8 @@ class OrderController extends Controller
             'updated_ago' => $o->updated_at?->diffForHumans(),
             'processed_by' => $o->processor?->name,
             'is_preorder' => (bool) $o->is_preorder,
+            'preorder_reason' => $o->preorder_reason,
+            'notify_date' => $o->notify_date ? (string) $o->notify_date->toDateString() : null,
             // The detail page toggle reads this; without it the saved
             // value never came back and reload always showed off.
             'cross_sale' => (bool) $o->cross_sale,

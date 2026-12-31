@@ -284,23 +284,24 @@ class PlatformSettingsController extends Controller
         return back()->with('success', __('Seller AI limit updated for :shop', ['shop' => $business->name]));
     }
 
-    /** Per-seller AI pipeline mode switch (legacy|shadow|ai_first) with mandatory confirmation & audit log. */
+    /** Per-seller AI pipeline mode endpoint: Unified AI v2 (`ai_first`) is the sole active runtime (legacy mode retired). */
     public function aiPipelineMode(Request $request, \App\Models\Business $business): RedirectResponse|JsonResponse
     {
         abort_unless((bool) $request->user()?->is_platform_admin, 403);
-        $data = $request->validate([
+        $request->validate([
             'mode' => ['required', 'string', 'in:legacy,shadow,ai_first'],
             'confirmed' => ['required', 'accepted'],
         ]);
 
+        // Legacy mode is permanently retired from active runtime — always enforce Unified AI v2 (`ai_first`).
         $svc = app(\App\Services\Ai\SellerAiSettingsService::class);
-        $row = $svc->setPipelineMode((int) $business->id, (string) $data['mode'], $request->user());
+        $row = $svc->setPipelineMode((int) $business->id, \App\Models\SellerSetting::PIPELINE_AI_FIRST, $request->user());
 
         if ($request->expectsJson() && ! $request->header('X-Inertia')) {
             return response()->json(['ok' => true, 'business_id' => $business->id, 'pipeline_mode' => $row->ai_pipeline_mode]);
         }
 
-        return back()->with('success', __('Pipeline mode updated to :mode for :shop', ['mode' => $data['mode'], 'shop' => $business->name]));
+        return back()->with('success', __('Unified AI v2 (ai_first) is active for :shop (legacy runtime retired).', ['shop' => $business->name]));
     }
 
     /** Per-seller daily LLM budget cap & shadow-generation toggle (Platform Admin only). */
@@ -384,50 +385,37 @@ class PlatformSettingsController extends Controller
             : __('Emergency override OFF: shops resumed their configured pipeline mode.'));
     }
 
-    /** Admin dry-run test message against any seller's live shop rules & AI engine (never dispatches to Meta). */
+    /** Admin dry-run test message against any seller's Unified AI v2 Commerce Pipeline (zero production side effects). */
     public function aiIntegrationTestMessage(Request $request): JsonResponse|RedirectResponse
     {
         abort_unless((bool) $request->user()?->is_platform_admin, 403);
         $data = $request->validate([
             'business_id' => ['required', 'integer', 'exists:businesses,id'],
             'message' => ['required', 'string', 'max:1500'],
+            'channel' => ['nullable', 'string', 'in:tiktok,facebook,instagram,whatsapp'],
         ]);
 
         $bizId = (int) $data['business_id'];
-        $t0 = microtime(true);
-        $result = null;
+        $channel = (string) ($data['channel'] ?? 'facebook');
+        $dry = app(\App\Services\Ai\Pipeline\AiPipelineOrchestrator::class)->runDryRun($bizId, trim($data['message']), $channel);
+        $diag = (array) ($dry['diagnostics'] ?? []);
 
-        // Run the sandbox inside a rolled-back transaction so dry-run test
-        // messages NEVER pollute the seller's live Inbox or AI Activity tables.
-        \Illuminate\Support\Facades\DB::beginTransaction();
-        try {
-            $conv = \App\Models\Conversation::firstOrCreate(
-                ['business_id' => $bizId, 'channel' => 'facebook', 'external_id' => 'admin-ai-sandbox'],
-                ['customer_name' => 'Admin AI Test', 'ai_paused' => false, 'needs_human' => false],
-            );
-            $conv->forceFill(['ai_paused' => false, 'needs_human' => false])->save();
-
-            $talker = app(\App\Services\AiTalkerService::class);
-            $brain = app(\App\Services\RuleBrainService::class);
-            $reply = $brain->handleIncoming($conv, trim($data['message']));
-            $latencyMs = (int) round((microtime(true) - $t0) * 1000);
-            $tel = $talker->lastTelemetry();
-
-            $result = [
-                'ok' => true,
-                'reply' => $reply?->body,
-                'status' => $reply?->status ?? 'no_reply',
-                'needs_human' => (bool) $conv->fresh()->needs_human,
-                'rule' => $reply?->ai_rule_id ? \App\Models\AiRule::find($reply->ai_rule_id)?->name : null,
-                'model' => $tel['model'] ?? ($reply ? 'Rule Brain Template' : null),
-                'fallback_used' => (bool) ($tel['fallback_used'] ?? false),
-                'tokens' => (int) ($tel['tokens'] ?? 0),
-                'cost_bdt' => (float) ($tel['cost_bdt'] ?? 0),
-                'latency_ms' => $tel['latency_ms'] ?? $latencyMs,
-            ];
-        } finally {
-            \Illuminate\Support\Facades\DB::rollBack();
-        }
+        $result = [
+            'ok' => true,
+            'dry_run' => true,
+            'runtime' => 'unified_ai_v2',
+            'channel' => $channel,
+            'reply' => ($dry['reply'] ?? '') !== '' ? $dry['reply'] : null,
+            'status' => $diag['final_action'] ?? 'NO_ACTION',
+            'needs_human' => ($diag['final_action'] ?? '') === 'HANDOVER',
+            'rule' => $diag['applied_brain_rules']['rule']['name'] ?? null,
+            'model' => $dry['model'] ?? 'unified_ai_v2',
+            'fallback_used' => ($diag['error_reason'] ?? null) !== null,
+            'tokens' => (int) ($dry['tokens'] ?? 0),
+            'cost_bdt' => (float) ($dry['cost_bdt'] ?? 0),
+            'latency_ms' => (int) ($dry['latency_ms'] ?? 0),
+            'diagnostics' => $diag,
+        ];
 
         if ($request->expectsJson() && ! $request->header('X-Inertia')) {
             return response()->json($result);

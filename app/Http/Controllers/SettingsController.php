@@ -2035,6 +2035,10 @@ class SettingsController extends Controller
     {
         $current = (array) $this->settings->bizGet($biz, "ai.{$biz}.training", 'ai.training', []);
         $this->setLoggedBiz($request, $biz, "ai.{$biz}.training", 'ai.training', array_merge($current, $patch));
+        try {
+            \App\Jobs\Ai\ReindexSellerKnowledgeJob::dispatch($biz, 'training', $biz, false);
+        } catch (\Throwable) {
+        }
     }
 
     public function storeShopRule(Request $request): RedirectResponse
@@ -2122,68 +2126,141 @@ class SettingsController extends Controller
     }
 
     /** Test box: ask as a customer; brain decides, talker phrases. */
+    /** Live AI Test Bench: executes the EXACT SAME Unified AI v2 Pipeline in strict dry-run mode (zero side effects). */
     public function testTraining(Request $request): \Illuminate\Http\JsonResponse
     {
         $biz = $this->shopBiz($request);
-        $data = $request->validate(['text' => ['required', 'string', 'max:500']]);
-        $brain = app(\App\Services\RuleBrainService::class);
-        $product = $brain->productFor($biz, $data['text']);
-        $rule = null;
-        if (false) {
-        } else {
-            // Saved Q&A / Knowledge answer, same matching the brain uses.
-            $entry = null;
-            $hay = mb_strtolower($data['text']);
-            foreach (\App\Models\KnowledgeEntry::where('business_id', $biz)->get() as $e) {
-                $title = mb_strtolower(trim((string) $e->title));
-                $score = 0;
-                foreach (preg_split('/\s+/u', $title) ?: [] as $word) {
-                    $word = trim($word, ' ,।?');
-                    if (mb_strlen($word) >= 3 && str_contains($hay, $word)) {
-                        $score++;
-                    }
-                }
-                if ($score >= 2 || ($title !== '' && str_contains($hay, $title))) {
-                    $entry = $e;
-                    break;
-                }
-            }
-            if ($entry) {
-                $reply = (string) $entry->body;
-                $source = 'qa';
-            } elseif (($rule = $brain->matchRule($biz, $data['text'])) && ! in_array($rule->action, ['hide', 'handover'], true)) {
-                $reply = $brain->buildReply($rule, $product, $biz);
-                $source = 'rule';
-            } else {
-                return response()->json(['matched' => false, 'note' => __('No rule or saved answer matches yet. Teach the correct answer below and the AI will use it next time.')]);
-            }
-        }
-        $phrased = app(\App\Services\AiTalkerService::class)->phrase([
-            'business_id' => $biz, 'incoming' => $data['text'], 'draft' => $reply,
+        $data = $request->validate([
+            'text' => ['required', 'string', 'max:1000'],
+            'channel' => ['nullable', 'string', 'in:tiktok,facebook,instagram,whatsapp'],
+            'product_id' => ['nullable', 'integer'],
         ]);
 
-        return response()->json([
-            'matched' => true, 'source' => $source,
-            'reply' => $phrased['text'] ?? $reply,
-            'phrased' => $phrased !== null,
-            'verified' => $brain->moneyCheck($biz, (string) ($phrased['text'] ?? $reply), $product),
-        ]);
+        $channel = (string) ($data['channel'] ?? 'tiktok');
+        $result = app(\App\Services\Ai\Pipeline\AiPipelineOrchestrator::class)->runDryRun(
+            businessId: $biz,
+            messageText: trim($data['text']),
+            channel: $channel,
+            opts: array_filter([
+                'product_id' => $data['product_id'] ?? null,
+            ]),
+        );
+
+        if (empty($result['matched'])) {
+            $result['note'] = __('No reply generated for this input (Action: :action). Teach the right answer below if needed.', [
+                'action' => (string) ($result['diagnostics']['final_action'] ?? 'NO_ACTION'),
+            ]);
+        }
+
+        return response()->json($result);
     }
 
-    /** Teach: save the correct answer as a Saved Q&A (Knowledge entry). */
+    /**
+     * Right / Wrong Feedback & Layered Learning from Live AI Test Bench.
+     * Routes seller corrections to the appropriate Knowledge / Policy layer:
+     *   - right          -> logs positive approval in AiActivity
+     *   - saved_qa       -> KnowledgeEntry (+ auto reindex)
+     *   - brain_rule     -> AiRule (keyword rule across all 4 channels)
+     *   - shop_rule      -> ai.{biz}.training['shop_rules'] (+ auto reindex)
+     *   - style          -> ai.{biz}.training['tone']
+     *   - price_product | order_parsing -> AiRuleProposal for validated review (+ optional Saved Q&A)
+     */
     public function teachTraining(Request $request): RedirectResponse
     {
         $biz = $this->shopBiz($request);
         $data = $request->validate([
-            'question' => ['required', 'string', 'max:160'],
-            'answer' => ['required', 'string', 'max:4000'],
+            'feedback' => ['nullable', 'string', 'in:right,wrong'],
+            'correction_type' => ['nullable', 'string', 'in:saved_qa,brain_rule,shop_rule,price_product,style,order_parsing'],
+            'question' => ['required', 'string', 'max:250'],
+            'answer' => ['nullable', 'string', 'max:4000'],
+            'keywords' => ['nullable', 'string', 'max:300'],
+            'rule_action' => ['nullable', 'string', 'in:answer,draft,handover,hide'],
         ]);
+
+        $feedback = (string) ($data['feedback'] ?? 'wrong');
+        $question = trim((string) $data['question']);
+        $answer = trim((string) ($data['answer'] ?? ''));
+
+        if ($feedback === 'right') {
+            if (\App\Services\Ai\SchemaGuard::hasTable('ai_activity')) {
+                \App\Models\AiActivity::create([
+                    'business_id' => $biz,
+                    'action' => 'test_bench_approved',
+                    'detail' => 'Approved Test Bench reply for: '.mb_substr($question, 0, 120, 'UTF-8'),
+                    'source' => 'ai_first',
+                ]);
+            }
+
+            return back()->with('success', __('Marked as correct — logged in AI diagnostics.'));
+        }
+
+        if ($answer === '') {
+            return back()->with('error', __('Please write the correct answer or instruction.'));
+        }
+
+        $type = (string) ($data['correction_type'] ?? 'saved_qa');
+
+        if ($type === 'brain_rule') {
+            $matchText = trim((string) ($data['keywords'] ?? '')) ?: mb_substr($question, 0, 160, 'UTF-8');
+            $ruleAction = (string) ($data['rule_action'] ?? 'answer');
+            \App\Models\AiRule::updateOrCreate(
+                ['business_id' => $biz, 'trigger_type' => 'keyword', 'match_text' => $matchText],
+                [
+                    'name' => 'Test Bench: '.mb_substr($question, 0, 80, 'UTF-8'),
+                    'action' => $ruleAction,
+                    'reply_template' => $ruleAction === 'hide' ? null : $answer,
+                    'active' => true,
+                ]
+            );
+
+            return back()->with('success', __('Brain Rule saved — active across TikTok, Messenger, Instagram, WhatsApp & Test Bench.'));
+        }
+
+        if ($type === 'shop_rule') {
+            $rules = $this->trainingData($biz)['shop_rules'];
+            if (! in_array($answer, $rules, true)) {
+                $rules[] = mb_substr($answer, 0, 300, 'UTF-8');
+                $this->saveTraining($request, $biz, ['shop_rules' => array_slice($rules, 0, 50)]);
+            }
+
+            return back()->with('success', __('Shop Rule added — synced across all channels.'));
+        }
+
+        if ($type === 'style') {
+            $this->saveTraining($request, $biz, ['tone' => mb_substr($answer, 0, 500, 'UTF-8')]);
+
+            return back()->with('success', __('Response style updated — applied across all channels.'));
+        }
+
+        if (in_array($type, ['price_product', 'order_parsing'], true)) {
+            \App\Models\AiRuleProposal::create([
+                'business_id' => $biz,
+                'title' => ($type === 'price_product' ? 'Product/Price Correction: ' : 'Order/Parsing Issue: ').mb_substr($question, 0, 100, 'UTF-8'),
+                'detail' => "Customer input: {$question}\nExpected reply/behavior: {$answer}",
+                'rule_data' => [
+                    'source' => 'test_bench',
+                    'correction_type' => $type,
+                    'new_rule' => [
+                        'name' => 'Correction: '.mb_substr($question, 0, 70, 'UTF-8'),
+                        'trigger_type' => 'keyword',
+                        'match_text' => mb_substr($question, 0, 160, 'UTF-8'),
+                        'action' => 'answer',
+                        'reply_template' => $answer,
+                    ],
+                ],
+                'status' => 'pending',
+            ]);
+
+            return back()->with('success', __('Correction submitted as a Rule Proposal for review (never mutates core catalog silently).'));
+        }
+
+        // Default (`saved_qa`): Save to KnowledgeEntry (auto-reindexed via AiKnowledgeReindexObserver)
         \App\Models\KnowledgeEntry::updateOrCreate(
-            ['business_id' => $biz, 'title' => trim($data['question'])],
-            ['body' => trim($data['answer'])]
+            ['business_id' => $biz, 'title' => mb_substr($question, 0, 160, 'UTF-8')],
+            ['body' => $answer]
         );
 
-        return back()->with('success', __('Answer saved - the AI will use it from now on'));
+        return back()->with('success', __('Answer saved — the Unified AI will use it across all channels from now on.'));
     }
 
     /**

@@ -85,6 +85,7 @@ class ProductResolver
         array $turnSignals = [],
     ): array {
         $products = Product::where('business_id', $businessId)
+            ->where('is_active', true)
             ->get(['id', 'business_id', 'name', 'sku', 'barcode', 'aliases', 'price', 'stock_qty', 'reserved_qty']);
 
         if ($products->isEmpty()) {
@@ -147,7 +148,32 @@ class ProductResolver
             ];
         }
 
-        // 3. Current-turn image match (pHash first, then Gemini Vision catalog matching, else unmatched).
+        // 3. Current-turn image match (Category-First ProductVisualMatchService + pHash).
+        // CRITICAL FALSE-AVAILABILITY GUARD: If ProductVisualMatchService returned NOT_FOUND (e.g. Men's Trouser
+        // photo sent to a Women's Three-Piece shop!), NEVER score vision keywords or fall back to stale focus!
+        $visualResult = is_array($turnSignals['image_visual_result'] ?? null) ? $turnSignals['image_visual_result'] : null;
+        if ($visualResult !== null) {
+            $verdict = strtoupper((string) ($visualResult['verdict'] ?? ''));
+            if (in_array($verdict, ['NOT_FOUND', 'IRRELEVANT', 'BLURRY'], true)) {
+                return $this->emptyResult('vision_'.strtolower($verdict), true);
+            }
+            if ($verdict === 'UNSURE') {
+                $visCands = array_values(array_filter(
+                    array_map('intval', (array) ($visualResult['candidate_ids'] ?? [])),
+                    fn (int $id) => $products->contains('id', $id)
+                ));
+
+                return [
+                    'resolved_product_id' => null,
+                    'candidate_product_ids' => array_slice($visCands, 0, 4),
+                    'source' => 'vision_similar_unsure',
+                    'needs_clarification' => true,
+                    'explicit_match_found' => false,
+                    'scores' => [],
+                ];
+            }
+        }
+
         if (! empty($turnSignals['matched_product_id'])) {
             $pid = (int) $turnSignals['matched_product_id'];
             if ($products->contains('id', $pid)) {
@@ -243,10 +269,30 @@ class ProductResolver
             ];
         }
 
-        // 5. Nothing matched: require clarification if intent is product-dependent.
+        // 4c. Single-product shop auto-detection (migrated from RuralAiReplyBrain commit acffc46):
+        //     When a shop has ONLY ONE active product with a valid price (> 0), and the customer has
+        //     a product/order/price/bargain intent (or sent no conflicting product name), resolve directly
+        //     to that single product so the AI never asks "which product?" in a 1-product shop.
         $intents = (array) ($turnSignals['intents'] ?? []);
         $needsClarification = $intents === [] || array_intersect($intents, self::PRODUCT_DEPENDENT_INTENTS) !== [];
+        if ($products->count() === 1 && $needsClarification) {
+            /** @var Product $onlyProduct */
+            $onlyProduct = $products->first();
+            if ($onlyProduct && (float) $onlyProduct->price > 0) {
+                $onlyId = (int) $onlyProduct->id;
 
+                return [
+                    'resolved_product_id' => $onlyId,
+                    'candidate_product_ids' => [$onlyId],
+                    'source' => 'single_product_shop',
+                    'needs_clarification' => false,
+                    'explicit_match_found' => false,
+                    'scores' => [$onlyId => 0.78],
+                ];
+            }
+        }
+
+        // 5. Multiple-product shop and nothing matched: NEVER guess — require clarification.
         return $this->emptyResult('none', $needsClarification);
     }
 
@@ -311,7 +357,7 @@ class ProductResolver
             if ($needsProd) {
                 $understanding['needs_clarification'] = true;
             }
-        } elseif ($resolvedId !== null && in_array((string) ($resolution['source'] ?? ''), ['explicit_text', 'context_source', 'recent_focus', 'recent_message_focus', 'summary_focus', 'image_match', 'vision_image_match'], true)) {
+        } elseif ($resolvedId !== null && in_array((string) ($resolution['source'] ?? ''), ['explicit_text', 'context_source', 'recent_focus', 'recent_message_focus', 'summary_focus', 'image_match', 'vision_image_match', 'single_product_shop'], true)) {
             // Deterministic single product resolved cleanly -> clear product-ambiguity clarification,
             // EXCEPT when the turn still needs order/customer details (place_order, collect_info, order_status).
             $intents = (array) ($understanding['intents'] ?? []);

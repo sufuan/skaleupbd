@@ -84,6 +84,12 @@ class ReplyValidator
             $violations[] = 'markdown_not_allowed';
         }
 
+        // 1b. Hard zero-price protection (migrated from RuralAiReplyBrain::containsZeroPrice commit acffc46):
+        //     NEVER allow "0 টাকা", "০ টাকা", "৳0", "0 BDT", "দাম 0", "total 0" on any channel!
+        if ($this->containsZeroPrice($trimmed)) {
+            $violations[] = 'zero_price_detected';
+        }
+
         // 2. Prompt / internal instruction leak check
         $lower = mb_strtolower($trimmed, 'UTF-8');
         foreach (self::PROMPT_LEAK_MARKERS as $marker) {
@@ -135,10 +141,13 @@ class ReplyValidator
             }
         }
 
-        // 5. Negotiation floor protection: if QuoteNegotiationTool ran, never quote a price below floor_price!
+        // 5. Negotiation floor & fixed-price protection: if QuoteNegotiationTool ran, never quote a price below floor_price (or asking price when fixed_price)!
         foreach ($toolTraces as $t) {
             if (($t['tool'] ?? '') === 'QuoteNegotiationTool' && ! empty($t['result']['found'])) {
-                $floor = (float) ($t['result']['floor_price'] ?? 0);
+                $decisionKind = (string) ($t['result']['decision']['kind'] ?? '');
+                $floor = $decisionKind === 'fixed_price'
+                    ? (float) ($t['result']['effective_price'] ?? 0)
+                    : (float) ($t['result']['floor_price'] ?? 0);
                 if ($floor > 0) {
                     foreach ($replyFigures as $fig) {
                         if ($declinedCustomerOffer !== null && abs($fig - $declinedCustomerOffer) < 0.011) {
@@ -239,6 +248,9 @@ class ReplyValidator
         if (in_array('missing_order_item_breakdown', $violations, true)) {
             $extraCritique .= ' CRITICAL: The customer asked for an itemized breakdown! List EVERY invoice\'s actual item name(s), quantity, unit price, delivery charge, grand total, and status from LookupOrderStatusTool — do NOT omit item names!';
         }
+        if (in_array('zero_price_detected', $violations, true)) {
+            $extraCritique .= ' CRITICAL: NEVER quote 0 BDT / ০ টাকা / ৳0 as a product price or total! Use ONLY the exact positive price from GetProductDetailsTool, or ask the customer which product they want.';
+        }
         $critique = $violations !== []
             ? 'Fix these validation failures strictly: '.implode(', ', $violations).'. Use ONLY exact numbers from [LIVE TOOL OUTPUTS], match target language ('.$targetLang.'), include no unverified colors/URLs/phones.'.$extraCritique
             : '';
@@ -248,6 +260,16 @@ class ReplyValidator
             'violations' => $violations,
             'critique' => $critique,
         ];
+    }
+
+    /**
+     * Hard kill-switch detector for any zero-price claim ("0 টাকা", "০ টাকা", "৳0", "দাম 0", "price 0").
+     */
+    public function containsZeroPrice(string $body): bool
+    {
+        $norm = strtr($body, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+
+        return (bool) preg_match('/(?:৳\s*0(?![\d.])|(?<![\d.,])0(?:\.0+)?\s*(?:টাকা|৳|tk|taka|bdt)|(?:পণ্যের\s*দাম|দাম|মোট|price|total)\s*[:：\-]?\s*0(?![\d.]))/iu', $norm);
     }
 
     /**
@@ -280,13 +302,20 @@ class ReplyValidator
 
             if ($tool === 'GetProductDetailsTool' && ! empty($res['found'])) {
                 foreach (['regular_price', 'effective_price', 'offer_price'] as $k) {
-                    if (isset($res[$k]) && is_numeric($res[$k])) {
+                    if (isset($res[$k]) && is_numeric($res[$k]) && (float) $res[$k] > 0) {
                         $nums[] = (float) $res[$k];
                         $productPrices[] = (float) $res[$k];
                     }
                 }
+                if (is_array($res['pricing_breakdown'] ?? null) && ! empty($res['pricing_breakdown']['valid_price'])) {
+                    foreach (['unit_price', 'subtotal', 'discount', 'delivery_charge', 'payable_total'] as $pk) {
+                        if (isset($res['pricing_breakdown'][$pk]) && is_numeric($res['pricing_breakdown'][$pk]) && (float) $res['pricing_breakdown'][$pk] > 0) {
+                            $nums[] = (float) $res['pricing_breakdown'][$pk];
+                        }
+                    }
+                }
                 foreach ((array) ($res['variants'] ?? []) as $v) {
-                    if (isset($v['effective_price']) && is_numeric($v['effective_price'])) {
+                    if (isset($v['effective_price']) && is_numeric($v['effective_price']) && (float) $v['effective_price'] > 0) {
                         $nums[] = (float) $v['effective_price'];
                         $productPrices[] = (float) $v['effective_price'];
                     }
@@ -334,6 +363,18 @@ class ReplyValidator
                         foreach ($this->guard->extractFigures($body) as $kf) {
                             $nums[] = (float) $kf;
                         }
+                    }
+                }
+                foreach ((array) ($res['shop_rules'] ?? []) as $sr) {
+                    if (is_string($sr) && $sr !== '') {
+                        foreach ($this->guard->extractFigures($sr) as $sf) {
+                            $nums[] = (float) $sf;
+                        }
+                    }
+                }
+                if (! empty($res['training_profile']['advance_amount']) && is_string($res['training_profile']['advance_amount'])) {
+                    foreach ($this->guard->extractFigures($res['training_profile']['advance_amount']) as $af) {
+                        $nums[] = (float) $af;
                     }
                 }
             } elseif ($tool === 'QuoteNegotiationTool' && ! empty($res['found'])) {
@@ -400,6 +441,31 @@ class ReplyValidator
             }
         }
 
+        // Always allow verified numbers from the seller's own Shop Rules & AI Training profile
+        // (e.g. advance payment amount "১৫০ টাকা", delivery charges, shop rules).
+        try {
+            $training = app(BrainRuleEngine::class)->loadTrainingProfile($businessId);
+            foreach ((array) ($training['shop_rules'] ?? []) as $sr) {
+                if (is_string($sr) && $sr !== '') {
+                    foreach ($this->guard->extractFigures($sr) as $sf) {
+                        $nums[] = (float) $sf;
+                    }
+                }
+            }
+            if (! empty($training['advance_amount']) && is_string($training['advance_amount'])) {
+                foreach ($this->guard->extractFigures($training['advance_amount']) as $af) {
+                    $nums[] = (float) $af;
+                }
+            }
+            foreach (['delivery_inside', 'delivery_outside'] as $dk) {
+                if (isset($training[$dk]) && is_numeric($training[$dk]) && (float) $training[$dk] > 0) {
+                    $nums[] = (float) $training[$dk];
+                    $deliveryCharges[] = (float) $training[$dk];
+                }
+            }
+        } catch (\Throwable) {
+        }
+
         // Allow exact product + delivery sums (e.g. 1250 + 60 = 1310), qty 1..5 multiples,
         // and multi-product combined sums (2+ distinct items in one order + single delivery charge)!
         $uniqueProductPrices = array_values(array_unique($productPrices));
@@ -441,6 +507,13 @@ class ReplyValidator
         $parts = [(string) json_encode($toolTraces, JSON_UNESCAPED_UNICODE)];
         if (SchemaGuard::hasTable('policies')) {
             $parts[] = Policy::forBusiness($businessId)->where('is_active', true)->pluck('content')->implode(' ');
+        }
+        try {
+            $trainingBlock = app(BrainRuleEngine::class)->formatTrainingPromptBlock($businessId);
+            if ($trainingBlock !== '') {
+                $parts[] = $trainingBlock;
+            }
+        } catch (\Throwable) {
         }
         $bizPhone = (string) $this->settings->bizGet($businessId, "business.{$businessId}.phone", 'business.phone', '');
         $bizWeb = (string) $this->settings->bizGet($businessId, "business.{$businessId}.website", 'business.website', '');

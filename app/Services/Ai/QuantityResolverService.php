@@ -81,11 +81,11 @@ class QuantityResolverService
         $mode = 'replace';
         $parseTarget = $cleaned;
 
-        // Correction pattern: "3টা না, 5টা" / "3 na 5" / "২টা না ৩টা" -> keep ONLY the affirmative second part!
-        if (preg_match('/(?:^|\s)(?:\d+(?:\.\d+)?|\p{L}+)\s*(?:টা|টি|পিস|সেট|প্যাক|কম্বো|কেজি|গ্রাম|গজ|লিটার|ta|ti|pcs?|pieces?|set|pack|kg|g)?\s*(?:না|নয়|নয়|na|not)\s*[,،\-]?\s*(.+)$/iu', $cleaned, $cm)) {
+        // Correction pattern: "3টা না, 5টা" / "না, তিনটা না, দুইটা" / "3 na 5" -> keep ONLY the affirmative part after the LAST negation!
+        if (preg_match('/.*(?:^|[\s,،])(?:\d+(?:\.\d+)?|[\p{L}\p{M}]+)\s*(?:টা|টি|পিস|সেট|প্যাক|কম্বো|কেজি|গ্রাম|গজ|লিটার|ta|ti|pcs?|pieces?|set|pack|kg|g)?\s*(?:না|নয়|নয়|na|not)\s*[,،\-]?\s*(.+)$/iu', $cleaned, $cm)) {
             $parseTarget = trim($cm[1]);
             $mode = 'replace';
-        } elseif (preg_match('/(?:আরও|আরো|aro|more|extra|\+)\s*(?=\d|\p{L})/iu', $cleaned)) {
+        } elseif (preg_match('/(?:আরও|আরো|aro|more|extra|\+)\s*(?=\d|[\p{L}\p{M}])/iu', $cleaned)) {
             $mode = 'add';
         }
 
@@ -111,17 +111,34 @@ class QuantityResolverService
         $qtyStep = max(0.01, (float) ($product->qty_step ?? 1));
         $maxReasonable = max(1, (int) config('ai_commerce.quantity.max_reasonable_qty', 50));
 
-        // Handle "সেট" ambiguity on multi-unit packs/combos (Section 3: "২ সেট বললে ২ কম্বো নাকি ২টা থ্রিপিস?")
-        if ($unitKind === 'set' && $unitsPerPack > 1 && in_array($saleType, ['pack', 'combo'], true)) {
-            $packPieces = (int) round($rawVal * $unitsPerPack);
+        // Handle explicit "সেট" / "প্যাকেজ" / "কম্বো" / "অফার" / "প্রোডাক্ট" on multi-unit packs/combos:
+        // Customer asking "২ সেট" / "১ সেট" / "২টা কম্বো" explicitly means 2 catalog units (2 * units_per_pack garments)!
+        if ($unitKind === 'set' && $unitsPerPack > 1 && in_array($saleType, ['pack', 'combo', 'set'], true)) {
+            $unitKind = 'pack';
+        }
 
-            return $this->make(
-                'ambiguous_unit',
-                mode: $mode,
-                requestedPieces: $rawVal,
-                messageBn: "একটু পরিষ্কার করে বলবেন — আপনি কি {$this->fmtNum($rawVal)}টি কম্বো (মোট {$packPieces} {$unitLabel}) নিতে চাচ্ছেন, নাকি {$this->fmtNum($rawVal)} {$unitLabel} আলাদা?",
-                meta: ['raw_value' => $rawVal, 'units_per_pack' => $unitsPerPack]
-            );
+        // Handle bare "১টা" / "একটা দেন" on a multi-unit pack/combo when customer did NOT explicitly say individual garment ("১টা জামা")
+        // -> means 1 catalog product/combo (e.g. 1 combo of 3 garments = 1200 BDT, NOT 1/3 of a combo!).
+        if ($unitKind === 'bare_count' && $unitsPerPack > 1 && in_array($saleType, ['pack', 'combo', 'set'], true)) {
+            if (abs($rawVal - 1.0) < 0.0001) {
+                $unitKind = 'pack';
+            } elseif ($rawVal < $unitsPerPack) {
+                // Ambiguous bare count smaller than pack size (e.g. "২টা নিব" on a 3-piece combo: 2 sets or 2 pieces?)
+                $asPackPieces = (int) round($rawVal * $unitsPerPack);
+
+                return $this->make(
+                    'ambiguous_unit',
+                    mode: $mode,
+                    requestedPieces: $rawVal,
+                    messageBn: "আমাদের প্রতিটি সেট/কম্বোতে {$this->fmtNum($unitsPerPack)}টি {$unitLabel} থাকে। আপনি কি {$this->fmtNum($rawVal)}টি সম্পূর্ণ সেট (মোট {$asPackPieces} {$unitLabel}) নিতে চাচ্ছেন, নাকি {$this->fmtNum($rawVal)}টি আলাদা {$unitLabel}?",
+                    meta: ['raw_value' => $rawVal, 'units_per_pack' => $unitsPerPack, 'as_sets_pieces' => $asPackPieces]
+                );
+            } else {
+                // e.g. "৩টা নিব" / "৬টা নিব" / "৯টা নিব" on a 3-piece combo -> treat as garment/piece count!
+                $unitKind = 'piece';
+            }
+        } elseif ($unitKind === 'bare_count') {
+            $unitKind = 'piece';
         }
 
         // Handle UNCONFIRMED AI pack proposal (Owner Revision #3: NEVER auto-divide before seller confirms!)
@@ -396,15 +413,15 @@ class QuantityResolverService
             return ['value' => $n, 'unit_kind' => 'piece', 'multiplier' => $mult];
         }
 
-        // C. Explicit Pack / Combo ("২ প্যাক", "২ কম্বো", "2 packs", "2 combo") -> NEVER divide
-        if (preg_match('/(?<![\p{L}\d])(\d+(?:\.\d+)?|এক|দুই|দু|তিন|চার|পাঁচ|ছয়|ছয়|সাত|আট|নয়|নয়|দশ|one|two|three|four|five|six|ek|dui|tin|char|pach|chhoy|choy)\s*(?:টা|টি)?\s*(?:প্যাক|প্যাকেট|কম্বো|বান্ডেল|pack|packs|packet|combo|combos|bundle)(?![\p{L}\d])/iu', $low, $m)) {
+        // C. Explicit Pack / Combo / Package / Offer / Product ("২ প্যাক", "২ কম্বো", "২ প্যাকেজ", "১টা অফার", "২টা প্রোডাক্ট") -> NEVER divide
+        if (preg_match('/(?<![\p{L}\d])(\d+(?:\.\d+)?|এক|দুই|দু|তিন|চার|পাঁচ|ছয়|ছয়|সাত|আট|নয়|নয়|দশ|one|two|three|four|five|six|seven|eight|nine|ten|ek|dui|tin|char|pach|chhoy|choy)\s*(?:টা|টি|ta|ti)?\s*(?:প্যাক|প্যাকেট|প্যাকেজ|কম্বো|বান্ডেল|অফার|প্রোডাক্ট|pack|packs|packet|package|packages|combo|combos|bundle|offer|product|products)(?![\p{L}\d])/iu', $low, $m)) {
             $n = is_numeric($m[1]) ? (float) $m[1] : (self::NUMBER_WORDS[$m[1]] ?? 0.0);
 
             return ['value' => $n, 'unit_kind' => 'pack', 'multiplier' => 1.0];
         }
 
-        // D. Set ("২ সেট", "2 set")
-        if (preg_match('/(?<![\p{L}\d])(\d+(?:\.\d+)?|এক|দুই|দু|তিন|চার|পাঁচ|ছয়|ছয়|সাত|আট|নয়|নয়|দশ|one|two|three|four|five|six|ek|dui|tin|char|pach|chhoy|choy)\s*(?:টা|টি)?\s*(?:সেট|sets?)(?![\p{L}\d])/iu', $low, $m)) {
+        // D. Set ("১ সেট", "২ সেট", "২টা সেট", "2 set") -> catalog set/unit
+        if (preg_match('/(?<![\p{L}\d])(\d+(?:\.\d+)?|এক|দুই|দু|তিন|চার|পাঁচ|ছয়|ছয়|সাত|আট|নয়|নয়|দশ|one|two|three|four|five|six|seven|eight|nine|ten|ek|dui|tin|char|pach|chhoy|choy)\s*(?:টা|টি|ta|ti)?\s*(?:সেট|sets?)(?![\p{L}\d])/iu', $low, $m)) {
             $n = is_numeric($m[1]) ? (float) $m[1] : (self::NUMBER_WORDS[$m[1]] ?? 0.0);
 
             return ['value' => $n, 'unit_kind' => 'set', 'multiplier' => 1.0];
@@ -428,17 +445,25 @@ class QuantityResolverService
             return ['value' => $n, 'unit_kind' => $kind, 'multiplier' => 1.0];
         }
 
-        // G. Standard pieces: digits + unit ("৬টা", "6 ta", "6 pcs", "৬ পিস", "0টা", "1.5টা")
-        if (preg_match('/(?<![\p{L}\d\-_])(\d+(?:\.\d+)?)\s*(?:টাই|টা|টি|পিস|খানা|ta|ti|pis|pcs?|pieces?|khana)(?![\p{L}\d])/iu', $low, $m)) {
-            return ['value' => (float) $m[1], 'unit_kind' => 'piece', 'multiplier' => 1.0];
+        // G0. Explicit garment / piece words ("৬টা জামা", "৯টা ড্রেস", "৬ পিস", "6 garments", "9 pcs") -> ALWAYS physical piece count!
+        $wordAlts = implode('|', array_map(fn ($w) => preg_quote($w, '/'), array_keys(self::NUMBER_WORDS)));
+        if (preg_match("/(?<![\p{L}\d\-_])(\d+(?:\.\d+)?|{$wordAlts})\s*(?:টাই|টা|টি|ta|ti)?\s*(?:পিস|জামা|ড্রেস|কাপড়|কাপড়|পোশাক|শাড়ি|শাড়ি|পাঞ্জাবি|কুর্তি|pis|pcs?|pieces?|dress(?:es)?|garments?|items?)(?![\p{L}\d])/iu", $low, $m)) {
+            $rawTok = mb_strtolower($m[1], 'UTF-8');
+            $n = is_numeric($rawTok) ? (float) $rawTok : (self::NUMBER_WORDS[$rawTok] ?? 0.0);
+
+            return ['value' => $n, 'unit_kind' => 'piece', 'multiplier' => 1.0];
         }
 
-        // H. Bangla/English/Banglish number words + unit (STRICT leading boundary so "অনেকটা" / "প্রত্যেকটা" NEVER match "একটা"!)
-        $wordAlts = implode('|', array_map(fn ($w) => preg_quote($w, '/'), array_keys(self::NUMBER_WORDS)));
-        if (preg_match("/(?<![\p{L}\d])({$wordAlts})\s*(?:টাই|টা|টি|পিস|খানা|ta|ti|pis|pcs?|pieces?)(?![\p{L}\d])/iu", $low, $m)) {
+        // G. Bare count: digits + টা/টি ("১টা দেন", "২টা নিব", "৬টা লাগবে")
+        if (preg_match('/(?<![\p{L}\d\-_])(\d+(?:\.\d+)?)\s*(?:টাই|টা|টি|খানা|ta|ti|khana)(?![\p{L}\d])/iu', $low, $m)) {
+            return ['value' => (float) $m[1], 'unit_kind' => 'bare_count', 'multiplier' => 1.0];
+        }
+
+        // H. Bangla/English/Banglish number words + টা/টি (STRICT leading boundary so "অনেকটা" / "প্রত্যেকটা" NEVER match "একটা"!)
+        if (preg_match("/(?<![\p{L}\d])({$wordAlts})\s*(?:টাই|টা|টি|খানা|ta|ti|khana)(?![\p{L}\d])/iu", $low, $m)) {
             $w = mb_strtolower($m[1], 'UTF-8');
             if (array_key_exists($w, self::NUMBER_WORDS)) {
-                return ['value' => (float) self::NUMBER_WORDS[$w], 'unit_kind' => 'piece', 'multiplier' => 1.0];
+                return ['value' => (float) self::NUMBER_WORDS[$w], 'unit_kind' => 'bare_count', 'multiplier' => 1.0];
             }
         }
 

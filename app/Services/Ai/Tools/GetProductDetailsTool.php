@@ -52,18 +52,35 @@ class GetProductDetailsTool implements AiTool
             ? (int) $product->variants->sum(fn ($v) => $v->available())
             : max(0, $product->available());
 
+        $qty = isset($args['quantity']) && is_numeric($args['quantity']) && (float) $args['quantity'] > 0
+            ? (float) $args['quantity']
+            : 1.0;
+        $deliveryCharge = isset($args['delivery_charge']) && is_numeric($args['delivery_charge'])
+            ? (float) $args['delivery_charge']
+            : null;
+        $pricing = app(\App\Services\NegotiationService::class)->calculateLinePricing($product, $qty, null, $deliveryCharge);
+
         return [
             'found' => true,
             'id' => (int) $product->id,
             'name' => (string) $product->name,
             'sku' => $product->sku,
             'barcode' => $product->barcode,
+            'sale_type' => (string) ($product->sale_type ?: 'single'),
+            'unit_label' => (string) ($product->unit_label ?: 'পিস'),
+            'units_per_pack' => (float) ($product->units_per_pack ?: 1),
+            'min_order_qty' => (float) ($product->min_order_qty ?: 1),
+            'qty_step' => (float) ($product->qty_step ?: 1),
+            'volume_discounts' => is_array($product->volume_discounts) ? $product->volume_discounts : [],
             'regular_price' => (float) $product->price,
             'effective_price' => $product->effectivePrice(),
             'offer_active' => $product->offerActive(),
             'offer_price' => $product->offerActive() ? (float) $product->offer_price : null,
+            'pricing_breakdown' => $pricing,
             'available_stock' => $totalAvailable,
             'manage_stock' => (bool) $product->manage_stock,
+            'has_image' => ! empty($product->image),
+            'gallery_count' => is_array($product->gallery) ? count(array_filter($product->gallery)) : 0,
             'short_description' => $product->short_description,
             'long_description' => $product->long_description,
             'warranty_policy' => $product->warranty_policy,

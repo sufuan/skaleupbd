@@ -158,6 +158,7 @@ class ReplyGenerator
                 }
                 if ($toolName === 'UpdateOrderDetailsTool') {
                     $entities = is_array($understanding['entities'] ?? null) ? $understanding['entities'] : [];
+                    $uIntents = (array) ($understanding['intents'] ?? []);
                     if (empty($args['invoice_no']) && empty($args['order_id']) && ! empty($entities['order_id'])) {
                         $args['invoice_no'] = (string) $entities['order_id'];
                     }
@@ -166,6 +167,27 @@ class ReplyGenerator
                     }
                     if (empty($args['customer_address']) && empty($args['address']) && empty($args['new_address']) && ! empty($entities['address'])) {
                         $args['customer_address'] = (string) $entities['address'];
+                    }
+                    if (! isset($args['quantity']) && ! isset($args['qty']) && isset($entities['quantity']) && is_numeric($entities['quantity']) && (int) $entities['quantity'] >= 1) {
+                        $args['quantity'] = (int) $entities['quantity'];
+                    }
+                    // Section 25: Normalize garment count -> product/combo quantity deterministically on UpdateOrderDetailsTool!
+                    if (isset($args['quantity']) || isset($args['qty'])) {
+                        $uText = (string) ($understanding['normalized_text'] ?? '');
+                        $uPid = (int) ($understanding['resolved_product_id'] ?? $conversation->product_id ?? 0);
+                        if ($uPid > 0 && $uText !== '') {
+                            $uProd = \App\Models\Product::where('business_id', $biz)->find($uPid);
+                            if ($uProd && (float) ($uProd->units_per_pack ?: 1) > 1.0) {
+                                $qCheck = app(\App\Services\Ai\QuantityResolverService::class)->resolve($uText, $uProd);
+                                if (($qCheck['status'] ?? '') === 'resolved' && ! empty($qCheck['order_qty'])) {
+                                    $args['quantity'] = (int) round((float) $qCheck['order_qty']);
+                                    unset($args['qty']);
+                                }
+                            }
+                        }
+                    }
+                    if (! isset($args['cancel']) && in_array('cancel_order', $uIntents, true)) {
+                        $args['cancel'] = true;
                     }
                 }
                 // Guard QuoteNegotiationTool against hallucinating a different product than resolved focus
@@ -179,6 +201,64 @@ class ReplyGenerator
                     if (empty($args['items']) && empty($args['add_items']) && empty($args['product_id']) && ! $hasSavedDraftCart && ! empty($understanding['resolved_product_id'])) {
                         $args['product_id'] = (int) $understanding['resolved_product_id'];
                     }
+                    // Section 25: Deterministic Combo/Pack Quantity Guard — prevent LLM from passing garment count
+                    // (e.g. 3 or 6 garments on a 3-piece combo) as product quantity (1 or 2 sets)!
+                    $cText = (string) ($understanding['normalized_text'] ?? '');
+                    if ($cText !== '') {
+                        $qtySvc = app(\App\Services\Ai\QuantityResolverService::class);
+                        if (! empty($args['items']) && is_array($args['items']) && count($args['items']) === 1) {
+                            $itemPid = (int) ($args['items'][0]['product_id'] ?? 0);
+                            $cProd = $itemPid > 0 ? \App\Models\Product::where('business_id', $biz)->find($itemPid) : null;
+                            if ($cProd && (float) ($cProd->units_per_pack ?: 1) > 1.0) {
+                                $qCheck = $qtySvc->resolve($cText, $cProd);
+                                if (($qCheck['status'] ?? '') === 'resolved' && ! empty($qCheck['order_qty'])) {
+                                    $args['items'][0]['quantity'] = (int) round((float) $qCheck['order_qty']);
+                                } elseif (in_array($qCheck['status'] ?? '', ['not_divisible', 'ambiguous_unit'], true)) {
+                                    $toolTraces[] = [
+                                        'tool' => 'CreateOrderDraftTool',
+                                        'ok' => true,
+                                        'args' => $args,
+                                        'result' => [
+                                            'status' => 'quantity_clarification_needed',
+                                            'reason' => $qCheck['status'],
+                                            'message_bn' => $qCheck['message_bn'],
+                                            'meta' => $qCheck['meta'] ?? [],
+                                        ],
+                                        'error' => null,
+                                        'duration_ms' => 1,
+                                    ];
+                                    $toolCallsMade++;
+
+                                    continue;
+                                }
+                            }
+                        } elseif (! empty($args['product_id'])) {
+                            $cProd = \App\Models\Product::where('business_id', $biz)->find((int) $args['product_id']);
+                            if ($cProd && (float) ($cProd->units_per_pack ?: 1) > 1.0) {
+                                $qCheck = $qtySvc->resolve($cText, $cProd);
+                                if (($qCheck['status'] ?? '') === 'resolved' && ! empty($qCheck['order_qty'])) {
+                                    $args['quantity'] = (int) round((float) $qCheck['order_qty']);
+                                } elseif (in_array($qCheck['status'] ?? '', ['not_divisible', 'ambiguous_unit'], true)) {
+                                    $toolTraces[] = [
+                                        'tool' => 'CreateOrderDraftTool',
+                                        'ok' => true,
+                                        'args' => $args,
+                                        'result' => [
+                                            'status' => 'quantity_clarification_needed',
+                                            'reason' => $qCheck['status'],
+                                            'message_bn' => $qCheck['message_bn'],
+                                            'meta' => $qCheck['meta'] ?? [],
+                                        ],
+                                        'error' => null,
+                                        'duration_ms' => 1,
+                                    ];
+                                    $toolCallsMade++;
+
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     // Safety guard: NEVER allow bare `confirmed: true` to silently create an order from guessed
                     // older products when NO open order draft exists AND the current turn did not explicitly
                     // mention any product (prevents wrong-item orders like OB325 with Blue Panjabi instead of T-Shirt).
@@ -188,6 +268,21 @@ class ReplyGenerator
                     if ($wantsConfirm && ! $hasSavedDraftCart && ! $hasCurrentTurnProductMatch) {
                         $args['confirmed'] = false;
                         unset($args['confirm']);
+                    }
+                    // Repeated Confirmation Loop Fix (Step 6): when conversation is ALREADY in AWAITING_CONFIRMATION
+                    // with a complete draft and customer sends an explicit confirmation ("হ্যাঁ", "জি", "কনফার্ম", "ok", "confirm")
+                    // without modifying quantity/items, enforce confirmed=true so AI never asks "Confirm korbo?" twice!
+                    $curState = app(\App\Services\Ai\ConversationStateMachine::class)->current($conversation);
+                    $savedDraft = is_array(($conversation->state_data ?? [])['ai_order_draft'] ?? null) ? ($conversation->state_data ?? [])['ai_order_draft'] : [];
+                    $draftComplete = ! empty($savedDraft['items'])
+                        && ! empty($savedDraft['customer_name'])
+                        && ! empty($savedDraft['customer_phone'])
+                        && ! empty($savedDraft['customer_address']);
+                    $normConfirm = mb_strtolower(trim((string) ($understanding['normalized_text'] ?? '')), 'UTF-8');
+                    $isExplicitConfirm = (bool) preg_match('/^(?:হ্যাঁ|হ্যা|জি|জ্বি|জ্বী|ওকে|ঠিক\s*আছে|কনফার্ম|কনফার্ম\s*করেন|কনফার্ম\s*করুন|অর্ডার\s*করেন|অর্ডার\s*কনফার্ম|করে\s*দিন|করে\s*দেন|yes|ok|okay|confirm|confirmed|ji|ha|haa|thik\s*ache|thik\s*ase|confirm\s*koren|confirm\s*korun|order\s*confirm)[!।.,\s]*$/iu', $normConfirm);
+                    $hasNewQtyOrItems = isset($args['quantity']) || isset($args['add_items']) || isset($args['remove_product_id']);
+                    if (! $wantsConfirm && $curState === \App\Services\Ai\ConversationStateMachine::AWAITING_CONFIRMATION && $draftComplete && $isExplicitConfirm && ! $hasNewQtyOrItems) {
+                        $args['confirmed'] = true;
                     }
                     if (empty($args['customer_phone']) && empty($args['phone']) && empty($args['mobile']) && ! empty($entities['phone'])) {
                         $args['customer_phone'] = (string) $entities['phone'];
@@ -317,6 +412,21 @@ class ReplyGenerator
         }
         $kbBlock = $chunksText !== [] ? implode("\n", $chunksText) : 'None retrieved.';
 
+        $guidanceLines = [];
+        foreach ((array) ($retrieval['brain_rules']['guidance_rules'] ?? []) as $gr) {
+            $tpl = trim((string) ($gr['reply_template'] ?? ''));
+            $guidanceLines[] = sprintf(
+                '- [%s | action=%s] %s%s',
+                (string) ($gr['trigger_type'] ?? 'rule'),
+                (string) ($gr['action'] ?? 'answer'),
+                (string) ($gr['name'] ?? ''),
+                $tpl !== '' ? ' -> '.$tpl : ''
+            );
+        }
+        $brainRuleBlock = $guidanceLines !== []
+            ? "\n\n[APPLIED BRAIN RULES GUIDANCE]\n".implode("\n", $guidanceLines)
+            : '';
+
         $toolBlock = $toolTraces !== []
             ? (string) json_encode($toolTraces, JSON_UNESCAPED_UNICODE)
             : 'No live tool outputs yet.';
@@ -357,6 +467,7 @@ class ReplyGenerator
             ."\n\n[UNDERSTANDING OUTPUT]\n"
             .json_encode($understanding, JSON_UNESCAPED_UNICODE)
             ."\n\n[RETRIEVED KNOWLEDGE & POLICIES]\n{$kbBlock}"
+            .$brainRuleBlock
             ."\n\n[LIVE TOOL OUTPUTS]\n{$toolBlock}"
             ."\n\n[WHITELISTED TOOLS AVAILABLE]\n"
             .implode(', ', $this->tools->whitelistedNames())

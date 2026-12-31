@@ -81,7 +81,8 @@ class AiGuardService
             }
         }
         // Sign-less price/charge right after a price or charge word: দাম ৫৫০ / চার্জ ৭৫ / charge: 75 / price: 550
-        if (preg_match_all('/(?:দাম|মাত্র|চার্জ|price|charge)\s*:?\s*(\d+(?:\.\d+)?)/iu', $clean, $m)) {
+        // Negative lookahead prevents quantity tokens ("dam 2 ta 3600 taka", "দাম ২টা ৩৬০০ টাকা") from being misread as a 2 BDT price!
+        if (preg_match_all('/(?:দাম|মাত্র|চার্জ|price|charge)\s*:?\s*(\d+(?:\.\d+)?)(?!\s*(?:টা|টি|টার|পিস|পিসের|সেট|প্যাক|জোড়া|কেজি|ta|ti|tar|pcs?|pieces?|pice|set|pack)(?![\p{L}\p{N}]))/iu', $clean, $m)) {
             foreach ($m[1] as $n) {
                 $out[] = (float) $n;
             }

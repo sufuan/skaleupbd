@@ -72,8 +72,9 @@ class Product extends Model
             if ($minQty <= 0 || $orderQty < $minQty) {
                 continue;
             }
-            if (isset($tier['price']) && is_numeric($tier['price']) && (float) $tier['price'] > 0) {
-                $best = min($best, (float) $tier['price']);
+            $tierPrice = $tier['price'] ?? $tier['unit_price'] ?? null;
+            if ($tierPrice !== null && is_numeric($tierPrice) && (float) $tierPrice > 0) {
+                $best = min($best, (float) $tierPrice);
             } elseif (isset($tier['discount_pct']) && is_numeric($tier['discount_pct']) && (float) $tier['discount_pct'] > 0) {
                 $pct = min(90.0, max(0.0, (float) $tier['discount_pct']));
                 $best = min($best, round($base * (1 - $pct / 100), 2));

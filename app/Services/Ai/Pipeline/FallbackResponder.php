@@ -154,11 +154,17 @@ class FallbackResponder
         }
 
         // First holding reply (ALWAYS sent immediately!)
-        if ($reasonCode === 'voice_transcription_failed') {
+        if ($reasonCode === 'tiktok_api_no_audio_url') {
             $text = match ($lang) {
-                'bn' => 'দুঃখিত, ভয়েস মেসেজটি স্পষ্ট শোনা যাচ্ছে না। কষ্ট করে একটু লিখে জানাবেন, আমাদের প্রতিনিধি সাথে সাথেই সাহায্য করছেন।',
-                'en' => 'Sorry, the voice message is not clear enough to hear. Could you please type your message? Our team is right here to help.',
-                default => 'Dukkhito, voice message ti sposhto shona jacche na. Koshto kore ektu likhe janaben, amader protinidhi shathe shathei shahajjo korchen.',
+                'bn' => 'আপনার ভয়েস মেসেজটি এখানে শোনা যাচ্ছে না। অনুগ্রহ করে একটু লিখে পাঠাবেন, তাহলে আমি এখনই আপনাকে সাহায্য করতে পারব।',
+                'en' => 'Your voice message cannot be played here. Could you please type your message so I can help you right away?',
+                default => 'Apnar voice message ti ekhane shona jacche na. Onugroho kore ektu likhe pathaben, tahole ami ekhoni shahajjo korte parbo.',
+            };
+        } elseif ($reasonCode === 'voice_transcription_failed') {
+            $text = match ($lang) {
+                'bn' => 'আপনার ভয়েস মেসেজটি পুরোপুরি পরিষ্কার বুঝতে পারিনি। অনুগ্রহ করে আরেকবার বলবেন অথবা একটু লিখে পাঠাবেন?',
+                'en' => 'I could not understand your voice message clearly. Could you please say it again or type it out?',
+                default => 'Apnar voice message ti puropuri porishkar bujhte parini. Onugroho kore arekbar bolben othoba ektu likhe pathaben?',
             };
         } elseif ($reasonCode === 'zero_points') {
             $text = match ($lang) {

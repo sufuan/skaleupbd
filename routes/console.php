@@ -5,8 +5,9 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('ai:process-pending')->everyMinute()->withoutOverlapping(5);
-// cPanel-compatible queue worker: drains queued AI replies / media jobs every minute without a persistent daemon.
-Schedule::command('queue:work --stop-when-empty --max-time=50 --tries=2')->everyMinute()->withoutOverlapping();
+// cPanel-compatible continuous-minute queue worker: polls every 1s for 55s per cron minute
+// instead of --stop-when-empty (which caused 50-68s idle waits between cron ticks).
+Schedule::command('queue:work --max-time=55 --sleep=1 --tries=2 --timeout=90')->everyMinute()->withoutOverlapping(2);
 Schedule::command('workinbox:run')->everyFiveMinutes()->withoutOverlapping(5);
 Schedule::command('pricing:expire-cycles')->daily();
 Schedule::command('storefront:lapse-sweep')->daily()->withoutOverlapping(10);
@@ -189,29 +190,48 @@ Artisan::command('workinbox:run', function () {
 })->purpose('Run the Work Inbox rules: create problem tasks, auto-close resolved ones, escalate overdue ones');
 
 Artisan::command('ai:process-pending', function () {
-    $brain = app(\App\Services\RuleBrainService::class);
-    $graph = app(\App\Services\MetaGraphService::class);
     $ids = \App\Models\ChatMessage::where('direction', 'in')
+        ->where('sender', 'customer')
         ->where('created_at', '>=', now()->subDay())
+        ->where('created_at', '<=', now()->subSeconds(12))
         ->distinct()
         ->pluck('conversation_id');
-    $answered = 0;
+    $dispatched = 0;
     foreach ($ids as $cid) {
         $conv = \App\Models\Conversation::find($cid);
-        if (!$conv) {
+        if (! $conv || $conv->ai_paused) {
             continue;
         }
-        if (app(\App\Services\Ai\SellerAiSettingsService::class)->isAiFirst((int) $conv->business_id)) {
-            continue;
+        $biz = (int) $conv->business_id;
+        $lastRunInbound = (int) (\App\Models\AiRun::where('business_id', $biz)
+            ->where('conversation_id', $conv->id)
+            ->whereIn('final_action', ['shadow', 'sent', 'draft', 'handoff', 'fallback', 'skipped', 'ignored'])
+            ->max('inbound_message_id') ?? 0);
+        if ($lastRunInbound > 0) {
+            $lastHumanOut = (int) (\App\Models\ChatMessage::where('business_id', $biz)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'out')
+                ->where('sender', '!=', 'ai')
+                ->max('id') ?? 0);
+            $afterId = max($lastRunInbound, $lastHumanOut);
+        } else {
+            $afterId = (int) (\App\Models\ChatMessage::where('business_id', $biz)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'out')
+                ->max('id') ?? 0);
         }
-        $reply = $brain->processPending($conv);
-        if ($reply) {
-            $graph->dispatch($reply);
-            $answered++;
+        $latestInbound = (int) (\App\Models\ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conv->id)
+            ->where('direction', 'in')
+            ->where('sender', 'customer')
+            ->max('id') ?? 0);
+        if ($latestInbound > $afterId) {
+            \App\Jobs\Ai\RunAiPipelineJob::dispatch($conv->id, $latestInbound);
+            $dispatched++;
         }
     }
-    $this->comment('AI pending sweep: '.$answered.' conversation(s) answered');
-})->purpose('Answer stored customer message bursts after their quiet window (debounce safety net)');
+    $this->comment('AI v2 pending sweep: '.$dispatched.' conversation(s) queued');
+})->purpose('Safety net sweep: queue Unified AI v2 pipeline for any unprocessed customer message bursts');
 
 Artisan::command('ads:sync-meta', function () {
     $svc = app(\App\Services\MetaAdsService::class);

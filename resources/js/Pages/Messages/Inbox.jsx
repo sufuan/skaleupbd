@@ -284,7 +284,7 @@ function DraftCard({ draft, isNewest, product }) {
 
             <div className="mb-2.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--mut)]">
                 {draft.time && <span>{draft.time} ·</span>}
-                {draft.no_rule ? (
+                {draft.no_rule || !draft.rule ? (
                     <span>{t('No rule matched - the AI drafted this from the product description. Check it before sending.')}</span>
                 ) : (
                     <span>
@@ -1719,14 +1719,42 @@ export default function Inbox({
                                                                     )}
                                                                     {(m.attachment_type === 'audio' || m.attachment_type === 'voice') && (() => {
                                                                         const audioSrc = m.attachment_path ? `/storage/${m.attachment_path}` : (m.attachment_meta?.url || null);
+                                                                        const durSec = Number(m.attachment_meta?.duration || 0);
+                                                                        const durLabel = durSec > 0 ? `${String(Math.floor(durSec / 60)).padStart(2, '0')}:${String(Math.round(durSec % 60)).padStart(2, '0')}` : null;
+                                                                        const tStatus = m.meta?.transcript_status || m.attachment_meta?.transcript_status || (m.transcript ? 'ok' : null);
+                                                                        const noAudioReason = m.attachment_meta?.media_unavailable_reason || null;
                                                                         return (
                                                                             <div className="mb-1 space-y-1">
-                                                                                {audioSrc && (
+                                                                                {audioSrc ? (
                                                                                     <audio controls preload="metadata" src={audioSrc} className="max-w-[230px] h-8" />
+                                                                                ) : (
+                                                                                    <div className="rounded-md border border-black/10 bg-black/5 px-2.5 py-1.5 text-[12px]">
+                                                                                        <div className="font-semibold">
+                                                                                            {t('Voice message')}{durLabel ? ` (${durLabel})` : ''}
+                                                                                        </div>
+                                                                                        <div className="text-[11px] opacity-75">
+                                                                                            {noAudioReason === 'tiktok_api_no_audio_url'
+                                                                                                ? t('TikTok API does not share voice audio files — listen in the TikTok app')
+                                                                                                : t('Audio file unavailable')}
+                                                                                        </div>
+                                                                                    </div>
                                                                                 )}
-                                                                                <div className="text-[12px] opacity-85">
-                                                                                    {t('Voice message')}{m.transcript ? `: "${m.transcript}"` : ''}
-                                                                                </div>
+                                                                                {audioSrc && (
+                                                                                    <div className="text-[12px] opacity-85">
+                                                                                        {t('Voice message')}{durLabel ? ` (${durLabel})` : ''}{m.transcript ? `: "${m.transcript}"` : ''}
+                                                                                    </div>
+                                                                                )}
+                                                                                {tStatus && (
+                                                                                    <div className="text-[10.5px] opacity-70">
+                                                                                        {tStatus === 'ok'
+                                                                                            ? t('Status: Transcribed')
+                                                                                            : tStatus === 'failed'
+                                                                                            ? t('Status: Transcription failed')
+                                                                                            : tStatus === 'unavailable'
+                                                                                            ? t('Status: Audio unavailable from platform')
+                                                                                            : t('Status: Pending transcription')}
+                                                                                    </div>
+                                                                                )}
                                                                             </div>
                                                                         );
                                                                     })()}

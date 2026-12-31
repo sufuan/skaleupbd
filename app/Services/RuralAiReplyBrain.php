@@ -2523,7 +2523,7 @@ PROMPT
     {
         $lines = [];
         try {
-            $rules = (array) $this->settings->bizGet($biz, "ai.{$biz}.shop_rules", 'ai.shop_rules', []);
+            $rules = (array) (app(\App\Services\Ai\Pipeline\BrainRuleEngine::class)->loadTrainingProfile($biz)['shop_rules'] ?? []);
             foreach (array_slice($rules, 0, 8) as $r) {
                 if (is_string($r) && trim($r) !== '') {
                     $lines[] = '- নিয়ম: '.trim($r);

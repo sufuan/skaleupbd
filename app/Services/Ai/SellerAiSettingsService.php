@@ -35,7 +35,8 @@ class SellerAiSettingsService
 
         return new SellerSetting([
             'business_id' => $businessId,
-            'ai_pipeline_mode' => SellerSetting::PIPELINE_LEGACY,
+            'ai_pipeline_mode' => SellerSetting::PIPELINE_AI_FIRST,
+            'ai_v2_commerce_enabled' => true,
             'ai_mode' => null,
             'tone' => 'friendly',
             'languages_json' => ['bn', 'banglish', 'en'],
@@ -89,20 +90,16 @@ class SellerAiSettingsService
      */
     public function rawPipelineMode(int $businessId): string
     {
-        return (string) ($this->forBusiness($businessId)->ai_pipeline_mode ?: SellerSetting::PIPELINE_LEGACY);
+        return SellerSetting::PIPELINE_AI_FIRST;
     }
 
     /**
-     * Effective pipeline mode: immediately returns `legacy` when the global
-     * emergency switch "Force legacy for all shops" is enabled.
+     * Effective pipeline mode: Unified AI v2 Commerce Pipeline is the ONLY active runtime.
+     * Legacy mode is retired as an active runtime; emergency AI stop is handled via ai_panic / ai_mode=off.
      */
     public function pipelineMode(int $businessId): string
     {
-        if ($this->isForceLegacyAll()) {
-            return SellerSetting::PIPELINE_LEGACY;
-        }
-
-        return $this->rawPipelineMode($businessId);
+        return SellerSetting::PIPELINE_AI_FIRST;
     }
 
     public function isLegacy(int $businessId): bool
@@ -123,14 +120,11 @@ class SellerAiSettingsService
     /**
      * Per-seller feature flag for AI v2 Commerce (visual matching, product-aware
      * quantity engine, strict state machine, order update/cancel).
+     * Always active in the Unified AI v2 Commerce Pipeline runtime.
      */
     public function isV2CommerceEnabled(int $businessId): bool
     {
-        if ($businessId <= 0 || ! SchemaGuard::hasTable('seller_settings') || ! SchemaGuard::hasColumn('seller_settings', 'ai_v2_commerce_enabled')) {
-            return false;
-        }
-
-        return (bool) ($this->forBusiness($businessId)->ai_v2_commerce_enabled ?? false);
+        return $businessId > 0;
     }
 
     public function setV2CommerceEnabled(int $businessId, bool $enabled, ?User $actor = null): SellerSetting

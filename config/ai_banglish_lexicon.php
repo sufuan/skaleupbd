@@ -52,4 +52,26 @@ return [
         'বন্ধ করো', 'বন্ধ করুন', 'আর মেসেজ দিবেন না', 'আর মেসেজ দিও না', 'মেসেজ বন্ধ করুন',
         'ar message diben na', 'message bondho koren', 'message bondho korun',
     ],
+
+    // Consolidated spam, abuse (RuralAiReplyBrain + RuleBrainService), and wholesale lexicons
+    // so PolicyEngine has ZERO dependency on legacy RuleBrainService::INTENTS.
+    'spam_keywords' => [
+        'follower', 'ফলোয়ার', 'সস্তায় follower', 'cheap follower', 'like কিনুন',
+        'free money', 'click here', 'click link', 'earn money', 'make money',
+        'casino', 'ক্যাসিনো', 'betting', 'বাজি', 'ফ্রি টাকা', 'টাকা ইনকাম',
+        'লিংকে ক্লিক', 'crypto', 'double investment', 'lottery', 'লটারি',
+    ],
+
+    'abuse_keywords' => [
+        'গুয়া', 'গুয়া', 'গুয়ার', 'গুয়ার', 'শালা', 'শালার', 'হালার', 'হালা',
+        'বালের', 'বাল ', 'মাদারচোদ', 'চোদা', 'চুদ', 'বাইনচোদ', 'খানকি', 'মাগি', 'মাগির পোলা',
+        'কুত্তার', 'কুত্তার বাচ্চা', 'হারামজাদা', 'হারামি', 'শুয়োরের', 'শুয়োরের', 'লাথি', 'ব্লক মাইরা',
+        'fuck', 'bitch', 'bastard', 'motherfucker', 'madarchod', 'haramjada', 'shala', 'asshole',
+    ],
+
+    'wholesale_keywords' => [
+        'পাইকারি', 'পাইকারী', 'হোলসেল', 'রিসেল', 'রিসেলার', 'ডিলার', 'ডিস্ট্রিবিউটর',
+        'বাল্ক', 'অনেক পিস', 'কার্টন', 'ডজন', 'বেশি পরিমাণে',
+        'paikari', 'wholesale', 'whole sale', 'reseller', 'resell', 'dealer', 'distributor', 'bulk', 'bulk order', 'dozen', 'carton',
+    ],
 ];

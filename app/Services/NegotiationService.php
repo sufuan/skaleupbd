@@ -108,6 +108,149 @@ class NegotiationService
     }
 
     /**
+     * Authoritative READ-ONLY negotiation quote decision (single source of truth for both
+     * QuoteNegotiationTool and NegotiationService::quote). Never mutates Conversation state.
+     *
+     * @return array{kind: string, offer: float}|null  null = handover_needed
+     */
+    public function previewQuote(Conversation $conversation, Product $product, ?float $named): ?array
+    {
+        $maxDisc = $this->maxDiscount($product);
+        $asking = $product->effectivePrice();
+        if ($asking <= 0) {
+            return null;
+        }
+        if ($maxDisc <= 0) {
+            if ($named !== null && $named >= $asking) {
+                return ['kind' => 'accept', 'offer' => $asking];
+            }
+
+            return ['kind' => 'fixed_price', 'offer' => $asking];
+        }
+
+        $floor = $this->floor($product);
+        $current = $conversation->neg_offer !== null ? (float) $conversation->neg_offer : $asking;
+        if ($current < $floor - 0.01 || $current > $asking + 0.01) {
+            $current = $asking;
+        }
+
+        if ($named !== null && $named >= $current) {
+            return ['kind' => 'accept', 'offer' => min($asking, round($named, 2))];
+        }
+        if ($named !== null && $named >= $floor) {
+            $next = $this->nextOfferValue($conversation, $product);
+            if ($next === null || $named >= $next) {
+                return ['kind' => 'accept', 'offer' => round($named, 2)];
+            }
+        }
+        $next = $this->nextOfferValue($conversation, $product);
+        if ($next !== null) {
+            return ['kind' => 'counter', 'offer' => max($floor, $next)];
+        }
+        if ($current <= $floor + 0.01) {
+            $state = (array) ($conversation->state_data ?? []);
+            if ((int) ($state['floor_repeats'] ?? 0) < 1) {
+                return ['kind' => 'floor_repeat', 'offer' => $floor];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Authoritative Central Pricing Engine calculation for a single product line + delivery.
+     * Enforces zero-price guard, volume discounts, negotiated floor guard, and free-delivery threshold.
+     *
+     * @return array<string, mixed>
+     */
+    public function calculateLinePricing(
+        Product $product,
+        float $orderQty = 1.0,
+        ?float $negotiatedUnitPrice = null,
+        ?float $deliveryCharge = null,
+        ?float $freeDeliveryMin = null,
+    ): array {
+        $qty = max(0.0, $orderQty);
+        $regularUnit = (float) $product->effectivePrice();
+        $volumeUnit = $qty > 0 ? (float) $product->effectiveUnitPriceForQty($qty) : $regularUnit;
+        $floor = $this->floor($product);
+
+        $unitPrice = $volumeUnit;
+        $negotiatedApplied = false;
+        if ($negotiatedUnitPrice !== null && $negotiatedUnitPrice >= $floor - 0.01 && $negotiatedUnitPrice <= $regularUnit + 0.01) {
+            $unitPrice = min($unitPrice, round($negotiatedUnitPrice, 2));
+            $negotiatedApplied = true;
+        }
+
+        $validPrice = $unitPrice > 0 && $qty > 0;
+        $subtotal = $validPrice ? round($unitPrice * $qty, 2) : 0.0;
+        $regularSubtotal = $validPrice ? round($regularUnit * $qty, 2) : 0.0;
+        $discount = $validPrice ? max(0.0, round($regularSubtotal - $subtotal, 2)) : 0.0;
+
+        $cfg = $this->config((int) $product->business_id);
+        $freeMin = $freeDeliveryMin ?? (float) ($cfg['free_delivery_min'] ?? 0);
+        $freeDeliveryApplied = false;
+        $effectiveDelivery = $deliveryCharge;
+        if ($effectiveDelivery !== null && $freeMin > 0 && $subtotal >= $freeMin) {
+            $effectiveDelivery = 0.0;
+            $freeDeliveryApplied = true;
+        }
+
+        $payableTotal = $validPrice
+            ? round($subtotal + ($effectiveDelivery ?? 0.0), 2)
+            : 0.0;
+
+        $unitsPerPack = max(1.0, (float) ($product->units_per_pack ?: 1));
+        $saleType = (string) ($product->sale_type ?: 'single');
+        $unitLabel = (string) ($product->unit_label ?: 'পিস');
+        $totalPhysicalItems = round($qty * $unitsPerPack, 2);
+        $pricingExplanation = $unitsPerPack > 1.0
+            ? sprintf(
+                '1 %s contains %s %s and costs %s BDT per %s (NOT per individual garment). Order quantity: %s %s(s) = %s %s total. Product subtotal: %s BDT.',
+                $saleType,
+                rtrim(rtrim(number_format($unitsPerPack, 2, '.', ''), '0'), '.'),
+                $unitLabel,
+                rtrim(rtrim(number_format($unitPrice, 2, '.', ''), '0'), '.'),
+                $saleType,
+                rtrim(rtrim(number_format($qty, 2, '.', ''), '0'), '.'),
+                $saleType,
+                rtrim(rtrim(number_format($totalPhysicalItems, 2, '.', ''), '0'), '.'),
+                $unitLabel,
+                rtrim(rtrim(number_format($subtotal, 2, '.', ''), '0'), '.')
+            )
+            : sprintf(
+                'Single-unit product: %s %s x %s BDT = %s BDT.',
+                rtrim(rtrim(number_format($qty, 2, '.', ''), '0'), '.'),
+                $unitLabel,
+                rtrim(rtrim(number_format($unitPrice, 2, '.', ''), '0'), '.'),
+                rtrim(rtrim(number_format($subtotal, 2, '.', ''), '0'), '.')
+            );
+
+        return [
+            'valid_price' => $validPrice,
+            'product_id' => (int) $product->id,
+            'sale_type' => $saleType,
+            'order_qty' => $qty,
+            'product_quantity' => $qty,
+            'unit_label' => $unitLabel,
+            'units_per_pack' => $unitsPerPack,
+            'pieces_per_unit' => $unitsPerPack,
+            'total_physical_items' => $totalPhysicalItems,
+            'regular_unit_price' => $regularUnit,
+            'unit_price' => $unitPrice,
+            'floor_price' => $floor,
+            'volume_discount_applied' => $volumeUnit < $regularUnit - 0.01,
+            'negotiated_price_applied' => $negotiatedApplied,
+            'subtotal' => $subtotal,
+            'discount' => $discount,
+            'delivery_charge' => $effectiveDelivery,
+            'free_delivery_applied' => $freeDeliveryApplied,
+            'payable_total' => $payableTotal,
+            'pricing_explanation' => $pricingExplanation,
+        ];
+    }
+
+    /**
      * Decide the answer to a bargaining message. $named is the price the
      * customer named, if any. Returns ['kind' => accept|counter|floor_repeat,
      * 'offer' => float], or null when a human must take over:
@@ -119,47 +262,30 @@ class NegotiationService
      */
     public function quote(Conversation $conversation, Product $product, ?float $named): ?array
     {
-        $maxDisc = $this->maxDiscount($product);
-        $asking = $product->effectivePrice();
-        if ($maxDisc <= 0) {
-            if ($named !== null && $named >= $asking) {
-                return ['kind' => 'accept', 'offer' => $asking];
-            }
-
-            return ['kind' => 'fixed_price', 'offer' => $asking];
+        $decision = $this->previewQuote($conversation, $product, $named);
+        if ($decision === null) {
+            return null;
         }
 
-        $floor = $this->floor($product);
-        $current = $conversation->neg_offer !== null ? (float) $conversation->neg_offer : $asking;
-
-        if ($named !== null && $named >= $current) {
-            return ['kind' => 'accept', 'offer' => $current];
-        }
-        if ($named !== null && $named >= $floor) {
-            $next = $this->nextOfferValue($conversation, $product);
-            if ($next === null || $named >= $next) {
+        if ($decision['kind'] === 'accept' && $named !== null) {
+            $asking = $product->effectivePrice();
+            $current = $conversation->neg_offer !== null ? (float) $conversation->neg_offer : $asking;
+            if ($named < $current && $decision['offer'] >= $this->floor($product)) {
                 $conversation->neg_step = (int) $conversation->neg_step + 1;
-                $conversation->neg_offer = round($named, 2);
+                $conversation->neg_offer = $decision['offer'];
                 $conversation->save();
-
-                return ['kind' => 'accept', 'offer' => round($named, 2)];
             }
-        }
-        $offer = $this->nextOffer($conversation, $product);
-        if ($offer !== null) {
-            return ['kind' => 'counter', 'offer' => $offer];
-        }
-        if ($current <= $floor + 0.01) {
+        } elseif ($decision['kind'] === 'counter') {
+            $conversation->neg_step = (int) $conversation->neg_step + 1;
+            $conversation->neg_offer = $decision['offer'];
+            $conversation->save();
+        } elseif ($decision['kind'] === 'floor_repeat') {
             $state = (array) ($conversation->state_data ?? []);
-            if ((int) ($state['floor_repeats'] ?? 0) < 1) {
-                $state['floor_repeats'] = 1;
-                $conversation->state_data = $state;
-                $conversation->save();
-
-                return ['kind' => 'floor_repeat', 'offer' => $floor];
-            }
+            $state['floor_repeats'] = 1;
+            $conversation->state_data = $state;
+            $conversation->save();
         }
 
-        return null;
+        return $decision;
     }
 }

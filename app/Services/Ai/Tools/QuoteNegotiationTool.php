@@ -85,23 +85,9 @@ class QuoteNegotiationTool implements AiTool
             : null;
 
         $current = $validOffer !== null ? $validOffer : $effective;
-        $next = $this->negotiation->nextOfferValue($simConv, $product);
-        if ($next !== null && $next < $floor) {
-            $next = $floor;
-        }
 
-        // Mirror NegotiationService::quote() decision tree 100% read-only.
-        // Guardrail: NEVER accept/counter below floor, and NEVER undercut a valid customer offer!
-        $decision = null;
-        if ($named !== null && $named >= $current) {
-            $decision = ['kind' => 'accept', 'offer' => min($effective, round($named, 2))];
-        } elseif ($named !== null && $named >= $floor && ($next === null || $named >= $next)) {
-            $decision = ['kind' => 'accept', 'offer' => round($named, 2)];
-        } elseif ($next !== null) {
-            $decision = ['kind' => 'counter', 'offer' => max($floor, $next)];
-        } elseif ($current <= $floor + 0.01 && (int) ($stateData['floor_repeats'] ?? 0) < 1) {
-            $decision = ['kind' => 'floor_repeat', 'offer' => $floor];
-        }
+        // Single authoritative decision tree via NegotiationService::previewQuote() (zero duplicate logic!).
+        $decision = $this->negotiation->previewQuote($simConv, $product, $named);
 
         return [
             'found' => true,

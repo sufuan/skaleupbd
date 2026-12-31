@@ -4939,12 +4939,27 @@ class RuleBrainService
     {
         $attachment = (array) ($opts['attachment'] ?? []);
         $extId = ! empty($opts['external_id']) ? (string) $opts['external_id'] : null;
+
+        // Idempotent pre-check on (business_id, external_id): duplicate webhooks
+        // must never increment unread_count, fire notifications, or double-dispatch AI.
+        if ($extId !== null) {
+            $existing = ChatMessage::where('business_id', (int) $conversation->business_id)
+                ->where('external_id', $extId)
+                ->first();
+            if ($existing) {
+                return $existing;
+            }
+        }
+
+        $isSellerOrEcho = ! empty($opts['is_echo'])
+            || in_array(strtolower(trim((string) ($opts['sender'] ?? 'customer'))), ['staff', 'seller', 'human', 'agent', 'ai', 'page'], true);
+
         try {
             $incoming = ChatMessage::create([
                 'business_id' => (int) $conversation->business_id,
                 'conversation_id' => $conversation->id,
-                'direction' => 'in',
-                'sender' => 'customer',
+                'direction' => $isSellerOrEcho ? 'out' : 'in',
+                'sender' => $isSellerOrEcho ? 'staff' : 'customer',
                 'body' => $text,
                 'status' => 'sent',
                 'external_id' => $extId,
@@ -4967,6 +4982,12 @@ class RuleBrainService
                 }
             }
             throw $e;
+        }
+        if ($isSellerOrEcho) {
+            $conversation->last_message_at = now();
+            $conversation->save();
+
+            return $incoming;
         }
         $conversation->unread_count = (int) $conversation->unread_count + 1;
         $conversation->last_message_at = now();
@@ -5036,34 +5057,17 @@ class RuleBrainService
     }
 
     /**
-     * Burst handling: customers often send three short messages in a row.
-     * The webhook stores them and this sweep answers the whole burst once,
-     * after a quiet window — never three separate replies.
+     * Step 9 — Independent Legacy Execution Retired.
+     * Any caller invoking RuleBrainService::processPending() is routed directly to the
+     * single Unified AI v2 Commerce Pipeline (AiPipelineOrchestrator) — zero dual runtime!
      */
     public function processPending(Conversation $conversation): ?ChatMessage
     {
-        // Phase 4 B7: `ai_first` shops are exclusively handled by RunAiPipelineJob.
-        if (app(\App\Services\Ai\SellerAiSettingsService::class)->isAiFirst((int) $conversation->business_id)) {
-            return null;
-        }
+        $run = app(\App\Services\Ai\Pipeline\AiPipelineOrchestrator::class)->runForConversation((int) $conversation->id);
 
-        // One runner at a time per conversation: the queued job and the
-        // ai:process-pending sweep can overlap (both run every minute),
-        // and each used to see the same unprocessed burst — the customer
-        // got the same reply twice. Whoever holds the lock answers; the
-        // other run finds nothing to do. The TTL covers a slow model
-        // call end to end, and processPendingLocked additionally CLAIMS
-        // the burst before doing the slow work, so even a lock that
-        // expires mid-flight cannot produce a second reply.
-        $lock = Cache::lock('ai-pending-' . $conversation->id, 120);
-        if (! $lock->acquire()) {
-            return null;
-        }
-        try {
-            return $this->processPendingLocked($conversation);
-        } finally {
-            $lock->release();
-        }
+        return ($run && $run->reply_message_id)
+            ? ChatMessage::find((int) $run->reply_message_id)
+            : null;
     }
 
     private function processPendingLocked(Conversation $conversation): ?ChatMessage
@@ -5132,7 +5136,31 @@ class RuleBrainService
         return $result;
     }
 
+    /**
+     * Step 9 — Independent Legacy DM Execution Retired.
+     * Any remaining caller invoking RuleBrainService::handleIncoming() stores the message
+     * (when not prestored) and routes exclusively to Unified AI v2 Pipeline (AiPipelineOrchestrator).
+     * RuralAiReplyBrain and legacy RuleBrainService DM reply branches are NEVER executed!
+     */
     public function handleIncoming(Conversation $conversation, string $text, array $opts = []): ?ChatMessage
+    {
+        if (! empty($opts['prestored_ids'])) {
+            $incoming = ChatMessage::whereIn('id', $opts['prestored_ids'])->orderByDesc('id')->first()
+                ?? $this->storeIncoming($conversation, $text, $opts);
+        } else {
+            $incoming = $this->storeIncoming($conversation, $text, $opts);
+        }
+
+        $run = app(\App\Services\Ai\Pipeline\AiPipelineOrchestrator::class)
+            ->runForConversation((int) $conversation->id, (int) $incoming->id);
+
+        return ($run && $run->reply_message_id)
+            ? ChatMessage::find((int) $run->reply_message_id)
+            : null;
+    }
+
+    /** @deprecated Retired legacy DM handler — kept non-public only for reference; never called in active runtime. */
+    private function legacyHandleIncomingRetired(Conversation $conversation, string $text, array $opts = []): ?ChatMessage
     {
         $startedAt = microtime(true);
         $biz = (int) $conversation->business_id;

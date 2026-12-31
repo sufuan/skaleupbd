@@ -138,9 +138,24 @@ export default function Show({
     // shows and updates the order's actual status, matching Order List.
     const currentStatusValue = order.status || 'Pending';
 
+    const safeSources = useMemo(() => {
+        const list = Array.isArray(sources) ? sources : [];
+        return list.map((s) => (typeof s === 'string' ? { code: s, label: s } : s));
+    }, [sources]);
+
+    const matchedInitialSource = (() => {
+        const raw = String(order.source || '').trim();
+        if (!raw) return '';
+        const low = raw.toLowerCase();
+        const found = safeSources.find(
+            (s) => String(s.label || '').toLowerCase() === low || String(s.code || '').toLowerCase() === low,
+        );
+        return found ? found.label || found.code : raw;
+    })();
+
     // Exact 13 contract useForm fields + unified `status`
     const form = useForm({
-        source: order.source || '',
+        source: matchedInitialSource,
         status: currentStatusValue,
         processing_status: currentStatusValue,
         cancellation_reason: order.cancellation_reason || '',
@@ -212,11 +227,6 @@ export default function Show({
         el.scrollBy({ left: dir * 220, behavior: 'smooth' });
         window.setTimeout(syncRailScroll, 280);
     };
-
-    const safeSources = useMemo(() => {
-        const list = Array.isArray(sources) ? sources : [];
-        return list.map((s) => (typeof s === 'string' ? { code: s, label: s } : s));
-    }, [sources]);
 
     const safeCouriers = useMemo(() => {
         const list = Array.isArray(couriers) ? couriers : [];
@@ -631,6 +641,26 @@ export default function Show({
                 <div className="osh-grid">
                     {/* LEFT MAIN CARD */}
                     <form onSubmit={submitOrderUpdate} className="osh-main-card">
+                        {order.is_preorder && (
+                            <div
+                                className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                                data-testid="osh-preorder-schedule-banner"
+                            >
+                                <div>
+                                    <strong>{order.notify_date ? t('Scheduled Dispatch / Pre-Order') : t('Pre-Order')}</strong>
+                                    {order.notify_date ? (
+                                        <span>
+                                            {' · '}
+                                            {t('Do not dispatch before')}: <strong>{String(order.notify_date).slice(0, 10)}</strong>
+                                        </span>
+                                    ) : null}
+                                    {order.preorder_reason ? <span> ({order.preorder_reason})</span> : null}
+                                </div>
+                                {order.delivery_note ? (
+                                    <div className="text-[11.5px] opacity-90 whitespace-pre-line">{order.delivery_note}</div>
+                                ) : null}
+                            </div>
+                        )}
                         {/* Row 1: Our Record + Scrollable Courier Success Rate Strip (EXACT Reference) */}
                         <section className="osh-record-row" aria-label={t('Customer Success Rate & Fraud Check')}>
                             {/* Our Record Fixed Card */}

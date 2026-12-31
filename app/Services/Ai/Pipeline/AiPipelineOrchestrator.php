@@ -55,11 +55,12 @@ class AiPipelineOrchestrator
         private readonly ?HandoffService $handoffService = null,
         private readonly ?OutboundReplySender $outboundSender = null,
         private readonly ?QuoteNegotiationTool $quoteNegotiationTool = null,
+        private readonly ?BrainRuleEngine $brainRuleEngine = null,
     ) {}
 
     /**
-     * Dispatch the debounced unique pipeline job ONLY for non-legacy shops.
-     * Wrapped in try/catch so it can NEVER affect legacy intake or replies.
+     * Dispatch the debounced unique Unified AI v2 pipeline job for every incoming message.
+     * Wrapped in try/catch so webhook intake is always resilient.
      */
     public function dispatchIfEnabled(Conversation $conversation, ?ChatMessage $incoming = null): bool
     {
@@ -68,7 +69,7 @@ class AiPipelineOrchestrator
                 return false;
             }
             $biz = (int) $conversation->business_id;
-            if ($biz <= 0 || $this->sellerSettings->isLegacy($biz)) {
+            if ($biz <= 0) {
                 return false;
             }
 
@@ -80,8 +81,9 @@ class AiPipelineOrchestrator
 
             return true;
         } catch (\Throwable $e) {
-            Log::warning('AI-first pipeline dispatch failed safely (legacy path unaffected)', [
+            Log::warning('Unified AI v2 pipeline dispatch failed safely', [
                 'conversation_id' => $conversation->id,
+                'channel' => (string) ($conversation->channel ?: 'facebook'),
                 'error_class' => get_class($e),
             ]);
 
@@ -163,13 +165,12 @@ class AiPipelineOrchestrator
         }
 
         $biz = (int) $conv->business_id;
+        $channel = \App\Services\InboxQueryService::normalizeChannel($conv->channel);
+        $stateMachine = app(\App\Services\Ai\ConversationStateMachine::class);
+        $commerceStateBefore = $stateMachine->current($conv);
         $sellerSetting = $this->sellerSettings->forBusiness($biz);
-        $mode = $this->sellerSettings->pipelineMode($biz);
-        if ($mode === SellerSetting::PIPELINE_LEGACY) {
-            return null;
-        }
-
-        $isAiFirst = $mode === SellerSetting::PIPELINE_AI_FIRST;
+        $mode = SellerSetting::PIPELINE_AI_FIRST;
+        $isAiFirst = true;
         $policy = $this->policyEngine ?? app(PolicyEngine::class);
         $fallback = $this->fallbackResponder ?? app(FallbackResponder::class);
         $handoffs = $this->handoffService ?? app(HandoffService::class);
@@ -249,7 +250,9 @@ class AiPipelineOrchestrator
         $isPaymentProof = false;
         $imageUnmatched = false;
         $imageDescription = '';
+        $imageVisualResult = null;
         $voiceFailed = false;
+        $voiceErrorReason = null;
         $matchedProductId = null;
         $contextSourceId = null;
         $postUnmapped = null;
@@ -271,8 +274,14 @@ class AiPipelineOrchestrator
             if (! empty($norm['image_description'])) {
                 $imageDescription = trim($imageDescription.' '.(string) $norm['image_description']);
             }
+            if (! empty($norm['image_visual_result']) && is_array($norm['image_visual_result'])) {
+                $imageVisualResult = $norm['image_visual_result'];
+            }
             if (! empty($norm['voice_failed'])) {
                 $voiceFailed = true;
+                if (! empty($norm['voice_error'])) {
+                    $voiceErrorReason = (string) $norm['voice_error'];
+                }
             }
             if ($norm['matched_product_id'] !== null) {
                 $matchedProductId = $norm['matched_product_id'];
@@ -287,6 +296,11 @@ class AiPipelineOrchestrator
         $mergedTurnText = trim(implode("\n", array_filter($normTexts)));
         $mergedRawText = trim(implode("\n", array_filter($rawTexts)));
         $effectiveRaw = $mergedRawText !== '' ? $mergedRawText : $mergedTurnText;
+
+        // 3b. Unified Customer Information Parser (Step 5): deterministically extract & non-destructively
+        //     merge Name (never synthetic/village/thana/district), Phone, Alt Phone, Village, Post Office,
+        //     Union, Thana, District, and Full Delivery Address onto Conversation BEFORE ContextBuilder!
+        $customerInfoTrace = $this->extractAndMergeCustomerInfo($conv, $effectiveRaw);
 
         // 4. Build 9-section context + encrypted snapshot.
         $context = $this->contextBuilder->build($conv);
@@ -305,6 +319,7 @@ class AiPipelineOrchestrator
             'matched_product_id' => $matchedProductId,
             'image_unmatched' => $imageUnmatched,
             'image_description' => $imageDescription,
+            'image_visual_result' => $imageVisualResult,
             'context_source_id' => $contextSourceId,
             'post_unmapped' => $postUnmapped,
             'intents' => is_array($uRes['understanding']) ? (array) ($uRes['understanding']['intents'] ?? []) : [],
@@ -334,6 +349,9 @@ class AiPipelineOrchestrator
             $conv->focus_at = now();
             unset($st['last_candidate_product_ids']);
             $conv->state_data = $st;
+            if ($stateMachine->current($conv) === \App\Services\Ai\ConversationStateMachine::BROWSING) {
+                $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::PRODUCT_CONFIRMED, false);
+            }
             $conv->save();
         } elseif ($isAiFirst && ! empty($productResolution['explicit_match_found']) && ! empty($productResolution['candidate_product_ids'])) {
             $cands = array_map('intval', (array) $productResolution['candidate_product_ids']);
@@ -388,11 +406,19 @@ class AiPipelineOrchestrator
             return $staleRun;
         }
 
-        // 7. Hybrid retrieval + initial read-only live tool execution.
+        // 7. Centralized Brain Rules Engine + Saved Q&A Evaluation (Step 4)
+        $brainRules = $this->brainRuleEngine ?? app(BrainRuleEngine::class);
+        $resolvedProdModel = $productResolution['resolved_product_id'] !== null
+            ? \App\Models\Product::where('business_id', $biz)->find((int) $productResolution['resolved_product_id'])
+            : ($conv->product_id ? \App\Models\Product::where('business_id', $biz)->find((int) $conv->product_id) : null);
+        $ruleEval = $brainRules->evaluate($biz, $effectiveRaw, $conv, $resolvedProdModel, $understandingData);
+
+        // 8. Hybrid retrieval + initial read-only live tool execution.
         $retrieval = $this->retriever->retrieve($biz, $mergedTurnText, $conv, $understandingData);
+        $retrieval['brain_rules'] = $ruleEval;
         $toolTraces = $this->executeReadOnlyTools($biz, $conv, $understandingData, $retrieval, $productResolution, $mergedTurnText);
 
-        // 8. Post-understanding PolicyEngine routing (hard handoffs, spam/abuse, voice failure, business hours, ai_mode).
+        // 9. Post-understanding PolicyEngine routing (hard handoffs, spam/abuse, voice failure, business hours, ai_mode).
         $postPolicy = $policy->evaluatePostUnderstanding($conv, $sellerSetting, $understandingData, $effectiveRaw);
         $customerLang = is_array($understandingData)
             ? (string) ($understandingData['language'] ?? 'banglish')
@@ -409,6 +435,8 @@ class AiPipelineOrchestrator
         $openHandoffForRun = null;
         $isHandoffReply = false;
         $holdingThrottled = false;
+        $forcedDeliveryMode = null;
+        $appliedRuleId = ! empty($ruleEval['rule']['id']) ? (int) $ruleEval['rule']['id'] : null;
 
         $totalIn = $uRes['input_tokens'];
         $totalOut = $uRes['output_tokens'];
@@ -418,13 +446,48 @@ class AiPipelineOrchestrator
         $shouldGenerateInShadow = ! SchemaGuard::hasColumn('seller_settings', 'shadow_generate_replies')
             || (bool) ($sellerSetting->shadow_generate_replies ?? true);
 
-        if ($postPolicy['action'] === 'silence') {
+        if ($ruleEval['enforced'] && $ruleEval['action'] === 'hide') {
+            $postPolicy['action'] = 'silence';
+            $postPolicy['reason'] = 'brain_rule_hide';
             $draftText = null;
             $fallbackLevel = 0;
+        } elseif ($postPolicy['action'] === 'silence') {
+            $draftText = null;
+            $fallbackLevel = 0;
+        } elseif ($ruleEval['enforced'] && $ruleEval['action'] === 'handover') {
+            $isHandoffReply = true;
+            $fallbackLevel = 1;
+            $ruleReason = 'brain_rule:'.($ruleEval['rule']['name'] ?? 'handover');
+            $existingOpen = $handoffs->findOpen($biz, $conv->id);
+            $renderedRuleText = trim((string) ($ruleEval['rendered_reply'] ?? ''));
+            if ($renderedRuleText !== '') {
+                $draftText = $renderedRuleText;
+            } else {
+                $hold = $fallback->level4Holding($conv, $customerLang, 'customer_requested', $existingOpen);
+                $draftText = $hold['text'];
+                $holdingThrottled = $hold['throttled'];
+                $fallbackLevel = 4;
+            }
+            $openHandoffForRun = $handoffs->openOrTouch(
+                $conv,
+                'brain_rule_handover',
+                'high',
+                null,
+                "Brain Rule handover triggered ({$ruleReason})"
+            );
+        } elseif ($ruleEval['enforced'] && in_array($ruleEval['action'], ['answer', 'draft'], true) && trim((string) ($ruleEval['rendered_reply'] ?? '')) !== '') {
+            $draftText = trim((string) $ruleEval['rendered_reply']);
+            $fallbackLevel = 1;
+            if ($ruleEval['action'] === 'draft') {
+                $forcedDeliveryMode = 'draft';
+            }
+            $genModel = $ruleEval['source'] === 'saved_qa' ? 'saved_qa_deterministic' : 'brain_rule_deterministic';
         } elseif ($postPolicy['action'] === 'voice_failed_handoff' || $postPolicy['action'] === 'hard_handoff') {
             $isHandoffReply = true;
             $fallbackLevel = 4;
-            $reasonCode = (string) ($postPolicy['reason'] ?? 'handoff');
+            $reasonCode = ($postPolicy['action'] === 'voice_failed_handoff' && $voiceErrorReason === 'tiktok_api_no_audio_url')
+                ? 'tiktok_api_no_audio_url'
+                : (string) ($postPolicy['reason'] ?? 'handoff');
             $rawClassify = $reasonCode === 'llm_failure' && ! empty($uRes['failure_reason'])
                 ? (string) $uRes['failure_reason']
                 : $reasonCode;
@@ -632,6 +695,27 @@ class AiPipelineOrchestrator
             }
         }
 
+        // Final Pre-Send Safety Validation Gate (Step 7): even enforced Brain Rules / Saved Q&A / Fallbacks
+        // cannot bypass zero-price or blank-reply protection before delivery!
+        if ($postPolicy['action'] !== 'silence' && ! $holdingThrottled) {
+            $candidateText = trim((string) ($draftText ?? ''));
+            $finalValidator = $this->replyValidator ?? app(ReplyValidator::class);
+            if ($candidateText === '' || $finalValidator->containsZeroPrice($candidateText)) {
+                $blockReason = $candidateText === '' ? 'blank_reply_blocked' : 'zero_price_detected';
+                $validatorTrace['passed'] = false;
+                $validatorTrace['violations'] = array_values(array_unique(array_merge((array) ($validatorTrace['violations'] ?? []), [$blockReason])));
+                $validatorTrace['final_safety_blocked'] = $blockReason;
+                $existingOpen = $handoffs->findOpen($biz, $conv->id);
+                $hold = $fallback->level4Holding($conv, $customerLang, $blockReason, $existingOpen);
+                $draftText = $hold['text'];
+                $holdingThrottled = $hold['throttled'];
+                $fallbackLevel = 4;
+                $fallbackReason = 'validator_fail';
+                $isHandoffReply = true;
+                $openHandoffForRun = $handoffs->openOrTouch($conv, $blockReason, 'high', null, "Final Safety Validator blocked reply ({$blockReason})");
+            }
+        }
+
         $replyMessageId = null;
         $finalAction = 'shadow';
         $deliveryError = null;
@@ -643,16 +727,64 @@ class AiPipelineOrchestrator
             if ($holdingThrottled) {
                 $finalAction = 'handoff';
             } else {
+                // Outbound Actual Product Images (Section 8): when customer asks for product photo(s)
+                // and the resolved catalog product has verified image/gallery file(s), attach them!
+                $productImgAttachment = null;
+                $uIntentsForPhoto = is_array($understandingData) ? (array) ($understandingData['intents'] ?? []) : [];
+                $askedForPhoto = in_array('photo', $uIntentsForPhoto, true)
+                    || (bool) preg_match('/(?:ছবি|পিক|ফটো|দেখান|pic|pics|photo|photos|image|picture|dekhan|dekhao)/iu', $effectiveRaw);
+                if ($askedForPhoto && ! $isHandoffReply && $fallbackLevel <= 2) {
+                    $photoProdId = (int) ($productResolution['resolved_product_id'] ?? $conv->product_id ?? 0);
+                    if ($photoProdId > 0) {
+                        $photoProd = \App\Models\Product::where('business_id', $biz)->find($photoProdId);
+                        if ($photoProd) {
+                            $paths = [];
+                            if (! empty($photoProd->image)) {
+                                $paths[] = ltrim((string) $photoProd->image, '/');
+                            }
+                            foreach ((array) ($photoProd->gallery ?? []) as $g) {
+                                $gp = ltrim((string) (is_array($g) ? ($g['path'] ?? $g['url'] ?? '') : $g), '/');
+                                if ($gp !== '' && ! in_array($gp, $paths, true)) {
+                                    $paths[] = $gp;
+                                }
+                            }
+                            $paths = array_slice($paths, 0, 3);
+                            if ($paths !== []) {
+                                $allUrls = array_map(
+                                    fn (string $p) => str_starts_with($p, 'http') ? $p : url('/storage/'.ltrim($p, '/')),
+                                    $paths
+                                );
+                                $productImgAttachment = [
+                                    'type' => 'image',
+                                    'path' => str_starts_with($paths[0], 'http') ? null : $paths[0],
+                                    'meta' => [
+                                        'url' => $allUrls[0],
+                                        'all_urls' => $allUrls,
+                                        'product_id' => (int) $photoProd->id,
+                                        'title' => (string) $photoProd->name,
+                                    ],
+                                ];
+                            }
+                        }
+                    }
+                }
+
                 $delivery = $sender->deliver(
                     conversation: $conv,
                     text: (string) $draftText,
-                    aiMode: (string) $postPolicy['ai_mode'],
+                    aiMode: (string) ($forcedDeliveryMode ?? $postPolicy['ai_mode']),
                     withinBusinessHours: (bool) $postPolicy['within_business_hours'],
                     outsideHoursAction: (string) $postPolicy['outside_hours_action'],
                     isHandoffReply: $isHandoffReply,
                     fallbackLevel: $fallbackLevel,
                     quickReplies: $quickReplies,
-                    meta: ['order_id' => $createdOrderId],
+                    meta: array_filter([
+                        'order_id' => $createdOrderId,
+                        'ai_rule_id' => $appliedRuleId,
+                        'brain_rule_source' => $ruleEval['source'] ?? null,
+                        'force_draft' => $forcedDeliveryMode === 'draft' ? true : null,
+                        'product_image_attachment' => $productImgAttachment,
+                    ], fn ($v) => $v !== null),
                 );
                 $finalAction = $delivery['final_action'];
                 $replyMessageId = $delivery['message_id'];
@@ -678,6 +810,11 @@ class AiPipelineOrchestrator
 
         $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
 
+        $freshForState = Conversation::find($conv->id) ?? $conv;
+        $commerceStateAfter = $stateMachine->current($freshForState);
+        $orderDecisionTrace = $this->extractOrderDecisionTrace($toolTraces);
+        $finalActionCode = $this->resolveFinalActionCode($finalAction, $fallbackLevel, $orderDecisionTrace);
+
         $run = AiRun::create([
             'business_id' => $biz,
             'conversation_id' => $conv->id,
@@ -694,6 +831,8 @@ class AiPipelineOrchestrator
             'context_snapshot_enc' => $context['snapshot'],
             'draft_text' => $draftText,
             'validator_result_json' => [
+                'runtime' => 'unified_ai_v2',
+                'channel' => $channel,
                 'burst_message_ids' => $burstIds,
                 'normalization_statuses' => $normStatuses,
                 'trimmed_sections' => $context['trimmed_sections'],
@@ -702,6 +841,14 @@ class AiPipelineOrchestrator
                 'understanding_failure_reason' => $uRes['failure_reason'],
                 'understanding_attempts' => $uRes['attempts'],
                 'product_resolution' => $productResolution,
+                'customer_info' => $customerInfoTrace,
+                'conversation_state' => [
+                    'before' => $commerceStateBefore,
+                    'after' => $commerceStateAfter,
+                ],
+                'order_decision' => $orderDecisionTrace,
+                'final_action_code' => $finalActionCode,
+                'brain_rules' => $ruleEval,
                 'post_unmapped' => $postUnmapped,
                 'dropped_entities' => is_array($understandingData) ? ($understandingData['dropped_entities'] ?? []) : [],
                 'policy' => $postPolicy,
@@ -749,6 +896,7 @@ class AiPipelineOrchestrator
         AiLog::info('pipeline_run_completed', [
             'business_id' => $biz,
             'conversation_id' => $conv->id,
+            'channel' => $channel,
             'ai_run_id' => $run->id,
             'pipeline_mode' => $mode,
             'final_action' => $finalAction,
@@ -962,6 +1110,8 @@ class AiPipelineOrchestrator
             'inbound_message_id' => $latestMsg->id,
             'pipeline_mode' => $mode,
             'validator_result_json' => [
+                'runtime' => 'unified_ai_v2',
+                'channel' => \App\Services\InboxQueryService::normalizeChannel($conv->channel),
                 'skip_reason' => $reason,
                 'fallback_reason' => $fallbackReason,
                 'burst_message_ids' => $burstIds,
@@ -1029,7 +1179,54 @@ class AiPipelineOrchestrator
         }
 
         if ($primaryProductId !== null && $needsProduct) {
-            $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $primaryProductId]);
+            $qtyForPricing = is_numeric($entities['quantity'] ?? null) ? max(1.0, (float) $entities['quantity']) : 1.0;
+            $qtyRes = null;
+            $prodForQty = \App\Models\Product::where('business_id', $biz)->find($primaryProductId);
+            if ($prodForQty && $turnText !== '') {
+                $qtyRes = app(\App\Services\Ai\QuantityResolverService::class)->resolve($turnText, $prodForQty);
+                $qStatus = (string) ($qtyRes['status'] ?? 'none');
+                if ($qStatus === 'resolved' && ! empty($qtyRes['order_qty'])) {
+                    $qtyForPricing = (float) $qtyRes['order_qty'];
+                } elseif (in_array($qStatus, ['not_divisible', 'ambiguous_unit', 'ambiguous_pack_config', 'below_min', 'exceeds_stock'], true)) {
+                    // Surface deterministic pack/combo clarification directly into tool traces so LLM NEVER invents partial prices!
+                    $qtyForPricing = 1.0;
+                }
+                if ($qStatus !== 'none') {
+                    $traces[] = [
+                        'tool' => 'QuantityResolverService',
+                        'ok' => $qStatus === 'resolved',
+                        'args' => ['product_id' => $primaryProductId, 'text' => mb_substr($turnText, 0, 120, 'UTF-8')],
+                        'result' => [
+                            'status' => $qStatus,
+                            'product_quantity' => $qtyRes['order_qty'] ?? null,
+                            'requested_pieces' => $qtyRes['requested_pieces'] ?? null,
+                            'units_per_pack' => (float) ($prodForQty->units_per_pack ?: 1),
+                            'sale_type' => (string) ($prodForQty->sale_type ?: 'single'),
+                            'unit_price' => $qtyRes['unit_price'] ?? null,
+                            'subtotal' => $qtyRes['subtotal'] ?? null,
+                            'message_bn' => $qtyRes['message_bn'] ?? null,
+                            'meta' => $qtyRes['meta'] ?? [],
+                        ],
+                        'error' => null,
+                        'duration_ms' => 1,
+                    ];
+                }
+            }
+            $areaForPricing = (string) ($entities['area'] ?? $entities['address'] ?? $conv->customer_address ?? '');
+            $deliveryChargeForPricing = null;
+            if ($areaForPricing !== '') {
+                $delInfo = $this->tools->execute('GetDeliveryInfoTool', $biz, ['area' => $areaForPricing, 'product_id' => $primaryProductId]);
+                if (isset($delInfo['result']['applicable_charge']) && is_numeric($delInfo['result']['applicable_charge'])) {
+                    $deliveryChargeForPricing = (float) $delInfo['result']['applicable_charge'];
+                }
+            }
+
+            $prodDetailsArgs = array_filter([
+                'product_id' => $primaryProductId,
+                'quantity' => $qtyForPricing,
+                'delivery_charge' => $deliveryChargeForPricing,
+            ], fn ($v) => $v !== null);
+            $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, $prodDetailsArgs);
             $fetchedProductIds[] = $primaryProductId;
             if ($recentConfirmedInvoice !== null) {
                 $traces[] = $this->tools->execute('LookupOrderStatusTool', $biz, [
@@ -1040,7 +1237,7 @@ class AiPipelineOrchestrator
                 $traces[] = $this->tools->execute('CheckStockTool', $biz, [
                     'product_id' => $primaryProductId,
                     'variant' => trim(implode(' ', array_filter([$entities['size'] ?? null, $entities['color'] ?? null]))),
-                    'quantity' => is_numeric($entities['quantity'] ?? null) ? max(1, (int) $entities['quantity']) : 1,
+                    'quantity' => max(1, (int) ceil($qtyForPricing)),
                 ]);
             }
         }
@@ -1148,6 +1345,67 @@ class AiPipelineOrchestrator
     }
 
     /**
+     * Extract structured order decision summary from tool traces for ai_runs & Test Bench.
+     *
+     * @param  list<array<string, mixed>>  $toolTraces
+     * @return array<string, mixed>|null
+     */
+    private function extractOrderDecisionTrace(array $toolTraces): ?array
+    {
+        $last = null;
+        foreach ($toolTraces as $tr) {
+            $tool = (string) ($tr['tool'] ?? '');
+            $res = is_array($tr['result'] ?? null) ? $tr['result'] : null;
+            if ($res === null) {
+                continue;
+            }
+            if (in_array($tool, ['CreateOrderDraftTool', 'UpdateOrderDetailsTool'], true)) {
+                $last = array_filter([
+                    'tool' => $tool,
+                    'status' => $res['status'] ?? null,
+                    'order_id' => $res['order_id'] ?? null,
+                    'invoice_no' => $res['invoice_no'] ?? null,
+                    'merged' => $res['merged'] ?? null,
+                    'idempotent_replay' => $res['idempotent_replay'] ?? null,
+                    'grand_total' => $res['grand_total'] ?? null,
+                    'missing_fields' => $res['missing_fields'] ?? null,
+                ], fn ($v) => $v !== null);
+            }
+        }
+
+        return $last;
+    }
+
+    /** Map pipeline outcome to canonical action enum: REPLY | ASK_CLARIFICATION | CREATE_ORDER | UPDATE_ORDER | CANCEL_ORDER | HANDOVER | DRAFT | NO_ACTION. */
+    private function resolveFinalActionCode(string $finalAction, int $fallbackLevel, ?array $orderDecision): string
+    {
+        if (in_array($finalAction, ['ignored', 'skipped', 'stale'], true)) {
+            return 'NO_ACTION';
+        }
+        $ordStatus = (string) ($orderDecision['status'] ?? '');
+        if ($ordStatus === 'order_created') {
+            return 'CREATE_ORDER';
+        }
+        if ($ordStatus === 'order_updated') {
+            return 'UPDATE_ORDER';
+        }
+        if (in_array($ordStatus, ['order_cancelled', 'draft_cancelled'], true)) {
+            return 'CANCEL_ORDER';
+        }
+        if ($finalAction === 'handoff') {
+            return 'HANDOVER';
+        }
+        if ($finalAction === 'draft') {
+            return 'DRAFT';
+        }
+        if ($fallbackLevel === 2 || $fallbackLevel === 3) {
+            return 'ASK_CLARIFICATION';
+        }
+
+        return 'REPLY';
+    }
+
+    /**
      * When ProductResolver did not pre-lock a product but ReplyGenerator discovered a single
      * unambiguous product via SearchProductsTool (count === 1) or GetProductDetailsTool (1 product),
      * persist that focus on the conversation so follow-up turns ("100 tk dimu") stay on the right product.
@@ -1216,5 +1474,478 @@ class AiPipelineOrchestrator
         }
 
         return null;
+    }
+
+    /**
+     * Step 5 — Unified Customer Information Parser.
+     * Deterministically extracts Name (protected from synthetic handles & village/thana/district),
+     * Primary & Alternative Mobile Number, Village/Area, Post Office, Union, Thana/Upazila,
+     * District, and Full Delivery Address, and merges non-destructively onto Conversation.
+     *
+     * @return array<string, mixed>
+     */
+    private function extractAndMergeCustomerInfo(Conversation $conv, string $rawText): array
+    {
+        $parser = app(\App\Services\RuralAddressParser::class);
+        $state = (array) ($conv->state_data ?? []);
+        $existingParsed = is_array($state['parsed_customer'] ?? null) ? $state['parsed_customer'] : [];
+
+        // Legacy parity migration (RuralAiReplyBrain::hydrateCollectedFromHistory):
+        // If this conversation started earlier (e.g. before migration) and parsed_customer is still
+        // incomplete, hydrate once from the last 12 prior inbound customer messages so ZERO previously
+        // provided Name, Phone, or Rural Address parts are ever lost or re-asked!
+        if (empty($state['customer_history_hydrated'])) {
+            $priorMsgs = ChatMessage::where('business_id', (int) $conv->business_id)
+                ->where('conversation_id', $conv->id)
+                ->where('direction', 'in')
+                ->where('sender', 'customer')
+                ->orderByDesc('id')
+                ->limit(12)
+                ->pluck('body')
+                ->reverse()
+                ->filter(fn ($b) => is_string($b) && trim($b) !== '')
+                ->values();
+            if ($priorMsgs->count() > 1) {
+                $histParts = [
+                    'village' => $existingParsed['village'] ?? ($state['collect']['village'] ?? null),
+                    'post_office' => $existingParsed['post_office'] ?? null,
+                    'union' => $existingParsed['union'] ?? null,
+                    'thana' => $existingParsed['thana'] ?? ($state['collect']['thana'] ?? null),
+                    'district' => $existingParsed['district'] ?? ($state['collect']['district'] ?? null),
+                ];
+                foreach ($priorMsgs as $hText) {
+                    $hPhones = $parser->extractAllPhones((string) $hText);
+                    if ($hPhones['phone'] !== null && empty($existingParsed['phone'])) {
+                        $existingParsed['phone'] = $hPhones['phone'];
+                    }
+                    if ($hPhones['alt_phone'] !== null && empty($existingParsed['alt_phone'])) {
+                        $existingParsed['alt_phone'] = $hPhones['alt_phone'];
+                    }
+                    $hName = $parser->extractRealName((string) $hText);
+                    if ($hName !== null && empty($existingParsed['name']) && ! $parser->isSyntheticName($hName) && ! $parser->isLocationToken($hName)) {
+                        $existingParsed['name'] = $hName;
+                    }
+                    $hAddr = $parser->parseAndMerge((string) $hText, $histParts, $hPhones['phone'], $hName);
+                    foreach (['village', 'post_office', 'union', 'thana', 'district'] as $pk) {
+                        if (! empty($hAddr[$pk])) {
+                            $histParts[$pk] = $hAddr[$pk];
+                            $existingParsed[$pk] = $hAddr[$pk];
+                        }
+                    }
+                }
+                $state['customer_history_hydrated'] = true;
+            }
+        }
+
+        $existingAddrParts = [
+            'village' => $existingParsed['village'] ?? ($state['collect']['village'] ?? null),
+            'post_office' => $existingParsed['post_office'] ?? null,
+            'union' => $existingParsed['union'] ?? null,
+            'thana' => $existingParsed['thana'] ?? ($state['collect']['thana'] ?? null),
+            'district' => $existingParsed['district'] ?? ($state['collect']['district'] ?? null),
+        ];
+
+        $phones = $parser->extractAllPhones($rawText);
+        $extractedName = $parser->extractRealName($rawText);
+        $addr = $parser->parseAndMerge($rawText, $existingAddrParts, $phones['phone'], $extractedName);
+
+        $dirty = false;
+
+        // 1. Name: preserve previously captured real name; NEVER overwrite with synthetic or location name.
+        $currentName = trim((string) ($conv->customer_name ?? ''));
+        $currentIsValid = $currentName !== '' && ! $parser->isSyntheticName($currentName) && ! $parser->isLocationToken($currentName);
+        if ($extractedName !== null && ! $parser->isSyntheticName($extractedName) && ! $parser->isLocationToken($extractedName)) {
+            if (! $currentIsValid || empty($existingParsed['name'])) {
+                $conv->customer_name = $extractedName;
+                $existingParsed['name'] = $extractedName;
+                $dirty = true;
+            }
+        } elseif ($currentIsValid && empty($existingParsed['name'])) {
+            $existingParsed['name'] = $currentName;
+        }
+
+        // 2. Primary & Alternative Phone: preserve existing valid phone; store second number in alt_phone!
+        $currentPhone = trim((string) ($conv->customer_phone ?? ''));
+        if ($phones['phone'] !== null) {
+            if ($currentPhone === '') {
+                $conv->customer_phone = $phones['phone'];
+                $existingParsed['phone'] = $phones['phone'];
+                $dirty = true;
+            } elseif ($currentPhone !== $phones['phone']) {
+                // Keep primary intact if already valid, record additional number in alt_phone
+                $existingParsed['phone'] = $currentPhone;
+                $existingParsed['alt_phone'] = $phones['phone'];
+                $dirty = true;
+            }
+        }
+        if ($phones['alt_phone'] !== null && $phones['alt_phone'] !== ($existingParsed['phone'] ?? $currentPhone)) {
+            $existingParsed['alt_phone'] = $phones['alt_phone'];
+            $dirty = true;
+        }
+
+        // 3. Structured Address Parts (village, post_office, union, thana, district) — non-destructive merge!
+        if ($addr['changed']) {
+            foreach (['village', 'post_office', 'union', 'thana', 'district'] as $partKey) {
+                if (! empty($addr[$partKey])) {
+                    $existingParsed[$partKey] = $addr[$partKey];
+                }
+            }
+            $formatted = $parser->formatAddress($existingParsed);
+            if ($formatted !== '') {
+                $existingParsed['full_address'] = $formatted;
+                // Only write conversation.customer_address if empty or the new formatted address is more complete
+                $curAddr = trim((string) ($conv->customer_address ?? ''));
+                if ($curAddr === '' || mb_strlen($formatted, 'UTF-8') >= mb_strlen($curAddr, 'UTF-8')) {
+                    $conv->customer_address = $formatted;
+                }
+            }
+            $dirty = true;
+        }
+
+        if ($dirty) {
+            $state['parsed_customer'] = $existingParsed;
+            $conv->state_data = $state;
+            $conv->save();
+        }
+
+        return [
+            'name' => $existingParsed['name'] ?? ($currentIsValid ? $currentName : null),
+            'phone' => $conv->customer_phone ?: ($existingParsed['phone'] ?? null),
+            'alt_phone' => $existingParsed['alt_phone'] ?? null,
+            'village' => $existingParsed['village'] ?? null,
+            'post_office' => $existingParsed['post_office'] ?? null,
+            'union' => $existingParsed['union'] ?? null,
+            'thana' => $existingParsed['thana'] ?? null,
+            'district' => $existingParsed['district'] ?? null,
+            'district_en' => $parser->districtToEnglish($existingParsed['district'] ?? null),
+            'full_address' => $conv->customer_address ?: ($existingParsed['full_address'] ?? null),
+            'ambiguous_address' => (bool) ($addr['ambiguous'] ?? false),
+            'missing_address_parts' => $parser->missingAddressParts($existingParsed, $rawText),
+            'updated_this_turn' => $dirty,
+        ];
+    }
+
+    /**
+     * Step 8 — Unified AI v2 Dry-run Execution for Live AI Test Bench & Admin Sandbox.
+     *
+     * Runs the EXACT SAME Unified AI v2 Commerce Pipeline inside a rolled-back DB transaction
+     * and NEVER calls OutboundReplySender, NEVER dispatches queue jobs, and NEVER creates or
+     * modifies any production Customer, Conversation, Message, Order, or Handoff!
+     *
+     * @param  array<string, mixed>  $opts
+     * @return array<string, mixed>
+     */
+    public function runDryRun(int $businessId, string $messageText, string $channel = 'tiktok', array $opts = []): array
+    {
+        $startedAt = microtime(true);
+        $channel = \App\Services\InboxQueryService::normalizeChannel($channel);
+        $rawText = trim($messageText);
+
+        $sellerSetting = $this->sellerSettings->forBusiness($businessId);
+        $policy = $this->policyEngine ?? app(PolicyEngine::class);
+        $fallback = $this->fallbackResponder ?? app(FallbackResponder::class);
+        $brainRules = $this->brainRuleEngine ?? app(BrainRuleEngine::class);
+        $resolver = $this->productResolver ?? app(ProductResolver::class);
+        $generator = $this->replyGenerator ?? app(ReplyGenerator::class);
+        $validator = $this->replyValidator ?? app(ReplyValidator::class);
+
+        \Illuminate\Support\Facades\DB::beginTransaction();
+        try {
+            $conv = Conversation::create([
+                'business_id' => $businessId,
+                'channel' => $channel,
+                'external_id' => 'testbench-dryrun-'.bin2hex(random_bytes(4)),
+                'customer_name' => trim((string) ($opts['customer_name'] ?? 'Test Customer')),
+                'product_id' => ! empty($opts['product_id']) ? (int) $opts['product_id'] : null,
+                'focus_at' => ! empty($opts['product_id']) ? now() : null,
+                'ai_paused' => false,
+                'needs_human' => false,
+            ]);
+
+            $incoming = ChatMessage::create([
+                'business_id' => $businessId,
+                'conversation_id' => $conv->id,
+                'direction' => 'in',
+                'sender' => 'customer',
+                'body' => $rawText,
+                'status' => 'sent',
+                'meta' => ! empty($opts['referral']) && is_array($opts['referral']) ? ['referral' => $opts['referral']] : null,
+            ]);
+
+            $burst = collect([$incoming]);
+            $stateMachine = app(\App\Services\Ai\ConversationStateMachine::class);
+            $stateBefore = $stateMachine->current($conv);
+
+            // 1. Pre-LLM guards (skip/silence/opt-out — preview uses auto mode so seller can test before enabling live AI)
+            $previewSetting = clone $sellerSetting;
+            $previewSetting->ai_mode = 'auto';
+            $previewSetting->channel_modes_json = [
+                'facebook' => 'auto', 'instagram' => 'auto', 'whatsapp' => 'auto', 'tiktok' => 'auto',
+            ];
+            $pre = $policy->evaluatePreGuards($conv, $previewSetting, $burst);
+            if ($pre['action'] !== 'continue') {
+                return [
+                    'dry_run' => true,
+                    'runtime' => 'unified_ai_v2',
+                    'channel' => $channel,
+                    'matched' => false,
+                    'source' => 'policy_guard',
+                    'reply' => '',
+                    'verified' => true,
+                    'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+                    'diagnostics' => [
+                        'intent' => [],
+                        'product' => null,
+                        'quantity' => null,
+                        'customer_info' => null,
+                        'applied_brain_rules' => null,
+                        'knowledge_source' => null,
+                        'pricing_decision' => null,
+                        'discount_decision' => null,
+                        'conversation_state' => ['before' => $stateBefore, 'after' => $stateBefore],
+                        'order_decision' => null,
+                        'generated_reply' => null,
+                        'validation_result' => ['passed' => true, 'violations' => [], 'regenerated' => false],
+                        'final_action' => 'NO_ACTION',
+                        'error_reason' => (string) ($pre['reason'] ?? $pre['action']),
+                    ],
+                ];
+            }
+
+            // 2. Normalize + Unified Customer Info Parser + ContextBuilder
+            $norm = $this->normalizer->normalizeMessage($incoming, $conv);
+            $effectiveRaw = $rawText !== '' ? $rawText : (string) ($norm['normalized_text'] ?? '');
+            $customerInfo = $this->extractAndMergeCustomerInfo($conv, $effectiveRaw);
+            $context = $this->contextBuilder->build($conv);
+
+            // 3. Understanding + Deterministic ProductResolver
+            $uRes = $this->understanding->understand($conv, $context['prompt_text'], (string) ($norm['normalized_text'] ?? $rawText), [
+                'is_payment_proof' => (bool) ($norm['is_payment_proof'] ?? false),
+                'voice_failed' => (bool) ($norm['voice_failed'] ?? false),
+                'matched_product_id' => $norm['matched_product_id'] ?? null,
+                'raw_customer_text' => $effectiveRaw,
+            ]);
+            $productResolution = $resolver->resolve($businessId, $effectiveRaw, $conv, [
+                'matched_product_id' => $norm['matched_product_id'] ?? null,
+                'image_unmatched' => (bool) ($norm['image_unmatched'] ?? false),
+                'image_description' => (string) ($norm['image_description'] ?? ''),
+                'context_source_id' => $norm['context_source_id'] ?? null,
+                'post_unmapped' => $norm['post_unmapped'] ?? null,
+                'intents' => is_array($uRes['understanding']) ? (array) ($uRes['understanding']['intents'] ?? []) : [],
+            ]);
+            $understandingData = is_array($uRes['understanding'])
+                ? $resolver->applyToUnderstanding($uRes['understanding'], $productResolution, $businessId)
+                : null;
+
+            $resolvedProduct = $productResolution['resolved_product_id'] !== null
+                ? \App\Models\Product::where('business_id', $businessId)->find((int) $productResolution['resolved_product_id'])
+                : null;
+            if ($resolvedProduct) {
+                $conv->product_id = $resolvedProduct->id;
+                $conv->focus_at = now();
+                $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::PRODUCT_CONFIRMED, false);
+                $conv->save();
+            }
+
+            // 4. Quantity resolution (when product resolved)
+            $qtyResolution = $resolvedProduct
+                ? app(\App\Services\Ai\QuantityResolverService::class)->resolve($effectiveRaw, $resolvedProduct)
+                : null;
+
+            // 5. Central Brain Rules & Saved Q&A Evaluation
+            $ruleEval = $brainRules->evaluate($businessId, $effectiveRaw, $conv, $resolvedProduct, $understandingData);
+
+            // 6. Hybrid Retrieval + Read-Only Live Tools
+            $retrieval = $this->retriever->retrieve($businessId, (string) ($norm['normalized_text'] ?? $rawText), $conv, $understandingData);
+            $retrieval['brain_rules'] = $ruleEval;
+            $toolTraces = $this->executeReadOnlyTools($businessId, $conv, $understandingData, $retrieval, $productResolution, (string) ($norm['normalized_text'] ?? $rawText));
+
+            // 7. Post-understanding PolicyEngine
+            $postPolicy = $policy->evaluatePostUnderstanding($conv, $previewSetting, $understandingData, $effectiveRaw);
+            $customerLang = is_array($understandingData)
+                ? (string) ($understandingData['language'] ?? 'banglish')
+                : app(LanguageDetector::class)->detect($effectiveRaw, 'banglish');
+
+            $draftText = null;
+            $fallbackLevel = 1;
+            $source = 'unified_ai_v2';
+            $modelUsed = $uRes['model'] ?: null;
+            $errorReason = null;
+            $validatorTrace = ['passed' => true, 'violations' => [], 'regenerated' => false];
+            $finalAction = 'sent';
+            $totalIn = $uRes['input_tokens'];
+            $totalOut = $uRes['output_tokens'];
+            $totalBdt = $uRes['cost_bdt'];
+
+            if ($ruleEval['enforced'] && $ruleEval['action'] === 'hide') {
+                $finalAction = 'ignored';
+                $fallbackLevel = 0;
+                $source = 'brain_rule';
+            } elseif ($postPolicy['action'] === 'silence') {
+                $finalAction = 'ignored';
+                $fallbackLevel = 0;
+                $source = 'policy_guard';
+                $errorReason = (string) ($postPolicy['reason'] ?? 'silence');
+            } elseif ($ruleEval['enforced'] && $ruleEval['action'] === 'handover') {
+                $finalAction = 'handoff';
+                $source = 'brain_rule';
+                $draftText = trim((string) ($ruleEval['rendered_reply'] ?? ''))
+                    ?: $fallback->level4Holding($conv, $customerLang, 'customer_requested', null)['text'];
+            } elseif ($ruleEval['enforced'] && in_array($ruleEval['action'], ['answer', 'draft'], true) && trim((string) ($ruleEval['rendered_reply'] ?? '')) !== '') {
+                $draftText = trim((string) $ruleEval['rendered_reply']);
+                $source = (string) $ruleEval['source'];
+                $finalAction = $ruleEval['action'] === 'draft' ? 'draft' : 'sent';
+                $modelUsed = $source === 'saved_qa' ? 'saved_qa_deterministic' : 'brain_rule_deterministic';
+            } elseif ($postPolicy['action'] === 'voice_failed_handoff' || $postPolicy['action'] === 'hard_handoff') {
+                $finalAction = 'handoff';
+                $fallbackLevel = 4;
+                $source = 'policy_handoff';
+                $errorReason = (string) ($postPolicy['reason'] ?? 'handoff');
+                $draftText = $fallback->level4Holding($conv, $customerLang, $errorReason, null)['text'];
+            } else {
+                $gen1 = $generator->generate($conv, $context['prompt_text'], (array) $understandingData, $retrieval, $toolTraces);
+                $toolTraces = $gen1['tool_traces'];
+                $modelUsed = $gen1['model'] ?: $modelUsed;
+                $totalIn += $gen1['input_tokens'];
+                $totalOut += $gen1['output_tokens'];
+                $totalBdt += $gen1['cost_bdt'];
+
+                if ($gen1['ok']) {
+                    $val1 = $validator->validate($businessId, $gen1['text'], (array) $understandingData, $toolTraces, [$rawText]);
+                    if ($val1['passed']) {
+                        $draftText = $gen1['text'];
+                        $fallbackLevel = ! empty($understandingData['needs_clarification']) ? 2 : 1;
+                    } else {
+                        $gen2 = $generator->generate($conv, $context['prompt_text'], (array) $understandingData, $retrieval, $toolTraces, $val1['critique']);
+                        $toolTraces = $gen2['tool_traces'];
+                        $totalIn += $gen2['input_tokens'];
+                        $totalOut += $gen2['output_tokens'];
+                        $totalBdt += $gen2['cost_bdt'];
+                        $val2 = $gen2['ok']
+                            ? $validator->validate($businessId, $gen2['text'], (array) $understandingData, $toolTraces, [$rawText])
+                            : ['passed' => false, 'violations' => ['regeneration_failed'], 'critique' => ''];
+                        if ($gen2['ok'] && $val2['passed']) {
+                            $draftText = $gen2['text'];
+                            $validatorTrace = ['passed' => true, 'violations' => [], 'regenerated' => true, 'first_violations' => $val1['violations']];
+                        } else {
+                            $validatorTrace = ['passed' => false, 'violations' => $val2['violations'], 'first_violations' => $val1['violations'], 'regenerated' => true];
+                            $draftText = $fallback->level4Holding($conv, $customerLang, 'validator_failed_twice', null)['text'];
+                            $fallbackLevel = 4;
+                            $finalAction = 'handoff';
+                            $errorReason = 'validator_failed_twice';
+                        }
+                    }
+                } else {
+                    $errorReason = (string) ($gen1['error'] ?? 'llm_generation_failed');
+                    $validatorTrace = ['passed' => false, 'violations' => ['generation_error:'.$errorReason], 'regenerated' => false];
+                    $draftText = $fallback->level4Holding($conv, $customerLang, $errorReason, null)['text'];
+                    $fallbackLevel = 4;
+                    $finalAction = 'handoff';
+                }
+            }
+
+            // 8. Final Pre-Send Safety Gate (identical to live pipeline!)
+            if ($finalAction !== 'ignored') {
+                $cand = trim((string) ($draftText ?? ''));
+                if ($cand === '' || $validator->containsZeroPrice($cand)) {
+                    $block = $cand === '' ? 'blank_reply_blocked' : 'zero_price_detected';
+                    $validatorTrace['passed'] = false;
+                    $validatorTrace['final_safety_blocked'] = $block;
+                    $validatorTrace['violations'][] = $block;
+                    $draftText = $fallback->level4Holding($conv, $customerLang, $block, null)['text'];
+                    $finalAction = 'handoff';
+                    $fallbackLevel = 4;
+                    $errorReason = $block;
+                }
+            }
+
+            // 9. Assemble structured 14-point Diagnostics for Test Bench UI
+            $pricingDecision = null;
+            $discountDecision = null;
+            foreach ($toolTraces as $tr) {
+                $tn = (string) ($tr['tool'] ?? '');
+                $r = is_array($tr['result'] ?? null) ? $tr['result'] : null;
+                if ($tn === 'GetProductDetailsTool' && is_array($r['pricing_breakdown'] ?? null)) {
+                    $pricingDecision = $r['pricing_breakdown'];
+                } elseif ($tn === 'QuoteNegotiationTool' && ! empty($r['found'])) {
+                    $discountDecision = [
+                        'effective_price' => $r['effective_price'] ?? null,
+                        'floor_price' => $r['floor_price'] ?? null,
+                        'max_discount_pct' => $r['max_discount_pct'] ?? null,
+                        'customer_offer' => $r['customer_offer'] ?? null,
+                        'decision' => $r['decision'] ?? null,
+                    ];
+                }
+            }
+
+            $orderDecision = $this->extractOrderDecisionTrace($toolTraces);
+            $stateAfter = $stateMachine->current($conv->fresh() ?? $conv);
+            $finalActionCode = $this->resolveFinalActionCode($finalAction, $fallbackLevel, $orderDecision);
+            $trainingProfile = $brainRules->loadTrainingProfile($businessId);
+
+            return [
+                'dry_run' => true,
+                'runtime' => 'unified_ai_v2',
+                'channel' => $channel,
+                'matched' => trim((string) ($draftText ?? '')) !== '',
+                'source' => $source,
+                'reply' => trim((string) ($draftText ?? '')),
+                'phrased' => true,
+                'verified' => (bool) ($validatorTrace['passed'] ?? false),
+                'model' => $modelUsed,
+                'tokens' => $totalIn + $totalOut,
+                'cost_bdt' => round($totalBdt, 4),
+                'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+                'diagnostics' => [
+                    'intent' => is_array($understandingData) ? (array) ($understandingData['intents'] ?? []) : [],
+                    'language' => $customerLang,
+                    'product' => [
+                        'id' => $resolvedProduct?->id,
+                        'name' => $resolvedProduct?->name,
+                        'price' => $resolvedProduct ? (float) $resolvedProduct->effectivePrice() : null,
+                        'source' => $productResolution['source'] ?? 'none',
+                        'needs_clarification' => (bool) ($productResolution['needs_clarification'] ?? false),
+                        'candidate_ids' => (array) ($productResolution['candidate_product_ids'] ?? []),
+                    ],
+                    'quantity' => $qtyResolution ? [
+                        'status' => $qtyResolution['status'] ?? 'none',
+                        'order_qty' => $qtyResolution['order_qty'] ?? null,
+                        'requested_pieces' => $qtyResolution['requested_pieces'] ?? null,
+                    ] : null,
+                    'customer_info' => $customerInfo,
+                    'applied_brain_rules' => [
+                        'enforced' => (bool) ($ruleEval['enforced'] ?? false),
+                        'source' => $ruleEval['source'] ?? 'none',
+                        'action' => $ruleEval['action'] ?? null,
+                        'rule' => $ruleEval['rule'] ?? null,
+                        'candidates_count' => count((array) ($ruleEval['candidates'] ?? [])),
+                        'guidance_rules' => (array) ($ruleEval['guidance_rules'] ?? []),
+                    ],
+                    'knowledge_source' => [
+                        'saved_qa' => $ruleEval['knowledge_entry'] ?? null,
+                        'retrieved_chunks' => array_map(fn ($c) => [
+                            'source_type' => $c['source_type'] ?? null,
+                            'title' => $c['title'] ?? null,
+                            'score' => $c['score'] ?? null,
+                        ], array_slice((array) ($retrieval['chunks'] ?? []), 0, 5)),
+                        'shop_rules_count' => count((array) ($trainingProfile['shop_rules'] ?? [])),
+                    ],
+                    'pricing_decision' => $pricingDecision,
+                    'discount_decision' => $discountDecision ?? $trainingProfile['discount_policy'],
+                    'conversation_state' => [
+                        'before' => $stateBefore,
+                        'after' => $stateAfter,
+                    ],
+                    'order_decision' => $orderDecision,
+                    'generated_reply' => trim((string) ($draftText ?? '')),
+                    'validation_result' => $validatorTrace,
+                    'final_action' => $finalActionCode,
+                    'error_reason' => $errorReason,
+                ],
+            ];
+        } finally {
+            // Strict Dry-run Guarantee: roll back EVERY temporary test row so ZERO production side effects ever persist!
+            \Illuminate\Support\Facades\DB::rollBack();
+        }
     }
 }
