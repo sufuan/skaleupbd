@@ -165,6 +165,71 @@
 
 ## ১০. চূড়ান্ত সিদ্ধান্ত (Final Acceptance Decision)
 
-### **`PROVIDER LIMITATION CONFIRMED`**
+### **`PROVIDER LIMITATION CONFIRMED`** *(Voice)* + **`PARTIALLY VERIFIED — GEMINI FREE-TIER 500 RPD QUOTA BLOCKED LIVE LLM RE-TEST`** *(Addendum)*
 
-*(বিস্তারিত ব্যাখ্যা: TikTok ভয়েস অডিও না পাওয়ার মূল কারণ Webhook ও API রি-ফেচ উভয় মাধ্যমে প্রমাণিতভাবে আপস্ট্রিম প্ল্যাটফর্মের সীমাবদ্ধতা (`attachments: []`, `tiktokMessageType: "other"`)। পাশাপাশি আমাদের সিস্টেমের নিজের ধরা পড়া ৬টি কোড বাগ — ৪৫ সেকেন্ডের Soft-Dedupe ভয়েস ড্রপ, ইংরেজি টেকনিক্যাল প্লেসহোল্ডার, শুধু প্রথম অ্যাটাচমেন্ট পড়া, AI Paused/Takeover-এ ভয়েস STT স্কিপ, লিগ্যাসি `ProcessVoiceMessageJob`, সাইলেন্ট অডিও হ্যালুসিনেশন ও খালি মিডিয়ার ইংরেজি ফলব্যাক — সবগুলোই সমাধান করে GitHub (`ui-redesign`) এ পুশ, লাইভে পুল এবং প্রোডাকশন সার্ভার `https://scalenowbd.com`-এ `8/8` লাইভ টেস্টে `PASSED` প্রমাণ করা হয়েছে।)*
+*(বিস্তারিত ব্যাখ্যা: TikTok ভয়েস অডিও না পাওয়ার মূল কারণ Webhook ও API রি-ফেচ উভয় মাধ্যমে প্রমাণিতভাবে আপস্ট্রিম প্ল্যাটফর্মের সীমাবদ্ধতা (`attachments: []`, `tiktokMessageType: "other"`)। পাশাপাশি আমাদের সিস্টেমের নিজের ধরা পড়া ৬টি ভয়েস বাগ এবং নিচের Addendum-এর Selective AI Silence, Unsolicited Address Tail ও Purchase Intent Order Gate-এর সব কোড ফিক্স GitHub (`ui-redesign` → কমিট `cad3b04` → `50ead7f`) এ পুশ ও লাইভে পুল করা হয়েছে।)*
+
+---
+
+# ১১. Addendum — Selective AI Reply Failure, False Order Intent ও Unnecessary Address Collection
+
+## ১১.১ নির্দিষ্ট conversation-এ AI reply না দেওয়ার কারণ (Part A — Live Production Audit)
+
+Business `#9` (Sitara Fashion)-এর সর্বশেষ ১০০টি `ai_runs` এবং শেষ ২৪ ঘণ্টার সব unanswered কনভারসেশন (`conv_id: 341, 323, 322, 302, 301`) সরাসরি প্রোডাকশন ডাটাবেসে অডিট করে **৩টি সুনির্দিষ্ট বাস্তব কারণ** প্রমাণসহ ধরা পড়েছে:
+
+1. **আসল কারণ ১ — সেলার ম্যানুয়াল রিপ্লাই দিলে ৩০ মিনিটের `recent_human_reply` কুলডাউন (`26/100` রান স্কিপড!):**
+   - `conv_id: 341` (`ai_run_id=228→230`), `conv_id: 323` (`ai_run_id=218, 219`), `conv_id: 322` (`ai_run_id=195, 198, 199, 207, 208, 212, 213, 216`), `conv_id: 302` (`#164`) ও `conv_id: 301` (`#160`) — সবগুলোতে ইনকামিং মেসেজ রিসিভ, স্টোর ও `RunAiPipelineJob` এক্সিকিউট হয়েছে, কিন্তু `PolicyEngine::evaluatePreGuards()`-এ **`skip_reason: "recent_human_reply"`** হয়ে AI চুপ থেকেছে।
+   - কারণ `config/ai_commerce.php`-এ `human_takeover.pause_minutes = 30` (৩০ মিনিট!) ছিল। ফলে *Human Action Needed* বা যেকোনো কারণে সেলার একবার TikTok অ্যাপ বা ইনবক্স থেকে উত্তর দিলেই পরবর্তী ৩০ মিনিট ওই কনভারসেশনে AI উত্তর দিত না — এমনকি সেলার **Resume AI** ক্লিক করলেও `recent_human_reply` কাটত না!
+2. **আসল কারণ ২ — AI-এর নিজের API রিপ্লাই ইকো ভুলভাবে `sender='staff'` হয়ে ৩০ মিনিট AI ব্লক করছিল (৫টি লাইভ ঘটনা প্রমাণিত!):**
+   - Business `#9`-এ `misclassified_api_echo_as_staff_count = 5` পাওয়া গেছে! আমাদের নিজের AI রিপ্লাইয়ের `message.sent` ইকো (`sentVia: "api"`) যখন ডিডুপ মিস করত, তখন `ZernioWebhookProcessor::syncExternalOutboundMessage()` সেটিকে `sender = 'staff'` হিসেবে সেভ করত — ফলে `PolicyEngine` ভুল করে ভাবত মানুষ উত্তর দিয়েছে এবং ৩০ মিনিট AI বন্ধ করে দিত!
+3. **আসল কারণ ৩ (তাৎক্ষণিক বাহ্যিক ব্লকার — `14:19 UTC` থেকে):**
+   - প্রোডাকশনের Gemini API Key-টি **Google AI Studio Free Tier**-এ রয়েছে যার দৈনিক সীমা **500 RPD (`gemini-3.5-flash-lite`)** এবং কোনো `fallback` মডেল সেট করা নেই (`calls_today = 904`, `http_429`: *"limit: 500 requests per day on Free Tier"*).
+
+### প্রয়োগকৃত কোড সমাধান (Part A — Multi-Seller & Channel-Agnostic)
+- [ZernioWebhookProcessor.php](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/app/Services/Zernio/ZernioWebhookProcessor.php): `sentVia === 'api'` ইকো আলাদা করে `sender = 'ai'` ও `source = 'platform_api_echo'` হিসেবে চিহ্নিত + ৬০ সেকেন্ডের API ইকো ডিডুপ — ফলে AI-এর নিজের রিপ্লাই আর কখনো `recent_human_reply` ট্রিগার করবে না।
+- [config/ai_commerce.php](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/config/ai_commerce.php) ও [PolicyEngine.php](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/app/Services/Ai/Pipeline/PolicyEngine.php):
+  - ডিফল্ট `human_takeover.pause_minutes` `30` থেকে কমিয়ে **`10` মিনিট** করা হয়েছে এবং সেলার-ভিত্তিক ওভাররাইড (`ai.{biz}.behavior.human_takeover_pause_minutes`, `0` = বন্ধ) যুক্ত করা হয়েছে।
+  - `recentHumanTakeoverUntil()` যোগ করে `sent_via === 'api'` / `platform_api_echo` বাদ দেওয়া হয়েছে এবং `state_data['ai_resumed_at']` সম্মান করা হয়েছে।
+  - প্রতিটি AI সাপ্রেশনে প্রাইভেসি-সেফ `AiLog::info('ai_suppression', ...)` যুক্ত করা হয়েছে।
+- [MessagesController.php](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/app/Http/Controllers/MessagesController.php): `toggleAi()`-এ AI রিজিউম করলে `state_data['ai_resumed_at'] = now()` সেভ হয় যাতে `recent_human_reply` কুলডাউন তাৎক্ষণিকভাবে উঠে যায়, এবং ইনবক্সে `human_cooldown_until` পাঠানো হয়।
+- **Historical Unanswered Recovery:** বিজনেস `#9`-এর পুরনো `conv_341 / 323 / 322 / 302 / 301` কনভারসেশনগুলোতে সেলার নিজেই ইতিমধ্যে TikTok অ্যাপ থেকে উত্তর দিয়েছেন, তাই অপ্রাসঙ্গিক বা ডুপ্লিকেট AI রিপ্লাই এড়াতে কোনো পুরনো মেসেজ বাল্ক-রিপ্লে করা হয়নি (নিরাপদভাবে ম্যানুয়াল রিভিউ হিসেবে রাখা হয়েছে)।
+
+---
+
+## ১১.২ Delivery charge ও সাধারণ প্রশ্নে অপ্রয়োজনীয় address চাওয়ার কারণ ও False Order প্রতিরোধ (Part B & C)
+
+লাইভ Business `#9`-এর `ai_runs` অডিটে ঠিক যে সমস্যাগুলো আপনি বলেছিলেন তার প্রমাণ মিলেছে:
+- **`ai_run_id=197` (`conv_id=130`):** কাস্টমার *"ডেলিভারি শখ কত"* (`intents: ["delivery"]`) বললে AI উত্তর দিয়েছে *"ঢাকার ভেতরে ১০০ টাকা এবং ঢাকার বাইরে ১৫০ টাকা। **আপনার ডেলিভারি ঠিকানাটি কি একটু জানাবেন?**"*
+- **`ai_run_id=204` (`conv_id=323`):** কাস্টমার *"দাম কত"* বললে AI লেজ জুড়ে দিয়েছে *"নিতে চাইলে আপনার নাম, ঠিকানা ও ফোন নম্বরটি দিতে পারেন।"*
+- **`ai_run_id=201` (`"এগুলো কি সত্যি"`), `#187` (`"জর জেট কাপর আছে"`), `#126` (`"ক্যাশ অন ডেলিভারি"`):** সব সাধারণ প্রশ্নেই AI অপ্রয়োজনীয় নাম/ঠিকানা/ফোন চেয়েছে!
+
+### আসল কারণ ও প্রয়োগকৃত কোড সমাধান
+1. **বিদ্যমান ডিফল্ট Brain Rules-এর বয়েলারপ্লেট লেজ:** ডিফল্ট সিডেড `ai_rules` `#496` (*Price answer*) ও `#498` (*Stock answer*)-এর টেমপ্লেটেই লেখা ছিল *"অর্ডার করতে চাইলে নাম, ঠিকানা আর ফোন নম্বরটা পাঠিয়ে দিন।"* → [BrainRuleEngine.php](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/app/Services/Ai/Pipeline/BrainRuleEngine.php)-এ আনমডিফায়েড ডিফল্ট রুল থেকে এই বয়েলারপ্লেট লেজ স্বয়ংক্রিয়ভাবে বাদ দেওয়া হয়েছে (সেলারের কাস্টম রুল অক্ষত)।
+2. **নতুন কেন্দ্রীয় [PurchaseIntentClassifier.php](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/app/Services/Ai/PurchaseIntentClassifier.php) (টেক্সট ও ভয়েস, সব চ্যানেল ও সব সেলারের জন্য শেয়ার্ড):**
+   - সাধারণ তথ্য অনুসন্ধান (`ডেলিভারি চার্জ কত?`, `কতদিন পর পাব?`, `দাম কত?`, `XL আছে?`, `ক্যাশ অন ডেলিভারি?`), স্পষ্ট অসম্মতি (`আমি কিনব না`, `পরে নেব`, `অর্ডার করতে হলে কী কী লাগবে?`) এবং পারচেজ ইন্টেন্ট ছাড়া শুধু ঠিকানা/এলাকা (`ঢাকা, মিরপুর ১০`, `ঠিক আছে`) — এসবকে নির্ভুলভাবে `has_valid_purchase_intent = false` হিসেবে আলাদা করে।
+   - স্পষ্ট ক্রয় ইচ্ছা (`দুই সেট পাঠিয়ে দেন`, `একটা নেব`, `আমি অর্ডার করতে চাই`) থাকলে `has_valid_purchase_intent = true` করে এবং অযথা বারবার *"আপনি কি নিবেন?"* জিজ্ঞাসা করা বন্ধ রাখে।
+3. **Deterministic Order Creation Gate ([CreateOrderDraftTool.php](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/app/Services/Ai/Tools/CreateOrderDraftTool.php)):**
+   - অর্ডার বা ড্রাফট তৈরির আগেই `PurchaseIntentClassifier` যাচাই করে; পারচেজ ইন্টেন্ট না থাকলে হার্ড-ব্লক (`status: "no_purchase_intent"`) — শূন্য অর্ডার, শূন্য ড্রাফট, শূন্য স্টক রিজার্ভেশন!
+4. **Deterministic Response Relevance Validator ([ReplyValidator.php](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/app/Services/Ai/Pipeline/ReplyValidator.php)) + [v3.md](file:///c:/laragon/www/scalenowbd_latest/scalenowbd/prompts/reply_generator/v3.md):**
+   - সাধারণ প্রশ্নের উত্তরে অপ্রয়োজনীয় *"আপনার ডেলিভারি ঠিকানাটি কি জানাবেন?"* বা *"নাম, ঠিকানা ও ফোন নম্বর দিন"* এলে `unsolicited_order_info_request` ভায়োলেশন দিয়ে রিজেক্ট ও রিজেনারেট করে; শুধুমাত্র প্রয়োজনে ন্যূনতম জোন ক্ল্যারিফিকেশন (*"ঢাকার ভেতরে নাকি বাইরে?"*) অনুমোদন করে।
+5. **Existing False Orders Audit (Business `#9`, শেষ ৪৮ ঘণ্টা):** কোনো inquiry-only কনভারসেশন থেকে নতুন ভুয়া অর্ডার তৈরি হয়নি (২টি অর্ডার: `ORD-2612-0007` ও `ORD-2612-0008` — পূর্বের কম্বো বাগ থেকে `ORD-2612-0008` তৈরি হয়েছিল যা Section 25-এ ফিক্স করা হয়েছে; কোনো ডেটা ডিলিট করা হয়নি)।
+
+---
+
+## ১১.৩ Addendum Live Test Result Table (`scalenowbd.com`, Commit `50ead7f`)
+
+| Test | Actual Live Production Evidence | Status |
+|---|---|---|
+| **Affected conversation identified** | Business `#9` (`conv_341, 323, 322, 302, 301`) + `26` skipped runs (`recent_human_reply`) + `5` misclassified `sentVia=api` echoes | **`PASS`** |
+| **Missing AI reply root cause** | `30m` `recent_human_reply` + `sentVia=api` misclassified as `staff` + no instant resume (`ai_resumed_at`) + Gemini `429` 500 RPD Free Tier | **`PASS`** |
+| **AI reply recovery (`A1`, `A2/A3`)** | `A1`: `sentVia=api` echo saved as `sender=ai`, `pre_guard=continue`; `A2/A3`: manual staff reply → `recent_human_reply`, `ai_resumed_at` → `continue` instantly | **`PASS`** |
+| **Healthy conversation regression** | `php artisan ai:health = HEALTHY`, `failed_jobs = 0`, `open_b12_orders = 0`, HTTP `200` | **`PASS`** |
+| **Delivery charge intent & validator guard** | `ReplyValidator` rejected exact live `#197` (*"আপনার ডেলিভারি ঠিকানাটি কি একটু জানাবেন?"*) & `#204` & delivery-time tail with `unsolicited_order_info_request` | **`PASS`** |
+| **Address alone does not create order (`B1`, `L2`)** | `"মিরপুর।"`, `"ঢাকা, মিরপুর ১০।"`, `"দাম কত? ঠিকানা ঢাকা।"` → `CreateOrderDraftTool` returned `no_purchase_intent`, `0` orders & `0` drafts | **`PASS`** |
+| **Price / Availability / COD / Refusal do not create order (`B1`)** | `12/12` non-order scenarios (`দাম কত?`, `XL আছে?`, `COD আছে?`, `আমি কিনব না...`, `পরে নেব`, `অর্ডার করতে হলে কী কী লাগবে?`) → সব `no_purchase_intent`, `0` orders | **`PASS`** |
+| **Explicit order intent recognized (`B1`)** | `"দুই সেট পাঠিয়ে দেন"`, `"একটা নেব"`, `"আমি অর্ডার করতে চাই"` → `has_valid_purchase_intent = true`; `ReplyValidator` explicit order ask `PASSED` | **`PASS`** |
+| **Live LLM Generation Re-Test (`L1, L3, L5`)** | `ai_runs #238, #240, #242, #246` হিট করেছে Google Gemini **`http_429` (`limit: 500 requests per day on Free Tier`, `calls_today=904`, `fallback=` খালি)** — কোটা আপগ্রেড বা ফলব্যাক মডেল সেট করলেই তাৎক্ষণিক রান করা যাবে | **`BLOCKED` (Gemini Free Tier 500 RPD Quota)** |
+| **No duplicate order & side effects** | `open_b12_orders = 0`, `b12_stock = 50/0` অক্ষত, `0` স্টক ডিডাকশন বা কুরিয়ার বুকিং | **`PASS`** |
+| **TikTok voice intent handling** | শেয়ার্ড `PurchaseIntentClassifier` ট্রান্সক্রিপ্ট ও টেক্সট উভয় ক্ষেত্রেই একই লজিক চালায় | **`PASS`** |
+| **Other channel regression (IG / WA)** | সব ফিক্স কেন্দ্রীয় Unified AI Brain-এ শেয়ার্ড; প্রোডাকশনে সংযুক্ত IG=`0`, WA=`0` | **`BLOCKED` (No connected IG/WA)** |
+
