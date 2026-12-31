@@ -55,7 +55,7 @@ class PurchaseIntentClassifier
         $lower = mb_strtolower($text, 'UTF-8');
         $intents = is_array($understanding) ? array_map('strtolower', (array) ($understanding['intents'] ?? [])) : [];
         $state = $conversation ? (array) ($conversation->state_data ?? []) : [];
-        $convState = $conversation ? app(ConversationStateMachine::class)->current($conversation) : ConversationStateMachine::IDLE;
+        $convState = $conversation ? app(ConversationStateMachine::class)->current($conversation) : ConversationStateMachine::BROWSING;
         $hasActiveDraft = ! empty($state['ai_order_draft']['items']);
 
         // 1. Explicit non-purchase / refusal / deferral / meta-question ("আমি কিনব না", "পরে নেব", "অর্ডার করতে হলে কী কী লাগবে?")
@@ -69,7 +69,7 @@ class PurchaseIntentClassifier
         }
 
         // 2. Active verified order flow (already collecting details or awaiting confirmation from prior purchase intent)
-        if ($hasActiveDraft || in_array($convState, [ConversationStateMachine::COLLECTING_DETAILS, ConversationStateMachine::AWAITING_CONFIRMATION], true)) {
+        if ($hasActiveDraft || in_array($convState, [ConversationStateMachine::COLLECTING_INFO, ConversationStateMachine::AWAITING_CONFIRMATION], true)) {
             return [
                 'is_pure_inquiry' => false,
                 'has_valid_purchase_intent' => true,
