@@ -393,27 +393,20 @@ class MetaWebhookController extends Controller
         } elseif ($qrPayload === 'IMG_CONFIRM_NO') {
             $text = 'না';
         }
-        $attachment = null;
-        $first = (array) (((array) ($message['attachments'] ?? []))[0] ?? []);
-        if (! empty($first)) {
-            $attType = (string) ($first['type'] ?? 'file');
-            $coords = (array) ($first['payload']['coordinates'] ?? []);
-            $attMeta = array_filter([
-                'url' => (string) ($first['payload']['url'] ?? ''),
-                'sticker_id' => $first['payload']['sticker_id'] ?? null,
-                'title' => (string) ($first['title'] ?? ''),
-                'lat' => $coords['lat'] ?? null,
-                'long' => $coords['long'] ?? null,
-            ], fn ($v) => $v !== null && $v !== '');
-            $attachment = [
-                'type' => $attType,
-                'path' => null,
-                'meta' => $attMeta,
-            ];
+        $attachment = app(\App\Services\Messaging\AttachmentNormalizer::class)->extractFromMeta($message);
+        if ($attachment !== null) {
+            $attType = (string) ($attachment['type'] ?? 'file');
+            $attMeta = (array) ($attachment['meta'] ?? []);
+            if ($attType === 'audio') {
+                $attMeta['voice'] = true;
+                $attMeta['voice_status'] = 'audio_pending';
+                $attMeta['transcript_status'] = 'pending';
+                $attachment['meta'] = $attMeta;
+            }
             if ($attType === 'location' && $text === '') {
-                $locTitle = trim((string) ($first['title'] ?? ''));
-                $lat = $coords['lat'] ?? null;
-                $lng = $coords['long'] ?? null;
+                $locTitle = trim((string) ($attMeta['title'] ?? ''));
+                $lat = $attMeta['lat'] ?? null;
+                $lng = $attMeta['long'] ?? null;
                 $text = $locTitle !== ''
                     ? "📍 Location: {$locTitle}" . ($lat !== null ? " ({$lat}, {$lng})" : '')
                     : ($lat !== null ? "📍 Location: {$lat}, {$lng}" : '📍 Location shared');

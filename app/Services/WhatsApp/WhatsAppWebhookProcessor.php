@@ -2,8 +2,6 @@
 
 namespace App\Services\WhatsApp;
 
-use App\Jobs\ProcessMediaMessageJob;
-use App\Jobs\ProcessVoiceMessageJob;
 use App\Models\AppNotification;
 use App\Models\ChatMessage;
 use App\Models\ContextSource;

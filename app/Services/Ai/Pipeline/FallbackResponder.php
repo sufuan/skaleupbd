@@ -154,7 +154,7 @@ class FallbackResponder
         }
 
         // First holding reply (ALWAYS sent immediately!)
-        if ($reasonCode === 'tiktok_api_no_audio_url') {
+        if (in_array($reasonCode, ['tiktok_api_no_audio_url', 'platform_audio_unavailable', 'provider_no_audio'], true)) {
             $text = match ($lang) {
                 'bn' => 'আপনার ভয়েস মেসেজটি এখানে শোনা যাচ্ছে না। অনুগ্রহ করে একটু লিখে পাঠাবেন, তাহলে আমি এখনই আপনাকে সাহায্য করতে পারব।',
                 'en' => 'Your voice message cannot be played here. Could you please type your message so I can help you right away?',
@@ -162,9 +162,9 @@ class FallbackResponder
             };
         } elseif ($reasonCode === 'voice_transcription_failed') {
             $text = match ($lang) {
-                'bn' => 'আপনার ভয়েস মেসেজটি পুরোপুরি পরিষ্কার বুঝতে পারিনি। অনুগ্রহ করে আরেকবার বলবেন অথবা একটু লিখে পাঠাবেন?',
+                'bn' => 'আপনার ভয়েসটা পরিষ্কার বুঝতে পারিনি। দয়া করে আরেকবার বলবেন বা লিখে জানাবেন?',
                 'en' => 'I could not understand your voice message clearly. Could you please say it again or type it out?',
-                default => 'Apnar voice message ti puropuri porishkar bujhte parini. Onugroho kore arekbar bolben othoba ektu likhe pathaben?',
+                default => 'Apnar voice ta porishkar bujhte parini. Doya kore arekbar bolben ba likhe janaben?',
             };
         } elseif ($reasonCode === 'zero_points') {
             $text = match ($lang) {

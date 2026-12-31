@@ -2,9 +2,7 @@
 
 namespace App\Services\Zernio;
 
-use App\Jobs\ProcessAiReplyJob;
-use App\Jobs\ProcessMediaMessageJob;
-use App\Jobs\ProcessVoiceMessageJob;
+use App\Jobs\CacheVoiceMediaJob;
 use App\Models\Business;
 use App\Models\ChannelConnection;
 use App\Models\ChatMessage;
@@ -14,6 +12,7 @@ use App\Models\Conversation;
 use App\Models\WebhookEvent;
 use App\Services\Ai\SchemaGuard;
 use App\Services\Ai\SellerAiSettingsService;
+use App\Services\Messaging\AttachmentNormalizer;
 use App\Services\MetaGraphService;
 use App\Services\RuleBrainService;
 use App\Services\SettingsService;
@@ -375,24 +374,32 @@ class ZernioWebhookProcessor
         $channel = $this->channel($payload);
 
         $text = trim((string) ($msgData['text'] ?? $msgData['content'] ?? ''));
-        $attachment = $this->extractWebhookAttachment($msgData, (array) ($payload['metadata'] ?? []));
-        $ttMsgType = strtolower(trim((string) (($payload['metadata'] ?? [])['tiktokMessageType'] ?? '')));
+        $metadata = (array) ($payload['metadata'] ?? []);
+        $attachment = app(AttachmentNormalizer::class)->extractFromZernio($msgData, $metadata);
+        $ttMsgType = strtolower(trim((string) ($metadata['tiktokMessageType'] ?? '')));
 
         if ($text === '' && $attachment === null) {
             if ($channel === 'tiktok' && $ttMsgType !== '') {
+                $isVoiceLikely = in_array($ttMsgType, ['audio', 'voice', 'other'], true);
                 $attachment = [
-                    'type' => in_array($ttMsgType, ['audio', 'voice', 'other'], true) ? 'audio' : 'unsupported',
+                    'type' => $isVoiceLikely ? 'audio' : 'unsupported',
                     'path' => null,
-                    'meta' => [
-                        'voice' => in_array($ttMsgType, ['audio', 'voice', 'other'], true),
+                    'meta' => array_filter([
+                        'voice' => $isVoiceLikely ? true : null,
                         'tiktok_message_type' => $ttMsgType,
-                        'media_unavailable_reason' => 'tiktok_api_no_audio_url',
-                        'transcript_status' => 'unavailable',
-                    ],
+                        'voice_status' => $isVoiceLikely ? 'audio_pending' : null,
+                        'platform_message_id' => ! empty($msgData['platformMessageId']) ? (string) $msgData['platformMessageId'] : null,
+                    ], fn ($v) => $v !== '' && $v !== null),
                 ];
             } else {
                 return 'ignored';
             }
+        } elseif ($attachment !== null && $attachment['type'] === 'audio') {
+            $attachment['meta'] = array_merge((array) ($attachment['meta'] ?? []), array_filter([
+                'voice' => true,
+                'voice_status' => 'audio_pending',
+                'platform_message_id' => ! empty($msgData['platformMessageId']) ? (string) $msgData['platformMessageId'] : null,
+            ], fn ($v) => $v !== '' && $v !== null));
         }
 
         $zernioConvId = trim((string) ($msgData['conversationId'] ?? $convData['id'] ?? ''));
@@ -450,12 +457,13 @@ class ZernioWebhookProcessor
             }
         }
 
-        // 2. Soft dedupe against a message we just dispatched from our own platform within 45s
-        // whose external_id did not match Zernio's webhook message.id / platformMessageId.
+        // 2. Soft dedupe ONLY against local platform-sent rows whose external_id is NOT yet stamped.
+        // Never collapse two distinct external echo messages (e.g., consecutive seller voice notes or images sent within 45s)!
         $recentOut = ChatMessage::where('business_id', $biz)
             ->where('conversation_id', $conv->id)
             ->where('direction', 'out')
             ->where('status', 'sent')
+            ->whereNull('external_id')
             ->where('created_at', '>=', now()->subSeconds(45))
             ->orderByDesc('id')
             ->limit(8)
@@ -510,7 +518,7 @@ class ZernioWebhookProcessor
             $attrs['delivery_status'] = 'sent';
         }
 
-        ChatMessage::create($attrs);
+        $created = ChatMessage::create($attrs);
 
         $state = (array) ($conv->state_data ?? []);
         if ($zernioConvId !== '' && empty($state['zernio_conversation_id'])) {
@@ -525,6 +533,15 @@ class ZernioWebhookProcessor
         $conv->unread_count = 0;
         $conv->save();
 
+        // Seller outgoing voice echo: recover/cache audio asynchronously for inbox playback.
+        // NEVER triggers customer AI reply or transcription!
+        if (($attachment['type'] ?? null) === 'audio') {
+            try {
+                CacheVoiceMediaJob::dispatch((int) $created->id)->delay(now()->addSeconds(5));
+            } catch (\Throwable) {
+            }
+        }
+
         return 'processed';
     }
 
@@ -535,51 +552,7 @@ class ZernioWebhookProcessor
      */
     private function extractWebhookAttachment(array $message, array $metadata = []): ?array
     {
-        $first = (array) (((array) ($message['attachments'] ?? []))[0] ?? []);
-        if ($first === []) {
-            // Defensive check for direct audio/voice/mediaUrl fields if Zernio adds them
-            $directUrl = trim((string) ($message['mediaUrl'] ?? $message['audio']['url'] ?? $message['voice']['url'] ?? ''));
-            if ($directUrl !== '') {
-                $isAudio = ! empty($message['audio']) || ! empty($message['voice']) || in_array(strtolower((string) ($metadata['tiktokMessageType'] ?? '')), ['audio', 'voice'], true);
-
-                return [
-                    'type' => $isAudio ? 'audio' : 'file',
-                    'path' => null,
-                    'meta' => array_filter([
-                        'url' => $directUrl,
-                        'mime' => (string) ($message['mimeType'] ?? $message['audio']['mimeType'] ?? $message['voice']['mimeType'] ?? ''),
-                        'duration' => $message['duration'] ?? $message['audio']['duration'] ?? $message['voice']['duration'] ?? null,
-                        'voice' => $isAudio ? true : null,
-                    ], fn ($v) => $v !== '' && $v !== null),
-                ];
-            }
-
-            return null;
-        }
-        $firstPayload = (array) ($first['payload'] ?? []);
-        $attType = strtolower(trim((string) ($first['type'] ?? 'file')));
-        $attMime = strtolower(trim((string) ($first['mimeType'] ?? $first['mime_type'] ?? '')));
-        $ttMsgType = strtolower(trim((string) ($metadata['tiktokMessageType'] ?? '')));
-        if (! empty($firstPayload['voice']) || in_array($ttMsgType, ['audio', 'voice'], true) || str_starts_with($attMime, 'audio/')) {
-            $attType = 'audio';
-        }
-        if ($attType === 'file') {
-            $attType = 'document';
-        }
-
-        return [
-            'type' => $attType,
-            'path' => null,
-            'meta' => array_filter([
-                'url' => (string) ($first['url'] ?? $firstPayload['url'] ?? ''),
-                'mime' => $attMime,
-                'duration' => $first['duration'] ?? $first['durationSeconds'] ?? $firstPayload['duration'] ?? null,
-                'name' => (string) ($first['name'] ?? $first['filename'] ?? $first['title'] ?? $firstPayload['title'] ?? ''),
-                'title' => (string) ($first['title'] ?? $firstPayload['title'] ?? ''),
-                'post_id' => (string) ($first['postId'] ?? $firstPayload['post_id'] ?? ''),
-                'voice' => (! empty($firstPayload['voice']) || $attType === 'audio') ? true : null,
-            ], fn ($v) => $v !== '' && $v !== null),
-        ];
+        return app(AttachmentNormalizer::class)->extractFromZernio($message, $metadata);
     }
 
     private function handleMessage(array $payload, WebhookEvent $webhookEvent): string
@@ -642,7 +615,8 @@ class ZernioWebhookProcessor
         $attachment = $this->extractWebhookAttachment($message, $metadata);
 
         // CRITICAL FIX: Never silently drop TikTok voice/media messages (`tiktokMessageType: "other"` with empty attachments).
-        // Persist them cleanly in chat_messages so Seller Inbox displays them AND AI replies politely asking the customer to type!
+        // Persist them cleanly in chat_messages with `voice_status = audio_pending` so VoiceMediaService attempts authorized
+        // re-fetch recovery before concluding unavailability, and Unified AI v2 replies appropriately!
         if ($text === '' && $attachment === null) {
             if ($channel === 'tiktok' || $ttMsgType !== '') {
                 $isVoiceLikely = in_array($ttMsgType, ['audio', 'voice', 'other', ''], true);
@@ -652,14 +626,21 @@ class ZernioWebhookProcessor
                     'meta' => array_filter([
                         'voice' => $isVoiceLikely ? true : null,
                         'tiktok_message_type' => $ttMsgType !== '' ? $ttMsgType : 'other',
-                        'media_unavailable_reason' => 'tiktok_api_no_audio_url',
-                        'transcript_status' => 'unavailable',
+                        'voice_status' => $isVoiceLikely ? 'audio_pending' : null,
+                        'transcript_status' => $isVoiceLikely ? 'pending' : null,
                         'platform_message_id' => (string) ($message['platformMessageId'] ?? ''),
                     ], fn ($v) => $v !== '' && $v !== null),
                 ];
             } else {
                 return;
             }
+        } elseif ($attachment !== null && $attachment['type'] === 'audio') {
+            $attachment['meta'] = array_merge((array) ($attachment['meta'] ?? []), array_filter([
+                'voice' => true,
+                'voice_status' => 'audio_pending',
+                'transcript_status' => 'pending',
+                'platform_message_id' => (string) ($message['platformMessageId'] ?? ''),
+            ], fn ($v) => $v !== '' && $v !== null));
         }
         $profile = $this->extractCustomerProfile($payload, $message);
         $defaultName = $channel === 'tiktok' ? 'TikTok user' : 'Messenger user';

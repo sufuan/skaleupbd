@@ -562,6 +562,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     // M6 Messages
     Route::get('/messages/inbox', [\App\Http\Controllers\MessagesController::class, 'inbox'])->name('messages.inbox');
     Route::get('/messages/inbox/poll', [\App\Http\Controllers\MessagesController::class, 'poll'])->middleware('throttle:120,1')->name('messages.inbox.poll');
+    Route::get('/messages/audio/{message}', [\App\Http\Controllers\MessagesController::class, 'streamAudio'])->name('messages.audio');
     Route::get('/messages/products/search', [\App\Http\Controllers\MessagesController::class, 'searchProducts'])->middleware('throttle:60,1')->name('messages.products.search');
     Route::post('/messages/conversations/{conversation}/read', [\App\Http\Controllers\MessagesController::class, 'markRead'])->name('messages.conversations.read');
     Route::post('/messages/conversations/{conversation}/product', [\App\Http\Controllers\MessagesController::class, 'setProduct'])->name('messages.conversations.product');

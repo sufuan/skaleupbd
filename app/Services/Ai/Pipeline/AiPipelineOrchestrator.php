@@ -188,6 +188,18 @@ class AiPipelineOrchestrator
         // 1. Pre-LLM PolicyEngine guards (panic, ai_mode off, human paused, recent human reply, standby, opt-out, spam/abuse).
         $pre = $policy->evaluatePreGuards($conv, $sellerSetting, $burst);
         if ($pre['action'] === 'skip') {
+            // Even when human takeover / AI pause / AI off is active, prepare incoming customer voice
+            // (local audio cache + transcript) so the seller sees playable audio & transcript in Inbox,
+            // while STRICTLY sending ZERO unauthorized AI replies!
+            foreach ($burst as $bMsg) {
+                if (in_array(strtolower((string) $bMsg->attachment_type), ['audio', 'voice'], true)) {
+                    try {
+                        $this->normalizer->prepareVoiceMessageOnly($bMsg, $conv);
+                    } catch (\Throwable) {
+                    }
+                }
+            }
+
             return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, (string) $pre['reason'], $burstIds, $startedAt, 'skipped');
         }
         if ($pre['action'] === 'silence') {
@@ -485,8 +497,8 @@ class AiPipelineOrchestrator
         } elseif ($postPolicy['action'] === 'voice_failed_handoff' || $postPolicy['action'] === 'hard_handoff') {
             $isHandoffReply = true;
             $fallbackLevel = 4;
-            $reasonCode = ($postPolicy['action'] === 'voice_failed_handoff' && $voiceErrorReason === 'tiktok_api_no_audio_url')
-                ? 'tiktok_api_no_audio_url'
+            $reasonCode = ($postPolicy['action'] === 'voice_failed_handoff' && in_array($voiceErrorReason, ['tiktok_api_no_audio_url', 'platform_audio_unavailable', 'provider_no_audio'], true))
+                ? 'platform_audio_unavailable'
                 : (string) ($postPolicy['reason'] ?? 'handoff');
             $rawClassify = $reasonCode === 'llm_failure' && ! empty($uRes['failure_reason'])
                 ? (string) $uRes['failure_reason']

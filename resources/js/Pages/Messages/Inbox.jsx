@@ -1718,41 +1718,56 @@ export default function Inbox({
                                                                         </a>
                                                                     )}
                                                                     {(m.attachment_type === 'audio' || m.attachment_type === 'voice') && (() => {
-                                                                        const audioSrc = m.attachment_path ? `/storage/${m.attachment_path}` : (m.attachment_meta?.url || null);
-                                                                        const durSec = Number(m.attachment_meta?.duration || 0);
+                                                                        const audioSrc = m.audio_url || (m.attachment_path ? `/storage/${m.attachment_path}` : (m.attachment_meta?.url || null));
+                                                                        const durSec = Number(m.duration ?? m.attachment_meta?.duration ?? 0);
                                                                         const durLabel = durSec > 0 ? `${String(Math.floor(durSec / 60)).padStart(2, '0')}:${String(Math.round(durSec % 60)).padStart(2, '0')}` : null;
-                                                                        const tStatus = m.meta?.transcript_status || m.attachment_meta?.transcript_status || (m.transcript ? 'ok' : null);
-                                                                        const noAudioReason = m.attachment_meta?.media_unavailable_reason || null;
+                                                                        const voiceStatus = m.voice_status || (audioSrc ? 'audio_available' : 'audio_unavailable');
+                                                                        const tStatus = m.direction === 'in' ? (m.transcript_status || (m.transcript ? 'ok' : null)) : null;
+                                                                        const isTikTok = selected?.channel === 'tiktok';
+                                                                        const unavailableMsg = m.direction === 'out'
+                                                                            ? (isTikTok
+                                                                                ? 'ভয়েস বার্তাটি TikTok অ্যাপে শুনুন। এই মুহূর্তে ইনবক্সে অডিও পাওয়া যাচ্ছে না।'
+                                                                                : 'এই মুহূর্তে ইনবক্সে অডিও পাওয়া যাচ্ছে না।')
+                                                                            : (isTikTok
+                                                                                ? 'কাস্টমার একটি ভয়েস বার্তা পাঠিয়েছেন, কিন্তু ইনবক্সে অডিও পাওয়া যায়নি। অনুগ্রহ করে TikTok অ্যাপে শুনুন।'
+                                                                                : 'কাস্টমারের ভয়েস বার্তার অডিও এই মুহূর্তে পাওয়া যায়নি।');
                                                                         return (
                                                                             <div className="mb-1 space-y-1">
                                                                                 {audioSrc ? (
-                                                                                    <audio controls preload="metadata" src={audioSrc} className="max-w-[230px] h-8" />
+                                                                                    <>
+                                                                                        <audio controls preload="metadata" src={audioSrc} className="max-w-[230px] h-8" />
+                                                                                        <div className="text-[12px] opacity-85">
+                                                                                            ভয়েস বার্তা{durLabel ? ` (${durLabel})` : ''}{m.transcript ? `: "${m.transcript}"` : ''}
+                                                                                        </div>
+                                                                                    </>
+                                                                                ) : voiceStatus === 'audio_pending' ? (
+                                                                                    <div className="rounded-md border border-black/10 bg-black/5 px-2.5 py-1.5 text-[12px]">
+                                                                                        <div className="font-semibold">
+                                                                                            ভয়েস বার্তা{durLabel ? ` (${durLabel})` : ''}
+                                                                                        </div>
+                                                                                        <div className="text-[11px] opacity-75">
+                                                                                            ভয়েস বার্তা প্রস্তুত হচ্ছে...
+                                                                                        </div>
+                                                                                    </div>
                                                                                 ) : (
                                                                                     <div className="rounded-md border border-black/10 bg-black/5 px-2.5 py-1.5 text-[12px]">
                                                                                         <div className="font-semibold">
-                                                                                            {t('Voice message')}{durLabel ? ` (${durLabel})` : ''}
+                                                                                            ভয়েস বার্তা{durLabel ? ` (${durLabel})` : ''}
                                                                                         </div>
-                                                                                        <div className="text-[11px] opacity-75">
-                                                                                            {noAudioReason === 'tiktok_api_no_audio_url'
-                                                                                                ? t('TikTok API does not share voice audio files — listen in the TikTok app')
-                                                                                                : t('Audio file unavailable')}
+                                                                                        <div className="text-[11px] opacity-80">
+                                                                                            {unavailableMsg}
                                                                                         </div>
                                                                                     </div>
                                                                                 )}
-                                                                                {audioSrc && (
-                                                                                    <div className="text-[12px] opacity-85">
-                                                                                        {t('Voice message')}{durLabel ? ` (${durLabel})` : ''}{m.transcript ? `: "${m.transcript}"` : ''}
-                                                                                    </div>
-                                                                                )}
-                                                                                {tStatus && (
+                                                                                {m.direction === 'in' && tStatus && voiceStatus === 'audio_available' && (
                                                                                     <div className="text-[10.5px] opacity-70">
                                                                                         {tStatus === 'ok'
-                                                                                            ? t('Status: Transcribed')
+                                                                                            ? 'ট্রান্সক্রিপ্ট সম্পন্ন'
+                                                                                            : tStatus === 'unclear'
+                                                                                            ? 'ভয়েস স্পষ্ট বোঝা যায়নি'
                                                                                             : tStatus === 'failed'
-                                                                                            ? t('Status: Transcription failed')
-                                                                                            : tStatus === 'unavailable'
-                                                                                            ? t('Status: Audio unavailable from platform')
-                                                                                            : t('Status: Pending transcription')}
+                                                                                            ? 'ট্রান্সক্রিপশন ব্যর্থ হয়েছে'
+                                                                                            : 'ট্রান্সক্রিপ্ট তৈরি হচ্ছে...'}
                                                                                     </div>
                                                                                 )}
                                                                             </div>

@@ -388,27 +388,74 @@ class MessagesController extends Controller
                     'status' => $o->status,
                     'total' => (float) $o->grand_total,
                 ])->all(),
-                'messages' => $sent->map(fn ($m) => [
-                    'id' => $m->id, 'direction' => $m->direction, 'sender' => $m->sender,
-                    'body' => \App\Services\InboxQueryService::cleanUtf8($m->body),
-                    'attachment_type' => $m->attachment_type,
-                    'attachment_path' => $m->attachment_path,
-                    'attachment_meta' => $m->attachment_meta,
-                    'transcript' => $m->meta['transcript'] ?? null,
-                    // A send Meta refused must be visible as failed in
-                    // the thread, not presented as delivered (Y2-17).
-                    'send_status' => $m->meta['send_status'] ?? null,
-                    // The provider's OWN refusal text (Meta or Zernio),
-                    // so a failed send says why, not just that it failed.
-                    'send_error' => $m->meta['send_error'] ?? null,
-                    'delivery_status' => ($m->getAttributes()['delivery_status'] ?? null)
-                        ?? ($m->meta['delivery_status'] ?? null),
-                    'reaction' => $m->meta['customer_reaction'] ?? null,
-                    'model' => $m->meta['talker_model'] ?? null,
-                    'cost_bdt' => $m->meta['cost_bdt'] ?? null,
-                    'rule' => $m->ai_rule_id ? ($ruleNameMap[$m->ai_rule_id] ?? null) : null,
-                    'time' => DhakaTime::fmt($m->created_at, 'h:i A'),
-                ])->values()->all(),
+                'messages' => $sent->map(function ($m) use ($ruleNameMap) {
+                    $attMeta = is_array($m->attachment_meta) ? $m->attachment_meta : [];
+                    $msgMeta = is_array($m->meta) ? $m->meta : [];
+                    $isAudio = in_array(strtolower((string) $m->attachment_type), ['audio', 'voice'], true);
+                    $hasLocalAudio = $isAudio && ! empty($m->attachment_path)
+                        && app(\App\Services\Messaging\VoiceMediaService::class)->localFileExists((string) $m->attachment_path);
+
+                    $audioUrl = null;
+                    if ($hasLocalAudio) {
+                        $audioUrl = '/messages/audio/'.$m->id;
+                    } elseif ($isAudio && ! empty($attMeta['url'])) {
+                        $rawUrl = trim((string) $attMeta['url']);
+                        // Never expose upstream URLs containing auth tokens/signatures directly in seller HTML if avoidable
+                        if (str_starts_with(strtolower($rawUrl), 'https://') && ! str_contains(strtolower($rawUrl), 'access_token=')) {
+                            $audioUrl = $rawUrl;
+                        }
+                    }
+
+                    $voiceStatus = null;
+                    if ($isAudio) {
+                        if ($audioUrl !== null) {
+                            $voiceStatus = 'audio_available';
+                        } else {
+                            $rawVs = (string) ($attMeta['voice_status'] ?? $msgMeta['voice_status'] ?? '');
+                            $rawReason = (string) ($attMeta['media_unavailable_reason'] ?? '');
+                            $voiceStatus = $rawVs !== ''
+                                ? $rawVs
+                                : ($rawReason !== '' ? 'audio_unavailable' : 'audio_unavailable');
+                        }
+                    }
+
+                    $transcriptStatus = $isAudio && $m->direction === 'in'
+                        ? ($msgMeta['transcript_status'] ?? $attMeta['transcript_status'] ?? (! empty($msgMeta['transcript']) ? 'ok' : null))
+                        : null;
+
+                    // Strip internal provider keys from seller-facing attachment_meta
+                    $safeAttMeta = $attMeta;
+                    unset($safeAttMeta['platform_message_id'], $safeAttMeta['tiktok_message_type'], $safeAttMeta['refetch_checked_at']);
+                    if ($isAudio && $hasLocalAudio) {
+                        unset($safeAttMeta['url']);
+                    }
+
+                    return [
+                        'id' => $m->id, 'direction' => $m->direction, 'sender' => $m->sender,
+                        'body' => \App\Services\InboxQueryService::cleanUtf8($m->body),
+                        'attachment_type' => $m->attachment_type,
+                        'attachment_path' => $isAudio ? null : $m->attachment_path,
+                        'attachment_meta' => $safeAttMeta ?: null,
+                        'audio_url' => $audioUrl,
+                        'voice_status' => $voiceStatus,
+                        'duration' => isset($attMeta['duration']) && is_numeric($attMeta['duration']) ? (float) $attMeta['duration'] : null,
+                        'transcript' => $msgMeta['transcript'] ?? null,
+                        'transcript_status' => $transcriptStatus,
+                        // A send Meta refused must be visible as failed in
+                        // the thread, not presented as delivered (Y2-17).
+                        'send_status' => $msgMeta['send_status'] ?? null,
+                        // The provider's OWN refusal text (Meta or Zernio),
+                        // so a failed send says why, not just that it failed.
+                        'send_error' => $msgMeta['send_error'] ?? null,
+                        'delivery_status' => ($m->getAttributes()['delivery_status'] ?? null)
+                            ?? ($msgMeta['delivery_status'] ?? null),
+                        'reaction' => $msgMeta['customer_reaction'] ?? null,
+                        'model' => $msgMeta['talker_model'] ?? null,
+                        'cost_bdt' => $msgMeta['cost_bdt'] ?? null,
+                        'rule' => $m->ai_rule_id ? ($ruleNameMap[$m->ai_rule_id] ?? null) : null,
+                        'time' => DhakaTime::fmt($m->created_at, 'h:i A'),
+                    ];
+                })->values()->all(),
                 'drafts' => $drafts->map(function ($m) use ($sel, $product, $biz, $ruleNameMap, $deliveryInfo, $resolvedCustomerName) {
                     $meta = (array) ($m->meta ?? []);
                     $isSummary = ($meta['kind'] ?? null) === 'order_summary';
@@ -863,6 +910,37 @@ class MessagesController extends Controller
         $conversation->save();
 
         return $sentOk ? back()->with('success', __('Message sent')) : back()->with('error', __('Saved, but channel did not accept it: :error', ['error' => $sendErr]));
+    }
+
+    /** Phase 10: Authenticated, strictly tenant-scoped audio playback endpoint (never leaks cross-seller files). */
+    public function streamAudio(Request $request, ChatMessage $message): \Symfony\Component\HttpFoundation\BinaryFileResponse
+    {
+        if (! $this->isAdminAll($request) && (int) $message->business_id !== $this->biz($request)) {
+            abort(403);
+        }
+        if (! in_array(strtolower((string) $message->attachment_type), ['audio', 'voice'], true)) {
+            abort(404);
+        }
+        $rel = ltrim((string) ($message->attachment_path ?? ''), '/');
+        if ($rel === '' || str_contains($rel, '..') || (! str_starts_with($rel, 'chat-media/') && ! str_starts_with($rel, 'ai-media/'))) {
+            abort(404);
+        }
+        $abs = storage_path('app/public/'.$rel);
+        if (! is_file($abs)) {
+            abort(404);
+        }
+        $ext = strtolower(pathinfo($rel, PATHINFO_EXTENSION));
+        $mime = app(\App\Services\Messaging\VoiceMediaService::class)->normalizeAudioMime(
+            (string) (($message->attachment_meta ?? [])['mime'] ?? ''),
+            $ext
+        );
+
+        return response()->file($abs, [
+            'Content-Type' => $mime,
+            'Accept-Ranges' => 'bytes',
+            'Cache-Control' => 'private, max-age=3600',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     /** Phase 2: Lightweight JSON delta poll for realtime messages, unread badges, counts & sound notifications. */

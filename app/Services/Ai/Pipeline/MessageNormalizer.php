@@ -6,11 +6,13 @@ use App\Models\ChatMessage;
 use App\Models\ContextSource;
 use App\Models\Conversation;
 use App\Models\Product;
+use App\Services\Ai\AiLog;
 use App\Services\Ai\Contracts\LLMClient;
 use App\Services\Ai\DTO\LLMRequest;
 use App\Services\Ai\SchemaGuard;
 use App\Services\Ai\UsageMeterService;
 use App\Services\ImageMatchService;
+use App\Services\Messaging\VoiceMediaService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -130,53 +132,20 @@ class MessageNormalizer
                     $shareTitle = trim((string) ($attMeta['title'] ?? $attMeta['url'] ?? 'shared post'));
                     $parts[] = "[shared_{$type}: {$shareTitle}]";
                 } elseif (in_array($type, ['audio', 'voice'], true)) {
-                    $existingTranscript = trim((string) ($msgMeta['transcript'] ?? ''));
-                    if ($existingTranscript !== '') {
-                        $parts[] = '[voice_transcript: '.$this->normalizeText($existingTranscript).']';
-                        $msgMeta['transcript_status'] = 'ok';
-                        unset($msgMeta['transcript_error']);
-                        $message->meta = $msgMeta;
-                    } elseif (($attMeta['media_unavailable_reason'] ?? '') === 'tiktok_api_no_audio_url' || (empty($cachedPath) && trim((string) ($attMeta['url'] ?? '')) === '')) {
-                        // TikTok Business Messaging API does not expose audio bytes/URLs for voice notes (`tiktokMessageType: "other"`).
-                        // Never silently drop: preserve in Inbox with honest status and trigger polite Bengali fallback reply!
+                    $voiceRes = $this->processIncomingVoice($message, $conversation);
+                    $cachedPath = $voiceRes['cached_path'];
+                    $msgMeta = (array) ($message->meta ?? []);
+                    $attMeta = (array) ($message->attachment_meta ?? []);
+                    if ($voiceRes['transcript'] !== null && $voiceRes['transcript'] !== '') {
+                        $parts[] = '[voice_transcript: '.$this->normalizeText($voiceRes['transcript']).']';
+                    } else {
                         $status = 'partial_media_failure';
-                        $error = (string) ($attMeta['media_unavailable_reason'] ?? 'voice_url_missing');
+                        $error = $voiceRes['error'] ?: 'voice_untranscribed';
                         $voiceFailed = true;
                         $voiceError = $error;
-                        $msgMeta['transcript_status'] = 'unavailable';
-                        $msgMeta['transcript_error'] = $voiceError;
-                        $message->meta = $msgMeta;
-                        $parts[] = '[voice_message_unavailable_on_platform]';
-                    } else {
-                        $cachedPath = $cachedPath ?: $this->cacheRemoteMedia($biz, $message, (string) ($attMeta['url'] ?? ''), 'ogg');
-                        if (! $cachedPath) {
-                            $status = 'partial_media_failure';
-                            $error = 'voice_download_failed';
-                            $voiceFailed = true;
-                            $voiceError = 'voice_download_failed';
-                            $msgMeta['transcript_status'] = 'failed';
-                            $msgMeta['transcript_error'] = $voiceError;
-                            $message->meta = $msgMeta;
-                            $parts[] = '[voice_message_untranscribed]';
-                        } else {
-                            $stt = $this->transcribeCachedAudio($biz, $conversation->id, $cachedPath, (string) ($attMeta['mime'] ?? ''));
-                            if ($stt['transcript'] !== null && $stt['transcript'] !== '') {
-                                $parts[] = '[voice_transcript: '.$this->normalizeText($stt['transcript']).']';
-                                $msgMeta['transcript'] = $stt['transcript'];
-                                $msgMeta['transcript_status'] = 'ok';
-                                unset($msgMeta['transcript_error']);
-                                $message->meta = $msgMeta;
-                            } else {
-                                $status = 'partial_media_failure';
-                                $error = $stt['error'] ?: 'voice_transcription_failed';
-                                $voiceFailed = true;
-                                $voiceError = $error;
-                                $msgMeta['transcript_status'] = 'failed';
-                                $msgMeta['transcript_error'] = $voiceError;
-                                $message->meta = $msgMeta;
-                                $parts[] = '[voice_message_untranscribed]';
-                            }
-                        }
+                        $parts[] = in_array($error, ['tiktok_api_no_audio_url', 'platform_audio_unavailable', 'provider_no_audio'], true)
+                            ? '[voice_message_unavailable_on_platform]'
+                            : '[voice_message_untranscribed]';
                     }
                 } elseif ($type === 'image') {
                     $cachedPath = $cachedPath ?: $this->cacheRemoteMedia($biz, $message, (string) ($attMeta['url'] ?? ''), 'jpg');
@@ -270,6 +239,127 @@ class MessageNormalizer
             'status' => $status,
             'error' => $error,
         ];
+    }
+
+    /**
+     * Prepare an incoming customer voice message (recover/store local audio + transcribe)
+     * WITHOUT triggering any AI reply — used when human takeover / AI pause / AI off is active
+     * so the seller still sees playable audio and transcript in the inbox!
+     *
+     * @return array{cached_path: ?string, transcript: ?string, status: string, error: ?string}
+     */
+    public function prepareVoiceMessageOnly(ChatMessage $message, Conversation $conversation): array
+    {
+        $res = $this->processIncomingVoice($message, $conversation);
+        if ($res['transcript'] !== null && $res['transcript'] !== '' && SchemaGuard::hasColumn('chat_messages', 'normalized_text')) {
+            $norm = '[voice_transcript: '.$this->normalizeText($res['transcript']).']';
+            if ($message->normalized_text !== $norm) {
+                $message->normalized_text = $norm;
+                $message->save();
+            }
+        }
+
+        return $res;
+    }
+
+    /**
+     * Shared incoming customer voice recovery + transcription pipeline with structured checkpoints.
+     *
+     * @return array{cached_path: ?string, transcript: ?string, status: string, error: ?string}
+     */
+    private function processIncomingVoice(ChatMessage $message, Conversation $conversation): array
+    {
+        $biz = (int) $conversation->business_id;
+        $voiceMedia = app(VoiceMediaService::class);
+        $msgMeta = (array) ($message->meta ?? []);
+        $attMeta = (array) ($message->attachment_meta ?? []);
+
+        // 1. Recover / store local audio first (idempotent; tries local cache -> webhook URL -> Zernio re-fetch).
+        $recovery = $voiceMedia->recoverAndStoreAudio($message, $conversation, true);
+        $message->refresh();
+        $cachedPath = $recovery['path'];
+        $msgMeta = (array) ($message->meta ?? []);
+        $attMeta = (array) ($message->attachment_meta ?? []);
+
+        // 2. If transcript already exists from an earlier attempt, reuse idempotently without re-billing STT!
+        $existingTranscript = trim((string) ($msgMeta['transcript'] ?? ''));
+        if ($existingTranscript !== '') {
+            $msgMeta['transcript_status'] = 'ok';
+            $attMeta['transcript_status'] = 'ok';
+            unset($msgMeta['transcript_error']);
+            $message->meta = $msgMeta;
+            $message->attachment_meta = $attMeta;
+            $message->save();
+
+            return ['cached_path' => $cachedPath, 'transcript' => $existingTranscript, 'status' => 'ok', 'error' => null];
+        }
+
+        if (! $recovery['ok'] || ! $cachedPath) {
+            $err = $recovery['failure_class'] === 'provider_no_audio' ? 'platform_audio_unavailable' : ($recovery['failure_class'] ?: 'voice_download_failed');
+            $tStatus = $recovery['failure_class'] === 'provider_no_audio' ? 'unavailable' : 'failed';
+            $msgMeta['transcript_status'] = $tStatus;
+            $msgMeta['transcript_error'] = $err;
+            $attMeta['transcript_status'] = $tStatus;
+            $message->meta = $msgMeta;
+            $message->attachment_meta = $attMeta;
+            $message->save();
+
+            return ['cached_path' => null, 'transcript' => null, 'status' => $tStatus, 'error' => $err];
+        }
+
+        // 3. Transcribe cached audio via configured LLM STT (Gemini multimodal).
+        AiLog::info('voice_checkpoint', [
+            'stage' => 'transcription_started',
+            'business_id' => $biz,
+            'conversation_id' => (int) $conversation->id,
+            'message_id' => (int) $message->id,
+            'channel' => (string) $conversation->channel,
+        ]);
+
+        $stt = $this->transcribeCachedAudio($biz, (int) $conversation->id, $cachedPath, (string) ($attMeta['mime'] ?? ''));
+        if ($stt['transcript'] !== null && trim($stt['transcript']) !== '') {
+            $clean = trim($stt['transcript']);
+            $msgMeta['transcript'] = $clean;
+            $msgMeta['transcript_status'] = 'ok';
+            $attMeta['transcript_status'] = 'ok';
+            unset($msgMeta['transcript_error'], $msgMeta['voice_failure_class']);
+            $message->meta = $msgMeta;
+            $message->attachment_meta = $attMeta;
+            $message->save();
+
+            AiLog::info('voice_checkpoint', [
+                'stage' => 'transcription_completed',
+                'business_id' => $biz,
+                'conversation_id' => (int) $conversation->id,
+                'message_id' => (int) $message->id,
+                'channel' => (string) $conversation->channel,
+                'transcript_chars' => mb_strlen($clean, 'UTF-8'),
+            ]);
+
+            return ['cached_path' => $cachedPath, 'transcript' => $clean, 'status' => 'ok', 'error' => null];
+        }
+
+        $sttErr = $stt['error'] ?: 'voice_transcription_failed';
+        $tStatus = in_array($sttErr, ['empty_transcript', 'empty_response', 'unclear_audio'], true) ? 'unclear' : 'failed';
+        $msgMeta['transcript_status'] = $tStatus;
+        $msgMeta['transcript_error'] = $sttErr;
+        $msgMeta['voice_failure_class'] = $tStatus === 'unclear' ? 'invalid_audio' : 'transcription_service_failure';
+        $attMeta['transcript_status'] = $tStatus;
+        $message->meta = $msgMeta;
+        $message->attachment_meta = $attMeta;
+        $message->save();
+
+        AiLog::info('voice_checkpoint', [
+            'stage' => 'transcription_failed',
+            'business_id' => $biz,
+            'conversation_id' => (int) $conversation->id,
+            'message_id' => (int) $message->id,
+            'channel' => (string) $conversation->channel,
+            'failure_class' => $msgMeta['voice_failure_class'],
+            'error' => $sttErr,
+        ]);
+
+        return ['cached_path' => $cachedPath, 'transcript' => null, 'status' => $tStatus, 'error' => $sttErr];
     }
 
     /**
