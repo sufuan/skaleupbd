@@ -42,11 +42,13 @@ class SuccessRateService
             ->exists();
         $blacklisted = Customer::where('business_id', $businessId)->where('phone', $phone)->value('is_blacklisted');
 
-        // Courier network check (M3 join, brief §1.8): the couriers' own
-        // network-wide record for this phone is the headline figure when any
-        // connected courier answers; this shop's own history stays alongside.
+        // Courier network check (Central-First Fraud Checker -> Authorized Seller Steadfast Fallback,
+        // plus the shop's own connected Pathao/Paperfly/eCourier checks): the couriers' own
+        // network-wide record for this phone is the headline figure when any provider answers;
+        // this shop's own history stays alongside.
         $networkPending = false;
-        $network = $this->networkCheck($businessId, $phone, $deferNetwork, $networkPending);
+        $fraudUnavailable = false;
+        $network = $this->networkCheck($businessId, $phone, $deferNetwork, $networkPending, $fraudUnavailable);
         $headlineRate = $rate;
         $headline = 'history';
         $networkRates = collect($network)->filter(fn ($n) => $n['rate'] !== null);
@@ -75,7 +77,7 @@ class SuccessRateService
             $note = 'This number is on the block list';
         } elseif ($headlineRate === null) {
             $verdict = 'not_checked';
-            $note = 'No delivery history yet';
+            $note = $fraudUnavailable ? FraudCheckerService::UNAVAILABLE_MESSAGE : 'No delivery history yet';
         } elseif ($headlineRate < 60 && $sample < 3) {
             $verdict = 'low_sample';
             $note = __(':orders orders · :delivered delivered · :returned returned', ['orders' => $orders, 'delivered' => $delivered, 'returned' => $returned]);
@@ -95,7 +97,9 @@ class SuccessRateService
         return ['rate' => $headlineRate, 'verdict' => $verdict, 'note' => $note, 'sample' => $sample,
             'orders' => $orders, 'delivered' => $delivered, 'returned' => $returned,
             'blocked' => $blocked || $blacklisted,
-            'network' => $network, 'headline' => $headline, 'network_pending' => $networkPending];
+            'network' => $network, 'headline' => $headline, 'network_pending' => $networkPending,
+            'fraud_unavailable' => $fraudUnavailable && $networkRates->isEmpty(),
+            'fraud_unavailable_message' => ($fraudUnavailable && $networkRates->isEmpty()) ? FraudCheckerService::UNAVAILABLE_MESSAGE : null];
     }
 
     /**
@@ -109,8 +113,9 @@ class SuccessRateService
     {
         if ($fresh) {
             // Manual recheck: drop the 10-minute network cache for this
-            // phone so the couriers are really asked again.
+            // phone so Central + Fallback + connected couriers are really asked again.
             $phone = PhoneNormalizer::normalize((string) $order->customer_phone);
+            Cache::forget('fraudnet:central:' . $order->business_id . ':' . $phone);
             foreach (CourierMethod::where('business_id', $order->business_id)->pluck('id') as $id) {
                 Cache::forget('fraudnet:' . $order->business_id . ':' . $phone . ':' . $id);
             }
@@ -138,8 +143,57 @@ class SuccessRateService
     /** @var array<int, \Illuminate\Support\Collection> */
     private array $methodsCache = [];
 
-    private function networkCheck(int $businessId, string $phone, bool $deferNetwork = false, ?bool &$pending = null): array
+    private function networkCheck(int $businessId, string $phone, bool $deferNetwork = false, ?bool &$pending = null, ?bool &$unavailable = null): array
     {
+        $out = [];
+        $answeredTypes = [];
+        $fraudSvc = app(FraudCheckerService::class);
+
+        // Step A (Priority 1 + 2): Independent Central-First Fraud Checker with Authorized Seller Steadfast Fallback
+        $centralCacheKey = 'fraudnet:central:' . $businessId . ':' . $phone;
+        $centralCached = Cache::get($centralCacheKey);
+        $centralRes = null;
+
+        if ($deferNetwork) {
+            if ($centralCached === null) {
+                $pending = true;
+            } elseif (is_array($centralCached) && array_key_exists('done', $centralCached)) {
+                $centralRes = $centralCached['result'] ?? null;
+            }
+        } else {
+            if ($centralCached !== null && is_array($centralCached) && array_key_exists('done', $centralCached)) {
+                $centralRes = $centralCached['result'] ?? null;
+            } else {
+                $centralRes = $fraudSvc->executeFraudCheck($phone, $businessId);
+                // Short cache (2m) when unavailable so recovery is prompt; 10m when checked cleanly.
+                $ttl = ($centralRes['status'] ?? '') === 'unavailable' ? now()->addMinutes(2) : now()->addMinutes(10);
+                Cache::put($centralCacheKey, ['done' => true, 'result' => $centralRes], $ttl);
+            }
+        }
+
+        if (is_array($centralRes)) {
+            if (($centralRes['ok'] ?? false) === true && ! empty($centralRes['couriers']) && is_array($centralRes['couriers'])) {
+                foreach ($centralRes['couriers'] as $cType => $cData) {
+                    if (! is_array($cData) || ($cData['rate'] ?? null) === null) {
+                        continue;
+                    }
+                    $label = CourierMethod::LABELS[$cType] ?? ucfirst(strtolower((string) $cType));
+                    $out[] = [
+                        'courier' => $label,
+                        'type' => (string) $cType,
+                        'rate' => (float) $cData['rate'],
+                        'delivered' => $cData['delivered'] ?? null,
+                        'returned' => $cData['returned'] ?? null,
+                        'label' => $cData['label'] ?? null,
+                    ];
+                    $answeredTypes[(string) $cType] = true;
+                }
+            } elseif (($centralRes['status'] ?? '') === 'unavailable') {
+                $unavailable = true;
+            }
+        }
+
+        // Step B: Shop's own connected direct courier checks (Pathao, Paperfly, eCourier, and own Steadfast if not yet answered)
         $required = [
             'STEADFAST' => ['api_key', 'api_secret'],
             'PATHAO' => ['client_id', 'client_secret', 'client_email', 'password'],
@@ -151,20 +205,15 @@ class SuccessRateService
             ->where('is_active', true)
             ->whereIn('courier_type', array_keys($required))
             ->get();
-        $out = [];
         foreach ($methods as $method) {
+            if (isset($answeredTypes[$method->courier_type])) {
+                continue; // Already answered by Central/Fallback — never make duplicate calls for the same courier
+            }
             if (! config('couriers.mock') && ! DriverFactory::hasRealCredentials($method, $required[$method->courier_type])) {
                 continue; // placeholder credentials — not really connected, never call out
             }
             $cacheKey = 'fraudnet:' . $businessId . ':' . $phone . ':' . $method->id;
             if ($deferNetwork) {
-                // Cache-only: a miss means the network figure is still
-                // outstanding — flag it so the caller queues the refresh job
-                // instead of waiting on the courier's API here. A completed
-                // check is stored as a wrapper array (never a bare null),
-                // so a stored null RESULT — the courier has no data for
-                // this phone, the common case — reads back as "done, no
-                // data" and does NOT keep the caller waiting.
                 $cached = Cache::get($cacheKey);
                 if ($cached === null) {
                     $pending = true;
@@ -177,15 +226,12 @@ class SuccessRateService
                     $result = $this->unwrapFraudResult($cached);
                 } else {
                     $result = DriverFactory::for($method)->fraudCheck($phone, $method);
-                    // Store the wrapper, never the bare result: a bare
-                    // null is indistinguishable from a cache miss on
-                    // read-back, which deadlocked auto-approve for every
-                    // phone the courier network has no data for (Hunt L H1).
                     Cache::put($cacheKey, ['done' => true, 'result' => $result], now()->addMinutes(10));
                 }
             }
             if ($result !== null) {
                 $out[] = ['courier' => $method->label(), 'type' => $method->courier_type] + $result;
+                $answeredTypes[$method->courier_type] = true;
             }
         }
 

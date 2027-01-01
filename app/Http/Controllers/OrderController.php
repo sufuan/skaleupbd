@@ -1963,6 +1963,53 @@ class OrderController extends Controller
         return redirect()->route('orders.index')->with('success', __('Order :invoice deleted', ['invoice' => $invoice]));
     }
 
+    /**
+     * Standalone phone-number Fraud Check API (Central-First -> Authorized Seller Steadfast Fallback).
+     * Completely independent of parcel booking, shipment tracking, or credential-owner history.
+     * Never exposes credential-owner identity, keys, or raw upstream errors.
+     */
+    public function fraudCheck(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $biz = $this->businessId($request);
+        $rawPhone = (string) $request->input('phone', '');
+        $fresh = $request->boolean('fresh', false);
+
+        $fraudSvc = app(\App\Services\FraudCheckerService::class);
+        $phoneCheck = $fraudSvc->validatePhoneNumber($rawPhone);
+        if (! $phoneCheck['valid']) {
+            return response()->json([
+                'ok' => false,
+                'status' => 'invalid_input',
+                'error_code' => $phoneCheck['error_code'],
+                'message' => $phoneCheck['message'],
+            ], 422);
+        }
+
+        if ($fresh) {
+            \Illuminate\Support\Facades\Cache::forget('fraudnet:central:' . $biz . ':' . $phoneCheck['normalized']);
+        }
+
+        $summary = $this->fraud->forPhone($biz, $phoneCheck['normalized'], deferNetwork: false);
+        $unavailable = (bool) ($summary['fraud_unavailable'] ?? false);
+
+        return response()->json([
+            'ok' => ! $unavailable,
+            'status' => $unavailable ? 'unavailable' : ($summary['rate'] !== null ? 'checked' : 'no_records'),
+            'phone' => $phoneCheck['normalized'],
+            'rate' => $summary['rate'],
+            'verdict' => $summary['verdict'],
+            'note' => $summary['note'],
+            'orders' => $summary['orders'],
+            'delivered' => $summary['delivered'],
+            'returned' => $summary['returned'],
+            'blocked' => (bool) ($summary['blocked'] ?? false),
+            'network' => $summary['network'] ?? [],
+            'headline' => $summary['headline'] ?? 'history',
+            'unavailable' => $unavailable,
+            'message' => $unavailable ? ($summary['fraud_unavailable_message'] ?? \App\Services\FraudCheckerService::UNAVAILABLE_MESSAGE) : null,
+        ], $unavailable ? 503 : 200);
+    }
+
     public function invoice(Request $request, Order $order): Response
     {
         $this->own($request, $order);

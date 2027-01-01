@@ -110,6 +110,10 @@ class PlatformDynamicSettings
                 'sandbox_mode' => false,
                 'webhook_base_url' => '',
                 'auto_sync_interval_minutes' => 30,
+                // Central-First Fraud Checker (Priority 1 before authorized seller Steadfast fallback)
+                'central_fraud_enabled' => true,
+                'central_fraud_provider' => 'steadfast', // steadfast | custom_http
+                'central_fraud_endpoint' => '',
             ],
             'call_center_pricing' => [
                 // Stored only. The real packages/packs and rates stay in
@@ -188,6 +192,7 @@ class PlatformDynamicSettings
     {
         $all = $this->all();
         $all['sms_otp'] = $this->smsView($all['sms_otp']);
+        $all['courier_platform'] = $this->courierPlatformView($all['courier_platform']);
         $all['ai_integration'] = $this->aiIntegrationView($all['ai_integration']);
 
         return $all;
@@ -233,6 +238,9 @@ class PlatformDynamicSettings
 
         if ($section === 'sms_otp') {
             return $this->smsView($view);
+        }
+        if ($section === 'courier_platform') {
+            return $this->courierPlatformView($view);
         }
         if ($section === 'ai_integration') {
             return $this->aiIntegrationView($view);
@@ -283,6 +291,45 @@ class PlatformDynamicSettings
             'api_key_enc' => Crypt::encryptString($key),
             'api_key_last4' => substr($key, -4),
         ];
+    }
+
+    /** @param array<string, mixed> $cp */
+    private function courierPlatformView(array $cp): array
+    {
+        $keySet = ! empty($cp['central_fraud_api_key_enc']) || trim((string) env('CENTRAL_FRAUD_API_KEY', '')) !== '';
+        $keyLast4 = ! empty($cp['central_fraud_api_key_enc'])
+            ? (string) ($cp['central_fraud_api_key_last4'] ?? '')
+            : (trim((string) env('CENTRAL_FRAUD_API_KEY', '')) !== '' ? substr(trim((string) env('CENTRAL_FRAUD_API_KEY', '')), -4) : '');
+
+        $secSet = ! empty($cp['central_fraud_api_secret_enc']) || trim((string) env('CENTRAL_FRAUD_API_SECRET', '')) !== '';
+        $secLast4 = ! empty($cp['central_fraud_api_secret_enc'])
+            ? (string) ($cp['central_fraud_api_secret_last4'] ?? '')
+            : (trim((string) env('CENTRAL_FRAUD_API_SECRET', '')) !== '' ? substr(trim((string) env('CENTRAL_FRAUD_API_SECRET', '')), -4) : '');
+
+        unset($cp['central_fraud_api_key_enc'], $cp['central_fraud_api_secret_enc']);
+
+        $eligiblePoolCount = 0;
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('courier_methods')
+                && \Illuminate\Support\Facades\Schema::hasColumn('courier_methods', 'shared_fraud_checker_enabled')) {
+                $eligiblePoolCount = \App\Models\CourierMethod::where('courier_type', 'STEADFAST')
+                    ->where('is_active', true)
+                    ->where('shared_fraud_checker_enabled', true)
+                    ->count();
+            }
+        } catch (\Throwable) {
+            $eligiblePoolCount = 0;
+        }
+
+        return array_merge($cp, [
+            'central_fraud_api_key' => '',
+            'central_fraud_api_key_set' => $keySet,
+            'central_fraud_api_key_masked' => $keySet && $keyLast4 !== '' ? '••••'.$keyLast4 : '',
+            'central_fraud_api_secret' => '',
+            'central_fraud_api_secret_set' => $secSet,
+            'central_fraud_api_secret_masked' => $secSet && $secLast4 !== '' ? '••••'.$secLast4 : '',
+            'shared_fallback_pool_count' => $eligiblePoolCount,
+        ]);
     }
 
     /** @param array<string, mixed> $sms */

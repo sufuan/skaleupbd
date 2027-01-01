@@ -78,6 +78,9 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
     const [inside, setInside] = useState(method?.charge_inside_dhaka ?? 60);
     const [outside, setOutside] = useState(method?.charge_outside_dhaka ?? 120);
     const [note, setNote] = useState(method?.default_shipping_note || '');
+    const [sharedFraudEnabled, setSharedFraudEnabled] = useState(
+        (method?.courier_type || initialType) === 'STEADFAST' && Boolean(method?.shared_fraud_checker_enabled),
+    );
     const [formError, setFormError] = useState('');
     const sandbox = !!method?.sandbox;
 
@@ -95,6 +98,7 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
     const switchType = (tp) => {
         setType(tp);
         setFormError('');
+        setSharedFraudEnabled(false);
         const out = {};
         (FIELD_DEFS[tp] || []).forEach(([key, , kind]) => {
             out[key] = kind === 'check' ? false : '';
@@ -131,6 +135,7 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
             charge_outside_dhaka: Number(outside) || 0,
             default_shipping_note: note || null,
             sandbox: SANDBOX_TYPES.includes(type) ? sandbox : false,
+            shared_fraud_checker_enabled: type === 'STEADFAST' ? Boolean(sharedFraudEnabled) : false,
             credentials: credentialPayload,
         };
 
@@ -149,6 +154,7 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
                 charge_inside_dhaka: payload.charge_inside_dhaka,
                 charge_outside_dhaka: payload.charge_outside_dhaka,
                 default_shipping_note: payload.default_shipping_note,
+                shared_fraud_checker_enabled: payload.shared_fraud_checker_enabled,
                 stores: method?.stores || [],
                 credentials: Object.fromEntries(
                     Object.entries(credentialPayload).map(([k, v]) => [
@@ -253,6 +259,27 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
                         <label className="fl">{t('Default Shipping Note')}</label>
                         <input className="sn-input" value={note} onChange={(e) => setNote(e.target.value)} />
                     </div>
+
+                    {type === 'STEADFAST' && (
+                        <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3">
+                            <label className="flex items-start gap-2.5 cursor-pointer text-[12.5px] text-[var(--ink)]">
+                                <input
+                                    type="checkbox"
+                                    className="mt-0.5"
+                                    checked={sharedFraudEnabled}
+                                    onChange={(e) => setSharedFraudEnabled(e.target.checked)}
+                                />
+                                <span>
+                                    <span className="font-medium block">
+                                        {t('Allow my connected Steadfast API to be used as a shared platform Fraud Checker fallback when the central Fraud Checker API is unavailable or reaches its limit.')}
+                                    </span>
+                                    <span className="block text-[11.5px] text-[var(--mut)] mt-1 leading-relaxed">
+                                        {t('Your connected Steadfast API credentials may be used for authorized phone-number fraud checks requested by other platform sellers. Only the Fraud Checker endpoint will be accessed. Your parcel bookings, delivery history, shipment information and other courier data will not be accessed.')}
+                                    </span>
+                                </span>
+                            </label>
+                        </div>
+                    )}
                 </div>
 
                 <div
@@ -387,11 +414,29 @@ export default function CourierSettings({ couriers }) {
                                             </span>
                                         )}
                                         {m.is_preferred && <span className="ord-chip">{t('Fallback')}</span>}
+                                        {m.courier_type === 'STEADFAST' && m.shared_fraud_checker_enabled && (
+                                            <span className="ord-chip is-on">{t('Shared Fraud Fallback: On')}</span>
+                                        )}
                                     </div>
                                     <div className="text-[12px] text-[var(--mut)] mt-1.5 sn-num">
                                         {t('Inside Dhaka')}: {fmt(m.charge_inside_dhaka)} · {t('Outside Dhaka')}: {fmt(m.charge_outside_dhaka)}
                                         {(m.stores || []).length > 0 && ` · ${toLocaleDigits(m.stores.length)} ${t('pickup stores')}`}
                                     </div>
+                                    {m.courier_type === 'STEADFAST' && (
+                                        <label className="mt-2 inline-flex items-start gap-2 cursor-pointer text-[12px] text-[var(--mut)]">
+                                            <input
+                                                type="checkbox"
+                                                className="mt-0.5"
+                                                checked={Boolean(m.shared_fraud_checker_enabled)}
+                                                onChange={(e) => {
+                                                    const next = e.target.checked;
+                                                    setSessionMethods((prev) => prev.map((x) => (x.id === m.id ? { ...x, shared_fraud_checker_enabled: next } : x)));
+                                                    router.post(`/settings/couriers/${m.id}/shared-fraud`, { enabled: next }, { preserveScroll: true });
+                                                }}
+                                            />
+                                            <span>{t('Allow my connected Steadfast API to be used as a shared platform Fraud Checker fallback (Fraud Checker endpoint only).')}</span>
+                                        </label>
+                                    )}
                                     {m.webhook_unverified && (
                                         <div className="flex items-center gap-1.5 text-[12px] text-[var(--warn)] mt-1.5">
                                             <AlertTriangle size={13} aria-hidden="true" />

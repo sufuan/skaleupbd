@@ -132,11 +132,31 @@ class PlatformSettingsController extends Controller
             'sandbox_mode' => ['sometimes', 'boolean'],
             'webhook_base_url' => ['sometimes', 'nullable', 'string', 'max:2048', $this->safeUrl()],
             'auto_sync_interval_minutes' => ['sometimes', 'integer', 'min:1', 'max:1440'],
+            'central_fraud_enabled' => ['sometimes', 'boolean'],
+            'central_fraud_provider' => ['sometimes', 'string', 'in:steadfast,custom_http'],
+            'central_fraud_endpoint' => ['sometimes', 'nullable', 'string', 'max:500', $this->safeUrl()],
+            'central_fraud_api_key' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'central_fraud_api_secret' => ['sometimes', 'nullable', 'string', 'max:500'],
         ]);
         if (isset($data['enabled_couriers'])) {
             $data['enabled_couriers'] = array_values(array_unique(array_filter(
                 array_map(fn ($c) => trim((string) $c), $data['enabled_couriers']),
             )));
+        }
+        $centralKey = trim((string) ($data['central_fraud_api_key'] ?? ''));
+        $centralSecret = trim((string) ($data['central_fraud_api_secret'] ?? ''));
+        unset($data['central_fraud_api_key'], $data['central_fraud_api_secret']);
+
+        if ($centralKey !== '') {
+            $data['central_fraud_api_key_enc'] = \Illuminate\Support\Facades\Crypt::encryptString($centralKey);
+            $data['central_fraud_api_key_last4'] = substr($centralKey, -4);
+        }
+        if ($centralSecret !== '') {
+            $data['central_fraud_api_secret_enc'] = \Illuminate\Support\Facades\Crypt::encryptString($centralSecret);
+            $data['central_fraud_api_secret_last4'] = substr($centralSecret, -4);
+        }
+        if ($centralKey !== '' || $centralSecret !== '' || array_key_exists('central_fraud_endpoint', $data)) {
+            app(\App\Services\FraudCheckerService::class)->clearCentralCooldown();
         }
 
         return $this->respond($request, 'courier_platform', $data, __('Courier platform settings saved'));

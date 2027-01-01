@@ -689,6 +689,8 @@ export function PlatformServicesSettings({ platformDynamic }) {
     const courierForm = useForm({
         ...DEFAULT_PLATFORM_DYNAMIC.courier_platform,
         ...(dyn.courier_platform || {}),
+        central_fraud_api_key: '',
+        central_fraud_api_secret: '',
     });
     const ccForm = useForm({
         ...DEFAULT_PLATFORM_DYNAMIC.call_center_pricing,
@@ -817,7 +819,10 @@ export function PlatformServicesSettings({ platformDynamic }) {
                 className="card setx-card"
                 onSubmit={(e) => {
                     e.preventDefault();
-                    courierForm.post('/admin/settings/courier-platform', { preserveScroll: true });
+                    courierForm.post('/admin/settings/courier-platform', {
+                        preserveScroll: true,
+                        onSuccess: () => courierForm.reset('central_fraud_api_key', 'central_fraud_api_secret'),
+                    });
                 }}
             >
                 <div className="sx-card-head">
@@ -859,6 +864,72 @@ export function PlatformServicesSettings({ platformDynamic }) {
                     checked={!!courierForm.data.sandbox_mode}
                     onToggle={() => courierForm.setData('sandbox_mode', !courierForm.data.sandbox_mode)}
                 />
+
+                <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
+                    <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+                        <div>
+                            <div className="b">{t('Central Fraud Checker (Priority 1) & Seller Fallback')}</div>
+                            <div className="sm mut">
+                                {t('Every fraud check tries the Central API first, then falls back to explicitly opted-in seller Steadfast accounts if unavailable or quota-exhausted.')}
+                            </div>
+                        </div>
+                        <span className="sx-pill is-ok">
+                            {t('Opted-in Fallback Pool')}: {toLocaleDigits(dyn.courier_platform?.shared_fallback_pool_count ?? 0)}
+                        </span>
+                    </div>
+                    <SwitchRow
+                        title="Enable Platform Central Fraud Checker"
+                        desc="Always attempted first before any authorized seller fallback credential."
+                        checked={courierForm.data.central_fraud_enabled !== false}
+                        onToggle={() => courierForm.setData('central_fraud_enabled', !(courierForm.data.central_fraud_enabled !== false))}
+                    />
+                    <div className="setx-form2" style={{ marginTop: 10 }}>
+                        <div className="frow">
+                            <label className="fl">{t('Central Fraud Provider')}</label>
+                            <select
+                                className="inp"
+                                value={courierForm.data.central_fraud_provider || 'steadfast'}
+                                onChange={(e) => courierForm.setData('central_fraud_provider', e.target.value)}
+                            >
+                                <option value="steadfast">{t('Steadfast Central Fraud API (Default)')}</option>
+                                <option value="custom_http">{t('Custom Central Aggregator HTTP API')}</option>
+                            </select>
+                        </div>
+                        <div className="frow">
+                            <label className="fl">{t('Central Endpoint URL (optional)')}</label>
+                            <input
+                                className="inp"
+                                value={courierForm.data.central_fraud_endpoint || ''}
+                                onChange={(e) => courierForm.setData('central_fraud_endpoint', e.target.value)}
+                                placeholder="https://portal.packzy.com/api/v1/fraud_check/score/{phone}"
+                            />
+                        </div>
+                        <div className="frow">
+                            <label className="fl">{t('Central Fraud API Key')}</label>
+                            <PasswordInput
+                                className="inp"
+                                autoComplete="new-password"
+                                value={courierForm.data.central_fraud_api_key || ''}
+                                onChange={(e) => courierForm.setData('central_fraud_api_key', e.target.value)}
+                                placeholder={dyn.courier_platform?.central_fraud_api_key_set
+                                    ? `${dyn.courier_platform?.central_fraud_api_key_masked || '••••'} — ${t('leave blank to keep')}`
+                                    : t('Paste Central API Key')}
+                            />
+                        </div>
+                        <div className="frow">
+                            <label className="fl">{t('Central Fraud Secret Key')}</label>
+                            <PasswordInput
+                                className="inp"
+                                autoComplete="new-password"
+                                value={courierForm.data.central_fraud_api_secret || ''}
+                                onChange={(e) => courierForm.setData('central_fraud_api_secret', e.target.value)}
+                                placeholder={dyn.courier_platform?.central_fraud_api_secret_set
+                                    ? `${dyn.courier_platform?.central_fraud_api_secret_masked || '••••'} — ${t('leave blank to keep')}`
+                                    : t('Paste Central Secret Key')}
+                            />
+                        </div>
+                    </div>
+                </div>
                 <div className="setx-save">
                     <span className="spacer" />
                     <button type="submit" className="btn pri" disabled={courierForm.processing}>{t('Save Courier Platform')}</button>

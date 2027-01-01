@@ -16,6 +16,7 @@ class CourierMethod extends Model
         'is_active' => 'boolean',
         'is_default' => 'boolean',
         'is_preferred' => 'boolean',
+        'shared_fraud_checker_enabled' => 'boolean',
         'charge_inside_dhaka' => 'decimal:2',
         'charge_outside_dhaka' => 'decimal:2',
     ];
