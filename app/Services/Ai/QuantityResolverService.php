@@ -565,7 +565,15 @@ class QuantityResolverService
             $packInt = (int) round($unitsPerPack);
             if ($safeProposed === $packInt && $packInt > 1) {
                 $joined = mb_strtolower(strtr(implode(' ', $rawMessages), self::BANGLA_DIGITS), 'UTF-8');
-                $explicitPackReq = (bool) preg_match('/(?<![\p{L}\d])'.$packInt.'\s*(?:টা|টি|ta|ti)?\s*(?:সেট|প্যাক|প্যাকেট|প্যাকেজ|কম্বো|বান্ডেল|sets?|packs?|combos?)/iu', $joined);
+                $matchingWords = array_keys(array_filter(
+                    self::NUMBER_WORDS,
+                    fn (float $v) => abs($v - (float) $packInt) < 0.001
+                ));
+                $tokenAlts = implode('|', array_map(
+                    fn (string $tok) => preg_quote($tok, '/'),
+                    array_merge([(string) $packInt], $matchingWords)
+                ));
+                $explicitPackReq = (bool) preg_match("/(?<![\p{L}\d])(?:{$tokenAlts})\s*(?:টা|টি|ta|ti)?\s*(?:সেট|প্যাক|প্যাকেট|প্যাকেজ|কম্বো|বান্ডেল|sets?|packs?|combos?)/iu", $joined);
                 if (! $explicitPackReq) {
                     return [
                         'status' => 'resolved',
