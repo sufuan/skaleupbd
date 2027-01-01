@@ -131,6 +131,7 @@ class PlatformDynamicSettings
             'ai_integration' => [
                 'enabled' => true,
                 'provider' => 'gemini', // gemini | claude
+                'rotation_policy' => 'priority_failover', // priority_failover | round_robin
                 'heavy_model' => 'gemini-3.5-flash-lite',
                 'heavy_fallback' => 'gemini-2.5-flash',
                 'light_model' => 'gemini-3.5-flash-lite',

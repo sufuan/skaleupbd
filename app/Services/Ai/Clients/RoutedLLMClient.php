@@ -99,7 +99,7 @@ class RoutedLLMClient implements LLMClient
             return EmbeddingResponse::failure($model, 'ai_disabled');
         }
 
-        return $this->gemini->embed($text, $model);
+        return $this->gemini->embed($text, $model, $businessId);
     }
 
     private function dispatch(LLMRequest $request): LLMResponse

@@ -355,6 +355,8 @@ class SettingsController extends Controller
                 ? app(\App\Services\PlatformDynamicSettings::class)->adminView() : null,
             'aiAnalytics' => $isPlatformMode
                 ? app(\App\Services\AiTalkerService::class)->analytics() : null,
+            'aiPoolData' => $isPlatformMode
+                ? app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->dashboardData() : null,
             // Zernio transport card (API Connection -> Messaging Channels):
             // platform admins only (outside view-as-seller); omitted completely
             // from seller Inertia props so zero "zernio" key ever reaches sellers.

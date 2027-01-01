@@ -197,6 +197,7 @@ class PlatformSettingsController extends Controller
         $data = $this->validated($request, [
             'enabled' => ['sometimes', 'boolean'],
             'provider' => ['sometimes', 'string', 'in:gemini,claude'],
+            'rotation_policy' => ['sometimes', 'string', 'in:priority_failover,round_robin'],
             'gemini_api_key' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'claude_api_key' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'heavy_model' => ['sometimes', 'nullable', 'string', 'max:120'],
@@ -422,6 +423,344 @@ class PlatformSettingsController extends Controller
         }
 
         return back()->with('success', $result['reply'] ? __('AI replied: ').mb_substr($result['reply'], 0, 160) : __('Handed to human (no auto reply)'));
+    }
+
+    /** Dynamic Multi-Gemini API Pool: filterable JSON dashboard data (Platform Admin only). */
+    public function geminiPoolIndex(Request $request): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+
+        return response()->json([
+            'ok' => true,
+            'data' => app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->dashboardData($request->only([
+                'range', 'from', 'to', 'api_id', 'model', 'business_id', 'task_type',
+            ])),
+        ]);
+    }
+
+    /** Create a new Gemini API configuration (unlimited dynamic pool, encrypted at rest, audit-logged). */
+    public function geminiPoolStore(Request $request): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'display_name' => ['required', 'string', 'max:120'],
+            'account_label' => ['nullable', 'string', 'max:150'],
+            'project_identifier' => ['nullable', 'string', 'max:150'],
+            'api_key' => ['required', 'string', 'min:10', 'max:1000'],
+            'api_protocol' => ['nullable', 'string', 'in:interactions_v1beta,generate_content_v1beta'],
+            'endpoint_base' => ['nullable', 'url:https', 'max:255'],
+            'default_model' => ['required', 'string', 'max:120'],
+            'priority' => ['nullable', 'integer', 'min:1', 'max:10000'],
+            'daily_platform_cap' => ['nullable', 'integer', 'min:0', 'max:10000000'],
+            'monthly_platform_cap' => ['nullable', 'integer', 'min:0', 'max:100000000'],
+            'enabled' => ['nullable', 'boolean'],
+            'supports_vision' => ['nullable', 'boolean'],
+        ]);
+
+        $nextPriority = isset($data['priority'])
+            ? (int) $data['priority']
+            : ((int) (\App\Models\AiApiConfiguration::where('provider', 'gemini')->max('priority') ?? 0) + 1);
+
+        $cfg = new \App\Models\AiApiConfiguration([
+            'provider' => 'gemini',
+            'display_name' => trim((string) $data['display_name']),
+            'account_label' => trim((string) ($data['account_label'] ?? '')) ?: null,
+            'project_identifier' => trim((string) ($data['project_identifier'] ?? '')) ?: null,
+            'api_protocol' => (string) ($data['api_protocol'] ?: \App\Models\AiApiConfiguration::PROTOCOL_INTERACTIONS),
+            'endpoint_base' => trim((string) ($data['endpoint_base'] ?? '')) ?: 'https://generativelanguage.googleapis.com/v1beta',
+            'default_model' => trim((string) $data['default_model']),
+            'priority' => $nextPriority,
+            'daily_platform_cap' => max(0, (int) ($data['daily_platform_cap'] ?? 0)),
+            'monthly_platform_cap' => max(0, (int) ($data['monthly_platform_cap'] ?? 0)),
+            'enabled' => array_key_exists('enabled', $data) ? (bool) $data['enabled'] : true,
+            'supports_vision' => array_key_exists('supports_vision', $data) ? (bool) $data['supports_vision'] : true,
+            'health_status' => (array_key_exists('enabled', $data) && ! $data['enabled'])
+                ? \App\Models\AiApiConfiguration::HEALTH_DISABLED
+                : \App\Models\AiApiConfiguration::HEALTH_UNKNOWN,
+            'created_by' => $request->user()?->id,
+            'updated_by' => $request->user()?->id,
+        ]);
+        $cfg->setPlainApiKey((string) $data['api_key']);
+        $cfg->save();
+
+        app(\App\Services\Ai\AiAuditService::class)->record(
+            action: 'gemini_api_created',
+            actor: $request->user(),
+            businessId: null,
+            targetType: 'ai_api_configuration',
+            targetId: (int) $cfg->id,
+            from: null,
+            to: "{$cfg->display_name} ({$cfg->maskedKey()}, priority={$cfg->priority}, model={$cfg->default_model})",
+        );
+
+        return response()->json([
+            'ok' => true,
+            'id' => $cfg->id,
+            'message' => __('Gemini API configuration added to pool.'),
+            'data' => app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->dashboardData(),
+        ], 201);
+    }
+
+    /** Update an existing Gemini API configuration (optional new key; blank preserves stored encrypted key). */
+    public function geminiPoolUpdate(Request $request, \App\Models\AiApiConfiguration $apiConfig): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'display_name' => ['sometimes', 'required', 'string', 'max:120'],
+            'account_label' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'project_identifier' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'api_key' => ['sometimes', 'nullable', 'string', 'min:10', 'max:1000'],
+            'api_protocol' => ['sometimes', 'string', 'in:interactions_v1beta,generate_content_v1beta'],
+            'endpoint_base' => ['sometimes', 'nullable', 'url:https', 'max:255'],
+            'default_model' => ['sometimes', 'required', 'string', 'max:120'],
+            'priority' => ['sometimes', 'integer', 'min:1', 'max:10000'],
+            'daily_platform_cap' => ['sometimes', 'integer', 'min:0', 'max:10000000'],
+            'monthly_platform_cap' => ['sometimes', 'integer', 'min:0', 'max:100000000'],
+            'enabled' => ['sometimes', 'boolean'],
+            'supports_vision' => ['sometimes', 'boolean'],
+        ]);
+
+        $beforeSummary = "{$apiConfig->display_name} (priority={$apiConfig->priority}, enabled=".($apiConfig->enabled ? 'yes' : 'no').", model={$apiConfig->default_model})";
+
+        foreach (['display_name', 'account_label', 'project_identifier', 'api_protocol', 'endpoint_base', 'default_model'] as $strField) {
+            if (array_key_exists($strField, $data)) {
+                $v = trim((string) ($data[$strField] ?? ''));
+                $apiConfig->{$strField} = $v !== '' ? $v : (in_array($strField, ['display_name', 'default_model', 'api_protocol'], true) ? $apiConfig->{$strField} : null);
+            }
+        }
+        foreach (['priority', 'daily_platform_cap', 'monthly_platform_cap'] as $intField) {
+            if (array_key_exists($intField, $data)) {
+                $apiConfig->{$intField} = max(0, (int) $data[$intField]);
+            }
+        }
+        if (array_key_exists('supports_vision', $data)) {
+            $apiConfig->supports_vision = (bool) $data['supports_vision'];
+        }
+        if (array_key_exists('enabled', $data)) {
+            $apiConfig->enabled = (bool) $data['enabled'];
+            if (! $apiConfig->enabled) {
+                $apiConfig->health_status = \App\Models\AiApiConfiguration::HEALTH_DISABLED;
+            } elseif ($apiConfig->health_status === \App\Models\AiApiConfiguration::HEALTH_DISABLED) {
+                $apiConfig->health_status = \App\Models\AiApiConfiguration::HEALTH_UNKNOWN;
+                $apiConfig->cooldown_until = null;
+            }
+        }
+        $keyChanged = false;
+        if (! empty($data['api_key'])) {
+            $apiConfig->setPlainApiKey((string) $data['api_key']);
+            // Replacing key clears previous auth_failed / cooldown state
+            $apiConfig->health_status = $apiConfig->enabled
+                ? \App\Models\AiApiConfiguration::HEALTH_UNKNOWN
+                : \App\Models\AiApiConfiguration::HEALTH_DISABLED;
+            $apiConfig->cooldown_until = null;
+            $apiConfig->last_error_code = null;
+            $apiConfig->last_error_message = null;
+            $keyChanged = true;
+        }
+        $apiConfig->updated_by = $request->user()?->id;
+        $apiConfig->save();
+
+        $afterSummary = "{$apiConfig->display_name} (priority={$apiConfig->priority}, enabled=".($apiConfig->enabled ? 'yes' : 'no').", model={$apiConfig->default_model}".($keyChanged ? ', key_rotated=yes' : '').')';
+        app(\App\Services\Ai\AiAuditService::class)->record(
+            action: 'gemini_api_updated',
+            actor: $request->user(),
+            businessId: null,
+            targetType: 'ai_api_configuration',
+            targetId: (int) $apiConfig->id,
+            from: $beforeSummary,
+            to: $afterSummary,
+        );
+
+        return response()->json([
+            'ok' => true,
+            'message' => __('Gemini API configuration updated.'),
+            'data' => app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->dashboardData(),
+        ]);
+    }
+
+    /** Soft-delete a Gemini API configuration (preserves all historical usage records). */
+    public function geminiPoolDestroy(Request $request, \App\Models\AiApiConfiguration $apiConfig): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $label = "{$apiConfig->display_name} ({$apiConfig->maskedKey()})";
+        $apiConfig->enabled = false;
+        $apiConfig->health_status = \App\Models\AiApiConfiguration::HEALTH_DISABLED;
+        $apiConfig->updated_by = $request->user()?->id;
+        $apiConfig->save();
+        $apiConfig->delete();
+
+        app(\App\Services\Ai\AiAuditService::class)->record(
+            action: 'gemini_api_deleted',
+            actor: $request->user(),
+            businessId: null,
+            targetType: 'ai_api_configuration',
+            targetId: (int) $apiConfig->id,
+            from: $label,
+            to: 'soft_deleted (historical usage preserved)',
+        );
+
+        return response()->json([
+            'ok' => true,
+            'message' => __('Gemini API removed from active pool (historical usage preserved).'),
+            'data' => app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->dashboardData(),
+        ]);
+    }
+
+    /** Quick Enable / Disable toggle for a single Gemini API configuration. */
+    public function geminiPoolToggle(Request $request, \App\Models\AiApiConfiguration $apiConfig): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $prev = (bool) $apiConfig->enabled;
+        $apiConfig->enabled = ! $prev;
+        if (! $apiConfig->enabled) {
+            $apiConfig->health_status = \App\Models\AiApiConfiguration::HEALTH_DISABLED;
+        } else {
+            $apiConfig->health_status = \App\Models\AiApiConfiguration::HEALTH_UNKNOWN;
+            $apiConfig->cooldown_until = null;
+        }
+        $apiConfig->updated_by = $request->user()?->id;
+        $apiConfig->save();
+
+        app(\App\Services\Ai\AiAuditService::class)->record(
+            action: 'gemini_api_toggled',
+            actor: $request->user(),
+            businessId: null,
+            targetType: 'ai_api_configuration',
+            targetId: (int) $apiConfig->id,
+            from: $prev ? 'enabled' : 'disabled',
+            to: $apiConfig->enabled ? 'enabled' : 'disabled',
+        );
+
+        return response()->json([
+            'ok' => true,
+            'enabled' => $apiConfig->enabled,
+            'message' => $apiConfig->enabled ? __('API enabled.') : __('API disabled.'),
+            'data' => app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->dashboardData(),
+        ]);
+    }
+
+    /** Promote one API configuration to Primary (priority = 1) and shift others cleanly. */
+    public function geminiPoolSetPrimary(Request $request, \App\Models\AiApiConfiguration $apiConfig): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $oldPriority = (int) $apiConfig->priority;
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($apiConfig, $request) {
+            $others = \App\Models\AiApiConfiguration::where('provider', 'gemini')
+                ->where('id', '!=', $apiConfig->id)
+                ->orderBy('priority')
+                ->orderBy('id')
+                ->get();
+            $p = 2;
+            foreach ($others as $other) {
+                $other->priority = $p++;
+                $other->save();
+            }
+            $apiConfig->priority = 1;
+            $apiConfig->enabled = true;
+            if ($apiConfig->health_status === \App\Models\AiApiConfiguration::HEALTH_DISABLED) {
+                $apiConfig->health_status = \App\Models\AiApiConfiguration::HEALTH_UNKNOWN;
+            }
+            $apiConfig->updated_by = $request->user()?->id;
+            $apiConfig->save();
+        });
+
+        app(\App\Services\Ai\AiAuditService::class)->record(
+            action: 'gemini_api_set_primary',
+            actor: $request->user(),
+            businessId: null,
+            targetType: 'ai_api_configuration',
+            targetId: (int) $apiConfig->id,
+            from: "priority={$oldPriority}",
+            to: 'priority=1 (primary)',
+        );
+
+        return response()->json([
+            'ok' => true,
+            'message' => __(':name set as primary Gemini API.', ['name' => $apiConfig->display_name]),
+            'data' => app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->dashboardData(),
+        ]);
+    }
+
+    /** Live test a saved Gemini API configuration and update its health status. */
+    public function geminiPoolTestOne(Request $request, \App\Models\AiApiConfiguration $apiConfig): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $plain = $apiConfig->decryptedApiKey();
+        if ($plain === null) {
+            return response()->json(['ok' => false, 'detail' => 'Stored API key could not be decrypted.'], 422);
+        }
+        $model = trim((string) $request->input('model', '')) ?: $apiConfig->default_model;
+        $res = app(\App\Services\Ai\GeminiApiPoolRouter::class)->testLiveCredentials(
+            $plain,
+            $model,
+            $apiConfig->api_protocol ?: \App\Models\AiApiConfiguration::PROTOCOL_INTERACTIONS,
+            $apiConfig->endpoint_base,
+            $apiConfig,
+        );
+
+        return response()->json([
+            'ok' => (bool) $res['ok'],
+            'result' => $res,
+            'data' => app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->dashboardData(),
+        ], $res['ok'] ? 200 : 422);
+    }
+
+    /** Live test raw Gemini credentials BEFORE saving inside the Add/Edit modal. */
+    public function geminiPoolTestRaw(Request $request): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'api_key' => ['nullable', 'string', 'max:1000'],
+            'api_config_id' => ['nullable', 'integer', 'exists:ai_api_configurations,id'],
+            'model' => ['required', 'string', 'max:120'],
+            'api_protocol' => ['nullable', 'string', 'in:interactions_v1beta,generate_content_v1beta'],
+            'endpoint_base' => ['nullable', 'url:https', 'max:255'],
+        ]);
+
+        $plain = trim((string) ($data['api_key'] ?? ''));
+        $savedCfg = ! empty($data['api_config_id']) ? \App\Models\AiApiConfiguration::find((int) $data['api_config_id']) : null;
+        if ($plain === '' && $savedCfg) {
+            $plain = (string) ($savedCfg->decryptedApiKey() ?? '');
+        }
+        if ($plain === '') {
+            return response()->json(['ok' => false, 'detail' => 'Please enter a Gemini API key to test.'], 422);
+        }
+
+        $res = app(\App\Services\Ai\GeminiApiPoolRouter::class)->testLiveCredentials(
+            $plain,
+            (string) $data['model'],
+            (string) ($data['api_protocol'] ?: \App\Models\AiApiConfiguration::PROTOCOL_INTERACTIONS),
+            $data['endpoint_base'] ?? null,
+            $savedCfg,
+        );
+
+        return response()->json(['ok' => (bool) $res['ok'], 'result' => $res], $res['ok'] ? 200 : 422);
+    }
+
+    /** Run controlled Full API Pool & Failover Test (never exhausts real quotas or messages customers). */
+    public function geminiPoolTestFull(Request $request): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $includeLive = $request->boolean('include_live_probe', true);
+        $res = app(\App\Services\Ai\GeminiApiPoolRouter::class)->runControlledPoolTest($includeLive);
+
+        return response()->json([
+            'ok' => (bool) $res['ok'],
+            'result' => $res,
+            'data' => app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->dashboardData(),
+        ]);
+    }
+
+    /** Individual API usage history for the View Usage modal (Platform Admin only). */
+    public function geminiPoolUsage(Request $request, \App\Models\AiApiConfiguration $apiConfig): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+
+        return response()->json([
+            'ok' => true,
+            'data' => app(\App\Services\Ai\GeminiPoolAnalyticsService::class)->usageHistoryForApi($apiConfig),
+        ]);
     }
 
     /**

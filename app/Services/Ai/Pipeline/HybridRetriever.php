@@ -109,9 +109,11 @@ class HybridRetriever
                     'conversation_id' => $conversation?->id,
                     'task_type' => 'embedding_query',
                     'provider' => $this->aiConfig->provider(),
+                    'api_configuration_id' => $emb->apiConfigurationId,
                     'model' => $emb->model ?: $embedModel,
                     'status' => $emb->ok ? 'ok' : 'failed',
                     'error_reason' => $emb->errorReason,
+                    'error_type' => $emb->errorType,
                     'embed_calls' => 1,
                     'latency_ms' => $emb->latencyMs,
                 ]);

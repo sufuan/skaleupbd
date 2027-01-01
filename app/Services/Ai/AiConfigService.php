@@ -77,10 +77,37 @@ class AiConfigService
     }
 
     /**
-     * Resolve encrypted API key strictly from DB settings first
-     * (platform_settings.ai_integration -> legacy settings ai.talker -> env fallback).
+     * Resolve encrypted API key: for Gemini, checks the dynamic `ai_api_configurations`
+     * pool first (highest-priority enabled healthy config), falling back to stored
+     * `platform_settings.ai_integration` -> legacy `ai.talker` -> env.
      */
     public function apiKey(string $provider): ?string
+    {
+        if ($provider === 'gemini' && SchemaGuard::hasTable('ai_api_configurations')) {
+            try {
+                $poolRow = \App\Models\AiApiConfiguration::where('provider', 'gemini')
+                    ->where('enabled', true)
+                    ->where('health_status', '!=', \App\Models\AiApiConfiguration::HEALTH_AUTH_FAILED)
+                    ->orderBy('priority')
+                    ->orderBy('id')
+                    ->first();
+                if ($poolRow && ($k = $poolRow->decryptedApiKey()) !== null) {
+                    return $k;
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        return $this->rawStoredKey($provider);
+    }
+
+    /** Direct read of legacy/platform stored Gemini key (used strictly for one-time pool bootstrap & fallback). */
+    public function rawStoredGeminiKey(): ?string
+    {
+        return $this->rawStoredKey('gemini');
+    }
+
+    private function rawStoredKey(string $provider): ?string
     {
         $int = $this->integration();
         $enc = $int[$provider.'_key_enc'] ?? null;

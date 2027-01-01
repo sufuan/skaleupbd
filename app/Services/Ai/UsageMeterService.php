@@ -158,7 +158,7 @@ class UsageMeterService
         }
 
         if (SchemaGuard::hasTable('ai_usage_logs')) {
-            AiUsageLog::create([
+            $row = [
                 'business_id' => $businessId,
                 'conversation_id' => $metrics['conversation_id'] ?? null,
                 'task_type' => substr((string) ($metrics['task_type'] ?? 'light'), 0, 30),
@@ -174,7 +174,14 @@ class UsageMeterService
                 'cost_usd' => $costUsd,
                 'cost_bdt' => $costBdt,
                 'created_at' => now(),
-            ]);
+            ];
+            if (SchemaGuard::hasColumn('ai_usage_logs', 'api_configuration_id') && isset($metrics['api_configuration_id'])) {
+                $row['api_configuration_id'] = (int) $metrics['api_configuration_id'] ?: null;
+            }
+            if (SchemaGuard::hasColumn('ai_usage_logs', 'error_type') && isset($metrics['error_type'])) {
+                $row['error_type'] = substr((string) $metrics['error_type'], 0, 40) ?: null;
+            }
+            AiUsageLog::create($row);
         }
     }
 }

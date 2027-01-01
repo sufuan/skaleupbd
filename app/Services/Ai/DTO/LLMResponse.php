@@ -4,7 +4,8 @@ namespace App\Services\Ai\DTO;
 
 /**
  * Structured outcome of an LLM call, including token usage, cost, latency,
- * and parsed JSON when structured output was requested.
+ * parsed JSON when structured output was requested, and the exact API pool
+ * configuration that executed the request.
  */
 final readonly class LLMResponse
 {
@@ -21,10 +22,21 @@ final readonly class LLMResponse
         public float $costUsd = 0.0,
         public float $costBdt = 0.0,
         public ?string $errorReason = null,
+        public ?int $apiConfigurationId = null,
+        public ?string $errorType = null,
+        public int $failoverAttempts = 0,
     ) {}
 
-    public static function failure(string $provider, string $model, string $reason, int $latencyMs = 0, bool $fallbackUsed = false): self
-    {
+    public static function failure(
+        string $provider,
+        string $model,
+        string $reason,
+        int $latencyMs = 0,
+        bool $fallbackUsed = false,
+        ?int $apiConfigurationId = null,
+        ?string $errorType = null,
+        int $failoverAttempts = 0,
+    ): self {
         return new self(
             ok: false,
             provider: $provider,
@@ -32,6 +44,9 @@ final readonly class LLMResponse
             fallbackUsed: $fallbackUsed,
             latencyMs: $latencyMs,
             errorReason: $reason,
+            apiConfigurationId: $apiConfigurationId,
+            errorType: $errorType,
+            failoverAttempts: $failoverAttempts,
         );
     }
 }

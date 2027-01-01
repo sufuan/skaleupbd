@@ -281,9 +281,11 @@ class KnowledgeIndexer
                         $this->usage->recordCall($businessId, [
                             'task_type' => 'embedding',
                             'provider' => $this->aiConfig->provider(),
+                            'api_configuration_id' => $emb->apiConfigurationId,
                             'model' => $emb->model ?: $embedModel,
                             'status' => $emb->ok ? 'ok' : 'failed',
                             'error_reason' => $emb->errorReason,
+                            'error_type' => $emb->errorType,
                             'input_tokens' => $tokenCount,
                             'embed_calls' => 1,
                             'latency_ms' => $emb->latencyMs,
