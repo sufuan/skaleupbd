@@ -191,8 +191,11 @@ class GeminiApiPoolRouter
         $configs = $overrideConfigs ?? $this->selectEligibleConfigs($requiresVision);
 
         if ($configs === []) {
-            // Emergency backward-compatible fallback to raw stored key if table is not migrated yet
-            $fallbackKey = $this->config->rawStoredGeminiKey();
+            // Emergency backward-compatible fallback ONLY when the pool table is not migrated yet
+            // or has zero Gemini rows at all — NEVER bypass admin disable or active cooldowns!
+            $hasConfiguredPoolRows = SchemaGuard::hasTable('ai_api_configurations')
+                && AiApiConfiguration::where('provider', 'gemini')->exists();
+            $fallbackKey = $hasConfiguredPoolRows ? null : $this->config->rawStoredGeminiKey();
             if ($fallbackKey !== null) {
                 $virtual = new AiApiConfiguration([
                     'provider' => 'gemini',
@@ -235,8 +238,21 @@ class GeminiApiPoolRouter
         $lastHttpStatus = 0;
         $lastResult = null;
         $lastApiId = null;
+        $exhaustedProjectsInCall = [];
 
         foreach ($configs as $idx => $cfg) {
+            $projNorm = strtolower(trim((string) ($cfg->project_identifier ?? '')));
+            if ($projNorm !== '' && isset($exhaustedProjectsInCall[$projNorm])) {
+                $trace[] = [
+                    'api_id' => $cfg->id,
+                    'display_name' => $cfg->display_name,
+                    'priority' => $cfg->priority,
+                    'status' => 'skipped_same_project_quota',
+                    'project_identifier' => $cfg->project_identifier,
+                ];
+                continue;
+            }
+
             $plainKey = $cfg->decryptedApiKey();
             if ($plainKey === null) {
                 continue;
@@ -337,6 +353,13 @@ class GeminiApiPoolRouter
             // Do NOT rotate blindly on invalid_model or malformed_request!
             if (! $classified['failover']) {
                 break;
+            }
+
+            if (in_array($classified['type'], ['quota_exhausted', 'rate_limited'], true)) {
+                $failedProjNorm = strtolower(trim((string) ($cfg->project_identifier ?? '')));
+                if ($failedProjNorm !== '') {
+                    $exhaustedProjectsInCall[$failedProjNorm] = true;
+                }
             }
 
             $prevFailed = [
@@ -570,8 +593,15 @@ class GeminiApiPoolRouter
             ];
         }
 
-        $rawMsg = (string) ($body['error']['message'] ?? $body['message'] ?? ('HTTP '.$status));
-        $classified = $this->classifyError($status, 'http_'.$status, $rawMsg);
+        $errNode = is_array($body['error'] ?? null)
+            ? $body['error']
+            : (is_array($body[0]['error'] ?? null) ? $body[0]['error'] : []);
+        $errReasonCode = (string) ($errNode['details'][0]['reason'] ?? $errNode['status'] ?? $errNode['code'] ?? '');
+        $rawMsg = trim((string) ($errNode['message'] ?? $body['message'] ?? ''));
+        if ($rawMsg === '') {
+            $rawMsg = trim(substr((string) $res->body(), 0, 240)) ?: ('HTTP '.$status);
+        }
+        $classified = $this->classifyError($status, trim('http_'.$status.' '.$errReasonCode), $rawMsg);
         $safeErr = $this->safeErrorSnippet($rawMsg);
         $this->updateTestOutcome($savedConfig, false, $status, $latencyMs, $classified['type'], $safeErr, $classified);
 
