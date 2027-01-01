@@ -936,7 +936,7 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#411550] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:opacity-95"
                                 >
                                     <Plus size={14} aria-hidden="true" />
-                                    {t('+ Add New Gemini API')}
+                                    {t('Add New Gemini API')}
                                 </button>
                             </div>
                         }
@@ -1680,7 +1680,7 @@ export default function PlatformAiIntegration({ platformDynamic = null, aiAnalyt
                                     <select
                                         value={apiForm.api_protocol}
                                         onChange={(e) => setApiForm({ ...apiForm, api_protocol: e.target.value })}
-                                        className="w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] px-3 py-1.5 text-[12.5px]"
+                                        className="w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] pl-3 pr-8 py-1.5 text-[12.5px]"
                                     >
                                         <option value="interactions_v1beta">{t('Google Gemini Interactions API (Default)')}</option>
                                         <option value="generate_content_v1beta">{t('Google Gemini generateContent API')}</option>
