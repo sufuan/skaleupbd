@@ -48,7 +48,7 @@ class KnowledgeIndexer
 
         $stats = ['chunks_written' => 0, 'chunks_unchanged' => 0, 'embeddings_computed' => 0, 'embeddings_failed' => 0];
 
-        Product::where('business_id', $businessId)->with('variants')->chunkById(50, function ($products) use (&$stats, $withEmbeddings) {
+        Product::where('business_id', $businessId)->where('is_active', true)->with('variants')->chunkById(50, function ($products) use (&$stats, $withEmbeddings) {
             foreach ($products as $product) {
                 $r = $this->indexProduct($product, $withEmbeddings);
                 $this->mergeStats($stats, $r);

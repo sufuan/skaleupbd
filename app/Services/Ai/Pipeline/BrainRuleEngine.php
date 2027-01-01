@@ -292,11 +292,36 @@ class BrainRuleEngine
                 continue;
             }
 
+            // Prevent false-positive default (unmodified) keyword handovers on normal commerce questions:
+            //  - "ইনভয়েস" when asking order status (LookupOrderStatusTool handles it)
+            //  - "রেখে দেন" in bargaining/order turns ("১২০০ টাকায় রেখে দেন")
+            //  - "নষ্ট" in future-tense quality questions ("রং নষ্ট হবে না তো?")
+            //  - "অন্য জিনিস" in browsing questions ("অন্য জিনিস আছে?")
+            if ($action === 'handover') {
+                $rNameLower = mb_strtolower((string) $rule->name, 'UTF-8');
+                $rawL = $rawLower;
+                if (str_contains($rNameLower, 'invoice') && preg_match('/স্ট্যাটাস|কবে|অবস্থা|খোঁজ|কোথায়|কোথায়|status|track|where|kobe/iu', $rawL)) {
+                    continue;
+                }
+                if (str_contains($rNameLower, 'reserve') && preg_match('/\d+|টাকা|দাম|কমা|ডিসকাউন্ট|অর্ডার|taka|tk|dam|order/iu', $rawL)) {
+                    continue;
+                }
+                if (str_contains($rNameLower, 'damaged') && preg_match('/নষ্ট\s*(?:হবে|হয়|হয়)\s*(?:না|কি|নাকি)|রং\s*(?:উঠবে|যাবে|নষ্ট)/iu', $rawL)) {
+                    continue;
+                }
+                if (str_contains($rNameLower, 'wrong product') && preg_match('/অন্য\s*জিনিস\s*(?:আছে|দেখান|দেখব|কি|নাকি)/iu', $rawL)) {
+                    continue;
+                }
+            }
+
             $rawTemplate = $rule->reply_template !== null ? (string) $rule->reply_template : null;
-            // Addendum Part B (§18–19): Strip legacy default-seeded address/phone solicitation tail from unmodified
-            // catalog rules ("Price answer", "Stock answer") so ordinary inquiries never tack on unsolicited address asks!
+            // Strip legacy default-seeded address solicitation & unnecessary "প্রতিনিধি" deferral tails from
+            // unmodified catalog rules so ordinary answers don't tack on unsolicited address asks or handoffs!
             if (! $isCustom && $rawTemplate !== null) {
                 $rawTemplate = trim((string) preg_replace('/\s*অর্ডার\s*করতে\s*চাইলে\s*নাম,\s*ঠিকানা\s*আর\s*ফোন\s*নম্বর(?:টা)?\s*পাঠিয়ে\s*দিন[।.]?\s*/u', '', $rawTemplate));
+                if ($action !== 'handover') {
+                    $rawTemplate = trim((string) preg_replace('/\s*(?:একটু\s*অপেক্ষা\s*করুন,?\s*)?আমাদের\s*প্রতিনিধি\s*[^।.]*[।.]?\s*/u', '', $rawTemplate));
+                }
             }
 
             $item = [

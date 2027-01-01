@@ -306,7 +306,7 @@ class PolicyEngine
         );
         $isOrderVerificationQuery = (
             in_array('order_status', $intents, true)
-            || (bool) preg_match('/\b[A-Z]{1,4}\d{2,8}\b/i', $rawCustomerText)
+            || (bool) preg_match('/\b(?:ORD|OB|INV)[-\s]?\d{2,4}(?:-\d{2,6})?\b/i', $rawCustomerText)
             || \App\Services\Ai\OrderBreakdownFormatter::isChallengeText($rawCustomerText)
         )
             && $sentiment !== 'angry'
@@ -322,7 +322,13 @@ class PolicyEngine
         if ($sentiment === 'angry') {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'angry', 'priority' => 'high']);
         }
-        if (! empty($understanding['wants_human']) || in_array('talk_human', $intents, true)) {
+        // Never treat pure polite acknowledgements ("ঠিক আছে ভাইয়া, সমস্যা নেই", "ধন্যবাদ", "আচ্ছা")
+        // as an explicit human-agent request!
+        $isPoliteAckOnly = (bool) preg_match(
+            '/^(?:(?:জি|হ্যাঁ|আচ্ছা|ঠিক\s*আছে|ওকে|ধন্যবাদ|থ্যাংকস|সমস্যা\s*নেই|কোনো\s*সমস্যা\s*নেই|ভালো\s*লাগছে|সুন্দর|ok|okay|thanks|thank\s+you|accha|thik\s*ache|shomossha\s*nei)[\s,।!]*|(?:ভাইয়া|ভাইয়া|ভাই|আপু|আপা)[\s,।!]*)+$/iu',
+            trim($rawCustomerText)
+        );
+        if ((! empty($understanding['wants_human']) || in_array('talk_human', $intents, true)) && ! $isPoliteAckOnly) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'customer_requested', 'priority' => 'high']);
         }
 
@@ -332,8 +338,10 @@ class PolicyEngine
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'bulk_order', 'priority' => 'normal']);
         }
 
-        // Two consecutive clarifications without progress -> hand off to human!
-        if (! empty($understanding['needs_clarification']) && $this->hasTwoPriorClarifications($biz, $conv->id)) {
+        // Two consecutive clarifications without progress -> hand off to human ONLY when the customer
+        // is genuinely stuck (NEVER during active order info collection, order lookup, or product photo browsing!).
+        $isActiveProgressTurn = array_intersect($intents, ['place_order', 'collect_info', 'order_status', 'photo', 'price', 'stock', 'delivery', 'acknowledgement', 'thanks']) !== [];
+        if (! empty($understanding['needs_clarification']) && ! $isActiveProgressTurn && $this->hasTwoPriorClarifications($biz, $conv->id)) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'two_clarifications_no_progress', 'priority' => 'normal']);
         }
 

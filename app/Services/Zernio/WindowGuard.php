@@ -97,8 +97,9 @@ class WindowGuard
             return WindowDecision::block('billing_blocked');
         }
 
+        $bizId = (int) $conversation->business_id;
         if ($conversation->channel_connection_id) {
-            $conn = \App\Models\ChannelConnection::find($conversation->channel_connection_id);
+            $conn = \App\Models\ChannelConnection::where('business_id', $bizId)->find($conversation->channel_connection_id);
             if ($conn) {
                 $connType = strtolower((string) ($conn->tiktok_connection_type ?? ''));
                 if ($connType === 'developer_app') {
@@ -116,7 +117,8 @@ class WindowGuard
             ? Carbon::parse($conversation->last_inbound_at)
             : null;
         if ($anchor === null) {
-            $lastIn = \App\Models\ChatMessage::where('conversation_id', $conversation->id)
+            $lastIn = \App\Models\ChatMessage::where('business_id', $bizId)
+                ->where('conversation_id', $conversation->id)
                 ->where('direction', 'in')
                 ->latest('created_at')
                 ->value('created_at');
@@ -146,7 +148,8 @@ class WindowGuard
                 ->count();
         }
         // Also take max with chat_messages count in case a send occurred without send_log row
-        $msgCount = \App\Models\ChatMessage::where('conversation_id', $conversation->id)
+        $msgCount = \App\Models\ChatMessage::where('business_id', $bizId)
+            ->where('conversation_id', $conversation->id)
             ->where('direction', 'out')
             ->where('status', 'sent')
             ->whereIn('delivery_status', ['sent', 'delivered', 'read'])

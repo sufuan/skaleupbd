@@ -310,17 +310,26 @@ class ReplyGenerator
                         unset($args['confirm']);
                     }
                     // Repeated Confirmation Loop Fix (Step 6): when conversation is ALREADY in AWAITING_CONFIRMATION
-                    // with a complete draft and customer sends an explicit confirmation ("হ্যাঁ", "জি", "কনফার্ম", "ok", "confirm")
-                    // without modifying quantity/items, enforce confirmed=true so AI never asks "Confirm korbo?" twice!
+                    // with a complete draft and customer sends an explicit confirmation ("হ্যাঁ", "জি", "কনফার্ম",
+                    // "হ্যাঁ ভাইয়া পাঠিয়ে দেন", "ok", "confirm") without CHANGING quantity/items, enforce confirmed=true
+                    // using the ACTUAL raw customer message (never LLM-paraphrased normalized_text)!
                     $curState = app(\App\Services\Ai\ConversationStateMachine::class)->current($conversation);
                     $savedDraft = is_array(($conversation->state_data ?? [])['ai_order_draft'] ?? null) ? ($conversation->state_data ?? [])['ai_order_draft'] : [];
                     $draftComplete = ! empty($savedDraft['items'])
                         && ! empty($savedDraft['customer_name'])
                         && ! empty($savedDraft['customer_phone'])
                         && ! empty($savedDraft['customer_address']);
-                    $normConfirm = mb_strtolower(trim((string) ($understanding['normalized_text'] ?? '')), 'UTF-8');
-                    $isExplicitConfirm = (bool) preg_match('/^(?:হ্যাঁ|হ্যা|জি|জ্বি|জ্বী|ওকে|ঠিক\s*আছে|কনফার্ম|কনফার্ম\s*করেন|কনফার্ম\s*করুন|অর্ডার\s*করেন|অর্ডার\s*কনফার্ম|করে\s*দিন|করে\s*দেন|yes|ok|okay|confirm|confirmed|ji|ha|haa|thik\s*ache|thik\s*ase|confirm\s*koren|confirm\s*korun|order\s*confirm)[!।.,\s]*$/iu', $normConfirm);
-                    $hasNewQtyOrItems = isset($args['quantity']) || isset($args['add_items']) || isset($args['remove_product_id']);
+                    $latestRawIn = (string) (\App\Models\ChatMessage::where('business_id', $biz)
+                        ->where('conversation_id', $conversation->id)
+                        ->where('direction', 'in')
+                        ->where('sender', 'customer')
+                        ->orderByDesc('id')
+                        ->value('body') ?? '');
+                    $confirmProbe = mb_strtolower(trim($latestRawIn !== '' ? $latestRawIn : (string) ($understanding['normalized_text'] ?? '')), 'UTF-8');
+                    $isExplicitConfirm = (bool) preg_match('/^(?:(?:হ্যাঁ|হ্যা|জি|জ্বি|জ্বী|ওকে|ঠিক\s*আছে|ok|okay|yes|ji|ha|haa)[\s,।!]*)?(?:(?:ভাইয়া|ভাইয়া|ভাই|আপু|আপা)[\s,।!]*)?(?:হ্যাঁ|হ্যা|জি|জ্বি|জ্বী|ওকে|ঠিক\s*আছে|কনফার্ম|কনফার্ম\s*(?:করেন|করুন|করে\s*দেন|করে\s*দিন)|অর্ডার\s*(?:করেন|করুন|কনফার্ম|দিন|দেন)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠিয়ে\s*(?:দেন|দিন)|করে\s*দিন|করে\s*দেন|দিন|দেন|yes|ok|okay|confirm|confirmed|ji|ha|haa|thik\s*ache|thik\s*ase|confirm\s*koren|confirm\s*korun|order\s*confirm|pathiye\s*den)[!।.,\s]*$/iu', $confirmProbe);
+                    $savedFirstQty = (int) (($savedDraft['items'][0]['quantity'] ?? 1));
+                    $qtyActuallyChanged = isset($args['quantity']) && is_numeric($args['quantity']) && (int) $args['quantity'] !== $savedFirstQty;
+                    $hasNewQtyOrItems = $qtyActuallyChanged || ! empty($args['add_items']) || ! empty($args['remove_product_id']);
                     if (! $wantsConfirm && $curState === \App\Services\Ai\ConversationStateMachine::AWAITING_CONFIRMATION && $draftComplete && $isExplicitConfirm && ! $hasNewQtyOrItems) {
                         $args['confirmed'] = true;
                     }

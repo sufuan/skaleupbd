@@ -934,9 +934,15 @@ class AiPipelineOrchestrator
         AiLog::info('pipeline_run_completed', [
             'business_id' => $biz,
             'conversation_id' => $conv->id,
+            'inbound_message_id' => $latestMsg->id,
+            'reply_message_id' => $replyMessageId,
+            'order_id' => $createdOrderId,
             'channel' => $channel,
             'ai_run_id' => $run->id,
             'pipeline_mode' => $mode,
+            'intents' => is_array($understandingData) ? (array) ($understandingData['intents'] ?? []) : [],
+            'tools_executed' => array_values(array_map(fn ($t) => (string) ($t['tool'] ?? ''), $toolTraces)),
+            'handoff_triggered' => $openHandoffForRun !== null,
             'final_action' => $finalAction,
             'fallback_level' => $fallbackLevel,
             'fallback_reason' => $fallbackReason,
@@ -1216,7 +1222,9 @@ class AiPipelineOrchestrator
             }
         }
 
-        if ($primaryProductId !== null && $needsProduct) {
+        // Always pre-fetch GetProductDetailsTool whenever a resolved product exists (even on
+        // acknowledgement/photo/delivery/thanks turns) so ReplyValidator always has grounded prices & colors!
+        if ($primaryProductId !== null && ($needsProduct || array_intersect($intents, ['acknowledgement', 'thanks', 'delivery', 'photo', 'other', 'general_question']) !== [])) {
             $proposedEntityQty = is_numeric($entities['quantity'] ?? null) ? max(1, (int) round((float) $entities['quantity'])) : 1;
             $qtyForPricing = (float) $proposedEntityQty;
             $prodForQty = \App\Models\Product::where('business_id', $biz)->find($primaryProductId);
@@ -1356,7 +1364,10 @@ class AiPipelineOrchestrator
                 'max_price' => $budgetNum,
                 'limit' => 5,
             ]);
-        } elseif (! $isBargain && $primaryProductId === null && $candidateIds === [] && ($isGiftOrBrowse || array_intersect($intents, ['browse', 'gift', 'product_recommendation', 'general_question']) !== [])) {
+        } elseif (! $isBargain && $primaryProductId === null && $candidateIds === [] && ($isGiftOrBrowse || $needsProduct || array_intersect($intents, ['browse', 'gift', 'product_recommendation', 'general_question', 'photo', 'other']) !== [])) {
+            // Seller Isolation Grounding: ALWAYS supply THIS seller's real active catalog when
+            // customer asks for an unmatched product (e.g. "শাড়ি আছে?") so the LLM only mentions
+            // products THIS seller actually sells and never hallucinates another seller's items!
             $traces[] = $this->tools->execute('SearchProductsTool', $biz, [
                 'query' => '',
                 'limit' => 5,
@@ -1386,7 +1397,8 @@ class AiPipelineOrchestrator
             ]);
         }
 
-        $hasExplicitInvoices = $turnText !== '' && preg_match_all('/\b[A-Z]{1,4}\d{2,8}\b/i', $turnText, $invMatches) > 0;
+        // Match BOTH legacy (OB325) and current hyphenated invoices (ORD-2701-0016, OB-2612-0006)
+        $hasExplicitInvoices = $turnText !== '' && preg_match_all('/\b(?:ORD|OB|INV)[-\s]?\d{2,4}(?:-\d{2,6})?\b/i', $turnText, $invMatches) > 0;
         if ($hasExplicitInvoices || array_intersect($intents, ['order_status', 'modify_order', 'cancel_order']) !== []) {
             $orderArgs = ['conversation_id' => $conv->id];
             if ($hasExplicitInvoices && count($invMatches[0]) >= 2) {
@@ -1581,22 +1593,30 @@ class AiPipelineOrchestrator
         $state = (array) ($conv->state_data ?? []);
         $existingParsed = is_array($state['parsed_customer'] ?? null) ? $state['parsed_customer'] : [];
 
-        // Legacy parity migration (RuralAiReplyBrain::hydrateCollectedFromHistory):
-        // If this conversation started earlier (e.g. before migration) and parsed_customer is still
-        // incomplete, hydrate once from the last 12 prior inbound customer messages so ZERO previously
-        // provided Name, Phone, or Rural Address parts are ever lost or re-asked!
+        $dirty = false;
+
+        // Hydrate from last 30 inbound customer messages (INCLUDING voice transcripts in meta['transcript']!)
+        // so previously provided Name, Phone, or Address are NEVER forgotten or re-asked.
         if (empty($state['customer_history_hydrated'])) {
             $priorMsgs = ChatMessage::where('business_id', (int) $conv->business_id)
                 ->where('conversation_id', $conv->id)
                 ->where('direction', 'in')
                 ->where('sender', 'customer')
                 ->orderByDesc('id')
-                ->limit(12)
-                ->pluck('body')
+                ->limit(30)
+                ->get(['body', 'meta'])
                 ->reverse()
-                ->filter(fn ($b) => is_string($b) && trim($b) !== '')
+                ->map(function (ChatMessage $m): string {
+                    $b = trim((string) $m->body);
+                    if ($b === '' && ! empty(($m->meta ?? [])['transcript'])) {
+                        $b = trim((string) $m->meta['transcript']);
+                    }
+
+                    return $b;
+                })
+                ->filter(fn (string $b) => $b !== '')
                 ->values();
-            if ($priorMsgs->count() > 1) {
+            if ($priorMsgs->count() > 0) {
                 $histParts = [
                     'village' => $existingParsed['village'] ?? ($state['collect']['village'] ?? null),
                     'post_office' => $existingParsed['post_office'] ?? null,
@@ -1608,23 +1628,44 @@ class AiPipelineOrchestrator
                     $hPhones = $parser->extractAllPhones((string) $hText);
                     if ($hPhones['phone'] !== null && empty($existingParsed['phone'])) {
                         $existingParsed['phone'] = $hPhones['phone'];
+                        if (trim((string) ($conv->customer_phone ?? '')) === '') {
+                            $conv->customer_phone = $hPhones['phone'];
+                        }
+                        $dirty = true;
                     }
                     if ($hPhones['alt_phone'] !== null && empty($existingParsed['alt_phone'])) {
                         $existingParsed['alt_phone'] = $hPhones['alt_phone'];
+                        $dirty = true;
                     }
                     $hName = $parser->extractRealName((string) $hText);
                     if ($hName !== null && empty($existingParsed['name']) && ! $parser->isSyntheticName($hName) && ! $parser->isLocationToken($hName)) {
                         $existingParsed['name'] = $hName;
+                        $state['real_customer_name'] = $hName;
+                        $curN = trim((string) ($conv->customer_name ?? ''));
+                        if ($curN === '' || $parser->isSyntheticName($curN) || $parser->isLocationToken($curN)) {
+                            $conv->customer_name = $hName;
+                        }
+                        $dirty = true;
                     }
                     $hAddr = $parser->parseAndMerge((string) $hText, $histParts, $hPhones['phone'], $hName);
                     foreach (['village', 'post_office', 'union', 'thana', 'district'] as $pk) {
                         if (! empty($hAddr[$pk])) {
                             $histParts[$pk] = $hAddr[$pk];
                             $existingParsed[$pk] = $hAddr[$pk];
+                            $dirty = true;
                         }
                     }
                 }
+                $hFormatted = $parser->formatAddress($existingParsed);
+                if ($hFormatted !== '') {
+                    $existingParsed['full_address'] = $hFormatted;
+                    if (trim((string) ($conv->customer_address ?? '')) === '') {
+                        $conv->customer_address = $hFormatted;
+                    }
+                    $dirty = true;
+                }
                 $state['customer_history_hydrated'] = true;
+                $dirty = true;
             }
         }
 
@@ -1640,8 +1681,6 @@ class AiPipelineOrchestrator
         $extractedName = $parser->extractRealName($rawText);
         $addr = $parser->parseAndMerge($rawText, $existingAddrParts, $phones['phone'], $extractedName);
 
-        $dirty = false;
-
         // 1. Name: preserve previously captured real name; NEVER overwrite with synthetic or location name.
         $currentName = trim((string) ($conv->customer_name ?? ''));
         $currentIsValid = $currentName !== '' && ! $parser->isSyntheticName($currentName) && ! $parser->isLocationToken($currentName);
@@ -1649,13 +1688,17 @@ class AiPipelineOrchestrator
             if (! $currentIsValid || empty($existingParsed['name'])) {
                 $conv->customer_name = $extractedName;
                 $existingParsed['name'] = $extractedName;
+                $state['real_customer_name'] = $extractedName;
                 $dirty = true;
             }
         } elseif ($currentIsValid && empty($existingParsed['name'])) {
             $existingParsed['name'] = $currentName;
+            $state['real_customer_name'] = $currentName;
+            $dirty = true;
         }
 
-        // 2. Primary & Alternative Phone: preserve existing valid phone; store second number in alt_phone!
+        // 2. Primary & Alternative Phone: if customer supplies a new valid 11-digit phone number,
+        //    update primary phone and retain previous number in alt_phone!
         $currentPhone = trim((string) ($conv->customer_phone ?? ''));
         if ($phones['phone'] !== null) {
             if ($currentPhone === '') {
@@ -1663,9 +1706,9 @@ class AiPipelineOrchestrator
                 $existingParsed['phone'] = $phones['phone'];
                 $dirty = true;
             } elseif ($currentPhone !== $phones['phone']) {
-                // Keep primary intact if already valid, record additional number in alt_phone
-                $existingParsed['phone'] = $currentPhone;
-                $existingParsed['alt_phone'] = $phones['phone'];
+                $existingParsed['alt_phone'] = $currentPhone;
+                $conv->customer_phone = $phones['phone'];
+                $existingParsed['phone'] = $phones['phone'];
                 $dirty = true;
             }
         }

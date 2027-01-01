@@ -44,18 +44,52 @@ class SettingsService
      * loses its current setting. Writes always go to the namespaced key
      * via set() - the legacy rows are read-only fallbacks now.
      */
+    /**
+     * Shop-private legacy setting keys that MUST NOT leak across tenants when another
+     * seller has not explicitly saved their own value.
+     *
+     * @var list<string>
+     */
+    private const TENANT_PRIVATE_LEGACY_KEYS = [
+        'ai.training',
+        'ai.shop_rules',
+        'ai.behavior',
+        'ai.negotiation',
+        'ai.autonomy',
+        'ai.working_hours',
+        'business.mobile',
+        'business.phone',
+        'business.address',
+        'business.website',
+        'business.name',
+        'business.default_delivery_cost',
+        'business.default_delivery_cost_outside',
+    ];
+
     public function bizGet(int $biz, string $scopedKey, string $legacyKey, mixed $default = null): mixed
     {
         // Business 0 is not a shop: a platform admin outside view-as
         // must never read a real shop's legacy global as if it were a
-        // phantom shop's own value (that is how one shop's phone and
-        // delivery charge appeared on the platform admin's Settings).
+        // phantom shop's own value.
         if ($biz <= 0) {
             return $default;
         }
         $own = $this->get($scopedKey, null);
+        if ($own !== null) {
+            return $own;
+        }
 
-        return $own !== null ? $own : $this->get($legacyKey, $default);
+        // Strict Multi-Seller Isolation: never inherit another shop's legacy private
+        // settings (training rules, phone, address, delivery cost, negotiation) unless
+        // this exact business is explicitly the sole legacy owner.
+        if (in_array($legacyKey, self::TENANT_PRIVATE_LEGACY_KEYS, true)) {
+            $legacyOwnerBiz = (int) $this->get('channels.business_id', 0);
+            if ($legacyOwnerBiz <= 0 || $legacyOwnerBiz !== $biz) {
+                return $default;
+            }
+        }
+
+        return $this->get($legacyKey, $default);
     }
 
     /**
@@ -103,8 +137,16 @@ class SettingsService
             }
         }
         $v = $this->get("business.{$biz}.{$field}", null);
+        if ($v !== null) {
+            return (string) $v;
+        }
+        // Strict tenant isolation: only fall back to legacy global contact for the exact legacy owner shop.
+        $legacyOwnerBiz = (int) $this->get('channels.business_id', 0);
+        if ($legacyOwnerBiz > 0 && $legacyOwnerBiz === $biz) {
+            return (string) $this->get("business.{$field}", '');
+        }
 
-        return (string) ($v ?? $this->get("business.{$field}", ''));
+        return '';
     }
 
     public function set(string $key, mixed $value, ?int $userId = null): void

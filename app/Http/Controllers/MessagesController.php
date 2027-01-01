@@ -1457,6 +1457,10 @@ class MessagesController extends Controller
         $conv = $handoff->conversation;
         if ($conv) {
             $conv->needs_human = false;
+            // Resume AI cleanly when handoff is resolved (unless customer explicitly opted out)
+            if (empty($conv->ai_opted_out_at)) {
+                $conv->ai_paused = false;
+            }
             $conv->save();
         }
 
@@ -1531,6 +1535,9 @@ class MessagesController extends Controller
             ]);
         } else {
             $conversation->assigned_to = null;
+            if (empty($conversation->ai_opted_out_at)) {
+                $conversation->ai_paused = false;
+            }
         }
         $conversation->save();
 

@@ -197,9 +197,17 @@ class MessageNormalizer
             }
         }
 
-        // Also detect payment proof mentions in text alongside images.
-        if (! $isPaymentProof && $this->looksLikePaymentProofText($normText)) {
-            $isPaymentProof = $type === 'image';
+        // Only flag caption text alongside an image as payment proof when the text actually indicates
+        // a payment was SENT / receipt / TrxID — NEVER when the customer simply sends a product photo
+        // asking "এটা বিকাশে নিতে পারব?" or "bkash payment kora jabe?"!
+        if (! $isPaymentProof && $type === 'image' && $this->looksLikePaymentProofText($normText)) {
+            $hasSentOrReceiptCue = (bool) preg_match(
+                '/(?:পাঠিয়েছি|পাঠিয়েছি|সেন্ড\s*করেছি|পেমেন্ট\s*করেছি|টাকা\s*দিয়েছি|টাকা\s*দিয়েছি|ট্রানজেকশন|রিসিট|স্ক্রিনশট|\b(?:trxid|trx\s*id|txnid|transaction|receipt|paid|sent\s*(?:money|taka|bkash|nagad)|payment\s*(?:done|sent|proof|screenshot))\b)/iu',
+                $normText
+            );
+            if ($hasSentOrReceiptCue) {
+                $isPaymentProof = true;
+            }
         }
 
         $finalNormalized = trim(implode(' ', array_unique(array_filter($parts))));
@@ -678,7 +686,7 @@ class MessageNormalizer
             $res = $this->llm->describeImage(
                 new LLMRequest(
                     taskType: 'vision',
-                    prompt: 'Identify the product in this customer image in 2-6 plain English keywords ONLY (color + material + item, e.g. "White Cotton Panjabi", "Red Silk Saree", "Men Trouser Pants"). Do not write filler phrases. If it is a bKash/Nagad/Rocket/bank transfer payment receipt screenshot, reply ONLY "PAYMENT_PROOF".',
+                    prompt: 'Identify the product in this customer image in 2-6 plain English keywords ONLY (color + material + item category). Do not write filler phrases or guess brand names. If it is a bKash/Nagad/Rocket/bank transfer payment receipt screenshot, reply ONLY "PAYMENT_PROOF".',
                     businessId: $biz,
                     conversationId: $conversationId,
                     temperature: 0.1,

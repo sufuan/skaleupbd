@@ -143,12 +143,14 @@ class CreateOrderDraftTool implements AiTool
         $argPreorderReason = trim((string) ($args['preorder_reason'] ?? $draft['preorder_reason'] ?? ''));
         $argDeliveryNote = trim((string) ($args['delivery_note'] ?? $draft['delivery_note'] ?? ''));
 
+        // Only scan the last 3 recent inbound messages for scheduled future dispatch dates so an
+        // old date mentioned days earlier never blocks a brand-new order with `invalid_schedule_date`!
         $recentCustText = \App\Models\ChatMessage::where('business_id', $businessId)
             ->where('conversation_id', $conv->id)
             ->where('direction', 'in')
             ->where('sender', 'customer')
             ->orderByDesc('id')
-            ->limit(10)
+            ->limit(3)
             ->pluck('body')
             ->reverse()
             ->implode("\n");

@@ -110,20 +110,19 @@ class GetDeliveryInfoTool implements AiTool
         $applicableCharge = null;
         if ($lowerArea !== '') {
             $isExplicitOutside = (bool) preg_match('/(?:ঢাকার\s*বাইরে|ঢাকা(?:র|এর)?\s*বাইরে|outside\s*dhaka|dhaka(?:r|er)?\s*(?:baire|bahire|outside)|^বাইরে$|\boutside\b)/iu', $lowerArea);
-            $isDhaka = ! $isExplicitOutside && (
-                str_contains($lowerArea, 'dhaka')
-                || str_contains($lowerArea, 'ঢাকা')
-                || str_contains($lowerArea, 'mirpur')
-                || str_contains($lowerArea, 'uttara')
-                || str_contains($lowerArea, 'dhanmondi')
-                || str_contains($lowerArea, 'gulshan')
-                || str_contains($lowerArea, 'banani')
-                || str_contains($lowerArea, 'mohammadpur')
-                || str_contains($lowerArea, 'motijheel')
+            $isDhaka = ! $isExplicitOutside && (bool) preg_match(
+                '/(?:dhaka|ঢাকা|mirpur|মিরপুর|uttara|উত্তরা|dhanmondi|ধানমন্ডি|gulshan|গুলশান|banani|বনানী|mohammadpur|মোহাম্মদপুর|motijheel|মতিঝিল|badda|বাড্ডা|rampura|রামপুরা|khilgaon|খিলগাঁও|jatrabari|যাত্রাবাড়ী|যাত্রাবাড়ী|bashundhara|বসুন্ধরা|banasree|বনশ্রী|farmgate|ফার্মগেট|shyamoli|শ্যামলী|malibagh|মালিবাগ|moghbazar|মগবাজার|tejgaon|তেজগাঁও|lalbagh|লালবাগ|demra|ডেমরা|pallabi|পল্লবী|adabor|আদাবর|new\s*market|নিউমার্কেট|kalabagan|কলাবাগান|panthapath|পান্থপথ|wari|ওয়ারী|ওয়ারী|sutrapur|সূত্রাপুর|gandaria|গেন্ডারিয়া|গেন্ডারিয়া)/iu',
+                $lowerArea
             );
             $zone = $isDhaka ? 'inside_dhaka' : 'outside_dhaka';
             $applicableCharge = $isDhaka ? $inside : $outside;
         }
+
+        // Seller-configured delivery timeline (defaults to standard 3-5 days when not customized)
+        $training = (array) $this->settings->bizGet($businessId, "ai.{$businessId}.training", 'ai.training', []);
+        $deliveryTime = trim((string) ($training['delivery_time'] ?? $training['delivery_days'] ?? ''));
+        $deliveryTimeInside = trim((string) ($training['delivery_time_inside'] ?? ''));
+        $deliveryTimeOutside = trim((string) ($training['delivery_time_outside'] ?? ''));
 
         return [
             'business_id' => $businessId,
@@ -132,6 +131,9 @@ class GetDeliveryInfoTool implements AiTool
             'outside_dhaka_charge' => $outside,
             'free_delivery_min_order' => $freeMin,
             'delivery_policy_note' => $policyNote,
+            'estimated_delivery_window' => $deliveryTime !== '' ? $deliveryTime : '৩–৫ দিন',
+            'delivery_time_inside' => $deliveryTimeInside !== '' ? $deliveryTimeInside : ($deliveryTime !== '' ? $deliveryTime : '২–৩ দিন'),
+            'delivery_time_outside' => $deliveryTimeOutside !== '' ? $deliveryTimeOutside : ($deliveryTime !== '' ? $deliveryTime : '৩–৫ দিন'),
             'requested_area' => $area !== '' ? $area : null,
             'matched_zone' => $zone,
             'applicable_charge' => $applicableCharge,

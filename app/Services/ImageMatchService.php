@@ -17,13 +17,19 @@ class ImageMatchService
 {
     public function __construct(private AiVisionService $vision) {}
 
-    /** 64-bit dHash of an image file, as 16 hex chars. Null when GD is unavailable. */
-    public function dHash(string $absolutePath): ?string
+    /** 64-bit dHash of an image file path OR raw image bytes, as 16 hex chars. Null when GD is unavailable. */
+    public function dHash(string $absolutePathOrBytes): ?string
     {
-        if (! function_exists('imagecreatefromstring') || ! is_file($absolutePath)) {
+        if (! function_exists('imagecreatefromstring') || $absolutePathOrBytes === '') {
             return null;
         }
-        $img = @imagecreatefromstring((string) file_get_contents($absolutePath));
+        $raw = (strlen($absolutePathOrBytes) < 1024 && ! str_contains($absolutePathOrBytes, "\0") && @is_file($absolutePathOrBytes))
+            ? (string) @file_get_contents($absolutePathOrBytes)
+            : $absolutePathOrBytes;
+        if ($raw === '') {
+            return null;
+        }
+        $img = @imagecreatefromstring($raw);
         if ($img === false) {
             return null;
         }
@@ -170,7 +176,7 @@ class ImageMatchService
                 if (! empty($best['trusted'])) {
                     $second = isset($scored[1]) ? (int) $scored[1]['dist'] : 999;
                     if ($best['dist'] <= 8 && ($second - $best['dist']) >= 6) {
-                        return ['level' => 'high', 'product' => Product::find($best['product_id']), 'method' => 'hash', 'image_type' => 'product'];
+                        return ['level' => 'high', 'product' => Product::where('business_id', $businessId)->find($best['product_id']), 'method' => 'hash', 'image_type' => 'product'];
                     }
                 }
                 $trustedBest = $scored->first(fn ($r) => ! empty($r['trusted']));
@@ -202,7 +208,7 @@ class ImageMatchService
             }
         }
         if ($hashBest !== null) {
-            return ['level' => 'medium', 'product' => Product::find($hashBest), 'method' => 'hash_grey', 'image_type' => 'product'];
+            return ['level' => 'medium', 'product' => Product::where('business_id', $businessId)->find($hashBest), 'method' => 'hash_grey', 'image_type' => 'product'];
         }
 
         return ['level' => 'low', 'product' => null, 'method' => 'none', 'image_type' => 'product'];

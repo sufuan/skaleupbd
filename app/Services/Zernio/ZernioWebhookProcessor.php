@@ -459,14 +459,18 @@ class ZernioWebhookProcessor
 
         $isPlatformApiEcho = strtolower(trim((string) ($msgData['sentVia'] ?? ''))) === 'api';
 
-        // 2. Soft dedupe ONLY against local platform-sent rows whose external_id is NOT yet stamped.
-        // Never collapse two distinct external echo messages (e.g., consecutive seller voice notes or images sent within 45s)!
+        // 2. Soft dedupe against local platform-sent rows (within 60s):
+        //    Check BOTH unstamped rows AND AI rows whose external_id was stamped with Zernio's internal ID
+        //    while the echo arrives with platformMessageId — prevents AI replies from ever being
+        //    misclassified as `sender = 'staff'` (which falsely pauses AI!).
         $recentOut = ChatMessage::where('business_id', $biz)
             ->where('conversation_id', $conv->id)
             ->where('direction', 'out')
             ->where('status', 'sent')
-            ->whereNull('external_id')
-            ->where('created_at', '>=', now()->subSeconds(45))
+            ->where(function ($q) {
+                $q->whereNull('external_id')->orWhere('sender', 'ai');
+            })
+            ->where('created_at', '>=', now()->subSeconds(60))
             ->orderByDesc('id')
             ->limit(10)
             ->get();
@@ -691,7 +695,7 @@ class ZernioWebhookProcessor
                 $state['tiktok_username'] = ltrim($ttUsername, '@');
             }
         }
-        $hasRealName = trim((string) ($state['real_customer_name'] ?? ($state['rural_collected']['name'] ?? ''))) !== ''
+        $hasRealName = trim((string) ($state['parsed_customer']['name'] ?? ($state['real_customer_name'] ?? ($state['rural_collected']['name'] ?? '')))) !== ''
             || ! empty(($state['details_fresh'] ?? [])['name']);
         if (! $hasRealName && $profile['name'] !== null && ($conv->customer_name === '' || strcasecmp((string) $conv->customer_name, 'Messenger user') === 0 || strcasecmp((string) $conv->customer_name, 'TikTok user') === 0 || $conv->customer_name !== $profile['name'])) {
             $conv->customer_name = $profile['name'];
@@ -712,6 +716,13 @@ class ZernioWebhookProcessor
         }
         $state['zernio_last_event_id'] = (string) ($payload['id'] ?? $externalId);
         $conv->channel_connection_id = $conn->id;
+        $conv->last_message_at = now();
+        if (SchemaGuard::hasColumn('conversations', 'last_inbound_at')) {
+            $conv->last_inbound_at = now();
+        }
+        if (SchemaGuard::hasColumn('conversations', 'window_expires_at')) {
+            $conv->window_expires_at = now()->addHours($channel === 'tiktok' ? 48 : 24);
+        }
         $conv->state_data = $state;
         $conv->save();
 

@@ -55,6 +55,7 @@ class SearchProductsTool implements AiTool
 
         $tokens = $this->retriever->tokenize($query);
         $products = Product::where('business_id', $businessId)
+            ->where('is_active', true)
             ->with('variants')
             ->get();
 

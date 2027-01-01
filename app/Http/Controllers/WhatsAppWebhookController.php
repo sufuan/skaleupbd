@@ -85,32 +85,48 @@ class WhatsAppWebhookController extends Controller
             return response('Bad Request', 400);
         }
 
-        // Cross-tenant safety: verify entry WABA ID & metadata phone_number_id match THIS account.
-        $entry = (array) (($payload['entry'] ?? [])[0] ?? []);
-        $entryWabaId = trim((string) ($entry['id'] ?? ''));
-        if ($entryWabaId !== '' && $entryWabaId !== (string) $account->waba_id) {
-            AiLog::warning('whatsapp_webhook_waba_mismatch', [
-                'business_id' => $account->business_id,
-                'account_id' => $account->id,
-            ]);
+        // Cross-tenant safety: verify EVERY entry WABA ID & change phone_number_id match THIS account.
+        $entries = (array) ($payload['entry'] ?? []);
+        $firstField = 'unknown';
+        $firstValue = [];
+        foreach ($entries as $entryIdx => $rawEntry) {
+            $entry = (array) $rawEntry;
+            $entryWabaId = trim((string) ($entry['id'] ?? ''));
+            if ($entryWabaId !== '' && $entryWabaId !== (string) $account->waba_id) {
+                AiLog::warning('whatsapp_webhook_waba_mismatch', [
+                    'business_id' => $account->business_id,
+                    'account_id' => $account->id,
+                    'entry_index' => $entryIdx,
+                ]);
 
-            return response(json_encode(['ok' => true, 'ignored' => 'waba_mismatch']), 200)
-                ->header('Content-Type', 'application/json');
+                return response(json_encode(['ok' => true, 'ignored' => 'waba_mismatch']), 200)
+                    ->header('Content-Type', 'application/json');
+            }
+
+            foreach ((array) ($entry['changes'] ?? []) as $chgIdx => $rawChange) {
+                $change = (array) $rawChange;
+                if ($entryIdx === 0 && $chgIdx === 0) {
+                    $firstField = trim((string) ($change['field'] ?? 'unknown'));
+                    $firstValue = (array) ($change['value'] ?? []);
+                }
+                $value = (array) ($change['value'] ?? []);
+                $metaPhoneId = trim((string) ($value['metadata']['phone_number_id'] ?? ''));
+                if ($metaPhoneId !== '' && $metaPhoneId !== (string) $account->phone_number_id) {
+                    AiLog::warning('whatsapp_webhook_phone_id_mismatch', [
+                        'business_id' => $account->business_id,
+                        'account_id' => $account->id,
+                        'entry_index' => $entryIdx,
+                        'change_index' => $chgIdx,
+                    ]);
+
+                    return response(json_encode(['ok' => true, 'ignored' => 'phone_number_id_mismatch']), 200)
+                        ->header('Content-Type', 'application/json');
+                }
+            }
         }
 
-        $change = (array) (($entry['changes'] ?? [])[0] ?? []);
-        $field = trim((string) ($change['field'] ?? 'unknown'));
-        $value = (array) ($change['value'] ?? []);
-        $metaPhoneId = trim((string) ($value['metadata']['phone_number_id'] ?? ''));
-        if ($metaPhoneId !== '' && $metaPhoneId !== (string) $account->phone_number_id) {
-            AiLog::warning('whatsapp_webhook_phone_id_mismatch', [
-                'business_id' => $account->business_id,
-                'account_id' => $account->id,
-            ]);
-
-            return response(json_encode(['ok' => true, 'ignored' => 'phone_number_id_mismatch']), 200)
-                ->header('Content-Type', 'application/json');
-        }
+        $field = $firstField;
+        $value = $firstValue;
 
         $eventId = $this->deriveDedupeKey($field, $value, $raw, (int) $account->id);
         $recorded = $this->store->record(

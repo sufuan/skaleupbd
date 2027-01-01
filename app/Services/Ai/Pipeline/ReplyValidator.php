@@ -95,6 +95,18 @@ class ReplyValidator
             $violations[] = 'raw_tool_json_leak:'.$toolLeak;
         }
 
+        // 1d. Strict Seller Catalog Isolation: NEVER suggest or offer product categories
+        //     (e.g. পাঞ্জাবি / ওয়ালেট / ইয়ারবাড / জুতা / ঘড়ি / শাড়ি) that do NOT exist in THIS seller's active catalog!
+        if (($foreignProd = $this->detectForeignCatalogProduct($businessId, $trimmed, $customerMessages)) !== null) {
+            $violations[] = 'cross_seller_or_unlisted_product:'.$foreignProd;
+        }
+
+        // 1e. Authoritative Courier-Status Grounding: if LookupOrderStatusTool confirmed `handed_to_courier = true`,
+        //     NEVER allow the reply to lie that the parcel has not been handed to courier!
+        if ($this->contradictsCourierStatus($trimmed, $toolTraces)) {
+            $violations[] = 'contradicts_courier_status';
+        }
+
         // 2. Prompt / internal instruction leak check
         $lower = mb_strtolower($trimmed, 'UTF-8');
         foreach (self::PROMPT_LEAK_MARKERS as $marker) {
@@ -272,6 +284,12 @@ class ReplyValidator
         }
         if (collect($violations)->contains(fn ($v) => str_starts_with((string) $v, 'raw_tool_json_leak:'))) {
             $extraCritique .= ' CRITICAL: Your reply leaked raw JSON or internal tool names (call_tool, CreateOrderDraftTool, action, args). Output ONLY a valid {"action":"reply","text":"..."} JSON whose text is natural, polite Bengali prose for the customer with ZERO JSON or tool names.';
+        }
+        if (collect($violations)->contains(fn ($v) => str_starts_with((string) $v, 'cross_seller_or_unlisted_product:'))) {
+            $extraCritique .= ' CRITICAL: SELLER ISOLATION VIOLATION! You suggested or mentioned a product category that does NOT exist in THIS seller\'s catalog. Remove every unlisted product name and ONLY mention products verbatim from [LIVE TOOL OUTPUTS] for THIS shop.';
+        }
+        if (in_array('contradicts_courier_status', $violations, true)) {
+            $extraCritique .= ' CRITICAL: LookupOrderStatusTool confirmed handed_to_courier=true for this order! NEVER say "আমরা এখনো কুরিয়ারের কাছে পার্সেল হস্তান্তর করিনি". State the exact courier_name, tracking_id, and courier_status / status_summary_bn from LookupOrderStatusTool.';
         }
         if (in_array('unsolicited_order_info_request', $violations, true)) {
             $extraCritique .= ' CRITICAL: The customer ONLY asked an information question (delivery charge, delivery time, price, stock, COD, etc.) — they have NOT asked to order! REMOVE any request for full delivery address, phone number, or name ("আপনার ডেলিভারি ঠিকানা", "নাম, ঠিকানা ও ফোন নম্বর দিন", "অর্ডার কনফার্ম করতে..."). Answer ONLY their exact question concisely in 1-2 sentences.';
@@ -606,9 +624,138 @@ class ReplyValidator
             ) {
                 return true;
             }
+            // Also allow confirming status of an existing verified DB order returned by LookupOrderStatusTool!
+            if (
+                ($t['tool'] ?? '') === 'LookupOrderStatusTool'
+                && is_array($t['result'] ?? null)
+                && ! empty($t['result']['allowed'])
+                && ! empty($t['result']['orders'])
+            ) {
+                foreach ((array) $t['result']['orders'] as $ord) {
+                    if (is_array($ord) && ! empty($ord['invoice_no']) && ! in_array((string) ($ord['status'] ?? ''), ['Cancelled'], true)) {
+                        return true;
+                    }
+                }
+            }
         }
 
         return false;
+    }
+
+    /**
+     * Strict Seller Catalog Isolation Guard:
+     * Detects when a reply recommends or mentions a common retail product category
+     * (e.g. পাঞ্জাবি / ওয়ালেট / ইয়ারবাড / জুতা / ঘড়ি / শাড়ি / ব্যাগ) that does NOT exist
+     * anywhere in THIS seller's active catalog — while still allowing polite negation
+     * of a product the customer themselves asked about ("দুঃখিত, আমাদের কাছে শাড়ি নেই").
+     *
+     * @param  list<string>  $customerMessages
+     */
+    private function detectForeignCatalogProduct(int $businessId, string $replyText, array $customerMessages): ?string
+    {
+        $normReply = mb_strtolower(ToolLeakGuard::normalizeBengaliUnicode($replyText), 'UTF-8');
+        $catalogRows = Product::where('business_id', $businessId)
+            ->when(SchemaGuard::hasColumn('products', 'is_active'), fn ($q) => $q->where('is_active', true))
+            ->get(['name', 'aliases', 'short_description']);
+
+        if ($catalogRows->isEmpty()) {
+            return null;
+        }
+
+        $catalogText = mb_strtolower(ToolLeakGuard::normalizeBengaliUnicode(
+            $catalogRows->map(fn ($p) => implode(' ', array_filter([$p->name, $p->aliases, $p->short_description])))->implode(' ')
+        ), 'UTF-8');
+        $custText = mb_strtolower(ToolLeakGuard::normalizeBengaliUnicode(implode(' ', $customerMessages)), 'UTF-8');
+
+        $categoryGroups = [
+            'panjabi' => ['পাঞ্জাবি', 'পাঞ্জাবী', 'panjabi', 'punjabi'],
+            'wallet' => ['ওয়ালেট', 'মানিব্যাগ', 'wallet'],
+            'earbuds' => ['ইয়ারবাড', 'এয়ারবাড', 'হেডফোন', 'earbuds', 'airpods'],
+            'watch' => ['ঘড়ি', 'স্মার্টওয়াচ', 'watch', 'smartwatch'],
+            'shoes' => ['জুতা', 'স্যান্ডেল', 'স্নিকার্স', 'shoes', 'sneakers'],
+            'tshirt' => ['টি-শার্ট', 'টিশার্ট', 't-shirt', 'tshirt'],
+            'shirt' => ['শার্ট', 'shirt'],
+            'saree' => ['শাড়ি', 'saree', 'sari'],
+            'kurti' => ['কুর্তি', 'kurti'],
+            'bag' => ['হ্যান্ডব্যাগ', 'ক্রসবডি ব্যাগ', 'ব্যাকপ্যাক', 'handbag', 'crossbody bag'],
+            'trouser' => ['ট্রাউজার', 'প্যান্ট', 'trouser', 'jeans'],
+        ];
+
+        foreach ($categoryGroups as $groupKey => $rawTerms) {
+            $terms = array_map(fn (string $t) => mb_strtolower(ToolLeakGuard::normalizeBengaliUnicode($t), 'UTF-8'), $rawTerms);
+            // If this seller actually sells this category, it is 100% allowed!
+            $inCatalog = false;
+            foreach ($terms as $term) {
+                if (str_contains($catalogText, $term)) {
+                    $inCatalog = true;
+                    break;
+                }
+            }
+            if ($inCatalog) {
+                continue;
+            }
+
+            foreach ($terms as $term) {
+                // Word-boundary-safe check for English/Bengali terms
+                $pat = '/(?<![\p{L}\p{M}])'.preg_quote($term, '/').'/iu';
+                if (! preg_match($pat, $normReply)) {
+                    continue;
+                }
+
+                // Allow polite negation ONLY when the customer themselves asked about that term
+                // (e.g. customer: "শাড়ি আছে?" -> reply: "দুঃখিত, আমাদের কাছে শাড়ি নেই।")
+                $customerMentioned = false;
+                foreach ($terms as $ct) {
+                    if (str_contains($custText, $ct)) {
+                        $customerMentioned = true;
+                        break;
+                    }
+                }
+                $negPattern = ToolLeakGuard::normalizeBengaliUnicode(
+                    '/'.preg_quote($term, '/').'.{0,45}(?:নেই|নাই|পাওয়া\s*যায়\s*না|বিক্রি\s*করি\s*না|রাখি\s*না|কালেকশনে\s*নেই|স্টকে\s*নেই|available\s*না|not\s+available)|(?:দুঃখিত|সরি).{0,35}'.preg_quote($term, '/').'/iu'
+                );
+                $isNegatedInReply = (bool) preg_match($negPattern, $normReply);
+
+                if ($customerMentioned && $isNegatedInReply) {
+                    continue;
+                }
+
+                return $groupKey;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Detect when the reply claims the parcel has NOT been handed over to courier even though
+     * LookupOrderStatusTool confirmed `handed_to_courier = true`.
+     *
+     * @param  list<array<string, mixed>>  $toolTraces
+     */
+    private function contradictsCourierStatus(string $replyText, array $toolTraces): bool
+    {
+        $hasHandedToCourierOrder = false;
+        foreach ($toolTraces as $t) {
+            if (($t['tool'] ?? '') === 'LookupOrderStatusTool' && ! empty($t['result']['orders'])) {
+                foreach ((array) $t['result']['orders'] as $ord) {
+                    if (is_array($ord) && ! empty($ord['handed_to_courier'])) {
+                        $hasHandedToCourierOrder = true;
+                        break 2;
+                    }
+                }
+            }
+        }
+        if (! $hasHandedToCourierOrder) {
+            return false;
+        }
+
+        $norm = ToolLeakGuard::normalizeBengaliUnicode($replyText);
+        $pattern = ToolLeakGuard::normalizeBengaliUnicode(
+            '/(?:এখনো\s*)?কুরিয়ার(?:ের\s*কাছে|ে)?\s*(?:পার্সেল\s*)?(?:হস্তান্তর\s*করিনি|হস্তান্তর\s*করা\s*হয়নি|পাঠানো\s*হয়নি|দেওয়া\s*হয়নি|দেয়া\s*হয়নি|দেইনি)|\b(?:not\s+(?:yet\s+)?handed\s+(?:over\s+)?to\s+courier|haven\'?t\s+handed\s+to\s+courier)\b/iu'
+        );
+
+        return (bool) preg_match($pattern, $norm);
     }
 
     /**

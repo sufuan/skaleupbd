@@ -109,10 +109,12 @@ class ContextBuilder
         } elseif (! empty($conversation->customer_phone)) {
             $customer = Customer::where('business_id', $biz)->where('phone', $conversation->customer_phone)->first();
         }
+        $resolvedContactPhone = trim((string) ($conversation->customer_phone ?: ($customer?->phone ?: '')));
+        $resolvedContactAddress = trim((string) ($conversation->customer_address ?: ($customer?->address ?: '')));
         $sectionContact = implode("\n", array_filter([
             'Customer Name: '.($conversation->customer_name ?: ($customer?->name ?: 'Unknown')),
-            $conversation->customer_phone ? 'Phone: '.$conversation->customer_phone : null,
-            $conversation->customer_address ? 'Address: '.$conversation->customer_address : null,
+            $resolvedContactPhone !== '' ? 'Phone: '.$resolvedContactPhone : null,
+            $resolvedContactAddress !== '' ? 'Address: '.$resolvedContactAddress : null,
             $customer && $customer->is_blacklisted ? 'Risk Flag: customer_blacklisted' : null,
         ]));
 
@@ -274,10 +276,23 @@ class ContextBuilder
             'CHANNEL CAPABILITIES' => $sectionChannel,
         ];
 
-        // Enforce token budget with strict trim priority order:
-        // NEVER trim newest messages (minNewest), CONVERSATION SUMMARY, CONTEXT SOURCES, or OPEN ORDER DRAFT.
+        // Enforce token budget: trim verbose POLICIES / CHANNEL CAPABILITIES BEFORE trimming
+        // conversation history so previously given customer details in LAST 30 MESSAGES stay intact!
         $trimmedSections = [];
         $estimate = fn (array $secs): int => (int) ceil(mb_strlen($this->renderSections($secs), 'UTF-8') / 3.5);
+
+        foreach (['CHANNEL CAPABILITIES', 'POLICIES'] as $trimmable) {
+            if ($estimate($sections) <= $tokenBudget) {
+                break;
+            }
+            $overChars = (int) ceil(($estimate($sections) - $tokenBudget) * 3.5);
+            $curLen = mb_strlen($sections[$trimmable], 'UTF-8');
+            if ($curLen > 400) {
+                $targetLen = max(400, $curLen - $overChars);
+                $sections[$trimmable] = mb_substr($sections[$trimmable], 0, $targetLen, 'UTF-8')."\n...[trimmed]";
+                $trimmedSections[] = $trimmable;
+            }
+        }
 
         if ($estimate($sections) > $tokenBudget && count($messageLines) > $minNewest) {
             $kept = $messageLines;
@@ -290,7 +305,7 @@ class ContextBuilder
             }
         }
 
-        foreach (['CHANNEL CAPABILITIES', 'CONTACT PROFILE', 'POLICIES'] as $trimmable) {
+        foreach (['CONTACT PROFILE'] as $trimmable) {
             if ($estimate($sections) <= $tokenBudget) {
                 break;
             }

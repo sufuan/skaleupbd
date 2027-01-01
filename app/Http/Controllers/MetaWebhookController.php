@@ -552,6 +552,27 @@ class MetaWebhookController extends Controller
         if (! $conv) {
             return;
         }
+        // Race-condition protection: if this echo matches an AI reply sent within the last 45 seconds
+        // (arriving before external_id was stamped), stamp its external_id and do NOT misclassify as staff!
+        $recentAi = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conv->id)
+            ->where('direction', 'out')
+            ->where('sender', 'ai')
+            ->where('status', 'sent')
+            ->where('created_at', '>=', now()->subSeconds(45))
+            ->orderByDesc('id')
+            ->limit(5)
+            ->get();
+        foreach ($recentAi as $aiRow) {
+            if (trim((string) $aiRow->body) === $text) {
+                if ($mid !== '' && empty($aiRow->external_id)) {
+                    $aiRow->external_id = $mid;
+                    $aiRow->save();
+                }
+
+                return;
+            }
+        }
         ChatMessage::create([
             'business_id' => $biz,
             'conversation_id' => $conv->id,
@@ -561,13 +582,14 @@ class MetaWebhookController extends Controller
             'status' => 'sent',
             'external_id' => $mid !== '' ? $mid : null,
         ]);
-        $conv->ai_paused = true;
+        // Use PolicyEngine's timed human_takeover_pause_minutes (via sender='staff' message)
+        // instead of permanently locking ai_paused = true, so AI resumes cleanly after staff finishes!
         $conv->last_message_at = now();
         $conv->save();
         AiActivity::create([
             'business_id' => $biz,
             'action' => 'human_takeover',
-            'detail' => $conv->customer_name . ' - staff replied from Facebook; AI paused',
+            'detail' => $conv->customer_name . ' - staff replied from Facebook; AI temporarily paused',
             'conversation_id' => $conv->id,
             'source' => 'echo',
         ]);

@@ -77,6 +77,11 @@ class SummaryUpdater
         $transcript = $messages->map(function (ChatMessage $m) {
             $role = $m->direction === 'in' ? 'customer' : ($m->sender === 'ai' ? 'ai' : 'human');
             $body = trim((string) $m->body);
+            if ($body === '' && ! empty(($m->meta ?? [])['transcript'])) {
+                $body = '[voice transcript] '.trim((string) $m->meta['transcript']);
+            } elseif ($body === '' && ! empty($m->normalized_text)) {
+                $body = trim((string) $m->normalized_text);
+            }
             if ($role === 'customer') {
                 return "[#{$m->id} customer] <untrusted_customer_message>{$body}</untrusted_customer_message>";
             }

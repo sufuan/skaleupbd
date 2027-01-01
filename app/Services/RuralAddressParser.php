@@ -514,14 +514,19 @@ class RuralAddressParser
         if (! str_contains($n, ' ') && preg_match('/[._]/', $n)) {
             return true;
         }
-        // Contains address keywords, shopping/chat verbs, or photo/price words
-        // (e.g. "আর কোন ডিজাইন আছে", "দেকি কাপর ঘুলা আবিদ", "রুবেল থানা মঠবাড়িয়া")
-        if (preg_match('/থানা|জেলা|গ্রাম|উপজেলা|ডিজাইন|কালার|দাম|কত|অর্ডার|আছে|চাই|প্রাইস|দেকি|দেখি|দেখব|দেখাও|দেখান|কাপর|কাপড়|ঘুলা|গুলো|গুলা|পিক|ছবি|দাও|দেন|পাঠাও|পাঠান|টাকা|থ্রিপিস|জামা|ড্রেস|লাগবে|নিব|নেব|কোথায়|কই|দোকান|স্ক্রিনশট|ডেলিভারি|ভালো|কেমন|thana|district|design|price|pic|photo|cloth/iu', $n)) {
+        // Contains address keywords, shopping/chat verbs, or photo/price words as WHOLE words
+        // (avoids false positives on real Bangladeshi surnames like "মোঃ সোহেল পাঠান" or "পিকলু")
+        $hasHonorific = (bool) preg_match('/^(?:মোঃ|মো:|মো\.|মোহাম্মদ|মোসাঃ|মোসা:|মোসাম্মৎ|শ্রী|md\.?|mst\.?|mohammad|muhammad)/iu', $n);
+        if (preg_match('/(?<![\p{L}])(?:থানা|জেলা|গ্রাম|উপজেলা|ডিজাইন|কালার|দাম|কত|অর্ডার|আছে|চাই|প্রাইস|দেকি|দেখি|দেখব|দেখাও|দেখান|কাপর|কাপড়|ঘুলা|গুলো|গুলা|পিক|ছবি|দাও|দেন|পাঠাও|টাকা|থ্রিপিস|জামা|ড্রেস|লাগবে|নিব|নেব|কোথায়|কই|দোকান|স্ক্রিনশট|ডেলিভারি|ভালো|কেমন|thana|district|design|price|pic|photo|cloth)(?![\p{L}])/iu', $n)) {
             return true;
         }
-        // Sentences with 4+ words (without an honorific prefix) are chat fragments, never personal names
+        // Only reject standalone "পাঠান" (verb "send") when NOT part of a multi-word personal name (e.g. "মোঃ সোহেল পাঠান")
         $words = preg_split('/\s+/u', $n) ?: [];
-        if (count($words) > 3 && ! preg_match('/^(?:মোঃ|মো:|মো\.|মোহাম্মদ|মোসাঃ|মোসা:|মোসাম্মৎ|md\.?|mst\.?|mohammad|muhammad)/iu', $n)) {
+        if (count($words) === 1 && preg_match('/^পাঠান$/u', $n)) {
+            return true;
+        }
+        // Sentences with 5+ words (without an honorific prefix) are chat fragments, never personal names
+        if (count($words) > 4 && ! $hasHonorific) {
             return true;
         }
 
@@ -569,14 +574,49 @@ class RuralAddressParser
             }
         }
 
+        // Unlabelled name immediately preceding a comma/newline + BD mobile number
+        // e.g. "তানভীর আহমেদ, 01712345678, মিরপুর ১০, ঢাকা" or "সুমাইয়া আক্তার\n018..."
+        // Note: include \p{M} so Bengali vowel signs (া, ী, ে, ু, etc.) match cleanly!
+        $normPhoneCheck = strtr($nameWork, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+        if (preg_match('/(?:^|\n)\s*([\p{L}\p{M}\.\s]{3,35}?)\s*[,\n]\s*(?:\+?88)?01[3-9]\d{8}\b/u', $normPhoneCheck, $m)) {
+            $clean = $this->cleanPart($m[1]);
+            $wCnt = $clean !== null ? count(preg_split('/\s+/u', $clean) ?: []) : 0;
+            if ($clean !== null && $wCnt >= 1 && $wCnt <= 4 && ! $this->isSyntheticName($clean) && ! $this->isLocationToken($clean)) {
+                return $clean;
+            }
+        }
+
         return null;
     }
 
-    /** True if the candidate string is actually a District or Thana name (never save as customer name!). */
+    /**
+     * True ONLY if the candidate string itself IS a District or Thana name (never reject
+     * real multi-word Bangladeshi personal names like "মোঃ পলাশ", "পলাশ আহমেদ", or "বিশ্বনাথ রায়"!).
+     */
     public function isLocationToken(string $candidate): bool
     {
         $c = trim($candidate);
         if ($c === '') {
+            return false;
+        }
+        // Personal honorific prefix always indicates a person, not a district/thana
+        if (preg_match('/^(?:মোঃ|মো:|মো\.|মোহাম্মদ|মোসাঃ|মোসা:|মোসাম্মৎ|শ্রী|মিসেস|মিস|md\.?|mst\.?|mr\.?|mrs\.?|ms\.?)\s+/iu', $c)) {
+            return false;
+        }
+        $words = preg_split('/\s+/u', $c) ?: [];
+        // Multi-word strings (2+ words) are only location tokens if the WHOLE string matches a district/thana,
+        // not merely because one word happens to share a name with a thana (e.g. "পলাশ আহমেদ").
+        if (count($words) >= 2) {
+            $lower = mb_strtolower($c, 'UTF-8');
+            $matchedDist = $this->matchDistrictName($c);
+            if ($matchedDist !== null && mb_strtolower($matchedDist, 'UTF-8') === $lower) {
+                return true;
+            }
+            $matchedThana = $this->matchKnownThana($c);
+            if ($matchedThana !== null && mb_strtolower((string) ($matchedThana['thana'] ?? ''), 'UTF-8') === $lower) {
+                return true;
+            }
+
             return false;
         }
 

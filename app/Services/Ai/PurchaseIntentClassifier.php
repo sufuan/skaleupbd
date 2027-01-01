@@ -88,6 +88,25 @@ class PurchaseIntentClassifier
             ];
         }
 
+        // 3b. Complete checkout bundle alongside an active product focus:
+        //     If the customer sends BOTH a valid 11-digit BD phone number AND an address/location
+        //     (or already gave address earlier and now sends phone) while discussing a product,
+        //     treat that as valid purchase intent (bare area-only without phone stays blocked!).
+        $normDigits = strtr($text, ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+        $hasValidPhoneNow = (bool) preg_match('/(?:\+?88)?01[3-9]\d{8}\b/', $normDigits);
+        $hasAddressNowOrSaved = $this->looksLikeAddressFragment($lower)
+            || ($conversation && (trim((string) ($conversation->customer_address ?? '')) !== '' || ! empty(($state['parsed_customer'] ?? [])['full_address'])));
+        $hasProductFocus = ($conversation && ! empty($conversation->product_id))
+            || ! empty($understanding['resolved_product_id']);
+        if ($hasValidPhoneNow && $hasAddressNowOrSaved && $hasProductFocus && ! $this->looksLikePureQuestion($lower)) {
+            return [
+                'is_pure_inquiry' => false,
+                'has_valid_purchase_intent' => true,
+                'is_explicit_non_purchase' => false,
+                'reason' => 'complete_checkout_details_with_product',
+            ];
+        }
+
         // 4. Check recent customer messages in this conversation (last 15 customer messages) for prior explicit purchase intent
         if ($conversation) {
             $recentCustomerBodies = ChatMessage::where('business_id', (int) $conversation->business_id)
@@ -199,6 +218,12 @@ class PurchaseIntentClassifier
             return false;
         }
 
+        // Do NOT treat "জানতে চাচ্ছি" as non-purchase when the SAME message explicitly asks to order!
+        if (preg_match('/অর্ডার\s*(?:করব|করতে\s*চাই|দিচ্ছি|করলাম|দিব)|বুক\s*(?:করুন|করেন)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠিয়ে\s*(?:দেন|দিন)|\b(?:order\s+(?:korbo|dibo|korlam)|place\s+(?:an?\s+)?order)\b/iu', $lower)
+            && ! preg_match('/অর্ডার\s*করব\s*না|কিনব\s*না|নেব\s*না|নিব\s*না/iu', $lower)) {
+            return false;
+        }
+
         return (bool) preg_match(
             '/কিনব\s*না|নেব\s*না|নিব\s*না|অর্ডার\s*করব\s*না|পরে\s*(?:নেব|নিব|কিনব|জানাব|বলব)|শুধু\s*(?:দাম|ডেলিভারি|চার্জ|তথ্য)?\s*জানতে\s*চাই|জানতে\s*চাচ্ছি|অর্ডার\s*করতে\s*হলে\s*কী\s*কী\s*লাগবে|অর্ডার\s*করার\s*নিয়ম|\b(don\'?t\s+want\s+to\s+(?:buy|order)|not\s+buying|just\s+asking|buy\s+later|pore\s+nibo|kinbo\s+na|nibo\s+na|shudhu\s+jante|how\s+to\s+order|order\s+korte\s+ki\s+ki\s+lagbe)\b/iu',
             $lower
@@ -212,12 +237,12 @@ class PurchaseIntentClassifier
         }
         // Exclude pure total-price questions ("দুই সেটের দাম কত?" / "ডেলিভারি চার্জসহ কত?")
         if (preg_match('/(?:দাম\s*কত|কত\s*টাকা|কত\s*পড়বে|কত\s*হবে|চার্জ\s*কত|how\s+much|what\s+is\s+the\s+(?:price|total))\s*\??$/iu', $lower)
-            && ! preg_match('/অর্ডার|পাঠিয়ে|পাঠান|নিব|নেব|নিতে\s*চাই|কনফার্ম|order|confirm|send\s+me|deliver\s+to/iu', $lower)) {
+            && ! preg_match('/অর্ডার|পাঠিয়ে|পাঠিয়ে|পাঠান|নিব|নিবো|নেব|নেবো|নিতে\s*চাই|বুক\s*কর|কনফার্ম|order|confirm|send\s+me|deliver\s+to/iu', $lower)) {
             return false;
         }
 
         return (bool) preg_match(
-            '/অর্ডার\s*(?:করব|করতে\s*চাই|করতে\s*চাচ্ছি|দিতে\s*চাই|দিতে\s*চাচ্ছি|করে\s*দেন|করে\s*দিন|দেন|দিন|দিব|দিবো|নিব|কনফার্ম)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠাইয়া\s*(?:দেন|দিন)|পাঠান|পাঠাবেন|আমি\s*.{0,30}(?:নিব|নেব|নিতে\s*চাই|নিতে\s*চাচ্ছি)|(?:এক|দুই|তিন|চার|পাঁচ|ছয়|ছয়|সাত|আট|নয়|নয়|দশ|\d+|[১-৯]+)\s*(?:টা|টি|পিস|পিছ|প্লিজ|সেট|কম্বো|প্যাকেট|জোড়া|জোড়া)\s*(?:দেন|দিন|নিব|নেব|নিতে\s*চাই|নিতে\s*চাচ্ছি|নিতাম|লাগবে|পাঠিয়ে|পাঠিয়ে|পাঠান)|কনফার্ম\s*(?:করেন|করুন|করে\s*দেন)|\b(i\s+want\s+to\s+order|place\s+(?:an?\s+)?order|order\s+(?:korbo|korte\s+chai|dite\s+chai|kore\s+den|confirm|now)|confirm\s+(?:the\s+)?order|pathiye\s+den|pathan|ekta\s+nibo|duita\s+nibo|nibo|nite\s+chai|send\s+me)\b/iu',
+            '/অর্ডার\s*(?:করব|করবো|করলাম|দিচ্ছি|করতে\s*চাই|করতে\s*চাচ্ছি|দিতে\s*চাই|দিতে\s*চাচ্ছি|করে\s*দেন|করে\s*দিন|দেন|দিন|দিব|দিবো|নিব|নিবো|কনফার্ম)|বুক\s*(?:করুন|করেন|করে\s*দেন|করে\s*দিন)|ডেলিভারি\s*(?:দিন|দেন)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠাইয়া\s*(?:দেন|দিন)|পাঠান|পাঠাবেন|আমি\s*.{0,30}(?:নিব|নিবো|নেব|নেবো|নিতে\s*চাই|নিতে\s*চাচ্ছি)|(?:এক|দুই|তিন|চার|পাঁচ|ছয়|ছয়|সাত|আট|নয়|নয়|দশ|\d+|[১-৯]+)\s*(?:টা|টি|পিস|পিছ|প্লিজ|সেট|কম্বো|প্যাকেট|জোড়া|জোড়া)\s*(?:দেন|দিন|নিব|নিবো|নেব|নেবো|নিতে\s*চাই|নিতে\s*চাচ্ছি|নিতাম|লাগবে|পাঠিয়ে|পাঠিয়ে|পাঠান)|কনফার্ম\s*(?:করেন|করুন|করে\s*দেন|করে\s*দিন)|(?:^|\s)(?:নিব|নিবো|নেব|নেবো)[!।.,\s]*$|\b(i\s+want\s+to\s+order|place\s+(?:an?\s+)?order|order\s+(?:korbo|korlam|dibo|korte\s+chai|dite\s+chai|kore\s+den|confirm|now)|confirm\s+(?:the\s+)?order|book\s+(?:koren|korun|now)|pathiye\s+den|pathan|ekta\s+nibo|duita\s+nibo|nibo|nebo|nite\s+chai|send\s+me)\b/iu',
             $lower
         );
     }
@@ -237,11 +262,16 @@ class PurchaseIntentClassifier
         }
         // Short address/area reply without any purchase verb (e.g. "মিরপুর ১০, ঢাকা" or "ঢাকা, উত্তরা")
         if (mb_strlen($lower, 'UTF-8') <= 120
-            && preg_match('/ঢাকা|মিরপুর|উত্তরা|ধানমন্ডি|গুলশান|বনানী|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|গাজীপুর|নারায়ণগঞ্জ|কুমিল্লা|থানা|জেলা|গ্রাম|পোস্ট|রোড|বাসা|\b(dhaka|mirpur|uttara|dhanmondi|chittagong|sylhet|rajshahi|khulna|gazipur|road|house)\b/iu', $lower)
+            && $this->looksLikeAddressFragment($lower)
             && ! $this->hasExplicitPurchasePhrase($lower)) {
             return true;
         }
 
         return false;
+    }
+
+    private function looksLikeAddressFragment(string $lower): bool
+    {
+        return (bool) preg_match('/ঢাকা|মিরপুর|উত্তরা|ধানমন্ডি|গুলশান|বনানী|বাড্ডা|রামপুরা|খিলগাঁও|যাত্রাবাড়ী|যাত্রাবাড়ী|বসুন্ধরা|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|ময়মনসিংহ|ময়মনসিংহ|গাজীপুর|নারায়ণগঞ্জ|নারায়ণগঞ্জ|কুমিল্লা|নোয়াখালী|নোয়াখালী|থানা|জেলা|গ্রাম|পোস্ট|রোড|বাসা|বাড়ি|বাড়ি|উপজেলা|বাজার|\b(dhaka|mirpur|uttara|dhanmondi|gulshan|banani|badda|rampura|chittagong|sylhet|rajshahi|khulna|gazipur|road|house|village|thana|district)\b/iu', $lower);
     }
 }
