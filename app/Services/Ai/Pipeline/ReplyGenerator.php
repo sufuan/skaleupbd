@@ -3,6 +3,7 @@
 namespace App\Services\Ai\Pipeline;
 
 use App\Models\Conversation;
+use App\Services\Ai\AiLog;
 use App\Services\Ai\Contracts\LLMClient;
 use App\Services\Ai\DTO\LLMRequest;
 use App\Services\Ai\PromptLoader;
@@ -66,6 +67,8 @@ class ReplyGenerator
 
         $toolTraces = $initialToolTraces;
         $toolCallsMade = 0;
+        $lastRejectSig = null;
+        $consecutiveRejectCount = 0;
         $totalIn = 0;
         $totalOut = 0;
         $totalUsd = 0.0;
@@ -148,10 +151,41 @@ class ReplyGenerator
                 ];
             }
 
-            $json = is_array($res->json) ? $res->json : null;
+            $json = is_array($res->json) ? $res->json : ToolLeakGuard::extractJsonPayload((string) $res->text);
+
+            // If the LLM accidentally placed a tool-call JSON inside `text`, unwrap it so the tool executes instead of leaking.
+            if ($json !== null && ($json['action'] ?? '') !== 'call_tool' && isset($json['text']) && is_string($json['text'])) {
+                $nested = ToolLeakGuard::extractJsonPayload($json['text']);
+                if ($nested !== null && ($nested['action'] ?? '') === 'call_tool' && ! empty($nested['tool'])) {
+                    $json = $nested;
+                }
+            }
 
             // Tool-call branch (strictly bounded to MAX_TOOL_CALLS = 5 and whitelist-only)
-            if ($json !== null && ($json['action'] ?? '') === 'call_tool' && $toolCallsMade < self::MAX_TOOL_CALLS) {
+            if ($json !== null && ($json['action'] ?? '') === 'call_tool') {
+                if ($toolCallsMade >= self::MAX_TOOL_CALLS) {
+                    // NEVER fall through to final reply branch with raw tool-call JSON!
+                    AiLog::warning('reply_generator_tool_limit_blocked_json', [
+                        'business_id' => $biz,
+                        'conversation_id' => $conversation->id,
+                        'tool' => (string) ($json['tool'] ?? ''),
+                        'tool_calls_made' => $toolCallsMade,
+                    ]);
+
+                    return $this->safeRecoverOrFail(
+                        $conversation,
+                        $toolTraces,
+                        $promptVersion->id,
+                        $modelUsed,
+                        $totalIn,
+                        $totalOut,
+                        $totalUsd,
+                        $totalBdt,
+                        $totalLatency,
+                        'max_tool_calls_exceeded',
+                    );
+                }
+
                 $toolName = trim((string) ($json['tool'] ?? ''));
                 $args = is_array($json['args'] ?? null) ? $json['args'] : [];
                 // Always bind conversation_id for conversation-aware tools
@@ -312,14 +346,115 @@ class ReplyGenerator
                 $toolTraces[] = $trace;
                 $toolCallsMade++;
 
+                // Break repetitive identical-tool rejection loops (e.g. CreateOrderDraftTool:no_purchase_intent x2)
+                $resStatus = is_array($trace['result'] ?? null) ? (string) ($trace['result']['status'] ?? '') : (string) ($trace['error'] ?? '');
+                if (in_array($resStatus, ['no_purchase_intent', 'error', 'tool_not_whitelisted'], true) || ! ($trace['ok'] ?? true)) {
+                    $sig = $toolName.':'.$resStatus;
+                    if ($sig === $lastRejectSig) {
+                        $consecutiveRejectCount++;
+                        if ($consecutiveRejectCount >= 2) {
+                            AiLog::warning('reply_generator_repeated_tool_rejection', [
+                                'business_id' => $biz,
+                                'conversation_id' => $conversation->id,
+                                'tool' => $toolName,
+                                'status' => $resStatus,
+                            ]);
+
+                            return $this->safeRecoverOrFail(
+                                $conversation,
+                                $toolTraces,
+                                $promptVersion->id,
+                                $modelUsed,
+                                $totalIn,
+                                $totalOut,
+                                $totalUsd,
+                                $totalBdt,
+                                $totalLatency,
+                                'repeated_tool_rejection:'.$resStatus,
+                            );
+                        }
+                    } else {
+                        $lastRejectSig = $sig;
+                        $consecutiveRejectCount = 1;
+                    }
+                } else {
+                    $lastRejectSig = null;
+                    $consecutiveRejectCount = 0;
+                }
+
                 continue;
             }
 
-            // Final reply branch
-            $text = $json !== null
-                ? trim((string) ($json['text'] ?? $res->text))
-                : trim($res->text);
+            // Final reply branch — STRICTLY NEVER fall back to raw $res->text when JSON has no text or looks like tool JSON!
+            if ($json !== null) {
+                $text = trim((string) ($json['text'] ?? ''));
+                if ($text === '') {
+                    AiLog::warning('reply_generator_missing_text_in_json', [
+                        'business_id' => $biz,
+                        'conversation_id' => $conversation->id,
+                        'action' => (string) ($json['action'] ?? ''),
+                    ]);
+
+                    return $this->safeRecoverOrFail(
+                        $conversation,
+                        $toolTraces,
+                        $promptVersion->id,
+                        $modelUsed,
+                        $totalIn,
+                        $totalOut,
+                        $totalUsd,
+                        $totalBdt,
+                        $totalLatency,
+                        'missing_reply_text_in_json',
+                    );
+                }
+            } else {
+                $rawText = trim((string) $res->text);
+                if (($rawLeak = ToolLeakGuard::detect($rawText)) !== null) {
+                    AiLog::warning('reply_generator_raw_json_blocked', [
+                        'business_id' => $biz,
+                        'conversation_id' => $conversation->id,
+                        'reason' => $rawLeak,
+                    ]);
+
+                    return $this->safeRecoverOrFail(
+                        $conversation,
+                        $toolTraces,
+                        $promptVersion->id,
+                        $modelUsed,
+                        $totalIn,
+                        $totalOut,
+                        $totalUsd,
+                        $totalBdt,
+                        $totalLatency,
+                        'raw_tool_json_blocked:'.$rawLeak,
+                    );
+                }
+                $text = $rawText;
+            }
             $text = $this->stripMarkdownArtifacts($text);
+
+            // Final check on extracted text: NEVER allow tool names / JSON keys / raw JSON objects to escape ReplyGenerator.
+            if (($textLeak = ToolLeakGuard::detect($text)) !== null) {
+                AiLog::warning('reply_generator_tool_leak_in_text_blocked', [
+                    'business_id' => $biz,
+                    'conversation_id' => $conversation->id,
+                    'reason' => $textLeak,
+                ]);
+
+                return $this->safeRecoverOrFail(
+                    $conversation,
+                    $toolTraces,
+                    $promptVersion->id,
+                    $modelUsed,
+                    $totalIn,
+                    $totalOut,
+                    $totalUsd,
+                    $totalBdt,
+                    $totalLatency,
+                    'tool_leak_in_reply_text:'.$textLeak,
+                );
+            }
 
             // Step 1.1 (OB325 deterministic breakdown): whenever LookupOrderStatusTool returned
             // order rows with items AND the customer asked for an itemized breakdown or challenged
@@ -530,5 +665,64 @@ class ReplyGenerator
         $text = str_replace(['**', '__', '###', '##'], '', $text);
 
         return trim((string) preg_replace("/\n{3,}/", "\n\n", $text));
+    }
+
+    /**
+     * When the LLM leaks raw tool JSON, omits `text`, or hits MAX_TOOL_CALLS:
+     *  - If a real order was already created (`order_created`) or a verified draft summary
+     *    (`awaiting_confirmation`) exists in `$toolTraces`, return a deterministic Bengali reply
+     *    built strictly from server tool outputs (NEVER raw JSON, NEVER fake confirmation).
+     *  - Otherwise return `ok: false` with empty text so the orchestrator routes safely to
+     *    the deterministic FallbackResponder + Handoff ladder.
+     *
+     * @param  list<array<string, mixed>>  $toolTraces
+     * @return array<string, mixed>
+     */
+    private function safeRecoverOrFail(
+        Conversation $conversation,
+        array $toolTraces,
+        int $promptVersionId,
+        string $modelUsed,
+        int $totalIn,
+        int $totalOut,
+        float $totalUsd,
+        float $totalBdt,
+        int $totalLatency,
+        string $errorCode,
+    ): array {
+        $safe = ToolLeakGuard::safeFallbackReply($conversation, $toolTraces);
+        if (! $safe['needs_handoff'] && $safe['text'] !== '') {
+            return [
+                'ok' => true,
+                'text' => $safe['text'],
+                'quick_replies' => [],
+                'used_negotiation_offer' => null,
+                'tool_traces' => $toolTraces,
+                'prompt_version_id' => $promptVersionId,
+                'model' => $modelUsed,
+                'input_tokens' => $totalIn,
+                'output_tokens' => $totalOut,
+                'cost_usd' => round($totalUsd, 6),
+                'cost_bdt' => round($totalBdt, 4),
+                'latency_ms' => $totalLatency,
+                'error' => null,
+            ];
+        }
+
+        return [
+            'ok' => false,
+            'text' => '',
+            'quick_replies' => [],
+            'used_negotiation_offer' => null,
+            'tool_traces' => $toolTraces,
+            'prompt_version_id' => $promptVersionId,
+            'model' => $modelUsed,
+            'input_tokens' => $totalIn,
+            'output_tokens' => $totalOut,
+            'cost_usd' => round($totalUsd, 6),
+            'cost_bdt' => round($totalBdt, 4),
+            'latency_ms' => $totalLatency,
+            'error' => $errorCode,
+        ];
     }
 }

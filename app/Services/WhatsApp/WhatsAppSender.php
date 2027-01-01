@@ -64,6 +64,17 @@ class WhatsAppSender
         // Step 9 kill switches: force_legacy_all and ai_panic stop AI sends on WhatsApp within one request.
         $isAiSend = ($message->sender === 'ai' || $message->sender === null);
         if ($isAiSend) {
+            if (($leak = \App\Services\Ai\Pipeline\ToolLeakGuard::detect((string) $message->body)) !== null) {
+                AiLog::error('transport_tool_leak_blocked', [
+                    'transport' => 'WhatsAppSender',
+                    'business_id' => $biz,
+                    'conversation_id' => $conversation->id,
+                    'message_id' => $message->id,
+                    'reason' => $leak,
+                ]);
+
+                return [false, 'blocked_tool_leak:'.$leak];
+            }
             if ($this->sellerSettings->isForceLegacyAll()) {
                 return [false, 'blocked_by_force_legacy_all'];
             }

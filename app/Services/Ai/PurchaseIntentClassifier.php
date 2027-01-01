@@ -88,14 +88,14 @@ class PurchaseIntentClassifier
             ];
         }
 
-        // 4. Check recent customer messages in this conversation (last 6 customer messages) for prior explicit purchase intent
+        // 4. Check recent customer messages in this conversation (last 15 customer messages) for prior explicit purchase intent
         if ($conversation) {
             $recentCustomerBodies = ChatMessage::where('business_id', (int) $conversation->business_id)
                 ->where('conversation_id', (int) $conversation->id)
                 ->where('direction', 'in')
                 ->where('sender', 'customer')
                 ->orderByDesc('id')
-                ->limit(6)
+                ->limit(15)
                 ->get(['body', 'meta']);
 
             foreach ($recentCustomerBodies as $m) {
@@ -217,7 +217,7 @@ class PurchaseIntentClassifier
         }
 
         return (bool) preg_match(
-            '/অর্ডার\s*(?:করব|করতে\s*চাই|করতে\s*চাচ্ছি|দিতে\s*চাই|দিতে\s*চাচ্ছি|করে\s*দেন|করে\s*দিন|দেন|দিন|দিব|দিবো|নিব|কনফার্ম)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠাইয়া\s*(?:দেন|দিন)|পাঠান|পাঠাবেন|আমি\s*.{0,30}(?:নিব|নেব|নিতে\s*চাই|নিতে\s*চাচ্ছি)|(?:এক|দুই|তিন|চার|পাঁচ|ছয়|ছয়|সাত|আট|নয়|নয়|দশ|\d+|[১-৯]+)\s*(?:টা|টি|পিস|পিছ|প্লিজ|সেট|কম্বো|প্যাকেট|জোড়া|জোড়া)\s*(?:দেন|দিন|নিব|নেব|লাগবে|পাঠিয়ে|পাঠান)|কনফার্ম\s*(?:করেন|করুন|করে\s*দেন)|\b(i\s+want\s+to\s+order|place\s+(?:an?\s+)?order|order\s+(?:korbo|korte\s+chai|dite\s+chai|kore\s+den|confirm|now)|confirm\s+(?:the\s+)?order|pathiye\s+den|pathan|ekta\s+nibo|duita\s+nibo|nibo|nite\s+chai|send\s+me)\b/iu',
+            '/অর্ডার\s*(?:করব|করতে\s*চাই|করতে\s*চাচ্ছি|দিতে\s*চাই|দিতে\s*চাচ্ছি|করে\s*দেন|করে\s*দিন|দেন|দিন|দিব|দিবো|নিব|কনফার্ম)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠাইয়া\s*(?:দেন|দিন)|পাঠান|পাঠাবেন|আমি\s*.{0,30}(?:নিব|নেব|নিতে\s*চাই|নিতে\s*চাচ্ছি)|(?:এক|দুই|তিন|চার|পাঁচ|ছয়|ছয়|সাত|আট|নয়|নয়|দশ|\d+|[১-৯]+)\s*(?:টা|টি|পিস|পিছ|প্লিজ|সেট|কম্বো|প্যাকেট|জোড়া|জোড়া)\s*(?:দেন|দিন|নিব|নেব|নিতে\s*চাই|নিতে\s*চাচ্ছি|নিতাম|লাগবে|পাঠিয়ে|পাঠিয়ে|পাঠান)|কনফার্ম\s*(?:করেন|করুন|করে\s*দেন)|\b(i\s+want\s+to\s+order|place\s+(?:an?\s+)?order|order\s+(?:korbo|korte\s+chai|dite\s+chai|kore\s+den|confirm|now)|confirm\s+(?:the\s+)?order|pathiye\s+den|pathan|ekta\s+nibo|duita\s+nibo|nibo|nite\s+chai|send\s+me)\b/iu',
             $lower
         );
     }

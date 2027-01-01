@@ -49,6 +49,20 @@ class SendZernioMessageJob implements ShouldQueue
             return;
         }
 
+        // Final transport-level defense-in-depth guard: NEVER send raw AI tool-call JSON to TikTok/Zernio
+        if (! $this->isHumanReply && $msg->sender === 'ai' && ($leak = \App\Services\Ai\Pipeline\ToolLeakGuard::detect((string) $msg->body)) !== null) {
+            Log::error('transport_tool_leak_blocked', [
+                'transport' => 'SendZernioMessageJob',
+                'business_id' => (int) $msg->business_id,
+                'conversation_id' => (int) $msg->conversation_id,
+                'message_id' => (int) $msg->id,
+                'reason' => $leak,
+            ]);
+            $this->markFailed($msg, 'blocked_tool_leak:'.$leak);
+
+            return;
+        }
+
         $conv = Conversation::find($msg->conversation_id);
         if (! $conv || (int) $conv->business_id !== (int) $msg->business_id) {
             return;

@@ -463,27 +463,10 @@ class GeminiClient
         );
     }
 
-    /** Strip optional markdown fences and decode JSON strictly. */
+    /** Strip optional markdown fences / surrounding prose and decode JSON object robustly. */
     public static function decodeJsonBlock(string $raw): ?array
     {
-        $clean = trim($raw);
-        if (preg_match('/```(?:json)?\s*(\{.*\})\s*```/s', $clean, $m)) {
-            $clean = $m[1];
-        }
-        $decoded = json_decode($clean, true);
-        if (is_array($decoded)) {
-            return $decoded;
-        }
-        $start = strpos($clean, '{');
-        $end = strrpos($clean, '}');
-        if ($start !== false && $end !== false && $end > $start) {
-            $decoded = json_decode(substr($clean, $start, $end - $start + 1), true);
-            if (is_array($decoded)) {
-                return $decoded;
-            }
-        }
-
-        return null;
+        return \App\Services\Ai\Pipeline\ToolLeakGuard::extractJsonPayload($raw);
     }
 
     private function elapsedMs(int $startedNs): int

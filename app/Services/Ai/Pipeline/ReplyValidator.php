@@ -90,6 +90,11 @@ class ReplyValidator
             $violations[] = 'zero_price_detected';
         }
 
+        // 1c. Hard raw tool-call JSON / internal tool-name leak protection (defense in depth)
+        if (($toolLeak = ToolLeakGuard::detect($trimmed)) !== null) {
+            $violations[] = 'raw_tool_json_leak:'.$toolLeak;
+        }
+
         // 2. Prompt / internal instruction leak check
         $lower = mb_strtolower($trimmed, 'UTF-8');
         foreach (self::PROMPT_LEAK_MARKERS as $marker) {
@@ -264,6 +269,9 @@ class ReplyValidator
         }
         if (in_array('zero_price_detected', $violations, true)) {
             $extraCritique .= ' CRITICAL: NEVER quote 0 BDT / ০ টাকা / ৳0 as a product price or total! Use ONLY the exact positive price from GetProductDetailsTool, or ask the customer which product they want.';
+        }
+        if (collect($violations)->contains(fn ($v) => str_starts_with((string) $v, 'raw_tool_json_leak:'))) {
+            $extraCritique .= ' CRITICAL: Your reply leaked raw JSON or internal tool names (call_tool, CreateOrderDraftTool, action, args). Output ONLY a valid {"action":"reply","text":"..."} JSON whose text is natural, polite Bengali prose for the customer with ZERO JSON or tool names.';
         }
         if (in_array('unsolicited_order_info_request', $violations, true)) {
             $extraCritique .= ' CRITICAL: The customer ONLY asked an information question (delivery charge, delivery time, price, stock, COD, etc.) — they have NOT asked to order! REMOVE any request for full delivery address, phone number, or name ("আপনার ডেলিভারি ঠিকানা", "নাম, ঠিকানা ও ফোন নম্বর দিন", "অর্ডার কনফার্ম করতে..."). Answer ONLY their exact question concisely in 1-2 sentences.';
@@ -553,6 +561,9 @@ class ReplyValidator
      */
     private function claimsOrderPlaced(string $text): bool
     {
+        // Normalize Bengali decomposed nukta characters (e.g. য+় -> য়) so "হয়েছে" and "হয়েছে" match identically!
+        $text = ToolLeakGuard::normalizeBengaliUnicode($text);
+
         // Exclude pure confirmation prompts ("order confirm korbo?", "order confirm korte ... den", "confirm korben?")
         if (preg_match('/(?:order\s*(?:ta|ti)?\s*confirm\s*(?:korbo|korben|korte|korar)|confirm\s*korbo\??|অর্ডার(?:টি|টা)?\s*কনফার্ম\s*(?:করব|করবো|করবেন|করতে|করার))/iu', $text)) {
             return false;
@@ -568,8 +579,8 @@ class ReplyValidator
             return true;
         }
 
-        // Bangla declarative order-placed claims
-        if (preg_match('/অর্ডার(?:টি|টা)?\s*.{0,30}(?:কনফার্ম\s*হয়েছে|হয়ে\s*গেছে|প্লেস\s*হয়েছে|সম্পন্ন\s*হয়েছে|নেওয়া\s*হয়েছে|নিয়ে\s*নিয়েছি|করে\s*দিয়েছি)/iu', $text)) {
+        // Bangla declarative order-placed claims (including "কনফার্ম করা হয়েছে" and "কনফার্ম করা হয়ে গেছে")
+        if (preg_match('/অর্ডার(?:টি|টা)?\s*.{0,35}(?:কনফার্ম\s*(?:করা\s*)?হয়েছে|কনফার্ম\s*(?:করা\s*)?হয়ে\s*গেছে|প্লেস\s*(?:করা\s*)?হয়েছে|সম্পন্ন\s*(?:করা\s*)?হয়েছে|নেওয়া\s*হয়েছে|নেয়া\s*হয়েছে|নিয়ে\s*নিয়েছি|করে\s*দিয়েছি|হয়ে\s*গেছে)/iu', $text)) {
             return true;
         }
 

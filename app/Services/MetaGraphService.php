@@ -208,6 +208,18 @@ class MetaGraphService
         if ($msg->direction !== 'out' || $msg->status !== 'sent') {
             return [true, null];
         }
+        // Final transport-level defense-in-depth guard: NEVER transmit raw AI tool-call JSON to Meta/Zernio
+        if ($msg->sender === 'ai' && ($leak = \App\Services\Ai\Pipeline\ToolLeakGuard::detect((string) $msg->body)) !== null) {
+            Log::error('transport_tool_leak_blocked', [
+                'transport' => 'MetaGraphService::dispatch',
+                'business_id' => (int) $msg->business_id,
+                'conversation_id' => (int) $msg->conversation_id,
+                'message_id' => (int) $msg->id,
+                'reason' => $leak,
+            ]);
+
+            return [false, 'blocked_tool_leak:'.$leak];
+        }
         $conv = $msg->conversation ?? Conversation::find($msg->conversation_id);
         if (! $conv || ! $conv->external_id) {
             return [true, null]; // not a live channel conversation
@@ -375,6 +387,18 @@ class MetaGraphService
     {
         if ($msg->direction !== 'out' || $msg->status !== 'sent') {
             return [true, null];
+        }
+        // Final transport-level defense-in-depth guard: NEVER transmit raw AI tool-call JSON via quick replies
+        if ($msg->sender === 'ai' && ($leak = \App\Services\Ai\Pipeline\ToolLeakGuard::detect((string) $msg->body)) !== null) {
+            Log::error('transport_tool_leak_blocked', [
+                'transport' => 'MetaGraphService::dispatchQuickReplies',
+                'business_id' => (int) $msg->business_id,
+                'conversation_id' => (int) $msg->conversation_id,
+                'message_id' => (int) $msg->id,
+                'reason' => $leak,
+            ]);
+
+            return [false, 'blocked_tool_leak:'.$leak];
         }
         $conv = $msg->conversation ?? Conversation::find($msg->conversation_id);
         if (! $conv || ! $conv->external_id) {

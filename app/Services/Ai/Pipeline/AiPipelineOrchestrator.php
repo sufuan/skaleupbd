@@ -709,24 +709,48 @@ class AiPipelineOrchestrator
             }
         }
 
-        // Final Pre-Send Safety Validation Gate (Step 7): even enforced Brain Rules / Saved Q&A / Fallbacks
-        // cannot bypass zero-price or blank-reply protection before delivery!
+        // Final Pre-Send Safety Validation Gate (Step 7 + Tool Leak Defense-in-Depth):
+        // even enforced Brain Rules / Saved Q&A / Fallbacks cannot bypass zero-price,
+        // blank-reply, or raw tool-JSON leak protection before delivery!
         if ($postPolicy['action'] !== 'silence' && ! $holdingThrottled) {
             $candidateText = trim((string) ($draftText ?? ''));
             $finalValidator = $this->replyValidator ?? app(ReplyValidator::class);
-            if ($candidateText === '' || $finalValidator->containsZeroPrice($candidateText)) {
-                $blockReason = $candidateText === '' ? 'blank_reply_blocked' : 'zero_price_detected';
+            $toolLeakReason = $candidateText !== '' ? ToolLeakGuard::detect($candidateText) : null;
+            if ($candidateText === '' || $finalValidator->containsZeroPrice($candidateText) || $toolLeakReason !== null) {
+                $blockReason = $toolLeakReason !== null
+                    ? 'raw_tool_json_leak:'.$toolLeakReason
+                    : ($candidateText === '' ? 'blank_reply_blocked' : 'zero_price_detected');
+                if ($toolLeakReason !== null) {
+                    AiLog::error('orchestrator_tool_leak_blocked', [
+                        'business_id' => $biz,
+                        'conversation_id' => $conv->id,
+                        'channel' => $channel,
+                        'reason' => $toolLeakReason,
+                    ]);
+                }
                 $validatorTrace['passed'] = false;
                 $validatorTrace['violations'] = array_values(array_unique(array_merge((array) ($validatorTrace['violations'] ?? []), [$blockReason])));
                 $validatorTrace['final_safety_blocked'] = $blockReason;
-                $existingOpen = $handoffs->findOpen($biz, $conv->id);
-                $hold = $fallback->level4Holding($conv, $customerLang, $blockReason, $existingOpen);
-                $draftText = $hold['text'];
-                $holdingThrottled = $hold['throttled'];
-                $fallbackLevel = 4;
-                $fallbackReason = 'validator_fail';
-                $isHandoffReply = true;
-                $openHandoffForRun = $handoffs->openOrTouch($conv, $blockReason, 'high', null, "Final Safety Validator blocked reply ({$blockReason})");
+                if ($toolLeakReason !== null) {
+                    $safeRec = ToolLeakGuard::safeFallbackReply($conv, $toolTraces);
+                    $draftText = $safeRec['text'];
+                    $holdingThrottled = false;
+                    $fallbackLevel = 4;
+                    $fallbackReason = 'tool_leak_blocked';
+                    $isHandoffReply = $safeRec['needs_handoff'];
+                    if ($safeRec['needs_handoff']) {
+                        $openHandoffForRun = $handoffs->openOrTouch($conv, 'tool_leak_blocked', 'high', null, "মানুষের সাহায্য দরকার — Final Safety Gate blocked tool/JSON leak ({$toolLeakReason})");
+                    }
+                } else {
+                    $existingOpen = $handoffs->findOpen($biz, $conv->id);
+                    $hold = $fallback->level4Holding($conv, $customerLang, $blockReason, $existingOpen);
+                    $draftText = $hold['text'];
+                    $holdingThrottled = $hold['throttled'];
+                    $fallbackLevel = 4;
+                    $fallbackReason = 'validator_fail';
+                    $isHandoffReply = true;
+                    $openHandoffForRun = $handoffs->openOrTouch($conv, $blockReason, 'high', null, "Final Safety Validator blocked reply ({$blockReason})");
+                }
             }
         }
 

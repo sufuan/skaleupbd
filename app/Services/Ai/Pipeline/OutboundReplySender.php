@@ -10,6 +10,7 @@ use App\Services\Ai\SchemaGuard;
 use App\Services\InboxQueryService;
 use App\Services\MetaGraphService;
 use App\Services\Zernio\WindowGuard;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Phase 4 Part B7 — Unified outbound sender for the AI-first pipeline.
@@ -76,6 +77,37 @@ class OutboundReplySender
                 'error' => 'zero_price_reply_blocked',
                 'window_blocked' => false,
             ];
+        }
+
+        // Last-line defense-in-depth guard (ALL channels: Messenger, TikTok, WhatsApp, Instagram):
+        // NEVER send raw tool-call JSON, internal tool names, or JSON schema keys to any customer.
+        // Block the raw text, log clearly (zero PII), open human handoff, and send a safe Bangla fallback instead.
+        if (($toolLeak = ToolLeakGuard::detect($trimmed)) !== null) {
+            Log::error('outbound_tool_leak_blocked', [
+                'business_id' => $biz,
+                'conversation_id' => $conversation->id,
+                'channel' => (string) ($conversation->channel ?: 'facebook'),
+                'reason' => $toolLeak,
+            ]);
+            AiLog::error('outbound_tool_leak_blocked', [
+                'business_id' => $biz,
+                'conversation_id' => $conversation->id,
+                'channel' => (string) ($conversation->channel ?: 'facebook'),
+                'reason' => $toolLeak,
+            ]);
+            $this->handoffs->openOrTouch(
+                $conversation,
+                'tool_leak_blocked',
+                'high',
+                null,
+                "মানুষের সাহায্য দরকার — Blocked outbound raw tool/JSON leak ({$toolLeak})."
+            );
+            $safeRec = ToolLeakGuard::safeFallbackReply($conversation);
+            $trimmed = $safeRec['text'];
+            $isHandoffReply = true;
+            $fallbackLevel = 4;
+            $quickReplies = [];
+            $meta['tool_leak_blocked'] = $toolLeak;
         }
 
         // 0. Fresh DB guard right before send/draft (protects against queued jobs
