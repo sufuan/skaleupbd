@@ -104,6 +104,10 @@ class AiToolLeakGuardTest extends TestCase
             'intents' => ['place_order'],
             'language' => 'bn',
             'normalized_text' => '৩ পিস কম্বো অর্ডার করব',
+            'product_refs' => ['৩ পিস কম্বো'],
+            'resolved_product_id' => $this->combo->id,
+            'sentiment' => 'calm',
+            'is_follow_up_to_previous' => false,
             'entities' => [
                 'product_query' => '৩ পিস কম্বো',
                 'quantity' => 1,
@@ -132,7 +136,7 @@ class AiToolLeakGuardTest extends TestCase
 
             public function generateJson(LLMRequest $request): LLMResponse
             {
-                if ($request->taskType === 'understanding') {
+                if (! str_contains($request->prompt, '[LIVE TOOL OUTPUTS]')) {
                     return new LLMResponse(
                         ok: true,
                         provider: 'gemini',
@@ -163,23 +167,26 @@ class AiToolLeakGuardTest extends TestCase
                 );
             }
 
-            public function embed(string $text, ?int $businessId = null): EmbeddingResponse
+            public function embedText(string $text, ?int $businessId = null): EmbeddingResponse
             {
                 return new EmbeddingResponse(ok: true, model: 'text-embedding-004', vector: [], latencyMs: 5);
             }
 
-            public function transcribeVoice(string $audioBase64, string $mimeType, ?int $businessId = null, ?int $conversationId = null): LLMResponse
+            public function transcribeAudio(LLMRequest $request, string $mimeType, string $base64Data): LLMResponse
             {
                 return LLMResponse::failure('gemini', 'gemini-2.5-flash', 'unused', 1);
             }
 
-            public function describeImage(string $imageBase64, string $mimeType, string $prompt, ?int $businessId = null, ?int $conversationId = null): LLMResponse
+            public function describeImage(LLMRequest $request, string $mimeType, string $base64Data): LLMResponse
             {
                 return LLMResponse::failure('gemini', 'gemini-2.5-flash', 'unused', 1);
             }
         };
 
         $this->app->instance(LLMClient::class, $fake);
+        $this->app->forgetInstance(\App\Services\Ai\Pipeline\UnderstandingService::class);
+        $this->app->forgetInstance(ReplyGenerator::class);
+        $this->app->forgetInstance(AiPipelineOrchestrator::class);
     }
 
     /** Test 1: Raw tool JSON (unparseable or missing `text` field) NEVER reaches customer; customer gets safe Bangla reply. */
