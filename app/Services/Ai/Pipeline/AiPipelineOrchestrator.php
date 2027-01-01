@@ -1193,37 +1193,90 @@ class AiPipelineOrchestrator
         }
 
         if ($primaryProductId !== null && $needsProduct) {
-            $qtyForPricing = is_numeric($entities['quantity'] ?? null) ? max(1.0, (float) $entities['quantity']) : 1.0;
-            $qtyRes = null;
+            $proposedEntityQty = is_numeric($entities['quantity'] ?? null) ? max(1, (int) round((float) $entities['quantity'])) : 1;
+            $qtyForPricing = (float) $proposedEntityQty;
             $prodForQty = \App\Models\Product::where('business_id', $biz)->find($primaryProductId);
-            if ($prodForQty && $turnText !== '') {
-                $qtyRes = app(\App\Services\Ai\QuantityResolverService::class)->resolve($turnText, $prodForQty);
-                $qStatus = (string) ($qtyRes['status'] ?? 'none');
-                if ($qStatus === 'resolved' && ! empty($qtyRes['order_qty'])) {
-                    $qtyForPricing = (float) $qtyRes['order_qty'];
-                } elseif (in_array($qStatus, ['not_divisible', 'ambiguous_unit', 'ambiguous_pack_config', 'below_min', 'exceeds_stock'], true)) {
-                    // Surface deterministic pack/combo clarification directly into tool traces so LLM NEVER invents partial prices!
-                    $qtyForPricing = 1.0;
+            if ($prodForQty) {
+                $qtySvc = app(\App\Services\Ai\QuantityResolverService::class);
+                $existingDraftQty = null;
+                $draftForQty = is_array(($conv->state_data ?? [])['ai_order_draft'] ?? null) ? $conv->state_data['ai_order_draft'] : [];
+                foreach ((array) ($draftForQty['items'] ?? []) as $di) {
+                    if ((int) ($di['product_id'] ?? 0) === $primaryProductId && ! empty($di['quantity'])) {
+                        $existingDraftQty = (int) $di['quantity'];
+                        break;
+                    }
                 }
-                if ($qStatus !== 'none') {
+
+                if ($prodForQty->effectiveUnitsPerPack() > 1.0 && in_array($prodForQty->effectiveSaleType(), ['pack', 'combo', 'set'], true)) {
+                    // Multi-unit combo/pack product: NEVER trust raw LLM entities['quantity'] (e.g. 3 on a 3-piece combo)!
+                    // Always resolve deterministically from the customer's ACTUAL raw messages.
+                    $convQty = $qtySvc->resolveOrderQuantityForConversation(
+                        product: $prodForQty,
+                        proposedQty: $proposedEntityQty,
+                        conversation: $conv,
+                        existingDraftQty: $existingDraftQty,
+                        rawCurrentTurnText: $turnText,
+                    );
+                    if ($convQty['status'] === 'resolved' && ! empty($convQty['order_qty'])) {
+                        $qtyForPricing = (float) $convQty['order_qty'];
+                    } else {
+                        $qtyForPricing = 1.0;
+                    }
+
+                    $resPayload = is_array($convQty['resolver_result'] ?? null) ? $convQty['resolver_result'] : null;
+                    $traceStatus = $convQty['status'] === 'clarification_needed'
+                        ? (string) ($convQty['reason'] ?? 'clarification_needed')
+                        : 'resolved';
+                    $unitPriceResolved = $prodForQty->effectiveUnitPriceForQty($qtyForPricing);
                     $traces[] = [
                         'tool' => 'QuantityResolverService',
-                        'ok' => $qStatus === 'resolved',
+                        'ok' => $convQty['status'] === 'resolved',
                         'args' => ['product_id' => $primaryProductId, 'text' => mb_substr($turnText, 0, 120, 'UTF-8')],
                         'result' => [
-                            'status' => $qStatus,
-                            'product_quantity' => $qtyRes['order_qty'] ?? null,
-                            'requested_pieces' => $qtyRes['requested_pieces'] ?? null,
-                            'units_per_pack' => (float) ($prodForQty->units_per_pack ?: 1),
-                            'sale_type' => (string) ($prodForQty->sale_type ?: 'single'),
-                            'unit_price' => $qtyRes['unit_price'] ?? null,
-                            'subtotal' => $qtyRes['subtotal'] ?? null,
-                            'message_bn' => $qtyRes['message_bn'] ?? null,
-                            'meta' => $qtyRes['meta'] ?? [],
+                            'status' => $traceStatus,
+                            'source' => $convQty['source'],
+                            'product_quantity' => $convQty['order_qty'],
+                            'requested_pieces' => $resPayload['requested_pieces'] ?? ($convQty['order_qty'] ? round($convQty['order_qty'] * $prodForQty->effectiveUnitsPerPack(), 2) : null),
+                            'units_per_pack' => $prodForQty->effectiveUnitsPerPack(),
+                            'sale_type' => $prodForQty->effectiveSaleType(),
+                            'unit_price' => $unitPriceResolved,
+                            'subtotal' => $convQty['order_qty'] ? round($unitPriceResolved * $convQty['order_qty'], 2) : null,
+                            'message_bn' => $convQty['message_bn'] ?? null,
+                            'corrected_from_llm_qty' => $convQty['corrected_from'],
+                            'meta' => $convQty['meta'] ?? [],
                         ],
                         'error' => null,
                         'duration_ms' => 1,
                     ];
+                } elseif ($turnText !== '') {
+                    // Single-item / weight / length / volume product: standard single-turn resolution
+                    $qtyRes = $qtySvc->resolve($turnText, $prodForQty);
+                    $qStatus = (string) ($qtyRes['status'] ?? 'none');
+                    if ($qStatus === 'resolved' && ! empty($qtyRes['order_qty'])) {
+                        $qtyForPricing = (float) $qtyRes['order_qty'];
+                    } elseif (in_array($qStatus, ['not_divisible', 'ambiguous_unit', 'ambiguous_pack_config', 'below_min', 'exceeds_stock'], true)) {
+                        $qtyForPricing = 1.0;
+                    }
+                    if ($qStatus !== 'none') {
+                        $traces[] = [
+                            'tool' => 'QuantityResolverService',
+                            'ok' => $qStatus === 'resolved',
+                            'args' => ['product_id' => $primaryProductId, 'text' => mb_substr($turnText, 0, 120, 'UTF-8')],
+                            'result' => [
+                                'status' => $qStatus,
+                                'product_quantity' => $qtyRes['order_qty'] ?? null,
+                                'requested_pieces' => $qtyRes['requested_pieces'] ?? null,
+                                'units_per_pack' => $prodForQty->effectiveUnitsPerPack(),
+                                'sale_type' => $prodForQty->effectiveSaleType(),
+                                'unit_price' => $qtyRes['unit_price'] ?? null,
+                                'subtotal' => $qtyRes['subtotal'] ?? null,
+                                'message_bn' => $qtyRes['message_bn'] ?? null,
+                                'meta' => $qtyRes['meta'] ?? [],
+                            ],
+                            'error' => null,
+                            'duration_ms' => 1,
+                        ];
+                    }
                 }
             }
             $areaForPricing = (string) ($entities['area'] ?? $entities['address'] ?? $conv->customer_address ?? '');

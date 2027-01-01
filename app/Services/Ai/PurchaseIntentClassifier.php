@@ -193,6 +193,12 @@ class PurchaseIntentClassifier
 
     public function isExplicitNonPurchase(string $lower): bool
     {
+        // Conditional quality/completeness/date constraints are NOT purchase refusals!
+        // e.g. "3 প্লিজ লাগবে আমার কম হলে কিন্তু আমি নেব না", "আগে আনলে নিতে পারব না", "ভালো না হলে নেব না"
+        if (preg_match('/(?:কম\s*হলে|ভালো\s*না\s*হলে|খারাপ\s*হলে|পছন্দ\s*না\s*হলে|না\s*মিললে|আগে\s*আনলে|দেরি\s*হলে).{0,25}(?:নেব\s*না|নিব\s*না|নিতে\s*পারব\s*না)/iu', $lower)) {
+            return false;
+        }
+
         return (bool) preg_match(
             '/কিনব\s*না|নেব\s*না|নিব\s*না|অর্ডার\s*করব\s*না|পরে\s*(?:নেব|নিব|কিনব|জানাব|বলব)|শুধু\s*(?:দাম|ডেলিভারি|চার্জ|তথ্য)?\s*জানতে\s*চাই|জানতে\s*চাচ্ছি|অর্ডার\s*করতে\s*হলে\s*কী\s*কী\s*লাগবে|অর্ডার\s*করার\s*নিয়ম|\b(don\'?t\s+want\s+to\s+(?:buy|order)|not\s+buying|just\s+asking|buy\s+later|pore\s+nibo|kinbo\s+na|nibo\s+na|shudhu\s+jante|how\s+to\s+order|order\s+korte\s+ki\s+ki\s+lagbe)\b/iu',
             $lower
@@ -211,7 +217,7 @@ class PurchaseIntentClassifier
         }
 
         return (bool) preg_match(
-            '/অর্ডার\s*(?:করব|করতে\s*চাই|করে\s*দেন|করে\s*দিন|দেন|দিন|দিব|নিব|কনফার্ম)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠান|পাঠাবেন|আমি\s*.{0,25}(?:নিব|নেব|নিতে\s*চাই)|(?:এক|দুই|তিন|চার|পাঁচ|ছয়|সাত|আট|নয়|দশ|\d+|[১-৯]+)\s*(?:টা|টি|পিস|সেট|কম্বো|প্যাকেট|জোড়া)\s*(?:দেন|দিন|নিব|নেব|লাগবে|পাঠিয়ে|পাঠান)|কনফার্ম\s*(?:করেন|করুন|করে\s*দেন)|\b(i\s+want\s+to\s+order|place\s+(?:an?\s+)?order|order\s+(?:korbo|korte\s+chai|kore\s+den|confirm|now)|confirm\s+(?:the\s+)?order|pathiye\s+den|pathan|ekta\s+nibo|duita\s+nibo|nibo|nite\s+chai|send\s+me)\b/iu',
+            '/অর্ডার\s*(?:করব|করতে\s*চাই|করতে\s*চাচ্ছি|দিতে\s*চাই|দিতে\s*চাচ্ছি|করে\s*দেন|করে\s*দিন|দেন|দিন|দিব|দিবো|নিব|কনফার্ম)|পাঠিয়ে\s*(?:দেন|দিন)|পাঠাইয়া\s*(?:দেন|দিন)|পাঠান|পাঠাবেন|আমি\s*.{0,30}(?:নিব|নেব|নিতে\s*চাই|নিতে\s*চাচ্ছি)|(?:এক|দুই|তিন|চার|পাঁচ|ছয়|ছয়|সাত|আট|নয়|নয়|দশ|\d+|[১-৯]+)\s*(?:টা|টি|পিস|পিছ|প্লিজ|সেট|কম্বো|প্যাকেট|জোড়া|জোড়া)\s*(?:দেন|দিন|নিব|নেব|লাগবে|পাঠিয়ে|পাঠান)|কনফার্ম\s*(?:করেন|করুন|করে\s*দেন)|\b(i\s+want\s+to\s+order|place\s+(?:an?\s+)?order|order\s+(?:korbo|korte\s+chai|dite\s+chai|kore\s+den|confirm|now)|confirm\s+(?:the\s+)?order|pathiye\s+den|pathan|ekta\s+nibo|duita\s+nibo|nibo|nite\s+chai|send\s+me)\b/iu',
             $lower
         );
     }

@@ -427,8 +427,9 @@ class QuantityResolverService
             return ['value' => $n, 'unit_kind' => 'set', 'multiplier' => 1.0];
         }
 
-        // E. Weight (kg / gram)
-        if (preg_match('/(?<![\p{L}\d])(\d+(?:\.\d+)?|আধা|দেড়|দেড়|আড়াই|আড়াই|এক|দুই|তিন|চার|পাঁচ|হাফ|half|one|two|three|four|five)\s*(কেজি|kg|গ্রাম|gm|gram|g)(?![\p{L}\d])/iu', $low, $m)) {
+        // E. Weight (kg / gram) — ONLY when product is actually weight-sold (prevents voice-typing typos like "এক কেজি ১২০০ টাকা" on a clothing combo from triggering fake 1-piece not_divisible!)
+        if ($product->effectiveSaleType() === 'weight'
+            && preg_match('/(?<![\p{L}\d])(\d+(?:\.\d+)?|আধা|দেড়|দেড়|আড়াই|আড়াই|এক|দুই|তিন|চার|পাঁচ|হাফ|half|one|two|three|four|five)\s*(কেজি|kg|গ্রাম|gm|gram|g)(?![\p{L}\d])/iu', $low, $m)) {
             $n = is_numeric($m[1]) ? (float) $m[1] : (self::NUMBER_WORDS[$m[1]] ?? 0.0);
             $u = mb_strtolower($m[2], 'UTF-8');
             $kind = in_array($u, ['কেজি', 'kg'], true) ? 'weight_kg' : 'weight_g';
@@ -437,7 +438,8 @@ class QuantityResolverService
         }
 
         // F. Length (goj / yard / meter) or Volume (liter / ml)
-        if (preg_match('/(?<![\p{L}\d])(\d+(?:\.\d+)?|আধা|দেড়|দেড়|আড়াই|আড়াই|এক|দুই|তিন|চার|পাঁচ|ছয়|ছয়|half|one|two|three|four|five)\s*(গজ|goj|yard|yards|মিটার|meter|লিটার|liter|litre|ltr|মিলি|ml)(?![\p{L}\d])/iu', $low, $m)) {
+        if (in_array($product->effectiveSaleType(), ['length', 'volume'], true)
+            && preg_match('/(?<![\p{L}\d])(\d+(?:\.\d+)?|আধা|দেড়|দেড়|আড়াই|আড়াই|এক|দুই|তিন|চার|পাঁচ|ছয়|ছয়|half|one|two|three|four|five)\s*(গজ|goj|yard|yards|মিটার|meter|লিটার|liter|litre|ltr|মিলি|ml)(?![\p{L}\d])/iu', $low, $m)) {
             $n = is_numeric($m[1]) ? (float) $m[1] : (self::NUMBER_WORDS[$m[1]] ?? 0.0);
             $u = mb_strtolower($m[2], 'UTF-8');
             $kind = preg_match('/লিটার|liter|litre|ltr|মিলি|ml/iu', $u) ? 'volume' : 'length';
@@ -445,9 +447,9 @@ class QuantityResolverService
             return ['value' => $n, 'unit_kind' => $kind, 'multiplier' => 1.0];
         }
 
-        // G0. Explicit garment / piece words ("৬টা জামা", "৯টা ড্রেস", "৬ পিস", "6 garments", "9 pcs") -> ALWAYS physical piece count!
+        // G0. Explicit garment / piece words ("৬টা জামা", "৯টা ড্রেস", "৬ পিস", "3 প্লিজ লাগবে" voice-STT typo for পিস, "6 garments", "9 pcs") -> ALWAYS physical piece count!
         $wordAlts = implode('|', array_map(fn ($w) => preg_quote($w, '/'), array_keys(self::NUMBER_WORDS)));
-        if (preg_match("/(?<![\p{L}\d\-_])(\d+(?:\.\d+)?|{$wordAlts})\s*(?:টাই|টা|টি|ta|ti)?\s*(?:পিস|জামা|ড্রেস|কাপড়|কাপড়|পোশাক|শাড়ি|শাড়ি|পাঞ্জাবি|কুর্তি|pis|pcs?|pieces?|dress(?:es)?|garments?|items?)(?![\p{L}\d])/iu", $low, $m)) {
+        if (preg_match("/(?<![\p{L}\d\-_])(\d+(?:\.\d+)?|{$wordAlts})\s*(?:টাই|টা|টি|ta|ti)?\s*(?:পিস|পিছ|পিচ|প্লিজ|জামা|ড্রেস|কাপড়|কাপড়|পোশাক|শাড়ি|শাড়ি|পাঞ্জাবি|কুর্তি|কালার|কালারের|রঙের|রং|pice|pis|pcs?|pieces?|dress(?:es)?|garments?|items?|colors?)(?![\p{L}\d])/iu", $low, $m)) {
             $rawTok = mb_strtolower($m[1], 'UTF-8');
             $n = is_numeric($rawTok) ? (float) $rawTok : (self::NUMBER_WORDS[$rawTok] ?? 0.0);
 
@@ -475,6 +477,165 @@ class QuantityResolverService
         }
 
         return null;
+    }
+
+    /**
+     * Authoritative, multi-seller generic order-quantity sanitizer for ANY conversation & product.
+     *
+     * Used by AiPipelineOrchestrator, ReplyGenerator, CreateOrderDraftTool, and UpdateOrderDetailsTool
+     * so ALL FOUR layers agree 100% on the exact catalog product quantity (never trusting LLM guesses
+     * or LLM-rewritten normalized_text when a product has confirmed `units_per_pack > 1`!).
+     *
+     * Rules:
+     *  - Single-item products (`effectiveUnitsPerPack() <= 1`): NEVER divided; keeps single-item semantics.
+     *  - Multi-unit combo/pack/set products (`effectiveUnitsPerPack() > 1`):
+     *      1. Resolves against the customer's ACTUAL raw latest inbound message (text or voice transcript).
+     *      2. If current turn is `not_divisible` / `ambiguous_unit` / `ambiguous_pack_config`, blocks
+     *         order creation and returns `clarification_needed` with exact Bengali guidance.
+     *      3. If current turn has no quantity (e.g. customer sent name/address/phone or "confirm koren"),
+     *         scans up to the last 8 raw customer inbound messages (newest first) for an explicit quantity.
+     *      4. If NO customer message ever requested multiple sets/combos, NEVER allows the LLM to
+     *         hallucinate `qty = units_per_pack` (e.g. 3 on a 3-piece combo, 5 on a 5-piece combo) from
+     *         the product title — deterministically enforces `order_qty = 1` (or verified draft qty).
+     *
+     * @return array{
+     *     status: string,
+     *     order_qty: ?int,
+     *     source: string,
+     *     reason: ?string,
+     *     message_bn: ?string,
+     *     corrected_from: ?int,
+     *     resolver_result: ?array<string, mixed>,
+     *     meta: array<string, mixed>
+     * }
+     */
+    public function resolveOrderQuantityForConversation(
+        Product $product,
+        int $proposedQty,
+        \App\Models\Conversation $conversation,
+        ?int $existingDraftQty = null,
+        ?string $rawCurrentTurnText = null,
+    ): array {
+        $safeProposed = max(1, $proposedQty);
+        $saleType = $product->effectiveSaleType();
+        $unitsPerPack = $product->effectiveUnitsPerPack();
+
+        // Single-item / non-combo products: NEVER apply combo division!
+        if ($unitsPerPack <= 1.0 || ! in_array($saleType, ['pack', 'combo', 'set'], true)) {
+            return [
+                'status' => 'resolved',
+                'order_qty' => $safeProposed,
+                'source' => 'single_item',
+                'reason' => null,
+                'message_bn' => null,
+                'corrected_from' => null,
+                'resolver_result' => null,
+                'meta' => ['units_per_pack' => $unitsPerPack, 'sale_type' => $saleType],
+            ];
+        }
+
+        // Collect recent ACTUAL raw customer inbound messages (never AI/staff replies, never LLM normalized_text)
+        $rawMessages = [];
+        if ($rawCurrentTurnText !== null && trim($rawCurrentTurnText) !== '') {
+            $rawMessages[] = trim($rawCurrentTurnText);
+        }
+        $dbMsgs = \App\Models\ChatMessage::where('business_id', (int) $conversation->business_id)
+            ->where('conversation_id', (int) $conversation->id)
+            ->where('direction', 'in')
+            ->where('sender', 'customer')
+            ->orderByDesc('id')
+            ->limit(8)
+            ->get(['body', 'meta']);
+
+        foreach ($dbMsgs as $m) {
+            $txt = trim((string) ($m->body ?? ''));
+            if ($txt === '' && ! empty(($m->meta ?? [])['transcript'])) {
+                $txt = trim((string) $m->meta['transcript']);
+            }
+            if ($txt !== '' && ! in_array($txt, $rawMessages, true)) {
+                $rawMessages[] = $txt;
+            }
+        }
+
+        // 1. Evaluate the latest customer turn first
+        if ($rawMessages !== []) {
+            $latestRes = $this->resolve($rawMessages[0], $product, $existingDraftQty !== null ? (float) $existingDraftQty : null);
+            $latestStatus = (string) ($latestRes['status'] ?? 'none');
+            if ($latestStatus === 'resolved' && ! empty($latestRes['order_qty'])) {
+                $resolvedQty = max(1, (int) round((float) $latestRes['order_qty']));
+
+                return [
+                    'status' => 'resolved',
+                    'order_qty' => $resolvedQty,
+                    'source' => 'current_turn_resolved',
+                    'reason' => null,
+                    'message_bn' => null,
+                    'corrected_from' => $resolvedQty !== $safeProposed ? $safeProposed : null,
+                    'resolver_result' => $latestRes,
+                    'meta' => array_merge($latestRes['meta'] ?? [], ['raw_matched_text' => mb_substr($rawMessages[0], 0, 120, 'UTF-8')]),
+                ];
+            }
+            if (in_array($latestStatus, ['not_divisible', 'ambiguous_unit', 'ambiguous_pack_config', 'below_min', 'exceeds_stock', 'too_large'], true)) {
+                return [
+                    'status' => 'clarification_needed',
+                    'order_qty' => null,
+                    'source' => 'current_turn_guard',
+                    'reason' => $latestStatus,
+                    'message_bn' => $latestRes['message_bn'] ?? null,
+                    'corrected_from' => null,
+                    'resolver_result' => $latestRes,
+                    'meta' => $latestRes['meta'] ?? [],
+                ];
+            }
+        }
+
+        // 2. Current turn had no explicit quantity (e.g. name/address/phone/confirmation or "মোট কয় টাকা?"):
+        //    Scan prior raw customer messages (newest first) for an explicit quantity!
+        for ($i = 1, $n = count($rawMessages); $i < $n; $i++) {
+            $histRes = $this->resolve($rawMessages[$i], $product);
+            if (($histRes['status'] ?? '') === 'resolved' && ! empty($histRes['order_qty'])) {
+                $resolvedQty = max(1, (int) round((float) $histRes['order_qty']));
+
+                return [
+                    'status' => 'resolved',
+                    'order_qty' => $resolvedQty,
+                    'source' => 'history_resolved',
+                    'reason' => null,
+                    'message_bn' => null,
+                    'corrected_from' => $resolvedQty !== $safeProposed ? $safeProposed : null,
+                    'resolver_result' => $histRes,
+                    'meta' => array_merge($histRes['meta'] ?? [], ['raw_matched_text' => mb_substr($rawMessages[$i], 0, 120, 'UTF-8')]),
+                ];
+            }
+        }
+
+        // 3. No customer message in the recent history specified a quantity:
+        //    Preserve a verified existing draft quantity (if not equal to unrequested units_per_pack),
+        //    otherwise NEVER allow LLM to hallucinate `qty > 1` (e.g. 3 on a 3-piece combo) from title!
+        $packInt = (int) round($unitsPerPack);
+        if ($existingDraftQty !== null && $existingDraftQty >= 1 && $existingDraftQty !== $packInt) {
+            return [
+                'status' => 'resolved',
+                'order_qty' => $existingDraftQty,
+                'source' => 'existing_draft_preserved',
+                'reason' => null,
+                'message_bn' => null,
+                'corrected_from' => $existingDraftQty !== $safeProposed ? $safeProposed : null,
+                'resolver_result' => null,
+                'meta' => ['units_per_pack' => $unitsPerPack, 'sale_type' => $saleType],
+            ];
+        }
+
+        return [
+            'status' => 'resolved',
+            'order_qty' => 1,
+            'source' => 'combo_default_one_guard',
+            'reason' => $safeProposed > 1 ? 'prevented_unrequested_combo_qty_multiplication' : null,
+            'message_bn' => null,
+            'corrected_from' => $safeProposed > 1 ? $safeProposed : null,
+            'resolver_result' => null,
+            'meta' => ['units_per_pack' => $unitsPerPack, 'sale_type' => $saleType, 'llm_proposed_qty' => $safeProposed],
+        ];
     }
 
     private function fmtNum(float $n): string

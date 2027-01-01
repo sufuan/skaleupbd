@@ -239,10 +239,17 @@ class CreateOrderDraftTool implements AiTool
             );
         }
 
-        // Step 1 & 2 & 3: Verify EVERY item's tenant ownership, variant, and live stock availability.
+        // Step 1 & 2 & 3: Verify EVERY item's tenant ownership, deterministic combo/pack quantity, variant, and live stock availability.
         $resolvedLines = [];
         $missingVariantFor = null;
         $missingVariantProduct = null;
+        $qtyResolver = app(\App\Services\Ai\QuantityResolverService::class);
+        $draftQtyByPid = [];
+        foreach ((array) ($draft['items'] ?? []) as $di) {
+            if (is_array($di) && ! empty($di['product_id']) && ! empty($di['quantity'])) {
+                $draftQtyByPid[(int) $di['product_id']] = (int) $di['quantity'];
+            }
+        }
 
         foreach ($cartItems as $idx => $entry) {
             $pid = (int) ($entry['product_id'] ?? 0);
@@ -260,6 +267,33 @@ class CreateOrderDraftTool implements AiTool
 
             $variantName = trim((string) ($entry['variant'] ?? ''));
             $qty = max(1, (int) ($entry['quantity'] ?? 1));
+
+            // Section 25 Authoritative Server-Side Combo/Pack Quantity Validation:
+            // NEVER trust LLM-supplied quantity on multi-unit combos/packs (prevents 3-piece combo -> qty=3 -> 3600 BDT!).
+            // Works dynamically for ANY seller & ANY confirmed units_per_pack (2, 3, 5, 6, etc.).
+            if ($product->effectiveUnitsPerPack() > 1.0 && in_array($product->effectiveSaleType(), ['pack', 'combo', 'set'], true)) {
+                $sanitized = $qtyResolver->resolveOrderQuantityForConversation(
+                    product: $product,
+                    proposedQty: $qty,
+                    conversation: $conv,
+                    existingDraftQty: $draftQtyByPid[$pid] ?? null,
+                    rawCurrentTurnText: $latestInboundText !== '' ? $latestInboundText : null,
+                );
+                if ($sanitized['status'] === 'clarification_needed') {
+                    return [
+                        'status' => 'quantity_clarification_needed',
+                        'product_id' => (int) $product->id,
+                        'product_name' => (string) $product->name,
+                        'reason' => $sanitized['reason'],
+                        'message_bn' => $sanitized['message_bn'],
+                        'meta' => $sanitized['meta'] ?? [],
+                    ];
+                }
+                if ($sanitized['status'] === 'resolved' && ! empty($sanitized['order_qty'])) {
+                    $qty = max(1, (int) $sanitized['order_qty']);
+                }
+            }
+
             $matchedVariant = null;
 
             if ($product->variants->isNotEmpty()) {
@@ -272,23 +306,23 @@ class CreateOrderDraftTool implements AiTool
                 }
             }
 
-            // Live stock availability check (NEVER take an out-of-stock order!)
+            // Live stock availability check (NEVER take an out-of-stock order! Respects stock_unit_mode.)
             if ($matchedVariant || $product->variants->isEmpty()) {
                 $available = $matchedVariant
                     ? $matchedVariant->available()
-                    : max(0, $product->available());
+                    : max(0, $product->availableOrderUnits());
 
                 if ((bool) $product->manage_stock && $available < $qty) {
                     $alternatives = Product::where('business_id', $businessId)
                         ->where('id', '!=', $product->id)
-                        ->get(['id', 'name', 'price', 'offer_price', 'offer_starts_at', 'offer_ends_at', 'stock_qty', 'reserved_qty', 'manage_stock'])
-                        ->filter(fn (Product $p) => ! $p->manage_stock || $p->available() > 0)
+                        ->get(['id', 'name', 'price', 'offer_price', 'offer_starts_at', 'offer_ends_at', 'stock_qty', 'reserved_qty', 'manage_stock', 'units_per_pack', 'stock_unit_mode'])
+                        ->filter(fn (Product $p) => ! $p->manage_stock || $p->availableOrderUnits() > 0)
                         ->take(3)
                         ->map(fn (Product $p) => [
                             'id' => (int) $p->id,
                             'name' => (string) $p->name,
                             'effective_price' => $p->effectivePrice(),
-                            'available_stock' => max(0, $p->available()),
+                            'available_stock' => max(0, $p->availableOrderUnits()),
                         ])
                         ->values()
                         ->all();
@@ -304,7 +338,8 @@ class CreateOrderDraftTool implements AiTool
                 }
             }
 
-            $regularUnit = $matchedVariant ? $matchedVariant->effectivePrice() : $product->effectivePrice();
+            // Authoritative structured selling price including seller-configured volume_discounts tiers
+            $regularUnit = $matchedVariant ? $matchedVariant->effectivePrice() : $product->effectiveUnitPriceForQty((float) $qty);
             $lineDiscount = 0.0;
             if ($conv->neg_offer !== null && (int) $conv->product_id === (int) $product->id && (float) $conv->neg_offer < $regularUnit) {
                 $lineDiscount = round(($regularUnit - (float) $conv->neg_offer) * $qty, 2);

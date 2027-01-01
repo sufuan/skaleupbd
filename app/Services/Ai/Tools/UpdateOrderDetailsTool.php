@@ -213,6 +213,37 @@ class UpdateOrderDetailsTool implements AiTool
             ? $this->deliveryChargeFor($businessId, $newAddress)
             : $oldDelivery;
 
+        // Section 25 Authoritative Server-Side Combo/Pack Quantity Validation on Order Update:
+        // Prevents color-list messages ("গোলাপি, মেরুন, বেগুনি এই তিনটা") or piece counts ("৩ পিস")
+        // from multiplying a 3-piece combo order from qty=1 (1200 BDT) into qty=3 (3600 BDT)!
+        if ($newQty !== null) {
+            $firstOrderItem = $order->items->first();
+            $itemProd = ($firstOrderItem && $firstOrderItem->product_id)
+                ? \App\Models\Product::where('business_id', $businessId)->find((int) $firstOrderItem->product_id)
+                : null;
+            if ($itemProd && $itemProd->effectiveUnitsPerPack() > 1.0 && in_array($itemProd->effectiveSaleType(), ['pack', 'combo', 'set'], true)) {
+                $sanitized = app(\App\Services\Ai\QuantityResolverService::class)->resolveOrderQuantityForConversation(
+                    product: $itemProd,
+                    proposedQty: $newQty,
+                    conversation: $conv,
+                    existingDraftQty: (int) ($firstOrderItem->qty ?? 1),
+                );
+                if ($sanitized['status'] === 'clarification_needed') {
+                    return [
+                        'status' => 'quantity_clarification_needed',
+                        'order_id' => (int) $order->id,
+                        'invoice_no' => (string) $order->invoice_no,
+                        'reason' => $sanitized['reason'],
+                        'message_bn' => $sanitized['message_bn'],
+                        'meta' => $sanitized['meta'] ?? [],
+                    ];
+                }
+                if ($sanitized['status'] === 'resolved' && ! empty($sanitized['order_qty'])) {
+                    $newQty = max(1, (int) $sanitized['order_qty']);
+                }
+            }
+        }
+
         try {
             if ($newQty !== null || $newVariant !== '') {
                 $updated = $this->orders->updateOrder($order, array_filter([

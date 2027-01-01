@@ -173,16 +173,21 @@ class ReplyGenerator
                     if (! isset($args['quantity']) && ! isset($args['qty']) && isset($entities['quantity']) && is_numeric($entities['quantity']) && (int) $entities['quantity'] >= 1) {
                         $args['quantity'] = (int) $entities['quantity'];
                     }
-                    // Section 25: Normalize garment count -> product/combo quantity deterministically on UpdateOrderDetailsTool!
+                    // Section 25: Normalize garment count -> product/combo quantity deterministically on UpdateOrderDetailsTool
+                    // using the customer's ACTUAL raw inbound text (NEVER LLM-rewritten normalized_text which can hallucinate "কম্বো প্যাক"!).
                     if (isset($args['quantity']) || isset($args['qty'])) {
-                        $uText = (string) ($understanding['normalized_text'] ?? '');
                         $uPid = (int) ($understanding['resolved_product_id'] ?? $conversation->product_id ?? 0);
-                        if ($uPid > 0 && $uText !== '') {
+                        $uProposed = max(1, (int) ($args['quantity'] ?? $args['qty'] ?? 1));
+                        if ($uPid > 0) {
                             $uProd = \App\Models\Product::where('business_id', $biz)->find($uPid);
-                            if ($uProd && (float) ($uProd->units_per_pack ?: 1) > 1.0) {
-                                $qCheck = app(\App\Services\Ai\QuantityResolverService::class)->resolve($uText, $uProd);
+                            if ($uProd && $uProd->effectiveUnitsPerPack() > 1.0 && in_array($uProd->effectiveSaleType(), ['pack', 'combo', 'set'], true)) {
+                                $qCheck = app(\App\Services\Ai\QuantityResolverService::class)->resolveOrderQuantityForConversation(
+                                    product: $uProd,
+                                    proposedQty: $uProposed,
+                                    conversation: $conversation,
+                                );
                                 if (($qCheck['status'] ?? '') === 'resolved' && ! empty($qCheck['order_qty'])) {
-                                    $args['quantity'] = (int) round((float) $qCheck['order_qty']);
+                                    $args['quantity'] = (int) $qCheck['order_qty'];
                                     unset($args['qty']);
                                 }
                             }
@@ -204,62 +209,61 @@ class ReplyGenerator
                         $args['product_id'] = (int) $understanding['resolved_product_id'];
                     }
                     // Section 25: Deterministic Combo/Pack Quantity Guard — prevent LLM from passing garment count
-                    // (e.g. 3 or 6 garments on a 3-piece combo) as product quantity (1 or 2 sets)!
-                    $cText = (string) ($understanding['normalized_text'] ?? '');
-                    if ($cText !== '') {
-                        $qtySvc = app(\App\Services\Ai\QuantityResolverService::class);
-                        if (! empty($args['items']) && is_array($args['items']) && count($args['items']) === 1) {
-                            $itemPid = (int) ($args['items'][0]['product_id'] ?? 0);
-                            $cProd = $itemPid > 0 ? \App\Models\Product::where('business_id', $biz)->find($itemPid) : null;
-                            if ($cProd && (float) ($cProd->units_per_pack ?: 1) > 1.0) {
-                                $qCheck = $qtySvc->resolve($cText, $cProd);
-                                if (($qCheck['status'] ?? '') === 'resolved' && ! empty($qCheck['order_qty'])) {
-                                    $args['items'][0]['quantity'] = (int) round((float) $qCheck['order_qty']);
-                                } elseif (in_array($qCheck['status'] ?? '', ['not_divisible', 'ambiguous_unit'], true)) {
-                                    $toolTraces[] = [
-                                        'tool' => 'CreateOrderDraftTool',
-                                        'ok' => true,
-                                        'args' => $args,
-                                        'result' => [
-                                            'status' => 'quantity_clarification_needed',
-                                            'reason' => $qCheck['status'],
-                                            'message_bn' => $qCheck['message_bn'],
-                                            'meta' => $qCheck['meta'] ?? [],
-                                        ],
-                                        'error' => null,
-                                        'duration_ms' => 1,
-                                    ];
-                                    $toolCallsMade++;
-
+                    // or product-title number (e.g. 3 or 6 garments on a 3-piece combo) as product quantity (1 or 2 sets)!
+                    // ALWAYS uses the customer's ACTUAL raw inbound messages (never LLM-rewritten normalized_text) across ALL items.
+                    $qtySvc = app(\App\Services\Ai\QuantityResolverService::class);
+                    $clarificationHit = null;
+                    foreach (['items', 'add_items'] as $listKey) {
+                        if (! empty($args[$listKey]) && is_array($args[$listKey])) {
+                            foreach ($args[$listKey] as $iIdx => $itemRow) {
+                                if (! is_array($itemRow) || empty($itemRow['product_id'])) {
                                     continue;
                                 }
-                            }
-                        } elseif (! empty($args['product_id'])) {
-                            $cProd = \App\Models\Product::where('business_id', $biz)->find((int) $args['product_id']);
-                            if ($cProd && (float) ($cProd->units_per_pack ?: 1) > 1.0) {
-                                $qCheck = $qtySvc->resolve($cText, $cProd);
-                                if (($qCheck['status'] ?? '') === 'resolved' && ! empty($qCheck['order_qty'])) {
-                                    $args['quantity'] = (int) round((float) $qCheck['order_qty']);
-                                } elseif (in_array($qCheck['status'] ?? '', ['not_divisible', 'ambiguous_unit'], true)) {
-                                    $toolTraces[] = [
-                                        'tool' => 'CreateOrderDraftTool',
-                                        'ok' => true,
-                                        'args' => $args,
-                                        'result' => [
-                                            'status' => 'quantity_clarification_needed',
-                                            'reason' => $qCheck['status'],
-                                            'message_bn' => $qCheck['message_bn'],
-                                            'meta' => $qCheck['meta'] ?? [],
-                                        ],
-                                        'error' => null,
-                                        'duration_ms' => 1,
-                                    ];
-                                    $toolCallsMade++;
-
-                                    continue;
+                                $cProd = \App\Models\Product::where('business_id', $biz)->find((int) $itemRow['product_id']);
+                                if ($cProd && $cProd->effectiveUnitsPerPack() > 1.0 && in_array($cProd->effectiveSaleType(), ['pack', 'combo', 'set'], true)) {
+                                    $pQty = max(1, (int) ($itemRow['quantity'] ?? $itemRow['qty'] ?? 1));
+                                    $qCheck = $qtySvc->resolveOrderQuantityForConversation($cProd, $pQty, $conversation);
+                                    if ($qCheck['status'] === 'resolved' && ! empty($qCheck['order_qty'])) {
+                                        $args[$listKey][$iIdx]['quantity'] = (int) $qCheck['order_qty'];
+                                        unset($args[$listKey][$iIdx]['qty']);
+                                    } elseif ($qCheck['status'] === 'clarification_needed') {
+                                        $clarificationHit = $qCheck;
+                                        break 2;
+                                    }
                                 }
                             }
                         }
+                    }
+                    if ($clarificationHit === null && ! empty($args['product_id'])) {
+                        $cProd = \App\Models\Product::where('business_id', $biz)->find((int) $args['product_id']);
+                        if ($cProd && $cProd->effectiveUnitsPerPack() > 1.0 && in_array($cProd->effectiveSaleType(), ['pack', 'combo', 'set'], true)) {
+                            $pQty = max(1, (int) ($args['quantity'] ?? $args['qty'] ?? 1));
+                            $qCheck = $qtySvc->resolveOrderQuantityForConversation($cProd, $pQty, $conversation);
+                            if ($qCheck['status'] === 'resolved' && ! empty($qCheck['order_qty'])) {
+                                $args['quantity'] = (int) $qCheck['order_qty'];
+                                unset($args['qty']);
+                            } elseif ($qCheck['status'] === 'clarification_needed') {
+                                $clarificationHit = $qCheck;
+                            }
+                        }
+                    }
+                    if ($clarificationHit !== null) {
+                        $toolTraces[] = [
+                            'tool' => 'CreateOrderDraftTool',
+                            'ok' => true,
+                            'args' => $args,
+                            'result' => [
+                                'status' => 'quantity_clarification_needed',
+                                'reason' => $clarificationHit['reason'],
+                                'message_bn' => $clarificationHit['message_bn'],
+                                'meta' => $clarificationHit['meta'] ?? [],
+                            ],
+                            'error' => null,
+                            'duration_ms' => 1,
+                        ];
+                        $toolCallsMade++;
+
+                        continue;
                     }
                     // Safety guard: NEVER allow bare `confirmed: true` to silently create an order from guessed
                     // older products when NO open order draft exists AND the current turn did not explicitly
