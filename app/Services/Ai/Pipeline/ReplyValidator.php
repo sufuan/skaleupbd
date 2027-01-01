@@ -561,11 +561,15 @@ class ReplyValidator
      */
     private function claimsOrderPlaced(string $text): bool
     {
-        // Normalize Bengali decomposed nukta characters (e.g. য+় -> য়) so "হয়েছে" and "হয়েছে" match identically!
+        // Normalize Bengali decomposed nukta characters (e.g. য+় -> য়) on BOTH text and regexes
+        // so "হয়েছে" and "হয়েছে" always match identically regardless of IME/LLM/editor encoding!
         $text = ToolLeakGuard::normalizeBengaliUnicode($text);
 
         // Exclude pure confirmation prompts ("order confirm korbo?", "order confirm korte ... den", "confirm korben?")
-        if (preg_match('/(?:order\s*(?:ta|ti)?\s*confirm\s*(?:korbo|korben|korte|korar)|confirm\s*korbo\??|অর্ডার(?:টি|টা)?\s*কনফার্ম\s*(?:করব|করবো|করবেন|করতে|করার))/iu', $text)) {
+        $excludePattern = ToolLeakGuard::normalizeBengaliUnicode(
+            '/(?:order\s*(?:ta|ti)?\s*confirm\s*(?:korbo|korben|korte|korar)|confirm\s*korbo\??|অর্ডার(?:টি|টা)?\s*কনফার্ম\s*(?:করব|করবো|করবেন|করতে|করার))/iu'
+        );
+        if (preg_match($excludePattern, $text)) {
             return false;
         }
 
@@ -580,7 +584,10 @@ class ReplyValidator
         }
 
         // Bangla declarative order-placed claims (including "কনফার্ম করা হয়েছে" and "কনফার্ম করা হয়ে গেছে")
-        if (preg_match('/অর্ডার(?:টি|টা)?\s*.{0,35}(?:কনফার্ম\s*(?:করা\s*)?হয়েছে|কনফার্ম\s*(?:করা\s*)?হয়ে\s*গেছে|প্লেস\s*(?:করা\s*)?হয়েছে|সম্পন্ন\s*(?:করা\s*)?হয়েছে|নেওয়া\s*হয়েছে|নেয়া\s*হয়েছে|নিয়ে\s*নিয়েছি|করে\s*দিয়েছি|হয়ে\s*গেছে)/iu', $text)) {
+        $banglaPattern = ToolLeakGuard::normalizeBengaliUnicode(
+            '/অর্ডার(?:টি|টা)?\s*.{0,35}(?:কনফার্ম\s*(?:করা\s*)?হয়েছে|কনফার্ম\s*(?:করা\s*)?হয়ে\s*গেছে|প্লেস\s*(?:করা\s*)?হয়েছে|সম্পন্ন\s*(?:করা\s*)?হয়েছে|নেওয়া\s*হয়েছে|নেয়া\s*হয়েছে|নিয়ে\s*নিয়েছি|করে\s*দিয়েছি|হয়ে\s*গেছে)/iu'
+        );
+        if (preg_match($banglaPattern, $text)) {
             return true;
         }
 
