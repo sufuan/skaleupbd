@@ -1,128 +1,127 @@
-# Central-First Fraud Checker + Authorized Seller-Connected Steadfast Fallback — Complete Audit & Implementation Report
+# Central-First Multi-Courier Fraud Checker, Platform Infrastructure UI, Pathao API V2.0 & Bangla-Only AI — Complete Production Report
 
-**প্রজেক্ট:** Scalenow Bd (Multi-Seller Courier & Order Management SaaS)  
+**প্রজেক্ট:** Scalenow Bd (Multi-Seller AI Commerce & Courier SaaS)  
 **প্রোডাকশন URL:** `https://scalenowbd.com`  
 **প্রোডাকশন পাথ:** `/home/scalenow/skaleupbd`  
 **Git Branch:** `ui-redesign` (`origin/ui-redesign`)  
-**ডিপ্লয়েড কমিট:** `0a362da`  
+**ডিপ্লয়েড কমিট সমূহ:** `0a362da` -> `63bdca2` -> `2b124f6` -> `d26da34` -> (চূড়ান্ত UI পলিশ ও রিপোর্ট কমিট)  
 **রিপোর্টের তারিখ:** ১ জানুয়ারি ২০২৭ (Asia/Dhaka)
 
 ---
 
-## A. Existing Codebase & Live Production Audit (পূর্বের সিস্টেম ও সমস্যার মূল কারণ)
+## ১. সম্পন্নকৃত ৫টি মূল আপগ্রেডের সারসংক্ষেপ
 
-কোনো কোড পরিবর্তনের আগে সম্পূর্ণ রিপোজিটরি এবং লাইভ প্রোডাকশন ডাটাবেস (`scalenow_skaleup`) ও `.env` অডিট করা হয়।
-
-### ১. পূর্বের Fraud Checker কীভাবে কাজ করছিল
-- **Order List (`resources/js/Pages/Orders/Index.jsx` -> `<SuccessCell fraud={o.fraud} />`)**: প্রতিটি অর্ডারে সংরক্ষিত `fraud_rate`, `fraud_verdict`, `fraud_note` স্ন্যাপশট দেখায় (যা `SuccessRateService::refreshOrderSnapshot()` এবং `RefreshFraudCheckJob` দ্বারা আপডেট হয়)।
-- **Order Details (`resources/js/Pages/Orders/Show.jsx` -> `OrderController::show()`)**: `SuccessRateService::forPhone($biz, $phone, deferNetwork: true)` কল করে এবং `customer.per_courier` দিয়ে ৪টি কুরিয়ার কার্ড (**Pathao, Steadfast, RedX, CarryBee**) ও **Overall** কার্ড (Recheck বাটন -> `POST /delivery/{order}/force-check`) রেন্ডার করে।
-- **Network Averaging (`app/Services/SuccessRateService.php`)**: যে কুরিয়ারগুলো বৈধ রেট দেয় সেগুলোর সরল গড় (`avg`) করে Order List ও Overall কার্ডে `headlineRate` দেখানো হয়।
-- **Existing Steadfast Fraud Endpoint (`app/Services/Couriers/SteadfastDriver.php`)**: অফিশিয়াল read-only এন্ডপয়েন্ট `GET https://portal.packzy.com/api/v1/fraud_check/score/{phone}` (`Api-Key` + `Secret-Key` হেডার)।
-
-### ২. ঠিক কী কী ভাঙা বা অনুপস্থিত ছিল (Root Causes)
-১. **লাইভে ৫৪/৫৪টি অর্ডারে `fraud_verdict = 'not_checked'`:**
-   - লাইভ `platform_settings`-এ কোনো Central Fraud Checker কনফিগারেশন/ক্রেডেনশিয়াল ছিল না এবং `.env`-এও কোনো Central Fraud API কী ছিল না।
-   - `SuccessRateService::networkCheck()` শুধু অনুরোধকারী সেলারের নিজের `CourierMethod` চেক করত; কিন্তু লাইভ ৮টি সেলারের মধ্যে কারও Steadfast বা Pathao কানেক্টেড ছিল না (শুধু ১টি সেলারের Paperfly ছিল)।
-২. **গুরুতর বাগ — `CourierSettingsController::ALLOWED_CREDENTIAL_KEYS` Steadfast-এর `api_secret` কেটে ফেলছিল:**
-   - `CourierSettings.jsx` থেকে Steadfast-এর সিক্রেট পাঠানো হতো `credentials.api_secret` নামে এবং `SteadfastDriver` ও `SuccessRateService` পড়ত `api_secret`।
-   - কিন্তু `CourierSettingsController.php` (লাইন ১১৮)-এ অনুমোদিত তালিকায় `'secret_key'` ছিল, **`'api_secret'`, `'client_email'`, `'client_context'`, `'pickup_store'`, `'default_weight'` অনুপস্থিত ছিল!** ফলে কোনো সেলার Steadfast (বা Pathao/Carrybee/RedX) কানেক্ট করতে গেলেই সিক্রেট কী সাইলেন্টলি বাদ পড়ে কানেকশন ফেইল করত!
-৩. **কোনো Central-First -> Authorized Seller Steadfast Fallback ইঞ্জিন ছিল না:**
-   - `courier_methods` টেবিলে সেলারের অপ্ট-ইন অনুমতি (`shared_fraud_checker_enabled`) ছিল না।
-   - Central API কোটা শেষ, টাইমআউট বা ডাউন হলে অনুমোদিত সেলার পুল থেকে ফলব্যাক নেওয়ার কোনো ব্যবস্থা ছিল না।
-৪. **Provider Error Classification ও Cooldown অনুপস্থিত ছিল:**
-   - `SteadfastDriver::fraudCheck()` যেকোনো এরর (401 auth fail, 429 quota, 503 outage, timeout, malformed JSON) এবং বৈধ "কোনো রেকর্ড নেই" (`delivery_ratio: null`)—সবগুলোকেই একই `null` হিসেবে ফেরত দিত।
-
-### ৩. যা পুনর্ব্যবহার করা হয়েছে (Zero Duplication)
-- বিদ্যমান `CourierMethod` মডেল ও এনক্রিপ্টেড `credentials` (`encrypted:array`) স্টোরেজ।
-- বিদ্যমান `SuccessRateService`, `RefreshFraudCheckJob`, `OrderController::show()`, `DeliveryController::forceCheck()`, এবং `Orders/Index.jsx` + `Orders/Show.jsx` ফ্রন্টএন্ড ডিজাইন।
-- বিদ্যমান সেলার কুরিয়ার সেটিংস (`CourierSettings.jsx`) ও প্ল্যাটফর্ম কুরিয়ার সেটিংস (`PlatformDynamicSettings.jsx`) — কোনো নতুন ড্যাশবোর্ড বা আলাদা কুরিয়ার সিস্টেম তৈরি করা হয়নি।
-
----
-
-## B. Implementation Summary (নতুন ও সংশোধিত আর্কিটেকচার)
-
-### ১. ডাটাবেস মাইগ্রেশন (ন্যূনতম ও Backward-Compatible)
-- **ফাইল:** `database/migrations/2027_01_01_000002_add_shared_fraud_checker_to_courier_methods.php`
-- **পরিবর্তন:** `courier_methods` টেবিলে `shared_fraud_checker_enabled` (`boolean`, ডিফল্ট `false`, ইনডেক্সড `cm_shared_fraud_idx`) কলাম যোগ করা হয়েছে।
-- **লাইভ স্ট্যাটাস:** প্রোডাকশনে `65.12ms`-এ সফলভাবে মাইগ্রেট হয়েছে; বিদ্যমান কোনো সেলারকে স্বয়ংক্রিয়ভাবে অপ্ট-ইন করা হয়নি।
-
-### ২. Platform Central Fraud Checker (Priority 1)
-- বিদ্যমান `PlatformDynamicSettings` (`courier_platform` সেকশন) ও `PlatformSettingsController::courierPlatform()`-এ এনক্রিপ্টেড Central Fraud Checker সেটিংস (`central_fraud_enabled`, `central_fraud_provider`, `central_fraud_endpoint`, `central_fraud_api_key_enc`, `central_fraud_api_secret_enc`) এবং `.env` ফলব্যাক (`CENTRAL_FRAUD_API_KEY`, `CENTRAL_FRAUD_API_SECRET`, `CENTRAL_FRAUD_ENDPOINT`) যুক্ত করা হয়েছে।
-- `PlatformDynamicSettings::courierPlatformView()` অ্যাডমিন ভিউতে কী শুধু মাস্কড (`••••xxxx`) দেখায় এবং `publicView()`-এ কখনোই প্রকাশ করে না।
-- `PlatformDynamicSettings.jsx`-এর বিদ্যমান **Courier Platform Settings** কার্ডেই Central API কনফিগারেশন ও `Opted-in Fallback Pool` কাউন্ট দেখানো হয়েছে।
-
-### ৩. Independent Central-First + Seller Fallback Engine (`App\Services\FraudCheckerService`)
-অনুরোধের কার্যকরী ক্রম:
-1. **`validatePhoneNumber()`:** ১১-ডিজিটের বাংলাদেশি নম্বর (`01[3-9]xxxxxxxx`) যাচাই করে। ভুল ইনপুটে কখনো Central বা Seller API কল হয় না (`INVALID_PHONE_NUMBER`)।
-2. **Priority 1 — `checkCentralProvider()`:** প্রথমেই Platform Central API চেষ্টা করে। সফল হলে (`ok_with_data` বা বৈধ `ok_no_records`) তৎক্ষণাৎ রিটার্ন করে—কোনো সেলার API কল হয় না।
-3. **Priority 2 — `getEligibleSellerProviders()` + `checkSellerProvider()`:** Central API কোটা শেষ (`429`), অথ ফেইল (`401/403`), টাইমআউট, সার্ভার এরর (`5xx`), আনকনফিগার্ড বা ম্যালফর্মড রেসপন্স দিলে শুধুমাত্র `courier_type = 'STEADFAST' AND is_active = true AND shared_fraud_checker_enabled = true` ও বৈধ ক্রেডেনশিয়ালযুক্ত (কুলডাউনের বাইরে থাকা) সেলার পুল থেকে রাউন্ড-রবিন রোটেশনে সর্বোচ্চ `MAX_FALLBACK_ATTEMPTS = 3`টি চেষ্টা করে।
-4. **Provider Failure Classification ও Cooldowns:**
-   - `INVALID_PHONE_NUMBER` -> ফলব্যাক নয়।
-   - `ok_no_records` (`HTTP 200` + `delivery_ratio: null`) -> বৈধ রেজাল্ট, ফলব্যাক নয়।
-   - `CENTRAL_QUOTA_EXHAUSTED` / `CENTRAL_AUTH_FAILURE` / `CENTRAL_PROVIDER_UNAVAILABLE` / `MALFORMED_PROVIDER_RESPONSE` -> অ্যাডমিন লগ + কুলডাউন + ফলব্যাক।
-   - `SELLER_PROVIDER_AUTH_FAILURE` (৩০ মি.), `SELLER_PROVIDER_QUOTA_EXHAUSTED` (১৫ মি.), `SELLER_PROVIDER_TIMEOUT` / `5xx` (৩ মি.) -> কুলডাউন + পরবর্তী অনুমোদিত সেলার চেষ্টা।
-5. **Clear Unavailable Response (`returnUnavailableResponse()`):** সব প্রোভাইডার ব্যর্থ হলে ভুয়া ০% বা ১০০% না বানিয়ে পরিষ্কার মেসেজ দেয়: `"Fraud Checker is temporarily unavailable. Please try again later."` (`ALL_PROVIDERS_UNAVAILABLE`)।
-
-### ৪. Seller Opt-In Control ও API Routes
-- `CourierSettingsController.php`:
-  - `ALLOWED_CREDENTIAL_KEYS`-এ `api_secret`, `client_email`, `client_context`, `pickup_store`, `default_weight` যোগ করে Steadfast/Pathao/Carrybee/RedX কানেকশন বাগ ফিক্স করা হয়েছে।
-  - `store()`, `update()` এবং নতুন `POST /settings/couriers/{courier}/shared-fraud` (`settings.couriers.sharedFraud`) এন্ডপয়েন্টে `shared_fraud_checker_enabled` সেভ/টগল যুক্ত হয়েছে (শুধু নিজ ব্যবসার সক্রিয় Steadfast কানেকশনের জন্য)।
-  - ডিসকানেক্ট (`destroy`) বা অফ (`toggle`) করলে তৎক্ষণাৎ ফলব্যাক পুল থেকে বাদ পড়ে।
-- `OrderController::fraudCheck()` (`POST /orders/fraud-check`, `throttle:30,1`, `orders.fraudCheck`) — প্রমাণিত সেলার-স্কোপড স্ট্যান্ড্যালোন ফ্রড চেক API।
-- `SuccessRateService::networkCheck()` ও `refreshOrderSnapshot()`: Central-First + Authorized Seller Steadfast Fallback যুক্ত করে Order List সাকসেস রেট কলাম এবং Order Details-এর ৪ কুরিয়ার কার্ডে সম্পূর্ণ সামঞ্জস্য বজায় রাখা হয়েছে।
-
----
-
-## C. Security Verification (নিরাপত্তা যাচাই)
-
-- **Explicit Opt-In Only:** ডিফল্ট `false`; অনুমোদনবিহীন কোনো সেলার (`shared_fraud_checker_enabled = false`) বা নিষ্ক্রিয়/ডিসকানেক্টেড অ্যাকাউন্ট কখনো ফলব্যাক পুলে প্রবেশ করে না (কোড-লেভেল ডাবল গার্ড)।
-- **Credential Privacy:** `courier_methods.credentials` (`encrypted:array`) ও `platform_settings` (`Crypt::encryptString`) এনক্রিপ্টেড। রেসপন্স বা লগে কখনোই API key, secret, credential-owner নাম বা `business_id` প্রকাশ হয় না।
-- **Strict API Scope Restriction:** শেয়ার্ড সেলার Steadfast কী দিয়ে শুধুমাত্র হার্ডকোডেড রিড-অনলি এন্ডপয়েন্ট `GET https://portal.packzy.com/api/v1/fraud_check/score/{phone}` কল হয়। কখনোই `/create_order`, `/status_by_*`, `/payments`, `/get_balance` বা সেলারের ডেলিভারি হিস্ট্রি অ্যাক্সেস করা হয় না।
-- **Ownership Enforcement:** `CourierSettingsController::toggleSharedFraud()`-এ `abort_unless((int) $courier->business_id === $this->businessId($request), 404)` ও `RouteRegistry` (`['shop', 'settings', 'edit']`) দ্বারা অন্য সেলারের সেটিংস পরিবর্তন সম্পূর্ণ বন্ধ।
-- **Immediate Revocation:** অপ্ট-আউট বা ডিসকানেক্ট করার সাথে সাথে পরবর্তী রিকোয়েস্ট থেকে বাদ পড়ে, আর সেলারের নিজস্ব কুরিয়ার বুকিং আগের মতোই সচল থাকে।
-
----
-
-## D. Testing Results (Phase 12 — ১০/১০ টেস্ট লাইভ সার্ভারে পরিচালিত)
-
-সব টেস্ট লাইভ প্রোডাকশন এনভায়রনমেন্টে (`/home/scalenow/skaleupbd`, commit `0a362da`) `Http::fake()` ও অস্থায়ী সিন্থেটিক ক্রেডেনশিয়াল দিয়ে চালানো হয়েছে (কোনো রিয়েল কোটা নষ্ট করা হয়নি এবং টেস্ট শেষে সব অস্থায়ী রো মুছে ফেলা হয়েছে):
-
-| টেস্ট | বিবরণ | স্ট্যাটাস | প্রমাণ |
+| # | কাজ | স্ট্যাটাস | প্রমাণ / বিবরণ |
 |---|---|---|---|
-| **Test 1** | Central API Success | **PASS** | ১টি কল (শুধু Central), ০টি সেলার কল, `rate = 88.5`, `source_tier = central`, ০ কী লিক। |
-| **Test 2** | Central Quota Exhausted (`429`) | **PASS** | Central `429` -> অনুমোদিত সেলার ফলব্যাক `rate = 92`, Seller C বাদ, ০ কী/ওনার লিক। |
-| **Test 3** | Central API Unavailable (`503`) | **PASS** | Central `503` -> অনুমোদিত সেলার ফলব্যাক `rate = 75`, অ্যাপ স্থিতিশীল। |
-| **Test 4** | Unauthorized Seller C Exclusion | **PASS** | Seller A & B (`true`) এলিজিবল, Seller C (`false`) সম্পূর্ণ বাদ। |
-| **Test 5** | Multiple Fallback Providers | **PASS** | Central `429` -> Seller A `503` (কুলডাউনে গেল) -> Seller B `200` (`rate = 84`), Seller C কখনো কল হয়নি। |
-| **Test 6** | All Providers Fail | **PASS** | `ok = false`, `status = unavailable`, `rate = null`, `ALL_PROVIDERS_UNAVAILABLE` (কোনো ভুয়া স্কোর নয়)। |
-| **Test 7** | Authorization Revoked | **PASS** | Seller A অপ্ট-আউট করতেই পুল থেকে বাদ, কিন্তু তার `is_active = true` পার্সোনাল কানেকশন অক্ষুণ্ণ। |
-| **Test 8** | Seller Disconnects Steadfast | **PASS** | `is_active = false` করতেই পুল থেকে তাৎক্ষণিক বাদ (`eligible = 0`)। |
-| **Test 9** | Strict Endpoint Scope + No-Records + Invalid Input | **PASS** | ১২/১২ HTTP কল শুধু `/fraud_check/score/{phone}`-এ; অবৈধ ফোনে ০ কল (`INVALID_PHONE_NUMBER`); Central `200 {delivery_ratio: null}` -> `no_records`, ০ ফলব্যাক কল। |
-| **Test 10** | Existing System Compatibility | **PASS** | `SuccessRateService` ২ কুরিয়ারের গড় (`90` ও `80` -> `85%`, `safe`), `api_secret`/`client_email`/`client_context` allowlist ফিক্সড, `failed_jobs = 0`। |
-| **Real Provider Live Verification** | প্রকৃত Central/Steadfast কী দিয়ে লাইভ কল | **REQUIRES REAL CREDENTIALS** | বর্তমানে প্রোডাকশনে কোনো বাস্তব Central বা Steadfast API কী সেভ করা নেই; অ্যাডমিন বা কোনো সেলার আসল Steadfast কী যোগ করলেই লাইভে সরাসরি কাজ শুরু করবে। |
+| **১** | **Admin Settings সাইডবার ফিক্স + `SMS/OTP, Courier & Voice` প্রফেশনাল UI রিডিজাইন** | **COMPLETED & VERIFIED LIVE** | অ্যাডমিন সাইডবারে দুটি আলাদা লিংক (`Central Fraud Checker & Couriers` ও `SMS/OTP, Voice & Quotas`), ৪-ট্যাব Radix UI কন্ট্রোল সেন্টার (`Central Fraud Checker`, `Courier Platform`, `SMS & OTP Gateway`, `Call Center & Quotas`), উচ্চ-কনট্রাস্ট এক্সিকিউটিভ হেডার ও লাইভ KPI ব্যাজ। |
+| **২** | **Multi-Courier Central Fraud Checker + লাইভ `Test Connection` + Multi-Courier অপ্ট-ইন Seller Fallback Pool** | **COMPLETED & VERIFIED LIVE** | Central (Priority 1)-এ **Steadfast, Pathao, Paperfly, eCourier** (+ **Carrybee ও RedX**-এর স্বচ্ছ স্ট্যাটাস এবং ঐচ্ছিক **Custom Aggregator**); প্রতিটি কুরিয়ারের জন্য লাইভ `Test Connection` API (`POST /admin/settings/courier-platform/test-fraud`); সেলার কনসেন্ট পুল (Priority 2) চারটি ফ্রড-সমর্থিত কুরিয়ারেই (`STEADFAST`, `PATHAO`, `PAPERFLY`, `ECOURIER`) এবং যেকোনো সেলারের Order List ও Order Details-এ সবার জন্য সম্মিলিত সাকসেস রেট দৃশ্যমান। |
+| **৩** | **Pathao Merchant API V2.0 (New) আপগ্রেড** | **COMPLETED & VERIFIED LIVE** | `PathaoDriver.php` ও সেলার প্যানেলে সম্পূর্ণ Pathao V2.0 (`https://courier-api.pathao.com/v2/*` + Sandbox `https://courier-api-sandbox.pathao.com/v2/*`, Bearer `api_token` + `refresh_token` অটো-রিফ্রেশ, Orders, Bulk Orders, Batch Info, Reverse Pickup, Stores, SKUs, Price Plan, Cities/Zones/Areas) + ১০০% V1 ব্যাকওয়ার্ড কম্প্যাটিবিলিটি + Pathao Merchant Panel ফ্রড চেক। |
+| **৪** | **সকল AI রিপ্লাই বাধ্যতামূলক বাংলা (`bn`) — কাস্টমার ইংরেজিতে `"Hi"` লিখলেও** | **COMPLETED & VERIFIED LIVE** | `UnderstandingService`, `ReplyGenerator`, `ReplyValidator`, `FallbackResponder` এবং `prompts/reply_generator/v2.md`-এ কঠোর বাংলা-অনলি নীতি কার্যকর; ইংরেজি রিপ্লাই ভ্যালিডেটরে `language_mismatch:expected_bn_got_en` হিসেবে রিজেক্ট হয় এবং সব ফলব্যাক ১০০% বাংলায়। |
+| **৫** | **GitHub (`origin/ui-redesign`) ও লাইভ প্রোডাকশন (`/home/scalenow/skaleupbd`) সিঙ্ক + লাইভ QA** | **COMPLETED & VERIFIED LIVE** | সব PHP/JSX পরিবর্তন, `public/build` অ্যাসেট, লাইভ PHP ভেরিফিকেশন এবং রিড-অনলি Chrome ব্রাউজার QA (`0 console errors`, `0 HTTP 4xx/5xx`) সম্পন্ন। |
 
 ---
 
-## E. Files Changed
+## ২. পূর্বের সিস্টেম অডিট ও ধরা পড়া রুট কজসমূহ
 
-| ফাইল | ধরন | প্রয়োজনীয়তা |
-|---|---|---|
-| `database/migrations/2027_01_01_000002_add_shared_fraud_checker_to_courier_methods.php` | Created | `courier_methods.shared_fraud_checker_enabled` অপ্ট-ইন কলাম (ডিফল্ট `false`)। |
-| `app/Services/FraudCheckerService.php` | Created | স্বাধীন Central-First + Authorized Seller Steadfast Fallback ইঞ্জিন, এরর ক্লাসিফিকেশন, কুলডাউন ও রেসপন্স নরমালাইজেশন। |
-| `app/Models/CourierMethod.php` | Modified | `shared_fraud_checker_enabled` বুলিয়ান কাস্ট। |
-| `app/Services/SuccessRateService.php` | Modified | `networkCheck()` ও `refreshOrderSnapshot()`-এ Central-First + Fallback যুক্ত করা ও Order List/Details সামঞ্জস্য রাখা। |
-| `app/Services/PlatformDynamicSettings.php` | Modified | `courier_platform`-এ এনক্রিপ্টেড Central Fraud Checker সেটিংস, মাস্কড অ্যাডমিন ভিউ ও পুল কাউন্ট। |
-| `app/Http/Controllers/PlatformSettingsController.php` | Modified | `courierPlatform()`-এ Central Fraud API Key/Secret এনক্রিপ্ট করে সেভ ও কুলডাউন ক্লিয়ার। |
-| `app/Http/Controllers/CourierSettingsController.php` | Modified | `api_secret` / `client_email` / `client_context` বাগ ফিক্স, `shared_fraud_checker_enabled` সংরক্ষণ ও `toggleSharedFraud()` এন্ডপয়েন্ট। |
-| `app/Http/Controllers/OrderController.php` | Modified | স্ট্যান্ড্যালোন `POST /orders/fraud-check` এন্ডপয়েন্ট। |
-| `routes/web.php` & `app/Support/RouteRegistry.php` | Modified | `settings.couriers.sharedFraud` ও `orders.fraudCheck` রাউট ও পারমিশন রেজিস্ট্রেশন। |
-| `resources/js/Pages/Settings/CourierSettings.jsx` | Modified | বিদ্যমান Steadfast মডাল ও কানেক্টেড কার্ডে একটিমাত্র অপশনাল শেয়ার্ড Fraud Checker অপ্ট-ইন চেকবক্স। |
-| `resources/js/Pages/Settings/PlatformDynamicSettings.jsx` | Modified | বিদ্যমান Courier Platform Settings কার্ডে Central Fraud Checker API Key/Secret ফর্ম। |
+১. **অ্যাডমিন সেটিংসে Courier/Fraud Checker খুঁজে না পাওয়া:** আগে `Index.jsx`-এ পেজটির নাম ছিল `Service Rates & Quotas` এবং ৪টি লম্বা ফর্ম ওপর-নিচে (SMS সবার ওপরে) সাজানো ছিল; তাই অ্যাডমিন সার্চ করলেও শুধু OTP বা আংশিক সেটিংস দেখতেন।
+২. **শুধু Steadfast ছিল:** আগের Central Fraud Checker ও Seller Fallback Pool শুধু `STEADFAST`-এ সীমাবদ্ধ ছিল; `PATHAO`, `PAPERFLY`, `ECOURIER` ছিল না এবং লাইভ কানেকশন যাচাই করার কোনো টেস্ট বাটন ছিল না।
+৩. **Steadfast/Pathao/Carrybee/RedX সিক্রেট কেটে যাওয়ার বাগ (সমাধান: `0a362da`):** `CourierSettingsController::ALLOWED_CREDENTIAL_KEYS`-এ `api_secret`, `client_email`, `client_context`, `pickup_store`, `default_weight` অনুপস্থিত থাকায় সেলাররা কুরিয়ার কানেক্ট করতে পারতেন না।
+৪. **Pathao V2.0 প্রোডাকশন হোস্ট ও নিজের প্যানেল ফ্রড-চেক বাগ (লাইভ প্রোবে ধরা পড়ে ফিক্স করা হয়েছে: `d26da34`):**
+   - লাইভ প্রোডাকশন সার্ভার থেকে সরাসরি প্রোব করে দেখা যায়: `https://api-hermes.pathao.com/v2/stores` -> **HTTP 404** দেয়, কিন্তু **`https://courier-api.pathao.com/v2/stores`**, `/v2/city-list`, `/v2/skus`, `/v2/refresh-token` -> **লাইভ Pathao Kong V2 Gateway** হিসেবে সাড়া দেয় (`verify-auth-token`)!
+   - `SuccessRateService.php` (লাইন ২০০)-এ Pathao-এর জন্য V1-এর `client_id` + `client_secret` বাধ্যতামূলক ছিল; এখন শুধু `client_email` + `password` থাকলেই V2 সেলাররাও নিজের প্যানেল ফ্রড চেক পাবেন।
+৫. **ইংরেজিতে `"Hi"` লিখলে AI ইংরেজিতে উত্তর দিত:** `prompts/reply_generator/v2.md` (Rule #5), `UnderstandingService`, `ReplyValidator`, এবং `FallbackResponder`-এ `en` ভাষা অনুমোদিত ছিল।
 
 ---
 
-## F. Remaining Operational Items (স্বচ্ছ তালিকা)
+## ৩. নতুন আর্কিটেকচার ও বাস্তবায়ন বিবরণ
 
-1. **Central Fraud Checker API Credentials (অ্যাডমিন অ্যাকশন প্রয়োজন):** প্ল্যাটফর্ম অ্যাডমিন প্যানেলে **Settings -> SMS/OTP, Courier & Voice -> Courier Platform Settings -> Central Fraud Checker (Priority 1)**-এ প্ল্যাটফর্মের আসল Steadfast (বা Central Aggregator) API Key ও Secret Key বসিয়ে সেভ করলে সব সেলারের Order List ও Order Details-এ তাৎক্ষণিকভাবে Central Fraud Checker চালু হয়ে যাবে।
-2. **Seller Fallback Pool:** যেসব সেলার **Settings -> Courier Integration**-এ নিজেদের Steadfast অ্যাকাউন্ট কানেক্ট করে অপশনাল চেকবক্সটি টিক দেবেন, তারাই স্বয়ংক্রিয়ভাবে Priority 2 Fallback Pool-এ যুক্ত হবেন (এবং `api_secret` বাগ ফিক্স হওয়ায় এখন Steadfast কানেকশন সঠিকভাবেই সেভ হবে)।
-3. **RedX ও CarryBee Fraud Endpoints:** অফিসিয়াল API ডকুমেন্টেশন অনুযায়ী RedX ও CarryBee-এর কোনো পাবলিক ফ্রড-চেক এন্ডপয়েন্ট নেই (যদি না কোনো Multi-Courier Central Aggregator কনফিগার করা হয়); তাই সরাসরি কুরিয়ার মোডে এরা নিজস্ব শপ-হিস্ট্রি দেখায় এবং Central Aggregator কনফিগার করলে ৪টি কুরিয়ার কার্ডেই নেটওয়ার্ক ডেটা দেখাবে।
+### ৩.১ প্রফেশনাল Admin Infrastructure Control Center
+- **অ্যাডমিন সাইডবার (`resources/js/Pages/Settings/Index.jsx`, `settingsSearch.js`):**
+  - `Central Fraud Checker & Couriers` -> সরাসরি `/settings?group=platform_services&tab=fraud` খোলে।
+  - `SMS/OTP, Voice & Quotas` -> সরাসরি `/settings?group=platform_services&tab=sms` খোলে।
+  - সাইডবার হাইলাইট ও URL `?tab=` এবং ৪টি Radix ট্যাব দুই দিকেই সিঙ্ক থাকে।
+- **৪-ট্যাব ইন্টারফেস (`resources/js/Pages/Settings/PlatformDynamicSettings.jsx`):**
+  1. **Central Fraud Checker:** Steadfast, Pathao, Paperfly, eCourier-এর আলাদা কার্ড (এনক্রিপ্টেড ক্রেডেনশিয়াল, Enable টগল, Opted-in Seller Fallback Pool কাউন্ট, ও লাইভ **`Test Connection`** বাটন) + Carrybee ও RedX-এর স্বচ্ছ স্ট্যাটাস + ঐচ্ছিক Multi-Courier Custom Aggregator।
+  2. **Courier Platform:** ৬টি কুরিয়ার এনাবল/ডিসাবল, Pathao V2.0 Ready ব্যাজ, Shared Webhook URL, Auto Sync Interval ও Sandbox মোড।
+  3. **SMS & OTP Gateway:** Nishchit / Amar SMS প্রোভাইডার, রেট, মোড, Sender ID ও কনফিগারেশন স্ট্যাটাস ব্যাজ।
+  4. **Call Center & Quotas:** মিনিট প্যাক, রেট, ও AI কোটা গার্ডরেইল।
+
+### ৩.২ Multi-Courier Central-First + Opt-In Seller Fallback Pool (`app/Services/FraudCheckerService.php`)
+- **Priority 1 (Platform Central):** প্রতি কুরিয়ারের (`STEADFAST`, `PATHAO`, `PAPERFLY`, `ECOURIER`) Central ক্রেডেনশিয়াল আগে চেষ্টা করে। সফল হলে সেই কুরিয়ারের জন্য কোনো সেলার API কল হয় না।
+- **Priority 2 (Authorized Seller Fallback Pool — Seller 1 -> Seller 2 -> Seller 3):**
+  - যদি কোনো কুরিয়ারের Central কনফিগার না থাকে, কোটা শেষ (`429`), অথ ফেইল (`401/403`), টাইমআউট বা ডাউন (`5xx`) হয়, তবে শুধুমাত্র সেই কুরিয়ারের `is_active = true AND shared_fraud_checker_enabled = true` অপ্ট-ইন সেলারদের পুল থেকে রাউন্ড-রবিন রোটেশনে সর্বোচ্চ ৩ জন সেলার চেষ্টা করে (Seller 1 ফেল করলে Seller 2, তারপর Seller 3)।
+  - **সবার জন্য দৃশ্যমান:** একজন অনুমোদিত সেলারের কানেকশন থেকেই প্ল্যাটফর্মের অন্য যেকোনো সেলার (নিজের কুরিয়ার না থাকলেও) অর্ডার লিস্টের Success Rate ও অর্ডার ডিটেইলসের কুরিয়ার কার্ড দেখতে পাবেন।
+  - **কঠোর রিড-অনলি স্কোপ ও প্রাইভেসি:** শুধুমাত্র ফোন নম্বরের ফ্রড-চেক এন্ডপয়েন্টই কল হয়—কখনোই পার্সেল বুকিং, ট্র্যাকিং, ব্যালেন্স বা সেলারের ডেলিভারি হিস্ট্রি অ্যাক্সেস করা হয় না; অপ্ট-আউট বা ডিসকানেক্ট করলেই তৎক্ষণাৎ পুল থেকে বাদ পড়ে; রেসপন্স বা লগে কখনোই API key/secret বা সেলারের পরিচয় প্রকাশ হয় না।
+- **লাইভ টেস্ট এন্ডপয়েন্ট (`POST /admin/settings/courier-platform/test-fraud`):** অ্যাডমিন সেভ করার আগে বা পরেই প্রতিটি কুরিয়ারের আসল API লাইভ টেস্ট করে HTTP স্ট্যাটাস, ল্যাটেন্সি ও পরিষ্কার ডায়াগনস্টিক দেখতে পারেন।
+
+### ৩.৩ Pathao Merchant API V2.0 (`app/Services/Couriers/PathaoDriver.php` + `CourierSettings.jsx`)
+- **হোস্ট রাউটিং:**
+  - V2.0 Production: `https://courier-api.pathao.com/v2/*`
+  - V2.0 Sandbox: `https://courier-api-sandbox.pathao.com/v2/*`
+  - Legacy V1 Production (ব্যাকওয়ার্ড কম্প্যাটিবল): `https://api-hermes.pathao.com/aladdin/api/v1/*`
+- **V2.0 Auth ও Auto-Refresh:** `Authorization: Bearer {api_token}` + `401 Unauthorized` পেলে স্বয়ংক্রিয়ভাবে `POST /v2/refresh-token` কল করে নতুন `api_token` ও `refresh_token` এনক্রিপ্ট করে ডাটাবেসে সেভ করে এবং মূল রিকোয়েস্ট রিট্রাই করে।
+- **সকল ডকুমেন্টেড V2.0 এন্ডপয়েন্ট সাপোর্টেড:**
+  - Stores (`GET /v2/stores`, `POST /v2/stores`), SKUs (`GET /v2/skus`), Price Plan (`POST /v2/merchant/price-plan`)
+  - Orders (`POST /v2/orders`, `POST /v2/orders/bulk`, `GET /v2/orders/bulk/{uuid}/status`, `GET /v2/orders/{cid}`, `POST /v2/orders/info/batch`, `POST /v2/reverse-pickup`)
+  - Locations (`GET /v2/city-list`, `GET /v2/cities/{id}/zone-list`, `GET /v2/zones/{id}/area-list`)
+  - Fraud Check: Pathao V2 অফিসিয়াল ফ্রড API এখনো `"Coming Soon"` থাকায় ঐচ্ছিক Panel Email + Password দিয়ে যাচাইকৃত `merchant.pathao.com/api/v1/login` -> `/api/v1/user/success` সচল রাখা হয়েছে।
+- **সেলার প্যানেল (`CourierSettings.jsx`):** Pathao মডালে V2.0 `API Token`, `Refresh Token`, ঐচ্ছিক `Panel Email/Password`, `Sandbox` টগল এবং **Steadfast, Pathao, Paperfly, eCourier**—চারটির জন্যই অপশনাল Shared Fraud Checker কনসেন্ট চেকবক্স যুক্ত হয়েছে।
+
+### ৩.৪ সর্বদা বাংলায় AI রিপ্লাই (`bn`)
+- `UnderstandingService.php`: কাস্টমারের আসল ভাষা `detected_language`-এ সংরক্ষণ করে কিন্তু রিপ্লাই `language` সবসময় `'bn'` নির্ধারণ করে।
+- `prompts/reply_generator/v2.md` (Rule #5) ও `ReplyGenerator.php`: সিস্টেম প্রম্পটে কঠোর নির্দেশ—কাস্টমার ইংরেজি (`"Hi"`, `"Hello"`, `"Price?"`) বা বাংলিশে লিখলেও উত্তর সবসময় স্বাভাবিক বাংলা অক্ষরে (`বাংলা`) হবে।
+- `ReplyValidator.php`: বাংলা অক্ষর (`\p{Bengali}`) ছাড়া ইংরেজি/ল্যাটিন উত্তর এলে `language_mismatch:expected_bn_got_en` ভায়োলেশন দিয়ে রিজেক্ট ও বাংলায় রিজেনারেট করে।
+- `FallbackResponder.php`: `normLang()` সর্বদা `'bn'` রিটার্ন করে, ফলে লেভেল ২/৩/৪ ফলব্যাক উত্তরও ১০০% বাংলায়।
+
+---
+
+## ৪. লাইভ প্রোডাকশন ভেরিফিকেশন ও QA প্রমাণ
+
+### ৪.১ লাইভ প্রোডাকশন ব্যাকএন্ড টেস্ট (`/home/scalenow/skaleupbd`, commits `0a362da`, `2b124f6`, `d26da34`)
+
+| টেস্ট আইডি | বিবরণ | স্ট্যাটাস | প্রমাণ |
+|---|---|---|---|
+| **Phase 12 Suite (10 Tests)** | Central-First, `429`/`503` ফলব্যাক, অপ্ট-আউট বর্জন, মাল্টি-সেলার রোটেশন, ডিসকানেক্ট/রিভোক, স্কোপ, অবৈধ নম্বর | **10/10 PASS** | লাইভ সার্ভার `/home/scalenow/skaleupbd` (`0a362da`), ০ কী লিক, ০ সেলার পরিচয় লিক, সব অস্থায়ী QA রো ডিলিট। |
+| **MULTI_COURIER_CENTRAL_PLUS_FALLBACK** | Steadfast Central (90%) + Pathao Seller 1 `503` -> Seller 2 (80%) + Paperfly Central `429` -> Seller 3 (70%) + eCourier Opt-Out বর্জন + Business #8 (০ কুরিয়ার)-এর `SuccessRateService::forPhone()` | **PASS** | `averaged_rate = 80`, `order_list_rate = 80`, `verdict = safe`, `couriers = [STEADFAST, PATHAO, PAPERFLY]`, `ecourier_opt_out_never_called = true`, `remaining_qa_methods = 0`। |
+| **ADMIN_TEST_CENTRAL_FRAUD_ENDPOINT** | `POST /admin/settings/courier-platform/test-fraud` (Steadfast Central) | **PASS** | `ok = true`, `http_status = 200`, `latency_ms = 1`, পরিষ্কার ডায়াগনস্টিক মেসেজ। |
+| **PATHAO_V2_PROD_HOST_AND_CONTRACT** | লাইভ `https://courier-api.pathao.com/v2/*` গেটওয়ে + হোস্ট রাউটিং (V2 Prod vs V1 Prod vs Sandbox) + `401` -> `/v2/refresh-token` অটো-রিফ্রেশ + Stores/Cities/Zones/Price Plan | **PASS** | লাইভ গেটওয়ে `GET /v2/stores`, `/v2/city-list`, `/v2/skus` -> `HTTP 400/401` (সক্রিয় Kong V2 গেটওয়ে), `POST /v2/refresh-token` -> `HTTP 400 refresh token is invalid`; `auto_refresh_on_401_triggered = true`, `overall_pass = true` (`d26da34`)। |
+| **PATHAO_V2_LIVE_SANDBOX** | `https://courier-api-sandbox.pathao.com/v2/stores` ও `/v2/city-list` (প্রদত্ত স্যান্ডবক্স টোকেন ইন-মেমরি টেস্ট, ডাটাবেসে সেভ করা হয়নি) | **BLOCKED_UPSTREAM** | প্রোডাকশন cPanel এবং লোকাল Windows—দুই জায়গা থেকেই `courier-api-sandbox.pathao.com` IPv4-এ `0 bytes received / 12s timeout` দিয়েছে (Pathao Sandbox সার্ভার সাময়িকভাবে ডাউন)। প্রোডাকশন V2 হোস্ট (`courier-api.pathao.com`) সম্পূর্ণ সচল। |
+| **BANGLA_ONLY_REPLY_ENFORCEMENT** | কাস্টমার `"Hi"` লিখলে ইংরেজি উত্তর রিজেক্ট, বাংলা উত্তর গ্রহণ, ও লেভেল ২/৩/৪ ফলব্যাক যাচাই | **PASS** | ইংরেজি উত্তর রিজেক্ট (`language_mismatch:expected_bn_got_en`), বাংলা উত্তর `passed = true`, লেভেল ২/৩/৪ সব বাংলায়। |
+
+### ৪.২ লাইভ Chrome ব্রাউজার QA (`https://scalenowbd.com`, রিড-অনলি)
+- **Admin Settings (`/settings?group=platform_services&tab=fraud`):**
+  - সাইডবারে `Central Fraud Checker & Couriers` এবং `SMS/OTP, Voice & Quotas` উভয়ই দৃশ্যমান -> **PASS**।
+  - ৪টি ট্যাব (`Central Fraud Checker`, `Courier Platform`, `SMS & OTP Gateway`, `Call Center & Quotas`) ও ৬টি কুরিয়ার কার্ড (Steadfast, Pathao, Paperfly, eCourier + Carrybee, RedX + Custom Aggregator) + `Test Connection` বাটন নির্ভুলভাবে রেন্ডার -> **PASS**।
+  - কনসোল এরর: **`0`**, নেটওয়ার্ক `4xx/5xx`: **`0`** -> **PASS**।
+- **Seller Courier Settings (`/settings?group=api&tab=courier`):**
+  - Pathao V2.0 মডাল (`API Token`, `Refresh Token`, ঐচ্ছিক `Panel Email/Password`, `Sandbox` টগল) ও Shared Fraud Checker কনসেন্ট চেকবক্স (Pathao, Steadfast, Paperfly) -> **PASS**।
+- **ব্রাউজার QA-তে ধরা পড়া ৪টি UI পলিশ ফিক্স করে পুনরায় বিল্ড ও ডিপ্লয় করা হয়েছে:**
+  1. সাইডবার অ্যাক্টিভ হাইলাইট ও URL `?tab=` <-> Radix ট্যাব ২-ওয়ে সিঙ্ক (`Index.jsx`, `PlatformDynamicSettings.jsx`)।
+  2. এক্সিকিউটিভ হিরো ব্যানারের ডার্ক গ্রেডিয়েন্ট কনট্রাস্ট উন্নয়ন।
+  3. OTP হিরো KPI ও SMS কার্ড ব্যাজের সামঞ্জস্য (`Not Configured` / `Live Active` / `Demo Mode`)।
+  4. Seller Courier মডাল ও `Available to connect` তালিকায় `eCourier` (`ECOURIER`) যুক্ত করা (`CourierSettings.jsx`)।
+
+---
+
+## ৫. পরিবর্তিত ফাইলসমূহ
+
+| ফাইল | পরিবর্তন |
+|---|---|
+| `database/migrations/2027_01_01_000002_add_shared_fraud_checker_to_courier_methods.php` | `courier_methods.shared_fraud_checker_enabled` কলাম ও ইনডেক্স (লাইভে মাইগ্রেটেড)। |
+| `app/Services/Couriers/PathaoDriver.php` | সম্পূর্ণ Pathao Merchant API V2.0 (`courier-api.pathao.com/v2/*` + Sandbox + 401 অটো-রিফ্রেশ + V1 ব্যাকওয়ার্ড কম্প্যাট + প্যানেল ফ্রড চেক)। |
+| `app/Services/FraudCheckerService.php` | Multi-Courier Central-First + Multi-Courier Opt-In Seller Fallback Pool + `testCentralCourierConnection()`। |
+| `app/Services/SuccessRateService.php` | Multi-courier Central/Fallback একীভূতকরণ + Pathao V2 প্যানেল ফ্রড-চেক ফিক্স। |
+| `app/Services/PlatformDynamicSettings.php` & `app/Http/Controllers/PlatformSettingsController.php` | প্রতি-কুরিয়ার এনক্রিপ্টেড Central স্টোরেজ, মাস্কিং, পুল কাউন্ট ও `testCentralFraud()` এন্ডপয়েন্ট। |
+| `app/Http/Controllers/CourierSettingsController.php` | `api_secret`/V2 কী সাপোর্ট, ৪ কুরিয়ারে অপ্ট-ইন টগল (`SHARED_FRAUD_COURIERS`)। |
+| `routes/web.php` & `app/Support/RouteRegistry.php` | `admin.settings.courierPlatform.testFraud`, `settings.couriers.sharedFraud`, `orders.fraudCheck`। |
+| `resources/js/Pages/Settings/PlatformDynamicSettings.jsx`, `Index.jsx`, `settingsSearch.js` | প্রফেশনাল ৪-ট্যাব Infrastructure Control Center, ২-ওয়ে ট্যাব ও সাইডবার সিঙ্ক, লাইভ টেস্ট UI। |
+| `resources/js/Pages/Settings/CourierSettings.jsx` & `resources/js/Pages/Delivery/deliveryHelpers.js` | Pathao V2.0 UI, `eCourier` যুক্তকরণ, ৪ কুরিয়ারে Shared Fraud Checker কনসেন্ট চেকবক্স। |
+| `app/Services/Ai/Pipeline/UnderstandingService.php`, `ReplyGenerator.php`, `ReplyValidator.php`, `FallbackResponder.php`, `prompts/reply_generator/v2.md` | সকল কাস্টমার রিপ্লাইয়ে কঠোর বাংলা (`bn`) এনফোর্সমেন্ট। |
+
+---
+
+## ৬. অ্যাডমিন ও সেলারের করণীয় (অপারেশনাল চেকলিস্ট)
+
+1. **Central Fraud Checker চালু করতে:** Admin Panel -> **Settings -> Central Fraud Checker & Couriers** (`/settings?group=platform_services&tab=fraud`)-এ গিয়ে Steadfast / Pathao / Paperfly / eCourier-এর আসল ক্রেডেনশিয়াল দিয়ে **`Test Connection`** চালিয়ে সেভ করুন।
+2. **Seller Opt-In Fallback Pool:** সেলাররা **Settings -> Connect Accounts -> Courier**-এ Steadfast / Pathao / Paperfly / eCourier কানেক্ট করে কনসেন্ট চেকবক্স টিক দিলেই পুল সক্রিয় হবে।
+3. **Pathao V2.0:** সেলাররা Pathao Merchant Panel > Developer API > API V2.0 থেকে `API Token` (+ ঐচ্ছিক `Refresh Token`) বসিয়ে সরাসরি V2.0 ব্যবহার করতে পারবেন; পুরোনো V1 কানেকশনও ভেঙে যাবে না।

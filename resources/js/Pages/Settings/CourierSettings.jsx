@@ -64,6 +64,7 @@ const TYPE_LABELS = {
     PATHAO: 'Pathao',
     STEADFAST: 'Steadfast',
     PAPERFLY: 'Paperfly',
+    ECOURIER: 'eCourier',
     CARRYBEE: 'Carrybee',
     REDX: 'RedX',
     OTHERS: 'Manual (Other)',
@@ -335,7 +336,7 @@ export default function CourierSettings({ couriers }) {
     );
 
     const unconnectedCore = useMemo(
-        () => ['PATHAO', 'STEADFAST', 'PAPERFLY', 'CARRYBEE', 'REDX']
+        () => ['PATHAO', 'STEADFAST', 'PAPERFLY', 'ECOURIER', 'CARRYBEE', 'REDX']
             .filter((tp) => !connectedKeys.has(normalizeCourierKey(tp))),
         [connectedKeys],
     );

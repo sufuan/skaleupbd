@@ -2654,7 +2654,7 @@ export default function SettingsIndex({
             { id: 'gateway', label: 'Platform Payment Numbers', tabs: [] },
             { id: 'packages', label: 'Seller Packages & Pricing', tabs: [] },
             { id: 'platform_features', label: 'Seller Menu Access', tabs: [] },
-            { id: 'platform_services', label: 'Service Rates & Quotas', tabs: [] },
+            { id: 'platform_services', label: 'Central Fraud Checker, Couriers, SMS & Voice', tabs: [] },
             { id: 'platform_ai', label: 'AI Integration', tabs: [] },
         ] : []),
     ]), [staffRoles?.can_manage, hasShop, scope.canEditPlatform, scope.mode]);
@@ -2691,6 +2691,9 @@ export default function SettingsIndex({
     const [group, setGroup] = useState(() => validGroup(initG));
     const g = groups.find((x) => x.id === group) || groups[0];
     const [tab, setTab] = useState(() => {
+        if (initG === 'platform_services') {
+            return ['fraud', 'courier', 'sms', 'voice'].includes(initT) ? initT : 'fraud';
+        }
         if (initT && g.tabs.some(([id]) => id === initT)) return initT;
         return g.tabs[0]?.[0];
     });
@@ -2700,7 +2703,9 @@ export default function SettingsIndex({
         const id = validGroup(normG);
         setGroup(id);
         const ng = groups.find((x) => x.id === id);
-        if (normT && ng?.tabs?.some(([tid]) => tid === normT)) {
+        if (id === 'platform_services') {
+            setTab(['fraud', 'courier', 'sms', 'voice'].includes(normT) ? normT : 'fraud');
+        } else if (normT && ng?.tabs?.some(([tid]) => tid === normT)) {
             setTab(normT);
         } else if (scope.mode === 'platform_admin' && id === 'api') {
             setTab('channels');
@@ -2721,9 +2726,11 @@ export default function SettingsIndex({
     const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
     const [highlightTarget, setHighlightTarget] = useState(null);
     const [navHistory, setNavHistory] = useState([]);
-    const pageId = (group === 'staff' || group === 'business' || group === 'security' || group === 'home' || group === 'gateway' || group === 'pbx' || group === 'api' || group.startsWith('platform_') || group === 'packages')
-        ? group
-        : (tab || group);
+    const pageId = group === 'platform_services'
+        ? ((tab === 'sms' || tab === 'voice') ? 'platform_services' : 'platform_fraud')
+        : ((group === 'staff' || group === 'business' || group === 'security' || group === 'home' || group === 'gateway' || group === 'pbx' || group === 'api' || group.startsWith('platform_') || group === 'packages')
+            ? group
+            : (tab || group));
 
     const resolveSectionLabel = (gid, tid) => {
         if (gid === 'home' && scope.mode === 'platform_admin') {
@@ -2740,7 +2747,9 @@ export default function SettingsIndex({
         const [normG, normT] = normalizeRoute(rawGid, tid);
         const gid = validGroup(normG);
         const ng = groups.find((x) => x.id === gid);
-        const nextTab = (normT && ng?.tabs?.some(([id]) => id === normT)) ? normT : ng?.tabs[0]?.[0];
+        const nextTab = gid === 'platform_services'
+            ? (['fraud', 'courier', 'sms', 'voice'].includes(normT) ? normT : 'fraud')
+            : ((normT && ng?.tabs?.some(([id]) => id === normT)) ? normT : ng?.tabs[0]?.[0]);
 
         if (recordHistory && (gid !== group || (nextTab || null) !== (tab || null))) {
             setNavHistory((prev) => [
@@ -3207,7 +3216,11 @@ export default function SettingsIndex({
                         <AdminSellerMenusPanel sellers={adminSellersMenus || []} />
                     )}
                     {group === 'platform_services' && scope.canEditPlatform && (
-                        <PlatformServicesSettings platformDynamic={activeDyn} initialTab={tab || 'fraud'} />
+                        <PlatformServicesSettings
+                            platformDynamic={activeDyn}
+                            initialTab={tab || 'fraud'}
+                            onTabChange={(nextT) => { setTab(nextT); syncUrl('platform_services', nextT); }}
+                        />
                     )}
                     {group === 'platform_ai' && scope.canEditPlatform && (
                         <PlatformAiIntegration platformDynamic={activeDyn} aiAnalytics={aiAnalytics} aiPoolData={aiPoolData} />

@@ -753,9 +753,10 @@ const UNSUPPORTED_DIRECT_COURIERS = [
     },
 ];
 
-export function PlatformServicesSettings({ platformDynamic, initialTab = 'fraud' }) {
+export function PlatformServicesSettings({ platformDynamic, initialTab = 'fraud', onTabChange }) {
     const dyn = platformDynamic || DEFAULT_PLATFORM_DYNAMIC;
     const cp = dyn.courier_platform || DEFAULT_PLATFORM_DYNAMIC.courier_platform;
+    const smsConfigured = Boolean(dyn.sms_otp?.api_key_set && dyn.sms_otp?.provider);
     const [activeTab, setActiveTab] = useState(
         ['fraud', 'courier', 'sms', 'voice'].includes(initialTab) ? initialTab : 'fraud',
     );
@@ -764,6 +765,10 @@ export function PlatformServicesSettings({ platformDynamic, initialTab = 'fraud'
             setActiveTab(initialTab);
         }
     }, [initialTab]);
+    const handleTabChange = (nextTab) => {
+        setActiveTab(nextTab);
+        onTabChange?.(nextTab);
+    };
 
     const buildCentralCourierState = (src) => {
         const out = {};
@@ -887,38 +892,45 @@ export function PlatformServicesSettings({ platformDynamic, initialTab = 'fraud'
     return (
         <div className="space-y-4">
             {/* Executive Infrastructure & Fraud Control Header */}
-            <div className="rounded-xl border border-[var(--line)] bg-gradient-to-br from-[#411550] via-[#511b63] to-[#2e0e3a] p-5 text-white shadow-sm">
+            <div
+                className="rounded-xl border border-purple-900/30 p-5 text-white shadow-sm"
+                style={{ background: 'linear-gradient(135deg, #2e1065 0%, #411550 52%, #1e1b4b 100%)' }}
+            >
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
-                        <div className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-purple-100">
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white">
                             <ShieldCheck size={12} aria-hidden="true" />
                             <span>{t('Platform Infrastructure Control Center')}</span>
                         </div>
                         <h2 className="mt-2 mb-1 text-[20px] font-bold tracking-tight text-white">
                             {t('Central Fraud Checker, Couriers, SMS & Voice')}
                         </h2>
-                        <p className="m-0 text-[12.5px] text-purple-100/85 max-w-2xl">
+                        <p className="m-0 text-[12.5px] text-purple-100/90 max-w-2xl">
                             {t('Configure multi-courier Central Fraud Checker APIs (Priority 1), monitor opted-in seller fallback pools (Priority 2), and manage platform SMS/OTP and Call Center rates.')}
                         </p>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/12 px-3 py-1.5 text-[12px] font-medium">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-[12px] font-medium text-white">
                             <CheckCircle2 size={13} className="text-emerald-300" aria-hidden="true" />
                             <span>{t('Central Couriers')}: {toLocaleDigits(configuredCentralCount)}/4</span>
                         </span>
-                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/12 px-3 py-1.5 text-[12px] font-medium">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-[12px] font-medium text-white">
                             <Truck size={13} className="text-amber-300" aria-hidden="true" />
                             <span>{t('Seller Fallback Pool')}: {toLocaleDigits(totalPoolCount)}</span>
                         </span>
-                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/12 px-3 py-1.5 text-[12px] font-medium">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-[12px] font-medium text-white">
                             <MessageSquare size={13} className="text-sky-300" aria-hidden="true" />
-                            <span>OTP: {dyn.sms_otp?.provider ? `${dyn.sms_otp.provider} (${dyn.sms_otp.mode || 'live'})` : t('Not set')}</span>
+                            <span>
+                                OTP: {smsConfigured
+                                    ? `${dyn.sms_otp.provider} (${dyn.sms_otp.mode || 'live'})`
+                                    : t('Not Configured')}
+                            </span>
                         </span>
                     </div>
                 </div>
             </div>
 
-            <TabsPrimitive.Root value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+            <TabsPrimitive.Root value={activeTab} onValueChange={handleTabChange} className="space-y-4">
                 <TabsPrimitive.List
                     aria-label={t('Platform Services Sections')}
                     className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--card)] p-1.5"
@@ -1255,7 +1267,9 @@ export function PlatformServicesSettings({ platformDynamic, initialTab = 'fraud'
                                     </div>
                                 </div>
                             </div>
-                            <span className="sx-pill is-ok">{t('Live Active')}</span>
+                            <span className={`sx-pill ${smsConfigured ? 'is-ok' : 'is-warn'}`}>
+                                {smsConfigured ? (dyn.sms_otp?.mode === 'demo' ? t('Demo Mode') : t('Live Active')) : t('Not Configured')}
+                            </span>
                         </div>
                         <div className="setx-form2">
                             <div className="frow">
