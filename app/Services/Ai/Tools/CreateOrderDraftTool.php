@@ -278,6 +278,7 @@ class CreateOrderDraftTool implements AiTool
                     conversation: $conv,
                     existingDraftQty: $draftQtyByPid[$pid] ?? null,
                     rawCurrentTurnText: $latestInboundText !== '' ? $latestInboundText : null,
+                    isMultiItemCart: count($cartItems) > 1,
                 );
                 if ($sanitized['status'] === 'clarification_needed') {
                     return [

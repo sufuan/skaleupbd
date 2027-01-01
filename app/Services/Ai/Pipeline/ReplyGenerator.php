@@ -222,7 +222,7 @@ class ReplyGenerator
                                 $cProd = \App\Models\Product::where('business_id', $biz)->find((int) $itemRow['product_id']);
                                 if ($cProd && $cProd->effectiveUnitsPerPack() > 1.0 && in_array($cProd->effectiveSaleType(), ['pack', 'combo', 'set'], true)) {
                                     $pQty = max(1, (int) ($itemRow['quantity'] ?? $itemRow['qty'] ?? 1));
-                                    $qCheck = $qtySvc->resolveOrderQuantityForConversation($cProd, $pQty, $conversation);
+                                    $qCheck = $qtySvc->resolveOrderQuantityForConversation($cProd, $pQty, $conversation, null, null, count($args[$listKey]) > 1);
                                     if ($qCheck['status'] === 'resolved' && ! empty($qCheck['order_qty'])) {
                                         $args[$listKey][$iIdx]['quantity'] = (int) $qCheck['order_qty'];
                                         unset($args[$listKey][$iIdx]['qty']);

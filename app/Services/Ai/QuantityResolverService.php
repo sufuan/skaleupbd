@@ -515,6 +515,7 @@ class QuantityResolverService
         \App\Models\Conversation $conversation,
         ?int $existingDraftQty = null,
         ?string $rawCurrentTurnText = null,
+        bool $isMultiItemCart = false,
     ): array {
         $safeProposed = max(1, $proposedQty);
         $saleType = $product->effectiveSaleType();
@@ -555,6 +556,40 @@ class QuantityResolverService
             if ($txt !== '' && ! in_array($txt, $rawMessages, true)) {
                 $rawMessages[] = $txt;
             }
+        }
+
+        // Multi-item mixed cart isolation (Section 25.12):
+        // Never let Product A's quantity in a shared message clobber Product B's quantity!
+        // Only guard against the LLM passing `qty == units_per_pack` without an explicit N-set/combo request.
+        if ($isMultiItemCart) {
+            $packInt = (int) round($unitsPerPack);
+            if ($safeProposed === $packInt && $packInt > 1) {
+                $joined = mb_strtolower(strtr(implode(' ', $rawMessages), self::BANGLA_DIGITS), 'UTF-8');
+                $explicitPackReq = (bool) preg_match('/(?<![\p{L}\d])'.$packInt.'\s*(?:টা|টি|ta|ti)?\s*(?:সেট|প্যাক|প্যাকেট|প্যাকেজ|কম্বো|বান্ডেল|sets?|packs?|combos?)/iu', $joined);
+                if (! $explicitPackReq) {
+                    return [
+                        'status' => 'resolved',
+                        'order_qty' => 1,
+                        'source' => 'multi_item_combo_guard',
+                        'reason' => 'prevented_title_qty_multiplication_in_mixed_cart',
+                        'message_bn' => null,
+                        'corrected_from' => $safeProposed,
+                        'resolver_result' => null,
+                        'meta' => ['units_per_pack' => $unitsPerPack, 'sale_type' => $saleType],
+                    ];
+                }
+            }
+
+            return [
+                'status' => 'resolved',
+                'order_qty' => $safeProposed,
+                'source' => 'multi_item_isolated',
+                'reason' => null,
+                'message_bn' => null,
+                'corrected_from' => null,
+                'resolver_result' => null,
+                'meta' => ['units_per_pack' => $unitsPerPack, 'sale_type' => $saleType],
+            ];
         }
 
         // 1. Evaluate the latest customer turn first
