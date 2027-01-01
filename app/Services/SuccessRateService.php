@@ -196,7 +196,8 @@ class SuccessRateService
         // Step B: Shop's own connected direct courier checks (Pathao, Paperfly, eCourier, and own Steadfast if not yet answered)
         $required = [
             'STEADFAST' => ['api_key', 'api_secret'],
-            'PATHAO' => ['client_id', 'client_secret', 'client_email', 'password'],
+            // Pathao merchant panel fraud check needs panel email + password (works for BOTH V1 and V2 connections)
+            'PATHAO' => ['client_email', 'password'],
             'ECOURIER' => ['api_key', 'api_secret', 'user_id'],
             // Paperfly Smart Check signs in with the shop's own panel login.
             'PAPERFLY' => ['username', 'password'],

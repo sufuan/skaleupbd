@@ -15,11 +15,11 @@ use Illuminate\Support\Facades\Http;
  *   - Uses `credentials.api_token` (Bearer token) + optional `credentials.refresh_token`.
  *   - Automatically refreshes expired tokens via `POST {{host}}/v2/refresh-token` and persists
  *     the rotated `api_token` / `refresh_token` encrypted back onto `CourierMethod`.
- *   - Supports Production (`https://api-hermes.pathao.com`) and Sandbox (`https://courier-api-sandbox.pathao.com`).
+ *   - Supports Production (`https://courier-api.pathao.com`) and Sandbox (`https://courier-api-sandbox.pathao.com`).
  *
  * Legacy V1 Fallback:
  *   - Existing connections with `client_id` + `client_secret` + `client_email` + `password`
- *     continue working seamlessly until migrated to a V2 API Token.
+ *     continue working seamlessly on `https://api-hermes.pathao.com/aladdin/api/v1/*` until migrated to a V2 API Token.
  *
  * Fraud Check (Section 19):
  *   - Official V2 Fraud Check endpoint is still "Coming Soon" on Pathao.
@@ -40,7 +40,7 @@ class PathaoDriver implements CourierDriver
             || trim((string) ($c['refresh_token'] ?? '')) !== '';
     }
 
-    /** Sandbox and production differ ONLY in the host + credentials; V2 paths are identical. */
+    /** Sandbox and production differ ONLY in the host + credentials; V2 paths live on courier-api.pathao.com/v2/*. */
     public function base(CourierMethod $method): string
     {
         $c = $method->credentials ?? [];
@@ -48,8 +48,12 @@ class PathaoDriver implements CourierDriver
             return rtrim(trim($c['base_url']), '/');
         }
 
-        return ! empty($c['sandbox'])
-            ? 'https://courier-api-sandbox.pathao.com'
+        if (! empty($c['sandbox'])) {
+            return 'https://courier-api-sandbox.pathao.com';
+        }
+
+        return $this->isV2($method)
+            ? 'https://courier-api.pathao.com'
             : 'https://api-hermes.pathao.com';
     }
 
