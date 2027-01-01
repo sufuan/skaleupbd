@@ -12,7 +12,7 @@ export const CORE_COURIER_KEYS = ['pathao', 'steadfast', 'paperfly', 'carrybee']
 export const AGE_BUCKET_ORDER = ['0–7', '8–15', '16–30', '31+'];
 
 const REQUIRED_CRED_KEYS = {
-    PATHAO: ['client_id', 'client_secret', 'client_email', 'password'],
+    PATHAO: ['api_token'], // Pathao API V2.0 (legacy V1 client_id+client_secret+client_email+password also accepted below)
     STEADFAST: ['api_key', 'api_secret'],
     PAPERFLY: ['username', 'password'],
     CARRYBEE: ['client_id', 'client_secret', 'client_context'],
@@ -20,6 +20,8 @@ const REQUIRED_CRED_KEYS = {
     ECOURIER: ['api_key', 'api_secret', 'user_id'],
     OTHERS: [],
 };
+
+const PATHAO_V1_KEYS = ['client_id', 'client_secret', 'client_email', 'password'];
 
 export function normalizeCourierKey(raw) {
     const str = String(raw || '').trim().toLowerCase();
@@ -68,15 +70,19 @@ export function isCourierConnected(method) {
 
     // If credentials map is provided, verify at least required non-optional keys are set or filled
     if (method.credentials && typeof method.credentials === 'object') {
-        const req = REQUIRED_CRED_KEYS[type] || [];
-        if (req.length > 0) {
-            const hasAllReq = req.every((k) => {
-                const entry = method.credentials[k];
-                if (!entry) return false;
-                if (typeof entry === 'object') return Boolean(entry.set || String(entry.value || '').trim());
-                return Boolean(String(entry).trim());
-            });
-            if (!hasAllReq) return false;
+        const hasKey = (k) => {
+            const entry = method.credentials[k];
+            if (!entry) return false;
+            if (typeof entry === 'object') return Boolean(entry.set || String(entry.value || '').trim());
+            return Boolean(String(entry).trim());
+        };
+        if (type === 'PATHAO') {
+            const hasV2 = hasKey('api_token') || hasKey('refresh_token');
+            const hasV1 = PATHAO_V1_KEYS.every(hasKey);
+            if (!hasV2 && !hasV1) return false;
+        } else {
+            const req = REQUIRED_CRED_KEYS[type] || [];
+            if (req.length > 0 && !req.every(hasKey)) return false;
         }
     }
 
@@ -113,12 +119,21 @@ export function dedupeConnectedCouriers(methods = []) {
 
 export function validateCourierCredentials(type, creds = {}, existingMethod = null) {
     const upper = String(type || 'STEADFAST').toUpperCase();
+    const isFilled = (key) => Boolean(String(creds[key] ?? '').trim()) || Boolean(existingMethod?.credentials?.[key]?.set);
+    if (upper === 'PATHAO') {
+        const hasV2 = isFilled('api_token') || isFilled('refresh_token');
+        const hasV1 = PATHAO_V1_KEYS.every(isFilled);
+        if (!hasV2 && !hasV1) {
+            return {
+                valid: false,
+                missing: ['api_token'],
+                message: 'Connection failed: please enter your Pathao API V2.0 Token (from Developer API > API V2.0) before saving.',
+            };
+        }
+        return { valid: true, missing: [], message: '' };
+    }
     const required = REQUIRED_CRED_KEYS[upper] || [];
-    const missing = required.filter((key) => {
-        const typed = String(creds[key] ?? '').trim();
-        const alreadySaved = Boolean(existingMethod?.credentials?.[key]?.set);
-        return !typed && !alreadySaved;
-    });
+    const missing = required.filter((key) => !isFilled(key));
     if (missing.length > 0) {
         return {
             valid: false,

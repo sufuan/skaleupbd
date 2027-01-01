@@ -729,6 +729,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/admin/settings/landing', [\App\Http\Controllers\PlatformSettingsController::class, 'landing'])->name('platform.settings.landing');
     Route::post('/admin/settings/sms-otp', [\App\Http\Controllers\PlatformSettingsController::class, 'smsOtp'])->name('platform.settings.smsOtp');
     Route::post('/admin/settings/courier-platform', [\App\Http\Controllers\PlatformSettingsController::class, 'courierPlatform'])->name('platform.settings.courierPlatform');
+    Route::post('/admin/settings/courier-platform/test-fraud', [\App\Http\Controllers\PlatformSettingsController::class, 'testCentralFraud'])->middleware('throttle:30,1')->name('platform.settings.courierPlatform.testFraud');
     Route::post('/admin/settings/call-center-pricing', [\App\Http\Controllers\PlatformSettingsController::class, 'callCenterPricing'])->name('platform.settings.callCenterPricing');
     Route::post('/admin/settings/ai-limits', [\App\Http\Controllers\PlatformSettingsController::class, 'aiLimits'])->name('platform.settings.aiLimits');
     Route::get('/admin/ai-integration', [\App\Http\Controllers\PlatformSettingsController::class, 'aiIntegrationPage'])->name('platform.aiIntegration');

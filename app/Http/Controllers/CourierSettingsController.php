@@ -33,9 +33,15 @@ class CourierSettingsController extends Controller
      * masked suffix and no clear non-secret values either - a
      * read-only support view needs set/not-set only.
      */
+    /** Secret keys masked on read and never logged in plain text. */
+    private const SECRET_KEYS = ['api_key', 'api_secret', 'api_token', 'refresh_token', 'client_secret', 'password', 'account_password', 'access_token', 'webhook_token', 'webhook_secret', 'client_context', 'webhook_integration_pending_at'];
+
+    /** Couriers eligible for read-only shared Fraud Checker fallback opt-in. */
+    public const SHARED_FRAUD_COURIERS = ['STEADFAST', 'PATHAO', 'PAPERFLY', 'ECOURIER'];
+
     public static function methodView(CourierMethod $m, bool $redact = false): array
     {
-        $secretKeys = ['api_key', 'api_secret', 'client_secret', 'password', 'account_password', 'access_token', 'webhook_token', 'webhook_secret', 'client_context', 'webhook_integration_pending_at'];
+        $secretKeys = self::SECRET_KEYS;
         $creds = [];
         foreach (($m->credentials ?? []) as $k => $v) {
             $isSecret = in_array($k, $secretKeys, true);
@@ -56,7 +62,10 @@ class CourierSettingsController extends Controller
             'is_active' => $m->is_active,
             'is_default' => $m->is_default,
             'is_preferred' => $m->is_preferred,
-            'shared_fraud_checker_enabled' => $m->courier_type === 'STEADFAST' && (bool) ($m->shared_fraud_checker_enabled ?? false),
+            'shared_fraud_checker_enabled' => in_array($m->courier_type, self::SHARED_FRAUD_COURIERS, true) && (bool) ($m->shared_fraud_checker_enabled ?? false),
+            'api_version' => $m->courier_type === 'PATHAO'
+                ? (! empty(($m->credentials ?? [])['api_token']) || ! empty(($m->credentials ?? [])['refresh_token']) ? 'v2' : 'v1')
+                : null,
             'sandbox' => ! empty(($m->credentials ?? [])['sandbox']),
             // Automatic status updates no longer depend on a webhook
             // secret: a scheduled sweep pulls every in-flight parcel's
@@ -75,7 +84,7 @@ class CourierSettingsController extends Controller
     }
 
     /** Credential keys whose values must never land in the Change History in plain text. */
-    private const HISTORY_SECRET_KEYS = ['api_key', 'api_secret', 'client_secret', 'password', 'account_password', 'access_token', 'webhook_token', 'webhook_secret', 'client_context', 'webhook_integration_pending_at'];
+    private const HISTORY_SECRET_KEYS = ['api_key', 'api_secret', 'api_token', 'refresh_token', 'client_secret', 'password', 'account_password', 'access_token', 'webhook_token', 'webhook_secret', 'client_context', 'webhook_integration_pending_at'];
 
     /** History-safe snapshot of a courier connection: secret credential values are replaced by a set/empty marker. */
     private function courierSnapshot(CourierMethod $m): array
@@ -115,8 +124,9 @@ class CourierSettingsController extends Controller
     }
 
     private const ALLOWED_CREDENTIAL_KEYS = [
-        'api_key', 'api_secret', 'secret_key', 'client_id', 'client_secret', 'client_email',
-        'client_context', 'username', 'password', 'store_id', 'token', 'access_token',
+        'api_key', 'api_secret', 'secret_key', 'api_token', 'refresh_token',
+        'client_id', 'client_secret', 'client_email', 'client_context',
+        'username', 'password', 'store_id', 'token', 'access_token',
         'pickup_store', 'pickup_store_id', 'default_weight', 'webhook_secret',
         'webhook_token', 'user_id', 'merchant_id', 'base_url', 'grant_type',
     ];
@@ -164,7 +174,7 @@ class CourierSettingsController extends Controller
             && CourierMethod::where('business_id', $this->businessId($request))->where('courier_type', $data['courier_type'])->where('is_active', true)->exists()) {
             return back()->with('error', __(':name is already connected - configure the existing connection instead', ['name' => CourierMethod::LABELS[$data['courier_type']] ?? $data['courier_type']]));
         }
-        $sharedFraudOptIn = $data['courier_type'] === 'STEADFAST' && ! empty($data['shared_fraud_checker_enabled']);
+        $sharedFraudOptIn = in_array($data['courier_type'], self::SHARED_FRAUD_COURIERS, true) && ! empty($data['shared_fraud_checker_enabled']);
         $method = CourierMethod::create([
             'business_id' => $this->businessId($request),
             'name' => $data['name'],
@@ -271,7 +281,7 @@ class CourierSettingsController extends Controller
             'credentials' => $creds,
         ];
         if (array_key_exists('shared_fraud_checker_enabled', $data)) {
-            $updatePayload['shared_fraud_checker_enabled'] = $courier->courier_type === 'STEADFAST'
+            $updatePayload['shared_fraud_checker_enabled'] = in_array($courier->courier_type, self::SHARED_FRAUD_COURIERS, true)
                 && (bool) $data['shared_fraud_checker_enabled'];
         }
         $courier->update($updatePayload);
@@ -335,20 +345,21 @@ class CourierSettingsController extends Controller
     }
 
     /**
-     * Explicit opt-in / opt-out toggle for sharing an active Steadfast API key
-     * strictly for read-only platform Fraud Checker fallback (never parcel/history endpoints).
+     * Explicit opt-in / opt-out toggle for sharing an active fraud-capable courier API
+     * (Steadfast, Pathao, Paperfly, eCourier) strictly for read-only platform Fraud Checker fallback
+     * (never parcel booking, tracking, or seller delivery history).
      */
     public function toggleSharedFraud(Request $request, CourierMethod $courier)
     {
         abort_unless((int) $courier->business_id === $this->businessId($request), 404);
-        abort_unless($courier->courier_type === 'STEADFAST', 422, 'Shared Fraud Checker fallback is supported for connected Steadfast accounts only.');
+        abort_unless(in_array($courier->courier_type, self::SHARED_FRAUD_COURIERS, true), 422, 'Shared Fraud Checker fallback is supported for Steadfast, Pathao, Paperfly, and eCourier accounts only.');
 
         $enabled = $request->has('enabled')
             ? $request->boolean('enabled')
             : ! (bool) $courier->shared_fraud_checker_enabled;
 
         if ($enabled && ! $courier->is_active) {
-            return back()->with('error', __('Connect and activate your Steadfast account before enabling shared Fraud Checker fallback.'));
+            return back()->with('error', __('Connect and activate your :courier account before enabling shared Fraud Checker fallback.', ['courier' => $courier->label()]));
         }
 
         $oldSnapshot = $this->courierSnapshot($courier);
@@ -357,8 +368,8 @@ class CourierSettingsController extends Controller
         $this->logCourierChange($request, $courier, $oldSnapshot);
 
         return back()->with('success', $enabled
-            ? __('Shared Fraud Checker fallback enabled for Steadfast.')
-            : __('Shared Fraud Checker fallback disabled. Your personal Steadfast integration remains active.'));
+            ? __('Shared Fraud Checker fallback enabled for :courier.', ['courier' => $courier->label()])
+            : __('Shared Fraud Checker fallback disabled for :courier. Your personal courier integration remains active.', ['courier' => $courier->label()]));
     }
 
     public function setDefault(Request $request, CourierMethod $courier)

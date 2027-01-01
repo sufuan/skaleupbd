@@ -308,27 +308,74 @@ class PlatformDynamicSettings
 
         unset($cp['central_fraud_api_key_enc'], $cp['central_fraud_api_secret_enc']);
 
-        $eligiblePoolCount = 0;
+        // Mask per-courier Central Fraud Checker credentials (NEVER expose encrypted blobs or secrets)
+        $rawCentral = is_array($cp['central_couriers'] ?? null) ? $cp['central_couriers'] : [];
+        $maskedCentral = [];
+        foreach (['STEADFAST', 'PATHAO', 'PAPERFLY', 'ECOURIER', 'CUSTOM_AGGREGATOR'] as $ctype) {
+            $e = is_array($rawCentral[$ctype] ?? null) ? $rawCentral[$ctype] : [];
+            $akSet = ! empty($e['api_key_enc']) || ($ctype === 'STEADFAST' && $keySet);
+            $akLast4 = (string) ($e['api_key_last4'] ?? ($ctype === 'STEADFAST' ? $keyLast4 : ''));
+            $asSet = ! empty($e['api_secret_enc']) || ($ctype === 'STEADFAST' && $secSet);
+            $asLast4 = (string) ($e['api_secret_last4'] ?? ($ctype === 'STEADFAST' ? $secLast4 : ''));
+            $pwSet = ! empty($e['password_enc']);
+            $pwLast4 = (string) ($e['password_last4'] ?? '');
+
+            $configured = match ($ctype) {
+                'STEADFAST' => $akSet && $asSet,
+                'PATHAO' => ! empty($e['client_email']) && $pwSet,
+                'PAPERFLY' => ! empty($e['username']) && $pwSet,
+                'ECOURIER' => $akSet && $asSet && ! empty($e['user_id']),
+                'CUSTOM_AGGREGATOR' => ! empty($e['endpoint']) && $akSet,
+                default => false,
+            };
+
+            $maskedCentral[$ctype] = [
+                'enabled' => array_key_exists('enabled', $e) ? (bool) $e['enabled'] : true,
+                'configured' => $configured,
+                'client_email' => (string) ($e['client_email'] ?? ''),
+                'username' => (string) ($e['username'] ?? ''),
+                'user_id' => (string) ($e['user_id'] ?? ''),
+                'endpoint' => (string) ($e['endpoint'] ?? ''),
+                'api_key' => '',
+                'api_key_set' => $akSet,
+                'api_key_masked' => $akSet && $akLast4 !== '' ? '••••' . $akLast4 : ($akSet ? '••••' : ''),
+                'api_secret' => '',
+                'api_secret_set' => $asSet,
+                'api_secret_masked' => $asSet && $asLast4 !== '' ? '••••' . $asLast4 : ($asSet ? '••••' : ''),
+                'password' => '',
+                'password_set' => $pwSet,
+                'password_masked' => $pwSet && $pwLast4 !== '' ? '••••' . $pwLast4 : ($pwSet ? '••••' : ''),
+            ];
+        }
+
+        // Per-courier opted-in seller fallback pool counts
+        $poolCounts = ['STEADFAST' => 0, 'PATHAO' => 0, 'PAPERFLY' => 0, 'ECOURIER' => 0];
         try {
             if (\Illuminate\Support\Facades\Schema::hasTable('courier_methods')
                 && \Illuminate\Support\Facades\Schema::hasColumn('courier_methods', 'shared_fraud_checker_enabled')) {
-                $eligiblePoolCount = \App\Models\CourierMethod::where('courier_type', 'STEADFAST')
-                    ->where('is_active', true)
+                $rows = \App\Models\CourierMethod::where('is_active', true)
                     ->where('shared_fraud_checker_enabled', true)
-                    ->count();
+                    ->whereIn('courier_type', array_keys($poolCounts))
+                    ->selectRaw('courier_type, COUNT(*) as cnt')
+                    ->groupBy('courier_type')
+                    ->get();
+                foreach ($rows as $r) {
+                    $poolCounts[(string) $r->courier_type] = (int) $r->cnt;
+                }
             }
         } catch (\Throwable) {
-            $eligiblePoolCount = 0;
         }
 
         return array_merge($cp, [
+            'central_couriers' => $maskedCentral,
             'central_fraud_api_key' => '',
             'central_fraud_api_key_set' => $keySet,
-            'central_fraud_api_key_masked' => $keySet && $keyLast4 !== '' ? '••••'.$keyLast4 : '',
+            'central_fraud_api_key_masked' => $keySet && $keyLast4 !== '' ? '••••' . $keyLast4 : '',
             'central_fraud_api_secret' => '',
             'central_fraud_api_secret_set' => $secSet,
-            'central_fraud_api_secret_masked' => $secSet && $secLast4 !== '' ? '••••'.$secLast4 : '',
-            'shared_fallback_pool_count' => $eligiblePoolCount,
+            'central_fraud_api_secret_masked' => $secSet && $secLast4 !== '' ? '••••' . $secLast4 : '',
+            'shared_fallback_pool_count' => array_sum($poolCounts),
+            'shared_fallback_pool_by_courier' => $poolCounts,
         ]);
     }
 

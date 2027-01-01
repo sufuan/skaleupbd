@@ -1,7 +1,9 @@
 import { Link, useForm, usePage } from '@inertiajs/react';
+import * as TabsPrimitive from '@radix-ui/react-tabs';
 import PasswordInput from '@/Components/PasswordInput';
 import { useEffect, useMemo, useState } from 'react';
 import {
+    Activity,
     AlertTriangle,
     ArrowUpRight,
     Bot,
@@ -9,6 +11,7 @@ import {
     Globe,
     Headphones,
     LayoutTemplate,
+    Loader2,
     Megaphone,
     MessageSquare,
     Palette,
@@ -19,6 +22,7 @@ import {
     Trash2,
     Truck,
     Upload,
+    XCircle,
 } from 'lucide-react';
 import { t } from '@/lib/i18n';
 import { toLocaleDigits } from '@/lib/money';
@@ -678,28 +682,178 @@ export function PlatformLandingStudio({ platformDynamic, packagesData, onGo }) {
     );
 }
 
-export function PlatformServicesSettings({ platformDynamic }) {
+function csrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+    if (meta) return meta;
+    const match = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
+const CENTRAL_COURIER_SPECS = [
+    {
+        key: 'STEADFAST',
+        name: 'Steadfast',
+        badge: 'Direct Fraud Score API',
+        accent: '#2fa08c',
+        endpointNote: 'GET portal.packzy.com/api/v1/fraud_check/score/{phone}',
+        fields: [
+            ['api_key', 'API Key', 'secret', 'Steadfast merchant API Key'],
+            ['api_secret', 'Secret Key', 'secret', 'Steadfast merchant Secret Key'],
+        ],
+    },
+    {
+        key: 'PATHAO',
+        name: 'Pathao',
+        badge: 'Merchant Panel Success API',
+        accent: '#e8332a',
+        endpointNote: 'POST merchant.pathao.com/api/v1/user/success (V2 official Fraud API coming soon)',
+        fields: [
+            ['client_email', 'Pathao Panel Email', 'text', 'Central Pathao merchant panel login email'],
+            ['password', 'Pathao Panel Password', 'secret', 'Central Pathao merchant panel password'],
+        ],
+    },
+    {
+        key: 'PAPERFLY',
+        name: 'Paperfly',
+        badge: 'Smart Check v2 API',
+        accent: '#0284c7',
+        endpointNote: 'POST go-app.paperfly.com.bd/.../smart-check-v2.php',
+        fields: [
+            ['username', 'Paperfly Username', 'text', 'Central Paperfly panel username'],
+            ['password', 'Paperfly Password', 'secret', 'Central Paperfly panel password'],
+            ['api_key', 'Paperfly Key (optional)', 'secret', 'Optional override key'],
+        ],
+    },
+    {
+        key: 'ECOURIER',
+        name: 'eCourier',
+        badge: 'Fraud Status API',
+        accent: '#16a34a',
+        endpointNote: 'POST backoffice.ecourier.com.bd/api/fraud-status-check',
+        fields: [
+            ['api_key', 'API Key', 'secret', 'eCourier API-KEY'],
+            ['api_secret', 'API Secret', 'secret', 'eCourier API-SECRET'],
+            ['user_id', 'User ID', 'text', 'eCourier USER-ID'],
+        ],
+    },
+];
+
+const UNSUPPORTED_DIRECT_COURIERS = [
+    {
+        key: 'CARRYBEE',
+        name: 'Carrybee',
+        accent: '#ca8a04',
+        note: 'Carrybee has no official public phone fraud-check API yet. Orders still track own-shop Carrybee history and support Custom Aggregator data below.',
+    },
+    {
+        key: 'REDX',
+        name: 'RedX',
+        accent: '#ed1c24',
+        note: 'RedX has no official public phone fraud-check API yet. Orders still track own-shop RedX history and support Custom Aggregator data below.',
+    },
+];
+
+export function PlatformServicesSettings({ platformDynamic, initialTab = 'fraud' }) {
     const dyn = platformDynamic || DEFAULT_PLATFORM_DYNAMIC;
+    const cp = dyn.courier_platform || DEFAULT_PLATFORM_DYNAMIC.courier_platform;
+    const [activeTab, setActiveTab] = useState(
+        ['fraud', 'courier', 'sms', 'voice'].includes(initialTab) ? initialTab : 'fraud',
+    );
+    useEffect(() => {
+        if (['fraud', 'courier', 'sms', 'voice'].includes(initialTab)) {
+            setActiveTab(initialTab);
+        }
+    }, [initialTab]);
+
+    const buildCentralCourierState = (src) => {
+        const out = {};
+        ['STEADFAST', 'PATHAO', 'PAPERFLY', 'ECOURIER', 'CUSTOM_AGGREGATOR'].forEach((k) => {
+            const e = src?.[k] || {};
+            out[k] = {
+                enabled: e.enabled !== false,
+                client_email: e.client_email || '',
+                username: e.username || '',
+                user_id: e.user_id || '',
+                endpoint: e.endpoint || '',
+                api_key: '',
+                api_secret: '',
+                password: '',
+            };
+        });
+        return out;
+    };
+
     const smsForm = useForm({
         ...DEFAULT_PLATFORM_DYNAMIC.sms_otp,
         ...(dyn.sms_otp || {}),
         rate_bdt: Number(dyn.sms_otp?.rate_paisa ?? 0) > 0 ? (Number(dyn.sms_otp.rate_paisa) / 100).toFixed(2) : '',
         api_key: '',
     });
+
     const courierForm = useForm({
         ...DEFAULT_PLATFORM_DYNAMIC.courier_platform,
-        ...(dyn.courier_platform || {}),
-        central_fraud_api_key: '',
-        central_fraud_api_secret: '',
+        ...cp,
+        central_fraud_enabled: cp.central_fraud_enabled !== false,
+        central_couriers: buildCentralCourierState(cp.central_couriers),
     });
+
     const ccForm = useForm({
         ...DEFAULT_PLATFORM_DYNAMIC.call_center_pricing,
         ...(dyn.call_center_pricing || {}),
     });
+
     const aiLimitsForm = useForm({
         ...DEFAULT_PLATFORM_DYNAMIC.ai_limits,
         ...(dyn.ai_limits || {}),
     });
+
+    const [testPhone, setTestPhone] = useState('01700000000');
+    const [testingCourier, setTestingCourier] = useState(null);
+    const [testResults, setTestResults] = useState({});
+
+    const poolByCourier = cp.shared_fallback_pool_by_courier || {};
+    const totalPoolCount = Number(cp.shared_fallback_pool_count ?? 0);
+    const configuredCentralCount = ['STEADFAST', 'PATHAO', 'PAPERFLY', 'ECOURIER']
+        .filter((k) => Boolean(cp.central_couriers?.[k]?.configured)).length;
+
+    const updateCentralCourier = (cKey, field, val) => {
+        courierForm.setData('central_couriers', {
+            ...(courierForm.data.central_couriers || {}),
+            [cKey]: {
+                ...(courierForm.data.central_couriers?.[cKey] || {}),
+                [field]: val,
+            },
+        });
+    };
+
+    const runCentralTest = async (cKey) => {
+        setTestingCourier(cKey);
+        try {
+            const res = await fetch('/admin/settings/courier-platform/test-fraud', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({
+                    courier: cKey,
+                    credentials: courierForm.data.central_couriers?.[cKey] || {},
+                    test_phone: testPhone || '01700000000',
+                }),
+            });
+            const data = await res.json().catch(() => ({ ok: false, detail: `HTTP ${res.status}` }));
+            setTestResults((prev) => ({ ...prev, [cKey]: data }));
+        } catch (err) {
+            setTestResults((prev) => ({
+                ...prev,
+                [cKey]: { ok: false, detail: String(err?.message || 'Network error while testing') },
+            }));
+        } finally {
+            setTestingCourier(null);
+        }
+    };
 
     const toggleCourier = (key) => {
         const cur = courierForm.data.enabled_couriers || [];
@@ -720,328 +874,567 @@ export function PlatformServicesSettings({ platformDynamic }) {
         ccForm.setData('packages', next);
     };
 
+    const saveCourierPlatform = (e) => {
+        e.preventDefault();
+        courierForm.post('/admin/settings/courier-platform', {
+            preserveScroll: true,
+            onSuccess: () => {
+                courierForm.setData('central_couriers', buildCentralCourierState(courierForm.data.central_couriers));
+            },
+        });
+    };
+
     return (
         <div className="space-y-4">
-            {/* SMS & OTP Platform Gateway */}
-            <form
-                className="card setx-card"
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    smsForm.post('/admin/settings/sms-otp', {
-                        preserveScroll: true,
-                        onSuccess: () => smsForm.reset('api_key'),
-                    });
-                }}
-            >
-                <div className="sx-card-head">
-                    <div className="sx-card-head-left">
-                        <span className="sx-icon-box"><MessageSquare size={17} aria-hidden="true" /></span>
-                        <div>
-                            <h3>{t('Platform SMS & OTP Gateway')}</h3>
-                            <div className="card-sub">
-                                {t('Used for seller signup OTP, 2FA SMS alerts and platform notifications (charged to platform balance).')}
-                            </div>
+            {/* Executive Infrastructure & Fraud Control Header */}
+            <div className="rounded-xl border border-[var(--line)] bg-gradient-to-br from-[#411550] via-[#511b63] to-[#2e0e3a] p-5 text-white shadow-sm">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                        <div className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-purple-100">
+                            <ShieldCheck size={12} aria-hidden="true" />
+                            <span>{t('Platform Infrastructure Control Center')}</span>
                         </div>
+                        <h2 className="mt-2 mb-1 text-[20px] font-bold tracking-tight text-white">
+                            {t('Central Fraud Checker, Couriers, SMS & Voice')}
+                        </h2>
+                        <p className="m-0 text-[12.5px] text-purple-100/85 max-w-2xl">
+                            {t('Configure multi-courier Central Fraud Checker APIs (Priority 1), monitor opted-in seller fallback pools (Priority 2), and manage platform SMS/OTP and Call Center rates.')}
+                        </p>
                     </div>
-                    <span className="sx-pill is-ok">{t('Live Active')}</span>
-                </div>
-                <div className="setx-form2">
-                    <div className="frow">
-                        <label className="fl">{t('SMS Provider')}</label>
-                        <select className="inp" value={smsForm.data.provider} onChange={(e) => smsForm.setData('provider', e.target.value)}>
-                            <option value="nishchit">Nishchit</option>
-                            <option value="amarsms">Amar SMS</option>
-                        </select>
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Scalenow SMS Price per Part (BDT)')}</label>
-                        <input
-                            className="inp"
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="0.01"
-                            value={smsForm.data.rate_bdt}
-                            onChange={(e) => smsForm.setData('rate_bdt', e.target.value)}
-                            placeholder="0.00 (disabled until set)"
-                        />
-                        <div className="sm mut mt8">{t('Leave empty or 0 to keep Scalenow SMS disabled for sellers.')}</div>
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Mode')}</label>
-                        <select className="inp" value={smsForm.data.mode} onChange={(e) => smsForm.setData('mode', e.target.value)}>
-                            <option value="demo">{t('Demo - logged only, no real SMS sent')}</option>
-                            <option value="live">{t('Live - send real OTP SMS')}</option>
-                        </select>
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Sender ID (masking name)')}</label>
-                        <input className="inp" value={smsForm.data.sender_id || ''} onChange={(e) => smsForm.setData('sender_id', e.target.value)} />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Platform SMS API key')}</label>
-                        <PasswordInput
-                            className="inp"
-                            autoComplete="new-password"
-                            value={smsForm.data.api_key}
-                            onChange={(e) => smsForm.setData('api_key', e.target.value)}
-                            placeholder={t(maskSecretValue(smsForm.data.api_key_set, false) || 'Paste API key')}
-                        />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('OTP digits')}</label>
-                        <select className="inp" value={smsForm.data.otp_length} onChange={(e) => smsForm.setData('otp_length', Number(e.target.value))}>
-                            <option value={4}>4 {t('digits')}</option>
-                            <option value={6}>6 {t('digits')}</option>
-                        </select>
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('OTP valid for (minutes)')}</label>
-                        <input className="inp" type="number" min="1" max="60" value={smsForm.data.otp_expiry_minutes} onChange={(e) => smsForm.setData('otp_expiry_minutes', Number(e.target.value))} />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Max OTP per hour per phone')}</label>
-                        <input className="inp" type="number" min="1" max="20" value={smsForm.data.max_otp_per_hour} onChange={(e) => smsForm.setData('max_otp_per_hour', Number(e.target.value))} />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Admin alert mobile')}</label>
-                        <input className="inp" value={smsForm.data.admin_alert_phone || ''} onChange={(e) => smsForm.setData('admin_alert_phone', e.target.value)} placeholder="01XXXXXXXXX" />
-                    </div>
-                </div>
-                <div className="setx-save">
-                    <span className="spacer" />
-                    <button type="submit" className="btn pri" disabled={smsForm.processing}>{t('Save SMS & OTP Settings')}</button>
-                </div>
-            </form>
-
-            {/* Courier Platform Controls */}
-            <form
-                className="card setx-card"
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    courierForm.post('/admin/settings/courier-platform', {
-                        preserveScroll: true,
-                        onSuccess: () => courierForm.reset('central_fraud_api_key', 'central_fraud_api_secret'),
-                    });
-                }}
-            >
-                <div className="sx-card-head">
-                    <div className="sx-card-head-left">
-                        <span className="sx-icon-box"><Truck size={17} aria-hidden="true" /></span>
-                        <div>
-                            <h3>{t('Courier Platform Settings')}</h3>
-                            <div className="card-sub">
-                                {t('Default courier visibility and shared webhook preferences stored for future multi-tenant policy enforcement.')}
-                            </div>
-                        </div>
-                    </div>
-                    <span className="sx-pill is-warn">{t('Stored Config')}</span>
-                </div>
-                <div className="setx-courier-grid">
-                    {COURIER_CATALOG.map((c) => {
-                        const on = (courierForm.data.enabled_couriers || []).includes(c.key);
-                        return (
-                            <label key={c.key} className={`setx-courier-pill ${on ? 'is-on' : ''}`}>
-                                <input type="checkbox" checked={on} onChange={() => toggleCourier(c.key)} />
-                                <span>{c.label}</span>
-                            </label>
-                        );
-                    })}
-                </div>
-                <div className="setx-form2" style={{ marginTop: 12 }}>
-                    <div className="frow">
-                        <label className="fl">{t('Shared Courier Webhook Base URL')}</label>
-                        <input className="inp" value={courierForm.data.webhook_base_url || ''} onChange={(e) => courierForm.setData('webhook_base_url', e.target.value)} />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Auto tracking sync interval (minutes)')}</label>
-                        <input className="inp" type="number" min="5" max="120" value={courierForm.data.auto_sync_interval_minutes} onChange={(e) => courierForm.setData('auto_sync_interval_minutes', Number(e.target.value))} />
-                    </div>
-                </div>
-                <SwitchRow
-                    title="Platform Sandbox Testing Mode"
-                    desc="Routes new platform courier verification checks through sandbox endpoints when available."
-                    checked={!!courierForm.data.sandbox_mode}
-                    onToggle={() => courierForm.setData('sandbox_mode', !courierForm.data.sandbox_mode)}
-                />
-
-                <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-                    <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
-                        <div>
-                            <div className="b">{t('Central Fraud Checker (Priority 1) & Seller Fallback')}</div>
-                            <div className="sm mut">
-                                {t('Every fraud check tries the Central API first, then falls back to explicitly opted-in seller Steadfast accounts if unavailable or quota-exhausted.')}
-                            </div>
-                        </div>
-                        <span className="sx-pill is-ok">
-                            {t('Opted-in Fallback Pool')}: {toLocaleDigits(dyn.courier_platform?.shared_fallback_pool_count ?? 0)}
+                    <div className="flex flex-wrap gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/12 px-3 py-1.5 text-[12px] font-medium">
+                            <CheckCircle2 size={13} className="text-emerald-300" aria-hidden="true" />
+                            <span>{t('Central Couriers')}: {toLocaleDigits(configuredCentralCount)}/4</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/12 px-3 py-1.5 text-[12px] font-medium">
+                            <Truck size={13} className="text-amber-300" aria-hidden="true" />
+                            <span>{t('Seller Fallback Pool')}: {toLocaleDigits(totalPoolCount)}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/12 px-3 py-1.5 text-[12px] font-medium">
+                            <MessageSquare size={13} className="text-sky-300" aria-hidden="true" />
+                            <span>OTP: {dyn.sms_otp?.provider ? `${dyn.sms_otp.provider} (${dyn.sms_otp.mode || 'live'})` : t('Not set')}</span>
                         </span>
                     </div>
-                    <SwitchRow
-                        title="Enable Platform Central Fraud Checker"
-                        desc="Always attempted first before any authorized seller fallback credential."
-                        checked={courierForm.data.central_fraud_enabled !== false}
-                        onToggle={() => courierForm.setData('central_fraud_enabled', !(courierForm.data.central_fraud_enabled !== false))}
-                    />
-                    <div className="setx-form2" style={{ marginTop: 10 }}>
-                        <div className="frow">
-                            <label className="fl">{t('Central Fraud Provider')}</label>
-                            <select
-                                className="inp"
-                                value={courierForm.data.central_fraud_provider || 'steadfast'}
-                                onChange={(e) => courierForm.setData('central_fraud_provider', e.target.value)}
-                            >
-                                <option value="steadfast">{t('Steadfast Central Fraud API (Default)')}</option>
-                                <option value="custom_http">{t('Custom Central Aggregator HTTP API')}</option>
-                            </select>
-                        </div>
-                        <div className="frow">
-                            <label className="fl">{t('Central Endpoint URL (optional)')}</label>
-                            <input
-                                className="inp"
-                                value={courierForm.data.central_fraud_endpoint || ''}
-                                onChange={(e) => courierForm.setData('central_fraud_endpoint', e.target.value)}
-                                placeholder="https://portal.packzy.com/api/v1/fraud_check/score/{phone}"
-                            />
-                        </div>
-                        <div className="frow">
-                            <label className="fl">{t('Central Fraud API Key')}</label>
-                            <PasswordInput
-                                className="inp"
-                                autoComplete="new-password"
-                                value={courierForm.data.central_fraud_api_key || ''}
-                                onChange={(e) => courierForm.setData('central_fraud_api_key', e.target.value)}
-                                placeholder={dyn.courier_platform?.central_fraud_api_key_set
-                                    ? `${dyn.courier_platform?.central_fraud_api_key_masked || '••••'} — ${t('leave blank to keep')}`
-                                    : t('Paste Central API Key')}
-                            />
-                        </div>
-                        <div className="frow">
-                            <label className="fl">{t('Central Fraud Secret Key')}</label>
-                            <PasswordInput
-                                className="inp"
-                                autoComplete="new-password"
-                                value={courierForm.data.central_fraud_api_secret || ''}
-                                onChange={(e) => courierForm.setData('central_fraud_api_secret', e.target.value)}
-                                placeholder={dyn.courier_platform?.central_fraud_api_secret_set
-                                    ? `${dyn.courier_platform?.central_fraud_api_secret_masked || '••••'} — ${t('leave blank to keep')}`
-                                    : t('Paste Central Secret Key')}
-                            />
-                        </div>
-                    </div>
                 </div>
-                <div className="setx-save">
-                    <span className="spacer" />
-                    <button type="submit" className="btn pri" disabled={courierForm.processing}>{t('Save Courier Platform')}</button>
-                </div>
-            </form>
+            </div>
 
-            {/* Call Center Rates & Minute Packages */}
-            <form
-                className="card setx-card"
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    ccForm.post('/admin/settings/call-center-pricing', { preserveScroll: true });
-                }}
-            >
-                <div className="sx-card-head">
-                    <div className="sx-card-head-left">
-                        <span className="sx-icon-box"><Headphones size={17} aria-hidden="true" /></span>
-                        <div>
-                            <h3>{t('Call Center Rate & Minute Packs')}</h3>
-                            <div className="card-sub">
-                                {t('Per-minute rate and minimum recharge sync live to Call Center billing. Trial minutes and pack presets are stored config.')}
-                            </div>
-                        </div>
-                    </div>
-                    <span className="sx-pill is-ok">{t('Rates Live')}</span>
-                </div>
-                <div className="setx-form2">
-                    <div className="frow">
-                        <label className="fl">{t('Rate per minute (৳)')}</label>
-                        <input className="inp" type="number" step="0.1" min="0" value={ccForm.data.rate_per_minute_bdt} onChange={(e) => ccForm.setData('rate_per_minute_bdt', Number(e.target.value))} />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Minimum recharge (৳)')}</label>
-                        <input className="inp" type="number" min="0" value={ccForm.data.minimum_recharge_bdt} onChange={(e) => ccForm.setData('minimum_recharge_bdt', Number(e.target.value))} />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Free trial minutes for new shops')}</label>
-                        <input className="inp" type="number" min="0" value={ccForm.data.free_trial_minutes} onChange={(e) => ccForm.setData('free_trial_minutes', Number(e.target.value))} />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Included agent seats per pack')}</label>
-                        <input className="inp" type="number" min="1" value={ccForm.data.included_agent_seats} onChange={(e) => ccForm.setData('included_agent_seats', Number(e.target.value))} />
-                    </div>
-                </div>
-
-                <div className="b" style={{ marginTop: 12, marginBottom: 8 }}>{t('Voice Minute Packages')}</div>
-                <div className="space-y-2">
-                    {(ccForm.data.packages || []).map((pk, idx) => (
-                        <div className="rule-card setx-cc-pack" key={pk.id || idx}>
-                            <input className="inp" value={pk.name} onChange={(e) => updateCcPack(idx, { name: e.target.value })} placeholder={t('Pack name')} />
-                            <input className="inp" type="number" min="1" value={pk.minutes} onChange={(e) => updateCcPack(idx, { minutes: Number(e.target.value) })} placeholder={t('Minutes')} />
-                            <input className="inp" type="number" min="0" value={pk.price_bdt} onChange={(e) => updateCcPack(idx, { price_bdt: Number(e.target.value) })} placeholder={t('Price ৳')} />
-                            <button
-                                type="button"
-                                className={`switch ${pk.active ? 'on' : ''}`}
-                                aria-label="toggle pack active"
-                                onClick={() => updateCcPack(idx, { active: !pk.active })}
-                            />
-                        </div>
+            <TabsPrimitive.Root value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+                <TabsPrimitive.List
+                    aria-label={t('Platform Services Sections')}
+                    className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--card)] p-1.5"
+                >
+                    {[
+                        ['fraud', ShieldCheck, 'Central Fraud Checker'],
+                        ['courier', Truck, 'Courier Platform'],
+                        ['sms', MessageSquare, 'SMS & OTP Gateway'],
+                        ['voice', Headphones, 'Call Center & Quotas'],
+                    ].map(([id, Icon, lbl]) => (
+                        <TabsPrimitive.Trigger
+                            key={id}
+                            value={id}
+                            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-[12.5px] font-semibold transition-all cursor-pointer border-0 ${
+                                activeTab === id
+                                    ? 'bg-[#411550] text-white shadow-sm'
+                                    : 'bg-transparent text-[var(--mut)] hover:bg-[var(--bg)] hover:text-[var(--ink)]'
+                            }`}
+                        >
+                            <Icon size={14} aria-hidden="true" />
+                            <span>{t(lbl)}</span>
+                            {id === 'fraud' && (
+                                <span className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${activeTab === id ? 'bg-white/20 text-white' : 'bg-[var(--bg)] text-[var(--mut)]'}`}>
+                                    {toLocaleDigits(configuredCentralCount)}/4
+                                </span>
+                            )}
+                        </TabsPrimitive.Trigger>
                     ))}
-                </div>
-                <div className="flex mt16" style={{ gap: 8 }}>
-                    <button type="button" className="btn" onClick={addCcPack}>
-                        <Plus size={14} aria-hidden="true" />
-                        <span>{t('Add Minute Pack')}</span>
-                    </button>
-                    <span className="spacer" />
-                    <button type="submit" className="btn pri" disabled={ccForm.processing}>{t('Save Call Center Rates')}</button>
-                </div>
-            </form>
+                </TabsPrimitive.List>
 
-            {/* AI Platform Limits */}
-            <form
-                className="card setx-card"
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    aiLimitsForm.post('/admin/settings/ai-limits', { preserveScroll: true });
-                }}
-            >
-                <div className="sx-card-head">
-                    <div className="sx-card-head-left">
-                        <span className="sx-icon-box"><ShieldCheck size={17} aria-hidden="true" /></span>
-                        <div>
-                            <h3>{t('Platform AI Quota & Guardrails')}</h3>
-                            <div className="card-sub">
-                                {t('Stored reference defaults. Live per-seller daily LLM caps are enforced from AI Integration > Seller Limits.')}
+                {/* TAB 1: MULTI-COURIER CENTRAL FRAUD CHECKER + LIVE TEST + OPTED-IN SELLER POOL */}
+                <TabsPrimitive.Content value="fraud" className="space-y-4">
+                    <form onSubmit={saveCourierPlatform} className="space-y-4">
+                        <div className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                    <div className="text-[14px] font-bold text-[var(--ink)]">
+                                        {t('Central-First Multi-Courier Fraud Architecture')}
+                                    </div>
+                                    <div className="text-[12px] text-[var(--mut)] mt-0.5">
+                                        {t('Priority 1: Platform Central API per courier → Priority 2: Opted-in Seller Pool (1st → 2nd → 3rd seller) → Shared read-only results shown in every seller’s Order List & Order Details.')}
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <label className="text-[11.5px] text-[var(--mut)] font-medium">{t('Test Phone')}:</label>
+                                    <input
+                                        className="inp"
+                                        style={{ width: 145, padding: '5px 10px', fontSize: 12.5 }}
+                                        value={testPhone}
+                                        onChange={(e) => setTestPhone(e.target.value)}
+                                        placeholder="01700000000"
+                                    />
+                                </div>
+                            </div>
+                            <div className="mt-3 pt-3 border-t border-[var(--line)]">
+                                <SwitchRow
+                                    title="Enable Platform Central-First Fraud Checker"
+                                    desc="When enabled, every phone fraud check tries configured Central courier credentials first before using opted-in seller fallback credentials."
+                                    checked={courierForm.data.central_fraud_enabled !== false}
+                                    onToggle={() => courierForm.setData('central_fraud_enabled', !(courierForm.data.central_fraud_enabled !== false))}
+                                />
                             </div>
                         </div>
-                    </div>
-                    <span className="sx-pill is-warn">{t('Stored Config')}</span>
-                </div>
-                <div className="setx-form2">
-                    <div className="frow">
-                        <label className="fl">{t('Default daily AI calls per shop (0 = unlimited)')}</label>
-                        <input className="inp" type="number" min="0" value={aiLimitsForm.data.default_daily_shop_cap} onChange={(e) => aiLimitsForm.setData('default_daily_shop_cap', Number(e.target.value))} />
-                    </div>
-                    <div className="frow">
-                        <label className="fl">{t('Max free-tier shops per owner')}</label>
-                        <input className="inp" type="number" min="1" value={aiLimitsForm.data.max_shops_free_tier} onChange={(e) => aiLimitsForm.setData('max_shops_free_tier', Number(e.target.value))} />
-                    </div>
-                </div>
-                <SwitchRow
-                    title="Allow sellers to teach custom shop Q&A rules"
-                    desc="When off, sellers rely only on core stock/delivery/price rules without adding custom training notes."
-                    checked={!!aiLimitsForm.data.allow_custom_seller_prompts}
-                    onToggle={() => aiLimitsForm.setData('allow_custom_seller_prompts', !aiLimitsForm.data.allow_custom_seller_prompts)}
-                />
-                <div className="setx-save">
-                    <span className="spacer" />
-                    <button type="submit" className="btn pri" disabled={aiLimitsForm.processing}>{t('Save AI Quotas')}</button>
-                </div>
-            </form>
+
+                        {/* 4 Direct Fraud-Capable Couriers Grid */}
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                            {CENTRAL_COURIER_SPECS.map((spec) => {
+                                const savedMeta = cp.central_couriers?.[spec.key] || {};
+                                const formEntry = courierForm.data.central_couriers?.[spec.key] || {};
+                                const poolCnt = Number(poolByCourier[spec.key] ?? 0);
+                                const testRes = testResults[spec.key];
+                                const isTesting = testingCourier === spec.key;
+
+                                return (
+                                    <div key={spec.key} className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-4 flex flex-col justify-between gap-3">
+                                        <div>
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className="flex items-center gap-2.5">
+                                                    <span
+                                                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[12px] font-bold text-white shrink-0"
+                                                        style={{ backgroundColor: spec.accent }}
+                                                    >
+                                                        {spec.name.slice(0, 2).toUpperCase()}
+                                                    </span>
+                                                    <div>
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="text-[14px] font-bold text-[var(--ink)]">{spec.name}</span>
+                                                            <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${savedMeta.configured ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
+                                                                {savedMeta.configured ? t('Central Connected') : t('Not Configured')}
+                                                            </span>
+                                                        </div>
+                                                        <div className="text-[11px] text-[var(--mut)] mt-0.5">{spec.badge}</div>
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    className={`switch ${formEntry.enabled !== false ? 'on' : ''}`}
+                                                    aria-label={`Toggle ${spec.name} Central`}
+                                                    onClick={() => updateCentralCourier(spec.key, 'enabled', !(formEntry.enabled !== false))}
+                                                />
+                                            </div>
+
+                                            <div className="mt-2.5 flex items-center justify-between rounded-lg bg-[var(--bg)] px-2.5 py-1.5 text-[11px] text-[var(--mut)]">
+                                                <span className="truncate font-mono">{spec.endpointNote}</span>
+                                                <span className="shrink-0 ml-2 font-semibold text-[var(--ink)]">
+                                                    {t('Fallback Pool')}: {toLocaleDigits(poolCnt)}
+                                                </span>
+                                            </div>
+
+                                            <div className="mt-3 space-y-2.5">
+                                                {spec.fields.map(([fKey, fLabel, fKind, fPlaceholder]) => {
+                                                    const isSet = Boolean(savedMeta[`${fKey}_set`]);
+                                                    const masked = savedMeta[`${fKey}_masked`] || '••••';
+                                                    return (
+                                                        <div className="frow" key={fKey}>
+                                                            <label className="fl">{t(fLabel)}</label>
+                                                            {fKind === 'secret' ? (
+                                                                <PasswordInput
+                                                                    className="inp"
+                                                                    autoComplete="new-password"
+                                                                    value={formEntry[fKey] || ''}
+                                                                    onChange={(e) => updateCentralCourier(spec.key, fKey, e.target.value)}
+                                                                    placeholder={isSet ? `${masked} — ${t('leave blank to keep')}` : t(fPlaceholder)}
+                                                                />
+                                                            ) : (
+                                                                <input
+                                                                    className="inp"
+                                                                    type="text"
+                                                                    value={formEntry[fKey] || ''}
+                                                                    onChange={(e) => updateCentralCourier(spec.key, fKey, e.target.value)}
+                                                                    placeholder={t(fPlaceholder)}
+                                                                />
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+
+                                        <div className="pt-2.5 border-t border-[var(--line)] space-y-2">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[11px] text-[var(--mut)]">
+                                                    {t('Read-only phone check only — never books parcels')}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    className="btn"
+                                                    disabled={isTesting}
+                                                    onClick={() => runCentralTest(spec.key)}
+                                                >
+                                                    {isTesting ? <Loader2 size={13} className="animate-spin" /> : <Activity size={13} />}
+                                                    <span>{isTesting ? t('Testing...') : t('Test Connection')}</span>
+                                                </button>
+                                            </div>
+                                            {testRes && (
+                                                <div className={`flex items-start gap-2 rounded-lg px-2.5 py-2 text-[11.5px] ${testRes.ok ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'}`}>
+                                                    {testRes.ok
+                                                        ? <CheckCircle2 size={14} className="shrink-0 mt-0.5 text-emerald-600" />
+                                                        : <XCircle size={14} className="shrink-0 mt-0.5 text-rose-600" />}
+                                                    <span>{testRes.detail}</span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        {/* Carrybee & RedX Transparent Info + Optional Multi-Courier Aggregator */}
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                            {UNSUPPORTED_DIRECT_COURIERS.map((u) => (
+                                <div key={u.key} className="rounded-xl border border-dashed border-[var(--line)] bg-[var(--card)] p-4">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <span
+                                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-bold text-white"
+                                                style={{ backgroundColor: u.accent }}
+                                            >
+                                                {u.name.slice(0, 2).toUpperCase()}
+                                            </span>
+                                            <span className="text-[13.5px] font-bold text-[var(--ink)]">{u.name}</span>
+                                        </div>
+                                        <span className="rounded-full bg-[var(--bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--mut)]">
+                                            {t('Aggregator / Shop History')}
+                                        </span>
+                                    </div>
+                                    <p className="mt-2 mb-0 text-[12px] text-[var(--mut)] leading-relaxed">{t(u.note)}</p>
+                                </div>
+                            ))}
+                        </div>
+
+                        {/* Optional Custom Multi-Courier Central Aggregator */}
+                        <div className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <div className="text-[14px] font-bold text-[var(--ink)]">
+                                        {t('Optional Multi-Courier Central Aggregator API')}
+                                    </div>
+                                    <div className="text-[12px] text-[var(--mut)]">
+                                        {t('If you connect a central aggregator returning Steadfast, Pathao, RedX, Carrybee, Paperfly & eCourier scores together, it runs first and fills all courier cards at once.')}
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="btn"
+                                    disabled={testingCourier === 'CUSTOM_AGGREGATOR'}
+                                    onClick={() => runCentralTest('CUSTOM_AGGREGATOR')}
+                                >
+                                    {testingCourier === 'CUSTOM_AGGREGATOR' ? <Loader2 size={13} className="animate-spin" /> : <Activity size={13} />}
+                                    <span>{t('Test Aggregator')}</span>
+                                </button>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                <div className="frow">
+                                    <label className="fl">{t('Aggregator Endpoint URL')}</label>
+                                    <input
+                                        className="inp"
+                                        value={courierForm.data.central_couriers?.CUSTOM_AGGREGATOR?.endpoint || ''}
+                                        onChange={(e) => updateCentralCourier('CUSTOM_AGGREGATOR', 'endpoint', e.target.value)}
+                                        placeholder="https://api.example.com/fraud-check/{phone}"
+                                    />
+                                </div>
+                                <div className="frow">
+                                    <label className="fl">{t('Aggregator API Key')}</label>
+                                    <PasswordInput
+                                        className="inp"
+                                        autoComplete="new-password"
+                                        value={courierForm.data.central_couriers?.CUSTOM_AGGREGATOR?.api_key || ''}
+                                        onChange={(e) => updateCentralCourier('CUSTOM_AGGREGATOR', 'api_key', e.target.value)}
+                                        placeholder={cp.central_couriers?.CUSTOM_AGGREGATOR?.api_key_set
+                                            ? `${cp.central_couriers.CUSTOM_AGGREGATOR.api_key_masked} — ${t('leave blank to keep')}`
+                                            : t('Bearer / API Key')}
+                                    />
+                                </div>
+                                <div className="frow">
+                                    <label className="fl">{t('Secret Key (optional)')}</label>
+                                    <PasswordInput
+                                        className="inp"
+                                        autoComplete="new-password"
+                                        value={courierForm.data.central_couriers?.CUSTOM_AGGREGATOR?.api_secret || ''}
+                                        onChange={(e) => updateCentralCourier('CUSTOM_AGGREGATOR', 'api_secret', e.target.value)}
+                                        placeholder={cp.central_couriers?.CUSTOM_AGGREGATOR?.api_secret_set
+                                            ? `${cp.central_couriers.CUSTOM_AGGREGATOR.api_secret_masked} — ${t('leave blank to keep')}`
+                                            : t('Optional Secret Key')}
+                                    />
+                                </div>
+                            </div>
+                            {testResults.CUSTOM_AGGREGATOR && (
+                                <div className={`flex items-start gap-2 rounded-lg px-3 py-2 text-[12px] ${testResults.CUSTOM_AGGREGATOR.ok ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'}`}>
+                                    {testResults.CUSTOM_AGGREGATOR.ok
+                                        ? <CheckCircle2 size={14} className="shrink-0 mt-0.5 text-emerald-600" />
+                                        : <XCircle size={14} className="shrink-0 mt-0.5 text-rose-600" />}
+                                    <span>{testResults.CUSTOM_AGGREGATOR.detail}</span>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="flex justify-end">
+                            <button type="submit" className="btn pri" disabled={courierForm.processing}>
+                                {courierForm.processing ? t('Saving...') : t('Save Central Fraud Checker Settings')}
+                            </button>
+                        </div>
+                    </form>
+                </TabsPrimitive.Content>
+
+                {/* TAB 2: COURIER PLATFORM DEFAULTS */}
+                <TabsPrimitive.Content value="courier">
+                    <form className="card setx-card" onSubmit={saveCourierPlatform}>
+                        <div className="sx-card-head">
+                            <div className="sx-card-head-left">
+                                <span className="sx-icon-box"><Truck size={17} aria-hidden="true" /></span>
+                                <div>
+                                    <h3>{t('Courier Platform Settings')}</h3>
+                                    <div className="card-sub">
+                                        {t('Control enabled courier integrations, sandbox testing mode, shared webhook base URL, and tracking sync interval.')}
+                                    </div>
+                                </div>
+                            </div>
+                            <span className="sx-pill is-ok">{t('Pathao V2.0 Ready')}</span>
+                        </div>
+                        <div className="setx-courier-grid">
+                            {COURIER_CATALOG.map((c) => {
+                                const on = (courierForm.data.enabled_couriers || []).includes(c.key);
+                                return (
+                                    <label key={c.key} className={`setx-courier-pill ${on ? 'is-on' : ''}`}>
+                                        <input type="checkbox" checked={on} onChange={() => toggleCourier(c.key)} />
+                                        <span>{c.label}</span>
+                                    </label>
+                                );
+                            })}
+                        </div>
+                        <div className="setx-form2" style={{ marginTop: 12 }}>
+                            <div className="frow">
+                                <label className="fl">{t('Shared Courier Webhook Base URL')}</label>
+                                <input className="inp" value={courierForm.data.webhook_base_url || ''} onChange={(e) => courierForm.setData('webhook_base_url', e.target.value)} />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Auto tracking sync interval (minutes)')}</label>
+                                <input className="inp" type="number" min="5" max="120" value={courierForm.data.auto_sync_interval_minutes} onChange={(e) => courierForm.setData('auto_sync_interval_minutes', Number(e.target.value))} />
+                            </div>
+                        </div>
+                        <SwitchRow
+                            title="Platform Sandbox Testing Mode"
+                            desc="Routes new platform courier verification checks through sandbox endpoints when available."
+                            checked={!!courierForm.data.sandbox_mode}
+                            onToggle={() => courierForm.setData('sandbox_mode', !courierForm.data.sandbox_mode)}
+                        />
+                        <div className="setx-save">
+                            <span className="spacer" />
+                            <button type="submit" className="btn pri" disabled={courierForm.processing}>{t('Save Courier Platform')}</button>
+                        </div>
+                    </form>
+                </TabsPrimitive.Content>
+
+                {/* TAB 3: SMS & OTP GATEWAY */}
+                <TabsPrimitive.Content value="sms">
+                    <form
+                        className="card setx-card"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            smsForm.post('/admin/settings/sms-otp', {
+                                preserveScroll: true,
+                                onSuccess: () => smsForm.reset('api_key'),
+                            });
+                        }}
+                    >
+                        <div className="sx-card-head">
+                            <div className="sx-card-head-left">
+                                <span className="sx-icon-box"><MessageSquare size={17} aria-hidden="true" /></span>
+                                <div>
+                                    <h3>{t('Platform SMS & OTP Gateway')}</h3>
+                                    <div className="card-sub">
+                                        {t('Used for seller signup OTP, 2FA SMS alerts and platform notifications (charged to platform balance).')}
+                                    </div>
+                                </div>
+                            </div>
+                            <span className="sx-pill is-ok">{t('Live Active')}</span>
+                        </div>
+                        <div className="setx-form2">
+                            <div className="frow">
+                                <label className="fl">{t('SMS Provider')}</label>
+                                <select className="inp" value={smsForm.data.provider} onChange={(e) => smsForm.setData('provider', e.target.value)}>
+                                    <option value="nishchit">Nishchit</option>
+                                    <option value="amarsms">Amar SMS</option>
+                                </select>
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Scalenow SMS Price per Part (BDT)')}</label>
+                                <input
+                                    className="inp"
+                                    type="number"
+                                    min="0"
+                                    max="100"
+                                    step="0.01"
+                                    value={smsForm.data.rate_bdt}
+                                    onChange={(e) => smsForm.setData('rate_bdt', e.target.value)}
+                                    placeholder="0.00 (disabled until set)"
+                                />
+                                <div className="sm mut mt8">{t('Leave empty or 0 to keep Scalenow SMS disabled for sellers.')}</div>
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Mode')}</label>
+                                <select className="inp" value={smsForm.data.mode} onChange={(e) => smsForm.setData('mode', e.target.value)}>
+                                    <option value="demo">{t('Demo - logged only, no real SMS sent')}</option>
+                                    <option value="live">{t('Live - send real OTP SMS')}</option>
+                                </select>
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Sender ID (masking name)')}</label>
+                                <input className="inp" value={smsForm.data.sender_id || ''} onChange={(e) => smsForm.setData('sender_id', e.target.value)} />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Platform SMS API key')}</label>
+                                <PasswordInput
+                                    className="inp"
+                                    autoComplete="new-password"
+                                    value={smsForm.data.api_key}
+                                    onChange={(e) => smsForm.setData('api_key', e.target.value)}
+                                    placeholder={t(maskSecretValue(smsForm.data.api_key_set, false) || 'Paste API key')}
+                                />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('OTP digits')}</label>
+                                <select className="inp" value={smsForm.data.otp_length} onChange={(e) => smsForm.setData('otp_length', Number(e.target.value))}>
+                                    <option value={4}>4 {t('digits')}</option>
+                                    <option value={6}>6 {t('digits')}</option>
+                                </select>
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('OTP valid for (minutes)')}</label>
+                                <input className="inp" type="number" min="1" max="60" value={smsForm.data.otp_expiry_minutes} onChange={(e) => smsForm.setData('otp_expiry_minutes', Number(e.target.value))} />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Max OTP per hour per phone')}</label>
+                                <input className="inp" type="number" min="1" max="20" value={smsForm.data.max_otp_per_hour} onChange={(e) => smsForm.setData('max_otp_per_hour', Number(e.target.value))} />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Admin alert mobile')}</label>
+                                <input className="inp" value={smsForm.data.admin_alert_phone || ''} onChange={(e) => smsForm.setData('admin_alert_phone', e.target.value)} placeholder="01XXXXXXXXX" />
+                            </div>
+                        </div>
+                        <div className="setx-save">
+                            <span className="spacer" />
+                            <button type="submit" className="btn pri" disabled={smsForm.processing}>{t('Save SMS & OTP Settings')}</button>
+                        </div>
+                    </form>
+                </TabsPrimitive.Content>
+
+                {/* TAB 4: CALL CENTER RATES & AI QUOTAS */}
+                <TabsPrimitive.Content value="voice" className="space-y-4">
+                    <form
+                        className="card setx-card"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            ccForm.post('/admin/settings/call-center-pricing', { preserveScroll: true });
+                        }}
+                    >
+                        <div className="sx-card-head">
+                            <div className="sx-card-head-left">
+                                <span className="sx-icon-box"><Headphones size={17} aria-hidden="true" /></span>
+                                <div>
+                                    <h3>{t('Call Center Rate & Minute Packs')}</h3>
+                                    <div className="card-sub">
+                                        {t('Per-minute rate and minimum recharge sync live to Call Center billing. Trial minutes and pack presets are stored config.')}
+                                    </div>
+                                </div>
+                            </div>
+                            <span className="sx-pill is-ok">{t('Rates Live')}</span>
+                        </div>
+                        <div className="setx-form2">
+                            <div className="frow">
+                                <label className="fl">{t('Rate per minute (৳)')}</label>
+                                <input className="inp" type="number" step="0.1" min="0" value={ccForm.data.rate_per_minute_bdt} onChange={(e) => ccForm.setData('rate_per_minute_bdt', Number(e.target.value))} />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Minimum recharge (৳)')}</label>
+                                <input className="inp" type="number" min="0" value={ccForm.data.minimum_recharge_bdt} onChange={(e) => ccForm.setData('minimum_recharge_bdt', Number(e.target.value))} />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Free trial minutes for new shops')}</label>
+                                <input className="inp" type="number" min="0" value={ccForm.data.free_trial_minutes} onChange={(e) => ccForm.setData('free_trial_minutes', Number(e.target.value))} />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Included agent seats per pack')}</label>
+                                <input className="inp" type="number" min="1" value={ccForm.data.included_agent_seats} onChange={(e) => ccForm.setData('included_agent_seats', Number(e.target.value))} />
+                            </div>
+                        </div>
+
+                        <div className="b" style={{ marginTop: 12, marginBottom: 8 }}>{t('Voice Minute Packages')}</div>
+                        <div className="space-y-2">
+                            {(ccForm.data.packages || []).map((pk, idx) => (
+                                <div className="rule-card setx-cc-pack" key={pk.id || idx}>
+                                    <input className="inp" value={pk.name} onChange={(e) => updateCcPack(idx, { name: e.target.value })} placeholder={t('Pack name')} />
+                                    <input className="inp" type="number" min="1" value={pk.minutes} onChange={(e) => updateCcPack(idx, { minutes: Number(e.target.value) })} placeholder={t('Minutes')} />
+                                    <input className="inp" type="number" min="0" value={pk.price_bdt} onChange={(e) => updateCcPack(idx, { price_bdt: Number(e.target.value) })} placeholder={t('Price ৳')} />
+                                    <button
+                                        type="button"
+                                        className={`switch ${pk.active ? 'on' : ''}`}
+                                        aria-label="toggle pack active"
+                                        onClick={() => updateCcPack(idx, { active: !pk.active })}
+                                    />
+                                </div>
+                            ))}
+                        </div>
+                        <div className="flex mt16" style={{ gap: 8 }}>
+                            <button type="button" className="btn" onClick={addCcPack}>
+                                <Plus size={14} aria-hidden="true" />
+                                <span>{t('Add Minute Pack')}</span>
+                            </button>
+                            <span className="spacer" />
+                            <button type="submit" className="btn pri" disabled={ccForm.processing}>{t('Save Call Center Rates')}</button>
+                        </div>
+                    </form>
+
+                    <form
+                        className="card setx-card"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            aiLimitsForm.post('/admin/settings/ai-limits', { preserveScroll: true });
+                        }}
+                    >
+                        <div className="sx-card-head">
+                            <div className="sx-card-head-left">
+                                <span className="sx-icon-box"><ShieldCheck size={17} aria-hidden="true" /></span>
+                                <div>
+                                    <h3>{t('Platform AI Quota & Guardrails')}</h3>
+                                    <div className="card-sub">
+                                        {t('Stored reference defaults. Live per-seller daily LLM caps are enforced from AI Integration > Seller Limits.')}
+                                    </div>
+                                </div>
+                            </div>
+                            <span className="sx-pill is-warn">{t('Stored Config')}</span>
+                        </div>
+                        <div className="setx-form2">
+                            <div className="frow">
+                                <label className="fl">{t('Default daily AI calls per shop (0 = unlimited)')}</label>
+                                <input className="inp" type="number" min="0" value={aiLimitsForm.data.default_daily_shop_cap} onChange={(e) => aiLimitsForm.setData('default_daily_shop_cap', Number(e.target.value))} />
+                            </div>
+                            <div className="frow">
+                                <label className="fl">{t('Max free-tier shops per owner')}</label>
+                                <input className="inp" type="number" min="1" value={aiLimitsForm.data.max_shops_free_tier} onChange={(e) => aiLimitsForm.setData('max_shops_free_tier', Number(e.target.value))} />
+                            </div>
+                        </div>
+                        <SwitchRow
+                            title="Allow sellers to teach custom shop Q&A rules"
+                            desc="When off, sellers rely only on core stock/delivery/price rules without adding custom training notes."
+                            checked={!!aiLimitsForm.data.allow_custom_seller_prompts}
+                            onToggle={() => aiLimitsForm.setData('allow_custom_seller_prompts', !aiLimitsForm.data.allow_custom_seller_prompts)}
+                        />
+                        <div className="setx-save">
+                            <span className="spacer" />
+                            <button type="submit" className="btn pri" disabled={aiLimitsForm.processing}>{t('Save AI Quotas')}</button>
+                        </div>
+                    </form>
+                </TabsPrimitive.Content>
+            </TabsPrimitive.Root>
         </div>
     );
 }

@@ -186,7 +186,11 @@ class UnderstandingService
                     ->values()
                     ->all();
                 $detector = $this->languageDetector ?? app(LanguageDetector::class);
-                $data['language'] = $detector->resolveWithHistory($rawForLang, (string) $data['language'], $recentBodies);
+                $detectedLang = $detector->resolveWithHistory($rawForLang, (string) $data['language'], $recentBodies);
+                $data['detected_language'] = $detectedLang;
+                // Platform Business Rule: ALWAYS reply in natural Bengali script (বাংলা),
+                // even when the customer writes in English (e.g. "Hi", "Price?") or Banglish!
+                $data['language'] = 'bn';
 
                 // Phase 4 A4: Drop any extracted entity lacking verbatim customer evidence.
                 $customerHistory = (array) ($turnMeta['customer_messages'] ?? []);

@@ -137,6 +137,7 @@ class PlatformSettingsController extends Controller
             'central_fraud_endpoint' => ['sometimes', 'nullable', 'string', 'max:500', $this->safeUrl()],
             'central_fraud_api_key' => ['sometimes', 'nullable', 'string', 'max:500'],
             'central_fraud_api_secret' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'central_couriers' => ['sometimes', 'array'],
         ]);
         if (isset($data['enabled_couriers'])) {
             $data['enabled_couriers'] = array_values(array_unique(array_filter(
@@ -155,11 +156,64 @@ class PlatformSettingsController extends Controller
             $data['central_fraud_api_secret_enc'] = \Illuminate\Support\Facades\Crypt::encryptString($centralSecret);
             $data['central_fraud_api_secret_last4'] = substr($centralSecret, -4);
         }
-        if ($centralKey !== '' || $centralSecret !== '' || array_key_exists('central_fraud_endpoint', $data)) {
-            app(\App\Services\FraudCheckerService::class)->clearCentralCooldown();
+
+        // Per-courier Central Fraud Checker encrypted credential storage (Steadfast, Pathao, Paperfly, eCourier, Custom Aggregator)
+        if (isset($data['central_couriers']) && is_array($data['central_couriers'])) {
+            $existingRaw = (array) ($this->dynamic->section('courier_platform')['central_couriers'] ?? []);
+            $allowedTypes = ['STEADFAST', 'PATHAO', 'PAPERFLY', 'ECOURIER', 'CUSTOM_AGGREGATOR'];
+            $nextCentral = [];
+            foreach ($allowedTypes as $ct) {
+                $prev = is_array($existingRaw[$ct] ?? null) ? $existingRaw[$ct] : [];
+                $in = is_array($data['central_couriers'][$ct] ?? null) ? $data['central_couriers'][$ct] : null;
+                if ($in === null) {
+                    if ($prev !== []) {
+                        $nextCentral[$ct] = $prev;
+                    }
+                    continue;
+                }
+                $merged = $prev;
+                if (array_key_exists('enabled', $in)) {
+                    $merged['enabled'] = (bool) $in['enabled'];
+                }
+                foreach (['client_email', 'username', 'user_id', 'endpoint'] as $plainF) {
+                    if (array_key_exists($plainF, $in)) {
+                        $merged[$plainF] = mb_substr(trim((string) ($in[$plainF] ?? '')), 0, 500);
+                    }
+                }
+                foreach (['api_key' => 'api_key', 'api_secret' => 'api_secret', 'password' => 'password'] as $inK => $storePrefix) {
+                    $val = trim((string) ($in[$inK] ?? ''));
+                    if ($val !== '') {
+                        $merged[$storePrefix . '_enc'] = \Illuminate\Support\Facades\Crypt::encryptString(mb_substr($val, 0, 500));
+                        $merged[$storePrefix . '_last4'] = substr($val, -4);
+                    }
+                }
+                $nextCentral[$ct] = $merged;
+            }
+            $data['central_couriers'] = $nextCentral;
         }
 
-        return $this->respond($request, 'courier_platform', $data, __('Courier platform settings saved'));
+        app(\App\Services\FraudCheckerService::class)->clearCentralCooldown();
+
+        return $this->respond($request, 'courier_platform', $data, __('Courier & Central Fraud Checker settings saved'));
+    }
+
+    /** Live connection test for any Platform Central Fraud Checker courier (Admin only). */
+    public function testCentralFraud(Request $request): JsonResponse
+    {
+        abort_unless((bool) $request->user()?->is_platform_admin, 403);
+        $data = $request->validate([
+            'courier' => ['required', 'string', 'in:STEADFAST,PATHAO,PAPERFLY,ECOURIER,CUSTOM_AGGREGATOR'],
+            'credentials' => ['nullable', 'array'],
+            'test_phone' => ['nullable', 'string', 'max:20'],
+        ]);
+
+        $res = app(\App\Services\FraudCheckerService::class)->testCentralCourierConnection(
+            courierType: (string) $data['courier'],
+            overrideCreds: is_array($data['credentials'] ?? null) ? $data['credentials'] : [],
+            testPhone: trim((string) ($data['test_phone'] ?? '')) ?: '01700000000',
+        );
+
+        return response()->json($res, $res['ok'] ? 200 : 422);
     }
 
     public function callCenterPricing(Request $request): RedirectResponse|JsonResponse

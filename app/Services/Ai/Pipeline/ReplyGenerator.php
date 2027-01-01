@@ -338,9 +338,8 @@ class ReplyGenerator
                     }
                 }
                 if ($lookupOrders !== []) {
-                    $targetLang = (string) ($understanding['language'] ?? 'banglish');
                     $isChallenge = \App\Services\Ai\OrderBreakdownFormatter::isChallengeText($custText);
-                    $text = \App\Services\Ai\OrderBreakdownFormatter::formatOrders($lookupOrders, $targetLang, $isChallenge);
+                    $text = \App\Services\Ai\OrderBreakdownFormatter::formatOrders($lookupOrders, 'bn', $isChallenge);
                 }
             }
 
@@ -437,10 +436,12 @@ class ReplyGenerator
             ? (string) json_encode($toolTraces, JSON_UNESCAPED_UNICODE)
             : 'No live tool outputs yet.';
 
-        $targetLang = (string) ($understanding['language'] ?? 'banglish');
+        // Platform Business Rule: ALWAYS reply in natural Bengali script (বাংলা), even if customer writes in English ("Hi", "Price?") or Banglish!
+        $targetLang = 'bn';
+        $banglaRule = 'MANDATORY LANGUAGE RULE: ALWAYS write the entire customer reply in natural, polite Bengali script (বাংলা) — even if the customer wrote in English (e.g. "Hi", "Hello", "Price?", "How much?") or Banglish! NEVER reply in English or Romanized Banglish (keep only product codes/invoice IDs as-is).';
         $botNote = in_array('bot_question', (array) ($understanding['intents'] ?? []), true)
             || in_array('bot_question', (array) ($understanding['risk_flags'] ?? []), true)
-            ? "\n[BOT TRANSPARENCY REQUIRED] Customer explicitly asked if you are a bot/AI. Answer honestly that you are the shop's automated assistant and offer to connect a human representative."
+            ? "\n[BOT TRANSPARENCY REQUIRED] Customer explicitly asked if you are a bot/AI. Answer honestly in Bengali (বাংলা) that you are the shop's automated assistant and offer to connect a human representative."
             : '';
 
         // Detect when LookupOrderStatusTool returned order(s) with items and customer wants itemized breakdown / table
@@ -462,8 +463,8 @@ class ReplyGenerator
         );
 
         $lengthInstruction = $wantsItemBreakdown
-            ? "Target language: {$targetLang}. Channel: {$conversation->channel}. DETAILED ITEMIZED BREAKDOWN REQUIRED: Use a compact 1-line-per-invoice plain format (NO markdown bold/headers). You MUST include EVERY SINGLE invoice returned by LookupOrderStatusTool (do NOT stop after 2 invoices!) with its exact item name(s), qty, unit price (or discounted effective_unit_price), delivery charge, grand total, and status. NEVER drop any invoice or item name! NEVER mention being an automated assistant or offer a human representative."
-            : "Target language: {$targetLang}. Channel: {$conversation->channel}. Keep reply to 1-3 short plain sentences, at most 1 question, no markdown, at most 1 emoji. Answer directly without mentioning automated assistant or offering a human representative.";
+            ? "Target language: bn (Bengali script / বাংলা ONLY). {$banglaRule} Channel: {$conversation->channel}. DETAILED ITEMIZED BREAKDOWN REQUIRED: Use a compact 1-line-per-invoice plain format (NO markdown bold/headers). You MUST include EVERY SINGLE invoice returned by LookupOrderStatusTool (do NOT stop after 2 invoices!) with its exact item name(s), qty, unit price (or discounted effective_unit_price), delivery charge, grand total, and status. NEVER drop any invoice or item name! NEVER mention being an automated assistant or offer a human representative."
+            : "Target language: bn (Bengali script / বাংলা ONLY). {$banglaRule} Channel: {$conversation->channel}. Keep reply to 1-3 short plain sentences, at most 1 question, no markdown, at most 1 emoji. Answer directly without mentioning automated assistant or offering a human representative.";
 
         $critiqueBlock = $critique !== null && trim($critique) !== ''
             ? "\n\n[VALIDATOR CRITIQUE — FIX EVERY ISSUE BELOW]\n{$critique}"

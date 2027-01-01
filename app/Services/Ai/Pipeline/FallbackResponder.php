@@ -265,10 +265,8 @@ class FallbackResponder
 
     private function normLang(string $lang): string
     {
-        return match (strtolower(trim($lang))) {
-            'bn' => 'bn',
-            'en' => 'en',
-            default => 'banglish',
-        };
+        // Platform Business Rule: ALWAYS reply in natural Bengali script (বাংলা),
+        // even when the customer wrote in English ("Hi", "Price?") or Banglish!
+        return 'bn';
     }
 }

@@ -17,10 +17,10 @@ import { AlertTriangle, CheckCircle2, Plus, RefreshCw, Settings, Star, Trash2, T
 /** Credential fields per courier. */
 export const FIELD_DEFS = {
     PATHAO: [
-        ['client_id', 'Client ID', null, 'From Pathao panel: Developer API'],
-        ['client_secret', 'Client Secret', 'secret', 'From Pathao panel: Developer API'],
-        ['client_email', 'Pathao Login Email', null, 'Email you sign in to Pathao with'],
-        ['password', 'Pathao Login Password', 'secret', 'Password you sign in to Pathao with'],
+        ['api_token', 'API Token (Pathao API V2.0)', 'secret', 'From Pathao Merchant Panel > Developer API > API V2.0 (New)'],
+        ['refresh_token', 'Refresh Token (V2.0, optional)', 'secret', 'Enables automatic Bearer token refresh before expiry'],
+        ['client_email', 'Pathao Panel Email (optional — for Fraud Check)', null, 'Optional: enables Pathao customer success-rate check'],
+        ['password', 'Pathao Panel Password (optional — for Fraud Check)', 'secret', 'Optional: enables Pathao customer success-rate check'],
     ],
     STEADFAST: [
         ['api_key', 'API Key', 'secret', 'From Steadfast panel: API keys'],
@@ -52,7 +52,7 @@ export const FIELD_DEFS = {
 
 const GUIDE = {
     STEADFAST: 'How to get these: register free at steadfast.com.bd/register, then in the merchant panel open API → Your API keys and copy the Api-Key and Secret-Key.',
-    PATHAO: 'How to connect: sign in at merchant.pathao.com, open Developer API, and copy Client ID & Client Secret along with your login email and password.',
+    PATHAO: 'Pathao Merchant API V2.0 (New): open merchant.pathao.com/courier/developer-api → API Keys, copy your V2 API Token (and Refresh Token for auto-renewal). Panel Email + Password are optional and used only for customer success-rate checks until Pathao launches V2 Fraud Check.',
     REDX: 'How to get this: open redx.com.bd/developer-api — your access token and pickup store ID are shown on that page.',
     CARRYBEE: 'How to get these: register at merchant.carrybee.com/register and copy Client ID, Client Secret, and Client Context from the API section.',
     ECOURIER: 'How to get these: copy API-KEY, API-SECRET and USER-ID from your eCourier merchant panel API credentials section.',
@@ -70,6 +70,7 @@ const TYPE_LABELS = {
 };
 
 const SANDBOX_TYPES = ['PATHAO', 'CARRYBEE', 'REDX'];
+const SHARED_FRAUD_TYPES = ['STEADFAST', 'PATHAO', 'PAPERFLY', 'ECOURIER'];
 
 function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFAST', onSaved, onClose }) {
     const isNew = !method?.id;
@@ -79,10 +80,10 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
     const [outside, setOutside] = useState(method?.charge_outside_dhaka ?? 120);
     const [note, setNote] = useState(method?.default_shipping_note || '');
     const [sharedFraudEnabled, setSharedFraudEnabled] = useState(
-        (method?.courier_type || initialType) === 'STEADFAST' && Boolean(method?.shared_fraud_checker_enabled),
+        SHARED_FRAUD_TYPES.includes(method?.courier_type || initialType) && Boolean(method?.shared_fraud_checker_enabled),
     );
+    const [sandbox, setSandbox] = useState(!!method?.sandbox);
     const [formError, setFormError] = useState('');
-    const sandbox = !!method?.sandbox;
 
     const [creds, setCreds] = useState(() => {
         const out = {};
@@ -135,7 +136,7 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
             charge_outside_dhaka: Number(outside) || 0,
             default_shipping_note: note || null,
             sandbox: SANDBOX_TYPES.includes(type) ? sandbox : false,
-            shared_fraud_checker_enabled: type === 'STEADFAST' ? Boolean(sharedFraudEnabled) : false,
+            shared_fraud_checker_enabled: SHARED_FRAUD_TYPES.includes(type) ? Boolean(sharedFraudEnabled) : false,
             credentials: credentialPayload,
         };
 
@@ -260,7 +261,20 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
                         <input className="sn-input" value={note} onChange={(e) => setNote(e.target.value)} />
                     </div>
 
-                    {type === 'STEADFAST' && (
+                    {SANDBOX_TYPES.includes(type) && (
+                        <div className="mt-3">
+                            <label className="inline-flex items-center gap-2 cursor-pointer text-[12px] text-[var(--mut)]">
+                                <input
+                                    type="checkbox"
+                                    checked={sandbox}
+                                    onChange={(e) => setSandbox(e.target.checked)}
+                                />
+                                <span>{t('Use Sandbox / Test Environment (e.g. courier-api-sandbox.pathao.com)')}</span>
+                            </label>
+                        </div>
+                    )}
+
+                    {SHARED_FRAUD_TYPES.includes(type) && (
                         <div className="mt-4 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3">
                             <label className="flex items-start gap-2.5 cursor-pointer text-[12.5px] text-[var(--ink)]">
                                 <input
@@ -271,10 +285,10 @@ function MethodModal({ method, connectedKeys = new Set(), initialType = 'STEADFA
                                 />
                                 <span>
                                     <span className="font-medium block">
-                                        {t('Allow my connected Steadfast API to be used as a shared platform Fraud Checker fallback when the central Fraud Checker API is unavailable or reaches its limit.')}
+                                        {t('Allow my connected :courier API to be used as a shared platform Fraud Checker fallback when the central Fraud Checker API is unavailable or reaches its limit.', { courier: TYPE_LABELS[type] || type })}
                                     </span>
                                     <span className="block text-[11.5px] text-[var(--mut)] mt-1 leading-relaxed">
-                                        {t('Your connected Steadfast API credentials may be used for authorized phone-number fraud checks requested by other platform sellers. Only the Fraud Checker endpoint will be accessed. Your parcel bookings, delivery history, shipment information and other courier data will not be accessed.')}
+                                        {t('Your connected credentials may be used only for authorized read-only phone-number fraud checks requested by platform sellers. Your parcel bookings, delivery history, shipment information and other courier data will never be accessed.')}
                                     </span>
                                 </span>
                             </label>
@@ -414,7 +428,10 @@ export default function CourierSettings({ couriers }) {
                                             </span>
                                         )}
                                         {m.is_preferred && <span className="ord-chip">{t('Fallback')}</span>}
-                                        {m.courier_type === 'STEADFAST' && m.shared_fraud_checker_enabled && (
+                                        {m.courier_type === 'PATHAO' && m.api_version && (
+                                            <span className="ord-chip">{m.api_version === 'v2' ? 'API V2.0' : 'API V1'}</span>
+                                        )}
+                                        {SHARED_FRAUD_TYPES.includes(m.courier_type) && m.shared_fraud_checker_enabled && (
                                             <span className="ord-chip is-on">{t('Shared Fraud Fallback: On')}</span>
                                         )}
                                     </div>
@@ -422,7 +439,7 @@ export default function CourierSettings({ couriers }) {
                                         {t('Inside Dhaka')}: {fmt(m.charge_inside_dhaka)} · {t('Outside Dhaka')}: {fmt(m.charge_outside_dhaka)}
                                         {(m.stores || []).length > 0 && ` · ${toLocaleDigits(m.stores.length)} ${t('pickup stores')}`}
                                     </div>
-                                    {m.courier_type === 'STEADFAST' && (
+                                    {SHARED_FRAUD_TYPES.includes(m.courier_type) && (
                                         <label className="mt-2 inline-flex items-start gap-2 cursor-pointer text-[12px] text-[var(--mut)]">
                                             <input
                                                 type="checkbox"
@@ -434,7 +451,7 @@ export default function CourierSettings({ couriers }) {
                                                     router.post(`/settings/couriers/${m.id}/shared-fraud`, { enabled: next }, { preserveScroll: true });
                                                 }}
                                             />
-                                            <span>{t('Allow my connected Steadfast API to be used as a shared platform Fraud Checker fallback (Fraud Checker endpoint only).')}</span>
+                                            <span>{t('Allow my connected :courier API to be used as a shared platform Fraud Checker fallback (Fraud Checker endpoint only).', { courier: m.label })}</span>
                                         </label>
                                     )}
                                     {m.webhook_unverified && (

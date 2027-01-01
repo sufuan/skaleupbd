@@ -209,6 +209,7 @@ class RouteRegistry
         'platform.settings.landing' => ['platform', 'settings', 'edit'],
         'platform.settings.smsOtp' => ['platform', 'settings', 'edit'],
         'platform.settings.courierPlatform' => ['platform', 'settings', 'edit'],
+        'platform.settings.courierPlatform.testFraud' => ['platform', 'settings', 'edit'],
         'platform.settings.callCenterPricing' => ['platform', 'settings', 'edit'],
         'platform.settings.aiLimits' => ['platform', 'settings', 'edit'],
         'platform.settings.sellerFeaturesMenu' => ['platform', 'settings', 'edit'],

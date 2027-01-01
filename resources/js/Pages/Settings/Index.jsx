@@ -135,6 +135,7 @@ const NAV_ICONS = {
     packages: Sparkles,
     platform_branding: Palette,
     platform_landing: LayoutTemplate,
+    platform_fraud: ShieldCheck,
     platform_services: Headphones,
     platform_ai: Bot,
 };
@@ -645,9 +646,10 @@ const PLATFORM_SETTINGS_PAGES = [
         ['platform_ai', 'AI Integration', 'platform_ai', null, 'Models, keys, seller limits & cost'],
     ]],
     ['Infrastructure', [
+        ['platform_fraud', 'Central Fraud Checker & Couriers', 'platform_services', 'fraud', 'Steadfast, Pathao, Paperfly, eCourier central keys & fallback pool'],
+        ['platform_services', 'SMS/OTP, Voice & Quotas', 'platform_services', 'sms', 'OTP gateway, voice minute rates & caps'],
         ['channels', 'Meta App Webhook & Channels', 'api', 'channels', 'Global webhook & app credentials'],
         ['gateway', 'Platform Payment Numbers', 'gateway', null, 'bKash, Nagad & Rocket numbers for manual top-up'],
-        ['platform_services', 'Service Rates & Quotas', 'platform_services', null, 'OTP defaults, voice rates & caps'],
     ]],
 ];
 
@@ -3205,7 +3207,7 @@ export default function SettingsIndex({
                         <AdminSellerMenusPanel sellers={adminSellersMenus || []} />
                     )}
                     {group === 'platform_services' && scope.canEditPlatform && (
-                        <PlatformServicesSettings platformDynamic={activeDyn} />
+                        <PlatformServicesSettings platformDynamic={activeDyn} initialTab={tab || 'fraud'} />
                     )}
                     {group === 'platform_ai' && scope.canEditPlatform && (
                         <PlatformAiIntegration platformDynamic={activeDyn} aiAnalytics={aiAnalytics} aiPoolData={aiPoolData} />

@@ -239,15 +239,13 @@ class ReplyValidator
             $violations[] = 'unsolicited_order_info_request';
         }
 
-        // 9. Language match check against customer's detected language
-        $targetLang = strtolower((string) ($understanding['language'] ?? 'banglish'));
-        $replyLang = $this->languageDetector->detect($trimmed, $targetLang);
-        $allowShortLatinBanglish = $targetLang === 'en'
-            && in_array($replyLang, ['banglish', 'mixed'], true)
-            && $latestCustMsg !== ''
-            && $this->languageDetector->isAmbiguousShortLatin($latestCustMsg);
-        if (! $allowShortLatinBanglish && ! $this->languagesCompatible($targetLang, $replyLang)) {
-            $violations[] = "language_mismatch:expected_{$targetLang}_got_{$replyLang}";
+        // 9. Platform Business Rule: ALWAYS reply in natural Bengali script (বাংলা),
+        //    even if the customer wrote in English ("Hi", "Hello", "Price?") or Banglish!
+        $targetLang = 'bn';
+        $replyLang = $this->languageDetector->detect($trimmed, 'bn');
+        $hasBengaliScript = (bool) preg_match('/\p{Bengali}/u', $trimmed);
+        if (! $hasBengaliScript || ! $this->languagesCompatible('bn', $replyLang)) {
+            $violations[] = "language_mismatch:expected_bn_got_{$replyLang}";
         }
 
         $violations = array_values(array_unique($violations));
@@ -269,6 +267,9 @@ class ReplyValidator
         }
         if (in_array('unsolicited_order_info_request', $violations, true)) {
             $extraCritique .= ' CRITICAL: The customer ONLY asked an information question (delivery charge, delivery time, price, stock, COD, etc.) — they have NOT asked to order! REMOVE any request for full delivery address, phone number, or name ("আপনার ডেলিভারি ঠিকানা", "নাম, ঠিকানা ও ফোন নম্বর দিন", "অর্ডার কনফার্ম করতে..."). Answer ONLY their exact question concisely in 1-2 sentences.';
+        }
+        if (collect($violations)->contains(fn ($v) => str_starts_with((string) $v, 'language_mismatch:'))) {
+            $extraCritique .= ' CRITICAL: Your reply was in English or Romanized Banglish! You MUST rewrite the ENTIRE reply in natural, polite Bengali script (বাংলা) — even if the customer wrote "Hi", "Hello", or English!';
         }
         $critique = $violations !== []
             ? 'Fix these validation failures strictly: '.implode(', ', $violations).'. Use ONLY exact numbers from [LIVE TOOL OUTPUTS], match target language ('.$targetLang.'), include no unverified colors/URLs/phones.'.$extraCritique
