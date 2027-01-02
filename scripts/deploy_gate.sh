@@ -27,16 +27,36 @@ for f in \
     app/Services/Ai/Tools/LookupOrderStatusTool.php \
     app/Services/Ai/Tools/GetShopPolicyTool.php \
     app/Services/Ai/Tools/SearchProductsTool.php \
+    app/Services/Ai/FollowUp/FollowUpSettingsService.php \
+    app/Services/Ai/FollowUp/FollowUpTriggerEngine.php \
+    app/Services/Ai/FollowUp/FollowUpEligibilityEngine.php \
+    app/Services/Ai/FollowUp/FollowUpMessageGenerator.php \
+    app/Services/Ai/FollowUp/FollowUpSchedulerService.php \
+    app/Jobs/Ai/ProcessAiFollowUpJob.php \
+    app/Jobs/Ai/ProcessMetaWebhookJob.php \
+    app/Jobs/Ai/SendZernioMessageJob.php \
+    app/Models/AiFollowUp.php \
     app/Services/MetaGraphService.php \
     app/Services/ZernioService.php \
-    app/Services/WhatsApp/WhatsAppSender.php
+    app/Services/ChannelConnectionService.php \
+    app/Services/Zernio/ZernioConnectService.php \
+    app/Services/Zernio/ZernioDisconnectService.php \
+    app/Services/Zernio/ZernioWebhookProcessor.php \
+    app/Services/WhatsApp/WhatsAppSender.php \
+    app/Http/Controllers/MetaWebhookController.php \
+    app/Http/Controllers/ZernioWebhookController.php \
+    app/Http/Controllers/ZernioConnectController.php \
+    app/Http/Controllers/ChannelConnectionsController.php \
+    app/Http/Controllers/WhatsAppWebhookController.php \
+    app/Http/Controllers/WhatsAppSettingsController.php \
+    app/Http/Controllers/AiFollowUpController.php
 do
     "$PHP_BIN" -l "$f" >/dev/null
 done
 echo "      Lint PASSED."
 
 # 2. Run mandatory permanent regression suite (fails hard on any regression)
-echo "[2/2] Running mandatory Unified Brain + Phase 2-5 Regression Suites..."
+echo "[2/2] Running mandatory Unified Brain + Phase 2-9 Regression Suites..."
 SQLITE_FLAG=""
 if ! "$PHP_BIN" -m | grep -qi "pdo_sqlite"; then
     SQLITE_FLAG="-d extension=pdo_sqlite"
@@ -51,7 +71,10 @@ fi
     tests/Feature/Phase3SellerIsolationAdversarialTest.php \
     tests/Feature/Phase4SalesAgentIntelligenceTest.php \
     tests/Feature/Phase5ConversationMemoryAndJourneyTest.php \
-    tests/Feature/Phase6BackendSalesActionsTest.php
+    tests/Feature/Phase6BackendSalesActionsTest.php \
+    tests/Feature/Phase7AutomaticFollowUpSystemTest.php \
+    tests/Feature/Phase8CrossChannelIntegrationTest.php \
+    tests/Feature/Phase9FullSystemSecurityAndRegressionTest.php
 
 echo "============================================================"
 echo "  REGRESSION GATE PASSED — SAFE FOR PRODUCTION DEPLOYMENT"

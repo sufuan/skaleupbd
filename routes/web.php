@@ -698,6 +698,7 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::post('/settings/channels/messenger/connect', [\App\Http\Controllers\ZernioConnectController::class, 'start'])->middleware('throttle:zernio-connect')->name('settings.channels.messenger.connect');
     Route::post('/settings/channels/messenger/disconnect', [\App\Http\Controllers\ZernioConnectController::class, 'disconnect'])->middleware('throttle:zernio-connect')->name('settings.channels.messenger.disconnect');
     // Direct WhatsApp Cloud API (seller-own-token, gated by seller_settings.whatsapp_direct_enabled).
+    Route::get('/settings/whatsapp/status', [\App\Http\Controllers\WhatsAppSettingsController::class, 'status'])->middleware('throttle:60,1')->name('settings.whatsapp.status');
     Route::post('/settings/whatsapp/connect', [\App\Http\Controllers\WhatsAppSettingsController::class, 'connect'])->middleware('throttle:30,1')->name('settings.whatsapp.connect');
     Route::post('/settings/whatsapp/reconnect', [\App\Http\Controllers\WhatsAppSettingsController::class, 'reconnect'])->middleware('throttle:30,1')->name('settings.whatsapp.reconnect');
     Route::post('/settings/whatsapp/test', [\App\Http\Controllers\WhatsAppSettingsController::class, 'test'])->middleware('throttle:20,1')->name('settings.whatsapp.test');
@@ -714,6 +715,16 @@ Route::middleware(['auth', 'verified', 'totp'])->group(function () {
     Route::get('/settings/channels/tiktok/callback', [\App\Http\Controllers\ZernioConnectController::class, 'callback'])->middleware('throttle:zernio-connect')->name('settings.channels.tiktok.callback');
     Route::post('/settings/channels/tiktok/preferences', [\App\Http\Controllers\TikTokChannelController::class, 'updatePreferences'])->middleware('throttle:30,1')->name('settings.channels.tiktok.preferences');
     Route::post('/settings/channels/tiktok/disconnect', [\App\Http\Controllers\TikTokChannelController::class, 'disconnect'])->middleware('throttle:20,1')->name('settings.channels.tiktok.disconnect');
+    // Instagram Messaging OAuth connection lifecycle (seller-scoped, token-free status, Professional accounts only).
+    Route::get('/settings/channels/instagram/status', [\App\Http\Controllers\ZernioConnectController::class, 'statusInstagram'])->middleware('throttle:zernio-connect')->name('settings.channels.instagram.status');
+    Route::post('/settings/channels/instagram/connect', [\App\Http\Controllers\ZernioConnectController::class, 'startInstagram'])->middleware('throttle:zernio-connect')->name('settings.channels.instagram.connect');
+    Route::get('/settings/channels/instagram/callback', [\App\Http\Controllers\ZernioConnectController::class, 'callback'])->middleware('throttle:zernio-connect')->name('settings.channels.instagram.callback');
+    Route::post('/settings/channels/instagram/disconnect', [\App\Http\Controllers\ZernioConnectController::class, 'disconnectInstagram'])->middleware('throttle:zernio-connect')->name('settings.channels.instagram.disconnect');
+    // Phase 7/9: Seller-scoped Automatic AI Follow-up controls (distinct from manual CRM follow_ups).
+    Route::get('/settings/ai-followups', [\App\Http\Controllers\AiFollowUpController::class, 'index'])->middleware('throttle:60,1')->name('settings.aiFollowups.index');
+    Route::post('/settings/ai-followups/settings', [\App\Http\Controllers\AiFollowUpController::class, 'updateSettings'])->middleware('throttle:30,1')->name('settings.aiFollowups.settings');
+    Route::post('/settings/ai-followups/{followUp}/cancel', [\App\Http\Controllers\AiFollowUpController::class, 'cancel'])->middleware('throttle:30,1')->name('settings.aiFollowups.cancel');
+    Route::post('/settings/ai-followups/conversations/{conversation}/pause', [\App\Http\Controllers\AiFollowUpController::class, 'pauseConversation'])->middleware('throttle:30,1')->name('settings.aiFollowups.pauseConversation');
     Route::post('/comments/{comment}/tiktok-moderate', [\App\Http\Controllers\TikTokChannelController::class, 'moderateComment'])->middleware('throttle:30,1')->name('comments.tiktok.moderate');
     Route::patch('/settings/packages/{package}', [SettingsController::class, 'updatePackage'])->name('settings.packages.update');
     Route::delete('/settings/packages/{package}', [SettingsController::class, 'deletePackage'])->name('settings.packages.destroy');
