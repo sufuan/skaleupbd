@@ -38,6 +38,7 @@ Schedule::command('zernio:delete-expired-accounts')->daily()->withoutOverlapping
 Schedule::command('ai:purge-retention')->daily()->withoutOverlapping();
 Schedule::command('ai:handoff-sla')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('ai:silence-audit')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('ai:process-followups')->everyMinute()->withoutOverlapping(5);
 Schedule::command('whatsapp:health')->dailyAt('06:00')->withoutOverlapping();
 Schedule::call(function () {
     \Illuminate\Support\Facades\Cache::put('ai:heartbeat:scheduler', now()->toDateTimeString(), now()->addHours(24));
@@ -232,6 +233,13 @@ Artisan::command('ai:process-pending', function () {
     }
     $this->comment('AI v2 pending sweep: '.$dispatched.' conversation(s) queued');
 })->purpose('Safety net sweep: queue Unified AI v2 pipeline for any unprocessed customer message bursts');
+
+Artisan::command('ai:process-followups', function () {
+    $scheduler = app(\App\Services\Ai\FollowUp\FollowUpSchedulerService::class);
+    $discovered = $scheduler->discoverInactiveConversations();
+    $swept = $scheduler->sweepDue();
+    $this->comment('AI follow-ups: '.json_encode(['discovered' => $discovered, 'swept' => $swept]));
+})->purpose('Discover qualifying inactive conversations for opted-in sellers and dispatch due AI follow-up jobs');
 
 Artisan::command('ads:sync-meta', function () {
     $svc = app(\App\Services\MetaAdsService::class);

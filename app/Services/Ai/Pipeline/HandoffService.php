@@ -50,6 +50,15 @@ class HandoffService
         }
         $conversation->save();
 
+        // Phase 7: pause/cancel pending AI follow-ups whenever a human handoff is active.
+        if (SchemaGuard::hasTable('ai_follow_ups')) {
+            try {
+                app(\App\Services\Ai\FollowUp\FollowUpSchedulerService::class)
+                    ->pauseForHandoff($biz, $conversation->id, 'human_handoff_active:'.substr($reasonCode, 0, 40));
+            } catch (\Throwable) {
+            }
+        }
+
         if (! SchemaGuard::hasTable('handoffs')) {
             return null;
         }

@@ -813,6 +813,13 @@ class CreateOrderDraftTool implements AiTool
             'confirmed_at' => now()->toIso8601String(),
             'confirmed_cart' => array_map(fn ($l) => $l['product_id'].':'.$l['quantity'], $resolvedLines),
         ];
+
+        // Phase 7: cancel any pending pre-purchase follow-ups now that the order is created.
+        try {
+            app(\App\Services\Ai\FollowUp\FollowUpSchedulerService::class)
+                ->cancelPendingForConversation($businessId, $conv->id, 'order_completed');
+        } catch (\Throwable) {
+        }
         $state['ai_order_next_version'] = $summaryVersion + 1;
         $conv->state_data = $state;
         $conv->customer_phone = $phone;

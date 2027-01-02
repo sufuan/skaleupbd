@@ -46,6 +46,7 @@ class SellerSetting extends Model
         'languages_json' => 'array',
         'business_hours_json' => 'array',
         'notify_channels_json' => 'array',
+        'follow_up_settings_json' => 'array',
         'handoff_sla_minutes' => 'integer',
         'webhook_retention_days' => 'integer',
         'snapshot_retention_days' => 'integer',

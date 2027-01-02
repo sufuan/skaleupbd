@@ -206,7 +206,20 @@ class AiPipelineOrchestrator
             return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, (string) $pre['reason'], $burstIds, $startedAt, 'ignored');
         }
         if ($pre['action'] === 'opt_out') {
+            try {
+                app(\App\Services\Ai\FollowUp\FollowUpSchedulerService::class)
+                    ->cancelPendingForConversation($biz, $conv->id, 'customer_opted_out');
+            } catch (\Throwable) {
+            }
+
             return $this->recordSkippedRun($biz, $conv, $latestMsg, $mode, (string) $pre['reason'], $burstIds, $startedAt, 'ignored');
+        }
+
+        // Phase 7: customer replied -> cancel any outdated pending follow-ups so no stale reminder fires.
+        try {
+            app(\App\Services\Ai\FollowUp\FollowUpSchedulerService::class)
+                ->cancelPendingForConversation($biz, $conv->id, 'customer_replied');
+        } catch (\Throwable) {
         }
 
         // 2. Budget gate before any LLM/STT/vision/embed call.
@@ -971,6 +984,28 @@ class AiPipelineOrchestrator
         try {
             UpdateConversationSummaryJob::dispatch($conv->id);
         } catch (\Throwable) {
+        }
+
+        // Phase 7: reactively schedule explicit later-contact / callback requests when seller opted in.
+        if ($openHandoffForRun === null && $createdOrderId === null && in_array($finalAction, ['sent', 'draft'], true)) {
+            try {
+                $fuSettings = app(\App\Services\Ai\FollowUp\FollowUpSettingsService::class);
+                if ($fuSettings->isEnabled($biz)) {
+                    $fuTriggers = app(\App\Services\Ai\FollowUp\FollowUpTriggerEngine::class);
+                    $freshConvForFu = $conv->fresh();
+                    if ($freshConvForFu) {
+                        $trig = $fuTriggers->evaluate($freshConvForFu, (string) ($fuSettings->forBusiness($biz)['timezone'] ?? 'Asia/Dhaka'));
+                        if (! empty($trig['triggered']) && in_array($trig['trigger_type'], [
+                            \App\Models\AiFollowUp::TRIGGER_CUSTOMER_REQUESTED_LATER,
+                            \App\Models\AiFollowUp::TRIGGER_CALLBACK_REQUESTED,
+                        ], true)) {
+                            app(\App\Services\Ai\FollowUp\FollowUpSchedulerService::class)
+                                ->scheduleForConversation($freshConvForFu, 1, null, $trig);
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+            }
         }
 
         return $run;

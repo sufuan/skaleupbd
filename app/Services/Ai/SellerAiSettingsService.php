@@ -220,4 +220,10 @@ class SellerAiSettingsService
 
         return $row;
     }
+
+    /** @return array<string, mixed> */
+    public function followUpSettings(int $businessId): array
+    {
+        return app(\App\Services\Ai\FollowUp\FollowUpSettingsService::class)->forBusiness($businessId);
+    }
 }
