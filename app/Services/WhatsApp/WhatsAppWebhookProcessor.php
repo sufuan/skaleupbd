@@ -178,7 +178,7 @@ class WhatsAppWebhookProcessor
             ]);
         }
 
-        // Opt-out detection -> pause automation & record opt-out timestamp
+        // Opt-out detection -> pause automation, record opt-out timestamp, and cancel pending AI follow-ups
         if ($body !== '' && $this->isOptOut($body)) {
             $conv->ai_paused = true;
             if (SchemaGuard::hasColumn('conversations', 'ai_opted_out_at')) {
@@ -186,6 +186,12 @@ class WhatsAppWebhookProcessor
             }
             $conv->save();
             $skipReply = true;
+            try {
+                app(\App\Services\Ai\FollowUp\FollowUpSchedulerService::class)
+                    ->cancelForCustomerReply($biz, (int) $conv->id, 'customer_opted_out');
+            } catch (\Throwable) {
+                // Never block opt-out persistence.
+            }
         }
 
         $opts = [
@@ -343,6 +349,13 @@ class WhatsAppWebhookProcessor
             $msg->meta = $meta;
         }
         $msg->save();
+
+        \App\Models\AiFollowUp::syncDeliveryReceipt(
+            $biz,
+            (int) $msg->id,
+            $newStatus,
+            $newStatus === 'failed' ? (string) (($msg->meta ?? [])['delivery_error_title'] ?? null) : null,
+        );
     }
 
     /** @param array<string, mixed> $value */

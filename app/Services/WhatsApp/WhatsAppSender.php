@@ -64,9 +64,12 @@ class WhatsAppSender
             return [false, 'whatsapp_direct_disabled'];
         }
 
-        // Step 9 kill switches: force_legacy_all and ai_panic stop AI sends on WhatsApp within one request.
+        // Step 9 kill switches: force_legacy_all, ai_panic, and customer opt-out stop AI sends on WhatsApp.
         $isAiSend = ($message->sender === 'ai' || $message->sender === null);
         if ($isAiSend) {
+            if (SchemaGuard::hasColumn('conversations', 'ai_opted_out_at') && $conversation->ai_opted_out_at !== null) {
+                return [false, 'customer_opted_out'];
+            }
             if (($leak = \App\Services\Ai\Pipeline\ToolLeakGuard::detect((string) $message->body)) !== null) {
                 AiLog::error('transport_tool_leak_blocked', [
                     'transport' => 'WhatsAppSender',
@@ -147,13 +150,33 @@ class WhatsAppSender
             if (! $res['ok']) {
                 $err = (array) ($res['error'] ?? []);
                 $reason = (string) ($err['reason'] ?? 'send_failed');
-                $this->handleSendFailure($account, $reason, (string) ($err['message'] ?? $reason));
+                $errMsg = (string) ($err['message'] ?? $reason);
+                $this->handleSendFailure($account, $reason, $errMsg);
 
-                return [false, $reason.':'.($err['message'] ?? '')];
+                $meta = (array) ($message->meta ?? []);
+                $meta['transport'] = 'whatsapp_direct';
+                $meta['send_status'] = 'failed';
+                $meta['send_error'] = substr($errMsg, 0, 240);
+                $meta['error_code'] = $reason;
+                $meta['retryable'] = in_array($reason, ['rate_limit', 'pair_rate_limit', 'network_error'], true);
+                $message->meta = $meta;
+                if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+                    $message->delivery_status = 'failed';
+                }
+                $message->save();
+
+                return [false, $reason.':'.$errMsg];
             }
 
             Cache::put($dedupeCacheKey, (string) $res['wamid'], now()->addHours(24));
 
+            $meta = (array) ($message->meta ?? []);
+            $meta['transport'] = 'whatsapp_direct';
+            $meta['send_status'] = 'provider_accepted';
+            $meta['provider_accepted'] = true;
+            $meta['provider_accepted_at'] = now()->toIso8601String();
+            unset($meta['send_error'], $meta['error_code'], $meta['retryable']);
+            $message->meta = $meta;
             $message->external_id = $res['wamid'];
             if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
                 $message->delivery_status = 'sent';
@@ -195,6 +218,32 @@ class WhatsAppSender
 
         if (! $this->isRecipientAllowed($toDigits, $biz)) {
             return ['ok' => false, 'wamid' => null, 'reason' => 'blocked_by_simulation_allowlist', 'message' => 'Recipient blocked by simulation allowlist.'];
+        }
+
+        // Enforce seller-scoped approved non-marketing template policy when templates are synced.
+        if (SchemaGuard::hasTable('whatsapp_templates')) {
+            $tpl = \App\Models\WhatsAppTemplate::where('business_id', $biz)
+                ->where('name', $templateName)
+                ->where('language', $language)
+                ->first();
+            if ($tpl !== null) {
+                if (strtoupper((string) $tpl->status) !== 'APPROVED') {
+                    return [
+                        'ok' => false,
+                        'wamid' => null,
+                        'reason' => 'template_not_approved',
+                        'message' => 'WhatsApp template is not approved (status: '.$tpl->status.').',
+                    ];
+                }
+                if (strtoupper((string) $tpl->category) === 'MARKETING') {
+                    return [
+                        'ok' => false,
+                        'wamid' => null,
+                        'reason' => 'marketing_template_disallowed',
+                        'message' => 'Marketing templates are not permitted for automated utility sends.',
+                    ];
+                }
+            }
         }
 
         $dedupeCacheKey = $dedupeKey ? ("wa:tpl:dedupe:{$biz}:".sha1($dedupeKey)) : null;

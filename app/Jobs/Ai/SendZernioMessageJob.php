@@ -2,9 +2,11 @@
 
 namespace App\Jobs\Ai;
 
+use App\Models\AiFollowUp;
 use App\Models\ChannelConnection;
 use App\Models\ChatMessage;
 use App\Models\Conversation;
+use App\Services\Ai\SchemaGuard;
 use App\Services\Zernio\WindowGuard;
 use App\Services\Zernio\ZernioClient;
 use App\Services\ZernioService;
@@ -12,15 +14,23 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Retryable outbound Messenger send job for the NEW AI-first pipeline only.
- * Legacy ZernioService::dispatch() remains untouched for legacy shops.
+ * Unified retryable outbound Zernio send job for ALL Zernio-backed channels
+ * (Facebook Messenger, TikTok Direct Messaging, and Instagram Messaging).
  *
- * Enforces WindowGuard (strict 24h), attaches Idempotency-Key, retries transient
- * 429/5xx with exponential backoff, and halts cleanly on 402 billing_blocked.
+ * Guarantees:
+ * - Real Laravel queue dispatch (via SendZernioMessageJob::enqueueForMessage()).
+ * - Strict tenant revalidation on every execution (message, conversation, connection).
+ * - Duplicate suppression on queue replay (never double-sends an accepted message).
+ * - Opt-out and active human-takeover protection while sitting in queue.
+ * - WindowGuard enforcement (24h Messenger/Instagram, 48h + 8/10 cap TikTok).
+ * - Centralized ZernioClient usage (Idempotency-Key, 429/5xx backoff, 402 billing_blocked).
+ * - Distinct truthful status progression (queued -> provider_accepted/sent -> delivered/read | failed)
+ *   and synchronization back to linked Phase 7 AiFollowUp records.
  */
 class SendZernioMessageJob implements ShouldQueue
 {
@@ -42,6 +52,65 @@ class SendZernioMessageJob implements ShouldQueue
         public readonly bool $isHumanReply = false,
     ) {}
 
+    /**
+     * Enqueue a ChatMessage through Laravel's real queue dispatcher (NEVER direct handle()).
+     *
+     * Under asynchronous queue drivers (database/redis) or Queue::fake(), the message remains
+     * cleanly in `delivery_status = 'queued'` until a worker executes handle().
+     * Under synchronous queue drivers (sync), Laravel runs the job immediately and the
+     * refreshed ChatMessage state reflects the real outcome.
+     *
+     * @return array{queued: bool, ok: bool, error: ?string, retryable: bool, error_code: ?string}
+     */
+    public static function enqueueForMessage(ChatMessage $msg, bool $isHumanReply = false): array
+    {
+        $meta = (array) ($msg->meta ?? []);
+        $meta['transport'] = 'zernio';
+        $meta['send_status'] = 'queued';
+        unset($meta['send_error']);
+        $msg->meta = $meta;
+        if (SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+            $msg->delivery_status = 'queued';
+        }
+        $msg->save();
+
+        self::dispatch((int) $msg->id, $isHumanReply);
+
+        $msg->refresh();
+        $freshMeta = (array) ($msg->meta ?? []);
+        $deliveryStatus = strtolower((string) ($msg->delivery_status ?? ''));
+
+        if ($deliveryStatus === 'queued' && (($freshMeta['send_status'] ?? '') === 'queued' || ($freshMeta['send_status'] ?? '') === 'retry_scheduled')) {
+            return [
+                'queued' => true,
+                'ok' => true,
+                'error' => null,
+                'retryable' => false,
+                'error_code' => null,
+            ];
+        }
+
+        if (in_array($deliveryStatus, ['sent', 'delivered', 'read'], true)) {
+            return [
+                'queued' => false,
+                'ok' => true,
+                'error' => null,
+                'retryable' => false,
+                'error_code' => null,
+            ];
+        }
+
+        return [
+            'queued' => false,
+            'ok' => false,
+            'error' => (string) ($freshMeta['send_error'] ?? 'zernio_send_failed'),
+            'retryable' => (bool) ($freshMeta['retryable'] ?? false),
+            'error_code' => isset($freshMeta['error_code'])
+                ? (string) $freshMeta['error_code']
+                : (isset($freshMeta['reason_code']) ? (string) $freshMeta['reason_code'] : null),
+        ];
+    }
+
     public function handle(ZernioClient $client, WindowGuard $windowGuard): void
     {
         $msg = ChatMessage::find($this->chatMessageId);
@@ -49,7 +118,15 @@ class SendZernioMessageJob implements ShouldQueue
             return;
         }
 
-        // Final transport-level defense-in-depth guard: NEVER send raw AI tool-call JSON to TikTok/Zernio
+        // Duplicate suppression on queue replay: if already accepted/delivered, never double-send.
+        if (
+            trim((string) ($msg->external_id ?? '')) !== ''
+            && in_array(strtolower((string) ($msg->delivery_status ?? '')), ['sent', 'delivered', 'read'], true)
+        ) {
+            return;
+        }
+
+        // Final transport-level defense-in-depth guard: NEVER send raw AI tool-call JSON to Zernio
         if (! $this->isHumanReply && $msg->sender === 'ai' && ($leak = \App\Services\Ai\Pipeline\ToolLeakGuard::detect((string) $msg->body)) !== null) {
             Log::error('transport_tool_leak_blocked', [
                 'transport' => 'SendZernioMessageJob',
@@ -58,31 +135,64 @@ class SendZernioMessageJob implements ShouldQueue
                 'message_id' => (int) $msg->id,
                 'reason' => $leak,
             ]);
-            $this->markFailed($msg, 'blocked_tool_leak:'.$leak);
+            $this->markFailed($msg, 'blocked_tool_leak:'.$leak, null, false, 'blocked_tool_leak', false);
 
             return;
         }
 
         $conv = Conversation::find($msg->conversation_id);
-        if (! $conv || (int) $conv->business_id !== (int) $msg->business_id) {
+        if (! $conv || (int) $conv->business_id <= 0 || (int) $conv->business_id !== (int) $msg->business_id) {
+            Log::warning('SendZernioMessageJob rejected cross-tenant mismatch', [
+                'message_id' => (int) $msg->id,
+                'message_business_id' => (int) $msg->business_id,
+                'conversation_business_id' => $conv ? (int) $conv->business_id : null,
+            ]);
+            $this->markFailed($msg, 'tenant_mismatch', null, false, 'tenant_mismatch', false);
+
             return;
         }
 
-        $conn = $conv->channel_connection_id
-            ? ChannelConnection::where('id', $conv->channel_connection_id)
+        $channel = strtolower((string) $conv->channel);
+        $isTikTok = $channel === 'tiktok';
+
+        // Revalidate opt-out and active human takeover before sending queued AI messages.
+        if (! $this->isHumanReply && $msg->sender === 'ai') {
+            if (SchemaGuard::hasColumn('conversations', 'ai_opted_out_at') && $conv->ai_opted_out_at !== null) {
+                $this->markFailed($msg, 'Customer has opted out of automated messages.', $conv, false, 'customer_opted_out', false);
+
+                return;
+            }
+            $isHandoffReply = ! empty(($msg->meta ?? [])['is_handoff_reply']);
+            if ((bool) $conv->ai_paused && ! $isHandoffReply) {
+                $this->markFailed($msg, 'Automated messaging paused due to human takeover.', $conv, false, 'human_takeover_active', false);
+
+                return;
+            }
+        }
+
+        $conn = null;
+        if ($conv->channel_connection_id) {
+            $candidate = ChannelConnection::where('id', $conv->channel_connection_id)
                 ->where('business_id', (int) $conv->business_id)
                 ->where('channel', ZernioService::CHANNEL)
-                ->where('status', '!=', 'disconnected')
-                ->first()
-            : null;
+                ->first();
+            if ($candidate && $candidate->isLive()) {
+                $conn = $candidate;
+            }
+        }
 
         if (! $conn) {
-            $this->markFailed($msg, 'No active channel connection for this conversation');
+            $this->markFailed($msg, 'No active channel connection for this conversation', $conv, false, 'connection_inactive', false);
 
             return;
         }
 
-        $isTikTok = strtolower((string) $conv->channel) === 'tiktok';
+        // Verify billing-blocked pre-flight across ALL Zernio channels (Facebook, TikTok, Instagram).
+        if ($client->isBillingBlocked()) {
+            $this->markFailed($msg, 'Channel transport is paused due to billing block (HTTP 402).', $conv, $isTikTok, 'billing_blocked', false, 402);
+
+            return;
+        }
 
         // Step 4: TikTok kill switches (force_legacy_all, ai_panic, per-seller tiktok_enabled)
         if ($isTikTok && ! $this->isHumanReply) {
@@ -226,8 +336,11 @@ class SendZernioMessageJob implements ShouldQueue
 
         if ($res['ok']) {
             $meta = (array) ($msg->meta ?? []);
-            $meta['send_status'] = 'sent';
-            unset($meta['send_error']);
+            $meta['send_status'] = 'delivered_to_zernio';
+            $meta['transport'] = 'zernio';
+            $meta['provider_accepted'] = true;
+            $meta['provider_accepted_at'] = now()->toIso8601String();
+            unset($meta['send_error'], $meta['error_code'], $meta['retryable'], $meta['http_status'], $meta['retry_scheduled'], $meta['retry_attempt'], $meta['next_retry_delay_s']);
             $msg->meta = $meta;
             $msg->delivery_status = 'sent';
             $sentId = (string) (
@@ -244,7 +357,9 @@ class SendZernioMessageJob implements ShouldQueue
             }
             $msg->save();
 
-            if ($isTikTok && \App\Services\Ai\SchemaGuard::hasTable('tiktok_send_log')) {
+            $this->syncLinkedFollowUpSuccess($msg, $sentId);
+
+            if ($isTikTok && SchemaGuard::hasTable('tiktok_send_log')) {
                 \App\Models\TikTokSendLog::create([
                     'business_id' => (int) $conv->business_id,
                     'conversation_id' => (int) $conv->id,
@@ -261,31 +376,100 @@ class SendZernioMessageJob implements ShouldQueue
             return;
         }
 
-        // Terminal failure (e.g. 402 billing_blocked or 4xx): record cleanly and do not retry.
+        $errorCode = (string) ($res['error_code'] ?? ('http_'.((int) ($res['status'] ?? 0))));
+        $httpStatus = isset($res['status']) ? (int) $res['status'] : null;
+
+        // Terminal failure (e.g. 401/403/402 billing_blocked/400/404): record cleanly and NEVER retry storm.
         if (! $res['retryable']) {
             if ($isTikTok) {
                 $mapped = \App\Services\Zernio\TikTokErrorMapper::map(
-                    (string) ($res['error_code'] ?? ''),
+                    $errorCode,
                     (int) ($res['status'] ?? 0),
                     (string) ($res['error'] ?? '')
                 );
-                $this->markFailed($msg, $mapped['seller_message_bn'], $conv, true, $mapped['reason_code']);
+                $this->markFailed($msg, $mapped['seller_message_bn'], $conv, true, $mapped['reason_code'], false, $httpStatus);
             } else {
-                $this->markFailed($msg, (string) ($res['error'] ?? 'Message send rejected'));
+                $this->markFailed($msg, (string) ($res['error'] ?? 'Message send rejected'), $conv, false, $errorCode, false, $httpStatus);
             }
 
             return;
         }
 
-        // Transient 429/5xx after client retries: release back onto queue with job backoff.
-        if ($this->attempts() < $this->tries) {
-            $delay = $this->backoff()[min($this->attempts() - 1, count($this->backoff()) - 1)];
+        // Transient 429/5xx/timeout: release back onto REAL async queue with exponential backoff.
+        // Never treat a SyncJob/null-job release() no-op as a real retry!
+        $hasRealAsyncQueueJob = $this->job !== null && ! ($this->job instanceof SyncJob);
+        if ($hasRealAsyncQueueJob && $this->attempts() < $this->tries) {
+            $delay = $this->backoff()[min(max(0, $this->attempts() - 1), count($this->backoff()) - 1)];
+            $meta = (array) ($msg->meta ?? []);
+            $meta['send_status'] = 'retry_scheduled';
+            $meta['retry_scheduled'] = true;
+            $meta['retry_attempt'] = $this->attempts();
+            $meta['next_retry_delay_s'] = $delay;
+            $meta['error_code'] = $errorCode;
+            $meta['retryable'] = true;
+            $meta['http_status'] = $httpStatus;
+            $meta['send_error'] = substr((string) ($res['error'] ?? 'Transient provider error'), 0, 240);
+            $msg->meta = $meta;
+            $msg->delivery_status = 'queued';
+            $msg->save();
+
             $this->release($delay);
 
             return;
         }
 
-        $this->markFailed($msg, (string) ($res['error'] ?? 'Message send failed after retries'), $conv, $isTikTok, (string) ($res['error_code'] ?? 'retries_exhausted'));
+        $this->markFailed(
+            $msg,
+            (string) ($res['error'] ?? 'Message send failed after retries'),
+            $conv,
+            $isTikTok,
+            $errorCode !== '' ? $errorCode : 'retries_exhausted',
+            true,
+            $httpStatus
+        );
+    }
+
+    private function syncLinkedFollowUpSuccess(ChatMessage $msg, string $sentId): void
+    {
+        $fuId = (int) (($msg->meta ?? [])['ai_follow_up_id'] ?? 0);
+        if ($fuId <= 0 || ! SchemaGuard::hasTable('ai_follow_ups')) {
+            return;
+        }
+        $fu = AiFollowUp::forBusiness((int) $msg->business_id)->find($fuId);
+        if (! $fu) {
+            return;
+        }
+        $fu->chat_message_id = (int) $msg->id;
+        $fu->status = AiFollowUp::STATUS_SENT;
+        $fu->sent_at = $fu->sent_at ?? now();
+        if ($sentId !== '') {
+            $fu->provider_message_id = $sentId;
+        }
+        if (! in_array($fu->delivery_status, [AiFollowUp::DELIVERY_DELIVERED, AiFollowUp::DELIVERY_READ], true)) {
+            $fu->delivery_status = $sentId !== '' ? AiFollowUp::DELIVERY_PROVIDER_ACCEPTED : AiFollowUp::DELIVERY_SENT;
+        }
+        $fu->last_error = null;
+        $fu->next_retry_at = null;
+        $fu->save();
+    }
+
+    private function syncLinkedFollowUpFailure(ChatMessage $msg, string $error, ?string $reasonCode): void
+    {
+        $fuId = (int) (($msg->meta ?? [])['ai_follow_up_id'] ?? 0);
+        if ($fuId <= 0 || ! SchemaGuard::hasTable('ai_follow_ups')) {
+            return;
+        }
+        $fu = AiFollowUp::forBusiness((int) $msg->business_id)->find($fuId);
+        if (! $fu || in_array($fu->status, [AiFollowUp::STATUS_DELIVERED, AiFollowUp::STATUS_CANCELLED], true)) {
+            return;
+        }
+        $blockedReasons = ['billing_blocked', 'connection_inactive', 'customer_opted_out', 'human_takeover_active', 'window_24h_expired', 'window_expired', 'send_cap_reached', 'tiktok_disabled'];
+        $fu->status = in_array((string) $reasonCode, $blockedReasons, true)
+            ? AiFollowUp::STATUS_BLOCKED
+            : AiFollowUp::STATUS_FAILED;
+        $fu->delivery_status = AiFollowUp::DELIVERY_FAILED;
+        $fu->last_error = substr($error, 0, 240);
+        $fu->save();
     }
 
     private function markFailed(
@@ -294,20 +478,29 @@ class SendZernioMessageJob implements ShouldQueue
         ?Conversation $conv = null,
         bool $createTikTokHandoff = false,
         ?string $reasonCode = null,
+        bool $retryable = false,
+        ?int $httpStatus = null,
     ): void {
         $cleanErr = trim((string) preg_replace('/zernio/i', 'Channel', $error));
         $meta = (array) ($msg->meta ?? []);
         $meta['send_status'] = 'failed';
         $meta['send_error'] = substr($cleanErr, 0, 240);
+        $meta['retryable'] = $retryable;
         if ($reasonCode !== null) {
             $meta['reason_code'] = $reasonCode;
+            $meta['error_code'] = $reasonCode;
+        }
+        if ($httpStatus !== null) {
+            $meta['http_status'] = $httpStatus;
         }
         $msg->meta = $meta;
         $msg->delivery_status = 'failed';
         $msg->save();
 
+        $this->syncLinkedFollowUpFailure($msg, $cleanErr, $reasonCode);
+
         if ($createTikTokHandoff && $conv !== null) {
-            if (\App\Services\Ai\SchemaGuard::hasTable('tiktok_send_log')) {
+            if (SchemaGuard::hasTable('tiktok_send_log')) {
                 \App\Models\TikTokSendLog::create([
                     'business_id' => (int) $conv->business_id,
                     'conversation_id' => (int) $conv->id,
@@ -320,7 +513,7 @@ class SendZernioMessageJob implements ShouldQueue
                     'error_code' => $reasonCode ?? 'send_failed',
                 ]);
             }
-            if (\App\Services\Ai\SchemaGuard::hasTable('handoffs')) {
+            if (SchemaGuard::hasTable('handoffs')) {
                 app(\App\Services\Ai\Pipeline\HandoffService::class)->openOrTouch(
                     $conv,
                     $reasonCode ?? 'tiktok_send_blocked',
@@ -334,6 +527,8 @@ class SendZernioMessageJob implements ShouldQueue
             'message_id' => $msg->id,
             'business_id' => $msg->business_id,
             'reason_code' => $reasonCode,
+            'retryable' => $retryable,
+            'http_status' => $httpStatus,
         ]);
     }
 }

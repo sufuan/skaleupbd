@@ -42,9 +42,20 @@ class ChannelConnectionService
         if (! Schema::hasTable('channel_connections')) {
             return 0;
         }
-        $biz = (int) $this->settings->get('channels.business_id', 0);
-        if ($biz <= 0 || ! Business::whereKey($biz)->exists()) {
+        $configuredBiz = (int) $this->settings->get('channels.business_id', 0);
+        if ($configuredBiz > 0) {
+            if (! Business::whereKey($configuredBiz)->exists()) {
+                Log::warning('ChannelConnectionService::migrateLegacyGlobal refused: channels.business_id points to deleted/nonexistent business', [
+                    'configured_business_id' => $configuredBiz,
+                ]);
+
+                return 0;
+            }
+            $biz = $configuredBiz;
+        } elseif (Business::count() === 1) {
             $biz = (int) (Business::orderBy('id')->value('id') ?? 0);
+        } else {
+            return 0;
         }
         if ($biz <= 0) {
             return 0;
@@ -287,7 +298,7 @@ class ChannelConnectionService
         $result = $this->graph->checkConfig((string) $conn->channel, $conn->config());
         $patch = [
             'last_checked_at' => now(),
-            'status' => $result['ok'] ? 'connected' : 'error',
+            'status' => $result['ok'] ? 'connected' : (! empty($result['unsupported']) ? 'unsupported' : 'error'),
             'last_error' => $result['ok'] ? null : (string) $result['detail'],
         ];
         if ($result['ok'] && ! empty($result['name'])) {
@@ -303,12 +314,48 @@ class ChannelConnectionService
             $meta['picture_url'] = (string) $result['picture'];
             $metaChanged = true;
         }
+        if ($result['ok'] && ! empty($result['username'])) {
+            $meta['username'] = ltrim((string) $result['username'], '@');
+            $metaChanged = true;
+        }
+        if ($result['ok'] && ! empty($result['account_type'])) {
+            $meta['account_type'] = strtolower((string) $result['account_type']);
+            $metaChanged = true;
+        }
         if ($metaChanged) {
             $patch['meta'] = $meta;
         }
         $conn->forceFill($patch)->save();
 
         return $result;
+    }
+
+    /**
+     * Subscribe the linked Facebook Page so Instagram Messaging webhooks reach MetaWebhookController.
+     */
+    public function subscribeInstagram(ChannelConnection $conn): array
+    {
+        $token = $conn->token();
+        $pageId = trim((string) ($conn->parent_external_id ?? ''));
+        if (! $token) {
+            return ['ok' => false, 'detail' => 'Token is missing'];
+        }
+        if ($pageId === '') {
+            return ['ok' => false, 'detail' => 'Linked Facebook Page ID is required for Instagram webhook subscription'];
+        }
+        try {
+            $res = Http::timeout(12)->post(self::API . "/{$pageId}/subscribed_apps", [
+                'access_token' => $token,
+                'subscribed_fields' => 'messages,messaging_postbacks,message_echoes,message_deliveries,message_reads,message_reactions',
+            ]);
+            if ($res->successful() && $res->json('success')) {
+                return ['ok' => true, 'detail' => 'Subscribed'];
+            }
+
+            return ['ok' => false, 'detail' => (string) ($res->json('error.message') ?? ('HTTP ' . $res->status()))];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'detail' => $e->getMessage()];
+        }
     }
 
     /**
@@ -356,9 +403,9 @@ class ChannelConnectionService
     }
 
     /**
-     * Disconnect: unsubscribe first (Facebook), then mark the row
-     * disconnected and CLEAR the token — a disconnected row must not
-     * keep a usable credential. Ids stay so reconnect can prefill.
+     * Disconnect: unsubscribe first (Facebook/Instagram), then mark the row
+     * disconnected and CLEAR the token & app secret — a disconnected row must not
+     * keep any usable credential. Ids stay so reconnect can prefill.
      */
     public function disconnect(ChannelConnection $conn): void
     {
@@ -368,6 +415,9 @@ class ChannelConnectionService
         $patch = ['status' => 'disconnected', 'token_enc' => null, 'last_error' => null];
         if (Schema::hasColumn('channel_connections', 'app_secret_enc')) {
             $patch['app_secret_enc'] = null; // no usable credential stays behind
+        }
+        if (Schema::hasColumn('channel_connections', 'disconnected_at')) {
+            $patch['disconnected_at'] = now();
         }
         $conn->forceFill($patch)->save();
     }
@@ -412,19 +462,25 @@ class ChannelConnectionService
         ];
     }
 
-    /** The seller Channels prop: the shop's current Facebook + WhatsApp rows (Instagram is parked). */
+    /** The seller Channels prop: Facebook, WhatsApp, Instagram (Direct + OAuth), and TikTok — strictly token-free. */
     public function viewFor(int $businessId, bool $redactLast4 = false): ?array
     {
         if ($businessId <= 0) {
             return null;
         }
         $out = [];
-        foreach (['facebook', 'whatsapp'] as $channel) {
+        foreach (['facebook', 'whatsapp', 'instagram'] as $channel) {
             $conn = ChannelConnection::forBusiness($businessId, $channel);
             $out[$channel] = $conn ? $this->view($conn, $redactLast4) : null;
         }
         $out['webhook'] = $this->webhookFor($businessId);
-        $out['messenger_oauth'] = app(\App\Services\Zernio\ZernioConnectService::class)->statusForBusiness($businessId);
+        $zernioConnect = app(\App\Services\Zernio\ZernioConnectService::class);
+        $out['messenger_oauth'] = $zernioConnect->statusForBusiness($businessId);
+        $out['instagram_oauth'] = $zernioConnect->instagramStatusForBusiness($businessId);
+
+        $waSvc = app(\App\Services\WhatsApp\WhatsAppConnectionService::class);
+        $waAccount = $waSvc->forBusiness($businessId);
+        $out['whatsapp_direct'] = $waAccount ? $waSvc->safeSummary($waAccount) : null;
 
         // Step 5: seller-safe TikTok status (zero account_id, zero profile_id, zero internal transport name)
         $ttEnabled = \App\Services\Ai\SchemaGuard::hasTable('seller_settings')
@@ -443,7 +499,6 @@ class ChannelConnectionService
         $ttExpiringSoon = $ttConn !== null && $ttConn->isTokenExpiringSoon(7);
         $ttConnected = $ttConn !== null && $ttConn->status !== 'disconnected' && ! $ttExpired;
 
-        $zernioConnect = app(\App\Services\Zernio\ZernioConnectService::class);
         $zernioClient = app(\App\Services\Zernio\ZernioClient::class);
         $ttConnectEnabled = $zernioConnect->isEnabledForBusiness($businessId);
         $ttBillingBlocked = $zernioClient->isBillingBlocked();

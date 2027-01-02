@@ -143,7 +143,13 @@ class ZernioDisconnectService
         if (SchemaGuard::hasColumn('channel_connections', 'disconnected_at')) {
             $conn->disconnected_at = $conn->disconnected_at ?? now();
         }
-        $conn->last_error = substr(trim($reason) !== '' ? trim($reason) : 'Facebook Messenger token expired or disconnected. Please reconnect.', 0, 240);
+        $platform = strtolower((string) ($meta['platform'] ?? 'facebook'));
+        $platformLabel = match ($platform) {
+            'instagram' => 'Instagram',
+            'tiktok' => 'TikTok',
+            default => 'Facebook Page',
+        };
+        $conn->last_error = substr(trim($reason) !== '' ? trim($reason) : "{$platformLabel} token expired or disconnected. Please reconnect.", 0, 240);
         // Critical rule: event-driven disconnect NEVER schedules deletion.
         // Do not set zernio_delete_after_at here.
         $conn->meta = $meta;
@@ -152,22 +158,24 @@ class ZernioDisconnectService
         Log::warning('Zernio event-driven disconnect received (no deletion scheduled)', [
             'business_id' => (int) $conn->business_id,
             'connection_id' => $conn->id,
+            'platform' => $platform,
             'event_type' => $eventType,
         ]);
 
-        // Notify the seller (deduplicated to max once per hour).
+        // Notify the seller (deduplicated to max once per hour per platform).
+        $notifKind = $platform === 'facebook' ? 'zernio_reconnect_required' : "zernio_{$platform}_reconnect_required";
         $alreadyNotified = AppNotification::where('business_id', (int) $conn->business_id)
-            ->where('kind', 'zernio_reconnect_required')
+            ->where('kind', $notifKind)
             ->where('created_at', '>=', now()->subHour())
             ->exists();
 
         if (! $alreadyNotified) {
-            $pageName = $conn->display_name ?: 'Facebook Page';
+            $acctName = $conn->display_name ?: $platformLabel;
             AppNotification::create([
                 'business_id' => (int) $conn->business_id,
-                'kind' => 'zernio_reconnect_required',
-                'title' => 'Facebook Page পুনরায় সংযোগ প্রয়োজন',
-                'body' => "{$pageName}-এর Messenger সংযোগ বিচ্ছিন্ন হয়েছে। মেসেজ চালু রাখতে Settings -> Channels থেকে আবার Connect করুন।",
+                'kind' => $notifKind,
+                'title' => "{$platformLabel} পুনরায় সংযোগ প্রয়োজন",
+                'body' => "{$acctName}-এর {$platformLabel} সংযোগ বিচ্ছিন্ন হয়েছে। মেসেজ চালু রাখতে Settings -> Channels থেকে আবার Connect করুন।",
                 'link' => '/settings?group=api&tab=channels',
             ]);
         }

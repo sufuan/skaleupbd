@@ -278,24 +278,35 @@ class OutboundReplySender
 
         // 4. Live send (`auto` or `full_auto`).
         // Route direct WhatsApp Cloud API conversations through WhatsAppSender;
-        // Messenger & Instagram continue through MetaGraphService / ZernioService untouched.
+        // route ALL Zernio-backed channels (TikTok, Zernio Messenger, Zernio Instagram)
+        // through real queued SendZernioMessageJob::enqueueForMessage() -> ZernioClient;
+        // route Meta Direct Messenger/Instagram through MetaGraphService.
         $msg = $this->persistMessage($biz, $conversation, $trimmed, 'sent', array_merge($meta, [
             'ai_pipeline' => 'ai_first',
             'fallback_level' => $fallbackLevel,
+            'is_handoff_reply' => $isHandoffReply ? true : null,
             'quick_replies' => $quickReplies !== [] ? $quickReplies : null,
         ]));
 
+        $queuedAsync = false;
         try {
             $waSender = app(\App\Services\WhatsApp\WhatsAppSender::class);
-            if ((string) $conversation->channel === 'whatsapp' && $waSender->hasActiveAccount($biz)) {
+            $zernioSvc = app(\App\Services\ZernioService::class);
+            $channel = strtolower((string) $conversation->channel);
+
+            $zConn = $zernioSvc->connectionForConversation($conversation);
+            if ($channel === 'whatsapp' && $waSender->hasActiveAccount($biz)) {
                 $dedupeKey = ! empty($meta['dedupe_key']) ? (string) $meta['dedupe_key'] : ('ai-msg-'.$msg->id);
                 [$ok, $error] = $waSender->sendForConversation($conversation, $msg, $quickReplies, $dedupeKey);
-            } elseif ((string) $conversation->channel === 'tiktok') {
-                (new \App\Jobs\Ai\SendZernioMessageJob((int) $msg->id, false))
-                    ->handle(app(\App\Services\Zernio\ZernioClient::class), app(\App\Services\Zernio\WindowGuard::class));
-                $msg->refresh();
-                $ok = $msg->delivery_status === 'sent';
-                $error = $ok ? null : (string) (($msg->meta ?? [])['send_error'] ?? 'tiktok_send_failed');
+            } elseif ($zConn !== null) {
+                $queuedRes = \App\Jobs\Ai\SendZernioMessageJob::enqueueForMessage($msg, false);
+                $queuedAsync = (bool) $queuedRes['queued'];
+                $ok = (bool) $queuedRes['ok'];
+                $error = $queuedRes['error'];
+            } elseif ($channel === 'tiktok') {
+                // Pre-flight guard: never enqueue a doomed TikTok job when no live Zernio connection exists.
+                $ok = false;
+                $error = 'No active channel connection for this conversation';
             } elseif ($quickReplies !== [] && method_exists($this->graph, 'dispatchQuickReplies')) {
                 [$ok, $error] = $this->graph->dispatchQuickReplies($msg, $quickReplies);
             } else {
@@ -309,6 +320,32 @@ class OutboundReplySender
                 'conversation_id' => $conversation->id,
                 'error_class' => get_class($e),
             ]);
+        }
+
+        if ($queuedAsync) {
+            $conversation->last_message_at = now();
+            $conversation->save();
+
+            $this->logActivity(
+                $biz,
+                $conversation,
+                'queued',
+                $trimmed,
+                array_merge($meta, [
+                    'message_id' => $msg->id,
+                    'ai_mode' => $aiMode,
+                    'fallback_level' => $fallbackLevel,
+                ]),
+            );
+
+            return [
+                'final_action' => 'queued',
+                'sent' => false,
+                'queued' => true,
+                'message_id' => $msg->id,
+                'error' => null,
+                'window_blocked' => false,
+            ];
         }
 
         if (! $ok) {

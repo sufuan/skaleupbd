@@ -11,16 +11,14 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 /**
- * ধাপ ৫: a seller connects and manages their OWN messaging channels
- * (Settings → API Connection → Messaging Channels). The business is
+ * ধাপ ৫ + Phase 8: a seller connects and manages their OWN messaging channels
+ * (Settings → API Connection → Messaging Channels): Facebook Page, WhatsApp,
+ * and Instagram Professional (Business/Creator) accounts. The business is
  * always resolved from the signed-in user via ShopContext — never
  * from the form — and the routes are owner-only (the settings module
  * key is non-delegable, ধাপ ৪). Tokens are stored encrypted and never
  * sent back to the browser; the page only receives the token-free
  * view from ChannelConnectionService.
- *
- * Instagram is parked (owner's order): the table and routing are
- * channel-generic, but there is no IG connect flow here.
  */
 class ChannelConnectionsController extends Controller
 {
@@ -41,7 +39,7 @@ class ChannelConnectionsController extends Controller
     {
         $biz = $this->shopId($request);
         $data = $request->validate([
-            'channel' => ['required', 'string', 'in:facebook,whatsapp'],
+            'channel' => ['required', 'string', 'in:facebook,whatsapp,instagram'],
             'external_id' => ['required', 'string', 'max:60'],
             'parent_external_id' => ['nullable', 'string', 'max:60'],
             'display_name' => ['nullable', 'string', 'max:120'],
@@ -69,9 +67,11 @@ class ChannelConnectionsController extends Controller
         // is the backstop; this is the plain-words refusal).
         $existing = ChannelConnection::where('channel', $channel)->where('external_id', $externalId)->first();
         if ($existing && (int) $existing->business_id !== $biz) {
-            return back()->with('error', $channel === 'facebook'
-                ? __('This Facebook Page is already connected to another shop.')
-                : __('This WhatsApp number is already connected to another shop.'));
+            return back()->with('error', match ($channel) {
+                'facebook' => __('This Facebook Page is already connected to another shop.'),
+                'instagram' => __('This Instagram account is already connected to another shop.'),
+                default => __('This WhatsApp number is already connected to another shop.'),
+            });
         }
         $conn = $existing;
         if (! $conn) {
@@ -90,7 +90,7 @@ class ChannelConnectionsController extends Controller
             // first save without a token: there is nothing to check.
             return back()->with('error', __('Paste the access token to connect.'));
         }
-        $conn->parent_external_id = $channel === 'whatsapp'
+        $conn->parent_external_id = in_array($channel, ['whatsapp', 'instagram'], true)
             ? (trim((string) ($data['parent_external_id'] ?? '')) ?: $conn->parent_external_id)
             : null;
         if (! empty($data['display_name'])) {
@@ -159,11 +159,27 @@ class ChannelConnectionsController extends Controller
                 return back()->with('error', __('Saved, but the app could not subscribe to this Page: :detail', ['detail' => $sub['detail']]));
             }
         }
+        if ($result['ok'] && $channel === 'instagram' && ! empty($conn->parent_external_id)) {
+            $sub = $this->connections->subscribeInstagram($conn);
+            if (! $sub['ok']) {
+                $conn->forceFill([
+                    'status' => 'error',
+                    'last_error' => $sub['detail'],
+                    'last_checked_at' => now(),
+                ])->save();
+
+                return back()->with('error', __('Saved, but the app could not subscribe Instagram webhooks on the linked Page: :detail', ['detail' => $sub['detail']]));
+            }
+        }
         if (! $result['ok']) {
             return back()->with('error', __('Saved, but Meta check failed: :detail', ['detail' => $result['detail']]));
         }
 
-        return back()->with('success', $channel === 'facebook' ? __('Facebook Page connected') : __('WhatsApp connected'));
+        return back()->with('success', match ($channel) {
+            'facebook' => __('Facebook Page connected'),
+            'instagram' => __('Instagram Professional account connected'),
+            default => __('WhatsApp connected'),
+        });
     }
 
     /**
@@ -195,21 +211,23 @@ class ChannelConnectionsController extends Controller
     {
         $biz = $this->shopId($request);
         $channel = (string) $request->input('channel', '');
-        abort_unless(in_array($channel, ['facebook', 'whatsapp'], true), 422);
+        abort_unless(in_array($channel, ['facebook', 'whatsapp', 'instagram'], true), 422);
         $conn = ChannelConnection::forBusiness($biz, $channel);
         if (! $conn) {
             return response()->json(['ok' => false, 'detail' => 'Not connected yet']);
         }
         $result = $this->connections->check($conn);
         if ($result['ok'] && $channel === 'facebook') {
-            // Test connection must also repair the webhook subscription:
-            // a token check can pass while subscribed_apps is missing or
-            // stale (Meta drops a Page after failed deliveries), and then
-            // no message or comment ever arrives despite "Connected".
             $sub = $this->connections->subscribeFacebook($conn);
             if (! $sub['ok']) {
                 $conn->forceFill(['status' => 'error', 'last_error' => $sub['detail'], 'last_checked_at' => now()])->save();
                 $result = ['ok' => false, 'detail' => __('Saved, but the app could not subscribe to this Page: :detail', ['detail' => $sub['detail']])];
+            }
+        } elseif ($result['ok'] && $channel === 'instagram' && ! empty($conn->parent_external_id)) {
+            $sub = $this->connections->subscribeInstagram($conn);
+            if (! $sub['ok']) {
+                $conn->forceFill(['status' => 'error', 'last_error' => $sub['detail'], 'last_checked_at' => now()])->save();
+                $result = ['ok' => false, 'detail' => __('Saved, but the app could not subscribe Instagram webhooks: :detail', ['detail' => $sub['detail']])];
             }
         }
 
@@ -221,7 +239,7 @@ class ChannelConnectionsController extends Controller
     {
         $biz = $this->shopId($request);
         $data = $request->validate([
-            'channel' => ['required', 'string', 'in:facebook,whatsapp'],
+            'channel' => ['required', 'string', 'in:facebook,whatsapp,instagram'],
         ]);
         $conn = ChannelConnection::forBusiness($biz, (string) $data['channel']);
         if (! $conn) {

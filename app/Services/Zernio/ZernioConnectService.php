@@ -100,13 +100,13 @@ class ZernioConnectService
     public function statusForBusiness(int $businessId): array
     {
         $enabled = $this->isEnabledForBusiness($businessId);
-        // Pick Facebook/Messenger Zernio row (exclude TikTok Zernio rows)
+        // Pick Facebook/Messenger Zernio row (exclude TikTok & Instagram Zernio rows)
         $conn = ChannelConnection::where('business_id', $businessId)
             ->where('channel', ZernioService::CHANNEL)
             ->orderByRaw("CASE WHEN status = 'connected' THEN 0 ELSE 1 END")
             ->latest('id')
             ->get()
-            ->first(fn (ChannelConnection $c) => strtolower((string) (($c->meta ?? [])['platform'] ?? '')) !== 'tiktok');
+            ->first(fn (ChannelConnection $c) => ! in_array(strtolower((string) (($c->meta ?? [])['platform'] ?? 'facebook')), ['tiktok', 'instagram'], true));
 
         $meta = (array) ($conn?->meta ?? []);
         $hasDeleteAfter = SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at');
@@ -159,14 +159,107 @@ class ZernioConnectService
     }
 
     /**
-     * Start the Facebook Page (Messenger-only) or TikTok Business OAuth flow for $businessId.
+     * Build a seller-safe Instagram OAuth status payload scoped strictly to $businessId.
+     * Exposes honest states: connected | pending | expired | needs_attention | disconnected | unsupported | configuration_required.
+     * Never exposes API keys, tokens, or another shop's data.
+     *
+     * @return array<string, mixed>
+     */
+    public function instagramStatusForBusiness(int $businessId): array
+    {
+        $enabled = $this->isEnabledForBusiness($businessId);
+        $conn = ChannelConnection::where('business_id', $businessId)
+            ->where('channel', ZernioService::CHANNEL)
+            ->orderByRaw("CASE WHEN status = 'connected' THEN 0 ELSE 1 END")
+            ->latest('id')
+            ->get()
+            ->first(fn (ChannelConnection $c) => strtolower((string) (($c->meta ?? [])['platform'] ?? '')) === 'instagram');
+
+        $meta = (array) ($conn?->meta ?? []);
+        $hasDeleteAfter = SchemaGuard::hasColumn('channel_connections', 'zernio_delete_after_at');
+        $hasDisconnectedAt = SchemaGuard::hasColumn('channel_connections', 'disconnected_at');
+        $hasScopes = SchemaGuard::hasColumn('channel_connections', 'scopes_json');
+
+        $deleteAfter = ($conn && $hasDeleteAfter) ? $conn->zernio_delete_after_at : null;
+        $disconnectedAt = ($conn && $hasDisconnectedAt) ? $conn->disconnected_at : null;
+        $scopes = ($conn && $hasScopes) ? array_values((array) ($conn->scopes_json ?? [])) : [];
+
+        $exp = $conn?->effectiveTokenExpiresAt();
+        $isExpired = $conn !== null && $conn->isTokenExpired();
+        $isExpiringSoon = $conn !== null && $conn->isTokenExpiringSoon(7);
+        $isConnected = $conn !== null && $conn->status === 'connected' && ! $isExpired;
+        $needsReconnect = $isExpired
+            || ($conn !== null
+                && $conn->status === 'disconnected'
+                && $deleteAfter === null
+                && empty($meta['zernio_deleted_at']));
+
+        $effectiveState = 'configuration_required';
+        if ($conn !== null) {
+            if ($isExpired) {
+                $effectiveState = 'expired';
+            } elseif ($conn->status === 'error' || $conn->status === 'needs_attention') {
+                $effectiveState = 'needs_attention';
+            } elseif ($conn->status === 'disconnected') {
+                $effectiveState = 'disconnected';
+            } elseif ($conn->status === 'pending') {
+                $effectiveState = 'pending';
+            } elseif ($isConnected) {
+                $effectiveState = 'connected';
+            }
+        } elseif ($enabled) {
+            $effectiveState = 'disconnected';
+        }
+
+        return [
+            'enabled' => $enabled,
+            'state' => $effectiveState,
+            'billing_blocked' => $this->client->isBillingBlocked(),
+            'cap_reached' => ! $isConnected && $this->activeConnectedAccountCount() >= $this->maxConnectedAccounts(),
+            'requirements' => [
+                'account_type' => 'Instagram Professional (Business or Creator)',
+                'linked_facebook_page' => true,
+                'messaging_access' => 'Allow access to messages enabled in Instagram settings',
+            ],
+            'connection' => $conn ? [
+                'id' => $conn->id,
+                'status' => $effectiveState,
+                'is_connected' => $isConnected,
+                'is_expired' => $isExpired,
+                'is_expiring_soon' => $isExpiringSoon,
+                'needs_reconnect' => $needsReconnect,
+                'token_expires_at' => $exp?->toIso8601String(),
+                'token_expires_at_label' => $exp ? \App\Support\DhakaTime::fmt($exp, 'd/m/Y') : null,
+                'display_name' => $conn->display_name,
+                'ig_user_id' => (string) ($meta['ig_user_id'] ?? ($meta['platform_user_id'] ?? '')),
+                'linked_page_id' => (string) ($meta['page_id'] ?? ''),
+                'account_type' => (string) ($meta['account_type'] ?? 'professional'),
+                'picture_url' => (string) ($meta['picture_url'] ?? ''),
+                'username' => (string) ($meta['username'] ?? ''),
+                'last_error' => $conn->last_error !== null
+                    ? trim((string) preg_replace('/zernio/i', 'Instagram', (string) $conn->last_error))
+                    : null,
+                'disconnected_at' => $disconnectedAt instanceof \Carbon\CarbonInterface ? $disconnectedAt->toIso8601String() : ($disconnectedAt ? (string) $disconnectedAt : null),
+                'delete_after_at' => $deleteAfter instanceof \Carbon\CarbonInterface ? $deleteAfter->toIso8601String() : ($deleteAfter ? (string) $deleteAfter : null),
+                'scopes' => $scopes,
+            ] : null,
+        ];
+    }
+
+    /**
+     * Start the Facebook Page (Messenger-only), TikTok Business, or Instagram Professional OAuth flow for $businessId.
      *
      * @return array{ok: bool, auth_url: ?string, error: ?string, error_code: ?string, status: int}
      */
     public function startConnect(int $businessId, int $userId, string $callbackBaseUrl, ?string $reconnectAccountId = null, string $platform = 'facebook'): array
     {
-        $platform = strtolower(trim($platform)) === 'tiktok' ? 'tiktok' : 'facebook';
-        $channelLabel = $platform === 'tiktok' ? 'TikTok' : 'Facebook Page Messenger';
+        $rawPlatform = strtolower(trim($platform));
+        $platform = in_array($rawPlatform, ['facebook', 'tiktok', 'instagram'], true) ? $rawPlatform : 'facebook';
+        $channelLabel = match ($platform) {
+            'tiktok' => 'TikTok',
+            'instagram' => 'Instagram Messaging',
+            default => 'Facebook Page Messenger',
+        };
 
         $tiktokAllowed = $platform === 'tiktok'
             && SchemaGuard::hasTable('seller_settings')
@@ -220,15 +313,18 @@ class ZernioConnectService
             }
         } else {
             // Auto-detect an existing connection for this shop on the SAME platform so
-            // reconnect preserves accountId and never collides between Facebook and TikTok.
+            // reconnect preserves accountId and never collides across Facebook, TikTok, and Instagram.
             $existingConn = ChannelConnection::where('business_id', $businessId)
                 ->where('channel', ZernioService::CHANNEL)
                 ->latest('id')
                 ->get()
                 ->first(function (ChannelConnection $c) use ($platform) {
                     $p = strtolower((string) (($c->meta ?? [])['platform'] ?? 'facebook'));
+                    if ($platform === 'facebook') {
+                        return ! in_array($p, ['tiktok', 'instagram'], true);
+                    }
 
-                    return $platform === 'tiktok' ? $p === 'tiktok' : $p !== 'tiktok';
+                    return $p === $platform;
                 });
         }
 
@@ -279,6 +375,20 @@ class ZernioConnectService
                 $query['reconnectAccountId'] = (string) $existingConn->external_id;
             }
             $res = $this->client->get('/connect/tiktok', $query);
+        } elseif ($platform === 'instagram') {
+            $scopes = self::REQUIRED_SCOPES;
+            if (str_contains(strtolower($scopes), 'ads')) {
+                throw new \LogicException('Ads scopes are strictly forbidden in Zernio connect requests.');
+            }
+            $query = [
+                'profileId' => $profileId,
+                'redirect_url' => $redirectUrl,
+                'scopes' => $scopes,
+            ];
+            if ($existingConn && ! empty($existingConn->external_id) && empty(($existingConn->meta ?? [])['zernio_deleted_at'])) {
+                $query['reconnectAccountId'] = (string) $existingConn->external_id;
+            }
+            $res = $this->client->get('/connect/instagram', $query);
         } else {
             // Request Facebook Messenger-only connect URL (STRICTLY NO Ads scopes).
             $scopes = self::REQUIRED_SCOPES;
@@ -370,7 +480,14 @@ class ZernioConnectService
         }
 
         $statePlatform = strtolower((string) ($state['platform'] ?? 'facebook'));
-        $label = $statePlatform === 'tiktok' ? 'TikTok' : 'Facebook';
+        if (! in_array($statePlatform, ['facebook', 'tiktok', 'instagram'], true)) {
+            $statePlatform = 'facebook';
+        }
+        $label = match ($statePlatform) {
+            'tiktok' => 'TikTok',
+            'instagram' => 'Instagram',
+            default => 'Facebook',
+        };
 
         // Handle upstream OAuth refusal/errors cleanly.
         $upstreamError = trim((string) ($queryParams['error'] ?? ''));
@@ -458,10 +575,87 @@ class ZernioConnectService
         $this->profiles->assertOwnership($authenticatedBusinessId, $acctProfileId);
 
         $detectedPlatform = strtolower((string) ($account['platform'] ?? $statePlatform));
-        $platform = $detectedPlatform === 'tiktok' || $statePlatform === 'tiktok' ? 'tiktok' : 'facebook';
+        if ($detectedPlatform === 'ig') {
+            $detectedPlatform = 'instagram';
+        } elseif ($detectedPlatform === 'tt') {
+            $detectedPlatform = 'tiktok';
+        } elseif (in_array($detectedPlatform, ['fb', 'messenger'], true)) {
+            $detectedPlatform = 'facebook';
+        }
+        // Prevent cross-platform callback spoofing: returned account platform must match initiated OAuth platform.
+        if (in_array($detectedPlatform, ['facebook', 'tiktok', 'instagram'], true) && $detectedPlatform !== $statePlatform) {
+            return [
+                'ok' => false,
+                'connection' => null,
+                'platform' => $statePlatform,
+                'error' => "Returned account platform ({$detectedPlatform}) does not match expected {$label} connection.",
+                'error_code' => 'platform_mismatch',
+                'status' => 422,
+            ];
+        }
+        $platform = $statePlatform;
 
-        $pageId = trim((string) ($account['platformUserId'] ?? $account['metadata']['pageId'] ?? ''));
-        $defaultName = $platform === 'tiktok' ? 'TikTok Account' : 'Facebook Page';
+        // Enforce provider account eligibility requirements (no personal accounts for TikTok/Instagram).
+        $rawAccountType = strtolower(trim((string) (
+            $account['accountType']
+            ?? $account['account_type']
+            ?? $account['metadata']['accountType']
+            ?? $account['metadata']['account_type']
+            ?? ''
+        )));
+        if ($platform === 'tiktok') {
+            $rawFlavor = strtolower((string) ($account['metadata']['apiFlavor'] ?? $account['connectionType'] ?? $account['appType'] ?? ''));
+            if (in_array($rawAccountType, ['personal', 'creator'], true) || str_contains($rawFlavor, 'developer') || str_contains($rawFlavor, 'personal')) {
+                return [
+                    'ok' => false,
+                    'connection' => null,
+                    'platform' => 'tiktok',
+                    'error' => 'Only TikTok Business Accounts are supported for Direct Messaging. Personal or Creator accounts cannot be connected.',
+                    'error_code' => 'unsupported_account_type',
+                    'status' => 422,
+                ];
+            }
+        }
+        if ($platform === 'instagram') {
+            if (in_array($rawAccountType, ['personal', 'unsupported'], true)) {
+                return [
+                    'ok' => false,
+                    'connection' => null,
+                    'platform' => 'instagram',
+                    'error' => 'Only Instagram Professional (Business or Creator) accounts are supported for Messaging. Please switch to a Professional account first.',
+                    'error_code' => 'unsupported_account_type',
+                    'status' => 422,
+                ];
+            }
+            $rawScopes = array_values(array_filter(array_map(fn ($s) => strtolower(trim((string) $s)), (array) ($account['scopeAreas'] ?? $account['scopes'] ?? []))));
+            if ($rawScopes !== []) {
+                $hasMsgScope = false;
+                foreach ($rawScopes as $sc) {
+                    if (str_contains($sc, 'messaging') || str_contains($sc, 'message')) {
+                        $hasMsgScope = true;
+                        break;
+                    }
+                }
+                if (! $hasMsgScope) {
+                    return [
+                        'ok' => false,
+                        'connection' => null,
+                        'platform' => 'instagram',
+                        'error' => 'Instagram messaging permission was not granted. Please allow message access and try again.',
+                        'error_code' => 'missing_messaging_permission',
+                        'status' => 422,
+                    ];
+                }
+            }
+        }
+
+        $pageId = trim((string) ($account['metadata']['pageId'] ?? $account['metadata']['linkedPageId'] ?? ($platform === 'facebook' ? ($account['platformUserId'] ?? '') : '')));
+        $igUserId = trim((string) ($account['platformUserId'] ?? $account['metadata']['igUserId'] ?? $account['metadata']['instagramAccountId'] ?? ''));
+        $defaultName = match ($platform) {
+            'tiktok' => 'TikTok Account',
+            'instagram' => 'Instagram Account',
+            default => 'Facebook Page',
+        };
         $displayName = trim((string) ($account['displayName'] ?? $account['username'] ?? ($queryParams['username'] ?? $defaultName)));
         $pictureUrl = trim((string) ($account['profilePicture'] ?? ''));
         $username = ltrim(trim((string) ($account['username'] ?? ($queryParams['username'] ?? ''))), '@');
@@ -474,11 +668,23 @@ class ZernioConnectService
         $meta['username'] = $username;
         $meta['profile_url'] = $profileUrl;
         if ($platform === 'tiktok') {
-            unset($meta['page_id']);
+            unset($meta['page_id'], $meta['ig_user_id']);
             if (! empty($account['platformUserId'])) {
                 $meta['platform_user_id'] = (string) $account['platformUserId'];
             }
+        } elseif ($platform === 'instagram') {
+            if ($igUserId !== '') {
+                $meta['ig_user_id'] = $igUserId;
+                $meta['platform_user_id'] = $igUserId;
+            }
+            if ($pageId !== '') {
+                $meta['page_id'] = $pageId;
+            } else {
+                unset($meta['page_id']);
+            }
+            $meta['account_type'] = $rawAccountType !== '' ? $rawAccountType : 'professional';
         } else {
+            unset($meta['ig_user_id']);
             $meta['page_id'] = $pageId;
         }
         unset($meta['disconnect_reason'], $meta['zernio_deleted_at']);
@@ -535,7 +741,8 @@ class ZernioConnectService
     public function issueStateToken(int $businessId, int $userId, string $profileId, ?int $ttlMinutes = null, string $platform = 'facebook'): string
     {
         $ttl = $ttlMinutes ?? self::STATE_TTL_MINUTES;
-        $platform = strtolower($platform) === 'tiktok' ? 'tiktok' : 'facebook';
+        $rawPlat = strtolower(trim($platform));
+        $platform = in_array($rawPlat, ['facebook', 'tiktok', 'instagram'], true) ? $rawPlat : 'facebook';
         $nonce = Str::random(32);
         $payload = [
             'nonce' => $nonce,
@@ -614,7 +821,7 @@ class ZernioConnectService
         if (app()->environment('production') && $scheme !== 'https') {
             return false;
         }
-        if (! in_array($path, ['/settings/zernio/callback', '/settings/channels/tiktok/callback'], true)) {
+        if (! in_array($path, ['/settings/zernio/callback', '/settings/channels/tiktok/callback', '/settings/channels/instagram/callback'], true)) {
             return false;
         }
 
@@ -639,7 +846,11 @@ class ZernioConnectService
 
         $shopName = (string) (Business::whereKey($businessId)->value('name') ?? ('Shop #'.$businessId));
         $cap = $this->maxConnectedAccounts();
-        $acctLabel = $platform === 'tiktok' ? 'a TikTok account' : 'a Facebook Page';
+        $acctLabel = match ($platform) {
+            'tiktok' => 'a TikTok account',
+            'instagram' => 'an Instagram account',
+            default => 'a Facebook Page',
+        };
         AppNotification::create([
             'business_id' => null,
             'kind' => 'zernio_account_cap_reached',

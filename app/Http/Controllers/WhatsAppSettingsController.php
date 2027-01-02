@@ -23,6 +23,33 @@ class WhatsAppSettingsController extends Controller
         private readonly SellerAiSettingsService $sellerSettings,
     ) {}
 
+    public function status(Request $request): JsonResponse
+    {
+        $biz = $this->resolveBusinessId($request);
+        $enabled = $this->sellerSettings->whatsappDirectEnabled($biz);
+        $account = $this->connections->forBusiness($biz);
+
+        $state = 'configuration_required';
+        if (! $enabled) {
+            $state = 'configuration_required';
+        } elseif ($account) {
+            $state = match ((string) $account->status) {
+                \App\Models\WhatsAppAccount::STATUS_CONNECTED => 'connected',
+                \App\Models\WhatsAppAccount::STATUS_PENDING => 'pending',
+                \App\Models\WhatsAppAccount::STATUS_NEEDS_ATTENTION => 'needs_attention',
+                \App\Models\WhatsAppAccount::STATUS_DISCONNECTED => 'disconnected',
+                default => (string) $account->status,
+            };
+        }
+
+        return response()->json([
+            'ok' => true,
+            'enabled' => $enabled,
+            'state' => $state,
+            'account' => $this->connections->safeSummary($account),
+        ]);
+    }
+
     public function connect(Request $request): RedirectResponse
     {
         $biz = $this->resolveBusinessId($request);

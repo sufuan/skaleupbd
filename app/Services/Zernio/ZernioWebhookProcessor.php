@@ -124,9 +124,10 @@ class ZernioWebhookProcessor
 
         $accountId = (string) ($account['accountId'] ?? $account['id'] ?? '');
         $pageId = (string) ($account['pageId'] ?? '');
+        $igUserId = (string) ($account['instagramAccountId'] ?? $account['igUserId'] ?? ($this->channel($payload) === 'instagram' ? ($account['platformUserId'] ?? '') : ''));
         $profileId = (string) ($account['profileId'] ?? ($firstProfile['id'] ?? ''));
 
-        $conn = $this->zernio->resolveMapping($accountId, $pageId, $profileId);
+        $conn = $this->zernio->resolveMapping($accountId, $pageId, $profileId, $igUserId);
         if ($conn) {
             return $conn;
         }
@@ -217,11 +218,20 @@ class ZernioWebhookProcessor
 
         $webhookEvent->business_id = $bizId;
         $meta = (array) ($conn?->meta ?? []);
+        $evtPlatform = $this->channel($payload, (string) ($meta['platform'] ?? 'facebook'));
+        $meta['platform'] = $evtPlatform;
         if (! empty($account['pageId'])) {
             $meta['page_id'] = (string) $account['pageId'];
         }
+        if ($evtPlatform === 'instagram') {
+            $igUid = (string) ($account['instagramAccountId'] ?? $account['igUserId'] ?? $account['platformUserId'] ?? '');
+            if ($igUid !== '') {
+                $meta['ig_user_id'] = $igUid;
+                $meta['platform_user_id'] = $igUid;
+            }
+        }
         if (! empty($account['username'])) {
-            $meta['username'] = (string) $account['username'];
+            $meta['username'] = ltrim((string) $account['username'], '@');
         }
         unset($meta['disconnect_reason'], $meta['zernio_deleted_at']);
 
@@ -356,6 +366,13 @@ class ZernioWebhookProcessor
 
         $chatMessage->meta = $meta;
         $chatMessage->save();
+
+        \App\Models\AiFollowUp::syncDeliveryReceipt(
+            $biz,
+            (int) $chatMessage->id,
+            $status === 'failed' ? \App\Models\AiFollowUp::DELIVERY_FAILED : (string) ($chatMessage->delivery_status ?: $status),
+            $status === 'failed' ? (string) ($meta['send_error'] ?? null) : null,
+        );
 
         return 'processed';
     }

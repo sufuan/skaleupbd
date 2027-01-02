@@ -92,13 +92,13 @@ class MessagesController extends Controller
             return $waSender->sendForConversation($conversation, $msg, [], 'staff-msg-'.$msg->id);
         }
 
-        if ($ch === 'tiktok') {
-            (new \App\Jobs\Ai\SendZernioMessageJob((int) $msg->id, $isHuman))
-                ->handle(app(\App\Services\Zernio\ZernioClient::class), app(\App\Services\Zernio\WindowGuard::class));
-            $msg->refresh();
-            $ok = $msg->delivery_status === 'sent';
+        if (app(\App\Services\ZernioService::class)->connectionForConversation($conversation) !== null) {
+            $queuedRes = \App\Jobs\Ai\SendZernioMessageJob::enqueueForMessage($msg, $isHuman);
 
-            return [$ok, $ok ? null : (string) (($msg->meta ?? [])['send_error'] ?? 'TikTok send failed')];
+            return [(bool) $queuedRes['ok'], $queuedRes['ok'] ? null : (string) ($queuedRes['error'] ?? 'Channel send failed')];
+        }
+        if ($ch === 'tiktok') {
+            return [false, 'No active channel connection for this conversation'];
         }
 
         return app(\App\Services\MetaGraphService::class)->dispatch($msg);

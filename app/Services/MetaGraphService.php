@@ -77,7 +77,7 @@ class MetaGraphService
         if (! $conn) {
             $conn = ChannelConnection::forBusiness((int) $conv->business_id, (string) $conv->channel);
         }
-        if ($conn && $conn->token()) {
+        if ($conn && $conn->isLive() && $conn->token()) {
             return [$conn->config(), $conn];
         }
 
@@ -101,7 +101,7 @@ class MetaGraphService
         if (! $conn) {
             $conn = ChannelConnection::forBusiness((int) $comment->business_id, (string) $comment->channel);
         }
-        if ($conn && $conn->token()) {
+        if ($conn && $conn->isLive() && $conn->token()) {
             return [$conn->config(), $conn];
         }
 
@@ -114,7 +114,8 @@ class MetaGraphService
 
     /**
      * Multi-seller isolation guard for legacy global `channels.{channel}` fallback:
-     *   - When `channels.business_id` is configured, ONLY that exact owner shop may use it.
+     *   - When `channels.business_id` is configured, ONLY that exact existing owner shop may use it
+     *     (deleted legacy Business IDs fail closed).
      *   - When unconfigured, allow ONLY in a single-shop database (<= 1 Business row) so a
      *     multi-seller deployment can NEVER hand one seller's global token to another seller.
      */
@@ -125,7 +126,8 @@ class MetaGraphService
         }
         $legacyOwnerBiz = (int) $this->settings->get('channels.business_id', 0);
         if ($legacyOwnerBiz > 0) {
-            return $legacyOwnerBiz === $businessId;
+            return $legacyOwnerBiz === $businessId
+                && \App\Models\Business::whereKey($legacyOwnerBiz)->exists();
         }
 
         return \App\Models\Business::count() <= 1;
@@ -272,19 +274,15 @@ class MetaGraphService
             return $waSender->sendForConversation($conv, $msg);
         }
 
-        if (strtolower((string) $conv->channel) === 'tiktok') {
+        $zConn = app(ZernioService::class)->connectionForConversation($conv);
+        if ($zConn !== null) {
             $isHuman = ($msg->sender === 'staff');
-            (new \App\Jobs\Ai\SendZernioMessageJob((int) $msg->id, $isHuman))
-                ->handle(app(\App\Services\Zernio\ZernioClient::class), app(\App\Services\Zernio\WindowGuard::class));
-            $msg->refresh();
-            $ok = $msg->delivery_status === 'sent';
+            $queuedRes = \App\Jobs\Ai\SendZernioMessageJob::enqueueForMessage($msg, $isHuman);
 
-            return [$ok, $ok ? null : (string) (($msg->meta ?? [])['send_error'] ?? 'TikTok send failed')];
+            return [(bool) $queuedRes['ok'], $queuedRes['ok'] ? null : (string) ($queuedRes['error'] ?? 'Channel send failed')];
         }
-
-        $zernio = app(ZernioService::class);
-        if ($zConn = $zernio->connectionForConversation($conv)) {
-            return $zernio->dispatch($msg, $zConn);
+        if (strtolower((string) $conv->channel) === 'tiktok') {
+            return [false, 'No active channel connection for this conversation'];
         }
 
         $attType = strtolower((string) ($msg->attachment_type ?? ''));
@@ -313,10 +311,18 @@ class MetaGraphService
         }
         $meta = (array) ($msg->meta ?? []);
         $meta['send_status'] = $ok ? 'delivered_to_meta' : 'failed';
+        $meta['transport'] = 'meta_direct';
+        if ($ok) {
+            $meta['provider_accepted'] = true;
+            $meta['provider_accepted_at'] = now()->toIso8601String();
+        }
         if ($error) {
             $meta = $this->metaWithSendError($meta, $error, $detail);
         }
         $msg->meta = $meta;
+        if (\App\Services\Ai\SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+            $msg->delivery_status = $ok ? 'sent' : 'failed';
+        }
         if ($ok && $sentId) {
             // Remember Meta's id for this send — when the echo comes back
             // we can tell our own message apart from a human's.
@@ -457,10 +463,18 @@ class MetaGraphService
         [$ok, $error, $sentId, $detail] = $this->sendQuickReplies($conv, (string) $msg->body, $options);
         $meta = (array) ($msg->meta ?? []);
         $meta['send_status'] = $ok ? 'delivered_to_meta' : 'failed';
+        $meta['transport'] = 'meta_direct';
+        if ($ok) {
+            $meta['provider_accepted'] = true;
+            $meta['provider_accepted_at'] = now()->toIso8601String();
+        }
         if ($error) {
             $meta = $this->metaWithSendError($meta, $error, $detail);
         }
         $msg->meta = $meta;
+        if (\App\Services\Ai\SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+            $msg->delivery_status = $ok ? 'sent' : 'failed';
+        }
         if ($ok && $sentId) {
             $msg->external_id = $sentId;
         }
@@ -715,6 +729,48 @@ class MetaGraphService
                     'name' => $name,
                     'phone' => null,
                     'picture' => $picture,
+                ];
+            }
+            if ($channel === 'instagram') {
+                $res = Http::timeout(12)->get(self::API . "/{$cfg['account_id']}", [
+                    'fields' => 'id,username,name,account_type,profile_picture_url',
+                    'access_token' => $cfg['token'],
+                ]);
+                if ($res->successful()) {
+                    $accountType = strtolower(trim((string) ($res->json('account_type') ?? '')));
+                    if ($accountType === 'personal') {
+                        return [
+                            'ok' => false,
+                            'unsupported' => true,
+                            'detail' => 'শুধুমাত্র Instagram Professional (Business বা Creator) অ্যাকাউন্ট সংযোগ করা যাবে — Personal অ্যাকাউন্ট সাপোর্টেড নয়।',
+                            'name' => null,
+                            'phone' => null,
+                            'picture' => null,
+                        ];
+                    }
+                    $username = ltrim(trim((string) ($res->json('username') ?? '')), '@');
+                    $name = $res->json('name') ?? ($username !== '' ? '@' . $username : null);
+                    $picture = (string) ($res->json('profile_picture_url') ?? '') ?: null;
+
+                    return [
+                        'ok' => true,
+                        'detail' => 'Connected' . ($name ? " - {$name}" : ''),
+                        'name' => $name,
+                        'username' => $username ?: null,
+                        'account_type' => $accountType ?: 'professional',
+                        'phone' => null,
+                        'picture' => $picture,
+                    ];
+                }
+
+                $detail = $this->graphError($res);
+
+                return [
+                    'ok' => false,
+                    'detail' => $this->friendlyBanglaError($detail['code'] ? (int) $detail['code'] : null, $detail['subcode'] ? (int) $detail['subcode'] : null, $detail['message']),
+                    'name' => null,
+                    'phone' => null,
+                    'picture' => null,
                 ];
             }
             $fields = $channel === 'whatsapp' ? 'display_phone_number,verified_name' : 'username,name';

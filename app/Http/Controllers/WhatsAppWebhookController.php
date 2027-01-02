@@ -126,16 +126,26 @@ class WhatsAppWebhookController extends Controller
         }
 
         $field = $firstField;
-        $value = $firstValue;
+        $eventId = $this->deriveDedupeKey($field, $entries, $raw, (int) $account->id);
 
-        $eventId = $this->deriveDedupeKey($field, $value, $raw, (int) $account->id);
-        $recorded = $this->store->record(
-            provider: 'whatsapp',
-            eventId: $eventId,
-            eventType: $field,
-            payload: $payload,
-            businessId: (int) $account->business_id,
-        );
+        try {
+            $recorded = $this->store->record(
+                provider: 'whatsapp',
+                eventId: $eventId,
+                eventType: $field,
+                payload: $payload,
+                businessId: (int) $account->business_id,
+            );
+        } catch (\Throwable $e) {
+            AiLog::error('whatsapp_webhook_persist_failed', [
+                'business_id' => $account->business_id,
+                'account_id' => $account->id,
+                'error_class' => get_class($e),
+            ]);
+
+            return response(json_encode(['ok' => false, 'error' => 'Event persistence failed']), 500)
+                ->header('Content-Type', 'application/json');
+        }
 
         $account->last_webhook_at = now();
         $account->save();
@@ -160,19 +170,37 @@ class WhatsAppWebhookController extends Controller
         return WhatsAppAccount::where('webhook_key', $clean)->first();
     }
 
-    /** @param array<string, mixed> $value */
-    private function deriveDedupeKey(string $field, array $value, string $raw, int $accountId): string
+    /** @param array<int, mixed> $entries */
+    private function deriveDedupeKey(string $field, array $entries, string $raw, int $accountId): string
     {
-        $firstMsgId = trim((string) ($value['messages'][0]['id'] ?? ''));
-        if ($firstMsgId !== '') {
-            return $firstMsgId;
+        $keys = [];
+        foreach ($entries as $rawEntry) {
+            foreach ((array) (((array) $rawEntry)['changes'] ?? []) as $rawChange) {
+                $val = (array) (((array) $rawChange)['value'] ?? []);
+                foreach ((array) ($val['messages'] ?? []) as $m) {
+                    $id = trim((string) (((array) $m)['id'] ?? ''));
+                    if ($id !== '') {
+                        $keys[] = $id;
+                    }
+                }
+                foreach ((array) ($val['statuses'] ?? []) as $st) {
+                    $stArr = (array) $st;
+                    $id = trim((string) ($stArr['id'] ?? ''));
+                    $state = trim((string) ($stArr['status'] ?? ''));
+                    if ($id !== '' && $state !== '') {
+                        $keys[] = "{$id}:{$state}";
+                    }
+                }
+            }
         }
 
-        $firstStatus = (array) ($value['statuses'][0] ?? []);
-        $statusId = trim((string) ($firstStatus['id'] ?? ''));
-        $statusState = trim((string) ($firstStatus['status'] ?? ''));
-        if ($statusId !== '' && $statusState !== '') {
-            return "{$statusId}:{$statusState}";
+        if (count($keys) === 1 && strlen($keys[0]) <= 180) {
+            return $keys[0];
+        }
+        if ($keys !== []) {
+            sort($keys);
+
+            return "{$field}:{$accountId}:batch:".hash('sha256', implode('|', $keys));
         }
 
         return "{$field}:{$accountId}:".hash('sha256', $raw);

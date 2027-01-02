@@ -63,6 +63,8 @@ class ZernioWebhookController extends Controller
                 'event' => $event,
                 'error_class' => get_class($e),
             ]);
+
+            return response()->json(['ok' => false, 'error' => 'Event persistence failed'], 500);
         }
 
         return response()->json(['ok' => true]);

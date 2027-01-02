@@ -93,7 +93,7 @@ class ZernioService
      * Ambiguous or unknown = null (the caller logs and drops - a shop
      * is never guessed).
      */
-    public function resolveMapping(string $accountId, string $pageId, string $profileId): ?ChannelConnection
+    public function resolveMapping(string $accountId, string $pageId, string $profileId, string $igUserId = ''): ?ChannelConnection
     {
         if ($accountId !== '') {
             $conn = ChannelConnection::forWebhook(self::CHANNEL, $accountId);
@@ -106,6 +106,18 @@ class ZernioService
             $byPage = $live->filter(fn ($c) => (string) (($c->meta ?? [])['page_id'] ?? '') === $pageId);
             if ($byPage->count() === 1) {
                 return $byPage->first();
+            }
+        }
+        if ($igUserId !== '') {
+            $byIg = $live->filter(function ($c) use ($igUserId) {
+                $m = (array) ($c->meta ?? []);
+                $plat = strtolower((string) ($m['platform'] ?? ''));
+
+                return $plat === 'instagram'
+                    && ((string) ($m['ig_user_id'] ?? '') === $igUserId || (string) ($m['platform_user_id'] ?? '') === $igUserId);
+            });
+            if ($byIg->count() === 1) {
+                return $byIg->first();
             }
         }
         if ($profileId !== '') {
@@ -130,6 +142,26 @@ class ZernioService
             ->first(fn ($c) => (string) (($c->meta ?? [])['page_id'] ?? '') === $pageId);
     }
 
+    /** The shop's live Zernio mapping for an Instagram Professional account ID, if any. */
+    public static function linkedForInstagram(int $businessId, string $igUserId): ?ChannelConnection
+    {
+        if ($igUserId === '') {
+            return null;
+        }
+
+        return ChannelConnection::where('business_id', $businessId)
+            ->where('channel', self::CHANNEL)->where('status', '!=', 'disconnected')->get()
+            ->first(function (ChannelConnection $c) use ($igUserId) {
+                $m = (array) ($c->meta ?? []);
+                if (strtolower((string) ($m['platform'] ?? '')) !== 'instagram') {
+                    return false;
+                }
+
+                return (string) ($m['ig_user_id'] ?? '') === $igUserId
+                    || (string) ($m['platform_user_id'] ?? '') === $igUserId;
+            });
+    }
+
     /**
      * Send one finished chat message through Zernio. Same gating and
      * bookkeeping as MetaGraphService::dispatch: only an outgoing
@@ -141,6 +173,24 @@ class ZernioService
     {
         if ($msg->direction !== 'out' || $msg->status !== 'sent') {
             return [true, null];
+        }
+        // Idempotent replay guard: never double-send an already accepted message.
+        if (
+            trim((string) ($msg->external_id ?? '')) !== ''
+            && in_array(strtolower((string) ($msg->delivery_status ?? '')), ['sent', 'delivered', 'read'], true)
+        ) {
+            return [true, null];
+        }
+        if ($msg->sender === 'ai' && ($leak = \App\Services\Ai\Pipeline\ToolLeakGuard::detect((string) $msg->body)) !== null) {
+            Log::error('transport_tool_leak_blocked', [
+                'transport' => 'ZernioService::dispatch',
+                'business_id' => (int) $msg->business_id,
+                'conversation_id' => (int) $msg->conversation_id,
+                'message_id' => (int) $msg->id,
+                'reason' => $leak,
+            ]);
+
+            return [false, 'blocked_tool_leak:'.$leak];
         }
         $conv = $msg->conversation ?? Conversation::find($msg->conversation_id);
         if (! $conv) {
@@ -161,23 +211,37 @@ class ZernioService
             return [false, 'tenant_mismatch'];
         }
         $meta = (array) ($msg->meta ?? []);
-        $fail = function (string $error) use ($msg, $meta): array {
+        $fail = function (string $error, ?string $errorCode = null, bool $retryable = false, ?int $httpStatus = null) use ($msg, $meta): array {
             $meta['send_status'] = 'failed';
-            $meta['send_error'] = $error;
+            $meta['send_error'] = substr($error, 0, 240);
             $meta['transport'] = 'zernio';
+            if ($errorCode !== null) {
+                $meta['error_code'] = $errorCode;
+            }
+            $meta['retryable'] = $retryable;
+            if ($httpStatus !== null) {
+                $meta['http_status'] = $httpStatus;
+            }
             $msg->meta = $meta;
+            if (\App\Services\Ai\SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
+                $msg->delivery_status = 'failed';
+            }
             $msg->save();
-            Log::warning('Zernio send failed', ['message_id' => $msg->id, 'error' => $error]);
+            Log::warning('Zernio send failed', [
+                'message_id' => $msg->id,
+                'business_id' => (int) $msg->business_id,
+                'error_code' => $errorCode,
+                'retryable' => $retryable,
+            ]);
 
             return [false, $error];
         };
-        $windowDecision = app(\App\Services\Zernio\WindowGuard::class)->check($conv, false);
-        if (! $windowDecision->allowed) {
-            return $fail(app(\App\Services\Zernio\WindowGuard::class)->blockMessage($windowDecision));
+        if (! $conn->isLive()) {
+            return $fail('Channel connection is disconnected or expired.', 'connection_inactive', false);
         }
-        $key = $this->apiKey();
-        if (! $key) {
-            return $fail('Zernio API key is not set - add it in Settings, AI Integration, Zernio');
+        $windowDecision = app(\App\Services\Zernio\WindowGuard::class)->check($conv, $msg->sender === 'staff');
+        if (! $windowDecision->allowed) {
+            return $fail(app(\App\Services\Zernio\WindowGuard::class)->blockMessage($windowDecision), $windowDecision->reason, false);
         }
         $state = (array) ($conv->state_data ?? []);
         $conversationId = (string) ($state['zernio_conversation_id'] ?? '');
@@ -204,52 +268,56 @@ class ZernioService
         if ($conversationId !== '') {
             $body['conversationId'] = $conversationId;
         } elseif ((string) $conv->external_id !== '') {
-            // Documented fallback shape (message request): on Facebook
-            // the platform conversation id is usually the person's
-            // page-scoped id. Unproven live - a refusal is recorded.
             $body['platformConversationId'] = (string) $conv->external_id;
         } else {
-            return $fail('No Zernio conversation id on this thread yet - the customer must message first');
+            return $fail('No Zernio conversation id on this thread yet - the customer must message first', 'missing_conversation_id', false);
         }
-        // One key per outbound row, rooted in the webhook event that
-        // opened the turn: a retry of THIS send replays Zernio's first
-        // answer, while a later staff reply is a different row and a
-        // different key (same key + different body would 422).
+        if ($windowDecision->messageTag !== null) {
+            $body['messageTag'] = $windowDecision->messageTag;
+        }
+
+        // Route ALL Zernio DM sends centrally through ZernioClient so Messenger & Instagram
+        // inherit 429/5xx backoff retries, 402 billing_blocked circuit-breaker, and Idempotency-Key.
         $eventId = (string) ($state['zernio_last_event_id'] ?? '');
         $idempotency = ($eventId !== '' ? substr($eventId, 0, 180) : 'scalenow') . '-' . $msg->id;
-        try {
-            $res = Http::timeout(12)->withToken($key)
-                ->withHeaders(['Idempotency-Key' => $idempotency])
-                ->post(self::API . '/messages', $body);
-            // Graceful fallback when platform rejects raw file attachment: send clickable document URL
-            if (! $res->successful() && $attUrl !== '' && in_array($attType, ['document', 'file'], true)) {
-                unset($body['attachmentUrl'], $body['attachmentType']);
-                $label = $attName !== '' ? $attName : 'Document';
-                $docLine = "📎 {$label}\n{$attUrl}";
-                $body['message'] = $textBody !== '' ? (str_contains($textBody, $attUrl) ? $textBody : "{$textBody}\n\n{$docLine}") : $docLine;
-                $res = Http::timeout(12)->withToken($key)
-                    ->withHeaders(['Idempotency-Key' => $idempotency . '-link'])
-                    ->post(self::API . '/messages', $body);
-            }
-        } catch (\Throwable $e) {
-            return $fail($e->getMessage());
+        $client = app(\App\Services\Zernio\ZernioClient::class);
+        $res = $client->sendMessage($body, $idempotency);
+
+        // Graceful fallback when platform rejects raw file attachment permanently: send clickable document URL
+        if (! $res['ok'] && ! $res['retryable'] && $attUrl !== '' && in_array($attType, ['document', 'file'], true)) {
+            unset($body['attachmentUrl'], $body['attachmentType']);
+            $label = $attName !== '' ? $attName : 'Document';
+            $docLine = "📎 {$label}\n{$attUrl}";
+            $body['message'] = $textBody !== '' ? (str_contains($textBody, $attUrl) ? $textBody : "{$textBody}\n\n{$docLine}") : $docLine;
+            $res = $client->sendMessage($body, $idempotency . '-link');
         }
-        if (! $res->successful()) {
-            return $fail($this->errorText($res));
+
+        if (! $res['ok']) {
+            return $fail(
+                (string) ($res['error'] ?? 'Zernio send failed'),
+                $res['error_code'] ?? null,
+                (bool) ($res['retryable'] ?? false),
+                isset($res['status']) ? (int) $res['status'] : null,
+            );
         }
+
         $meta['send_status'] = 'delivered_to_zernio';
         $meta['transport'] = 'zernio';
-        unset($meta['send_error']);
+        $meta['provider_accepted'] = true;
+        $meta['provider_accepted_at'] = now()->toIso8601String();
+        unset($meta['send_error'], $meta['error_code'], $meta['retryable'], $meta['http_status']);
         $msg->meta = $meta;
         if (\App\Services\Ai\SchemaGuard::hasColumn('chat_messages', 'delivery_status')) {
             $msg->delivery_status = 'sent';
         }
+        $data = (array) ($res['data'] ?? []);
         $sentId = (string) (
-            $res->json('messageId')
-            ?? $res->json('id')
-            ?? $res->json('message.id')
-            ?? $res->json('data.messageId')
-            ?? $res->json('data.id')
+            $data['messageId']
+            ?? $data['id']
+            ?? $data['message']['id']
+            ?? $data['data']['messageId']
+            ?? $data['data']['id']
+            ?? $data['platformMessageId']
             ?? ''
         );
         if ($sentId !== '') {

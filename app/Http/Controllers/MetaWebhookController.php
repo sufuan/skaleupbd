@@ -2,11 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\Ai\ProcessMetaWebhookJob;
 use App\Models\AiActivity;
+use App\Models\AiFollowUp;
 use App\Models\ChannelConnection;
 use App\Models\ChatMessage;
 use App\Models\Comment;
 use App\Models\Conversation;
+use App\Models\WebhookEvent;
+use App\Services\Ai\SchemaGuard;
+use App\Services\Ai\WebhookEventStore;
 use App\Services\MetaGraphService;
 use App\Services\RuleBrainService;
 use App\Services\SettingsService;
@@ -54,8 +59,14 @@ class MetaWebhookController extends Controller
         // meta.app_secret_enc). Shop A signing with Shop A's secret can
         // NEVER authorize an entry belonging to Shop B.
         $rawBody = $request->getContent();
+        if (strlen($rawBody) > 1048576) {
+            return response('Payload Too Large', 413);
+        }
         $signature = (string) $request->header('X-Hub-Signature-256', '');
-        $peek = (array) $request->json()->all();
+        $peek = json_decode($rawBody, true);
+        if (! is_array($peek)) {
+            return response('Bad Request', 400);
+        }
         $globalSecret = (string) (\App\Services\MetaGraphService::decrypt($this->settings->get('meta.app_secret_enc')) ?? '');
         $globalMatched = $globalSecret !== ''
             && hash_equals('sha256=' . hash_hmac('sha256', $rawBody, $globalSecret), $signature);
@@ -67,57 +78,135 @@ class MetaWebhookController extends Controller
 
         $payload = $peek;
         $object = (string) ($payload['object'] ?? '');
+        $resolved = $this->resolvedPayloadConnections($payload);
+        $bizIds = array_values(array_unique(array_filter(array_map(fn ($r) => (int) ($r['biz'] ?? 0), $resolved))));
+        $primaryBizId = count($bizIds) === 1 ? $bizIds[0] : null;
+
         try {
-            if ($object === 'whatsapp_business_account') {
-                $this->handleWhatsApp($payload, $rawBody, $signature, $globalSecret, $globalMatched);
-            } elseif ($object === 'page' || $object === 'instagram') {
-                $channel = $object === 'instagram' ? 'instagram' : 'facebook';
-                foreach ((array) ($payload['entry'] ?? []) as $entry) {
-                    // Routing (ধাপ ৫): the entry id IS the receiving
-                    // endpoint — Page ID for Messenger, IG user ID for
-                    // Instagram. The connection row names the shop.
-                    $route = $this->resolvePageEntry($channel, (string) ($entry['id'] ?? ''));
-                    if (! $route) {
-                        Log::warning('Meta webhook for unknown connection', ['channel' => $channel, 'external_id' => (string) ($entry['id'] ?? '')]);
-                        continue; // not one of our shops' Pages — drop, never guess a shop
-                    }
-                    if (! $this->connectionAuthorized($route['conn'], $rawBody, $signature, $globalSecret, $globalMatched)) {
-                        Log::warning('Meta webhook entry rejected by per-entry signature check', [
-                            'channel' => $channel,
-                            'business_id' => $route['biz'],
-                        ]);
-                        continue;
-                    }
-                    // One Page, one DM door (live 2026-12-21): a Page
-                    // connected BOTH directly and through Zernio gets
-                    // every customer message twice, seconds apart -
-                    // the bargain ladder dropped two steps for one
-                    // message, and the direct send is the one Meta
-                    // refuses anyway. When a live Zernio mapping
-                    // carries this Page, Zernio owns Messenger DMs
-                    // (echoes included: our Zernio send must never
-                    // come back here as a human takeover). Comments
-                    // stay on this direct path - they work free here,
-                    // and ZernioWebhookController skips its copy.
-                    $zernioOwnsDms = $channel === 'facebook'
-                        && \App\Services\ZernioService::linkedForPage($route['biz'], (string) ($entry['id'] ?? '')) !== null;
-                    if (! $zernioOwnsDms) {
-                        foreach ((array) ($entry['messaging'] ?? []) as $event) {
-                            $this->handleMessagingEvent($channel, $event, $route['biz'], $route['conn']);
-                        }
-                    }
-                    foreach ((array) ($entry['changes'] ?? []) as $change) {
-                        if (($change['field'] ?? '') === 'feed') {
-                            $this->handleFeedChange((array) ($change['value'] ?? []), $route['biz'], $route['conn']);
-                        }
-                    }
+            if (SchemaGuard::hasTable('webhook_events')) {
+                $eventId = $this->deriveMetaEventId($payload, $rawBody);
+                $recorded = app(WebhookEventStore::class)->record(
+                    provider: 'meta',
+                    eventId: $eventId,
+                    eventType: $object !== '' ? $object : 'meta',
+                    payload: $payload,
+                    businessId: $primaryBizId,
+                );
+                if (! $recorded['duplicate'] && $recorded['event'] !== null) {
+                    ProcessMetaWebhookJob::dispatch((int) $recorded['event']->id);
                 }
+            } else {
+                $this->processAuthorizedPayload($payload);
             }
         } catch (\Throwable $e) {
-            Log::error('Meta webhook processing failed', ['error' => $e->getMessage()]);
+            Log::error('Meta webhook persistence/dispatch failed', [
+                'object' => $object,
+                'error_class' => get_class($e),
+            ]);
+
+            return response('Webhook persistence failed', 500);
         }
 
         return response('EVENT_RECEIVED', 200);
+    }
+
+    /**
+     * Entry point invoked by ProcessMetaWebhookJob after signature verification & persistence.
+     */
+    public function processPersistedEvent(WebhookEvent $event): string
+    {
+        $payload = (array) ($event->payload_enc ?? []);
+
+        return $this->processAuthorizedPayload($payload);
+    }
+
+    /**
+     * Process an already signature-verified Meta webhook payload idempotently.
+     */
+    private function processAuthorizedPayload(array $payload): string
+    {
+        $object = (string) ($payload['object'] ?? '');
+        $handledAny = false;
+
+        if ($object === 'whatsapp_business_account') {
+            $handledAny = $this->handleWhatsAppPayload($payload);
+        } elseif ($object === 'page' || $object === 'instagram') {
+            $channel = $object === 'instagram' ? 'instagram' : 'facebook';
+            foreach ((array) ($payload['entry'] ?? []) as $entry) {
+                $entryId = (string) ($entry['id'] ?? '');
+                $route = $this->resolvePageEntry($channel, $entryId);
+                if (! $route || (int) $route['biz'] <= 0) {
+                    Log::warning('Meta webhook for unknown connection', ['channel' => $channel, 'external_id' => $entryId]);
+                    continue; // not one of our shops' Pages/IG accounts — drop, never guess a shop
+                }
+                $handledAny = true;
+
+                // One Page / IG account, one DM door: if a live Zernio mapping already carries this
+                // Page or IG account, Zernio owns DMs so we never double-process them here.
+                $zernioOwnsDms = ($channel === 'facebook' && \App\Services\ZernioService::linkedForPage($route['biz'], $entryId) !== null)
+                    || ($channel === 'instagram' && \App\Services\ZernioService::linkedForInstagram($route['biz'], $entryId) !== null);
+                if (! $zernioOwnsDms) {
+                    foreach ((array) ($entry['messaging'] ?? []) as $event) {
+                        $this->handleMessagingEvent($channel, (array) $event, $route['biz'], $route['conn']);
+                    }
+                }
+                foreach ((array) ($entry['changes'] ?? []) as $change) {
+                    if (($change['field'] ?? '') === 'feed') {
+                        $this->handleFeedChange((array) ($change['value'] ?? []), $route['biz'], $route['conn']);
+                    }
+                }
+            }
+        }
+
+        return $handledAny ? 'processed' : 'ignored';
+    }
+
+    /**
+     * Deterministic event deduplication key across all entries/events in a Meta webhook POST.
+     */
+    private function deriveMetaEventId(array $payload, string $rawBody): string
+    {
+        $object = (string) ($payload['object'] ?? 'meta');
+        $keys = [];
+        foreach ((array) ($payload['entry'] ?? []) as $entry) {
+            $eid = (string) ($entry['id'] ?? '');
+            foreach ((array) ($entry['messaging'] ?? []) as $ev) {
+                if (! empty($ev['message']['mid'])) {
+                    $keys[] = 'm:'.$eid.':'.$ev['message']['mid'];
+                } elseif (! empty($ev['delivery']['mids'])) {
+                    $keys[] = 'd:'.$eid.':'.implode(',', (array) $ev['delivery']['mids']);
+                } elseif (! empty($ev['read']['watermark'])) {
+                    $keys[] = 'r:'.$eid.':'.($ev['sender']['id'] ?? '').':'.$ev['read']['watermark'];
+                } elseif (! empty($ev['reaction']['mid'])) {
+                    $keys[] = 'x:'.$eid.':'.$ev['reaction']['mid'].':'.($ev['reaction']['action'] ?? 'react');
+                }
+            }
+            foreach ((array) ($entry['changes'] ?? []) as $chg) {
+                $val = (array) ($chg['value'] ?? []);
+                if (! empty($val['comment_id'])) {
+                    $keys[] = 'c:'.$eid.':'.$val['comment_id'].':'.($val['verb'] ?? '');
+                }
+                foreach ((array) ($val['messages'] ?? []) as $wm) {
+                    if (! empty($wm['id'])) {
+                        $keys[] = 'wm:'.$eid.':'.$wm['id'];
+                    }
+                }
+                foreach ((array) ($val['statuses'] ?? []) as $ws) {
+                    if (! empty($ws['id'])) {
+                        $keys[] = 'ws:'.$eid.':'.$ws['id'].':'.($ws['status'] ?? '');
+                    }
+                }
+            }
+        }
+
+        if (count($keys) === 1 && strlen($keys[0]) <= 180) {
+            return $object.':'.$keys[0];
+        }
+        if ($keys !== []) {
+            return $object.':batch:'.hash('sha256', implode('|', $keys));
+        }
+
+        return $object.':raw:'.hash('sha256', $rawBody);
     }
 
     /**
@@ -248,25 +337,43 @@ class MetaWebhookController extends Controller
         return $items;
     }
 
-    /** The shop the OLD single-connection routing pointed at (channels.business_id, else the first shop). */
+    /**
+     * Resolve legacy single-connection owner shop FAIL-CLOSED.
+     *
+     * Security rule (Phase 8):
+     * - If `channels.business_id` is configured, that exact Business MUST still exist.
+     *   If it was deleted/nonexistent, log and return 0 (NEVER fall back to lowest existing Business ID!).
+     * - If `channels.business_id` is unconfigured, allow fallback ONLY in a single-tenant DB (count === 1).
+     */
     private function legacyBusinessId(): int
     {
-        $biz = (int) $this->settings->get('channels.business_id', 0);
-        if ($biz > 0 && \App\Models\Business::whereKey($biz)->exists()) {
-            return $biz;
+        $configured = (int) $this->settings->get('channels.business_id', 0);
+        if ($configured > 0) {
+            if (\App\Models\Business::whereKey($configured)->exists()) {
+                return $configured;
+            }
+            Log::warning('Meta legacy channels.business_id references a deleted/nonexistent business; failing closed', [
+                'configured_business_id' => $configured,
+            ]);
+
+            return 0;
         }
 
-        return (int) (\App\Models\Business::orderBy('id')->value('id') ?? 1);
+        if (\App\Models\Business::count() === 1) {
+            return (int) (\App\Models\Business::orderBy('id')->value('id') ?? 0);
+        }
+
+        Log::warning('Meta legacy webhook routing refused: channels.business_id unconfigured in multi-tenant database');
+
+        return 0;
     }
 
     /**
      * Resolve a Messenger/Instagram entry to a shop. First the
      * connection row for the entry's Page/IG id. As a transition
      * fallback, an EXACT match with the legacy global config's
-     * account_id routes to the legacy shop (unstamped): that is the
-     * one Page the platform itself configured, so the pre-ধাপ ৫ test
-     * flow keeps working even before its row exists — it is not a
-     * guess, and any other unknown id still drops.
+     * account_id routes to the verified legacy shop — failing closed
+     * if the legacy Business ID is missing or deleted.
      *
      * @return array{biz: int, conn: ?ChannelConnection}|null
      */
@@ -278,7 +385,12 @@ class MetaWebhookController extends Controller
         }
         $legacy = (array) $this->settings->get("channels.{$channel}", []);
         if ($entryId !== '' && (string) ($legacy['account_id'] ?? '') === $entryId) {
-            return ['biz' => $this->legacyBusinessId(), 'conn' => null];
+            $legacyBiz = $this->legacyBusinessId();
+            if ($legacyBiz <= 0) {
+                return null;
+            }
+
+            return ['biz' => $legacyBiz, 'conn' => null];
         }
 
         return null;
@@ -288,7 +400,7 @@ class MetaWebhookController extends Controller
      * WhatsApp routing: the change's phone_number_id is the key (row
      * first, then the legacy exact match); the WABA id (entry id) is
      * only a fallback when exactly one live connection sits under
-     * that WABA. Unknown = null (log + drop).
+     * that WABA. Unknown or deleted legacy business = null (log + drop).
      *
      * @return array{biz: int, conn: ?ChannelConnection}|null
      */
@@ -301,7 +413,12 @@ class MetaWebhookController extends Controller
         }
         $legacy = (array) $this->settings->get('channels.whatsapp', []);
         if ($phoneId !== '' && (string) ($legacy['account_id'] ?? '') === $phoneId) {
-            return ['biz' => $this->legacyBusinessId(), 'conn' => null];
+            $legacyBiz = $this->legacyBusinessId();
+            if ($legacyBiz <= 0) {
+                return null;
+            }
+
+            return ['biz' => $legacyBiz, 'conn' => null];
         }
         $waba = (string) ($entry['id'] ?? '');
         if ($waba !== '') {
@@ -314,13 +431,13 @@ class MetaWebhookController extends Controller
 
                 return ['biz' => (int) $only->business_id, 'conn' => $only];
             }
-            // Transition fallback, same rule as the Page path: when no
-            // connection row exists yet under this WABA, an EXACT match
-            // with the legacy global config's waba_id routes to the
-            // legacy shop (unstamped). Payloads without metadata carry
-            // no phone_number_id, so this is their only exact key.
             if ($candidates->isEmpty() && (string) ($legacy['waba_id'] ?? '') === $waba) {
-                return ['biz' => $this->legacyBusinessId(), 'conn' => null];
+                $legacyBiz = $this->legacyBusinessId();
+                if ($legacyBiz <= 0) {
+                    return null;
+                }
+
+                return ['biz' => $legacyBiz, 'conn' => null];
             }
         }
         Log::warning('Meta webhook for unknown connection', ['channel' => 'whatsapp', 'external_id' => $phoneId, 'waba_id' => $waba]);
@@ -487,15 +604,21 @@ class MetaWebhookController extends Controller
         }
 
         $nowIso = now()->toIso8601String();
+        $hasDeliveryCol = SchemaGuard::hasColumn('chat_messages', 'delivery_status');
         foreach ($query->limit(30)->get() as $m) {
             $meta = (array) ($m->meta ?? []);
+            $current = strtolower((string) ($hasDeliveryCol ? ($m->delivery_status ?: ($meta['delivery_status'] ?? '')) : ($meta['delivery_status'] ?? '')));
             // Never downgrade 'read' back to 'delivered'
-            if ($kind === 'read' || ($meta['delivery_status'] ?? '') !== 'read') {
-                $meta['delivery_status'] = $kind;
-            }
+            $effective = ($kind === 'read' || $current !== 'read') ? $kind : 'read';
+            $meta['delivery_status'] = $effective;
             $meta[$kind . '_at'] = $meta[$kind . '_at'] ?? $nowIso;
             $m->meta = $meta;
+            if ($hasDeliveryCol) {
+                $m->delivery_status = $effective;
+            }
             $m->save();
+
+            AiFollowUp::syncDeliveryReceipt($biz, (int) $m->id, $effective);
         }
     }
 
@@ -593,25 +716,63 @@ class MetaWebhookController extends Controller
             'conversation_id' => $conv->id,
             'source' => 'echo',
         ]);
+        // Pause any pending Phase 7 automatic follow-ups when a human agent replies directly from Meta.
+        try {
+            app(\App\Services\Ai\FollowUp\FollowUpSchedulerService::class)
+                ->pauseForHumanHandoff($biz, (int) $conv->id, 'meta_echo_human_takeover');
+        } catch (\Throwable) {
+            // Never block echo ingestion.
+        }
     }
 
-    private function handleWhatsApp(array $payload, string $rawBody, string $signature, string $globalSecret, bool $globalMatched): void
+    private function handleWhatsAppPayload(array $payload): bool
     {
+        $handledAny = false;
+        $hasDeliveryCol = SchemaGuard::hasColumn('chat_messages', 'delivery_status');
+        $statusRank = ['sent' => 1, 'delivered' => 2, 'read' => 3, 'failed' => 4];
+
         foreach ((array) ($payload['entry'] ?? []) as $entry) {
             foreach ((array) ($entry['changes'] ?? []) as $change) {
                 $value = (array) ($change['value'] ?? []);
                 $route = $this->whatsAppRoute((array) $entry, $value);
-                if (! $route) {
-                    continue; // unknown number — logged in the resolver, dropped here
+                if (! $route || (int) $route['biz'] <= 0) {
+                    continue; // unknown number or deleted legacy business — dropped cleanly
                 }
-                if (! $this->connectionAuthorized($route['conn'], $rawBody, $signature, $globalSecret, $globalMatched)) {
-                    Log::warning('WhatsApp webhook entry rejected by per-entry signature check', [
-                        'business_id' => $route['biz'],
-                    ]);
-                    continue;
-                }
+                $handledAny = true;
                 $biz = $route['biz'];
                 $conn = $route['conn'];
+
+                foreach ((array) ($value['statuses'] ?? []) as $st) {
+                    $wamid = trim((string) ($st['id'] ?? ''));
+                    $state = strtolower(trim((string) ($st['status'] ?? '')));
+                    if ($wamid === '' || ! isset($statusRank[$state])) {
+                        continue;
+                    }
+                    $outMsg = ChatMessage::where('business_id', $biz)
+                        ->where('direction', 'out')
+                        ->where('external_id', $wamid)
+                        ->first();
+                    if (! $outMsg) {
+                        continue;
+                    }
+                    $cur = strtolower((string) ($outMsg->delivery_status ?? ''));
+                    if ($state !== 'failed' && ($statusRank[$cur] ?? 0) >= $statusRank[$state]) {
+                        continue;
+                    }
+                    $mMeta = (array) ($outMsg->meta ?? []);
+                    $mMeta['delivery_status'] = $state;
+                    if ($state === 'failed') {
+                        $errTitle = (string) ($st['errors'][0]['title'] ?? ($st['errors'][0]['message'] ?? 'delivery_failed'));
+                        $mMeta['send_error'] = substr($errTitle, 0, 240);
+                    }
+                    $outMsg->meta = $mMeta;
+                    if ($hasDeliveryCol) {
+                        $outMsg->delivery_status = $state;
+                    }
+                    $outMsg->save();
+
+                    AiFollowUp::syncDeliveryReceipt($biz, (int) $outMsg->id, $state, $state === 'failed' ? ($mMeta['send_error'] ?? null) : null);
+                }
                 $names = [];
                 foreach ((array) ($value['contacts'] ?? []) as $contact) {
                     $names[(string) ($contact['wa_id'] ?? '')] = (string) ($contact['profile']['name'] ?? '');
@@ -685,6 +846,8 @@ class MetaWebhookController extends Controller
                 }
             }
         }
+
+        return $handledAny;
     }
 
     private function handleFeedChange(array $value, int $biz, ?ChannelConnection $conn): void
