@@ -418,10 +418,11 @@ class ProductResolver
                 }
             }
 
-            // 2. Normalized product name & aliases
-            $nameNorm = mb_strtolower($this->normalizer->normalizeText((string) $p->name), 'UTF-8');
-            $nameRaw = mb_strtolower(trim((string) $p->name), 'UTF-8');
-            if ($nameRaw !== '' && (str_contains($rawLower, $nameRaw) || str_contains($normLower, $nameNorm))) {
+            // 2. Normalized product name & aliases (ignore optional leading bracket tag like "[NEW]" / "[AI-TEST]")
+            $cleanProdName = trim((string) preg_replace('/^(?:\[[^\]]+\]\s*)+/u', '', (string) $p->name));
+            $nameNorm = mb_strtolower($this->normalizer->normalizeText($cleanProdName ?: (string) $p->name), 'UTF-8');
+            $nameRaw = mb_strtolower($cleanProdName ?: trim((string) $p->name), 'UTF-8');
+            if ($nameRaw !== '' && mb_strlen($nameRaw, 'UTF-8') >= 3 && (str_contains($rawLower, $nameRaw) || ($nameNorm !== '' && str_contains($normLower, $nameNorm)))) {
                 $score = max($score, 0.96);
             }
 
@@ -461,7 +462,7 @@ class ProductResolver
                     // scores higher for Classic White than Premium Navy, while "cotton panjabi"
                     // scores identically for both and triggers ambiguity clarification!
                     $queryCoverage = $tokenScoreSum / count($queryTokens);
-                    $nameTokens = $this->extractMeaningfulTokens((string) $p->name.' '.$this->normalizer->normalizeText((string) $p->name));
+                    $nameTokens = $this->extractMeaningfulTokens(($cleanProdName ?: (string) $p->name).' '.$this->normalizer->normalizeText($cleanProdName ?: (string) $p->name));
                     $nameHits = 0.0;
                     foreach ($nameTokens as $nt) {
                         $bestN = 0.0;

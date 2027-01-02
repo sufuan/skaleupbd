@@ -176,8 +176,38 @@ class ReplyValidator
         }
 
         // 5. Negotiation floor & fixed-price protection: if QuoteNegotiationTool ran, never quote a price below floor_price (or asking price when fixed_price)!
+        //    Exempt verified catalog prices of OTHER products returned by SearchProductsTool/GetProductDetailsTool
+        //    in the same turn so truthful lower-priced alternative recommendations are never false-flagged!
         foreach ($toolTraces as $t) {
             if (($t['tool'] ?? '') === 'QuoteNegotiationTool' && ! empty($t['result']['found'])) {
+                $negProdId = (int) ($t['result']['product_id'] ?? $t['args']['product_id'] ?? 0);
+                $otherProductPrices = [];
+                foreach ($toolTraces as $ot) {
+                    $otName = (string) ($ot['tool'] ?? '');
+                    $otRes = is_array($ot['result'] ?? null) ? $ot['result'] : [];
+                    if ($otName === 'SearchProductsTool') {
+                        foreach ((array) ($otRes['products'] ?? []) as $pRow) {
+                            $pid = (int) ($pRow['id'] ?? 0);
+                            if ($pid > 0 && $pid !== $negProdId) {
+                                foreach (['effective_price', 'price'] as $pk) {
+                                    if (isset($pRow[$pk]) && is_numeric($pRow[$pk]) && (float) $pRow[$pk] > 0) {
+                                        $otherProductPrices[] = (float) $pRow[$pk];
+                                    }
+                                }
+                            }
+                        }
+                    } elseif ($otName === 'GetProductDetailsTool' && ! empty($otRes['found'])) {
+                        $pid = (int) ($otRes['id'] ?? 0);
+                        if ($pid > 0 && $pid !== $negProdId) {
+                            foreach (['effective_price', 'regular_price', 'offer_price'] as $pk) {
+                                if (isset($otRes[$pk]) && is_numeric($otRes[$pk]) && (float) $otRes[$pk] > 0) {
+                                    $otherProductPrices[] = (float) $otRes[$pk];
+                                }
+                            }
+                        }
+                    }
+                }
+
                 $decisionKind = (string) ($t['result']['decision']['kind'] ?? '');
                 $floor = $decisionKind === 'fixed_price'
                     ? (float) ($t['result']['effective_price'] ?? 0)
@@ -185,6 +215,16 @@ class ReplyValidator
                 if ($floor > 0) {
                     foreach ($replyFigures as $fig) {
                         if ($declinedCustomerOffer !== null && abs($fig - $declinedCustomerOffer) < 0.011) {
+                            continue;
+                        }
+                        $isOtherCatalogPrice = false;
+                        foreach ($otherProductPrices as $altP) {
+                            if (abs($fig - $altP) < 0.011) {
+                                $isOtherCatalogPrice = true;
+                                break;
+                            }
+                        }
+                        if ($isOtherCatalogPrice) {
                             continue;
                         }
                         // Ignore delivery charges (<= 250) if they are in allowed delivery numbers

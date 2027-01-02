@@ -1404,9 +1404,23 @@ class AiPipelineOrchestrator
         // Also pre-fetch live details for compared products when customer asks to compare 2+ products of THIS seller
         $isCompareTurn = $turnText !== '' && (bool) preg_match('/কোনটা\s*(?:ভালো|ভাল|বেটার|বেস্ট|সুন্দর)|দু(?:ই|টো|টি)?টার\s*মধ্যে|তুলনা|\bcompare\b|\bwhich\s+(?:one|is\s+better)\b|\bvs\b/iu', mb_strtolower($turnText, 'UTF-8'));
         if ($isCompareTurn) {
-            $cmpIds = app(\App\Services\Ai\ConversationStateMachine::class)->getSalesMemory($conv)['compared_product_ids'];
-            foreach (array_slice($cmpIds, -3) as $cmpPid) {
-                if ($cmpPid > 0 && ! in_array($cmpPid, $fetchedProductIds, true)) {
+            $cmpIds = array_values(array_unique(array_merge(
+                app(\App\Services\Ai\ConversationStateMachine::class)->getSalesMemory($conv)['compared_product_ids'],
+                $candidateIds
+            )));
+            // Also find any active products of THIS seller explicitly named in the comparison message (ignoring old budget cap!)
+            $cmpSearch = $this->tools->execute('SearchProductsTool', $biz, [
+                'query' => $turnText,
+                'limit' => 4,
+            ]);
+            foreach ((array) ($cmpSearch['result']['products'] ?? []) as $cp) {
+                if (! empty($cp['id'])) {
+                    $cmpIds[] = (int) $cp['id'];
+                }
+            }
+            $cmpIds = array_values(array_unique(array_filter($cmpIds, fn (int $id) => $id > 0)));
+            foreach (array_slice($cmpIds, 0, 4) as $cmpPid) {
+                if (! in_array($cmpPid, $fetchedProductIds, true)) {
                     $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $cmpPid]);
                     $fetchedProductIds[] = $cmpPid;
                 }
@@ -1434,7 +1448,7 @@ class AiPipelineOrchestrator
                 : []
         )));
 
-        if ($wantsAlternativeOrObjection && ! $isBargain) {
+        if ($wantsAlternativeOrObjection && (! $isBargain || in_array('alternative', $intents, true) || in_array('price_high', $turnObjections, true))) {
             // Proactive catalog search using remembered preferences (color/category/budget) while excluding rejected items!
             $altMaxPrice = $budgetNum;
             if ($altMaxPrice === null && in_array('price_high', $turnObjections, true) && $primaryProductId !== null) {

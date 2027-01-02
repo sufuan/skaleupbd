@@ -498,6 +498,21 @@ class Phase4SalesAgentIntelligenceTest extends TestCase
             ['স্টক আছে?']
         );
         $this->assertTrue($honestLow['passed'], 'Honest low-stock statement must pass: '.implode(', ', $honestLow['violations']));
+
+        // Live-discovered regression guard: recommending a verified cheaper alternative product (1250 BDT)
+        // during a QuoteNegotiationTool turn on a 2200 BDT item (floor 1980) MUST NOT trip below_negotiation_floor!
+        $negPlusAltTraces = [
+            ['tool' => 'QuoteNegotiationTool', 'ok' => true, 'args' => ['product_id' => $this->blackDressPremium->id], 'result' => ['found' => true, 'product_id' => $this->blackDressPremium->id, 'effective_price' => 2200, 'floor_price' => 1980, 'decision' => ['kind' => 'counter', 'offer' => 2050]]],
+            ['tool' => 'SearchProductsTool', 'ok' => true, 'result' => ['count' => 1, 'products' => [['id' => $this->blackDressBudget->id, 'name' => $this->blackDressBudget->name, 'price' => 1250, 'effective_price' => 1250, 'available_stock' => 8]]]],
+        ];
+        $altPass = $validator->validate(
+            $this->sellerA->id,
+            'কম বাজেটের মধ্যে আমাদের কালো কটন ডেইলি ড্রেসটি ১২৫০ টাকায় স্টকে আছে—দেখতে চান?',
+            ['language' => 'bn', 'intents' => ['bargain', 'alternative']],
+            $negPlusAltTraces,
+            ['দাম বেশি, কম দামে কিছু আছে?']
+        );
+        $this->assertTrue($altPass['passed'], 'Verified cheaper alternative must not trip below_negotiation_floor: '.implode(', ', $altPass['violations']));
     }
 
     // ------------------------------------------------------------------ 7. SearchProductsTool filters + variants + tenant isolation
