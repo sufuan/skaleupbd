@@ -50,7 +50,8 @@ fi
     tests/Feature/Phase2BaselineGuardTest.php \
     tests/Feature/Phase3SellerIsolationAdversarialTest.php \
     tests/Feature/Phase4SalesAgentIntelligenceTest.php \
-    tests/Feature/Phase5ConversationMemoryAndJourneyTest.php
+    tests/Feature/Phase5ConversationMemoryAndJourneyTest.php \
+    tests/Feature/Phase6BackendSalesActionsTest.php
 
 echo "============================================================"
 echo "  REGRESSION GATE PASSED — SAFE FOR PRODUCTION DEPLOYMENT"

@@ -267,6 +267,21 @@ class CreateOrderDraftTool implements AiTool
                 ];
             }
 
+            if (isset($product->is_active) && ! (bool) $product->is_active) {
+                $alternatives = $this->findActiveAlternatives($businessId, (int) $product->id);
+
+                return [
+                    'status' => 'out_of_stock',
+                    'reason' => 'product_inactive',
+                    'product_id' => (int) $product->id,
+                    'product_name' => (string) $product->name,
+                    'requested_qty' => max(1, (int) ($entry['quantity'] ?? 1)),
+                    'available_stock' => 0,
+                    'in_stock_variants' => [],
+                    'alternatives' => $alternatives,
+                ];
+            }
+
             $variantName = trim((string) ($entry['variant'] ?? ''));
             $qty = max(1, (int) ($entry['quantity'] ?? 1));
 
@@ -316,26 +331,27 @@ class CreateOrderDraftTool implements AiTool
                     : max(0, $product->availableOrderUnits());
 
                 if ((bool) $product->manage_stock && $available < $qty) {
-                    $alternatives = Product::where('business_id', $businessId)
-                        ->where('id', '!=', $product->id)
-                        ->get(['id', 'name', 'price', 'offer_price', 'offer_starts_at', 'offer_ends_at', 'stock_qty', 'reserved_qty', 'manage_stock', 'units_per_pack', 'stock_unit_mode'])
-                        ->filter(fn (Product $p) => ! $p->manage_stock || $p->availableOrderUnits() > 0)
-                        ->take(3)
-                        ->map(fn (Product $p) => [
-                            'id' => (int) $p->id,
-                            'name' => (string) $p->name,
-                            'effective_price' => $p->effectivePrice(),
-                            'available_stock' => max(0, $p->availableOrderUnits()),
+                    $inStockVariants = $product->variants
+                        ->filter(fn ($v) => $v->available() >= $qty)
+                        ->map(fn ($v) => [
+                            'id' => (int) $v->id,
+                            'name' => (string) $v->name,
+                            'effective_price' => $v->effectivePrice(),
+                            'available_stock' => $v->available(),
                         ])
                         ->values()
                         ->all();
+
+                    $alternatives = $this->findActiveAlternatives($businessId, (int) $product->id);
 
                     return [
                         'status' => 'out_of_stock',
                         'product_id' => (int) $product->id,
                         'product_name' => (string) $product->name,
+                        'requested_variant' => $matchedVariant?->name,
                         'requested_qty' => $qty,
                         'available_stock' => $available,
+                        'in_stock_variants' => $inStockVariants,
                         'alternatives' => $alternatives,
                     ];
                 }
@@ -589,6 +605,7 @@ class CreateOrderDraftTool implements AiTool
                 $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::PRODUCT_CONFIRMED, false);
             }
             $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::AWAITING_CONFIRMATION, true);
+            $sellerProfile = app(\App\Services\Ai\MerchantPublicProfileService::class)->forBusiness($businessId);
 
             return [
                 'status' => 'awaiting_confirmation',
@@ -603,6 +620,12 @@ class CreateOrderDraftTool implements AiTool
                 'customer_phone' => $phone,
                 'customer_address' => $address,
                 'payment_method' => $paymentMethod,
+                'payment_policy' => [
+                    'cod_enabled' => (bool) $sellerProfile['cod_enabled'],
+                    'advance_required' => (bool) $sellerProfile['advance_required'],
+                    'advance_amount' => (string) $sellerProfile['advance_amount'],
+                    'payment_policy_bn' => (string) $sellerProfile['payment_policy_bn'],
+                ],
                 'unit_price' => $primary['unit_price'],
                 'subtotal' => $subtotal,
                 'discount' => $discount,
@@ -1220,5 +1243,39 @@ class CreateOrderDraftTool implements AiTool
         );
 
         return $isDhaka ? $inside : $outside;
+    }
+
+    /**
+     * Fetch verified active, in-stock alternative products strictly scoped to $businessId.
+     *
+     * @return list<array{id: int, name: string, effective_price: float, available_stock: int}>
+     */
+    private function findActiveAlternatives(int $businessId, int $excludeProductId): array
+    {
+        return Product::where('business_id', $businessId)
+            ->where('is_active', true)
+            ->where('id', '!=', $excludeProductId)
+            ->with('variants')
+            ->get(['id', 'business_id', 'name', 'price', 'offer_price', 'offer_starts_at', 'offer_ends_at', 'stock_qty', 'reserved_qty', 'manage_stock', 'units_per_pack', 'stock_unit_mode'])
+            ->map(function (Product $p): array {
+                $avail = $p->variants->isNotEmpty()
+                    ? (int) $p->variants->sum(fn ($v) => $v->available())
+                    : max(0, $p->availableOrderUnits());
+
+                return [
+                    'product' => $p,
+                    'available' => $avail,
+                ];
+            })
+            ->filter(fn (array $row) => ! (bool) $row['product']->manage_stock || $row['available'] > 0)
+            ->take(3)
+            ->map(fn (array $row) => [
+                'id' => (int) $row['product']->id,
+                'name' => (string) $row['product']->name,
+                'effective_price' => (float) $row['product']->effectivePrice(),
+                'available_stock' => (int) $row['available'],
+            ])
+            ->values()
+            ->all();
     }
 }

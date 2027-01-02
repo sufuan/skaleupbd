@@ -13,7 +13,7 @@ use App\Services\Ai\SchemaGuard;
 class GetShopPolicyTool implements AiTool
 {
     public const VALID_TYPES = [
-        'delivery', 'payment', 'return', 'exchange', 'warranty', 'sizing', 'cod', 'general', 'all',
+        'delivery', 'payment', 'return', 'exchange', 'refund', 'cancellation', 'warranty', 'sizing', 'cod', 'general', 'all',
     ];
 
     public function name(): string

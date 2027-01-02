@@ -44,7 +44,7 @@ class EscalateToHumanTool implements AiTool
             return ['ok' => false, 'error' => 'conversation_not_found'];
         }
 
-        $reason = substr(trim((string) $args['reason_code']), 0, 50);
+        $reason = substr(trim((string) ($args['reason_code'] ?? $args['reason'] ?? 'ai_escalation')), 0, 50) ?: 'ai_escalation';
         $priority = (string) ($args['priority'] ?? 'normal');
         $note = isset($args['summary_note']) ? (string) $args['summary_note'] : null;
 

@@ -264,6 +264,26 @@ class UpdateOrderDetailsTool implements AiTool
                 ];
             }
 
+            // Authoritative DB verification: NEVER claim cancellation succeeded unless DB status is actually Cancelled.
+            $verifiedCancelled = $cancelled->fresh();
+            if (! $verifiedCancelled || (string) $verifiedCancelled->status !== 'Cancelled') {
+                AiLog::error('order_cancellation_post_verify_failed', [
+                    'business_id' => $businessId,
+                    'conversation_id' => $conv->id,
+                    'order_id' => (int) $order->id,
+                    'observed_status' => $verifiedCancelled?->status,
+                ]);
+
+                return [
+                    'status' => 'cancellation_failed',
+                    'cancellation_allowed' => false,
+                    'order_id' => (int) $order->id,
+                    'invoice_no' => (string) $order->invoice_no,
+                    'error' => 'cancellation_not_persisted',
+                    'policy_message_bn' => 'ভাইয়া, এই মুহূর্তে অর্ডারটি ক্যানসেল করা সম্ভব হচ্ছে না।',
+                ];
+            }
+
             unset($state['ai_order_draft'], $state['ai_order_hold']);
             $conv->state_data = $state;
             $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::CANCELLED, true);
@@ -271,8 +291,8 @@ class UpdateOrderDetailsTool implements AiTool
             AiLog::info('order_cancellation_succeeded', [
                 'business_id' => $businessId,
                 'conversation_id' => $conv->id,
-                'order_id' => (int) $cancelled->id,
-                'invoice_no' => (string) $cancelled->invoice_no,
+                'order_id' => (int) $verifiedCancelled->id,
+                'invoice_no' => (string) $verifiedCancelled->invoice_no,
                 'elapsed_minutes' => $elapsedMinutes,
             ]);
 
@@ -280,11 +300,11 @@ class UpdateOrderDetailsTool implements AiTool
                 'status' => 'order_cancelled',
                 'cancellation_allowed' => true,
                 'already_cancelled' => false,
-                'order_id' => (int) $cancelled->id,
-                'invoice_no' => (string) $cancelled->invoice_no,
-                'order_status' => (string) $cancelled->status,
-                'grand_total' => (float) $cancelled->grand_total,
-                'reason' => (string) $cancelled->cancellation_reason,
+                'order_id' => (int) $verifiedCancelled->id,
+                'invoice_no' => (string) $verifiedCancelled->invoice_no,
+                'order_status' => (string) $verifiedCancelled->status,
+                'grand_total' => (float) $verifiedCancelled->grand_total,
+                'reason' => (string) $verifiedCancelled->cancellation_reason,
             ];
         }
 

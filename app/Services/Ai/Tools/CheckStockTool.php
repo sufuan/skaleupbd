@@ -48,6 +48,21 @@ class CheckStockTool implements AiTool
             return ['found' => false, 'product_id' => $productId];
         }
 
+        if (isset($product->is_active) && ! (bool) $product->is_active) {
+            return [
+                'found' => true,
+                'is_active' => false,
+                'product_id' => (int) $product->id,
+                'product_name' => (string) $product->name,
+                'manage_stock' => (bool) $product->manage_stock,
+                'requested_qty' => $requestedQty,
+                'available_total' => 0,
+                'in_stock' => false,
+                'matched_variant' => null,
+                'variants' => [],
+            ];
+        }
+
         $variants = [];
         $matchedVariant = null;
         foreach ($product->variants as $v) {
@@ -73,6 +88,7 @@ class CheckStockTool implements AiTool
 
         return [
             'found' => true,
+            'is_active' => true,
             'product_id' => (int) $product->id,
             'product_name' => (string) $product->name,
             'manage_stock' => (bool) $product->manage_stock,
