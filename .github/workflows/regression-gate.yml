@@ -1,0 +1,34 @@
+name: Unified Brain Regression Gate
+
+on:
+  push:
+    branches: [ui-redesign, main]
+  pull_request:
+    branches: [ui-redesign, main]
+
+jobs:
+  unified-brain-regression:
+    name: Mandatory 12-Area Unified Brain Regression Suite
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, sqlite3, mbstring, xml, curl, zip
+          coverage: none
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Prepare environment
+        run: |
+          cp -n .env.example .env || true
+          php artisan key:generate --force
+
+      - name: Run Permanent Deployment Regression Gate
+        run: bash scripts/deploy_gate.sh

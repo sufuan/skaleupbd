@@ -56,6 +56,9 @@
             "@php artisan config:clear --ansi @no_additional_args",
             "@php artisan test"
         ],
+        "test:regression": [
+            "@php -d memory_limit=512M vendor/bin/phpunit --testdox tests/Feature/UnifiedBrainRegressionSuiteTest.php tests/Feature/MultiSellerAiHardeningTest.php tests/Feature/AiToolLeakGuardTest.php"
+        ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
             "@php artisan package:discover --ansi"

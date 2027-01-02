@@ -297,9 +297,11 @@ class PolicyEngine
         if (in_array('modify_order', $intents, true) && ! $isCartOrNewOrderTurn && ! $hasModifiablePreCourierOrder) {
             return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'modify_order', 'priority' => 'high']);
         }
-        if (in_array('cancel_order', $intents, true) && empty($understanding['customer_changed_mind']) && ! $hasModifiablePreCourierOrder) {
-            return array_merge($base, ['action' => 'hard_handoff', 'reason' => 'cancel_order', 'priority' => 'high']);
-        }
+        // NOTE: Do NOT blindly hard_handoff on `cancel_order`! Route through the Unified AI Brain +
+        // UpdateOrderDetailsTool so the deterministic 30-minute window & courier handover policy can:
+        //   - Cancel directly in backend if within the seller's window & pre-courier,
+        //   - Explain the exact 30-minute / courier return policy if past window or already handed to courier,
+        //   - Or ask for invoice_no / phone if not found or multiple orders exist.
         $hasDefectOrScamCue = (bool) preg_match(
             '/\b(broken|damaged|torn|defective|fake|scam|fraud|cheat|worst|horrible|useless|missing\s+parcel|wrong\s+parcel\s+received)\b|ছেঁড়া|ভাঙা|নষ্ট|প্রতারণা|জাল|বাজে\s*পণ্য|খারাপ\s*পণ্য|ভুল\s*পণ্য\s*পাঠিয়েছেন/iu',
             $rawCustomerText

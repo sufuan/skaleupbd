@@ -4,7 +4,10 @@ namespace App\Services\Ai\Tools;
 
 use App\Models\Conversation;
 use App\Models\Order;
+use App\Services\Ai\AiLog;
 use App\Services\Ai\Contracts\AiTool;
+use App\Services\Ai\MerchantPublicProfileService;
+use App\Services\Ai\SchemaGuard;
 use App\Services\OrderService;
 use App\Services\PhoneNormalizer;
 use App\Services\SettingsService;
@@ -81,34 +84,78 @@ class UpdateOrderDetailsTool implements AiTool
         }
 
         $state = (array) ($conv->state_data ?? []);
-        $verifiedPhone = PhoneNormalizer::normalize((string) ($conv->customer_phone ?? ''));
+        $verifiedPhone = PhoneNormalizer::normalize((string) ($conv->customer_phone ?: ($state['parsed_customer']['phone'] ?? '')));
         $lastOrderId = (int) ($state['ai_last_order']['order_id'] ?? 0);
+        $convCustomerId = SchemaGuard::hasColumn('conversations', 'customer_id') && ! empty($conv->customer_id)
+            ? (int) $conv->customer_id
+            : null;
 
-        $order = $this->findCustomerOrder($businessId, $invoiceNo, $verifiedPhone, $lastOrderId);
+        // If cancelling WITHOUT an explicit invoice_no and the customer has MULTIPLE open active orders,
+        // ask them to pick the exact invoice so we NEVER cancel the wrong order!
+        if ($wantsCancel && $invoiceNo === '' && $verifiedPhone !== '') {
+            $activeMatches = Order::where('business_id', $businessId)
+                ->whereIn('customer_phone', PhoneNormalizer::variants($verifiedPhone))
+                ->whereNotIn('status', ['Cancelled', 'Delivered', 'Returned'])
+                ->latest('id')
+                ->take(5)
+                ->get(['id', 'invoice_no', 'status', 'grand_total', 'created_at']);
+            if ($activeMatches->count() > 1) {
+                return [
+                    'status' => 'multiple_orders_select',
+                    'cancellation_allowed' => false,
+                    'orders' => $activeMatches->map(fn (Order $o) => [
+                        'invoice_no' => (string) $o->invoice_no,
+                        'status' => (string) $o->status,
+                        'grand_total' => (float) $o->grand_total,
+                        'created_at' => $o->created_at?->toDateTimeString(),
+                    ])->values()->all(),
+                    'policy_message_bn' => 'আপনার একাধিক অর্ডার রয়েছে। কোন অর্ডারটি (ইনভয়েস নম্বর) ক্যানসেল করতে চান একটু জানাবেন?',
+                ];
+            }
+        }
 
-        // Pre-courier order cancellation (or unconfirmed draft cancellation)
+        $order = $this->findCustomerOrder($businessId, $invoiceNo, $verifiedPhone, $lastOrderId, $convCustomerId);
+
+        // Pre-courier & 30-minute Seller Policy Order Cancellation Decision Engine
         if ($wantsCancel) {
+            $merchantProfile = app(MerchantPublicProfileService::class)->forBusiness($businessId);
+            $windowMinutes = (int) ($merchantProfile['cancellation_window_minutes'] ?? MerchantPublicProfileService::DEFAULT_CANCELLATION_WINDOW_MINUTES);
+
             if (! $order) {
                 if (! empty($state['ai_order_draft'])) {
                     unset($state['ai_order_draft']);
                     $conv->state_data = $state;
                     $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::CANCELLED, true);
+                    AiLog::info('order_draft_cancelled', [
+                        'business_id' => $businessId,
+                        'conversation_id' => $conv->id,
+                    ]);
 
                     return [
                         'status' => 'draft_cancelled',
+                        'cancellation_allowed' => true,
                         'message' => 'Unconfirmed order draft cancelled cleanly.',
                     ];
                 }
 
+                AiLog::info('order_cancellation_order_not_found', [
+                    'business_id' => $businessId,
+                    'conversation_id' => $conv->id,
+                    'invoice_no' => $invoiceNo !== '' ? $invoiceNo : null,
+                ]);
+
                 return [
                     'status' => 'order_not_found',
+                    'cancellation_allowed' => false,
                     'invoice_no' => $invoiceNo !== '' ? $invoiceNo : null,
+                    'policy_message_bn' => 'দুঃখিত, এই নম্বরে কোনো অ্যাক্টিভ অর্ডার খুঁজে পাওয়া যায়নি। আপনার অর্ডার নম্বর (ইনভয়েস নম্বর) অথবা অর্ডারে দেওয়া মোবাইল নম্বরটি জানাবেন?',
                 ];
             }
 
             if ($order->status === 'Cancelled') {
                 return [
                     'status' => 'order_cancelled',
+                    'cancellation_allowed' => true,
                     'already_cancelled' => true,
                     'order_id' => (int) $order->id,
                     'invoice_no' => (string) $order->invoice_no,
@@ -116,24 +163,104 @@ class UpdateOrderDetailsTool implements AiTool
                 ];
             }
 
-            if (! $this->orders->isModifiableBeforeCourier($order)) {
+            // 1. Courier / Delivery Status Check (NEVER cancel if already handed to courier, delivered, or returned!)
+            $handedToCourier = ! $this->orders->isModifiableBeforeCourier($order)
+                || in_array((string) $order->status, ['Shipped', 'In Transit', 'Out for Delivery', 'Delivered', 'Returned'], true)
+                || ! empty($order->consignment_id)
+                || ! empty($order->tracking_id)
+                || ! empty($order->courier_status)
+                || in_array((string) ($order->booking_status ?? ''), ['booked', 'sending', 'queued'], true)
+                || $order->shipped_at !== null;
+
+            if ($handedToCourier) {
+                AiLog::info('order_cancellation_denied', [
+                    'business_id' => $businessId,
+                    'conversation_id' => $conv->id,
+                    'order_id' => (int) $order->id,
+                    'invoice_no' => (string) $order->invoice_no,
+                    'reason' => 'already_handed_to_courier',
+                    'order_status' => (string) $order->status,
+                ]);
+
                 return [
                     'status' => 'already_shipped',
+                    'cancellation_allowed' => false,
+                    'reason_code' => 'already_handed_to_courier',
                     'order_id' => (int) $order->id,
                     'invoice_no' => (string) $order->invoice_no,
                     'order_status' => (string) $order->status,
-                    'tracking_id' => $order->consignment_id ?: $order->tracking_id,
+                    'courier_status' => $order->courier_status ?: null,
+                    'tracking_id' => $order->tracking_id ?: $order->consignment_id,
+                    'policy_message_bn' => 'ভাইয়া, আপনার অর্ডারটি ইতিমধ্যে কুরিয়ারে হস্তান্তর/প্রসেস হয়ে গেছে, তাই এখন সরাসরি ক্যানসেল করা সম্ভব হচ্ছে না। তবে পার্সেল হাতে পৌঁছালে ডেলিভারি ম্যানকে প্রযোজ্য কুরিয়ার চার্জ দিয়ে পার্সেলটি রিটার্ন করতে পারবেন।',
                 ];
             }
 
+            // 2. Seller-Configurable Cancellation Time Window Check (default: 30 minutes from order creation)
+            $elapsedSeconds = $order->created_at ? max(0, (int) $order->created_at->diffInSeconds(now(), false)) : 999999;
+            $elapsedMinutes = (int) floor($elapsedSeconds / 60);
+            if ($windowMinutes === 0 || $elapsedSeconds > ($windowMinutes * 60)) {
+                AiLog::info('order_cancellation_denied', [
+                    'business_id' => $businessId,
+                    'conversation_id' => $conv->id,
+                    'order_id' => (int) $order->id,
+                    'invoice_no' => (string) $order->invoice_no,
+                    'reason' => 'cancellation_window_expired',
+                    'elapsed_minutes' => $elapsedMinutes,
+                    'window_minutes' => $windowMinutes,
+                ]);
+
+                $winBn = strtr((string) $windowMinutes, ['0' => '০', '1' => '১', '2' => '২', '3' => '৩', '4' => '৪', '5' => '৫', '6' => '৬', '7' => '৭', '8' => '৮', '9' => '৯']);
+                $msgBn = $windowMinutes > 0
+                    ? "ভাইয়া, অর্ডার করার পর সর্বোচ্চ {$winBn} মিনিটের মধ্যে জানালে ক্যানসেল করার সুযোগ থাকে। আপনার অর্ডারের (ইনভয়েস: {$order->invoice_no}) সময়সীমা পার হয়ে যাওয়ায় এখন সরাসরি ক্যানসেল করা সম্ভব হচ্ছে না। তবে পার্সেল হাতে পৌঁছালে ডেলিভারি ম্যানকে প্রযোজ্য কুরিয়ার চার্জ দিয়ে পার্সেলটি রিটার্ন করতে পারবেন।"
+                    : "ভাইয়া, এই শপে অর্ডার কনফার্ম হওয়ার পর সরাসরি ক্যানসেল করা যায় না। তবে পার্সেল হাতে পৌঁছালে ডেলিভারি ম্যানকে প্রযোজ্য কুরিয়ার চার্জ দিয়ে পার্সেলটি রিটার্ন করতে পারবেন।";
+
+                return [
+                    'status' => 'cancellation_window_expired',
+                    'cancellation_allowed' => false,
+                    'reason_code' => 'cancellation_window_expired',
+                    'order_id' => (int) $order->id,
+                    'invoice_no' => (string) $order->invoice_no,
+                    'order_status' => (string) $order->status,
+                    'window_minutes' => $windowMinutes,
+                    'elapsed_minutes' => $elapsedMinutes,
+                    'policy_message_bn' => $msgBn,
+                ];
+            }
+
+            // 3. Eligible! Execute REAL Backend Cancellation Service & verify DB status
             try {
                 $cancelled = $this->orders->cancelOrder($order, null, $cancelReason, 'ai');
             } catch (ValidationException $e) {
+                AiLog::warning('order_cancellation_failed', [
+                    'business_id' => $businessId,
+                    'conversation_id' => $conv->id,
+                    'order_id' => (int) $order->id,
+                    'error' => implode('; ', array_merge(...array_values($e->errors()))),
+                ]);
+
                 return [
-                    'status' => 'already_shipped',
+                    'status' => 'cancellation_failed',
+                    'cancellation_allowed' => false,
                     'order_id' => (int) $order->id,
                     'invoice_no' => (string) $order->invoice_no,
                     'error' => implode('; ', array_merge(...array_values($e->errors()))),
+                    'policy_message_bn' => 'ভাইয়া, এই মুহূর্তে অর্ডারটি ক্যানসেল করা সম্ভব হচ্ছে না।',
+                ];
+            } catch (\Throwable $e) {
+                AiLog::error('order_cancellation_exception', [
+                    'business_id' => $businessId,
+                    'conversation_id' => $conv->id,
+                    'order_id' => (int) $order->id,
+                    'error_class' => get_class($e),
+                ]);
+
+                return [
+                    'status' => 'cancellation_failed',
+                    'cancellation_allowed' => false,
+                    'order_id' => (int) $order->id,
+                    'invoice_no' => (string) $order->invoice_no,
+                    'error' => 'backend_cancellation_failed',
+                    'policy_message_bn' => 'ভাইয়া, এই মুহূর্তে অর্ডারটি ক্যানসেল করা সম্ভব হচ্ছে না।',
                 ];
             }
 
@@ -141,8 +268,17 @@ class UpdateOrderDetailsTool implements AiTool
             $conv->state_data = $state;
             $stateMachine->transition($conv, \App\Services\Ai\ConversationStateMachine::CANCELLED, true);
 
+            AiLog::info('order_cancellation_succeeded', [
+                'business_id' => $businessId,
+                'conversation_id' => $conv->id,
+                'order_id' => (int) $cancelled->id,
+                'invoice_no' => (string) $cancelled->invoice_no,
+                'elapsed_minutes' => $elapsedMinutes,
+            ]);
+
             return [
                 'status' => 'order_cancelled',
+                'cancellation_allowed' => true,
                 'already_cancelled' => false,
                 'order_id' => (int) $cancelled->id,
                 'invoice_no' => (string) $cancelled->invoice_no,
@@ -339,8 +475,10 @@ class UpdateOrderDetailsTool implements AiTool
         ];
     }
 
-    private function findCustomerOrder(int $businessId, string $invoiceNo, string $verifiedPhone, int $lastOrderId): ?Order
+    private function findCustomerOrder(int $businessId, string $invoiceNo, string $verifiedPhone, int $lastOrderId, ?int $customerId = null): ?Order
     {
+        $phoneVariants = $verifiedPhone !== '' ? PhoneNormalizer::variants($verifiedPhone) : [];
+
         if ($invoiceNo !== '') {
             $order = Order::where('business_id', $businessId)
                 ->where(function ($q) use ($invoiceNo) {
@@ -357,7 +495,11 @@ class UpdateOrderDetailsTool implements AiTool
             // Ownership check: if conversation has a verified phone, ensure order matches it or was created in this conversation
             if ($verifiedPhone !== '' && (int) $order->id !== $lastOrderId) {
                 $ordPhone = PhoneNormalizer::normalize((string) ($order->customer_phone ?? ''));
-                if ($ordPhone !== '' && $ordPhone !== $verifiedPhone) {
+                $altPhone = SchemaGuard::hasColumn('orders', 'alt_phone')
+                    ? PhoneNormalizer::normalize((string) ($order->alt_phone ?? ''))
+                    : '';
+                $customerMatches = $customerId !== null && (int) ($order->customer_id ?? 0) === $customerId;
+                if (! $customerMatches && $ordPhone !== '' && $ordPhone !== $verifiedPhone && $altPhone !== $verifiedPhone) {
                     return null;
                 }
             }
@@ -372,9 +514,26 @@ class UpdateOrderDetailsTool implements AiTool
             }
         }
 
-        if ($verifiedPhone !== '') {
+        if ($phoneVariants !== []) {
+            $order = Order::where('business_id', $businessId)
+                ->where(function ($q) use ($phoneVariants) {
+                    $q->whereIn('customer_phone', $phoneVariants);
+                    if (SchemaGuard::hasColumn('orders', 'alt_phone')) {
+                        $q->orWhereIn('alt_phone', $phoneVariants);
+                    }
+                })
+                ->whereNotIn('status', ['Cancelled', 'Returned'])
+                ->with('items')
+                ->latest('id')
+                ->first();
+            if ($order) {
+                return $order;
+            }
+        }
+
+        if ($customerId !== null && $customerId > 0) {
             return Order::where('business_id', $businessId)
-                ->where('customer_phone', $verifiedPhone)
+                ->where('customer_id', $customerId)
                 ->whereNotIn('status', ['Cancelled', 'Returned'])
                 ->with('items')
                 ->latest('id')

@@ -65,15 +65,13 @@ class ContextBuilder
         $tokenBudget = (int) ($extra['token_budget'] ?? config('ai_retrieval.context.token_budget', 6000));
         $minNewest = (int) config('ai_retrieval.context.min_newest_messages_protected', 8);
 
-        // 1. Seller Profile & Tone
-        $shopName = $business?->name ?: $this->settings->shopName($biz);
+        // 1. Seller Public Merchant Profile, Tone & Authoritative Core Policies (protected from trimming)
         $behavior = (array) $this->settings->bizGet($biz, "ai.{$biz}.behavior", 'ai.behavior', []);
-        $sectionSeller = implode("\n", [
-            "Shop Name: {$shopName}",
-            'Tone: '.($sellerSetting->tone ?: 'friendly'),
-            'Honorific Preference: '.($behavior['honorific'] ?? 'auto'),
-            'Supported Languages: '.implode(', ', (array) ($sellerSetting->languages_json ?? ['bn', 'banglish', 'en'])),
-        ]);
+        $sectionSeller = app(\App\Services\Ai\MerchantPublicProfileService::class)->formatPromptSection(
+            $biz,
+            $sellerSetting->tone ?: 'friendly',
+            (string) ($behavior['honorific'] ?? 'auto')
+        );
 
         // 2. Policies, Unified Shop Rules, AI Training, Delivery & Discount Policy (tenant-scoped)
         $policies = SchemaGuard::hasTable('policies')
@@ -210,15 +208,54 @@ class ContextBuilder
                 ];
             }
         }
+        $ruralParser = app(\App\Services\RuralAddressParser::class);
+        $draftName = trim((string) (($state['ai_order_draft']['customer_name'] ?? '') ?: ($parsedCust['name'] ?? '') ?: ($conversation->customer_name ?? '')));
+        if ($ruralParser->isSyntheticName($draftName) || $ruralParser->isLocationToken($draftName)) {
+            $draftName = '';
+        }
+        $draftPhone = trim((string) (($state['ai_order_draft']['customer_phone'] ?? '') ?: ($conversation->customer_phone ?? '') ?: ($parsedCust['phone'] ?? '')));
+        $draftAddrRaw = trim((string) (($state['ai_order_draft']['customer_address'] ?? '') ?: ($conversation->customer_address ?? '') ?: ($parsedCust['full_address'] ?? '')));
+        $addrParsed = $draftAddrRaw !== ''
+            ? $ruralParser->parseAndMerge($draftAddrRaw, $parsedCust, $draftPhone !== '' ? $draftPhone : null, $draftName !== '' ? $draftName : null)
+            : ['village' => $parsedCust['village'] ?? null, 'thana' => $parsedCust['thana'] ?? null, 'district' => $parsedCust['district'] ?? null];
+        $missingAddrParts = $draftAddrRaw === ''
+            ? array_values(array_filter([
+                empty($addrParsed['village']) ? 'village' : null,
+                empty($addrParsed['thana']) ? 'thana' : null,
+                empty($addrParsed['district']) ? 'district' : null,
+            ]))
+            : $ruralParser->missingAddressParts($addrParsed, $draftAddrRaw);
+        $mandatoryChecklist = [
+            'name' => $draftName !== '' ? 'PROVIDED' : 'MISSING',
+            'phone' => $draftPhone !== '' ? 'PROVIDED' : 'MISSING',
+            'village' => ! in_array('village', $missingAddrParts, true) ? 'PROVIDED' : 'MISSING',
+            'thana' => ! in_array('thana', $missingAddrParts, true) ? 'PROVIDED' : 'MISSING',
+            'district' => ! in_array('district', $missingAddrParts, true) ? 'PROVIDED' : 'MISSING',
+        ];
+        $missingMandatoryLabels = [];
+        $labelMap = ['name' => 'নাম', 'phone' => '১১ ডিজিটের মোবাইল নম্বর', 'village' => 'গ্রাম/এলাকা', 'thana' => 'থানা/উপজেলা', 'district' => 'জেলা'];
+        foreach ($mandatoryChecklist as $k => $st) {
+            if ($st === 'MISSING') {
+                $missingMandatoryLabels[] = $labelMap[$k];
+            }
+        }
+
         $draftState = array_filter([
             'commerce_state' => $commerceState,
             'active_product_id' => $conversation->product_id ? (int) $conversation->product_id : null,
             'already_collected_customer_info_do_not_reask' => array_filter([
-                'name' => $parsedCust['name'] ?? null,
-                'phone' => $conversation->customer_phone ?: ($parsedCust['phone'] ?? null),
+                'name' => $draftName !== '' ? $draftName : null,
+                'phone' => $draftPhone !== '' ? $draftPhone : null,
                 'alt_phone' => $parsedCust['alt_phone'] ?? null,
-                'address' => $conversation->customer_address ?: ($parsedCust['full_address'] ?? null),
+                'address' => $draftAddrRaw !== '' ? $draftAddrRaw : null,
+                'village' => $addrParsed['village'] ?? null,
+                'thana' => $addrParsed['thana'] ?? null,
+                'district' => $addrParsed['district'] ?? null,
             ]),
+            'mandatory_order_checklist' => $mandatoryChecklist,
+            'ask_only_missing_together_in_one_message_bn' => $missingMandatoryLabels !== []
+                ? ('অর্ডারটি কনফার্ম করার জন্য অনুগ্রহ করে আপনার '.implode(', ', $missingMandatoryLabels).' একসাথে জানাবেন।')
+                : null,
             'ai_order_draft' => $state['ai_order_draft'] ?? null,
             'active_order' => $activeOrderInfo,
             'collect' => $state['collect'] ?? null,

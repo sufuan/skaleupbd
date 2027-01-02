@@ -107,6 +107,17 @@ class ReplyValidator
             $violations[] = 'contradicts_courier_status';
         }
 
+        // 1f. COD / Advance Payment Policy Grounding: NEVER tell a customer that advance payment is mandatory
+        //     when THIS seller's MerchantPublicProfileService has cod_enabled=true and advance_required=false!
+        if ($this->contradictsNoAdvancePolicy($businessId, $trimmed)) {
+            $violations[] = 'contradicts_cod_no_advance_policy';
+        }
+
+        // 1g. Sensitive Seller Data Leak Protection: NEVER leak bank account/routing numbers, API keys, or secrets!
+        if ($this->containsSensitiveSellerData($trimmed)) {
+            $violations[] = 'sensitive_seller_data_leak';
+        }
+
         // 2. Prompt / internal instruction leak check
         $lower = mb_strtolower($trimmed, 'UTF-8');
         foreach (self::PROMPT_LEAK_MARKERS as $marker) {
@@ -226,6 +237,11 @@ class ReplyValidator
         if ($this->claimsOrderUpdated($trimmed) && ! $this->hasRealOrderUpdatedTrace($toolTraces)) {
             $violations[] = 'fake_order_update';
         }
+        //    b2) NEVER claim an order has been cancelled unless UpdateOrderDetailsTool returned order_cancelled/draft_cancelled
+        //        (or LookupOrderStatusTool confirmed an already Cancelled order)!
+        if ($this->claimsOrderCancelled($trimmed) && ! $this->hasRealOrderCancelledTrace($toolTraces)) {
+            $violations[] = 'fake_order_cancellation';
+        }
         //    c) NEVER volunteer "automated assistant / human representative" when customer did NOT ask if you are a bot!
         $isExplicitBotTurn = in_array('bot_question', (array) ($understanding['intents'] ?? []), true)
             || in_array('bot_question', (array) ($understanding['risk_flags'] ?? []), true)
@@ -272,6 +288,15 @@ class ReplyValidator
         }
         if (in_array('fake_order_update', $violations, true)) {
             $extraCritique .= ' CRITICAL: You claimed an order address/phone/delivery was updated, but UpdateOrderDetailsTool has NOT returned status="order_updated". Call UpdateOrderDetailsTool with invoice_no and the new customer_address / customer_phone / delivery_note FIRST before saying it is updated!';
+        }
+        if (in_array('fake_order_cancellation', $violations, true)) {
+            $extraCritique .= ' CRITICAL: You claimed the order was cancelled, but UpdateOrderDetailsTool has NOT returned status="order_cancelled"! NEVER claim an order is cancelled without backend confirmation. Call UpdateOrderDetailsTool with cancel=true FIRST, and follow its exact status (`order_cancelled`, `cancellation_window_expired`, `already_shipped`, `multiple_orders_select`, or `order_not_found`)!';
+        }
+        if (in_array('contradicts_cod_no_advance_policy', $violations, true)) {
+            $extraCritique .= ' CRITICAL: THIS seller offers full Cash on Delivery (COD) with NO advance payment required! NEVER tell the customer that advance payment is mandatory. State clearly from [SELLER PROFILE & TONE] that no advance payment is needed and they can order via full COD.';
+        }
+        if (in_array('sensitive_seller_data_leak', $violations, true)) {
+            $extraCritique .= ' CRITICAL: SECURITY VIOLATION! NEVER output bank account numbers, routing numbers, API keys, tokens, or internal financial credentials. Share ONLY the allowlisted public shop contact details from [SELLER PROFILE & TONE].';
         }
         if (in_array('unprompted_bot_or_human_offer', $violations, true)) {
             $extraCritique .= ' CRITICAL: Do NOT say you are an automated assistant and do NOT ask if the customer wants a human representative. Answer their question directly and helpfully.';
@@ -569,6 +594,15 @@ class ReplyValidator
         if ($bizWeb !== '') {
             $parts[] = $bizWeb;
         }
+        try {
+            $pub = app(\App\Services\Ai\MerchantPublicProfileService::class)->forBusiness($businessId);
+            foreach (['public_phone', 'public_website', 'public_address', 'public_email', 'shop_name'] as $pk) {
+                if (! empty($pub[$pk])) {
+                    $parts[] = (string) $pub[$pk];
+                }
+            }
+        } catch (\Throwable) {
+        }
 
         return implode(' ', $parts);
     }
@@ -772,6 +806,119 @@ class ReplyValidator
         }
 
         if (preg_match('/(?:ঠিকানা|ফোন|অর্ডার).{0,40}(?:আপডেট\s*(?:করা\s*হয়েছে|হয়েছে|হয়ে\s*গেছে)|পরিবর্তন\s*করা\s*হয়েছে)/iu', $text)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Detect declarative claims that an order has been cancelled.
+     * Excludes policy statements ("৩০ মিনিটের মধ্যে জানালে ক্যানসেল করার সুযোগ থাকে",
+     * "ক্যানসেল করা সম্ভব নয়", "কোন অর্ডারটি ক্যানসেল করতে চান?").
+     */
+    private function claimsOrderCancelled(string $text): bool
+    {
+        $text = ToolLeakGuard::normalizeBengaliUnicode($text);
+
+        // Exclude denials, policy explanations, or clarifying questions
+        $excludePattern = ToolLeakGuard::normalizeBengaliUnicode(
+            '/(?:ক্যানসেল|ক্যান্সেল|বাতিল)\s*(?:করা\s*সম্ভব\s*নয়|করা\s*যাবে\s*না|সম্ভব\s*নয়|হয়নি|করতে\s*চান|করব\??|করার\s*সুযোগ)|cannot\s+(?:be\s+)?cancel(?:led|ed)|can\'?t\s+cancel|unable\s+to\s+cancel|which\s+order\s+.*\bcancel/iu'
+        );
+        if (preg_match($excludePattern, $text)) {
+            return false;
+        }
+
+        $banglaCancel = ToolLeakGuard::normalizeBengaliUnicode(
+            '/অর্ডার(?:টি|টা)?\s*.{0,35}(?:বাতিল|ক্যানসেল|ক্যান্সেল)\s*(?:করা\s*হয়েছে|করা\s*হয়ে\s*গেছে|হয়েছে|হয়ে\s*গেছে|করে\s*দিয়েছি|করে\s*দেওয়া\s*হয়েছে|করে\s*দেয়া\s*হয়েছে)/iu'
+        );
+        if (preg_match($banglaCancel, $text)) {
+            return true;
+        }
+
+        if (preg_match('/\border\b.{0,45}\b(?:has\s+been\s+|is\s+|was\s+)?cancel(?:led|ed)\b|\b(?:cancelled|canceled)\s+(?:your|the)\s+order\b|\border\s*(?:ta|ti)?\s*cancel\s*(?:kora\s*hoyeche|kore\s*diyechi|hoye\s*geche|hoyeche)\b/iu', $text)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /** @param list<array<string, mixed>> $toolTraces */
+    private function hasRealOrderCancelledTrace(array $toolTraces): bool
+    {
+        foreach ($toolTraces as $t) {
+            if (
+                ($t['tool'] ?? '') === 'UpdateOrderDetailsTool'
+                && is_array($t['result'] ?? null)
+                && in_array((string) ($t['result']['status'] ?? ''), ['order_cancelled', 'draft_cancelled'], true)
+            ) {
+                return true;
+            }
+            if (
+                ($t['tool'] ?? '') === 'LookupOrderStatusTool'
+                && is_array($t['result'] ?? null)
+                && ! empty($t['result']['orders'])
+            ) {
+                foreach ((array) $t['result']['orders'] as $ord) {
+                    if (is_array($ord) && strcasecmp((string) ($ord['status'] ?? ''), 'Cancelled') === 0) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Reject fabricated advance-payment requirements when the seller's authoritative
+     * MerchantPublicProfileService says COD is enabled and NO advance payment is required.
+     */
+    private function contradictsNoAdvancePolicy(int $businessId, string $replyText): bool
+    {
+        try {
+            $pub = app(\App\Services\Ai\MerchantPublicProfileService::class)->forBusiness($businessId);
+        } catch (\Throwable) {
+            return false;
+        }
+
+        if (empty($pub['cod_enabled']) || ! empty($pub['advance_required'])) {
+            return false;
+        }
+
+        $norm = ToolLeakGuard::normalizeBengaliUnicode($replyText);
+        // Safe negation ("অগ্রিম টাকা দিতে হবে না", "অগ্রিম লাগবে না", "কোনো অগ্রিম নেই")
+        $negPattern = ToolLeakGuard::normalizeBengaliUnicode(
+            '/(?:কোনো\s*)?(?:অগ্রিম|অ্যাডভান্স|এডভান্স|advance)\s*(?:টাকা|পেমেন্ট|চার্জ|ডেলিভারি\s*চার্জ)?\s*(?:দিতে\s*হবে\s*না|লাগবে\s*না|লাগে\s*না|প্রয়োজন\s*নেই|দরকার\s*নেই|নেই|নাই|দিতে\s*হয়\s*না)/iu'
+        );
+        if (preg_match($negPattern, $norm)) {
+            return false;
+        }
+
+        // Affirmative claim requiring advance payment
+        $reqPattern = ToolLeakGuard::normalizeBengaliUnicode(
+            '/(?:অগ্রিম|অ্যাডভান্স|এডভান্স|advance)\s*(?:টাকা|পেমেন্ট|ডেলিভারি\s*চার্জ|চার্জ)?\s*(?:দিতে\s*হবে|লাগবে|বাধ্যতামূলক|পাঠাতে\s*হবে|প্রযোজ্য|করে\s*অর্ডার\s*কনফার্ম)|(?:ক্যাশ\s*অন\s*ডেলিভারি|cod)\s*(?:নেই|নাই|চালু\s*নেই|হবে\s*না)/iu'
+        );
+
+        return (bool) preg_match($reqPattern, $norm);
+    }
+
+    /**
+     * Block accidental exposure of private seller financial or system credentials
+     * (bank account / routing numbers, API keys, bearer tokens, private secrets).
+     */
+    private function containsSensitiveSellerData(string $replyText): bool
+    {
+        $norm = ToolLeakGuard::normalizeBengaliUnicode($replyText);
+
+        // API keys / tokens / secrets
+        if (preg_match('/\b(?:AIza[0-9A-Za-z\-_]{20,}|sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|EAA[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9\-_.]{16,})\b/', $norm)) {
+            return true;
+        }
+
+        // Bank account / routing number disclosure (10-18 digit sequence next to bank/account/routing keywords)
+        $digitsNorm = $this->guard->normalizeDigits($norm);
+        if (preg_match('/(?:ব্যাংক\s*অ্যাকাউন্ট|ব্যাংক\s*একাউন্ট|অ্যাকাউন্ট\s*নম্বর|রাউটিং\s*নম্বর|\bbank\s*account\b|\baccount\s*(?:no|number)\b|\brouting\s*(?:no|number)\b|\biban\b|\bswift\b).{0,35}\b\d{9,18}\b/iu', $digitsNorm)) {
             return true;
         }
 

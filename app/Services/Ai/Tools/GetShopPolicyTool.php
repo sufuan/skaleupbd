@@ -70,6 +70,7 @@ class GetShopPolicyTool implements AiTool
             ])->all();
 
         $training = app(\App\Services\Ai\Pipeline\BrainRuleEngine::class)->loadTrainingProfile($businessId);
+        $publicProfile = app(\App\Services\Ai\MerchantPublicProfileService::class)->forBusiness($businessId);
 
         return [
             'business_id' => $businessId,
@@ -77,18 +78,25 @@ class GetShopPolicyTool implements AiTool
             'policies' => $policies,
             'knowledge_entries' => $knowledge,
             'shop_rules' => $training['shop_rules'],
+            'merchant_public_profile' => $publicProfile,
             'training_profile' => [
-                'cod_enabled' => $training['cod_enabled'],
-                'advance_amount' => $training['advance_amount'],
-                'bkash_number' => $training['bkash_number'],
+                'cod_enabled' => $publicProfile['cod_enabled'],
+                'advance_required' => $publicProfile['advance_required'],
+                'advance_amount' => $publicProfile['advance_amount'],
+                'payment_policy_bn' => $publicProfile['payment_policy_bn'],
                 'delivery_inside' => $training['delivery_inside'],
                 'delivery_outside' => $training['delivery_outside'],
                 'delivery_time_inside' => $training['delivery_time_inside'],
                 'delivery_time_outside' => $training['delivery_time_outside'],
-                'exchange_rule' => $training['exchange_rule'],
-                'return_rule' => $training['return_rule'],
-                'shop_address' => $training['shop_address'],
-                'opening_hours' => $training['opening_hours'],
+                'exchange_rule' => $publicProfile['exchange_policy_bn'],
+                'return_rule' => $publicProfile['return_policy_bn'],
+                'refund_rule' => $publicProfile['refund_policy_bn'],
+                'cancellation_window_minutes' => $publicProfile['cancellation_window_minutes'],
+                'cancellation_policy_bn' => $publicProfile['cancellation_policy_bn'],
+                'shop_name' => $publicProfile['shop_name'],
+                'public_phone' => $publicProfile['public_phone'],
+                'shop_address' => $publicProfile['public_address'],
+                'opening_hours' => $publicProfile['opening_hours'],
             ],
             'discount_policy' => $training['discount_policy'],
         ];

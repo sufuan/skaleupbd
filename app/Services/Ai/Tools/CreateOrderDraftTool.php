@@ -407,7 +407,30 @@ class CreateOrderDraftTool implements AiTool
             }
         }
 
-        // Step 4: Check required customer fields
+        // Step 4: Check required customer fields (Mandatory 5-field Checklist: Name, Phone, Village/Area, Thana/Upazila, District)
+        $parsedAddr = $address !== ''
+            ? $ruralParser->parseAndMerge($address, $parsedCust, $phone !== '' ? $phone : null, $name !== '' ? $name : null)
+            : ['village' => $parsedCust['village'] ?? null, 'thana' => $parsedCust['thana'] ?? null, 'district' => $parsedCust['district'] ?? null, 'urban_complete' => false, 'ambiguous' => false];
+        if ($address === '' && (! empty($parsedAddr['village']) || ! empty($parsedAddr['thana']) || ! empty($parsedAddr['district']))) {
+            $formattedFromParsed = trim($ruralParser->formatAddress($parsedAddr));
+            if ($formattedFromParsed !== '') {
+                $address = $formattedFromParsed;
+            }
+        }
+        $missingAddrParts = $address === ''
+            ? ['village', 'thana', 'district']
+            : $ruralParser->missingAddressParts($parsedAddr, $address);
+        // Recognized Dhaka/city urban zone + district with a zone/road/sector number (e.g. "মিরপুর ১০, ঢাকা", "Mirpur 10, Dhaka")
+        // already specifies area + thana + district and must not block urban checkout on rural "village".
+        if (
+            $missingAddrParts === ['village']
+            && ! empty($parsedAddr['thana'])
+            && ! empty($parsedAddr['district'])
+            && preg_match('/[\d০-৯]/u', $address)
+        ) {
+            $missingAddrParts = [];
+        }
+
         $missing = [];
         if ($name === '') {
             $missing[] = 'name';
@@ -417,7 +440,35 @@ class CreateOrderDraftTool implements AiTool
         }
         if ($address === '') {
             $missing[] = 'address';
+        } elseif ($missingAddrParts !== []) {
+            foreach ($missingAddrParts as $partKey) {
+                $missing[] = $partKey;
+            }
         }
+
+        $checklist = [
+            'name' => $name !== '' ? 'PROVIDED' : 'MISSING',
+            'phone' => $phone !== '' ? 'PROVIDED' : 'MISSING',
+            'village' => ! in_array('village', $missingAddrParts, true) ? 'PROVIDED' : 'MISSING',
+            'thana' => ! in_array('thana', $missingAddrParts, true) ? 'PROVIDED' : 'MISSING',
+            'district' => ! in_array('district', $missingAddrParts, true) ? 'PROVIDED' : 'MISSING',
+        ];
+        $fieldLabelsBn = [
+            'name' => 'নাম',
+            'phone' => '১১ ডিজিটের মোবাইল নম্বর',
+            'village' => 'গ্রাম/এলাকা',
+            'thana' => 'থানা/উপজেলা',
+            'district' => 'জেলা',
+        ];
+        $missingLabelsBn = [];
+        foreach ($checklist as $ck => $cv) {
+            if ($cv === 'MISSING') {
+                $missingLabelsBn[] = $fieldLabelsBn[$ck];
+            }
+        }
+        $askAllMissingBn = $missingLabelsBn !== []
+            ? ('অর্ডারটি কনফার্ম করতে অনুগ্রহ করে আপনার '.implode(', ', $missingLabelsBn).' একসাথে জানাবেন।')
+            : null;
 
         $draftSaved = $this->saveDraft($conv, $state, $draft, $normalizedCart, $name, $phone, $address, $paymentMethod, $separateNewOrder);
 
@@ -466,6 +517,10 @@ class CreateOrderDraftTool implements AiTool
             return [
                 'status' => 'collect_more',
                 'missing_fields' => $missing,
+                'missing_address_parts' => $missingAddrParts,
+                'mandatory_checklist' => $checklist,
+                'missing_labels_bn' => $missingLabelsBn,
+                'ask_all_missing_bn' => $askAllMissingBn,
                 'next_field' => $missing[0],
                 'invalid_phone_provided' => $invalidPhoneProvided,
                 'phone_error' => $invalidPhoneProvided !== null
