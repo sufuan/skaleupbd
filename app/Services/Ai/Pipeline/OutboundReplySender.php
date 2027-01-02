@@ -55,6 +55,15 @@ class OutboundReplySender
         array $meta = [],
     ): array {
         $biz = (int) $conversation->business_id;
+        if ($biz <= 0) {
+            return [
+                'final_action' => 'ignored',
+                'sent' => false,
+                'message_id' => null,
+                'error' => 'invalid_business_id',
+                'window_blocked' => false,
+            ];
+        }
         $trimmed = trim($text);
         if ($trimmed === '') {
             return [
@@ -113,7 +122,7 @@ class OutboundReplySender
         // 0. Fresh DB guard right before send/draft (protects against queued jobs
         // running after staff clicked "Take over chat", blocked the customer, or
         // switched AI mode to Off / Draft).
-        $freshConv = Conversation::find($conversation->id);
+        $freshConv = Conversation::where('business_id', $biz)->find($conversation->id);
         if ($freshConv) {
             if ($freshConv->ai_paused) {
                 return [

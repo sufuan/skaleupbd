@@ -34,7 +34,8 @@ class UnderstandingService
         'order_status', 'modify_order', 'cancel_order', 'return_refund',
         'complaint', 'bargain', 'authenticity', 'collect_info', 'talk_human',
         'greeting', 'thanks', 'off_topic', 'spam_abuse', 'bot_question',
-        'competitor', 'acknowledgement', 'other',
+        'competitor', 'acknowledgement', 'browse', 'product_recommendation',
+        'alternative', 'objection', 'other',
     ];
 
     public const VALID_RISK_FLAGS = [

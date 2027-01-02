@@ -160,7 +160,7 @@ class AiPipelineOrchestrator
     {
         $startedAt = microtime(true);
         $conv = Conversation::find($conversationId);
-        if (! $conv) {
+        if (! $conv || (int) $conv->business_id <= 0) {
             return null;
         }
 
@@ -418,6 +418,16 @@ class AiPipelineOrchestrator
             return $staleRun;
         }
 
+        // 6b. Update structured tenant-isolated sales memory (preferences, budget, color, size, objections, rejected products, sales stage)
+        $salesMemory = $stateMachine->updateSalesMemory(
+            $conv,
+            is_array($understandingData) ? $understandingData : [],
+            $effectiveRaw,
+            [],
+            $productResolution['resolved_product_id'] !== null ? (int) $productResolution['resolved_product_id'] : null,
+            true
+        );
+
         // 7. Centralized Brain Rules Engine + Saved Q&A Evaluation (Step 4)
         $brainRules = $this->brainRuleEngine ?? app(BrainRuleEngine::class);
         $resolvedProdModel = $productResolution['resolved_product_id'] !== null
@@ -554,6 +564,15 @@ class AiPipelineOrchestrator
             if ($isAiFirst && $productResolution['resolved_product_id'] === null) {
                 $this->syncDiscoveredProductFocus($conv, $toolTraces);
             }
+            // Persist any newly shown/recommended product IDs & final sales stage from live tools
+            $stateMachine->updateSalesMemory(
+                $conv,
+                is_array($understandingData) ? $understandingData : [],
+                $effectiveRaw,
+                $toolTraces,
+                $productResolution['resolved_product_id'] !== null ? (int) $productResolution['resolved_product_id'] : null,
+                true
+            );
 
             // Inspect tool traces for order creation or zero-points hold!
             [$createdOrderId, $zeroPointsHeld] = $this->inspectOrderToolTraces($toolTraces);
@@ -1333,11 +1352,40 @@ class AiPipelineOrchestrator
                     'invoice_no' => $recentConfirmedInvoice,
                 ]);
             } else {
-                $traces[] = $this->tools->execute('CheckStockTool', $biz, [
+                $stockTrace = $this->tools->execute('CheckStockTool', $biz, [
                     'product_id' => $primaryProductId,
                     'variant' => trim(implode(' ', array_filter([$entities['size'] ?? null, $entities['color'] ?? null]))),
                     'quantity' => max(1, (int) ceil($qtyForPricing)),
                 ]);
+                $traces[] = $stockTrace;
+
+                // Phase 4 Sales Agent: When the focused product is out of stock, automatically supply
+                // verified in-stock alternatives from THIS seller's catalog so the AI never invents items!
+                $stockRes = is_array($stockTrace['result'] ?? null) ? $stockTrace['result'] : [];
+                $isOos = array_key_exists('in_stock', $stockRes)
+                    ? ! (bool) $stockRes['in_stock']
+                    : (isset($stockRes['available_stock']) && (int) $stockRes['available_stock'] <= 0);
+                if ($isOos) {
+                    $oosMem = app(\App\Services\Ai\ConversationStateMachine::class)->getSalesMemory($conv);
+                    $oosExclude = array_values(array_unique(array_merge([$primaryProductId], $oosMem['rejected_product_ids'])));
+                    $oosQuery = trim(implode(' ', array_filter([$oosMem['color'], $oosMem['product_preference']])));
+                    $altSearch = $this->tools->execute('SearchProductsTool', $biz, array_filter([
+                        'query' => $oosQuery,
+                        'max_price' => $oosMem['budget'],
+                        'in_stock_only' => true,
+                        'exclude_product_ids' => $oosExclude,
+                        'limit' => 4,
+                    ], fn ($v) => $v !== null));
+                    if (($altSearch['result']['count'] ?? 0) === 0 && ($oosQuery !== '' || $oosMem['budget'] !== null)) {
+                        $altSearch = $this->tools->execute('SearchProductsTool', $biz, [
+                            'query' => '',
+                            'in_stock_only' => true,
+                            'exclude_product_ids' => $oosExclude,
+                            'limit' => 4,
+                        ]);
+                    }
+                    $traces[] = $altSearch;
+                }
             }
         }
 
@@ -1353,28 +1401,84 @@ class AiPipelineOrchestrator
             }
         }
 
-        $isBargain = in_array('bargain', $intents, true);
-        $parsedEntityBudget = $this->parseNumericAmount($entities['budget'] ?? null);
-        $budgetNum = $parsedEntityBudget ?? $this->extractDeterministicBudget($turnText);
-        $isGiftOrBrowse = $turnText !== '' && (bool) preg_match('/\b(gift|budget|suggest|recommend|ki\s+ache|ki\s+ase|dekhan)\b|গিফট|উপহার|বাজেট|কী\s*আছে|কি\s*আছে|দেখান/iu', $turnText);
+        // Also pre-fetch live details for compared products when customer asks to compare 2+ products of THIS seller
+        $isCompareTurn = $turnText !== '' && (bool) preg_match('/কোনটা\s*(?:ভালো|ভাল|বেটার|বেস্ট|সুন্দর)|দু(?:ই|টো|টি)?টার\s*মধ্যে|তুলনা|\bcompare\b|\bwhich\s+(?:one|is\s+better)\b|\bvs\b/iu', mb_strtolower($turnText, 'UTF-8'));
+        if ($isCompareTurn) {
+            $cmpIds = app(\App\Services\Ai\ConversationStateMachine::class)->getSalesMemory($conv)['compared_product_ids'];
+            foreach (array_slice($cmpIds, -3) as $cmpPid) {
+                if ($cmpPid > 0 && ! in_array($cmpPid, $fetchedProductIds, true)) {
+                    $traces[] = $this->tools->execute('GetProductDetailsTool', $biz, ['product_id' => $cmpPid]);
+                    $fetchedProductIds[] = $cmpPid;
+                }
+            }
+        }
 
-        if (! $isBargain && $primaryProductId === null && $budgetNum !== null) {
-            $traces[] = $this->tools->execute('SearchProductsTool', $biz, [
-                'query' => '',
-                'max_price' => $budgetNum,
+        $isBargain = in_array('bargain', $intents, true);
+        $salesMem = app(\App\Services\Ai\ConversationStateMachine::class)->getSalesMemory($conv);
+        $turnObjections = app(\App\Services\Ai\ConversationStateMachine::class)->detectObjections($turnText, $intents);
+        $parsedEntityBudget = $this->parseNumericAmount($entities['budget'] ?? null);
+        $budgetNum = $parsedEntityBudget ?? $this->extractDeterministicBudget($turnText) ?? $salesMem['budget'];
+        $isGiftOrBrowse = $turnText !== '' && (bool) preg_match('/\b(gift|budget|suggest|recommend|ki\s+ache|ki\s+ase|dekhan|collection|design)\b|গিফট|উপহার|বাজেট|কী\s*আছে|কি\s*আছে|দেখান|কালেকশন|অন্য\s*ডিজাইন|অন্য\s*কালার/iu', $turnText);
+        $isGreetingTurn = in_array('greeting', $intents, true);
+        $wantsAlternativeOrObjection = array_intersect($intents, ['alternative', 'objection', 'product_recommendation', 'browse']) !== []
+            || array_intersect($turnObjections, ['price_high', 'budget_limit', 'design_dislike', 'color_dislike']) !== [];
+
+        $prefQuery = trim(implode(' ', array_filter([
+            $entities['color'] ?? $salesMem['color'] ?? null,
+            $salesMem['product_preference'] ?? null,
+        ])));
+        $excludeForAlt = array_values(array_unique(array_merge(
+            $salesMem['rejected_product_ids'],
+            in_array('design_dislike', $turnObjections, true) || in_array('color_dislike', $turnObjections, true)
+                ? array_filter([$primaryProductId, $conv->product_id ? (int) $conv->product_id : null])
+                : []
+        )));
+
+        if ($wantsAlternativeOrObjection && ! $isBargain) {
+            // Proactive catalog search using remembered preferences (color/category/budget) while excluding rejected items!
+            $altMaxPrice = $budgetNum;
+            if ($altMaxPrice === null && in_array('price_high', $turnObjections, true) && $primaryProductId !== null) {
+                $curProd = \App\Models\Product::where('business_id', $biz)->find($primaryProductId);
+                if ($curProd && (float) $curProd->effectivePrice() > 1) {
+                    $altMaxPrice = (float) $curProd->effectivePrice() - 1;
+                }
+            }
+            $altTrace = $this->tools->execute('SearchProductsTool', $biz, array_filter([
+                'query' => $prefQuery,
+                'max_price' => $altMaxPrice,
+                'in_stock_only' => true,
+                'exclude_product_ids' => $excludeForAlt !== [] ? $excludeForAlt : null,
                 'limit' => 5,
-            ]);
-        } elseif (! $isBargain && $primaryProductId === null && $candidateIds === [] && ($isGiftOrBrowse || $needsProduct || array_intersect($intents, ['browse', 'gift', 'product_recommendation', 'general_question', 'photo', 'other']) !== [])) {
-            // Seller Isolation Grounding: ALWAYS supply THIS seller's real active catalog when
-            // customer asks for an unmatched product (e.g. "শাড়ি আছে?") so the LLM only mentions
-            // products THIS seller actually sells and never hallucinates another seller's items!
+            ], fn ($v) => $v !== null));
+            // Fallback to broader in-stock search for THIS seller if strict preference filter yielded 0 items
+            if (($altTrace['result']['count'] ?? 0) === 0 && ($prefQuery !== '' || $altMaxPrice !== null)) {
+                $altTrace = $this->tools->execute('SearchProductsTool', $biz, array_filter([
+                    'query' => '',
+                    'in_stock_only' => true,
+                    'exclude_product_ids' => $excludeForAlt !== [] ? $excludeForAlt : null,
+                    'limit' => 5,
+                ], fn ($v) => $v !== null));
+            }
+            $traces[] = $altTrace;
+        } elseif (! $isBargain && $primaryProductId === null && $budgetNum !== null) {
+            $traces[] = $this->tools->execute('SearchProductsTool', $biz, array_filter([
+                'query' => $prefQuery,
+                'max_price' => $budgetNum,
+                'in_stock_only' => true,
+                'exclude_product_ids' => $excludeForAlt !== [] ? $excludeForAlt : null,
+                'limit' => 5,
+            ], fn ($v) => $v !== null));
+        } elseif (! $isBargain && $primaryProductId === null && $candidateIds === [] && ($isGreetingTurn || $isGiftOrBrowse || $needsProduct || array_intersect($intents, ['browse', 'gift', 'product_recommendation', 'general_question', 'photo', 'other']) !== [])) {
+            // Seller Isolation Grounding + Proactive Greeting: ALWAYS supply THIS seller's real active in-stock catalog
+            // so proactive greetings & browsing replies ONLY mention products THIS seller actually sells!
             $traces[] = $this->tools->execute('SearchProductsTool', $biz, [
                 'query' => '',
+                'in_stock_only' => true,
                 'limit' => 5,
             ]);
         }
 
-        if ($openDraft !== null || array_intersect($intents, ['delivery', 'place_order', 'payment']) !== []) {
+        if ($openDraft !== null || in_array('delivery_charge', $turnObjections, true) || array_intersect($intents, ['delivery', 'place_order', 'payment']) !== []) {
             $traces[] = $this->tools->execute('GetDeliveryInfoTool', $biz, [
                 'area' => (string) ($entities['area'] ?? $entities['address'] ?? $openDraft['customer_address'] ?? $conv->customer_address ?? ''),
             ]);
@@ -1681,14 +1785,19 @@ class AiPipelineOrchestrator
         $extractedName = $parser->extractRealName($rawText);
         $addr = $parser->parseAndMerge($rawText, $existingAddrParts, $phones['phone'], $extractedName);
 
-        // 1. Name: preserve previously captured real name; NEVER overwrite with synthetic or location name.
+        // 1. Name: preserve previously captured real name; allow explicit customer correction ("নাম: ..."),
+        //    NEVER overwrite with synthetic or location token.
         $currentName = trim((string) ($conv->customer_name ?? ''));
         $currentIsValid = $currentName !== '' && ! $parser->isSyntheticName($currentName) && ! $parser->isLocationToken($currentName);
+        $hasExplicitNameCue = (bool) preg_match('/(?:আমার\s*)?নাম\s*[:\-–]?|\b(?:my\s+)?name\s*(?:is|:)/iu', $rawText);
         if ($extractedName !== null && ! $parser->isSyntheticName($extractedName) && ! $parser->isLocationToken($extractedName)) {
-            if (! $currentIsValid || empty($existingParsed['name'])) {
+            if (! $currentIsValid || empty($existingParsed['name']) || ($hasExplicitNameCue && $extractedName !== $currentName)) {
                 $conv->customer_name = $extractedName;
                 $existingParsed['name'] = $extractedName;
                 $state['real_customer_name'] = $extractedName;
+                if (is_array($state['ai_order_draft'] ?? null)) {
+                    $state['ai_order_draft']['customer_name'] = $extractedName;
+                }
                 $dirty = true;
             }
         } elseif ($currentIsValid && empty($existingParsed['name'])) {
@@ -1698,17 +1807,23 @@ class AiPipelineOrchestrator
         }
 
         // 2. Primary & Alternative Phone: if customer supplies a new valid 11-digit phone number,
-        //    update primary phone and retain previous number in alt_phone!
+        //    update primary phone, retain previous number in alt_phone, and sync any open draft!
         $currentPhone = trim((string) ($conv->customer_phone ?? ''));
         if ($phones['phone'] !== null) {
             if ($currentPhone === '') {
                 $conv->customer_phone = $phones['phone'];
                 $existingParsed['phone'] = $phones['phone'];
+                if (is_array($state['ai_order_draft'] ?? null)) {
+                    $state['ai_order_draft']['customer_phone'] = $phones['phone'];
+                }
                 $dirty = true;
             } elseif ($currentPhone !== $phones['phone']) {
                 $existingParsed['alt_phone'] = $currentPhone;
                 $conv->customer_phone = $phones['phone'];
                 $existingParsed['phone'] = $phones['phone'];
+                if (is_array($state['ai_order_draft'] ?? null)) {
+                    $state['ai_order_draft']['customer_phone'] = $phones['phone'];
+                }
                 $dirty = true;
             }
         }
@@ -1717,7 +1832,8 @@ class AiPipelineOrchestrator
             $dirty = true;
         }
 
-        // 3. Structured Address Parts (village, post_office, union, thana, district) — non-destructive merge!
+        // 3. Structured Address Parts (village, post_office, union, thana, district) — non-destructive merge
+        //    with full customer-correction support (a newer shorter address MUST overwrite a longer stale one!).
         if ($addr['changed']) {
             foreach (['village', 'post_office', 'union', 'thana', 'district'] as $partKey) {
                 if (! empty($addr[$partKey])) {
@@ -1727,10 +1843,9 @@ class AiPipelineOrchestrator
             $formatted = $parser->formatAddress($existingParsed);
             if ($formatted !== '') {
                 $existingParsed['full_address'] = $formatted;
-                // Only write conversation.customer_address if empty or the new formatted address is more complete
-                $curAddr = trim((string) ($conv->customer_address ?? ''));
-                if ($curAddr === '' || mb_strlen($formatted, 'UTF-8') >= mb_strlen($curAddr, 'UTF-8')) {
-                    $conv->customer_address = $formatted;
+                $conv->customer_address = $formatted;
+                if (is_array($state['ai_order_draft'] ?? null)) {
+                    $state['ai_order_draft']['customer_address'] = $formatted;
                 }
             }
             $dirty = true;
@@ -1740,6 +1855,30 @@ class AiPipelineOrchestrator
             $state['parsed_customer'] = $existingParsed;
             $conv->state_data = $state;
             $conv->save();
+
+            // Keep seller-owned linked Customer record in sync when customer explicitly updates contact details
+            if (SchemaGuard::hasColumn('conversations', 'customer_id') && $conv->customer_id) {
+                $ownedCustomer = \App\Models\Customer::where('business_id', (int) $conv->business_id)
+                    ->find((int) $conv->customer_id);
+                if ($ownedCustomer) {
+                    $cDirty = false;
+                    if ($phones['phone'] !== null && $ownedCustomer->phone !== $phones['phone']) {
+                        $ownedCustomer->phone = $phones['phone'];
+                        $cDirty = true;
+                    }
+                    if ($addr['changed'] && ! empty($existingParsed['full_address']) && $ownedCustomer->address !== $existingParsed['full_address']) {
+                        $ownedCustomer->address = $existingParsed['full_address'];
+                        $cDirty = true;
+                    }
+                    if ($hasExplicitNameCue && $extractedName !== null && ! $parser->isSyntheticName($extractedName) && ! $parser->isLocationToken($extractedName) && $ownedCustomer->name !== $extractedName) {
+                        $ownedCustomer->name = $extractedName;
+                        $cDirty = true;
+                    }
+                    if ($cDirty) {
+                        $ownedCustomer->save();
+                    }
+                }
+            }
         }
 
         return [

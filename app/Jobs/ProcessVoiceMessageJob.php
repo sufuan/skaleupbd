@@ -44,7 +44,7 @@ class ProcessVoiceMessageJob implements ShouldQueue
             return;
         }
         $conv = $msg->conversation;
-        if (! $conv) {
+        if (! $conv || (int) $conv->business_id <= 0 || (int) $conv->business_id !== (int) $msg->business_id) {
             return;
         }
 
@@ -59,7 +59,8 @@ class ProcessVoiceMessageJob implements ShouldQueue
         $normalizer->prepareVoiceMessageOnly($msg, $conv);
 
         // Respect human takeover & avoid duplicate replies.
-        $alreadyAnswered = ChatMessage::where('conversation_id', $conv->id)
+        $alreadyAnswered = ChatMessage::where('business_id', (int) $conv->business_id)
+            ->where('conversation_id', $conv->id)
             ->where('direction', 'out')
             ->where('sender', 'ai')
             ->where('id', '>', $msg->id)

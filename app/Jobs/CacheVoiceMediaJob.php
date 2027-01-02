@@ -36,6 +36,11 @@ class CacheVoiceMediaJob implements ShouldQueue
             return;
         }
 
-        $voiceMedia->recoverAndStoreAudio($msg, $msg->conversation, true);
+        $conv = $msg->conversation;
+        if (! $conv || (int) $conv->business_id <= 0 || (int) $conv->business_id !== (int) $msg->business_id) {
+            return;
+        }
+
+        $voiceMedia->recoverAndStoreAudio($msg, $conv, true);
     }
 }

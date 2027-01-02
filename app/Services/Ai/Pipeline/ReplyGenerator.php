@@ -534,7 +534,7 @@ class ReplyGenerator
     private function selectTaskSlot(array $understanding): string
     {
         $intents = (array) ($understanding['intents'] ?? []);
-        $complex = ['bargain', 'place_order', 'modify_order', 'cancel_order', 'competitor', 'bot_question'];
+        $complex = ['bargain', 'place_order', 'modify_order', 'cancel_order', 'competitor', 'bot_question', 'objection', 'alternative'];
         if (count($intents) >= 2 || array_intersect($intents, $complex) !== []) {
             return 'heavy';
         }
@@ -614,11 +614,43 @@ class ReplyGenerator
             ? "\n\n[VALIDATOR CRITIQUE — FIX EVERY ISSUE BELOW]\n{$critique}"
             : '';
 
+        // Phase 4 Sales Agent contextual hint (greeting discovery / remembered preferences / objections)
+        $salesHints = [];
+        $uIntents = (array) ($understanding['intents'] ?? []);
+        $salesMem = app(\App\Services\Ai\ConversationStateMachine::class)->getSalesMemory($conversation);
+        if (in_array('greeting', $uIntents, true) && count($uIntents) <= 2 && empty($understanding['resolved_product_id'])) {
+            $salesHints[] = 'PROACTIVE GREETING: Do NOT just say "কীভাবে সাহায্য করতে পারি?". Greet warmly in natural Bengali, briefly reference THIS seller\'s verified collection from [LIVE TOOL OUTPUTS], and ask ONE friendly discovery question (e.g. for themselves or a gift, or preferred style/color/budget).';
+        }
+        $knownPrefs = array_filter([
+            $salesMem['product_preference'] ? 'category/product='.$salesMem['product_preference'] : null,
+            $salesMem['design_style'] ? 'style='.$salesMem['design_style'] : null,
+            $salesMem['color'] ? 'color='.$salesMem['color'] : null,
+            $salesMem['size'] ? 'size='.$salesMem['size'] : null,
+            $salesMem['budget'] ? 'budget='.$salesMem['budget'].' BDT' : null,
+            $salesMem['intended_use'] ? 'use='.$salesMem['intended_use'] : null,
+        ]);
+        if ($knownPrefs !== []) {
+            $salesHints[] = 'REMEMBERED CUSTOMER PREFERENCES (DO NOT RE-ASK): '.implode(', ', $knownPrefs).'. Stage: '.$salesMem['sales_stage'].'.';
+        }
+        if (count($salesMem['compared_product_ids']) >= 2) {
+            $salesHints[] = 'PRODUCTS BEING COMPARED (use ONLY live tool prices/stock, NEVER stale memory): '.implode(', ', $salesMem['compared_product_ids']).'.';
+        }
+        if ($salesMem['rejected_product_ids'] !== []) {
+            $salesHints[] = 'REJECTED PRODUCT IDS (DO NOT RE-SUGGEST): '.implode(', ', $salesMem['rejected_product_ids']).'.';
+        }
+        if ($salesMem['objections'] !== []) {
+            $salesHints[] = 'CUSTOMER OBJECTIONS TO ADDRESS TRUTHFULLY (ZERO fake urgency/scarcity/reviews/discounts): '.implode(', ', $salesMem['objections']).'.';
+        }
+        $salesBlock = $salesHints !== []
+            ? "\n\n[SALES AGENT GUIDANCE]\n".implode("\n", $salesHints)
+            : '';
+
         return $contextPrompt
             ."\n\n[UNDERSTANDING OUTPUT]\n"
             .json_encode($understanding, JSON_UNESCAPED_UNICODE)
             ."\n\n[RETRIEVED KNOWLEDGE & POLICIES]\n{$kbBlock}"
             .$brainRuleBlock
+            .$salesBlock
             ."\n\n[LIVE TOOL OUTPUTS]\n{$toolBlock}"
             ."\n\n[WHITELISTED TOOLS AVAILABLE]\n"
             .implode(', ', $this->tools->whitelistedNames())

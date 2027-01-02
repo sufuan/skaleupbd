@@ -312,6 +312,21 @@ class BrainRuleEngine
                 if (str_contains($rNameLower, 'wrong product') && preg_match('/অন্য\s*জিনিস\s*(?:আছে|দেখান|দেখব|কি|নাকি)/iu', $rawL)) {
                     continue;
                 }
+                // Phase 4 Sales Agent: Browsing design/color/size dislikes ("ডিজাইন পছন্দ হয়নি", "কালার পছন্দ হয়নি",
+                // "pochondo hoyni, onno design dekhan") WITHOUT post-order return/exchange context are sales objections
+                // to handle with catalog alternatives — NOT post-delivery return/exchange handoffs!
+                if (
+                    ! $isCustom
+                    && (str_contains($rNameLower, 'return') || str_contains($rNameLower, 'exchange'))
+                    && in_array(mb_strtolower($matchedKw, 'UTF-8'), ['পছন্দ হয়নি', 'পছন্দ হয়নি', 'pochondo hoyni', 'সাইজ হয়নি', 'সাইজ হয়নি', 'size hoyni', 'ঠিক হয়নি', 'ঠিক হয়নি'], true)
+                    && ! preg_match('/রিটার্ন|ফেরত|এক্সচেঞ্জ|বদলে|পার্সেল|পেয়েছি|পেয়েছি|হাতে\s*পেয়ে|হাতে\s*পেয়ে|ডেলিভারি\s*হয়ে|return|refund|exchange|parcel|received|delivered/iu', $rawL)
+                ) {
+                    $convState = (array) ($conv->state_data ?? []);
+                    $hasRecentOrder = ! empty($convState['ai_last_order']['order_id']);
+                    if (! $hasRecentOrder || preg_match('/ডিজাইন|কালার|রঙ|অন্য|আরেকটা|দেখান|design|color|colour|other|another/iu', $rawL)) {
+                        continue;
+                    }
+                }
             }
 
             $rawTemplate = $rule->reply_template !== null ? (string) $rule->reply_template : null;

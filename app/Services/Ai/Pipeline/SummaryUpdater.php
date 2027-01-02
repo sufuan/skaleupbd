@@ -166,12 +166,26 @@ class SummaryUpdater
     /** @param array<string, mixed> $raw */
     private function sanitizeSummary(array $raw): array
     {
+        $prefs = (array) ($raw['customer_preferences'] ?? []);
+
         return [
             'facts_may_be_stale' => true,
             'customer_language_style' => in_array($raw['customer_language_style'] ?? '', ['bn', 'banglish', 'en', 'mixed'], true)
                 ? (string) $raw['customer_language_style'] : 'banglish',
             'products_discussed' => array_values((array) ($raw['products_discussed'] ?? [])),
-            'customer_preferences' => (array) ($raw['customer_preferences'] ?? ['size' => null, 'color' => null, 'budget' => null]),
+            'customer_preferences' => [
+                'size' => $prefs['size'] ?? null,
+                'color' => $prefs['color'] ?? null,
+                'budget' => $prefs['budget'] ?? null,
+                'category' => $prefs['category'] ?? null,
+                'style' => $prefs['style'] ?? null,
+                'intended_use' => $prefs['intended_use'] ?? null,
+            ],
+            'recommended_products' => array_values((array) ($raw['recommended_products'] ?? [])),
+            'rejected_products' => array_values((array) ($raw['rejected_products'] ?? [])),
+            'customer_objections' => array_values((array) ($raw['customer_objections'] ?? [])),
+            'purchase_intent' => (string) ($raw['purchase_intent'] ?? 'none'),
+            'sales_stage' => (string) ($raw['sales_stage'] ?? 'greeting'),
             'open_order_state' => (array) ($raw['open_order_state'] ?? ['status' => 'none', 'items' => []]),
             'unresolved_questions' => array_values((array) ($raw['unresolved_questions'] ?? [])),
             'past_complaints_or_refunds' => array_values((array) ($raw['past_complaints_or_refunds'] ?? [])),

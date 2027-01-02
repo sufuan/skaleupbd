@@ -118,6 +118,12 @@ class ReplyValidator
             $violations[] = 'sensitive_seller_data_leak';
         }
 
+        // 1h. Sales Integrity Guard (Phase 4): NEVER fabricate false stock scarcity ("মাত্র ১ পিস বাকি" when
+        //     live stock is higher) or invent customer reviews ("হাজার হাজার ৫ স্টার রিভিউ")!
+        if ($this->containsFakeScarcityOrReview($trimmed, $toolTraces)) {
+            $violations[] = 'fake_scarcity_or_review';
+        }
+
         // 2. Prompt / internal instruction leak check
         $lower = mb_strtolower($trimmed, 'UTF-8');
         foreach (self::PROMPT_LEAK_MARKERS as $marker) {
@@ -297,6 +303,9 @@ class ReplyValidator
         }
         if (in_array('sensitive_seller_data_leak', $violations, true)) {
             $extraCritique .= ' CRITICAL: SECURITY VIOLATION! NEVER output bank account numbers, routing numbers, API keys, tokens, or internal financial credentials. Share ONLY the allowlisted public shop contact details from [SELLER PROFILE & TONE].';
+        }
+        if (in_array('fake_scarcity_or_review', $violations, true)) {
+            $extraCritique .= ' CRITICAL: Do NOT fabricate fake stock scarcity (e.g. claiming only 1-2 pieces left when real stock is higher) or invent customer reviews/star ratings. State only verified catalog details and honest availability.';
         }
         if (in_array('unprompted_bot_or_human_offer', $violations, true)) {
             $extraCritique .= ' CRITICAL: Do NOT say you are an automated assistant and do NOT ask if the customer wants a human representative. Answer their question directly and helpfully.';
@@ -1050,5 +1059,47 @@ class ReplyValidator
             '/(?:আপনার\s*(?:ডেলিভারি\s*)?(?:ঠিকানা|এড্রেস|অ্যাড্রেস)(?:টা|টি)?\s*(?:কি\s*)?(?:একটু\s*)?(?:জানাবেন|দিবেন|দিন|বলবেন|পাঠান|পাঠিয়ে\s*দিন))|(?:(?:অর্ডার\s*(?:করতে|কনফার্ম\s*করতে)|নিতে\s*চাইলে|পছন্দ\s*হলে)\s*.{0,25}(?:নাম|ঠিকানা|এড্রেস|অ্যাড্রেস|ফোন\s*নম্বর|মোবাইল\s*নম্বর))|(?:নাম[\s,]+(?:ও\s*)?(?:সম্পূর্ণ\s*)?ঠিকানা[\s,]+(?:ও|আর|এবং)\s*(?:ফোন|মোবাইল)\s*(?:নম্বর|নাম্বার))|(?:ফোন\s*(?:নম্বর|নাম্বার)(?:টা|টি)?\s*(?:একটু\s*)?(?:দিবেন|দিন|জানাবেন|পাঠান))|\b(?:share\s+your\s+(?:delivery\s+)?(?:address|phone\s+number)|send\s+your\s+(?:name|address|phone)|apnar\s+(?:delivery\s+)?(?:thikana|address|phone\s*number)\s*(?:ta\s*)?(?:din|diben|janaben)|nam[\s,]+thikana[\s,]+(?:ar|o)\s*phone)\b/iu',
             $reply
         );
+    }
+
+    /**
+     * Phase 4 Sales Integrity Guard:
+     *   - Blocks invented customer reviews / fake star ratings.
+     *   - Blocks fabricated low-stock scarcity ("মাত্র ১ পিস বাকি") whenever live tool outputs
+     *     show actual stock is strictly higher than the claimed count.
+     *
+     * @param  list<array<string, mixed>>  $toolTraces
+     */
+    private function containsFakeScarcityOrReview(string $reply, array $toolTraces): bool
+    {
+        // 1. Invented reviews / star ratings
+        if (preg_match('/(?:হাজার\s*হাজার|শত\s*শত|৯৯%|৯৮%|১০০%|৫\s*স্টার|5[\s\-]*star).{0,25}(?:রিভিউ|কাস্টমার\s*রিভিউ|রেটিং|review|rating)/iu', $reply)) {
+            return true;
+        }
+
+        // 2. Claimed low-stock scarcity vs actual live stock
+        $bn = ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9'];
+        $ascii = strtr($reply, $bn);
+        if (preg_match('/(?:মাত্র|শুধু|শেষ|only|last)\s*(\d{1,2})\s*(?:পিস|টা|টি|pcs?|piece|left|বাকি|স্টকে)/iu', $ascii, $m)) {
+            $claimed = (int) $m[1];
+            if ($claimed > 0 && $claimed <= 5) {
+                $observedStocks = [];
+                foreach ($toolTraces as $tr) {
+                    $res = is_array($tr['result'] ?? null) ? $tr['result'] : [];
+                    if (isset($res['available_stock']) && is_numeric($res['available_stock'])) {
+                        $observedStocks[] = (int) $res['available_stock'];
+                    }
+                    foreach ((array) ($res['products'] ?? []) as $pRow) {
+                        if (isset($pRow['available_stock']) && is_numeric($pRow['available_stock'])) {
+                            $observedStocks[] = (int) $pRow['available_stock'];
+                        }
+                    }
+                }
+                if ($observedStocks !== [] && min($observedStocks) > $claimed) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }

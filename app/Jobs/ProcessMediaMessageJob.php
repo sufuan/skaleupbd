@@ -47,7 +47,7 @@ class ProcessMediaMessageJob implements ShouldQueue
             return;
         }
         $conv = $msg->conversation;
-        if (!$conv) {
+        if (! $conv || (int) $conv->business_id <= 0 || (int) $conv->business_id !== (int) $msg->business_id) {
             return;
         }
 
@@ -75,14 +75,20 @@ class ProcessMediaMessageJob implements ShouldQueue
     private function handleLocked(ChatMessage $msg, \App\Models\Conversation $conv, RuleBrainService $brain, MetaGraphService $graph, ImageMatchService $matcher): void
     {
         $conv->refresh();
-        $answered = ChatMessage::where('conversation_id', $conv->id)
+        $biz = (int) $conv->business_id;
+        if ($biz <= 0 || $biz !== (int) $msg->business_id) {
+            return;
+        }
+        $answered = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conv->id)
             ->where('direction', 'out')->where('sender', 'ai')->where('id', '>', $msg->id)->exists();
         if ($answered) {
             return;
         }
         // Respect active human takeover (Owner Revision #6): if a seller replied recently, stay silent.
         $pauseMins = max(5, (int) config('ai_commerce.human_takeover.pause_minutes', 30));
-        $recentHuman = ChatMessage::where('conversation_id', $conv->id)
+        $recentHuman = ChatMessage::where('business_id', $biz)
+            ->where('conversation_id', $conv->id)
             ->where('direction', 'out')
             ->whereIn('sender', ['staff', 'human', 'seller', 'agent'])
             ->where('created_at', '>=', now()->subMinutes($pauseMins))

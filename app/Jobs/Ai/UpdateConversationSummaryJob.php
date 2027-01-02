@@ -38,7 +38,7 @@ class UpdateConversationSummaryJob implements ShouldBeUnique, ShouldQueue
     public function handle(SummaryUpdater $updater): void
     {
         $conv = Conversation::find($this->conversationId);
-        if (! $conv) {
+        if (! $conv || (int) $conv->business_id <= 0) {
             return;
         }
 

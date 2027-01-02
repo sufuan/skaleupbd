@@ -100,19 +100,43 @@ class ContextBuilder
 
         $sectionPolicies = implode("\n", $policyLines);
 
-        // 3. Contact Profile (strictly scoped to this business & conversation)
+        // 3. Contact Profile & Seller-Scoped Returning Customer Recognition (strictly scoped to business_id = $biz)
+        $state = (array) ($conversation->state_data ?? []);
+        $parsedCustEarly = is_array($state['parsed_customer'] ?? null) ? $state['parsed_customer'] : [];
+        $lookupPhoneRaw = trim((string) ($conversation->customer_phone ?: ($parsedCustEarly['phone'] ?? '')));
+        $phoneVariants = $lookupPhoneRaw !== '' ? \App\Services\PhoneNormalizer::variants($lookupPhoneRaw) : [];
+
         $customer = null;
         if (SchemaGuard::hasColumn('conversations', 'customer_id') && $conversation->customer_id) {
             $customer = Customer::where('business_id', $biz)->find($conversation->customer_id);
-        } elseif (! empty($conversation->customer_phone)) {
-            $customer = Customer::where('business_id', $biz)->where('phone', $conversation->customer_phone)->first();
         }
-        $resolvedContactPhone = trim((string) ($conversation->customer_phone ?: ($customer?->phone ?: '')));
-        $resolvedContactAddress = trim((string) ($conversation->customer_address ?: ($customer?->address ?: '')));
+        if (! $customer && $phoneVariants !== []) {
+            $customer = Customer::where('business_id', $biz)->whereIn('phone', $phoneVariants)->first();
+        }
+
+        $priorOrderCount = 0;
+        if ($customer || $phoneVariants !== []) {
+            $priorOrderCount = \App\Models\Order::where('business_id', $biz)
+                ->whereNotIn('status', ['Cancelled'])
+                ->where(function ($q) use ($customer, $phoneVariants) {
+                    if ($customer) {
+                        $q->where('customer_id', $customer->id);
+                    }
+                    if ($phoneVariants !== []) {
+                        $customer ? $q->orWhereIn('customer_phone', $phoneVariants) : $q->whereIn('customer_phone', $phoneVariants);
+                    }
+                })
+                ->count();
+        }
+        $isReturningCustomer = $priorOrderCount > 0;
+
+        $resolvedContactPhone = trim((string) ($conversation->customer_phone ?: ($parsedCustEarly['phone'] ?? '') ?: ($customer?->phone ?: '')));
+        $resolvedContactAddress = trim((string) ($conversation->customer_address ?: ($parsedCustEarly['full_address'] ?? '') ?: ($customer?->address ?: '')));
         $sectionContact = implode("\n", array_filter([
-            'Customer Name: '.($conversation->customer_name ?: ($customer?->name ?: 'Unknown')),
+            'Customer Name: '.($conversation->customer_name ?: ($parsedCustEarly['name'] ?? '') ?: ($customer?->name ?: 'Unknown')),
             $resolvedContactPhone !== '' ? 'Phone: '.$resolvedContactPhone : null,
             $resolvedContactAddress !== '' ? 'Address: '.$resolvedContactAddress : null,
+            $isReturningCustomer ? "Returning Customer (same seller): Yes ({$priorOrderCount} prior order(s) — confirm saved details before reusing; ALWAYS honor any new address/phone/name given in this conversation)" : null,
             $customer && $customer->is_blacklisted ? 'Risk Flag: customer_blacklisted' : null,
         ]));
 
@@ -166,7 +190,8 @@ class ContextBuilder
         $sources = SchemaGuard::hasTable('context_sources')
             ? ContextSource::forBusiness($biz)
                 ->where('conversation_id', $conversation->id)
-                ->with('product:id,name,sku')
+                // Tenant guard: never surface a product that belongs to another business.
+                ->with(['product' => fn ($q) => $q->where('business_id', $biz)->select('id', 'business_id', 'name', 'sku')])
                 ->latest('id')
                 ->take(5)
                 ->get()
@@ -192,9 +217,22 @@ class ContextBuilder
         $sectionContextSources = $sourceLines !== [] ? implode("\n", $sourceLines) : 'None captured.';
 
         // 7. Open Order Draft & Unified Conversation State
-        $state = (array) ($conversation->state_data ?? []);
-        $commerceState = app(\App\Services\Ai\ConversationStateMachine::class)->current($conversation);
-        $parsedCust = is_array($state['parsed_customer'] ?? null) ? $state['parsed_customer'] : [];
+        $stateMachine = app(\App\Services\Ai\ConversationStateMachine::class);
+        $commerceState = $stateMachine->current($conversation);
+        // Hydrate preferences from tenant-scoped summary on conversation resume (NEVER copies price/stock/delivery!)
+        $salesMemory = $stateMachine->hydrateSalesMemoryFromSummary($conversation, $summaryData, false);
+        $hasSalesMemory = $salesMemory['budget'] !== null
+            || $salesMemory['product_preference'] !== null
+            || $salesMemory['design_style'] !== null
+            || $salesMemory['color'] !== null
+            || $salesMemory['size'] !== null
+            || $salesMemory['intended_use'] !== null
+            || $salesMemory['recommended_product_ids'] !== []
+            || $salesMemory['rejected_product_ids'] !== []
+            || $salesMemory['compared_product_ids'] !== []
+            || $salesMemory['objections'] !== []
+            || $salesMemory['purchase_intent'] !== \App\Services\Ai\ConversationStateMachine::PURCHASE_INTENT_NONE;
+        $parsedCust = $parsedCustEarly;
         $activeOrderInfo = null;
         if (! empty($state['ai_last_order']['order_id'])) {
             $recentOrd = \App\Models\Order::where('business_id', $biz)->find((int) $state['ai_last_order']['order_id']);
@@ -240,9 +278,31 @@ class ContextBuilder
             }
         }
 
+        $returningOnFile = null;
+        if ($isReturningCustomer && $customer) {
+            $histName = trim((string) ($customer->name ?? ''));
+            $histAddr = trim((string) ($customer->address ?? ''));
+            $histPhone = trim((string) ($customer->phone ?? ''));
+            if ($histName !== '' || $histAddr !== '' || $histPhone !== '') {
+                $returningOnFile = array_filter([
+                    'prior_orders_this_shop' => $priorOrderCount,
+                    'saved_name' => $histName !== '' ? $histName : null,
+                    'saved_phone' => $histPhone !== '' ? $histPhone : null,
+                    'saved_address' => $histAddr !== '' ? $histAddr : null,
+                    'verify_before_reusing' => true,
+                ]);
+            }
+        }
+
+        $salesMemoryForPrompt = $hasSalesMemory
+            ? array_merge(array_filter($salesMemory, fn ($v) => $v !== null && $v !== []), ['facts_may_be_stale' => true])
+            : null;
+
         $draftState = array_filter([
             'commerce_state' => $commerceState,
             'active_product_id' => $conversation->product_id ? (int) $conversation->product_id : null,
+            'sales_memory' => $salesMemoryForPrompt,
+            'returning_customer_on_file' => $returningOnFile,
             'already_collected_customer_info_do_not_reask' => array_filter([
                 'name' => $draftName !== '' ? $draftName : null,
                 'phone' => $draftPhone !== '' ? $draftPhone : null,

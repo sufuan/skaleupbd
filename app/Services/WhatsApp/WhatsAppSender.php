@@ -57,6 +57,9 @@ class WhatsAppSender
         ?string $dedupeKey = null,
     ): array {
         $biz = (int) $conversation->business_id;
+        if ($biz <= 0 || (int) $message->business_id !== $biz) {
+            return [false, 'tenant_mismatch'];
+        }
         if (! $this->sellerSettings->whatsappDirectEnabled($biz)) {
             return [false, 'whatsapp_direct_disabled'];
         }

@@ -20,7 +20,7 @@ class SearchProductsTool implements AiTool
 
     public function description(): string
     {
-        return 'Search live products for the current seller by name, SKU, barcode, alias, Banglish keywords, or optional max_price/min_price budget filter.';
+        return 'Search live products for the current seller by name, SKU, barcode, alias, Banglish keywords, optional max_price/min_price budget filter, in_stock_only flag, or exclude_product_ids for alternatives.';
     }
 
     public function validateArgs(array $args): array
@@ -38,6 +38,9 @@ class SearchProductsTool implements AiTool
         if (isset($args['min_price']) && $args['min_price'] !== null && (! is_numeric($args['min_price']) || (float) $args['min_price'] < 0)) {
             $errors[] = 'min_price must be a non-negative number';
         }
+        if (isset($args['exclude_product_ids']) && ! is_array($args['exclude_product_ids'])) {
+            $errors[] = 'exclude_product_ids must be an array of integers';
+        }
 
         return $errors;
     }
@@ -52,6 +55,11 @@ class SearchProductsTool implements AiTool
         $minPrice = isset($args['min_price']) && is_numeric($args['min_price']) && (float) $args['min_price'] >= 0
             ? (float) $args['min_price']
             : null;
+        $inStockOnly = ! empty($args['in_stock_only']);
+        $excludeIds = array_values(array_unique(array_filter(
+            array_map('intval', is_array($args['exclude_product_ids'] ?? null) ? $args['exclude_product_ids'] : []),
+            fn (int $id) => $id > 0
+        )));
 
         $tokens = $this->retriever->tokenize($query);
         $products = Product::where('business_id', $businessId)
@@ -62,6 +70,9 @@ class SearchProductsTool implements AiTool
         $scored = [];
         foreach ($products as $p) {
             if ((int) $p->business_id !== $businessId) {
+                continue;
+            }
+            if ($excludeIds !== [] && in_array((int) $p->id, $excludeIds, true)) {
                 continue;
             }
             $effPrice = (float) $p->effectivePrice();
@@ -75,6 +86,10 @@ class SearchProductsTool implements AiTool
             $available = $p->variants->isNotEmpty()
                 ? (int) $p->variants->sum(fn ($v) => $v->available())
                 : max(0, $p->available());
+
+            if ($inStockOnly && $available <= 0) {
+                continue;
+            }
 
             $haystack = mb_strtolower(implode(' ', array_filter([
                 $p->name,
@@ -122,6 +137,11 @@ class SearchProductsTool implements AiTool
             if ($cmp !== 0) {
                 return $cmp;
             }
+            $aIn = $a['available'] > 0 ? 1 : 0;
+            $bIn = $b['available'] > 0 ? 1 : 0;
+            if ($aIn !== $bIn) {
+                return $bIn <=> $aIn;
+            }
 
             return $b['eff_price'] <=> $a['eff_price'];
         });
@@ -130,6 +150,18 @@ class SearchProductsTool implements AiTool
         foreach (array_slice($scored, 0, $limit) as $row) {
             /** @var Product $p */
             $p = $row['product'];
+            $availVariants = $p->variants
+                ->filter(fn ($v) => $v->available() > 0)
+                ->map(fn ($v) => trim((string) $v->name))
+                ->filter()
+                ->values()
+                ->take(8)
+                ->all();
+            $shortDesc = trim((string) ($p->short_description ?? ''));
+            $imageUrl = ! empty($p->image)
+                ? (str_starts_with((string) $p->image, 'http') ? (string) $p->image : url('/storage/'.ltrim((string) $p->image, '/')))
+                : null;
+
             $items[] = [
                 'id' => (int) $p->id,
                 'name' => (string) $p->name,
@@ -139,6 +171,9 @@ class SearchProductsTool implements AiTool
                 'offer_active' => $p->offerActive(),
                 'available_stock' => (int) $row['available'],
                 'has_variants' => $p->variants->isNotEmpty(),
+                'available_variants' => $availVariants,
+                'short_description' => $shortDesc !== '' ? mb_substr($shortDesc, 0, 160, 'UTF-8') : null,
+                'image_url' => $imageUrl,
                 'match_score' => round($row['score'], 2),
             ];
         }
@@ -147,6 +182,8 @@ class SearchProductsTool implements AiTool
             'query' => $query,
             'max_price' => $maxPrice,
             'min_price' => $minPrice,
+            'in_stock_only' => $inStockOnly,
+            'excluded_product_ids' => $excludeIds,
             'count' => count($items),
             'products' => $items,
         ];

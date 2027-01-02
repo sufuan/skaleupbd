@@ -5145,7 +5145,11 @@ class RuleBrainService
     public function handleIncoming(Conversation $conversation, string $text, array $opts = []): ?ChatMessage
     {
         if (! empty($opts['prestored_ids'])) {
-            $incoming = ChatMessage::whereIn('id', $opts['prestored_ids'])->orderByDesc('id')->first()
+            // Tenant guard: a pre-stored id must belong to THIS conversation and business.
+            $incoming = ChatMessage::whereIn('id', $opts['prestored_ids'])
+                ->where('conversation_id', $conversation->id)
+                ->where('business_id', $conversation->business_id)
+                ->orderByDesc('id')->first()
                 ?? $this->storeIncoming($conversation, $text, $opts);
         } else {
             $incoming = $this->storeIncoming($conversation, $text, $opts);
@@ -5174,7 +5178,11 @@ class RuleBrainService
         if (!empty($opts['prestored_ids'])) {
             // The messages are already stored (burst intake) — work on the
             // newest stored row instead of storing the merged text again.
-            $incoming = ChatMessage::whereIn('id', $opts['prestored_ids'])->orderByDesc('id')->first()
+            // Tenant guard: a pre-stored id must belong to THIS conversation and business.
+            $incoming = ChatMessage::whereIn('id', $opts['prestored_ids'])
+                ->where('conversation_id', $conversation->id)
+                ->where('business_id', $conversation->business_id)
+                ->orderByDesc('id')->first()
                 ?? $this->storeIncoming($conversation, $text, $opts);
             $attachment = ['type' => $incoming->attachment_type] + (array) ($opts['attachment'] ?? []);
         } else {

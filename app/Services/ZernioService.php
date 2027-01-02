@@ -146,6 +146,20 @@ class ZernioService
         if (! $conv) {
             return [true, null];
         }
+        if (
+            (int) $conv->business_id <= 0
+            || (int) $conv->business_id !== (int) $msg->business_id
+            || (int) $conn->business_id !== (int) $conv->business_id
+        ) {
+            Log::warning('ZernioService::dispatch blocked cross-tenant mismatch', [
+                'message_id' => (int) $msg->id,
+                'message_business_id' => (int) $msg->business_id,
+                'conversation_business_id' => (int) $conv->business_id,
+                'connection_business_id' => (int) $conn->business_id,
+            ]);
+
+            return [false, 'tenant_mismatch'];
+        }
         $meta = (array) ($msg->meta ?? []);
         $fail = function (string $error) use ($msg, $meta): array {
             $meta['send_status'] = 'failed';

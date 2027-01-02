@@ -81,7 +81,11 @@ class MetaGraphService
             return [$conn->config(), $conn];
         }
 
-        return [$this->channelConfig((string) $conv->channel), $conn];
+        if ($this->canUseLegacyGlobalChannel((int) $conv->business_id)) {
+            return [$this->channelConfig((string) $conv->channel), $conn];
+        }
+
+        return [[], $conn];
     }
 
     /** @return array{0: array, 1: ?ChannelConnection} */
@@ -101,7 +105,30 @@ class MetaGraphService
             return [$conn->config(), $conn];
         }
 
-        return [$this->channelConfig((string) $comment->channel), $conn];
+        if ($this->canUseLegacyGlobalChannel((int) $comment->business_id)) {
+            return [$this->channelConfig((string) $comment->channel), $conn];
+        }
+
+        return [[], $conn];
+    }
+
+    /**
+     * Multi-seller isolation guard for legacy global `channels.{channel}` fallback:
+     *   - When `channels.business_id` is configured, ONLY that exact owner shop may use it.
+     *   - When unconfigured, allow ONLY in a single-shop database (<= 1 Business row) so a
+     *     multi-seller deployment can NEVER hand one seller's global token to another seller.
+     */
+    private function canUseLegacyGlobalChannel(int $businessId): bool
+    {
+        if ($businessId <= 0) {
+            return false;
+        }
+        $legacyOwnerBiz = (int) $this->settings->get('channels.business_id', 0);
+        if ($legacyOwnerBiz > 0) {
+            return $legacyOwnerBiz === $businessId;
+        }
+
+        return \App\Models\Business::count() <= 1;
     }
 
     /** The send config for a conversation: its own shop's connection first (ধাপ ৫). */
@@ -223,6 +250,16 @@ class MetaGraphService
         $conv = $msg->conversation ?? Conversation::find($msg->conversation_id);
         if (! $conv || ! $conv->external_id) {
             return [true, null]; // not a live channel conversation
+        }
+        if ((int) $conv->business_id <= 0 || (int) $conv->business_id !== (int) $msg->business_id) {
+            Log::warning('MetaGraphService::dispatch blocked cross-tenant message/conversation mismatch', [
+                'message_id' => (int) $msg->id,
+                'message_business_id' => (int) $msg->business_id,
+                'conversation_id' => (int) $conv->id,
+                'conversation_business_id' => (int) $conv->business_id,
+            ]);
+
+            return [false, 'tenant_mismatch'];
         }
         // A thread stamped with the shop's Zernio row leaves through
         // Zernio (Meta refuses our own app's Messenger sends until
@@ -403,6 +440,16 @@ class MetaGraphService
         $conv = $msg->conversation ?? Conversation::find($msg->conversation_id);
         if (! $conv || ! $conv->external_id) {
             return [true, null]; // not a live channel conversation
+        }
+        if ((int) $conv->business_id <= 0 || (int) $conv->business_id !== (int) $msg->business_id) {
+            Log::warning('MetaGraphService::dispatch blocked cross-tenant message/conversation mismatch', [
+                'message_id' => (int) $msg->id,
+                'message_business_id' => (int) $msg->business_id,
+                'conversation_id' => (int) $conv->id,
+                'conversation_business_id' => (int) $conv->business_id,
+            ]);
+
+            return [false, 'tenant_mismatch'];
         }
         if ($conv->channel === 'whatsapp' || app(ZernioService::class)->connectionForConversation($conv)) {
             return $this->dispatch($msg); // Zernio: plain text, buttons not wired
